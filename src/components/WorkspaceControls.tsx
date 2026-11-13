@@ -11,8 +11,9 @@ import {
 } from '../store/store';
 import { mod } from '../lib/platform';
 import { useFocusRegistration } from '../lib/focus-registration';
-import { sidebarOpen } from '../store/project-pages';
+import { boardShown, sidebarOpen } from '../store/project-pages';
 import { openVisualizationsStopped, toggleVisualizations } from '../store/visualizations';
+import { closeSidePanel } from './BoardSidePanel';
 import { ChevronLeftAltIcon, GearIcon, OrbitIcon } from './icons';
 import { FeatureHint } from './FeatureHint';
 import { IconButton } from './IconButton';
@@ -84,6 +85,20 @@ function visibleTaskCount(): number {
   return store.taskOrder.filter((id) => !isHiddenAgentTaskId(id)).length;
 }
 
+/**
+ * Shows `view`. The board's own button, pressed while a task is open beside
+ * the board, closes that side panel instead, as its close button and Escape
+ * do; a draft stays, left to its own Cancel.
+ */
+function selectView(view: WorkspaceView): void {
+  if (view === 'board' && boardShown() && store.boardPeek && !store.showNewTaskPanel) {
+    closeSidePanel();
+    return;
+  }
+  if (view === 'focus') switchToFocus();
+  else switchWorkspaceView(view);
+}
+
 /** Focus, tiles (unless turned off) or board: views of the same tasks, one pressed at a time. */
 function WorkspaceViewToggle() {
   const views = () => VIEWS.filter((item) => item.view !== 'tiles' || store.tilesEnabled);
@@ -99,9 +114,7 @@ function WorkspaceViewToggle() {
             title={item.title}
             label={item.title}
             pressed={workspaceView() === item.view}
-            onClick={() =>
-              item.view === 'focus' ? switchToFocus() : switchWorkspaceView(item.view)
-            }
+            onClick={() => selectView(item.view)}
           >
             {item.icon()}
           </ToggleButton>
