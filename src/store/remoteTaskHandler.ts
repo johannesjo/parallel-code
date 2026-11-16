@@ -85,6 +85,8 @@ interface CreateIndependentTaskRequest extends RendererRequest {
   card?: string;
   requestId?: string;
   launchId: string;
+  /** Set only for another project the user approved. */
+  projectId?: string;
 }
 
 interface ImportWorktreeRequest extends RendererRequest, ImportWorktreeInput {}
@@ -237,7 +239,8 @@ async function handleCreateTask(req: CreateTaskRequest): Promise<void> {
   }
 }
 
-/** A top-level task an agent asked for: the creator's project, agent and sandbox, no parent. */
+/** A top-level task an agent asked for: the creator's agent and sandbox, no parent, in the
+ *  creator's project or another one the user approved. */
 async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): Promise<void> {
   try {
     if (!isKnownTask(store.tasks, req.creatorTaskId)) throw new Error('Creating task not found');
@@ -261,6 +264,7 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
         name: req.name,
         prompt: req.prompt,
         ...(typeof req.card === 'string' && { card: req.card }),
+        ...(typeof req.projectId === 'string' && { projectId: req.projectId }),
       },
       // Building the worktree takes a while; the user may pause creation meanwhile. The
       // task is named so that its creator's cap counts it as this launch's.

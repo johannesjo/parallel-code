@@ -26,6 +26,7 @@ import { hasKanbanCard, linkNewTaskToKanbanCard } from './kanban';
 import { showNotification } from './notification';
 import { openProjectChat, projectChatOnScreen } from './project-chat';
 import { reportToProjectChat } from './project-chat-reports';
+import { codeProjects } from './projects';
 import { newTaskGitDefaults } from './task-git-defaults';
 import {
   dismissTaskSuggestion,
@@ -147,18 +148,22 @@ export async function answerTaskProposalRequest(
 }
 
 /**
- * Creates a task an agent asked for as the New Task dialog would, in the
- * creator's project with its agent and sandbox; the creator follows it. It
+ * Creates a task an agent asked for as the New Task dialog would, with the
+ * creator's agent and sandbox, in its project or in another one the user
+ * approved (`projectId`); the creator follows it. It
  * stays in the background, since the user did not ask for it directly. A task
  * from a plan card is linked to it, as starting it from the card would; a card
  * gone meanwhile leaves the task unlinked, and the user is told.
  */
 export async function createTaskForAgent(
   creator: Task,
-  request: { name: string; prompt: string; card?: string },
+  request: { name: string; prompt: string; card?: string; projectId?: string },
   launchGuard?: (taskId: string) => Promise<void>,
 ): Promise<string> {
-  const project = store.projects.find((p) => p.id === creator.projectId);
+  const project =
+    request.projectId === undefined
+      ? store.projects.find((p) => p.id === creator.projectId)
+      : codeProjects().find((p) => p.id === request.projectId);
   if (!project) throw new Error('Project not found');
   const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
   if (!agentDef) throw new Error('Creating agent not found');
