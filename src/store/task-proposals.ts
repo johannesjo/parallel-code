@@ -174,8 +174,9 @@ export async function createTaskForAgent(
     ...(await newTaskGitDefaults(project)),
     initialPrompt: request.prompt,
     // Same rule as children: an agent may hand on permission bypass only when the
-    // user allowed it, and may not start work outside its own container.
-    skipPermissions: creator.propagateSkipPermissions === true,
+    // user allowed it, and may not start work outside its own container. Another project
+    // never opted into skipping prompts, so a task there always starts with them on.
+    skipPermissions: request.projectId === undefined && creator.propagateSkipPermissions === true,
     dockerMode: creator.dockerMode,
     dockerSource: creator.dockerSource,
     dockerImage: creator.dockerImage,
