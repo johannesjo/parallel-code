@@ -186,37 +186,44 @@ export function TaskShellSection(props: TaskShellSectionProps) {
     >
       {/* The collapse toggle and the layout menu sit outside the scrolling toolbar so many bookmarks can't push them out of reach. */}
       <div style={{ display: 'flex', 'align-items': 'center', 'flex-shrink': '0', gap: '4px' }}>
-        <button
-          type="button"
-          aria-expanded={!shellCollapsed()}
-          aria-controls={`${props.task.id}-shell-body`}
-          title={shellCollapsed() ? 'Show shell terminals' : 'Hide shell terminals'}
-          aria-label={shellCollapsed() ? 'Show shell terminals' : 'Hide shell terminals'}
-          onClick={() => setTaskSectionCollapsed(props.task.id, 'shell-section', !shellCollapsed())}
-          style={{
-            display: 'flex',
-            'align-items': 'center',
-            'justify-content': 'center',
-            width: '18px',
-            height: '18px',
-            padding: '0',
-            background: 'transparent',
-            border: 'none',
-            'border-radius': 'var(--radius-sm)',
-            color: theme.fgMuted,
-            cursor: 'pointer',
-            'flex-shrink': '0',
-          }}
-        >
-          <ChevronDownAltIcon
-            size={12}
+        {/* Nothing to collapse without shells: hiding the toggle keeps a
+            no-shell task from ever writing the persisted flag (which would
+            otherwise hide shells that only exist after the flag was set). */}
+        <Show when={hasShell()}>
+          <button
+            type="button"
+            aria-expanded={!shellCollapsed()}
+            aria-controls={`${props.task.id}-shell-body`}
+            title={shellCollapsed() ? 'Show shell terminals' : 'Hide shell terminals'}
+            aria-label={shellCollapsed() ? 'Show shell terminals' : 'Hide shell terminals'}
+            onClick={() =>
+              setTaskSectionCollapsed(props.task.id, 'shell-section', !shellCollapsed())
+            }
             style={{
+              display: 'flex',
+              'align-items': 'center',
+              'justify-content': 'center',
+              width: '18px',
+              height: '18px',
+              padding: '0',
+              background: 'transparent',
+              border: 'none',
+              'border-radius': 'var(--radius-sm)',
+              color: theme.fgMuted,
+              cursor: 'pointer',
               'flex-shrink': '0',
-              transform: shellCollapsed() ? 'rotate(-90deg)' : 'none',
-              transition: 'transform var(--motion-fast) var(--ease-out)',
             }}
-          />
-        </button>
+          >
+            <ChevronDownAltIcon
+              size={12}
+              style={{
+                'flex-shrink': '0',
+                transform: shellCollapsed() ? 'rotate(-90deg)' : 'none',
+                transition: 'transform var(--motion-fast) var(--ease-out)',
+              }}
+            />
+          </button>
+        </Show>
         <div
           ref={(el) => {
             shellToolbarEl = el;
@@ -309,14 +316,18 @@ export function TaskShellSection(props: TaskShellSectionProps) {
           <ShellLayoutMenu taskId={props.task.id} mode={layout()} />
         </Show>
       </div>
-      <Show when={hasShell() && !shellCollapsed()}>
+      <Show when={hasShell()}>
+        {/* Hidden, not unmounted, while collapsed (#204): disposing xterm on
+            every toggle would lose scrollback and re-run mount effects; the
+            fit addon already treats hidden terminals as unsized until the
+            grid comes back. */}
         <div
           id={`${props.task.id}-shell-body`}
           class="shell-terminals-row"
           style={{
             flex: '1',
             'min-height': '0',
-            display: 'grid',
+            display: shellCollapsed() ? 'none' : 'grid',
             'grid-template-columns': `repeat(${cols()}, minmax(0, 1fr))`,
             // Stacked shells keep a usable height; the area scrolls rather
             // than squeezing them when a pinned layout doesn't fit.

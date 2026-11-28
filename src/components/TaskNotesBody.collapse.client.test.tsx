@@ -96,7 +96,7 @@ function renderNotes(notesTask: Task) {
 }
 
 describe('TaskNotesBody collapse', () => {
-  it('removes the body and parks the state in panelUserSize when collapsed', () => {
+  it('hides the body in place and parks the state in panelUserSize when collapsed', () => {
     const { container, toggle } = renderNotes(task);
 
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
@@ -111,8 +111,13 @@ describe('TaskNotesBody collapse', () => {
 
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(toggle.getAttribute('aria-label')).toBe('Show notes');
-    expect(container.querySelector('textarea')).toBeNull();
-    expect(container.querySelector('.notes-tour-footer')).toBeNull();
+    // The body stays mounted (its DOM state and the aria-controls target
+    // survive the toggle) but contributes no layout.
+    const body = container.querySelector('#task-1-notes-body');
+    expect(body).not.toBeNull();
+    expect((body as HTMLElement).style.display).toBe('none');
+    expect(container.querySelector('textarea')).not.toBeNull();
+    expect(container.querySelector('.notes-tour-footer')).not.toBeNull();
     expect(mockPanel.panelUserSize['task:task-1:collapsed:notes']).toBe(1);
     // Only the heading row remains, with its summary.
     expect(container.querySelector('.task-pane-heading')?.textContent).toContain('Notes');

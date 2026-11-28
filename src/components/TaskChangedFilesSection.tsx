@@ -192,7 +192,17 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
           </div>
         </Show>
       </div>
-      <Show when={!filesCollapsed()}>
+      {/* Hidden, not unmounted, while collapsed (#204): ChangedFilesList stays
+          mounted so file-count/totals/uncommitted callbacks keep flowing to
+          TaskPanel (tour and walkthrough gating) even with the body out of
+          sight. `display: contents` keeps the expanded layout identical to
+          the children being direct siblings of the section root. */}
+      <div
+        id={`${props.task.id}-changed-files-body`}
+        style={{
+          display: filesCollapsed() ? 'none' : 'contents',
+        }}
+      >
         <Show when={selectedCommitInfo()}>
           {(commit) => (
             <div
@@ -298,7 +308,7 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
             </div>
           )}
         </Show>
-      </Show>
+      </div>
     </div>
   );
 }

@@ -113,14 +113,16 @@ function renderShell(shellAgentIds: string[]) {
   disposers.push(
     render(() => <TaskShellSection task={makeTask(shellAgentIds)} isActive />, container),
   );
+  // Null without shells: the toggle is only rendered when there is something
+  // to collapse (shell-less tasks must not persist the flag).
   const toggle = container.querySelector<HTMLButtonElement>('[aria-controls="task-1-shell-body"]');
-  if (!toggle) throw new Error('collapse toggle not rendered');
-  return { container, toggle };
+  return { container, toggle: toggle ?? null };
 }
 
 describe('TaskShellSection collapse', () => {
   it('hides only the terminals row when the user collapses open shells', () => {
     const { container, toggle } = renderShell(['shell-1']);
+    if (!toggle) throw new Error('collapse toggle not rendered');
 
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     expect(toggle.getAttribute('aria-label')).toBe('Hide shell terminals');
@@ -132,7 +134,11 @@ describe('TaskShellSection collapse', () => {
 
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(toggle.getAttribute('aria-label')).toBe('Show shell terminals');
-    expect(container.querySelector('.shell-terminals-row')).toBeNull();
+    // The row stays mounted so xterm instances keep their scrollback and
+    // buffers; it only contributes no layout.
+    const body = container.querySelector('#task-1-shell-body');
+    expect(body).not.toBeNull();
+    expect((body as HTMLElement).style.display).toBe('none');
     expect(container.querySelector('.shell-toolbar-panel')).not.toBeNull();
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('35px');
     expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBe(1);
@@ -141,23 +147,28 @@ describe('TaskShellSection collapse', () => {
 
   it('restores the terminals row and deletes the key when expanded', () => {
     const { container, toggle } = renderShell(['shell-1']);
+    if (!toggle) throw new Error('collapse toggle not rendered');
     toggle.click();
     toggle.click();
 
-    expect(container.querySelector('.shell-terminals-row')).not.toBeNull();
+    const body = container.querySelector('#task-1-shell-body');
+    expect(body).not.toBeNull();
+    expect((body as HTMLElement).style.display).toBe('grid');
     expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
-    expect(terminalProps).toHaveLength(2); // one remount after the round-trip
+    // CSS-hide instead of unmount: not even one remount across the round-trip.
+    expect(terminalProps).toHaveLength(1);
   });
 
-  it('stays toolbar-only without shells whatever the flag says', () => {
-    const { container, toggle } = renderShell([]);
+  it('renders no collapse toggle without shells so the flag can never be set', () => {
+    const { container } = renderShell([]);
 
+    expect(container.querySelector('[aria-controls="task-1-shell-body"]')).toBeNull();
     expect(container.querySelector('.shell-terminals-row')).toBeNull();
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(container.querySelector('.shell-toolbar-panel')).not.toBeNull();
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('35px');
-
+    // No way to persist the flag from a shell-less task, so a shell opened
+    // later always starts expanded.
     mockPanel.setPanelUserSize('task:task-1:collapsed:shell-section', 1);
-
     expect(container.querySelector('.shell-terminals-row')).toBeNull();
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('35px');
     expect(container.querySelector('.shell-toolbar-panel')).not.toBeNull();
@@ -166,9 +177,12 @@ describe('TaskShellSection collapse', () => {
   it('keeps the toolbar-only state for open shells collapsed by a stored flag', () => {
     mockPanel.setPanelUserSize('task:task-1:collapsed:shell-section', 1);
     const { container, toggle } = renderShell(['shell-1']);
+    if (!toggle) throw new Error('collapse toggle not rendered');
 
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(container.querySelector('.shell-terminals-row')).toBeNull();
+    const body = container.querySelector('#task-1-shell-body');
+    expect(body).not.toBeNull();
+    expect((body as HTMLElement).style.display).toBe('none');
     expect(container.querySelector('.shell-toolbar-panel')).not.toBeNull();
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('35px');
   });
