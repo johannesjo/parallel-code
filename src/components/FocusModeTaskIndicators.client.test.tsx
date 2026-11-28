@@ -69,12 +69,18 @@ it('keeps one pill per open item up to the collapse threshold', () => {
   expect(compactPill()).toBeNull();
 });
 
-it('collapses past the threshold to one current/total pill for the active item', () => {
+it('collapses past the threshold to one name + current/total pill for the active item', () => {
   openTasks(13);
   setStore('activeTaskId', 't2');
   expect(host.querySelectorAll('button')).toHaveLength(1);
   expect(pills()).toHaveLength(1);
-  expect(compactPill()?.textContent).toBe('3 / 13');
+  // The active task's name stays visible (the issue's own complaint) with the
+  // current/total figures; the name span ellipsizes within the pill's 180px
+  // cap, so the figures never clip against the window controls.
+  const text = compactPill()?.textContent ?? '';
+  expect(text).toContain('Task 2');
+  expect(text).toContain('· 3 / 13');
+  expect(compactPill()?.querySelector('.focus-mode-task-indicator-name')).not.toBeNull();
   expect(compactPill()?.classList.contains('focus-mode-task-indicator')).toBe(true);
   expect(compactPill()?.getAttribute('aria-current')).toBe('true');
   expect(compactPill()?.getAttribute('aria-label')).toContain('Task 2');

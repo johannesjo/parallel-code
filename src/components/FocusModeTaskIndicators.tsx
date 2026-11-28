@@ -76,7 +76,13 @@ export function FocusModeTaskIndicators() {
             aria-label={compactLabel()}
             aria-current="true"
           >
-            {`${current() + 1} / ${items().length}`}
+            {/* Keep the active task's name visible (#212): the pill caps at
+                180px and the name span ellipsizes first, so the figures never
+                clip against the window controls. */}
+            <span class="focus-mode-task-indicator-name">
+              {openItemName(store.activeTaskId ?? '')}
+            </span>
+            {`· ${current() + 1} / ${items().length}`}
           </button>
         </Show>
       </div>
