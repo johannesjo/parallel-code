@@ -125,6 +125,7 @@ import {
   writeAgentPrompt,
   getAgentInputBlocker,
 } from './pty.js';
+import { startAgentHookServer } from '../agent-hooks/server.js';
 import { setProjectAgentEnv } from './project-env.js';
 
 let tempPaths: string[] = [];
@@ -1009,7 +1010,7 @@ describe('PTY hook launch ownership', () => {
     expect(probe).not.toHaveBeenCalled();
   });
 
-  it('reads OSC 7501 status only from a launch without hooks', async () => {
+  it('reads arbitrary program status only from a launch without hooks', async () => {
     const blocked = '\x1b]7501;state=blocked:kind=permission\x07';
     hookCodex(() => Promise.resolve([]));
     await spawnAgent(createMockNotify(), codexSpawnArgs('agent-osc-plain', []));
@@ -1029,8 +1030,105 @@ describe('PTY hook launch ownership', () => {
     // Same parser queue: once this later write lands, the report was seen and ignored.
     hooked.emitData('\x1b[6n');
     await vi.waitFor(() => expect(hooked.write).toHaveBeenCalled());
-    expect(hooked.write).not.toHaveBeenCalledWith('\x1b]7501;?\x1b\\');
+    expect(hooked.write).toHaveBeenCalledWith('\x1b]7501;?\x1b\\');
     expect(getAgentActivityEvidence('agent-osc-hooked')?.activity).not.toBe('waiting');
+  });
+
+  it('waits for a visible Codex approval while hooks also report automatic reviews', async () => {
+    const agentId = 'codex-auto-review';
+    const dir = makeTempHome([]);
+    const server = await startAgentHookServer({ dir, onEvent: observeAgentHook });
+    try {
+      hookCodex(() => Promise.resolve(['-c', 'hooks.Stop=[]']));
+      await spawnAgent(createMockNotify(), codexSpawnArgs(agentId, []));
+      const proc = mockPtySpawn.mock.results.slice(-1)[0]?.value as ReturnType<typeof mockPtySpawn>;
+      const activity = () => getAgentActivityEvidence(agentId)?.activity;
+      const hook = async (
+        event: string,
+        tool = 'Bash',
+        command = 'npm test',
+        subagentId?: string,
+      ) => {
+        const token = fs
+          .readFileSync(path.join(dir, 'endpoint.env'), 'utf8')
+          .match(/TOKEN=(.+)/)?.[1];
+        const res = await fetch(`http://127.0.0.1:${server.port}/hook/codex`, {
+          method: 'POST',
+          headers: {
+            'x-parallel-code-hook-token': token ?? '',
+            'x-parallel-code-agent-id': agentId,
+            'x-parallel-code-task-id': 'task-1',
+            'x-parallel-code-launch-id': getAgentActivityEvidence(agentId)?.launchId ?? '',
+          },
+          body: JSON.stringify({
+            hook_event_name: event,
+            agent_id: subagentId,
+            tool_name: tool,
+            tool_input: { command },
+          }),
+        });
+        expect(res.status).toBe(204);
+      };
+      const writeTerminal = async (data: string) => {
+        proc.write.mockClear();
+        proc.emitData(data + '\x1b[6n');
+        await vi.waitFor(() => expect(proc.write).toHaveBeenCalled());
+      };
+
+      const report = (status: string) => writeTerminal(`\x1b]7501;app=codex:state=${status}\x07`);
+
+      await hook('UserPromptSubmit');
+      await hook('PermissionRequest'); // Legacy Codex has only the hook to signal an approval.
+      expect(activity()).toBe('waiting');
+      await report('working');
+      await hook('PermissionRequest');
+      expect(activity()).toBe('working');
+      await hook('PostToolUse');
+      expect(activity()).toBe('working');
+
+      await hook('PermissionRequest');
+      await hook('PermissionRequest', 'Bash', 'npm run lint');
+      await report('blocked:kind=permission');
+      expect(getAgentActivityEvidence(agentId)).toMatchObject({
+        activity: 'waiting',
+        prompt: 'permission',
+        detail: undefined,
+      });
+      // Only a description supplied by the dialog itself identifies what needs approval.
+      await report(
+        'blocked:kind=permission:msg=' + Buffer.from('Allow npm test?').toString('base64'),
+      );
+      await hook('PermissionRequest', 'Bash', 'npm run build');
+      await hook('PostToolUse'); // A parallel tool finishes while the dialog is open.
+      expect(getAgentActivityEvidence(agentId)).toMatchObject({
+        activity: 'waiting',
+        detail: 'Allow npm test?',
+      });
+      await report('working');
+      expect(activity()).toBe('working');
+
+      await report('blocked:kind=permission');
+      await writeTerminal('\x1bc'); // A terminal reset clears the dialog and its status record.
+      expect(activity()).toBe('working');
+
+      await hook('PreToolUse', 'request_user_input');
+      await hook('PermissionRequest');
+      expect(getAgentActivityEvidence(agentId)).toMatchObject({
+        activity: 'waiting',
+        prompt: 'question',
+      });
+      await hook('Stop');
+      expect(activity()).toBe('turn_finished');
+      // A child's automatic review can outlive the lead's turn.
+      await hook('PermissionRequest', 'Bash', 'npm test', 'child');
+      expect(activity()).toBe('turn_finished');
+      await report('blocked:kind=permission');
+      expect(activity()).toBe('waiting');
+      await report('idle');
+      expect(activity()).toBe('ready');
+    } finally {
+      await server.close();
+    }
   });
 
   it('does not launch Codex once it was stopped while its hooks were being checked', async () => {

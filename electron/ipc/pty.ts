@@ -932,9 +932,10 @@ export async function spawnAgent(
         applyCodexHookLaunch(codexHooks, args, { command, spawnEnv, launchId }),
       )
     : applyAgentHookLaunch(args, command, cwd, spawnEnv, launchId);
-  // Registering hooks always adds flags. A launch without them may report its
-  // status over OSC 7501 instead; a hooked one would only duplicate its hooks.
-  const reportsProgramStatus = !args.isShell && launchArgs.length === args.args.length;
+  // Hooked Codex also reports whether a permission request actually reached the user.
+  const hasHooks = launchArgs.length !== args.args.length;
+  const codexWithHooks = !!codexHooks && hasHooks;
+  const reportsProgramStatus = !args.isShell && (!hasHooks || codexWithHooks);
   const spawnSpec = buildPtySpawnSpec({ ...args, args: launchArgs }, command, cwd, spawnEnv);
 
   logDebug('pty', `spawn command ${args.agentId}`, {
@@ -990,7 +991,10 @@ export async function spawnAgent(
       reply: (data) => proc.write(data),
       scrollback: mirrorScrollback,
       programStatus: reportsProgramStatus
-        ? createProgramStatusReporter({ agentId: args.agentId, taskId: args.taskId, launchId })
+        ? createProgramStatusReporter(
+            { agentId: args.agentId, taskId: args.taskId, launchId },
+            codexWithHooks,
+          )
         : undefined,
     }),
     containerName: spawnSpec.containerName,

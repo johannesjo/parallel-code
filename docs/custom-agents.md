@@ -61,7 +61,7 @@ printf '\033]7501;state=idle\033\\'
 - `done` marks a finished turn, `error` a failed one, and `idle` a program waiting for input. Always end a turn with one of them: once a program reports, Parallel Code stops guessing from the screen, so a turn that never reports its end stays **Working** until the program exits. On a turn longer than 30 minutes, send `working` again at least every 30 minutes; a report older than that is dropped and Parallel Code goes back to guessing.
 - Keys typed into the terminal count as evidence until the next report: Esc or Ctrl-C during `working` reads as an interrupt, and Enter or a digit at a `kind=permission` prompt as an approval. Report `idle` after an interrupt, as the protocol asks.
 - `id=name` reports for a worker inside the program. The card stays **Working** while any worker is working, even after the main record is `done`.
-- Agents that get Parallel Code's hooks (`claude` and `codex`, see above) report through those, and their status sequences are ignored.
+- Claude Code and Codex report activity through Parallel Code’s hooks when installed. Codex versions that also report terminal status use it to tell Parallel Code when an approval dialog opens or closes.
 
 ## Checking a new agent
 

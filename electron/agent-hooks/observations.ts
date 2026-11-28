@@ -6,12 +6,15 @@ import {
   type AgentActivityObservation,
   type AgentActivitySnapshot,
   type AgentHookEventPayload,
+  type AgentHookStatusUpdate,
   type ReducedAgentHookStatus,
 } from './status.js';
 
 interface LiveObservation {
   observation: AgentActivityObservation;
   status?: ReducedAgentHookStatus;
+  /** Undefined until this Codex launch reports its own approval UI over OSC 7501. */
+  codexPermissionOpen?: boolean;
 }
 
 // One entry per live PTY, never a history of retired launches or hook events.
@@ -83,8 +86,42 @@ export function invalidateAgentActivity(agentId: string, launchId: string): void
     sequence: ++sequence,
     at: Date.now(),
   };
-  live.set(agentId, { observation });
+  live.set(agentId, { ...current, observation, status: undefined });
   publish(observation);
+}
+
+/** Codex runs PermissionRequest before choosing a human, automatic review or cached approval. */
+export function reconcileCodexHook(
+  agentId: string,
+  update: AgentHookStatusUpdate,
+): AgentHookStatusUpdate | null {
+  const current = live.get(agentId);
+  if (current?.codexPermissionOpen === undefined) return update;
+  if (update.event === 'PermissionRequest' && update.prompt === 'permission') return null;
+  if (
+    current.codexPermissionOpen &&
+    update.state === 'working' &&
+    (update.event === 'PreToolUse' || update.event === 'PostToolUse')
+  )
+    return null;
+  if (update.state === 'done' || update.event === 'UserPromptSubmit')
+    current.codexPermissionOpen = false;
+  return update;
+}
+
+/** For a hooked Codex, only the opening and closing of an approval dialog come from the TUI. */
+export function reconcileCodexPermissionReport(
+  agentId: string,
+  update: AgentHookStatusUpdate,
+): AgentHookStatusUpdate | null {
+  const current = live.get(agentId);
+  if (!current) return null;
+  const open = update.prompt === 'permission';
+  current.codexPermissionOpen = open;
+  const previous = current.status;
+  // The dialog has no hook call ID. Only its own report can name the command.
+  if (open || (previous?.state === 'waiting' && previous.prompt === 'permission')) return update;
+  return null;
 }
 
 export function observeAgentHook(
@@ -102,7 +139,7 @@ export function observeAgentHook(
     sequence: ++sequence,
     at: status.updatedAt,
   };
-  live.set(event.agentId, { observation, status });
+  live.set(event.agentId, { ...previous, observation, status });
   publish(observation);
   return observation;
 }

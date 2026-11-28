@@ -21,7 +21,7 @@ import {
   buildStatusLineScript,
 } from './hook-script.js';
 import { createHookPayloadMapper } from './hook-pipeline.js';
-import { isCurrentAgentLaunch } from './observations.js';
+import { isCurrentAgentLaunch, reconcileCodexHook } from './observations.js';
 import { recordSessionHook } from './session-recorder.js';
 import type { AgentHookEventPayload } from './status.js';
 import { readUserStatusLine } from './user-status-line.js';
@@ -187,7 +187,8 @@ export function startAgentHookServer(options: AgentHookServerOptions): Promise<A
     const fromCodex = req.url === '/hook/codex';
     const source = fromCodex ? 'codex' : 'claude';
     recordSessionHook(launchId, source, payload);
-    const update = mapPayload(source, launchId, payload);
+    const mapped = mapPayload(source, launchId, payload);
+    const update = fromCodex && mapped ? reconcileCodexHook(agentId, mapped) : mapped;
     if (!update) return;
     const event = { ...update, agentId, taskId, launchId, at: now() };
     options.onEvent(event);
