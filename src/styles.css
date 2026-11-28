@@ -4793,6 +4793,14 @@ html[data-look='islands-light'] .window-title-icon {
   white-space: nowrap;
 }
 
+/* The compact pill's counter must never shrink or wrap: as a bare text node
+   it would wrap under flex shrink once a long name pushes the pill to its
+   180px cap (#212). flex:none keeps it one line; the name ellipsizes first. */
+.focus-mode-task-indicator-count {
+  flex: none;
+  white-space: nowrap;
+}
+
 .focus-mode-task-indicator:hover {
   opacity: 1;
   color: var(--fg);
