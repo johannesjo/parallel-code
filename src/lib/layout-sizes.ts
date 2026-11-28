@@ -16,3 +16,24 @@ export const CANVAS_MIN_WIDTH = 320;
 /** Fixed floor of the notes and changed-files row, empty or not, so content
  *  arriving never resizes the terminal below; a divider drag still pins more. */
 export const SUPPORT_PANE_MIN_HEIGHT = 100;
+
+/** Floor of a collapsed task-panel section: its 30px header row plus the
+ *  1px border under it. */
+export const COLLAPSED_SECTION_MIN_HEIGHT = 31;
+
+/** Vertical floor of the notes/changed-files zone in stack mode: the largest
+ *  floor its current panes still need. A collapsed pane contributes only its
+ *  header row (its body is hidden), an expanded notes pane keeps its content
+ *  floor (tour footer included), and an expanded changed-files pane keeps the
+ *  support-pane floor because its heading, banners and footer cannot shrink
+ *  (only the file list scrolls). The zone is absent without git. */
+export function notesFilesZoneFloor(opts: {
+  notesCollapsed: boolean;
+  filesCollapsed: boolean;
+  gitUnavailable: boolean;
+  expandedNotesFloor: number;
+}): number {
+  const notesFloor = opts.notesCollapsed ? COLLAPSED_SECTION_MIN_HEIGHT : opts.expandedNotesFloor;
+  const filesFloor = opts.gitUnavailable || opts.filesCollapsed ? 0 : SUPPORT_PANE_MIN_HEIGHT;
+  return Math.max(notesFloor, filesFloor);
+}

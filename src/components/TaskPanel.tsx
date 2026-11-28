@@ -42,7 +42,13 @@ import {
   scheduleTaskFocus,
 } from '../store/focused-panel';
 import { ResizablePanel, type PanelChild } from './ResizablePanel';
-import { CANVAS_DEFAULT_WIDTH, CANVAS_MIN_WIDTH } from '../lib/layout-sizes';
+import {
+  CANVAS_DEFAULT_WIDTH,
+  CANVAS_MIN_WIDTH,
+  COLLAPSED_SECTION_MIN_HEIGHT,
+  notesFilesZoneFloor,
+  SUPPORT_PANE_MIN_HEIGHT,
+} from '../lib/layout-sizes';
 import type { EditableTextHandle } from './EditableText';
 import { PromptInput, type PromptInputHandle } from './PromptInput';
 import { CloseTaskDialog } from './CloseTaskDialog';
@@ -125,7 +131,6 @@ const NOTES_SPLIT_DEFAULT = 'min(240px, 25vh, 15%)';
 // A user-collapsed notes/changed-files section shows only its heading row: the
 // 30px `.task-pane-heading` minimum plus its 1px bottom border. The collapsed
 // shell floor (35px toolbar) comes from `shellSectionMinHeight` itself.
-const COLLAPSED_SECTION_MIN_HEIGHT = 31;
 // Horizontal splits spend a child's minSize on min-width, so a collapsed
 // cell needs room for its header row ("Notes" / "Changed files · N changed"
 // plus the toggle), not the 31px vertical header floor.
@@ -476,13 +481,17 @@ export function TaskPanel(props: TaskPanelProps) {
   // the changed files are not rendered beside it (both collapsed, or no git).
   const notesFilesZoneCollapsed = () =>
     notesCollapsed() && (changedFilesCollapsed() || isGitUnavailable());
-  // Vertical floor of the notes/files zone: a collapsed notes pane needs only
-  // its header row (its body is display:none, so the tour footer adds nothing);
-  // an expanded notes pane keeps its content floor. Changed files shrink to
-  // their own scrolled content in the horizontal split, so no separate floor
-  // applies here beyond the notes one.
+  // Vertical floor of the notes/files zone: the largest floor its panes still
+  // need. A collapsed pane contributes only its header row (its body is
+  // display:none); an expanded changed-files pane cannot shrink below the
+  // support floor (only its list scrolls), so a short column never clips it.
   const notesFilesZoneMinHeight = () =>
-    notesCollapsed() ? COLLAPSED_SECTION_MIN_HEIGHT : notesMinHeight(props.task);
+    notesFilesZoneFloor({
+      notesCollapsed: notesCollapsed(),
+      filesCollapsed: changedFilesCollapsed(),
+      gitUnavailable: isGitUnavailable(),
+      expandedNotesFloor: notesMinHeight(props.task),
+    });
   const [changedFiles, setChangedFiles] = createSignal<ChangedFile[]>([]);
   const changedFileCount = () => changedFiles().length;
   const openChangedFile = (path: string, line?: number) => {
@@ -881,16 +890,20 @@ export function TaskPanel(props: TaskPanelProps) {
     content: () => promptInputEl,
   };
 
-  // Notes and changed-files children reused across stack and split trees.
-  // In the stack-mode inner horizontal split, both children absorb (50/50 default).
-  // In the split-right vertical tree, shell absorbs; without shells changed files do.
-  const notesChild: PanelChild = {
+  // Notes and changed-files children, built per tree direction: minSize is a
+  // min-height in the vertical split-right tree but a min-width in the
+  // stack-mode inner horizontal split, so a collapsed cell's floor differs
+  // (31px header height vs room for the header row's width). The factories
+  // keep the shared wiring in one place so the variants can't drift.
+  // In the split-right vertical tree, shell absorbs; without shells changed
+  // files do. In the horizontal split both children absorb (50/50 default).
+  const makeNotesChild = (collapsedFloor: number): PanelChild => ({
     id: 'notes',
     resizeLabel: 'Resize notes panel',
     // Never shorter than the pane itself, or the cell clips its bottom edge;
     // collapsed it is only the heading row.
     get minSize() {
-      return notesCollapsed() ? COLLAPSED_SECTION_MIN_HEIGHT : notesMinHeight(props.task);
+      return notesCollapsed() ? collapsedFloor : notesMinHeight(props.task);
     },
     maxAutoSize: NOTES_PANEL_AUTO_MAX,
     // In the split column the shells absorb all free height, so content-sized
@@ -904,47 +917,23 @@ export function TaskPanel(props: TaskPanelProps) {
     },
     noPin: () => notesCollapsed(),
     content: () => notesBodyEl,
-  };
+  });
 
-  const changedFilesChild: PanelChild = {
+  const makeChangedFilesChild = (collapsedFloor: number): PanelChild => ({
     id: 'changed-files',
     resizeLabel: 'Resize changed files panel',
     get minSize() {
-      return changedFilesCollapsed() ? COLLAPSED_SECTION_MIN_HEIGHT : 100;
+      return changedFilesCollapsed() ? collapsedFloor : SUPPORT_PANE_MIN_HEIGHT;
     },
     noPin: () => changedFilesCollapsed(),
     maxAutoSize: CHANGED_FILES_PANEL_AUTO_MAX,
     content: () => changedFilesEl,
-  };
+  });
 
-  // Horizontal-split variants of the two children above: in a horizontal
-  // panel minSize is a min-width, so a collapsed cell floors at its header
-  // row's width (the 31px collapsed floor is a vertical measure and would
-  // let the header text clip).
-  const notesSplitNotesChild: PanelChild = {
-    id: 'notes',
-    resizeLabel: 'Resize notes panel',
-    get minSize() {
-      return notesCollapsed() ? COLLAPSED_SECTION_MIN_WIDTH : notesMinHeight(props.task);
-    },
-    maxAutoSize: NOTES_PANEL_AUTO_MAX,
-    get defaultSize() {
-      return notesChild.defaultSize;
-    },
-    noPin: () => notesCollapsed(),
-    content: () => notesBodyEl,
-  };
-
-  const notesSplitChangedFilesChild: PanelChild = {
-    id: 'changed-files',
-    resizeLabel: 'Resize changed files panel',
-    get minSize() {
-      return changedFilesCollapsed() ? COLLAPSED_SECTION_MIN_WIDTH : 100;
-    },
-    noPin: () => changedFilesCollapsed(),
-    maxAutoSize: CHANGED_FILES_PANEL_AUTO_MAX,
-    content: () => changedFilesEl,
-  };
+  const notesChild = makeNotesChild(COLLAPSED_SECTION_MIN_HEIGHT);
+  const changedFilesChild = makeChangedFilesChild(COLLAPSED_SECTION_MIN_HEIGHT);
+  const notesSplitNotesChild = makeNotesChild(COLLAPSED_SECTION_MIN_WIDTH);
+  const notesSplitChangedFilesChild = makeChangedFilesChild(COLLAPSED_SECTION_MIN_WIDTH);
 
   // Split mode only: the cards pane above the changed files,
   // as tall as they need up to the cap, then scrolling.
@@ -962,8 +951,10 @@ export function TaskPanel(props: TaskPanelProps) {
   };
 
   // Stack-mode row containing notes (absorbs horizontally) and changed files.
-  // Keep the same floor and flex share while typing or receiving files so the
-  // supporting panes stay visible without resizing the terminal underneath.
+  // Keep the floor scoped to what the zone's panes still render (collapse-aware
+  // via notesFilesZoneMinHeight) and the flex share steady while typing or
+  // receiving files, so the supporting panes stay visible without resizing the
+  // terminal underneath.
   const notesAndFilesChild: PanelChild = {
     id: 'notes-files',
     get minSize() {

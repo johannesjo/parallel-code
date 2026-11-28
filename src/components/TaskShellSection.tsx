@@ -126,6 +126,22 @@ export function TaskShellSection(props: TaskShellSectionProps) {
   // hides the terminals row independently of the empty state above, leaving
   // only the 35px toolbar row.
   const shellCollapsed = () => isTaskSectionCollapsed(props.task.id, 'shell-section');
+
+  // A shell spawned while the section is user-collapsed ("Open terminal",
+  // bookmarks, TaskRunButtons) would otherwise start running inside a hidden
+  // row. The first growth past what the user collapsed re-expands it; they can
+  // collapse again if they want it hidden.
+  let previousShellCount = untrack(() => props.task.shellAgentIds.length);
+  createEffect(() => {
+    const count = shellCount();
+    untrack(() => {
+      if (count > previousShellCount && shellCollapsed()) {
+        setTaskSectionCollapsed(props.task.id, 'shell-section', false);
+      }
+      previousShellCount = count;
+    });
+  });
+
   const layout = () => getTaskShellLayout(props.task.id);
   const cols = () => shellColumns(layout(), shellCount());
 
