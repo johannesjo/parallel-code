@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { notesFilesZoneFloor, SUPPORT_PANE_MIN_HEIGHT } from './layout-sizes';
+import {
+  COLLAPSED_SECTION_MIN_HEIGHT,
+  notesFilesZoneFloor,
+  SUPPORT_PANE_MIN_HEIGHT,
+} from './layout-sizes';
 
 describe('notesFilesZoneFloor', () => {
   const expandedNotesFloor = 271; // e.g. focus-mode editor floor + tour footer
@@ -15,9 +19,10 @@ describe('notesFilesZoneFloor', () => {
     ).toBe(expandedNotesFloor);
   });
 
-  it('floors a notes-collapsed zone at the expanded changed-files pane (#339 follow-up)', () => {
-    // The changed-files heading, banners and footer cannot shrink; only the
-    // list scrolls. The 31px notes header must not clip them.
+  it('sums the header row with the expanded changed-files pane when notes is collapsed (#204)', () => {
+    // The zone stacks vertically whenever a side is collapsed: the notes
+    // header row sits above the changed-files pane, whose heading, banners
+    // and footer cannot shrink (only the list scrolls).
     expect(
       notesFilesZoneFloor({
         notesCollapsed: true,
@@ -25,10 +30,10 @@ describe('notesFilesZoneFloor', () => {
         gitUnavailable: false,
         expandedNotesFloor,
       }),
-    ).toBe(SUPPORT_PANE_MIN_HEIGHT);
+    ).toBe(COLLAPSED_SECTION_MIN_HEIGHT + SUPPORT_PANE_MIN_HEIGHT);
   });
 
-  it('keeps the notes floor when only changed files is collapsed', () => {
+  it('sums the expanded notes floor with the header row when only changed files is collapsed', () => {
     expect(
       notesFilesZoneFloor({
         notesCollapsed: false,
@@ -36,10 +41,10 @@ describe('notesFilesZoneFloor', () => {
         gitUnavailable: false,
         expandedNotesFloor,
       }),
-    ).toBe(expandedNotesFloor);
+    ).toBe(expandedNotesFloor + COLLAPSED_SECTION_MIN_HEIGHT);
   });
 
-  it('drops to the header floor when both panes are collapsed', () => {
+  it('drops to two header rows when both panes are collapsed', () => {
     expect(
       notesFilesZoneFloor({
         notesCollapsed: true,
@@ -47,7 +52,7 @@ describe('notesFilesZoneFloor', () => {
         gitUnavailable: false,
         expandedNotesFloor,
       }),
-    ).toBe(31);
+    ).toBe(2 * COLLAPSED_SECTION_MIN_HEIGHT);
   });
 
   it('ignores the changed-files floor without git', () => {
@@ -66,10 +71,12 @@ describe('notesFilesZoneFloor', () => {
         gitUnavailable: true,
         expandedNotesFloor,
       }),
-    ).toBe(31);
+    ).toBe(COLLAPSED_SECTION_MIN_HEIGHT);
   });
 
-  it('uses the larger of the two floors when both panes need space', () => {
+  it('floors an all-expanded zone at the notes pane floor even below the support floor', () => {
+    // The expanded changed-files pane keeps its own support-pane min-height on
+    // the section root, so the zone floor does not re-max it.
     expect(
       notesFilesZoneFloor({
         notesCollapsed: false,
@@ -77,6 +84,6 @@ describe('notesFilesZoneFloor', () => {
         gitUnavailable: false,
         expandedNotesFloor: 40,
       }),
-    ).toBe(SUPPORT_PANE_MIN_HEIGHT);
+    ).toBe(40);
   });
 });

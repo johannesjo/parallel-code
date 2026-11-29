@@ -105,6 +105,11 @@ describe('TaskNotesBody collapse', () => {
     expect(toggle.getAttribute('type')).toBe('button');
     expect(container.querySelector('textarea')).not.toBeNull();
     expect(container.querySelector('.notes-tour-footer')).not.toBeNull();
+    // Expanded, the wrapper is layout-transparent: editor and footer behave as
+    // direct children of the section root.
+    expect((container.querySelector('#task-1-notes-body') as HTMLElement).style.display).toBe(
+      'contents',
+    );
     expect(mockPanel.panelUserSize['task:task-1:collapsed:notes']).toBeUndefined();
 
     toggle.click();
@@ -117,7 +122,10 @@ describe('TaskNotesBody collapse', () => {
     expect(body).not.toBeNull();
     expect((body as HTMLElement).style.display).toBe('none');
     expect(container.querySelector('textarea')).not.toBeNull();
+    // The sticky tour footer hides with the body: it lives inside the same
+    // wrapper, so it cannot paint over the header row while collapsed.
     expect(container.querySelector('.notes-tour-footer')).not.toBeNull();
+    expect(container.querySelector('.notes-tour-footer')?.closest('#task-1-notes-body')).toBe(body);
     expect(mockPanel.panelUserSize['task:task-1:collapsed:notes']).toBe(1);
     // Only the heading row remains, with its summary.
     expect(container.querySelector('.task-pane-heading')?.textContent).toContain('Notes');
@@ -139,6 +147,10 @@ describe('TaskNotesBody collapse', () => {
         ?.previousElementSibling?.classList.contains('task-pane-heading'),
     ).toBe(true);
     expect(container.querySelector('.notes-tour-footer')).not.toBeNull();
+    // The footer lives in the same wrapper as the editor, expanded or not.
+    expect(
+      container.querySelector('.notes-tour-footer')?.closest('#task-1-notes-body'),
+    ).not.toBeNull();
     expect(mockPanel.panelUserSize['task:task-1:collapsed:notes']).toBeUndefined();
   });
 

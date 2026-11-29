@@ -27,7 +27,8 @@ import { fileLinkMenu, type ChangesLink } from './file-link-menu';
 import { findBareFile } from '../lib/find-bare-file';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { editAsDocument } from '../documents/store';
-import { ChevronDownAltIcon, CloseIcon, SendIcon, TerminalSmallIcon } from './icons';
+import { CloseIcon, SendIcon, TerminalSmallIcon } from './icons';
+import { SectionCollapseToggle } from './SectionCollapseToggle';
 import { terminalOutputPrompt } from '../lib/terminal-output-prompt';
 import { AddCommandBookmark } from './AddCommandBookmark';
 import { theme } from '../lib/theme';
@@ -130,12 +131,17 @@ export function TaskShellSection(props: TaskShellSectionProps) {
   // A shell spawned while the section is user-collapsed ("Open terminal",
   // bookmarks, TaskRunButtons) would otherwise start running inside a hidden
   // row. The first growth past what the user collapsed re-expands it; they can
-  // collapse again if they want it hidden.
+  // collapse again if they want it hidden. All shells closing while collapsed
+  // (e.g. the last one exits on its own) clears the flag too, so a shell opened
+  // later never starts hidden behind a stale collapse.
   let previousShellCount = untrack(() => props.task.shellAgentIds.length);
   createEffect(() => {
     const count = shellCount();
     untrack(() => {
       if (count > previousShellCount && shellCollapsed()) {
+        setTaskSectionCollapsed(props.task.id, 'shell-section', false);
+      }
+      if (count === 0 && shellCollapsed()) {
         setTaskSectionCollapsed(props.task.id, 'shell-section', false);
       }
       previousShellCount = count;
@@ -206,39 +212,15 @@ export function TaskShellSection(props: TaskShellSectionProps) {
             no-shell task from ever writing the persisted flag (which would
             otherwise hide shells that only exist after the flag was set). */}
         <Show when={hasShell()}>
-          <button
-            type="button"
-            aria-expanded={!shellCollapsed()}
-            aria-controls={`${props.task.id}-shell-body`}
-            title={shellCollapsed() ? 'Show shell terminals' : 'Hide shell terminals'}
-            aria-label={shellCollapsed() ? 'Show shell terminals' : 'Hide shell terminals'}
-            onClick={() =>
+          <SectionCollapseToggle
+            collapsed={shellCollapsed}
+            controlsId={`${props.task.id}-shell-body`}
+            showLabel="Show shell terminals"
+            hideLabel="Hide shell terminals"
+            onToggle={() =>
               setTaskSectionCollapsed(props.task.id, 'shell-section', !shellCollapsed())
             }
-            style={{
-              display: 'flex',
-              'align-items': 'center',
-              'justify-content': 'center',
-              width: '18px',
-              height: '18px',
-              padding: '0',
-              background: 'transparent',
-              border: 'none',
-              'border-radius': 'var(--radius-sm)',
-              color: theme.fgMuted,
-              cursor: 'pointer',
-              'flex-shrink': '0',
-            }}
-          >
-            <ChevronDownAltIcon
-              size={12}
-              style={{
-                'flex-shrink': '0',
-                transform: shellCollapsed() ? 'rotate(-90deg)' : 'none',
-                transition: 'transform var(--motion-fast) var(--ease-out)',
-              }}
-            />
-          </button>
+          />
         </Show>
         <div
           ref={(el) => {

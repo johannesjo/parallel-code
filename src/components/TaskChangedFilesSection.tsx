@@ -21,7 +21,7 @@ import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import { SUPPORT_PANE_MIN_HEIGHT } from '../lib/layout-sizes';
 import { useFocusRegistration } from '../lib/focus-registration';
-import { ChevronDownAltIcon } from './icons';
+import { SectionCollapseToggle } from './SectionCollapseToggle';
 import type { Task } from '../store/types';
 import type { ChangedFile, CommitInfo } from '../ipc/types';
 import type { ChangeTourController } from '../lib/create-change-tour';
@@ -104,11 +104,13 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
       data-panel-focused={isPanelFocused(props.task.id, 'changed-files') ? 'true' : 'false'}
       style={{
         // `height: 100%` fills when the panel is an absorber (notes-split
-        // horizontal, 50/50 with notes; split-right without shells). `min-height`
-        // gives the content-sized case (split-right with shells) a usable
-        // default. The ResizablePanel wrapper caps unpinned auto-growth, so no
-        // cap here: it would stop an absorber or a dragged pin from growing.
-        height: '100%',
+        // horizontal, 50/50 with notes; split-right without shells); collapsed
+        // the section stacks as a plain column, so the header row is
+        // content-sized. `min-height` gives the content-sized case (split-right
+        // with shells) a usable default. The ResizablePanel wrapper caps
+        // unpinned auto-growth, so no cap here: it would stop an absorber or a
+        // dragged pin from growing.
+        height: filesCollapsed() ? undefined : '100%',
         'min-height': filesCollapsed() ? undefined : `${SUPPORT_PANE_MIN_HEIGHT}px`,
         'min-width': '0',
         background: theme.taskPanelBg,
@@ -118,37 +120,15 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
       onPointerDown={focusChangedFilesPanel}
     >
       <div class="task-pane-heading" style={{ 'font-size': sf(11) }}>
-        <button
-          type="button"
-          aria-expanded={!filesCollapsed()}
-          aria-controls={`${props.task.id}-changed-files-body`}
-          title={filesCollapsed() ? 'Show changed files' : 'Hide changed files'}
-          aria-label={filesCollapsed() ? 'Show changed files' : 'Hide changed files'}
-          onClick={() => setTaskSectionCollapsed(props.task.id, 'changed-files', !filesCollapsed())}
-          style={{
-            display: 'flex',
-            'align-items': 'center',
-            'justify-content': 'center',
-            width: '18px',
-            height: '18px',
-            padding: '0',
-            background: 'transparent',
-            border: 'none',
-            'border-radius': 'var(--radius-sm)',
-            color: 'inherit',
-            cursor: 'pointer',
-            'flex-shrink': '0',
-          }}
-        >
-          <ChevronDownAltIcon
-            size={12}
-            style={{
-              'flex-shrink': '0',
-              transform: filesCollapsed() ? 'rotate(-90deg)' : 'none',
-              transition: 'transform var(--motion-fast) var(--ease-out)',
-            }}
-          />
-        </button>
+        <SectionCollapseToggle
+          collapsed={filesCollapsed}
+          controlsId={`${props.task.id}-changed-files-body`}
+          showLabel="Show changed files"
+          hideLabel="Hide changed files"
+          onToggle={() =>
+            setTaskSectionCollapsed(props.task.id, 'changed-files', !filesCollapsed())
+          }
+        />
         <span
           title={headingLabel()}
           style={{
@@ -245,9 +225,9 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
         </Show>
         {/* A grid row gives the list's `height: 100%` a definite size even when
           the section is content-sized (focus-mode side column without shells);
-          otherwise the list grows past the section and its footer is clipped. */}
+          otherwise the list grows past the section and its footer is clipped.
+          No id here: the collapse wrapper above is the aria-controls target. */}
         <div
-          id={`${props.task.id}-changed-files-body`}
           style={{
             flex: '1',
             overflow: 'hidden',
@@ -292,10 +272,12 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
                 id="change-tour"
                 // A tour already generating or ready means the user found it, and
                 // one of a diff the agent is still writing would soon be stale.
+                // Collapsed hides the anchor, so the hint waits for re-expansion.
                 when={
                   props.isActive &&
                   !props.tourDisabled &&
                   !isTaskWorking(props.task.id) &&
+                  !filesCollapsed() &&
                   !tour().loading() &&
                   tour().stops().length === 0
                 }

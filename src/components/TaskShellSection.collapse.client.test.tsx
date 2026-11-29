@@ -1,4 +1,4 @@
-import { produce } from 'solid-js/store';
+import { createStore as createReactiveTask, produce } from 'solid-js/store';
 import type { SetStoreFunction } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -185,5 +185,41 @@ describe('TaskShellSection collapse', () => {
     expect((body as HTMLElement).style.display).toBe('none');
     expect(container.querySelector('.shell-toolbar-panel')).not.toBeNull();
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('35px');
+  });
+
+  it('re-expands when shells grow while collapsed and clears the flag when the last one closes', () => {
+    // A store-backed task so shellAgentIds changes stay reactive through the
+    // section's auto-expand effect, like the real TaskPanel passes them.
+    const [task, setTask] = createReactiveTask<Task>(makeTask(['shell-1']));
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(render(() => <TaskShellSection task={task} isActive />, container));
+
+    const toggle = () =>
+      container.querySelector<HTMLButtonElement>('[aria-controls="task-1-shell-body"]');
+    const initialToggle = toggle();
+    if (!initialToggle) throw new Error('collapse toggle not rendered');
+    initialToggle.click();
+    expect((container.querySelector('#task-1-shell-body') as HTMLElement).style.display).toBe(
+      'none',
+    );
+    expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBe(1);
+
+    // Growth past what the user collapsed re-expands the section and deletes
+    // the flag.
+    setTask('shellAgentIds', ['shell-1', 'shell-2']);
+    expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
+    expect((container.querySelector('#task-1-shell-body') as HTMLElement).style.display).toBe(
+      'grid',
+    );
+
+    // The last shell exiting on its own also clears the flag, so a shell
+    // opened later never starts hidden; without shells the section is
+    // toolbar-only again.
+    setTask('shellAgentIds', []);
+    expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
+    expect(toggle()).toBeNull();
+    expect(container.querySelector('.shell-toolbar-panel')).not.toBeNull();
+    expect(container.querySelector('.shell-terminals-row')).toBeNull();
   });
 });

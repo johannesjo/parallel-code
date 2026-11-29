@@ -21,19 +21,26 @@ export const SUPPORT_PANE_MIN_HEIGHT = 100;
  *  1px border under it. */
 export const COLLAPSED_SECTION_MIN_HEIGHT = 31;
 
-/** Vertical floor of the notes/changed-files zone in stack mode: the largest
- *  floor its current panes still need. A collapsed pane contributes only its
- *  header row (its body is hidden), an expanded notes pane keeps its content
- *  floor (tour footer included), and an expanded changed-files pane keeps the
- *  support-pane floor because its heading, banners and footer cannot shrink
- *  (only the file list scrolls). The zone is absent without git. */
+/** Vertical floor of the notes/changed-files zone: the sum of what its current
+ *  panes still need, because every state but both-expanded stacks the panes as
+ *  a plain column (the horizontal nested split only renders when both sides
+ *  are expanded). A collapsed pane contributes only its header row (its body
+ *  is hidden), an expanded notes pane keeps its content floor (tour footer
+ *  included), and an expanded changed-files pane keeps the support-pane floor
+ *  because its heading, banners and footer cannot shrink (only the file list
+ *  scrolls). Without git only the changed-files pane is absent; notes still
+ *  renders. */
 export function notesFilesZoneFloor(opts: {
   notesCollapsed: boolean;
   filesCollapsed: boolean;
   gitUnavailable: boolean;
   expandedNotesFloor: number;
 }): number {
-  const notesFloor = opts.notesCollapsed ? COLLAPSED_SECTION_MIN_HEIGHT : opts.expandedNotesFloor;
-  const filesFloor = opts.gitUnavailable || opts.filesCollapsed ? 0 : SUPPORT_PANE_MIN_HEIGHT;
-  return Math.max(notesFloor, filesFloor);
+  if (opts.gitUnavailable) {
+    return opts.notesCollapsed ? COLLAPSED_SECTION_MIN_HEIGHT : opts.expandedNotesFloor;
+  }
+  if (opts.notesCollapsed && opts.filesCollapsed) return 2 * COLLAPSED_SECTION_MIN_HEIGHT;
+  if (opts.notesCollapsed) return COLLAPSED_SECTION_MIN_HEIGHT + SUPPORT_PANE_MIN_HEIGHT;
+  if (opts.filesCollapsed) return COLLAPSED_SECTION_MIN_HEIGHT + opts.expandedNotesFloor;
+  return opts.expandedNotesFloor;
 }
