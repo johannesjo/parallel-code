@@ -3753,6 +3753,14 @@ html:is(
   color: var(--fg) !important;
 }
 
+/* The section collapse chevron shares the toolbar buttons' hover intent, so the
+   affordance reads as clickable in every look. */
+.section-collapse-toggle:hover {
+  opacity: 1;
+  color: var(--fg);
+  background: var(--bg-hover);
+}
+
 .shell-bookmark-button {
   appearance: none;
   background: transparent;

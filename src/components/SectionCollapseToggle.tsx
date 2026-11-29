@@ -19,11 +19,26 @@ export function SectionCollapseToggle(props: {
   return (
     <button
       type="button"
+      class="section-collapse-toggle"
       aria-expanded={!props.collapsed()}
       aria-controls={props.controlsId}
       title={props.collapsed() ? props.showLabel : props.hideLabel}
       aria-label={props.collapsed() ? props.showLabel : props.hideLabel}
-      onClick={() => props.onToggle()}
+      onClick={() => {
+        const controlsId = props.controlsId;
+        props.onToggle();
+        // Toggling reparents the section body — the panel tree rebuilds around
+        // the header — and Chromium drops native focus when an element moves,
+        // which would let TaskPanel's setTimeout(0) auto-focus steal the
+        // keyboard (the section no longer contains the focus it had). Solid
+        // flushes DOM in the microtask, so the replacement toggle is findable
+        // by aria-controls; restoring it here beats that timer.
+        queueMicrotask(() => {
+          if (document.activeElement === document.body) {
+            document.querySelector<HTMLElement>(`button[aria-controls="${controlsId}"]`)?.focus();
+          }
+        });
+      }}
       onPointerDown={(event) => event.stopPropagation()}
       style={{
         display: 'flex',

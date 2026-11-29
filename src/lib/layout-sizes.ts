@@ -17,9 +17,10 @@ export const CANVAS_MIN_WIDTH = 320;
  *  arriving never resizes the terminal below; a divider drag still pins more. */
 export const SUPPORT_PANE_MIN_HEIGHT = 100;
 
-/** Floor of a collapsed task-panel section: its 30px header row plus the
- *  1px border under it. */
-export const COLLAPSED_SECTION_MIN_HEIGHT = 31;
+/** Floor of a collapsed task-panel section: its header row. `.task-pane-heading`
+ *  is a border-box 30px row in the default looks but 32px under the
+ *  parallel-code look; 32 covers both — 31 clipped that header by 1px. */
+export const COLLAPSED_SECTION_MIN_HEIGHT = 32;
 
 /** Vertical floor of the notes/changed-files zone: the sum of what its current
  *  panes still need, because every state but both-expanded stacks the panes as

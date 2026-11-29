@@ -84,6 +84,8 @@ vi.mock('./core', async () => {
     set projects(next) {
       mockProjects = next;
     },
+    // closeShell's collapsed-shell-section guard reads the flag from here.
+    panelUserSize: {},
     availableAgents: [],
     preferUiMode: false,
     disableClaudeUiMode: false,

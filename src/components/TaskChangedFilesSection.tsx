@@ -112,12 +112,19 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
         // dragged pin from growing.
         height: filesCollapsed() ? undefined : '100%',
         'min-height': filesCollapsed() ? undefined : `${SUPPORT_PANE_MIN_HEIGHT}px`,
+        // A stacked column must not shrink the collapsed header below its
+        // floor when an ancestor look gives `.focusable-panel` overflow hidden.
+        'flex-shrink': filesCollapsed() ? '0' : undefined,
         'min-width': '0',
         background: theme.taskPanelBg,
         display: 'flex',
         'flex-direction': 'column',
       }}
-      onPointerDown={focusChangedFilesPanel}
+      onPointerDown={() => {
+        // Same guard as the notes header: a collapsed section is not a
+        // keyboard target, so its header click must not claim panel focus.
+        if (!filesCollapsed()) focusChangedFilesPanel();
+      }}
     >
       <div class="task-pane-heading" style={{ 'font-size': sf(11) }}>
         <SectionCollapseToggle

@@ -127,6 +127,14 @@ export function TaskShellSection(props: TaskShellSectionProps) {
   // hides the terminals row independently of the empty state above, leaving
   // only the 35px toolbar row.
   const shellCollapsed = () => isTaskSectionCollapsed(props.task.id, 'shell-section');
+  // Dispatching a bookmark from the collapsed toolbar must reveal where it
+  // runs: the reuse path writes into an existing shell without spawning, so
+  // the growth effect below never fires and the command would run out of
+  // sight. (Spawning paths expand through that effect.)
+  const runBookmark = (command: string) => {
+    if (shellCollapsed()) setTaskSectionCollapsed(props.task.id, 'shell-section', false);
+    runBookmarkInTask(props.task.id, command);
+  };
 
   // A shell spawned while the section is user-collapsed ("Open terminal",
   // bookmarks, TaskRunButtons) would otherwise start running inside a hidden
@@ -206,8 +214,16 @@ export function TaskShellSection(props: TaskShellSectionProps) {
         background: 'transparent',
       }}
     >
-      {/* The collapse toggle and the layout menu sit outside the scrolling toolbar so many bookmarks can't push them out of reach. */}
-      <div style={{ display: 'flex', 'align-items': 'center', 'flex-shrink': '0', gap: '4px' }}>
+      {/* The collapse toggle and the layout menu sit outside the scrolling toolbar so many bookmarks can't push them out of reach. The 5px inset matches the toolbar panel's own left padding, so the chevron aligns with the buttons. */}
+      <div
+        style={{
+          display: 'flex',
+          'align-items': 'center',
+          'flex-shrink': '0',
+          gap: '4px',
+          'padding-left': '5px',
+        }}
+      >
         {/* Nothing to collapse without shells: hiding the toggle keeps a
             no-shell task from ever writing the persisted flag (which would
             otherwise hide shells that only exist after the flag was set). */}
@@ -254,7 +270,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                 spawnShellForTask(props.task.id);
               } else {
                 const bm = projectBookmarks()[idx - 1];
-                if (bm) runBookmarkInTask(props.task.id, bm.command);
+                if (bm) runBookmark(bm.command);
               }
             }
           }}
@@ -297,7 +313,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                   e.stopPropagation();
                   setActiveTask(props.task.id);
                   setTaskFocusedPanel(props.task.id, `shell-toolbar:${i() + 1}`);
-                  runBookmarkInTask(props.task.id, bookmark.command);
+                  runBookmark(bookmark.command);
                 }}
                 tabIndex={-1}
                 title={bookmark.command}
@@ -428,6 +444,11 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                     isShell
                     bookmarksEnabled={false}
                     isFocused={isShellPanelFocused()}
+                    // Collapsed shells are display:none: drop their WebGL
+                    // context like hidden tab panes in TaskAITerminal, so
+                    // hidden terminals don't hold contexts against Chromium's
+                    // cap. undefined reads as visible; explicit false disables.
+                    visible={!shellCollapsed()}
                     command={launch?.command ?? ''}
                     args={launch?.args ?? ['-l']}
                     envFile={launch?.envFile}

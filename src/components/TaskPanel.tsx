@@ -128,11 +128,12 @@ const CHANGED_FILES_PANEL_AUTO_MAX = 'min(300px, 33vh, 20%)';
 const NOTES_PANEL_AUTO_MAX = 'min(400px, 33vh)';
 const CARDS_PANEL_AUTO_MAX = '45%';
 const NOTES_SPLIT_DEFAULT = 'min(240px, 25vh, 15%)';
-// A user-collapsed notes/changed-files section shows only its heading row: the
-// 30px `.task-pane-heading` minimum plus its 1px bottom border. The collapsed
-// shell floor (35px toolbar) comes from `shellSectionMinHeight` itself. The
-// horizontal notes-split never renders collapsed children — it only mounts
-// when both sides are expanded — so it needs no width-floor variant.
+// A user-collapsed notes/changed-files section shows only its heading row, at
+// the shared COLLAPSED_SECTION_MIN_HEIGHT floor (32px covers both the default
+// looks' 30px border-box heading and the parallel-code look's 32px one). The
+// collapsed shell floor (35px toolbar) comes from `shellSectionMinHeight`
+// itself. The horizontal notes-split never renders collapsed children — it
+// only mounts when both sides are expanded — so it needs no width-floor variant.
 // The split side column's shells take only what the panes above leave, so with
 // shells cards, changed files and notes together start at most ~60% of it
 // (more only on a short column, where their minimum heights take over).
@@ -479,10 +480,12 @@ export function TaskPanel(props: TaskPanelProps) {
   // the changed files are not rendered beside it (both collapsed, or no git).
   const notesFilesZoneCollapsed = () =>
     notesCollapsed() && (changedFilesCollapsed() || isGitUnavailable());
-  // Vertical floor of the notes/files zone: the largest floor its panes still
-  // need. A collapsed pane contributes only its header row (its body is
-  // display:none); an expanded changed-files pane cannot shrink below the
-  // support floor (only its list scrolls), so a short column never clips it.
+  // Vertical floor of the notes/files zone: floors add when the zone stacks a
+  // collapsed header above an expanded pane, so every state but both-expanded
+  // sums what its panes still need (see notesFilesZoneFloor). A collapsed pane
+  // contributes only its header row (its body is display:none); an expanded
+  // changed-files pane cannot shrink below the support floor (only its list
+  // scrolls), so a short column never clips it.
   const notesFilesZoneMinHeight = () =>
     notesFilesZoneFloor({
       notesCollapsed: notesCollapsed(),
@@ -892,8 +895,9 @@ export function TaskPanel(props: TaskPanelProps) {
   // split-right tree but a min-width in the stack-mode inner horizontal split.
   // The horizontal split only mounts while both sides are expanded (any
   // collapse stacks them as a plain column instead), so a collapsed cell never
-  // needs a horizontal variant: the 31px header floor applies vertically and
-  // the expanded floors clamp the split's widths exactly as on main.
+  // needs a horizontal variant: the collapsed-section header floor applies
+  // vertically and the expanded floors clamp the split's widths exactly as on
+  // main.
   // In the split-right vertical tree, shell absorbs; without shells changed
   // files do. In the horizontal split both children absorb (50/50 default).
   const notesChild: PanelChild = {
@@ -908,9 +912,10 @@ export function TaskPanel(props: TaskPanelProps) {
     // In the split column the shells absorb all free height, so content-sized
     // notes would leave the first terminal nearly the whole column. Give
     // notes a modest start instead; ignored where notes absorb (stack mode).
-    // Collapsed notes stay content-sized so no blank band opens around it.
+    // Collapsed notes stay content-sized so no blank band opens around it,
+    // and a collapsed shell section sizes notes like the empty-shell state.
     get defaultSize() {
-      return !notesCollapsed() && props.task.shellAgentIds.length > 0
+      return !notesCollapsed() && props.task.shellAgentIds.length > 0 && !shellCollapsed()
         ? NOTES_SPLIT_DEFAULT
         : undefined;
     },
@@ -936,8 +941,9 @@ export function TaskPanel(props: TaskPanelProps) {
     resizeLabel: 'Resize cards panel',
     minSize: 80,
     get maxAutoSize() {
-      // Cards show only in the split column.
-      return props.task.shellAgentIds.length > 0
+      // Cards show only in the split column; a collapsed shell section caps
+      // them like the empty-shell state.
+      return props.task.shellAgentIds.length > 0 && !shellCollapsed()
         ? CARDS_PANEL_AUTO_MAX_WITH_SHELLS
         : CARDS_PANEL_AUTO_MAX;
     },

@@ -471,7 +471,11 @@ export function ResizablePanel(props: ResizablePanelProps) {
    *  side, neither side can grow or shrink, so a visible handle would be a
    *  no-op trap for the user. If the noPin side is itself the absorber, the
    *  other side's override still drives a visible drag (the absorber shrinks
-   *  via flex:1 1 0), so the handle stays. */
+   *  via flex:1 1 0), so the handle stays. The same trap sits beyond a noPin
+   *  side when the sole absorber lies on the far side of the handle: the
+   *  drag then trades space between panes the grip is not between, while the
+   *  grip itself cannot follow the pointer (a noPin left pins everything
+   *  above the handle, a noPin right everything below), so it hides too. */
   function isHandleInert(handleIdx: number): boolean {
     const left = props.children[handleIdx];
     const right = props.children[handleIdx + 1];
@@ -482,6 +486,9 @@ export function ResizablePanel(props: ResizablePanelProps) {
     const sole = absorberSet().size === 1;
     if (sole && leftNoPin && !isAbsorber(left.id) && isAbsorber(right.id)) return true;
     if (sole && rightNoPin && !isAbsorber(right.id) && isAbsorber(left.id)) return true;
+    const absorberIdx = props.children.findIndex((c) => isAbsorber(c.id));
+    if (sole && leftNoPin && absorberIdx > handleIdx) return true;
+    if (sole && rightNoPin && absorberIdx < handleIdx) return true;
     return false;
   }
 

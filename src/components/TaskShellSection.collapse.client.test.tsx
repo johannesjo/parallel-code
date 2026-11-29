@@ -4,7 +4,7 @@ import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../store/types';
 import { TaskShellSection } from './TaskShellSection';
-import { store } from '../store/store';
+import { setTaskSectionCollapsed, store } from '../store/store';
 
 const { terminalProps, invoke } = vi.hoisted(() => ({
   terminalProps: [] as Record<string, unknown>[],
@@ -211,6 +211,14 @@ describe('TaskShellSection collapse', () => {
     expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
     expect((container.querySelector('#task-1-shell-body') as HTMLElement).style.display).toBe(
       'grid',
+    );
+
+    // Collapse again so the shrink below exercises the count===0 clear itself
+    // instead of riding on the growth expansion's already-cleared flag.
+    setTaskSectionCollapsed('task-1', 'shell-section', true);
+    expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBe(1);
+    expect((container.querySelector('#task-1-shell-body') as HTMLElement).style.display).toBe(
+      'none',
     );
 
     // The last shell exiting on its own also clears the flag, so a shell

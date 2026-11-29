@@ -115,10 +115,18 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
         // stacks as a plain column, so the header row is content-sized.
         height: notesCollapsed() ? undefined : '100%',
         'min-height': notesCollapsed() ? undefined : `${notesMinHeight(props.task)}px`,
+        // A stacked column must not shrink the collapsed header below its
+        // floor when an ancestor look gives `.focusable-panel` overflow hidden.
+        'flex-shrink': notesCollapsed() ? '0' : undefined,
         display: 'flex',
         'flex-direction': 'column',
       }}
-      onPointerDown={() => setTaskFocusedPanel(props.task.id, 'notes')}
+      onPointerDown={() => {
+        // The collapsed header still shows, but the navigation grid no longer
+        // lists the section: clicking it must not write focusedPanel or paint
+        // data-panel-focused on a panel the keyboard cannot reach.
+        if (!notesCollapsed()) setTaskFocusedPanel(props.task.id, 'notes');
+      }}
     >
       <div class="task-pane-heading" style={{ 'font-size': sf(11) }}>
         <SectionCollapseToggle
