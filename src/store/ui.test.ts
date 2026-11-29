@@ -67,6 +67,10 @@ vi.mock('./focused-panel', () => ({
   setTaskFocusedPanel: mocks.setTaskFocusedPanel,
   isShellPanel: (panel: string) => panel.startsWith('shell:'),
   isShellToolbarPanel: (panel: string) => panel.startsWith('shell-toolbar:'),
+  // The real read over the harness store (panelUserSize is part of the mock
+  // harness above), so collapse tests exercise the actual key format.
+  isTaskSectionCollapsed: (taskId: string, section: string) =>
+    mockStore.panelUserSize[`task:${taskId}:collapsed:${section}`] !== undefined,
 }));
 
 vi.mock('../lib/ipc', () => ({
@@ -86,14 +90,13 @@ import {
   getPanelUserSize,
   setPanelUserSize,
   deletePanelUserSize,
-  isTaskSectionCollapsed,
   setTaskSectionCollapsed,
   setArchivedChildrenShown,
   setProjectTasksCollapsed,
   setProjectsCollapsed,
   setTerminalScreenReaderMode,
 } from './ui';
-
+import { isTaskSectionCollapsed } from './focused-panel';
 beforeEach(() => {
   const harness = expectDefined(core.harness, 'mock store harness');
   mockStore = harness.reset({

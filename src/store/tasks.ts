@@ -24,7 +24,7 @@ import { effectiveAgentId } from './agent-select';
 import { saveState } from './persistence';
 import { MAX_PROMPT_HISTORY, promptHistoryOf } from '../lib/prompt-history';
 import type { TeleportTarget } from '../lib/claude-session-url';
-import { setTaskFocusedPanel, shellPanelId } from './focused-panel';
+import { setTaskFocusedPanel, shellPanelId, isTaskSectionCollapsed } from './focused-panel';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
   isProgramShell,
@@ -1228,13 +1228,6 @@ export function runBookmarkInTask(taskId: string, command: string): void {
   spawnShellForTask(taskId, command);
 }
 
-/** Whether the task's shell section is user-collapsed. The key format is owned
- *  by ui.ts's isTaskSectionCollapsed; importing ui here would cycle
- *  (tasks → ui → navigation → tasks), so the read stays local. */
-function shellSectionCollapsed(taskId: string): boolean {
-  return store.panelUserSize[`task:${taskId}:collapsed:shell-section`] !== undefined;
-}
-
 export async function closeShell(taskId: string, shellId: string): Promise<void> {
   const closedIndex = store.tasks[taskId]?.shellAgentIds.indexOf(shellId) ?? -1;
   // Closing a run is a stop: a killed Windows process exits non-zero with no signal.
@@ -1257,7 +1250,7 @@ export async function closeShell(taskId: string, shellId: string): Promise<void>
 
   // A collapsed section hides the surviving shells and its grid rows, so the
   // keyboard must not be driven onto one: leave the user's focus where it is.
-  if (closedIndex >= 0 && !shellSectionCollapsed(taskId)) {
+  if (closedIndex >= 0 && !isTaskSectionCollapsed(taskId, 'shell-section')) {
     const remaining = store.tasks[taskId]?.shellAgentIds.length ?? 0;
     if (remaining === 0) {
       setTaskFocusedPanel(taskId, 'shell-toolbar:0');

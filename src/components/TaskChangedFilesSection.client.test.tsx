@@ -1,27 +1,17 @@
-import { produce } from 'solid-js/store';
-import type { SetStoreFunction } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../store/types';
 import { UNCOMMITTED_SELECTION } from './CommitNavBar';
 import { createChangeTour } from '../lib/create-change-tour';
+import { collapseStoreMock } from './test-helpers/collapse-store-mock';
 import { TaskChangedFilesSection } from './TaskChangedFilesSection';
 
-// The mock factory builds its own Solid store; these refs hand it to the tests
-// (the real '../store/store' module exports neither name directly).
-const mockPanel = vi.hoisted(() => ({
-  panelUserSize: null as unknown as Record<string, number>,
-  setPanelUserSize: null as unknown as SetStoreFunction<Record<string, number>>,
-}));
-
-// The mock mirrors the real accessors over a real Solid store so a toggle
-// click round-trips through panelUserSize reactively, exactly like ui.ts does.
+// The shared mock mirrors the real accessors over a real Solid store (owned
+// by ./test-helpers/collapse-store-mock, one instance per test file) so a
+// toggle click round-trips through panelUserSize reactively, exactly like
+// ui.ts does.
 vi.mock('../store/store', async () => {
-  const { createStore, produce } = await import('solid-js/store');
-  const [panelUserSize, setPanelUserSize] = createStore<Record<string, number>>({});
-  mockPanel.panelUserSize = panelUserSize;
-  mockPanel.setPanelUserSize = setPanelUserSize;
-  const keyFor = (taskId: string, section: string) => `task:${taskId}:collapsed:${section}`;
+  const { collapseStoreMock } = await import('./test-helpers/collapse-store-mock');
   return {
     store: {},
     getProject: () => undefined,
@@ -31,19 +21,10 @@ vi.mock('../store/store', async () => {
     openCanvasDocument: vi.fn(),
     registerFocusFn: vi.fn(),
     unregisterFocusFn: vi.fn(),
-    panelUserSize,
-    setPanelUserSize,
-    isTaskSectionCollapsed: (taskId: string, section: string) =>
-      mockPanel.panelUserSize[keyFor(taskId, section)] !== undefined,
-    setTaskSectionCollapsed: (taskId: string, section: string, collapsed: boolean) => {
-      if (collapsed) setPanelUserSize(keyFor(taskId, section), 1);
-      else
-        setPanelUserSize(
-          produce((sizes: Record<string, number>) => {
-            Reflect.deleteProperty(sizes, keyFor(taskId, section));
-          }),
-        );
-    },
+    panelUserSize: collapseStoreMock.panelUserSize,
+    setPanelUserSize: collapseStoreMock.setPanelUserSize,
+    isTaskSectionCollapsed: collapseStoreMock.isTaskSectionCollapsed,
+    setTaskSectionCollapsed: collapseStoreMock.setTaskSectionCollapsed,
   };
 });
 vi.mock('../store/taskStatus', () => ({ isTaskWorking: () => false }));
@@ -70,11 +51,7 @@ const disposers: Array<() => void> = [];
 afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();
   document.body.replaceChildren();
-  mockPanel.setPanelUserSize(
-    produce((sizes: Record<string, number>) => {
-      for (const key of Object.keys(sizes)) Reflect.deleteProperty(sizes, key);
-    }),
-  );
+  collapseStoreMock.reset();
 });
 
 function makeTask(): Task {
@@ -154,7 +131,7 @@ describe('TaskChangedFilesSection collapse', () => {
     expect(container.textContent).toContain('No changes yet');
     expect(toggle.isConnected).toBe(true);
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('');
-    expect(mockPanel.panelUserSize['task:task-1:collapsed:changed-files']).toBe(1);
+    expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:changed-files']).toBe(1);
   });
 
   it('restores the body in its old position and deletes the key when expanded', () => {
@@ -170,7 +147,7 @@ describe('TaskChangedFilesSection collapse', () => {
     expect(body.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(container.textContent).toContain('Uncommitted changes only');
     expect(container.querySelector('.test-tour')).not.toBeNull();
-    expect(mockPanel.panelUserSize['task:task-1:collapsed:changed-files']).toBeUndefined();
+    expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:changed-files']).toBeUndefined();
   });
 
   it('keeps count callbacks flowing while collapsed (hidden, not unmounted)', () => {
@@ -178,7 +155,7 @@ describe('TaskChangedFilesSection collapse', () => {
     // freeze TaskPanel's changedFileCount at 0 (it gates the tour and the
     // CardLine walkthrough). ChangedFilesList is hidden but mounted, so its
     // reporting callback fires on the hidden mount too.
-    mockPanel.setPanelUserSize('task:task-1:collapsed:changed-files', 1);
+    collapseStoreMock.setPanelUserSize('task:task-1:collapsed:changed-files', 1);
     const onFilesChange = vi.fn();
     renderFiles(null, false, onFilesChange);
 

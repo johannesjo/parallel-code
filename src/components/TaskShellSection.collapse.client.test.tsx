@@ -1,8 +1,8 @@
-import { createStore as createReactiveTask, produce } from 'solid-js/store';
-import type { SetStoreFunction } from 'solid-js/store';
+import { createStore as createReactiveTask } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../store/types';
+import { collapseStoreMock } from './test-helpers/collapse-store-mock';
 import { TaskShellSection } from './TaskShellSection';
 import { setTaskSectionCollapsed, store } from '../store/store';
 
@@ -11,22 +11,12 @@ const { terminalProps, invoke } = vi.hoisted(() => ({
   invoke: vi.fn(),
 }));
 
-// The mock factory builds its own Solid store; these refs hand it to the tests
-// (the real '../store/store' module exports neither name directly).
-const mockPanel = vi.hoisted(() => ({
-  panelUserSize: null as unknown as Record<string, number>,
-  setPanelUserSize: null as unknown as SetStoreFunction<Record<string, number>>,
-}));
-
-// Same mock surface as TaskShellSection.client.test.tsx, plus the section
-// collapse accessors mirroring ui.ts over a real Solid store so clicks round-
-// trip through panelUserSize reactively.
+// Same mock surface as TaskShellSection.client.test.tsx, with the section
+// collapse accessors shared via ./test-helpers/collapse-store-mock (a real
+// Solid store at that module's scope, so clicks round-trip through
+// panelUserSize reactively and one owner holds the key format).
 vi.mock('../store/store', async () => {
-  const { createStore, produce } = await import('solid-js/store');
-  const [panelUserSize, setPanelUserSize] = createStore<Record<string, number>>({});
-  mockPanel.panelUserSize = panelUserSize;
-  mockPanel.setPanelUserSize = setPanelUserSize;
-  const keyFor = (taskId: string, section: string) => `task:${taskId}:collapsed:${section}`;
+  const { collapseStoreMock } = await import('./test-helpers/collapse-store-mock');
   return {
     store: {
       focusMode: false,
@@ -52,19 +42,10 @@ vi.mock('../store/store', async () => {
     isPanelFocusedPrefix: () => false,
     getTaskShellLayout: () => 'row',
     setTaskShellAutoLayout: vi.fn(),
-    panelUserSize,
-    setPanelUserSize,
-    isTaskSectionCollapsed: (taskId: string, section: string) =>
-      mockPanel.panelUserSize[keyFor(taskId, section)] !== undefined,
-    setTaskSectionCollapsed: (taskId: string, section: string, collapsed: boolean) => {
-      if (collapsed) mockPanel.setPanelUserSize(keyFor(taskId, section), 1);
-      else
-        mockPanel.setPanelUserSize(
-          produce((sizes: Record<string, number>) => {
-            Reflect.deleteProperty(sizes, keyFor(taskId, section));
-          }),
-        );
-    },
+    panelUserSize: collapseStoreMock.panelUserSize,
+    setPanelUserSize: collapseStoreMock.setPanelUserSize,
+    isTaskSectionCollapsed: collapseStoreMock.isTaskSectionCollapsed,
+    setTaskSectionCollapsed: collapseStoreMock.setTaskSectionCollapsed,
   };
 });
 vi.mock('../store/staged-prompt', () => ({ stageTaskPrompt: vi.fn() }));
@@ -84,11 +65,7 @@ afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();
   document.body.replaceChildren();
   terminalProps.length = 0;
-  mockPanel.setPanelUserSize(
-    produce((sizes: Record<string, number>) => {
-      for (const key of Object.keys(sizes)) Reflect.deleteProperty(sizes, key);
-    }),
-  );
+  collapseStoreMock.reset();
   vi.clearAllMocks();
 });
 
@@ -141,7 +118,7 @@ describe('TaskShellSection collapse', () => {
     expect((body as HTMLElement).style.display).toBe('none');
     expect(container.querySelector('.shell-toolbar-panel')).not.toBeNull();
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('35px');
-    expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBe(1);
+    expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:shell-section']).toBe(1);
     expect(terminalProps).toHaveLength(1); // no terminal remounted meanwhile
   });
 
@@ -154,7 +131,7 @@ describe('TaskShellSection collapse', () => {
     const body = container.querySelector('#task-1-shell-body');
     expect(body).not.toBeNull();
     expect((body as HTMLElement).style.display).toBe('grid');
-    expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
+    expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
     // CSS-hide instead of unmount: not even one remount across the round-trip.
     expect(terminalProps).toHaveLength(1);
   });
@@ -168,14 +145,14 @@ describe('TaskShellSection collapse', () => {
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('35px');
     // No way to persist the flag from a shell-less task, so a shell opened
     // later always starts expanded.
-    mockPanel.setPanelUserSize('task:task-1:collapsed:shell-section', 1);
+    collapseStoreMock.setPanelUserSize('task:task-1:collapsed:shell-section', 1);
     expect(container.querySelector('.shell-terminals-row')).toBeNull();
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('35px');
     expect(container.querySelector('.shell-toolbar-panel')).not.toBeNull();
   });
 
   it('keeps the toolbar-only state for open shells collapsed by a stored flag', () => {
-    mockPanel.setPanelUserSize('task:task-1:collapsed:shell-section', 1);
+    collapseStoreMock.setPanelUserSize('task:task-1:collapsed:shell-section', 1);
     const { container, toggle } = renderShell(['shell-1']);
     if (!toggle) throw new Error('collapse toggle not rendered');
 
@@ -203,12 +180,12 @@ describe('TaskShellSection collapse', () => {
     expect((container.querySelector('#task-1-shell-body') as HTMLElement).style.display).toBe(
       'none',
     );
-    expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBe(1);
+    expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:shell-section']).toBe(1);
 
     // Growth past what the user collapsed re-expands the section and deletes
     // the flag.
     setTask('shellAgentIds', ['shell-1', 'shell-2']);
-    expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
+    expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
     expect((container.querySelector('#task-1-shell-body') as HTMLElement).style.display).toBe(
       'grid',
     );
@@ -216,7 +193,7 @@ describe('TaskShellSection collapse', () => {
     // Collapse again so the shrink below exercises the count===0 clear itself
     // instead of riding on the growth expansion's already-cleared flag.
     setTaskSectionCollapsed('task-1', 'shell-section', true);
-    expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBe(1);
+    expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:shell-section']).toBe(1);
     expect((container.querySelector('#task-1-shell-body') as HTMLElement).style.display).toBe(
       'none',
     );
@@ -225,7 +202,7 @@ describe('TaskShellSection collapse', () => {
     // opened later never starts hidden; without shells the section is
     // toolbar-only again.
     setTask('shellAgentIds', []);
-    expect(mockPanel.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
+    expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
     expect(toggle()).toBeNull();
     expect(container.querySelector('.shell-toolbar-panel')).not.toBeNull();
     expect(container.querySelector('.shell-terminals-row')).toBeNull();

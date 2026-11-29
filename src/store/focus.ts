@@ -26,7 +26,7 @@ import {
   shellPanelIndex,
   triggerFocus,
 } from './focused-panel';
-import { isTaskSectionCollapsed } from './ui';
+import { isTaskSectionCollapsed } from './focused-panel';
 
 // Re-export panel/focus-registry helpers from their new home so existing
 // importers of './focus' keep working without a cycle through focused-panel.

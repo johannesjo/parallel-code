@@ -3,7 +3,12 @@ import { batch } from 'solid-js';
 import { produce, reconcile } from 'solid-js/store';
 import { store, setStore } from './core';
 import { setActiveTask } from './navigation';
-import { isShellPanel, isShellToolbarPanel, setTaskFocusedPanel } from './focused-panel';
+import {
+  isShellPanel,
+  isShellToolbarPanel,
+  setTaskFocusedPanel,
+  type TaskPanelSection,
+} from './focused-panel';
 import { closeBoard, closeProjectPages, projectPageOpen } from './project-pages';
 import type { LookPreset, AppearanceMode } from '../lib/look';
 import { osIsDark } from '../lib/os-appearance';
@@ -82,22 +87,16 @@ export function deletePanelUserSize(keys: string[]): void {
 // when a task closes (cleanup free). The key never collides with a drag pin —
 // ResizablePanel reads pins only as `${persistKey}:${childId}` and no
 // persistKey is `task:${id}:collapsed` — so the stale-pin self-heal never
-// touches it. As before, absence of the entry means the default state
+// touches it. The key format and its reactive read are owned by
+// focused-panel.ts (same seam as isShellToolbarPanel, chosen to keep the
+// store imports acyclic). Absence of the entry means the default state
 // (expanded); the entry itself is the user's choice.
-
-export type TaskPanelSection = 'notes' | 'changed-files' | 'shell-section';
-
-/** Reactive read: the section body shows while no collapse entry exists. */
-export function isTaskSectionCollapsed(taskId: string, section: TaskPanelSection): boolean {
-  return store.panelUserSize[`task:${taskId}:collapsed:${section}`] !== undefined;
-}
-
-/** Collapse stores 1; expanding deletes the key, so absence stays "expanded".
- *  Collapsing also drops the task's panel focus when it sits on the section
- *  being hidden, mirroring setProjectsCollapsed dropping a hidden project row:
- *  the keyboard must not keep driving a row the navigation grid no longer
- *  lists. Shell focus covers the `shell:N` terminals and the `shell-toolbar:N`
- *  strip; deleting the entry falls back to the task's default panel. */
+//
+// Collapsing also drops the task's panel focus when it sits on the section
+// being hidden, mirroring setProjectsCollapsed dropping a hidden project row:
+// the keyboard must not keep driving a row the navigation grid no longer
+// lists. Shell focus covers the `shell:N` terminals and the `shell-toolbar:N`
+// strip; deleting the entry falls back to the task's default panel.
 export function setTaskSectionCollapsed(
   taskId: string,
   section: TaskPanelSection,
