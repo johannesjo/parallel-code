@@ -76,6 +76,8 @@ vi.mock('./tasks', () => ({
 }));
 
 import {
+  buildMainGrid,
+  isAiTerminalPanel,
   navigateColumn,
   navigateRow,
   navigateTask,
@@ -90,6 +92,7 @@ import {
   unregisterAction,
   unregisterFocusFn,
 } from './focus';
+import { isShellPanel } from './focused-panel';
 import { showNotification } from './notification';
 
 function setTask(id: string, overrides: Record<string, unknown> = {}): void {
@@ -306,9 +309,10 @@ describe('focus navigation neighbor map', () => {
 
     navigateRow('down');
 
-    // The notes row and the shell toolbar/terminal rows are not keyboard
-    // targets while collapsed: ↓ walks straight into the AI terminal.
-    expect(mockStore.focusedPanel['task-1']).toBe('ai-terminal:agent-1');
+    // The notes row and the shell terminal rows are not keyboard targets while
+    // collapsed, but the toolbar stays visible and interactive, so ↓ lands on
+    // it before reaching the AI terminal.
+    expect(mockStore.focusedPanel['task-1']).toBe('shell-toolbar:0');
   });
 
   it('always enters the top-right panel when moving right from ai-terminal in split mode', () => {
@@ -429,6 +433,96 @@ describe('focus navigation neighbor map', () => {
     navigateRow('down');
 
     expect(mockStore.focusedPanel['task-1']).toBe('shell:0');
+  });
+});
+
+describe('collapsed-section grid invariants', () => {
+  // Every collapse combination across both task layouts. Sections keep their
+  // header on screen while collapsed, so the grid must keep the keyboard on
+  // panels that can actually receive it.
+  const collapseCombos = [
+    { label: 'none', collapsed: [] as string[] },
+    { label: 'notes', collapsed: ['notes'] },
+    { label: 'files', collapsed: ['changed-files'] },
+    { label: 'both', collapsed: ['notes', 'changed-files'] },
+    { label: 'shell', collapsed: ['shell-section'] },
+    { label: 'notes+shell', collapsed: ['notes', 'shell-section'] },
+    { label: 'files+shell', collapsed: ['changed-files', 'shell-section'] },
+    { label: 'notes+files+shell', collapsed: ['notes', 'changed-files', 'shell-section'] },
+  ];
+
+  function setCollapsed(sections: string[]): void {
+    for (const section of sections) {
+      mockStore.panelUserSize[`task:task-1:collapsed:${section}`] = 1;
+    }
+  }
+
+  describe.each([false, true])('%s mode', (split) => {
+    beforeEach(() => {
+      setTask('task-1', { shellAgentIds: ['shell-1'] });
+      mockStore.taskSplitMode['task-1'] = split;
+    });
+
+    describe.each(collapseCombos)('collapsed: $label', ({ collapsed }) => {
+      it('keeps the keyboard spine in the grid', () => {
+        setCollapsed(collapsed);
+        const grid = buildMainGrid('task-1');
+        const flat = grid.flat();
+        expect(grid.length).toBeGreaterThan(0);
+        for (const row of grid) expect(row.length).toBeGreaterThan(0);
+        expect(grid[0]).toContain('title');
+        // The AI terminal pane is always on screen; if the grid dropped it the
+        // arrows would strand on the recorded focus.
+        expect(flat.some((cell) => isAiTerminalPanel(cell))).toBe(true);
+        if (mockStore.showPromptInput) expect(flat).toContain('prompt');
+        // Collapsed sections are not keyboard targets. The shell toolbar is
+        // the exception: it stays visible and interactive while collapsed.
+        if (collapsed.includes('notes')) expect(flat).not.toContain('notes');
+        if (collapsed.includes('changed-files')) expect(flat).not.toContain('changed-files');
+        if (collapsed.includes('shell-section')) {
+          expect(flat.some((cell) => isShellPanel(cell))).toBe(false);
+        }
+      });
+
+      // The prompt is the bottom of the left column in both layouts: ↑ must
+      // always return to an AI terminal pane.
+      it('raises the prompt back onto an AI terminal', () => {
+        setCollapsed(collapsed);
+        mockStore.focusedPanel['task-1'] = 'prompt';
+        navigateRow('up');
+        expect(isAiTerminalPanel(mockStore.focusedPanel['task-1'])).toBe(true);
+      });
+
+      if (split) {
+        // The split left column is title / AI panes / prompt: two ↑ presses
+        // from the AI terminal must land on one of them whatever the right
+        // column looks like.
+        it('never strands the arrows on the AI terminal', () => {
+          setCollapsed(collapsed);
+          mockStore.focusedPanel['task-1'] = 'ai-terminal:agent-1';
+          navigateRow('up');
+          if (!['title', 'prompt'].includes(mockStore.focusedPanel['task-1'])) {
+            navigateRow('up');
+          }
+          expect(['title', 'prompt']).toContain(mockStore.focusedPanel['task-1']);
+        });
+      } else {
+        // The stack is a single column: ↑ from the AI terminal legitimately
+        // passes the toolbar and notes/files rows, but every press must stay
+        // inside the grid and the walk must end on the title.
+        it('walks up from the AI terminal to the title without stranding', () => {
+          setCollapsed(collapsed);
+          const grid = buildMainGrid('task-1');
+          const inGrid = (panel: string) => grid.some((row) => row.includes(panel));
+          mockStore.focusedPanel['task-1'] = 'ai-terminal:agent-1';
+          for (let presses = 0; mockStore.focusedPanel['task-1'] !== 'title'; presses++) {
+            expect(presses).toBeLessThan(grid.length);
+            navigateRow('up');
+            expect(inGrid(mockStore.focusedPanel['task-1'])).toBe(true);
+          }
+        });
+      }
+    });
   });
 });
 

@@ -135,7 +135,8 @@ function buildGrid(panelId: string): string[][] {
     : grid;
 }
 
-function buildMainGrid(panelId: string): string[][] {
+/** Exported for focus.test.ts grid invariants. */
+export function buildMainGrid(panelId: string): string[][] {
   const task = store.tasks[panelId];
   if (task) {
     const toolbarCols = shellToolbarPanels(task);
@@ -151,6 +152,9 @@ function buildMainGrid(panelId: string): string[][] {
 
     if (store.taskSplitMode[panelId]) {
       const grid: string[][] = [['title']];
+      // The left column (AI terminals + prompt) is the keyboard spine of the
+      // split layout: keep its rows in the grid however the right column
+      // collapses, or the arrows strand on the AI terminal.
       if (filesNavigable) grid.push([...aiCols, 'changed-files']);
       if (notesNavigable) grid.push([...aiCols, 'notes']);
 
@@ -166,7 +170,12 @@ function buildMainGrid(panelId: string): string[][] {
         rows.forEach((row, i) => {
           grid.push([...(i === rows.length - 1 ? bottomCols : aiCols), ...row]);
         });
-      } else if (shellsNavigable) {
+      } else {
+        // No shell rows to ride along in (none, or the section is collapsed):
+        // the toolbar stays visible and interactive, so it still anchors the
+        // right column — once paired with the AI panes, once with the bottom
+        // left cell, or the spine would lose the AI terminal and strand.
+        grid.push([...aiCols, ...toolbarCols]);
         grid.push([...bottomCols, ...toolbarCols]);
       }
       return grid;
@@ -178,8 +187,11 @@ function buildMainGrid(panelId: string): string[][] {
       ...(filesNavigable ? ['changed-files'] : []),
     ];
     if (notesFilesRow.length > 0) grid.push(notesFilesRow);
+    // The toolbar row is visible and interactive even while the shell section
+    // is collapsed, so it stays a keyboard target; only the shell terminal
+    // rows gate on the collapse.
+    grid.push(toolbarCols);
     if (shellsNavigable) {
-      grid.push(toolbarCols);
       grid.push(...shellRows(panelId, task.shellAgentIds.length));
     }
     grid.push(aiCols);
