@@ -19,11 +19,14 @@ import {
   getTaskFocusedPanel,
   isAiTerminalPanel,
   isShellPanel,
+  isShellToolbarPanel,
   setTaskFocusedPanel,
+  SHELL_TOOLBAR_PANEL_PREFIX,
   shellPanelId,
   shellPanelIndex,
   triggerFocus,
 } from './focused-panel';
+import { isTaskSectionCollapsed } from './ui';
 
 // Re-export panel/focus-registry helpers from their new home so existing
 // importers of './focus' keep working without a cycle through focused-panel.
@@ -65,16 +68,10 @@ export function triggerAction(key: string): void {
 //    left, changed-files/notes/shell anchor the right, and AI panes are
 //    repeated down the left columns so left/right crossings stay consistent.
 
-const SHELL_TOOLBAR_PANEL_PREFIX = 'shell-toolbar:';
-
 function shellToolbarPanels(task: { projectId: string }): string[] {
   const bookmarkCount =
     store.projects.find((p) => p.id === task.projectId)?.terminalBookmarks?.length ?? 0;
   return Array.from({ length: 1 + bookmarkCount }, (_, i) => `${SHELL_TOOLBAR_PANEL_PREFIX}${i}`);
-}
-
-function isShellToolbarPanel(panel: string): boolean {
-  return panel.startsWith(SHELL_TOOLBAR_PANEL_PREFIX);
 }
 
 function edgeIndex(count: number, entryEdge: 'left' | 'right'): number {
@@ -83,10 +80,15 @@ function edgeIndex(count: number, entryEdge: 'left' | 'right'): number {
 
 function pickTargetTerminalFamilyPanel(
   current: string,
+  targetId: string,
   targetTask: { shellAgentIds: string[]; projectId: string },
   entryEdge: 'left' | 'right',
 ): string | null {
   if (isAiTerminalPanel(current)) return AI_TERMINAL_PANEL;
+
+  // A user-collapsed shell section drops its toolbar and terminal rows from
+  // the grid, so the shell family has nothing to land on in that task.
+  if (isTaskSectionCollapsed(targetId, 'shell-section')) return null;
 
   if (isShellPanel(current)) {
     if (targetTask.shellAgentIds.length > 0) {
@@ -140,10 +142,17 @@ function buildMainGrid(panelId: string): string[][] {
     const aiCols = aiTerminalPanels(task);
     if (isDocumentAgentTaskId(panelId)) return [aiCols, ['prompt']];
 
+    // Collapsed sections keep their header row on screen but are not keyboard
+    // targets: their cells and rows are omitted so the arrows never land on a
+    // header whose body cannot open.
+    const notesNavigable = !isTaskSectionCollapsed(panelId, 'notes');
+    const filesNavigable = !isTaskSectionCollapsed(panelId, 'changed-files');
+    const shellsNavigable = !isTaskSectionCollapsed(panelId, 'shell-section');
+
     if (store.taskSplitMode[panelId]) {
       const grid: string[][] = [['title']];
-      grid.push([...aiCols, 'changed-files']);
-      grid.push([...aiCols, 'notes']);
+      if (filesNavigable) grid.push([...aiCols, 'changed-files']);
+      if (notesNavigable) grid.push([...aiCols, 'notes']);
 
       // Pair the bottom-left (prompt or first AI pane if prompt hidden) with
       // whatever's at the bottom-right, so → from prompt jumps into the shell
@@ -151,22 +160,28 @@ function buildMainGrid(panelId: string): string[][] {
       // to the AI pane count so the right column keeps one column index.
       const leftBottom = isTaskPromptInputShown(task) ? 'prompt' : aiCols[0];
       const bottomCols = aiCols.map(() => leftBottom);
-      const rows = shellRows(panelId, task.shellAgentIds.length);
+      const rows = shellsNavigable ? shellRows(panelId, task.shellAgentIds.length) : [];
       if (rows.length > 0) {
         grid.push([...aiCols, ...toolbarCols]);
         rows.forEach((row, i) => {
           grid.push([...(i === rows.length - 1 ? bottomCols : aiCols), ...row]);
         });
-      } else {
+      } else if (shellsNavigable) {
         grid.push([...bottomCols, ...toolbarCols]);
       }
       return grid;
     }
 
     const grid: string[][] = [['title']];
-    grid.push(['notes', 'changed-files']);
-    grid.push(toolbarCols);
-    grid.push(...shellRows(panelId, task.shellAgentIds.length));
+    const notesFilesRow = [
+      ...(notesNavigable ? ['notes'] : []),
+      ...(filesNavigable ? ['changed-files'] : []),
+    ];
+    if (notesFilesRow.length > 0) grid.push(notesFilesRow);
+    if (shellsNavigable) {
+      grid.push(toolbarCols);
+      grid.push(...shellRows(panelId, task.shellAgentIds.length));
+    }
     grid.push(aiCols);
     if (isTaskPromptInputShown(task)) {
       grid.push(['prompt']);
@@ -524,6 +539,7 @@ export function navigateColumn(direction: 'left' | 'right'): void {
     } else {
       const semanticTarget = pickTargetTerminalFamilyPanel(
         current,
+        targetId,
         store.tasks[targetId],
         entryEdge,
       );
@@ -612,7 +628,9 @@ export function samePanelKindIn(targetId: string): string | null {
   if (isAiTerminalPanel(current)) return AI_TERMINAL_PANEL;
   if (isShellPanel(current)) {
     const shells = target.shellAgentIds.length;
-    return shells > 0 ? shellPanelId(Math.min(shellPanelIndex(current) ?? 0, shells - 1)) : null;
+    return shells > 0 && !isTaskSectionCollapsed(targetId, 'shell-section')
+      ? shellPanelId(Math.min(shellPanelIndex(current) ?? 0, shells - 1))
+      : null;
   }
   return findInGrid(buildGrid(targetId), current) !== null ? current : null;
 }

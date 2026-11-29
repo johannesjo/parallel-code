@@ -65,6 +65,8 @@ vi.mock('./navigation', () => ({
 
 vi.mock('./focused-panel', () => ({
   setTaskFocusedPanel: mocks.setTaskFocusedPanel,
+  isShellPanel: (panel: string) => panel.startsWith('shell:'),
+  isShellToolbarPanel: (panel: string) => panel.startsWith('shell-toolbar:'),
 }));
 
 vi.mock('../lib/ipc', () => ({
@@ -334,6 +336,39 @@ describe('task section collapse', () => {
     expect(getPanelUserSize('task:task-1:ai-terminal')).toBe(300);
     deletePanelUserSize(['task:task-1:ai-terminal']);
     expect(isTaskSectionCollapsed('task-1', 'notes')).toBe(true);
+  });
+
+  it('drops the task panel focus when collapsing the section that holds it', () => {
+    mockStore.focusedPanel['task-1'] = 'notes';
+    setTaskSectionCollapsed('task-1', 'notes', true);
+    expect(mockStore.focusedPanel['task-1']).toBeUndefined();
+
+    mockStore.focusedPanel['task-2'] = 'changed-files';
+    setTaskSectionCollapsed('task-2', 'changed-files', true);
+    expect(mockStore.focusedPanel['task-2']).toBeUndefined();
+
+    // The shell family spans the terminal rows and the toolbar strip.
+    mockStore.focusedPanel['task-1'] = 'shell:0';
+    setTaskSectionCollapsed('task-1', 'shell-section', true);
+    expect(mockStore.focusedPanel['task-1']).toBeUndefined();
+
+    mockStore.focusedPanel['task-1'] = 'shell-toolbar:1';
+    setTaskSectionCollapsed('task-1', 'shell-section', true);
+    expect(mockStore.focusedPanel['task-1']).toBeUndefined();
+  });
+
+  it('keeps panel focus that belongs elsewhere while a section collapses', () => {
+    mockStore.focusedPanel['task-1'] = 'ai-terminal:agent-1';
+    setTaskSectionCollapsed('task-1', 'notes', true);
+    expect(mockStore.focusedPanel['task-1']).toBe('ai-terminal:agent-1');
+
+    mockStore.focusedPanel['task-1'] = 'notes';
+    setTaskSectionCollapsed('task-1', 'shell-section', true);
+    expect(mockStore.focusedPanel['task-1']).toBe('notes');
+
+    mockStore.focusedPanel['task-1'] = 'shell-toolbar:0';
+    setTaskSectionCollapsed('task-1', 'changed-files', true);
+    expect(mockStore.focusedPanel['task-1']).toBe('shell-toolbar:0');
   });
 });
 

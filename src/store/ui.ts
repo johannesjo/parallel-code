@@ -3,7 +3,7 @@ import { batch } from 'solid-js';
 import { produce, reconcile } from 'solid-js/store';
 import { store, setStore } from './core';
 import { setActiveTask } from './navigation';
-import { setTaskFocusedPanel } from './focused-panel';
+import { isShellPanel, isShellToolbarPanel, setTaskFocusedPanel } from './focused-panel';
 import { closeBoard, closeProjectPages, projectPageOpen } from './project-pages';
 import type { LookPreset, AppearanceMode } from '../lib/look';
 import { osIsDark } from '../lib/os-appearance';
@@ -92,15 +92,38 @@ export function isTaskSectionCollapsed(taskId: string, section: TaskPanelSection
   return store.panelUserSize[`task:${taskId}:collapsed:${section}`] !== undefined;
 }
 
-/** Collapse stores 1; expanding deletes the key, so absence stays "expanded". */
+/** Collapse stores 1; expanding deletes the key, so absence stays "expanded".
+ *  Collapsing also drops the task's panel focus when it sits on the section
+ *  being hidden, mirroring setProjectsCollapsed dropping a hidden project row:
+ *  the keyboard must not keep driving a row the navigation grid no longer
+ *  lists. Shell focus covers the `shell:N` terminals and the `shell-toolbar:N`
+ *  strip; deleting the entry falls back to the task's default panel. */
 export function setTaskSectionCollapsed(
   taskId: string,
   section: TaskPanelSection,
   collapsed: boolean,
 ): void {
   const key = `task:${taskId}:collapsed:${section}`;
-  if (collapsed) setPanelUserSize(key, 1);
-  else deletePanelUserSize([key]);
+  if (!collapsed) {
+    deletePanelUserSize([key]);
+    return;
+  }
+  batch(() => {
+    setPanelUserSize(key, 1);
+    const focused = store.focusedPanel[taskId];
+    const sectionHoldsFocus =
+      section === 'shell-section'
+        ? focused !== undefined && (isShellPanel(focused) || isShellToolbarPanel(focused))
+        : focused === section;
+    if (sectionHoldsFocus) {
+      setStore(
+        'focusedPanel',
+        produce((panels: Record<string, string>) => {
+          delete panels[taskId];
+        }),
+      );
+    }
+  });
 }
 
 export function getTaskViewportVisibility(taskId: string): TaskViewportVisibility | null {

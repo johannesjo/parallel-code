@@ -9,6 +9,7 @@ type MockStore = {
   taskOrder: string[];
   projects: Array<{ id: string; terminalBookmarks?: Array<{ id: string; command: string }> }>;
   focusedPanel: Record<string, string>;
+  panelUserSize: Record<string, number>;
   sidebarFocused: boolean;
   sidebarFocusedProjectId: string | null;
   sidebarFocusedTaskId: string | null;
@@ -113,6 +114,7 @@ beforeEach(() => {
     taskOrder: ['task-1'],
     projects: [{ id: 'project-1', terminalBookmarks: [] }],
     focusedPanel: {},
+    panelUserSize: {},
     sidebarFocused: false,
     sidebarFocusedProjectId: null,
     sidebarFocusedTaskId: null,
@@ -294,6 +296,19 @@ describe('focus navigation neighbor map', () => {
     navigateRow('down');
 
     expect(mockStore.focusedPanel['task-1']).toBe('shell-toolbar:0');
+  });
+
+  it('omits collapsed sections from the stacked grid', () => {
+    setTask('task-1', { shellAgentIds: ['shell-1'] });
+    mockStore.panelUserSize['task:task-1:collapsed:notes'] = 1;
+    mockStore.panelUserSize['task:task-1:collapsed:shell-section'] = 1;
+    mockStore.focusedPanel['task-1'] = 'changed-files';
+
+    navigateRow('down');
+
+    // The notes row and the shell toolbar/terminal rows are not keyboard
+    // targets while collapsed: ↓ walks straight into the AI terminal.
+    expect(mockStore.focusedPanel['task-1']).toBe('ai-terminal:agent-1');
   });
 
   it('always enters the top-right panel when moving right from ai-terminal in split mode', () => {

@@ -84,6 +84,14 @@ export function isAiTerminalPanel(panel: string): boolean {
   return panel === AI_TERMINAL_PANEL || panel.startsWith(`${AI_TERMINAL_PANEL}:`);
 }
 
+/** The shell section's toolbar strip is addressed `shell-toolbar:N` (one slot
+ *  per "Open terminal" button plus each bookmark). */
+export const SHELL_TOOLBAR_PANEL_PREFIX = 'shell-toolbar:';
+
+export function isShellToolbarPanel(panel: string): boolean {
+  return panel.startsWith(SHELL_TOOLBAR_PANEL_PREFIX);
+}
+
 export function agentIdFromAiTerminalPanel(panel: string): string | null {
   return panel.startsWith(`${AI_TERMINAL_PANEL}:`)
     ? panel.slice(AI_TERMINAL_PANEL.length + 1)
