@@ -1,6 +1,5 @@
 import path from 'path';
 import { getMainBranch } from './git.js';
-import { findBranchCreationCommit } from './git-diff-base.js';
 import { exec, MAX_BUFFER } from './git-exec.js';
 import { findNestedRepos } from './nested-repos.js';
 import {
@@ -194,9 +193,9 @@ async function printedPrOfTask(
 
 /**
  * Why `pr` is not the task's own, or null when its head commit is: the task
- * branch holds it, not from the commit it was created at, and no branch but
- * copies of the task branch or the PR head does, apart from those that got it
- * by the PR's merge when the task branch did not.
+ * branch holds it and made it itself, and no branch but copies of the task
+ * branch or the PR head does, apart from those that got it by the PR's merge
+ * when the task branch did not.
  */
 async function notOwnReason(
   worktreePath: string,
@@ -218,10 +217,11 @@ async function notOwnReason(
       : names.has(ref.split('/').slice(3).join('/'));
   const others = refs.filter((ref) => !isCopy(ref));
   if (refs.includes(`refs/heads/${branchName}`)) {
-    // Copies of the branch it was created from hold that commit alone, like `develop`'s PR head.
-    if (await predatesBranch(worktreePath, branchName, pr.headRefOid))
+    // A shared branch's PR head, such as `develop`'s, reaches the task branch
+    // when it is created there or pulls it; neither makes it the task's.
+    if (!(await madeByBranch(worktreePath, branchName, pr.headRefOid)))
       return {
-        why: 'the task branch was created on its head',
+        why: 'the task branch did not make its head',
         details: { branchName, headRefName: pr.headRefName },
       };
     if (others.length === 0) return null;
@@ -234,10 +234,12 @@ async function notOwnReason(
 }
 
 /**
- * Whether `sha` is the commit the branch was created at or one below it, read
- * from the branch's oldest reflog entry. False once that entry has expired.
+ * Whether the branch made `sha` itself, as its reflog shows: by a commit, an
+ * amend, a merge it made or a rebase of its own commits. Not by its creation,
+ * a reset, or a fast-forward to commits made elsewhere, as when it pulls the
+ * branch it tracks. False once that entry has expired.
  */
-async function predatesBranch(
+async function madeByBranch(
   worktreePath: string,
   branchName: string,
   sha: string,
@@ -248,14 +250,23 @@ async function predatesBranch(
       ['reflog', 'show', '--format=%H%x00%gs', `refs/heads/${branchName}`],
       { cwd: worktreePath, maxBuffer: MAX_BUFFER },
     );
-    const created = findBranchCreationCommit(stdout.split('\n').filter(Boolean));
-    if (!created) return false;
-    // Exits non-zero when `sha` is not an ancestor.
-    await exec('git', ['merge-base', '--is-ancestor', sha, created], { cwd: worktreePath });
-    return true;
+    return stdout.split('\n').some((entry) => {
+      const [entrySha, subject = ''] = entry.split('\0');
+      return entrySha === sha && makesCommit(subject, sha);
+    });
   } catch {
     return false;
   }
+}
+
+/** Whether a reflog entry moving a branch to `sha` made that commit. */
+function makesCommit(subject: string, sha: string): boolean {
+  // `branch: Created from`, `branch: Reset to`, `Branch: renamed`.
+  if (!subject || /^branch:/i.test(subject) || subject.startsWith('reset:')) return false;
+  // `pull: Fast-forward`, `merge origin/develop: Fast-forward`.
+  if (subject.endsWith(': Fast-forward')) return false;
+  // A rebase with no commits of its own lands on the commit it rebased onto.
+  return /\bonto ([0-9a-f]+)$/.exec(subject)?.[1] !== sha;
 }
 
 /**

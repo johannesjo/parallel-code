@@ -32,12 +32,13 @@ import { detectTaskPrs } from './task-prs.js';
 const prsByRepo = new Map<string, string[] | Error>();
 // What the task worktree's git answers: the task branch's upstream as
 // `<remote> <remote ref>`, the refs holding each commit, the task branch's
-// first-parent line down to each commit it is cut off at, and the commit the
-// task branch was created at with the commits below it, when its reflog has it.
+// first-parent line down to each commit it is cut off at, and the task
+// branch's reflog as `<sha>\0<subject>` entries, by default a commit of each
+// commit the task branch holds.
 let upstream: string;
 let refsByCommit: Map<string, string[]>;
 let ownLineAbove: Map<string, string[]>;
-let createdAt: { sha: string; below: string[] } | null;
+let reflog: string[] | null;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -53,7 +54,7 @@ beforeEach(() => {
   upstream = '';
   refsByCommit = new Map();
   ownLineAbove = new Map();
-  createdAt = null;
+  reflog = null;
   mockExec.mockImplementation((_cmd: string, args: string[]) => {
     if (args[0] === 'for-each-ref' && args[1]?.startsWith('--format=%(upstream')) {
       return Promise.resolve({ stdout: `${upstream}\n` });
@@ -70,16 +71,13 @@ beforeEach(() => {
         ? Promise.resolve({ stdout: line.map((sha) => `${sha}\n`).join('') })
         : Promise.reject(new Error(`fatal: bad revision '${args[3]}'`));
     }
-    if (args[0] === 'reflog' && createdAt) {
-      return Promise.resolve({
-        stdout: `later\0commit: work\n${createdAt.sha}\0branch: Created from origin/develop\n`,
-      });
-    }
-    if (args[0] === 'merge-base' && args[1] === '--is-ancestor' && createdAt) {
-      const [sha, of] = [args[2] ?? '', args[3]];
-      return of === createdAt.sha && (sha === of || createdAt.below.includes(sha))
-        ? Promise.resolve({ stdout: '' })
-        : Promise.reject(Object.assign(new Error('not an ancestor'), { code: 1 }));
+    if (args[0] === 'reflog' && args[1] === 'show') {
+      const entries =
+        reflog ??
+        [...refsByCommit]
+          .filter(([, refs]) => refs.includes(args[3] ?? ''))
+          .map(([sha]) => `${sha}\0commit: work`);
+      return Promise.resolve({ stdout: entries.map((entry) => `${entry}\n`).join('') });
     }
     return Promise.reject(new Error(`unexpected git ${args.join(' ')}`));
   });
@@ -410,8 +408,13 @@ describe('detectTaskPrs', () => {
       expect(mockListPrsForHead).toHaveBeenCalledWith('/wt', 'fix/x');
     });
 
-    it('adopts its open PR whose head is above the commit its branch was created at', async () => {
-      createdAt = { sha: 'base1', below: ['base0'] };
+    it.each([
+      ['amended', 'commit (amend): work'],
+      ['made by merging another branch in', "pull: Merge made by the 'ort' strategy."],
+      ['made by rebasing its own commits', 'rebase (finish): refs/heads/task/x onto base1'],
+      ['cherry-picked', 'cherry-pick: work'],
+    ])('adopts its open PR whose head the task branch %s', async (_, subject) => {
+      reflog = [`${head}\0${subject}`, 'base1\0branch: Created from origin/main'];
       mockListPrsForHead.mockResolvedValue([prHead({ url: openPr })]);
 
       await expect(detectTaskPrs('/wt', 'task/x')).resolves.toEqual({ url: openPr, extras: [] });
@@ -419,14 +422,22 @@ describe('detectTaskPrs', () => {
 
     // A worktree imported from `origin/develop` tracks it, with no base branch to skip it by.
     it.each([
-      ['while it has not moved', head],
-      ['an older head', 'older'],
+      ['was created on', [`${head}\0branch: Created from origin/develop`]],
+      ['pulled by fast-forward', [`${head}\0pull: Fast-forward`, 'older\0commit: work']],
+      ['merged by fast-forward', [`${head}\0merge origin/develop: Fast-forward`]],
+      [
+        'rebased onto with no commits of its own',
+        [`${head}\0rebase (finish): refs/heads/task/x onto ${head}`],
+      ],
+      ['was reset to', [`${head}\0reset: moving to origin/develop`]],
+      // Created below it and pulled it under its own commits, or the entry expired.
+      ['never pointed at', ['later\0pull --rebase (finish): refs/heads/task/x onto abc123']],
     ])(
-      'ignores the open PR of the branch the task branch was created from, %s',
-      async (_, created) => {
+      'ignores the open PR of the shared branch it tracks, whose head the task branch %s',
+      async (_, entries) => {
         upstream = 'origin refs/heads/develop';
         refsByCommit.set(head, ['refs/heads/task/x', 'refs/remotes/origin/develop']);
-        createdAt = { sha: created, below: [head] };
+        reflog = entries;
         mockListPrsForHead.mockResolvedValue([prHead({ url: openPr, headRefName: 'develop' })]);
 
         await expect(detectTaskPrs('/wt', 'task/x')).resolves.toEqual({ url: null, extras: [] });
