@@ -44,6 +44,26 @@ describe('gallery', () => {
     expect(values.needs).toMatchObject({ items: [{ severity: 'block' }] });
   });
 
+  it('offers a TL;DR card: the gist and what needs you, nothing more', () => {
+    const preset = AI_PRESETS.find((entry) => entry.name === 'TL;DR');
+    expect(preset).toBeDefined();
+    if (!preset) return;
+    const card = presetCard(preset, new Set());
+    expect(card).toMatchObject({
+      id: 'tl-dr',
+      source: { kind: 'agent' },
+      showAtFinish: true,
+      hideEmpty: true,
+    });
+    expect(card.slots.map((slot) => slot.id)).toEqual(['gist', 'needs']);
+    const values = parseCardValues(card, {
+      gist: 'Retries back off now; ready to merge.',
+      needs: [],
+    });
+    expect(values.gist).toEqual({ type: 'line', text: 'Retries back off now; ready to merge.' });
+    expect(values.needs).toEqual({ type: 'items', items: [] });
+  });
+
   it('offers only the app facts no card shows yet', () => {
     const offered = missingFactCards([appFactCard('commits', true), appFactCard('ci', false)]);
     expect(offered.map((card) => card.id)).toEqual([

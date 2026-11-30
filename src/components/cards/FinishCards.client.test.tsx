@@ -28,7 +28,7 @@ import type { CardDefinition } from '../../lib/cards';
 import { checkCard } from '../../lib/check-card';
 import { setStore, store } from '../../store/core';
 import type { Task } from '../../store/types';
-import { FinishBottomLine, FinishCards } from './FinishCards';
+import { FinishCards, FinishLeadCards } from './FinishCards';
 
 const model = (
   id: string,
@@ -114,7 +114,7 @@ it('leaves the Bottom line card to the top of the dialog once the agent filled i
   });
   const top = document.createElement('div');
   document.body.append(top);
-  const disposeTop = render(() => <FinishBottomLine task={store.tasks.t1} />, top);
+  const disposeTop = render(() => <FinishLeadCards task={store.tasks.t1} />, top);
   try {
     const names = [...top.querySelectorAll('section.card')].map((s) =>
       s.getAttribute('aria-label'),
@@ -131,7 +131,7 @@ it('shows no Bottom line while that card is not marked for Finish', () => {
   );
   const top = document.createElement('div');
   document.body.append(top);
-  const disposeTop = render(() => <FinishBottomLine task={store.tasks.t1} />, top);
+  const disposeTop = render(() => <FinishLeadCards task={store.tasks.t1} />, top);
   try {
     expect(top.querySelector('section.card')).toBeNull();
   } finally {
@@ -139,15 +139,15 @@ it('shows no Bottom line while that card is not marked for Finish', () => {
   }
 });
 
-function renderBottomLine(): { top: HTMLElement; dispose: () => void } {
+function renderLeadCards(): { top: HTMLElement; dispose: () => void } {
   const top = document.createElement('div');
   document.body.append(top);
-  return { top, dispose: render(() => <FinishBottomLine task={store.tasks.t1} />, top) };
+  return { top, dispose: render(() => <FinishLeadCards task={store.tasks.t1} />, top) };
 }
 
 it('offers to ask the agent for the Bottom line while it is empty, instead of the card', async () => {
   mockAskCard.mockClear();
-  const { top, dispose: disposeTop } = renderBottomLine();
+  const { top, dispose: disposeTop } = renderLeadCards();
   try {
     expect(top.querySelector('section.card')).toBeNull();
     const ask = top.querySelector('button');
@@ -161,7 +161,7 @@ it('offers to ask the agent for the Bottom line while it is empty, instead of th
 });
 
 it('swaps the ask row for the card once the agent fills it', async () => {
-  const { top, dispose: disposeTop } = renderBottomLine();
+  const { top, dispose: disposeTop } = renderLeadCards();
   try {
     expect(top.querySelector('section.card')).toBeNull();
     setStore('tasks', 't1', 'cards', {
@@ -177,7 +177,7 @@ it('swaps the ask row for the card once the agent fills it', async () => {
 it('says why it cannot ask the agent yet, and does not send', () => {
   mockAskCard.mockClear();
   mockBlocker.mockReturnValue('Its session has no Parallel Code tools');
-  const { top, dispose: disposeTop } = renderBottomLine();
+  const { top, dispose: disposeTop } = renderLeadCards();
   try {
     const ask = top.querySelector('button');
     expect(ask?.disabled).toBe(true);
@@ -186,6 +186,60 @@ it('says why it cannot ask the agent yet, and does not send', () => {
     expect(mockAskCard).not.toHaveBeenCalled();
   } finally {
     mockBlocker.mockReturnValue(null);
+    disposeTop();
+  }
+});
+
+function addTldr(): void {
+  setStore('cardDefinitions', (cards) => [
+    ...cards,
+    {
+      id: 'tl-dr',
+      name: 'TL;DR',
+      description: '',
+      source: { kind: 'agent' },
+      slots: [{ id: 'gist', type: 'line', label: 'Gist' }],
+      enabled: true,
+      showAtFinish: true,
+    },
+  ]);
+}
+
+it('keeps the TL;DR out of the follow-ups and offers to ask the agent for it while empty', async () => {
+  mockAskCard.mockClear();
+  addTldr();
+  setStore('tasks', 't1', 'cards', {
+    'bottom-line': { values: { verdict: { type: 'line', text: 'Ready to merge.' } }, at: 1 },
+  });
+  const { top, dispose: disposeTop } = renderLeadCards();
+  try {
+    const names = [...document.body.querySelectorAll('section.card')].map((s) =>
+      s.getAttribute('aria-label'),
+    );
+    expect(names).toEqual(['Release note', 'Check', 'Bottom line']);
+    const ask = top.querySelector('button');
+    expect(ask?.textContent).toContain('Ask the agent for the TL;DR');
+    ask?.click();
+    await vi.waitFor(() => expect(mockAskCard).toHaveBeenCalledWith('t1', 'tl-dr'));
+  } finally {
+    disposeTop();
+  }
+});
+
+it('leads with the TL;DR, then the Bottom line, once the agent filled both', () => {
+  addTldr();
+  setStore('tasks', 't1', 'cards', {
+    'bottom-line': { values: { verdict: { type: 'line', text: 'Ready to merge.' } }, at: 1 },
+    'tl-dr': { values: { gist: { type: 'line', text: 'Retries back off; ready.' } }, at: 1 },
+  });
+  const { top, dispose: disposeTop } = renderLeadCards();
+  try {
+    const names = [...top.querySelectorAll('section.card')].map((s) =>
+      s.getAttribute('aria-label'),
+    );
+    expect(names).toEqual(['TL;DR', 'Bottom line']);
+    expect(top.textContent).not.toContain('Ask the agent');
+  } finally {
     disposeTop();
   }
 });

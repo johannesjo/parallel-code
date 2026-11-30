@@ -2667,7 +2667,7 @@ button {
   border-radius: var(--radius-md);
 }
 
-/* The Bottom line opens the dialog at full width, above the merge options. */
+/* The TL;DR and Bottom line open the dialog at full width, above the merge options. */
 .finish-bottom-line {
   width: 100%;
   margin-bottom: 12px;

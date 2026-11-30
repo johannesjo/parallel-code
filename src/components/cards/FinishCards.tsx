@@ -1,5 +1,6 @@
 import { For, Show, createSignal, onMount } from 'solid-js';
-import { BOTTOM_LINE_CARD_ID } from '../../lib/card-gallery';
+import { BOTTOM_LINE_CARD_ID, TLDR_CARD_ID } from '../../lib/card-gallery';
+import type { CardDefinition } from '../../lib/cards';
 import { errMessage } from '../../lib/log';
 import { requestAgentCard } from '../../store/card-request';
 import { showNotification } from '../../store/notification';
@@ -15,7 +16,7 @@ import { createNow } from './CardsPopover';
  */
 export function FinishCards(props: { task: Task }) {
   const cards = () =>
-    finishCards(props.task.projectId).filter((card) => card.id !== BOTTOM_LINE_CARD_ID);
+    finishCards(props.task.projectId).filter((card) => !LEAD_CARD_IDS.includes(card.id));
   const now = createNow();
   onMount(() => {
     runFinishCards(props.task.id);
@@ -34,46 +35,51 @@ function finishCards(projectId: string) {
   return enabledCards(projectId).filter((card) => card.showAtFinish && !card.builtIn);
 }
 
+/** Cards that open the Finish dialog, above the merge options: the glance first, then the detail. */
+const LEAD_CARD_IDS: readonly string[] = [TLDR_CARD_ID, BOTTOM_LINE_CARD_ID];
+
 /**
- * The Bottom line card, when it is on and marked for Finish: the dialog shows it
- * first, so the verdict is read before the merge options. While the agent has not
- * filled it, a one-line offer to ask for it stands in, so empty rows never push
- * the merge options down.
+ * The TL;DR and Bottom line cards, when on and marked for Finish: the dialog shows
+ * them first, so the verdict is read before the merge options. While the agent has
+ * not filled one, a one-line offer to ask for it stands in, so empty rows never
+ * push the merge options down.
  */
-export function FinishBottomLine(props: { task: Task }) {
-  const card = () =>
-    finishCards(props.task.projectId).find((entry) => entry.id === BOTTOM_LINE_CARD_ID);
+export function FinishLeadCards(props: { task: Task }) {
+  const cards = () => {
+    const shown = finishCards(props.task.projectId);
+    return LEAD_CARD_IDS.flatMap((id) => shown.filter((card) => card.id === id));
+  };
   const now = createNow();
   return (
-    <Show when={card()}>
+    <For each={cards()}>
       {(card) => (
         <Show
-          when={props.task.cards?.[BOTTOM_LINE_CARD_ID]}
+          when={props.task.cards?.[card.id]}
           // Only the agent can fill an agent card; a user-edited model or check card fills itself.
-          fallback={card().source.kind === 'agent' && <AskBottomLine task={props.task} />}
+          fallback={card.source.kind === 'agent' && <AskAgentCard task={props.task} card={card} />}
         >
           <div class="finish-cards finish-bottom-line">
-            <CardView card={card()} task={props.task} now={now()} />
+            <CardView card={card} task={props.task} now={now()} />
           </div>
         </Show>
       )}
-    </Show>
+    </For>
   );
 }
 
-/** Asks the task's agent to fill the Bottom line; the card replaces this row once it does. */
-function AskBottomLine(props: { task: Task }) {
+/** Asks the task's agent to fill a lead card; the card replaces this row once it does. */
+function AskAgentCard(props: { task: Task; card: CardDefinition }) {
   const [state, setState] = createSignal<'idle' | 'sending' | 'sent'>('idle');
   const blocker = () => agentDraftBlocker(props.task.id);
   const ask = async () => {
     if (blocker() || state() !== 'idle') return;
     setState('sending');
     try {
-      await requestAgentCard(props.task.id, BOTTOM_LINE_CARD_ID);
+      await requestAgentCard(props.task.id, props.card.id);
       setState('sent');
     } catch (err) {
       setState('idle');
-      showNotification(`Could not ask for the Bottom line: ${errMessage(err)}`);
+      showNotification(`Could not ask for the ${props.card.name}: ${errMessage(err)}`);
     }
   };
   return (
@@ -88,7 +94,7 @@ function AskBottomLine(props: { task: Task }) {
             title="Asks the agent to sum up what you need to know before finishing"
             onClick={() => void ask()}
           >
-            <span class="change-tour-action-label">Ask the agent for the Bottom line</span>
+            <span class="change-tour-action-label">Ask the agent for the {props.card.name}</span>
           </button>
         </div>
       </div>
