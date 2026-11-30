@@ -478,3 +478,20 @@ describe('a tour that checks the text against the code', () => {
     }
   });
 });
+
+describe('a follow-up answer that may read the code', () => {
+  const tour = { subject: 'docs/sync.md', kind: 'document' as const, cards: [] };
+  const ask = { tour, currentIndex: 0, question: 'How often?', context: 'The document.' };
+
+  it('is asked to quote the line it cites, so the app can look it up', () => {
+    const prompt = buildFollowUpPrompt({ ...ask, readsCode: true });
+    expect(prompt).toContain('You can read the repository with read-only tools.');
+    expect(prompt).toContain('"cite":{"filePath":"path/from/repository/root","line":1,"code":');
+  });
+
+  it('is not mentioned to an answer that reads the document alone', () => {
+    const prompt = buildFollowUpPrompt(ask);
+    expect(prompt).not.toContain('cite');
+    expect(prompt).not.toContain('read-only tools');
+  });
+});

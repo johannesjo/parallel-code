@@ -27,7 +27,7 @@ export interface TourNote {
   claim: string;
   /** The passage the note is about: the one a stop marked unclear points at, the one the reader picked to ask about, or the one the code contradicts. */
   quote?: string;
-  /** Where the code shows what an out-of-date note says; checked against the real file before it got here. */
+  /** Where the code shows what an out-of-date note says, or what an answer rests on; checked against the real file before it got here. */
   cite?: { filePath: string; line: number };
 }
 
@@ -149,6 +149,7 @@ export function collectNotes(roots: readonly TourNode[], sources: NoteSources): 
           question: parts.question,
           claim: answers[0].card.title,
           ...(parts.passage !== undefined && { quote: parts.passage }),
+          ...(answers[0].card.cited && { cite: answers[0].card.cited }),
         });
       }
       for (const answer of answers) visit(answer, stop, { heading, block: askedOn });
@@ -171,8 +172,8 @@ export function tickedByDefault(note: TourNote): boolean {
 
 function noteLine(note: TourNote): string {
   const place = note.heading ? `Under "${note.heading}"` : 'In the document';
+  const where = note.cite ? ` (${note.cite.filePath}:${note.cite.line})` : '';
   if (note.kind === 'outdated') {
-    const where = note.cite ? ` (${note.cite.filePath}:${note.cite.line})` : '';
     // The file and line were checked; that they contradict the passage is still the guide's reading.
     return `${place}, the document says: "${note.quote ?? ''}". The tour's guide read the code and found otherwise: "${note.claim}"${where}. Check it there, then bring the passage in line with the code.`;
   }
@@ -183,7 +184,7 @@ function noteLine(note: TourNote): string {
   const about = note.quote ? ` about "${note.quote}"` : '';
   const asked = `${place}, the reader had to ask${about}: "${note.question ?? ''}".`;
   return note.kind === 'missing'
-    ? `${asked} No passage answers it. Answer it where the question comes up. The tour's own answer, to check before using it: "${note.claim}".`
+    ? `${asked} No passage answers it. Answer it where the question comes up. The tour's own answer, to check before using it: "${note.claim}"${where}.`
     : `${asked} The document answers it in another place ("${note.claim}"). Say it here, or point there.`;
 }
 

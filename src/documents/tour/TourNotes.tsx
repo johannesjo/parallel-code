@@ -92,7 +92,9 @@ export function TourNotes(props: {
                     <Show when={note.cite}>
                       {(cite) => (
                         <span class="doc-tour-under">
-                          The code says: {note.claim}{' '}
+                          {note.kind === 'outdated'
+                            ? `The code says: ${note.claim} `
+                            : 'Answered from the code: '}
                           <code>
                             {cite().filePath}:{cite().line}
                           </code>

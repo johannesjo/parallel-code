@@ -356,3 +356,21 @@ describe('buildBrief for a passage the code contradicts', () => {
     ]);
   });
 });
+
+describe('an answer that rests on the code', () => {
+  const answer = node('b1', 'Three, in fact', { question: 'How often is an upload retried?' });
+  answer.card.cited = { filePath: 'src/limits.ts', line: 2 };
+  const roots = [node('a', 'The gist'), node('b', 'Uploads give up', { children: [answer] })];
+
+  it('is still missing from the document, and the note says where the code has it', () => {
+    const [note] = collectNotes(roots, sources());
+    expect(note.kind).toBe('missing');
+    expect(note.cite).toEqual({ filePath: 'src/limits.ts', line: 2 });
+  });
+
+  it('hands the rewrite the place in the code along with the answer', () => {
+    expect(buildBrief(collectNotes(roots, sources()))).toContain(
+      '1. In the document, the reader had to ask: "How often is an upload retried?". No passage answers it. Answer it where the question comes up. The tour\'s own answer, to check before using it: "Three, in fact" (src/limits.ts:2).',
+    );
+  });
+});

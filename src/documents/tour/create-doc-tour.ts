@@ -84,14 +84,6 @@ function pageText(blocks: readonly DocumentBlock[], texts: readonly string[]): s
  * in the rendered document and what the reading turned up about the document.
  */
 export function createDocTour(options: DocTourOptions) {
-  const controller = createUnderstandingTour({
-    ...options.hooks,
-    answerRule: `${QUOTED_ANSWERS} ${PLAIN_CARDS}`,
-  });
-  const kind = () => options.kind?.() ?? 'document';
-  const [active, setActive] = createSignal(false);
-  const [pick, setPick] = createSignal<TourPick | null>(null);
-  const [view, setView] = createSignal<'stops' | 'notes'>('stops');
   // Off until asked for, and not remembered: a tour that reads the repository
   // is a larger, costlier run, and nobody should start one by an old choice.
   const [codeCheck, setCodeCheck] = createSignal(false);
@@ -100,6 +92,16 @@ export function createDocTour(options: DocTourOptions) {
     // MiniMax answers over plain HTTP and has no way to open a file.
     store.askCodeProvider === 'minimax' ? NEEDS_READING_PROVIDER : '';
   const checksCode = (): boolean => codeCheck() && codeCheckUnavailable() === '';
+  const controller = createUnderstandingTour({
+    ...options.hooks,
+    answerRule: `${QUOTED_ANSWERS} ${PLAIN_CARDS}`,
+    // While the check is on, an answer may read the code as the tour did.
+    answersFromCode: checksCode,
+  });
+  const kind = () => options.kind?.() ?? 'document';
+  const [active, setActive] = createSignal(false);
+  const [pick, setPick] = createSignal<TourPick | null>(null);
+  const [view, setView] = createSignal<'stops' | 'notes'>('stops');
   // shortcut: marks and ticks live for the tour on screen — save them with the
   // document's comments if notes should survive a restart or a regenerated tour.
   const [unclear, setUnclear] = createSignal<ReadonlySet<string>>(new Set());

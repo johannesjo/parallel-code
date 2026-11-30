@@ -21,13 +21,15 @@ import {
   compactSpine,
   renderFileTourContext,
 } from './understanding-prompt';
-import { verifiedOutdated } from './tour-citations';
+import { verifiedOutdated, withVerifiedCitations } from './tour-citations';
 import {
   groundBranch,
   groundTour,
+  isTextTourKind,
   parseTourBranch,
   parseUnderstandingTour,
   type FileTourContext,
+  type TourCard,
   type UnderstandingTour,
   type UnderstandingTourKind,
 } from './understanding-tour';
@@ -80,6 +82,11 @@ export interface UnderstandingTourOptions {
   onError?: (message: string) => void;
   /** A rule every answer to a question keeps, for a surface that shows less of a card than the tour dialog. */
   answerRule?: string;
+  /**
+   * Whether an answer to a question may read the repository and cite it, a
+   * larger, costlier request. Asked at each question, so a switch can turn it.
+   */
+  answersFromCode?: () => boolean;
 }
 
 /** The reader's "Rework tour" request, carried so Retry repeats it. */
@@ -255,6 +262,22 @@ function lacksCodeCheck(cached: CachedTour, input: UnderstandingTourInput): bool
  * found out of date, and only what the real files bear out; a checker that
  * fails throws, so no tour is shown on citations nobody looked up.
  */
+/**
+ * An answer's cards with the code they cite, where the files bear it out. The
+ * answer is paid for, so when the files cannot be read it is shown without its
+ * citations rather than lost: uncited, it claims nothing about the code.
+ */
+async function citedCards(text: string, cards: TourCard[], cwd: string): Promise<TourCard[]> {
+  try {
+    return await withVerifiedCitations(text, cards, cwd);
+  } catch (cause) {
+    logWarn('understandingTour', 'Could not check the citations of an answer', {
+      error: errMessage(cause),
+    });
+    return cards;
+  }
+}
+
 async function tourOf(
   text: string,
   input: UnderstandingTourInput,
@@ -1147,6 +1170,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
     setError('');
     setElapsedSeconds(0);
     setReceiving(false);
+    const readsCode = isTextTourKind(current.kind) && options.answersFromCode?.() === true;
     try {
       const prompt = buildFollowUpPrompt({
         tour: current,
@@ -1156,15 +1180,18 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
         context,
         earlier: answersUnder(asked),
         rule: options.answerRule,
+        readsCode,
       });
-      const text = await run({ prompt, request: 'follow-up', active, nodeId });
+      const text = await run({ prompt, request: 'follow-up', active, nodeId, readsCode });
       if (text === undefined) return;
       const branch = groundBranch(
         parseTourBranch(text, rootIndexOf(tree(), nodeId), question),
         current.kind,
         context,
       );
-      const answers = nodesFromCards(branch.cards, createNodeIds(tree()), question);
+      const cards = readsCode ? await citedCards(text, branch.cards, cwd) : branch.cards;
+      if (active !== token) return;
+      const answers = nodesFromCards(cards, createNodeIds(tree()), question);
       const nextTree = appendChildren(tree(), nodeId, answers);
       setTree(nextTree);
       cacheTree(nextTree);

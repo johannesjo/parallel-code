@@ -978,7 +978,8 @@ describe('DocumentWorkspacePanel', () => {
     await openDocumentWorkspace('docs');
     await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
 
-    const toggle = document.querySelector<HTMLElement>('.docws-toggle');
+    // By its title: the tour's code check is a toggle in the same bar.
+    const toggle = document.querySelector<HTMLElement>('.docws-toggle[title^="Resolved bubbles"]');
     expect(toggle?.style.visibility).toBe('hidden');
     expect(toggle?.querySelector('input')?.disabled).toBe(true);
   });

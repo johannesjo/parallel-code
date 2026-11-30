@@ -15,7 +15,12 @@ import {
 import { invoke } from './ipc';
 import { normalizeForMatch, quoteAppearsIn } from './markdown-outline';
 import { readSingleJsonObject } from './tour-json';
-import { isWorktreePath, type TourOutdated } from './understanding-tour';
+import {
+  isWorktreePath,
+  type TourCard,
+  type TourCited,
+  type TourOutdated,
+} from './understanding-tour';
 
 /** A file and line, with that line as the model quoted it. Unverified. */
 interface CitationClaim {
@@ -97,5 +102,43 @@ export async function verifiedOutdated(
   return claims.flatMap(({ quote, actual, filePath }, index) => {
     const line = lines[index];
     return typeof line === 'number' ? [{ quote, actual, filePath, line }] : [];
+  });
+}
+
+/** The place in the code each card of an answer names, as the model wrote it. */
+function parseAnswerCitations(response: string): (CitationClaim | undefined)[] {
+  const data = readSingleJsonObject(response, 'cards');
+  const cards = data && typeof data === 'object' ? (data as { cards?: unknown }).cards : [];
+  if (!Array.isArray(cards)) return [];
+  return cards.map((card: unknown) => {
+    const cite = card && typeof card === 'object' ? (card as { cite?: unknown }).cite : undefined;
+    if (!cite || typeof cite !== 'object' || Array.isArray(cite)) return undefined;
+    return parseCitationClaim(cite as Record<string, unknown>);
+  });
+}
+
+/**
+ * An answer's cards, each with the file and line it rests on where the real
+ * file bears that out. `cards` are the ones parsed from `response`, in its order.
+ */
+export async function withVerifiedCitations(
+  response: string,
+  cards: readonly TourCard[],
+  worktreePath: string,
+): Promise<TourCard[]> {
+  const claims = parseAnswerCitations(response).slice(0, cards.length);
+  const named = claims.flatMap((claim, index) => (claim ? [{ claim, index }] : []));
+  const lines = await verifyCitations(
+    worktreePath,
+    named.map(({ claim }) => claim),
+  );
+  const cited = new Map<number, TourCited>();
+  named.forEach(({ claim, index }, at) => {
+    const line = lines[at];
+    if (typeof line === 'number') cited.set(index, { filePath: claim.filePath, line });
+  });
+  return cards.map((card, index) => {
+    const found = cited.get(index);
+    return found ? { ...card, cited: found } : card;
   });
 }

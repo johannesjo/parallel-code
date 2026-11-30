@@ -42,6 +42,12 @@ export interface TourOutdated {
   line: number;
 }
 
+/** A place in the code a card rests on. */
+export interface TourCited {
+  filePath: string;
+  line: number;
+}
+
 /** One side of a comparison card, such as "Before" or "Option A". */
 export interface TourSide {
   label: string;
@@ -74,6 +80,12 @@ export interface TourCard {
    * after groundTour() found it in that text; other tours never carry one.
    */
   source?: string;
+  /**
+   * The line of code an answer rests on. Never read from a response: only
+   * withVerifiedCitations() sets it, after the real file was found to hold
+   * the code the answer quoted.
+   */
+  cited?: TourCited;
   refs: TourRef[];
 }
 

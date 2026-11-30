@@ -292,3 +292,66 @@ describe('the code check, on', () => {
     ]);
   });
 });
+
+describe('an answer while the code check is on', () => {
+  const CITE = { filePath: 'src/limits.ts', line: 2, code: '  retries: 3,' };
+
+  /** A checked tour, a question at its second stop, and the answer to it. */
+  async function answered(over: Record<string, unknown>, lines: (number | null)[]) {
+    const mounted = mount();
+    checkbox().input.click();
+    await play(mounted, tourJson([]));
+    button('Next').click();
+    const field = balloon()?.querySelector<HTMLInputElement>('.doc-tour-ask input');
+    if (!field) throw new Error('Nothing to type a question into');
+    field.value = 'How often, really?';
+    field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    field.form?.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    await flush();
+    held = lines;
+    channels.at(-1)?.onmessage?.({
+      type: 'chunk',
+      text: JSON.stringify({ cards: [card({ title: 'Three, in fact', ...over })] }),
+    });
+    channels.at(-1)?.onmessage?.({ type: 'done', exitCode: 0 });
+    await flush();
+    return mounted;
+  }
+  const origins = () =>
+    [...document.querySelectorAll<HTMLElement>('.doc-tour-balloon .doc-tour-origin')].map(
+      (el) => el.textContent,
+    );
+
+  it('may read the code, and shows the file and line it rests on', async () => {
+    const mounted = await answered({ cite: CITE }, [2]);
+
+    expect(asked().at(-1)?.purpose).toBe('understand-code');
+    expect(origins()).toEqual(['From the code: src/limits.ts:2']);
+    expect(balloon()?.querySelector('.doc-tour-origin code')?.textContent).toBe('src/limits.ts:2');
+    expect(balloon()?.querySelector('.is-unbacked')).toBeNull();
+
+    button('Notes for the doc: 1').click();
+    expect(noteItems()[0].textContent).toContain('Answered from the code: src/limits.ts:2');
+    button('Improve the document').click();
+    expect(mounted.onImprove.mock.calls[0][0]).toContain('"Three, in fact" (src/limits.ts:2).');
+  });
+
+  it('shows no file and line the real file does not bear out', async () => {
+    await answered({ cite: CITE }, [null]);
+    expect(origins()).toEqual(['No passage in the document says this.']);
+    expect(balloon()?.textContent).not.toContain('src/limits.ts');
+  });
+
+  it('still says so when an answer has no source at all', async () => {
+    await answered({}, []);
+    expect(origins()).toEqual(['No passage in the document says this.']);
+  });
+
+  it('names the passage and the code when an answer rests on both', async () => {
+    await answered({ cite: CITE, source: REPLAY }, [2]);
+    expect(origins()).toEqual([
+      'From the document, under “Replay”.',
+      'From the code: src/limits.ts:2',
+    ]);
+  });
+});

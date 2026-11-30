@@ -107,10 +107,16 @@ function StopCard(props: { node: TourNode }): JSX.Element {
   );
 }
 
-/** Where the card stands in the document, said only when it is not the passage in the spotlight. */
+/**
+ * What an answer rests on: a passage of the document, a line of the code, or
+ * both. One that names neither says so. A stop only speaks up when its passage
+ * was not found.
+ */
 function Provenance(props: { tour: DocTour; node: TourNode }): JSX.Element {
   const located = () => props.tour.passageOf(props.node) !== null;
   const heading = () => props.tour.headingOf(props.node);
+  // Only ever a file and line the app found the answer's quoted code at.
+  const cited = () => props.node.card.cited;
   return (
     <Show
       when={props.node.question !== undefined}
@@ -120,11 +126,23 @@ function Provenance(props: { tour: DocTour; node: TourNode }): JSX.Element {
         </Show>
       }
     >
-      <p class="doc-tour-origin" classList={{ 'is-unbacked': !located() }}>
-        {located()
-          ? `From the document${heading() ? `, under “${heading()}”` : ''}.`
-          : 'No passage in the document says this.'}
-      </p>
+      <Show when={located() || !cited()}>
+        <p class="doc-tour-origin" classList={{ 'is-unbacked': !located() }}>
+          {located()
+            ? `From the document${heading() ? `, under “${heading()}”` : ''}.`
+            : 'No passage in the document says this.'}
+        </p>
+      </Show>
+      <Show when={cited()}>
+        {(place) => (
+          <p class="doc-tour-origin">
+            From the code:{' '}
+            <code>
+              {place().filePath}:{place().line}
+            </code>
+          </p>
+        )}
+      </Show>
     </Show>
   );
 }
