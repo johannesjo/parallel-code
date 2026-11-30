@@ -204,6 +204,20 @@ it('waits behind a dialog the app opens during the tour, and is back on its stop
   expect(balloon()?.querySelector('.doc-tour-title')?.textContent).toBe('Operations, not files');
 });
 
+it('leaves the route at the edge of the document after a tour, to start the next at a stop', async () => {
+  await mount();
+  await startTour();
+  toolbarButton('Tour').click();
+  expect(balloon()).toBeNull();
+
+  tourButton('Start the tour at stop 3: Replay keeps devices equal').click();
+
+  expect(toolbarButton('Tour').getAttribute('aria-pressed')).toBe('true');
+  expect(balloon()?.querySelector('.doc-tour-title')?.textContent).toBe(
+    'Replay keeps devices equal',
+  );
+});
+
 const codeCheck = () => {
   const label = [...host.querySelectorAll('label')].find((el) =>
     el.textContent?.includes('Check against the code'),

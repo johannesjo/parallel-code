@@ -257,6 +257,11 @@ function lacksCodeCheck(cached: CachedTour, input: UnderstandingTourInput): bool
   return checksCode(input) && cached.tour.outdated === undefined;
 }
 
+/** Whether a finished tour is the one a request asks for, so nothing has to be written. */
+function answers(cached: CachedTour, input: UnderstandingTourInput): boolean {
+  return !isStale(cached.input, input) && !lacksCodeCheck(cached, input);
+}
+
 /**
  * The tour a response holds. One that checked the code also carries what it
  * found out of date, and only what the real files bear out; a checker that
@@ -681,7 +686,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
     const key = cacheKey(tourKind, tourSubject);
     const cached = cache().get(key);
     if (!cached) return false;
-    if (isStale(cached.input, input) || lacksCodeCheck(cached, input)) {
+    if (!answers(cached, input)) {
       setCache((prev) => {
         const next = new Map(prev);
         next.delete(key);
@@ -693,6 +698,15 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
     if (shownKey !== key || !tour()) showEntry(key, cached);
     void checkFileFreshness(cached);
     return true;
+  }
+
+  /**
+   * The cards open() would show, without showing them and without dropping a
+   * tour that no longer answers: for a host that shows the route before the tour.
+   */
+  function peek(input: UnderstandingTourInput): TourNode[] | undefined {
+    const cached = cache().get(cacheKey(input.kind, tourInputSubject(input)));
+    return cached && answers(cached, input) ? cached.tree : undefined;
   }
 
   /** Puts a cached tour on screen, opening on its gist. */
@@ -1288,6 +1302,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
     generate,
     publish,
     open,
+    peek,
     restore,
     save,
     thinking,

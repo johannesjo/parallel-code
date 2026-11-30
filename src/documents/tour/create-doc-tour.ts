@@ -123,8 +123,11 @@ export function createDocTour(options: DocTourOptions) {
 
   // Read off the rendered blocks only when something needs it: a page's text
   // is what its tour is made from, a Markdown document has its source for that.
+  // A tour already written counts: its route is shown before it is on.
   const texts = createMemo(() =>
-    active() || options.isHtml() ? options.blocks().map((block) => htmlText(block.html)) : [],
+    active() || options.isHtml() || controller.isReady(kind(), options.documentPath())
+      ? options.blocks().map((block) => htmlText(block.html))
+      : [],
   );
   const content = createMemo(() =>
     options.isHtml() ? pageText(options.blocks(), texts()) : (options.source() ?? ''),
@@ -153,15 +156,23 @@ export function createDocTour(options: DocTourOptions) {
    * words it repeats are taken where the reading has got to. The gist quotes
    * nothing and opens on the document's first block.
    */
-  const stops = createMemo(() => {
+  function placed(tree: readonly TourNode[]) {
     let reached = 0;
-    return controller.tree().map((node, index) => {
+    return tree.map((node, index) => {
       const quoted = locate()(node.card.source, reached);
       if (quoted) reached = quoted.block;
       const opening = index === 0 && options.blocks().length > 0 ? { block: 0, span: null } : null;
       return { node, passage: quoted ?? opening };
     });
-  });
+  }
+  const stops = createMemo(() => placed(controller.tree()));
+  /**
+   * The stops of a tour of this text that is already written, while none is
+   * on: starting it costs no run, so it can as well start at any of them.
+   */
+  const route = createMemo(() =>
+    active() || unavailable() ? [] : placed(controller.peek(input()) ?? []),
+  );
 
   /** The passage a card quotes: a stop's, or wherever an answer's words are found. */
   function passageOf(node: TourNode): Passage | null {
@@ -288,6 +299,12 @@ export function createDocTour(options: DocTourOptions) {
     prepare();
   }
 
+  /** Enters a tour already written at one of the stops on its route. */
+  function startAt(nodeId: string): void {
+    start();
+    if (active()) goTo(nodeId);
+  }
+
   function stop(): void {
     if (!active()) return;
     // A tour or an answer nobody waits for is not worth its model run; a finished tour stays cached.
@@ -363,12 +380,14 @@ export function createDocTour(options: DocTourOptions) {
     active,
     prepare,
     start,
+    startAt,
     stop,
     back,
     unavailable,
     texts,
     target,
     stops,
+    route,
     goTo,
     passageOf,
     headingOf,

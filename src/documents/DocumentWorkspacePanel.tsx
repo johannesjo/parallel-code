@@ -64,6 +64,7 @@ import { RunComposer } from './RunComposer';
 import { RightPanel } from './RightPanel';
 import { createDocTour } from './tour/create-doc-tour';
 import { DocTourLayer } from './tour/DocTourLayer';
+import { TourRoute } from './tour/TourRoute';
 import { TourCodeCheck } from './tour/TourCodeCheck';
 import { AttentionLine } from './AttentionLine';
 import { InlineReview } from './InlineReview';
@@ -884,6 +885,9 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
           blockElement={blockElement}
           onImprove={improveFromTour}
         />
+      </Show>
+      <Show when={tour.route().length > 0 && floatingUiVisible() && topDialog() === null}>
+        <TourRoute tour={tour} scroller={() => scrollRef} blockElement={blockElement} />
       </Show>
       <Show keyed when={blocks.page() || editHasNoBlock() ? currentEdit() : null}>
         {(target) => (

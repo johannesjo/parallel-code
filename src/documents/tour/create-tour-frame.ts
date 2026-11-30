@@ -36,6 +36,22 @@ export interface TourFrame {
   view: { top: number; height: number };
 }
 
+/** The document pane on screen. Client size leaves out the pane's own scrollbar, which the rail sits beside. */
+export function paneOf(scroller: HTMLElement): Box {
+  const rect = scroller.getBoundingClientRect();
+  return {
+    left: rect.left,
+    top: rect.top,
+    right: rect.left + scroller.clientWidth,
+    bottom: rect.top + scroller.clientHeight,
+  };
+}
+
+export function viewOf(scroller: HTMLElement): TourFrame['view'] {
+  const length = scroller.scrollHeight || 1;
+  return { top: scroller.scrollTop / length, height: scroller.clientHeight / length };
+}
+
 export interface TourFrameOptions {
   tour: () => DocTour;
   scroller: () => HTMLElement | undefined;
@@ -83,14 +99,7 @@ export function createTourFrame(options: TourFrameOptions): {
     const scroller = options.scroller();
     const balloon = options.balloon();
     if (!scroller || !balloon) return null;
-    const rect = scroller.getBoundingClientRect();
-    // Client size leaves out the pane's own scrollbar, which the rail sits beside.
-    const pane = {
-      left: rect.left,
-      top: rect.top,
-      right: rect.left + scroller.clientWidth,
-      bottom: rect.top + scroller.clientHeight,
-    };
+    const pane = paneOf(scroller);
     const area = {
       left: pane.left + EDGE,
       top: pane.top + EDGE,
@@ -113,14 +122,13 @@ export function createTourFrame(options: TourFrameOptions): {
     const at = placeBalloon(rest, g.size, g.area, side);
     const box = { left: at.x, top: at.y, right: at.x + g.size.width, bottom: at.y + g.size.height };
     const spot = live && live.bottom > g.pane.top && live.top < g.pane.bottom ? live : null;
-    const length = g.scroller.scrollHeight || 1;
     setFrame({
       pane: g.pane,
       spot,
       side,
       at: { x: Math.round(at.x), y: Math.round(at.y) },
       leader: spot && ahead === 0 ? leaderOf(box, spot, side) : null,
-      view: { top: g.scroller.scrollTop / length, height: g.scroller.clientHeight / length },
+      view: viewOf(g.scroller),
     });
   }
 

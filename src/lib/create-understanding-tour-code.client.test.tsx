@@ -180,6 +180,14 @@ describe('a cached tour and the code check', () => {
     expect(tour.tour()?.outdated).toHaveLength(1);
     expect(callsTo(IPC.AskAboutCode)).toHaveLength(1);
   });
+
+  it('is not the tour a start with the check would show, and stays for a start without', async () => {
+    const tour = setup();
+    void tour.generate(INPUT);
+    await answer(response());
+    expect(tour.peek({ ...INPUT, codeCheck: true })).toBeUndefined();
+    expect(tour.peek(INPUT)?.map((node) => node.card.title)).toEqual(['Gist', 'One', 'Two']);
+  });
 });
 
 describe('a follow-up answer and the code', () => {

@@ -1,4 +1,4 @@
-import { Index, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { Index, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
 import { NoteIcon } from '../../components/icons';
 import { rootIndexOf } from '../../lib/tour-tree';
 import type { DocTour } from './create-doc-tour';
@@ -14,11 +14,13 @@ const FOOT = 44;
 
 interface RailProps {
   tour: DocTour;
-  frame: TourFrame;
+  frame: Pick<TourFrame, 'pane' | 'view'>;
   scroller: () => HTMLElement | undefined;
   blockElement: (index: number) => HTMLElement | null;
-  /** Brings the passage on show back into view. */
-  onShowPassage: () => void;
+  /** Brings the passage on show back into view; before the tour none is on show. */
+  onShowPassage?: () => void;
+  /** Before the tour: the route of one already written, where a pin starts it at its stop. */
+  preview?: boolean;
 }
 
 /**
@@ -27,6 +29,7 @@ interface RailProps {
  */
 export function TourRail(props: RailProps): JSX.Element {
   const [places, setPlaces] = createSignal<(number | null)[]>([]);
+  const stops = () => (props.preview ? props.tour.route() : props.tour.stops());
 
   /** Each stop's place in the document, as a share of its length. */
   function measure(): void {
@@ -34,7 +37,7 @@ export function TourRail(props: RailProps): JSX.Element {
     if (!scroller) return;
     const start = scroller.getBoundingClientRect().top - scroller.scrollTop;
     setPlaces(
-      props.tour.stops().map(({ passage }) => {
+      stops().map(({ passage }) => {
         const block = passage && props.blockElement(passage.block);
         return block ? (block.getBoundingClientRect().top - start) / scroller.scrollHeight : null;
       }),
@@ -58,8 +61,16 @@ export function TourRail(props: RailProps): JSX.Element {
     const node = props.tour.controller.currentNode();
     return node ? rootIndexOf(props.tour.controller.tree(), node.id) : -1;
   };
-  const noted = (stop: number) => props.tour.notes().some((note) => note.stop === stop);
+  // The notes belong to the tour on screen; its route alone says nothing of them.
+  const noted = (stop: number) =>
+    !props.preview && props.tour.notes().some((note) => note.stop === stop);
   const onNotes = () => props.tour.view() === 'notes';
+  const onStop = (stop: number) => !props.preview && !onNotes() && current() === stop;
+  function visit(nodeId: string): void {
+    if (props.preview) return props.tour.startAt(nodeId);
+    props.tour.goTo(nodeId);
+    props.onShowPassage?.();
+  }
 
   return (
     <nav
@@ -80,37 +91,37 @@ export function TourRail(props: RailProps): JSX.Element {
         }}
       />
       {/* By position: an answer rebuilds the stops, and a pin with the focus must keep it. */}
-      <Index each={props.tour.stops()}>
+      <Index each={stops()}>
         {(stop, index) => (
           <button
             type="button"
             class="doc-tour-pin"
             classList={{ 'has-note': noted(index) }}
-            aria-current={!onNotes() && current() === index ? 'step' : undefined}
-            aria-label={`Stop ${index + 1}: ${stop().node.card.title}`}
+            aria-current={onStop(index) ? 'step' : undefined}
+            aria-label={`${props.preview ? 'Start the tour at stop' : 'Stop'} ${index + 1}: ${stop().node.card.title}`}
             title={stop().node.card.title}
             style={{ top: `${TRACK_INSET + (tops()[index] ?? 0)}px` }}
-            onClick={() => {
-              props.tour.goTo(stop().node.id);
-              props.onShowPassage();
-            }}
+            onClick={() => visit(stop().node.id)}
           >
             {index + 1}
           </button>
         )}
       </Index>
-      <button
-        type="button"
-        class="doc-tour-notes-btn"
-        classList={{ 'is-empty': props.tour.notes().length === 0 }}
-        aria-pressed={onNotes()}
-        aria-label={`Notes for the doc: ${props.tour.notes().length}`}
-        title="Notes for the doc"
-        onClick={() => (onNotes() ? props.tour.showStops() : props.tour.showNotes())}
-      >
-        <NoteIcon size={13} />
-        <span>{props.tour.notes().length}</span>
-      </button>
+      {/* Its room at the foot stays, so no pin moves when the tour starts. */}
+      <Show when={!props.preview}>
+        <button
+          type="button"
+          class="doc-tour-notes-btn"
+          classList={{ 'is-empty': props.tour.notes().length === 0 }}
+          aria-pressed={onNotes()}
+          aria-label={`Notes for the doc: ${props.tour.notes().length}`}
+          title="Notes for the doc"
+          onClick={() => (onNotes() ? props.tour.showStops() : props.tour.showNotes())}
+        >
+          <NoteIcon size={13} />
+          <span>{props.tour.notes().length}</span>
+        </button>
+      </Show>
     </nav>
   );
 }
