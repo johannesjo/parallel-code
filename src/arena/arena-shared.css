@@ -76,6 +76,16 @@
   flex-shrink: 0;
 }
 
+/* The header lies over the title bar, whose window-drag strip takes the clicks
+   of anything above it, whatever the stacking: document order decides, and this
+   view comes after the title bar. Only the header's controls are carved out,
+   not the whole view, so the strip still moves the window during a battle.
+   Dialogs over this view keep clear of the strip themselves; a taller drag
+   handle here would reach their controls. */
+.arena-header button {
+  -webkit-app-region: no-drag;
+}
+
 .arena-title {
   font-size: 19px;
   font-weight: 700;
