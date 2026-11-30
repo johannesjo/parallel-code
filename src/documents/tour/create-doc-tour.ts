@@ -40,6 +40,14 @@ const MAX_PICK_QUOTE_CHARS = 280;
 /** All a balloon shows of a card; asked of the tour and of every answer in it. */
 const PLAIN_CARDS = 'Use plain slide cards only: no diagram, comparison or flow forms.';
 
+/**
+ * An answer without a quote is shown as one the document does not back, and
+ * its question becomes a note that the document lacks it. The card rules leave
+ * the quote optional, so a model drops it from answers the document does back.
+ */
+const QUOTED_ANSWERS =
+  'Give every card a "source" when a passage of the document backs it: one sentence or phrase copied character for character from the document. Leave it out only when the document does not say it.';
+
 // shortcut: the on-page tour's needs ride on the reader-request channel of the
 // document tour prompt — give the prompt builder its own on-page flag if a
 // reader's rework request ever has to combine with them.
@@ -66,7 +74,7 @@ function pageText(blocks: readonly DocumentBlock[], texts: readonly string[]): s
  * in the rendered document and what the reading turned up about the document.
  */
 export function createDocTour(options: DocTourOptions) {
-  const controller = createUnderstandingTour({ answerRule: PLAIN_CARDS });
+  const controller = createUnderstandingTour({ answerRule: `${QUOTED_ANSWERS} ${PLAIN_CARDS}` });
   const [active, setActive] = createSignal(false);
   const [pick, setPick] = createSignal<TourPick | null>(null);
   const [view, setView] = createSignal<'stops' | 'notes'>('stops');

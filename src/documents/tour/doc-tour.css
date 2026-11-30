@@ -362,6 +362,8 @@
 .doc-tour-trail,
 .doc-tour-answers {
   display: grid;
+  /* Not the default auto column: that grows to a long title and spills out of the balloon. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
 }
 

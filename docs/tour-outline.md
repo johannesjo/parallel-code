@@ -137,7 +137,8 @@ folders.
 In a document workspace the same cards play on the rendered document instead of
 in the dialog (`docs/document-workspaces.md`, **Take a tour**). Nothing about the
 card format changes: a stop is anchored by the card's `source` quote, which the
-tour request asks for on every card. `quote-locator.ts` finds the quote in the
+tour request asks for on every card, and the request for an answer on every card
+the document backs, so an answer without one is shown as not backed by the document. `quote-locator.ts` finds the quote in the
 text the reader sees, across Markdown markers and an ellipsis, and takes words
 the document repeats where the reading has got to; a card whose quote is not
 found falls back to its block, then to the nearest stop above it. The spotlight

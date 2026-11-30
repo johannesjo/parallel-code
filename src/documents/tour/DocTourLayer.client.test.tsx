@@ -418,6 +418,18 @@ describe('a tour on the document', () => {
     );
   });
 
+  it('asks an answer for the passage that backs it, so one without says the document is silent', async () => {
+    await startTour();
+    button('Next').click();
+
+    ask('Why not whole files?');
+    await flush();
+
+    expect(prompts()[1]).toContain(
+      'Give every card a "source" when a passage of the document backs it: one sentence or phrase copied character for character from the document. Leave it out only when the document does not say it.',
+    );
+  });
+
   it('notes a question as not in the doc when its answer only quotes the passage asked about', async () => {
     const { host } = await startTour();
     button('Next').click();
