@@ -3383,6 +3383,38 @@ html:is(
   font-size: 12px;
 }
 
+/* Something to fix before the main action runs: tinted so it reads at a glance,
+   on its own row so a long one stays on one line instead of a narrow column
+   beside the buttons. The row comes with a check's result, not with typing;
+   dialogs keep notes about a field being edited quiet so the buttons stay put.
+   Once shown it keeps a blocker's height (line, padding, border) after clearing. */
+.dialog-footer-lead--blocks {
+  flex-basis: 100%;
+  min-height: calc(13px * 1.4 + 10px);
+}
+
+.dialog-footer-blocker {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  /* Warning text on its own tint falls below 4.5:1 in light looks; the icon,
+     tint and border carry the colour. */
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.dialog-footer-blocker > svg {
+  flex-shrink: 0;
+  color: var(--warning);
+  margin-top: 2px;
+}
+
 .dialog-footer-actions {
   display: flex;
   max-width: 100%;

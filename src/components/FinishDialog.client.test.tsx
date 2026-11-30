@@ -87,12 +87,15 @@ vi.mock('./ConfirmDialog', () => ({
     confirmFocusable?: boolean;
     extraActions?: JSX.Element;
     footerNote?: string;
+    footerNoteBlocks?: boolean;
     onConfirm: () => void;
   }) => (
     <div data-testid="finish" hidden={!props.open}>
       {props.message}
       {props.extraActions}
-      <span data-testid="footer-note">{props.footerNote}</span>
+      <span data-testid="footer-note" data-blocks={String(!!props.footerNoteBlocks)}>
+        {props.footerNote}
+      </span>
       <button
         data-testid="confirm"
         disabled={props.confirmDisabled}
@@ -247,6 +250,9 @@ afterEach(() => {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const confirmButton = () => document.querySelector<HTMLButtonElement>('[data-testid="confirm"]');
+/** Whether the footer note is styled as something to fix before confirming. */
+const footerNoteBlocks = () =>
+  document.querySelector('[data-testid="footer-note"]')?.getAttribute('data-blocks');
 const button = (text: string) =>
   [...document.querySelectorAll('button')].find((candidate) => candidate.textContent === text);
 /** Picks how "Update branch" brings the base in, from its chevron menu. */
@@ -521,6 +527,8 @@ describe('FinishDialog merge', () => {
     expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
       'Add a commit title.',
     );
+    // Stays beside the buttons: a row appearing mid-typing would move them.
+    expect(footerNoteBlocks()).toBe('false');
     if (title) {
       title.value = 'feat: thing';
       title.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1030,6 +1038,7 @@ describe('FinishDialog merge blocker', () => {
     expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
       'Commit or stash the changes in main that this merge touches.',
     );
+    expect(footerNoteBlocks()).toBe('true');
   });
 
   it('asks for a commit when the changes are not committed yet', async () => {
@@ -1600,6 +1609,16 @@ describe('FinishDialog with an open PR', () => {
     expect(handlers.onCloseTask).toHaveBeenCalled();
   });
 
+  it('quiets a footer note that only waits on a check', async () => {
+    vi.mocked(getPullRequestDetails).mockReturnValue(new Promise(() => {}));
+    mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
+      'Checking the pull request…',
+    );
+    expect(footerNoteBlocks()).toBe('false');
+  });
+
   it('keeps Merge the main action, waiting on Push, while the PR lacks the latest local commit', async () => {
     vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails({ headRefOid: 'older' }));
     mount({ task: task({ prUrl: PR_URL }) });
@@ -1612,6 +1631,7 @@ describe('FinishDialog with an open PR', () => {
     expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
       'The PR is missing your latest commits. Push first.',
     );
+    expect(footerNoteBlocks()).toBe('true');
   });
 
   it('holds the push to the PR while the worktree is on another branch', async () => {
@@ -1662,6 +1682,23 @@ describe('FinishDialog with an open PR', () => {
     );
   });
 
+  it('keeps the draft note quiet while another PR action runs', async () => {
+    vi.mocked(getPullRequestDetails).mockResolvedValue(
+      prDetails({ isDraft: true, mergeStateStatus: 'DRAFT' }),
+    );
+    vi.mocked(markPullRequestReadyForTask).mockReturnValueOnce(new Promise(() => {}));
+    mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    button('Mark ready for review')?.click();
+    await flush();
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
+      'Marks the draft ready for review first.',
+    );
+    // Nothing to fix: it says what Merge also does, so it must not jump to a warning row.
+    expect(footerNoteBlocks()).toBe('false');
+  });
+
   it('marks a draft PR ready for review without merging it', async () => {
     vi.mocked(getPullRequestDetails).mockResolvedValueOnce(
       prDetails({ isDraft: true, mergeStateStatus: 'DRAFT' }),
@@ -1693,6 +1730,8 @@ describe('FinishDialog with an open PR', () => {
     expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toContain(
       'Marks the draft ready for review first',
     );
+    // Says what Merge also does; nothing to fix first.
+    expect(footerNoteBlocks()).toBe('false');
     confirmButton()?.click();
     await flush();
     await flush();
@@ -1887,10 +1926,73 @@ describe('FinishDialog with an open PR', () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('head moved');
   });
 
+  // Such as a contributor's PR the task started from, or the task's own work an
+  // agent pushed under another branch name: its head is the worktree's HEAD.
+  it.each([
+    [{}, 'Squash and merge on GitHub'],
+    [{ state: 'MERGED' as const }, 'Close task'],
+  ])("takes another branch's PR holding exactly this task's work: %j", async (overrides, label) => {
+    vi.mocked(getPullRequestDetails).mockResolvedValue(
+      prDetails({ headRefName: 'fix/elsewhere', ...overrides }),
+    );
+    mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    expect(confirmButton()?.textContent).toBe(label);
+    expect(document.body.textContent).not.toContain('merges locally');
+  });
+
+  it("holds another branch's PR until the worktree HEAD is known", async () => {
+    mockInvoke((channel) =>
+      channel === IPC.GetWorktreeStatus
+        ? new Promise(() => {})
+        : { conflicting_files: [], main_ahead_count: 0 },
+    );
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails({ headRefName: 'fix/elsewhere' }));
+    mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    expect(confirmButton()?.textContent).toBe('Squash and merge on GitHub');
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
+      'Checking the branch…',
+    );
+  });
+
+  // Close task would drop commits made after the merge, so it waits for HEAD to match.
+  it.each([
+    ['loading', () => new Promise(() => {})],
+    [
+      'unreadable',
+      () => {
+        throw new Error('worktree gone');
+      },
+    ],
+  ])(
+    "does not offer Close task for another branch's merged PR while HEAD is %s",
+    async (_, worktreeStatus) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      mockInvoke((channel) =>
+        channel === IPC.GetWorktreeStatus
+          ? worktreeStatus()
+          : { conflicting_files: [], main_ahead_count: 0 },
+      );
+      vi.mocked(getPullRequestDetails).mockResolvedValue(
+        prDetails({ headRefName: 'fix/elsewhere', state: 'MERGED' }),
+      );
+      mount({ task: task({ prUrl: PR_URL }) });
+      await flush();
+      expect(confirmButton()?.textContent).not.toBe('Close task');
+      expect(confirmButton()?.disabled).toBe(true);
+    },
+  );
+
   it.each([
     [{ state: 'CLOSED' as const }, 'PR #42 is closed'],
-    [{ headRefName: 'someone/else' }, 'PR #42 is on someone/else'],
-    [{ headRefName: 'someone/else', state: 'MERGED' as const }, 'PR #42 is on someone/else'],
+    // Push updates this task's branch, never the PR's, so the PR cannot get them.
+    [{ headRefName: 'someone/else', headRefOid: 'older' }, 'PR #42 is on someone/else'],
+    [
+      { headRefName: 'someone/else', headRefOid: 'older', state: 'MERGED' as const },
+      'PR #42 is on someone/else',
+    ],
   ])('merges locally when the PR cannot carry the work: %j', async (overrides, note) => {
     vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails(overrides));
     mount({ task: task({ githubUrl: PR_URL }) });

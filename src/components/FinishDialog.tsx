@@ -24,7 +24,7 @@ import { FollowUps } from './FollowUps';
 import { ReviewSection } from './ReviewSection';
 import { RetroButton } from './RetroButton';
 import { ScreensFollowUp } from './ScreensSection';
-import { createMergeState } from './merge-state';
+import { createMergeState, EMPTY_TITLE_NOTE } from './merge-state';
 import { PR_MERGE_ACTIONS, createFinishPr, taskPrUrl } from './pr-actions';
 import { createPushRun } from './push-run';
 import { backgroundVerifyEnabled, getProject, getTaskChecks } from '../store/store';
@@ -67,6 +67,8 @@ interface FinishDialogProps {
 }
 
 const SHOWN_ELSEWHERE = new Set(['Merge safety', 'Verify command', 'PR checks']);
+/** Says what merging a draft PR also does; nothing to fix first. */
+const DRAFT_NOTE = 'Marks the draft ready for review first.';
 
 /**
  * One place to wrap up a task. Reads top to bottom: what blocks the merge,
@@ -243,9 +245,18 @@ export function FinishDialog(props: FinishDialogProps) {
     if (merge.merging() || prMerging() || landed()) return undefined;
     if (pushFirst()) return pushBlocker() ?? 'The PR is missing your latest commits. Push first.';
     if (pr.mode() !== 'pr') return merge.mergeBlocker() ?? pr.localBlocker();
-    return (
-      pr.blocker() ?? (pr.pr()?.isDraft ? 'Marks the draft ready for review first.' : undefined)
-    );
+    return pr.blocker() ?? (pr.pr()?.isDraft ? DRAFT_NOTE : undefined);
+  };
+  /**
+   * Every footer note but the draft one says why the main button is disabled;
+   * it names something to fix unless a check is still running or the user is
+   * typing the title it asks for.
+   */
+  const footerNoteBlocks = () => {
+    const note = footerNote();
+    // shortcut: waits are told apart by their trailing ellipsis; have each
+    // blocker return its kind if a wait ever reads otherwise.
+    return Boolean(note && note !== DRAFT_NOTE && note !== EMPTY_TITLE_NOTE && !note.endsWith('…'));
   };
   const pushDisabled = () => push.pushing() || creatingPr() || merge.merging() || prMerging();
   /** Why Push does nothing right now; it stays in the footer so the Tab order never shifts. */
@@ -574,6 +585,7 @@ export function FinishDialog(props: FinishDialogProps) {
         confirmDisabled={confirmDisabled()}
         confirmFocusable
         footerNote={footerNote()}
+        footerNoteBlocks={footerNoteBlocks()}
         confirmLoading={merge.merging() || prMerging()}
         confirmLabel={confirmLabel()}
         confirmIcon={landed() ? undefined : <GitMergeIcon size={14} />}

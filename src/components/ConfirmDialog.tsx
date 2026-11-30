@@ -27,6 +27,8 @@ interface ConfirmDialogProps {
   zIndex?: number;
   /** Short text at the start of the footer, e.g. why the confirm button is disabled. */
   footerNote?: string;
+  /** The footer note names what to fix before confirming, so it stands out. */
+  footerNoteBlocks?: boolean;
   /** Further buttons between Cancel and the confirm button, e.g. an alternative action. */
   extraActions?: JSX.Element;
   /** When set, takes precedence over the auto-generated title id. */
@@ -102,7 +104,11 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         {props.message}
       </div>
 
-      <DialogFooter note={props.footerNote} style={{ 'padding-top': '4px' }}>
+      <DialogFooter
+        note={props.footerNote}
+        noteBlocks={props.footerNoteBlocks}
+        style={{ 'padding-top': '4px' }}
+      >
         <button
           ref={cancelRef}
           type="button"

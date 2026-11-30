@@ -267,8 +267,19 @@ export function createFinishPr(props: FinishPrProps) {
   const localReason = (): string | undefined => {
     const pr = actions.pr();
     if (pr?.state === 'CLOSED') return `PR #${pr.number} is closed, so this merges locally.`;
-    // A task started from someone else's PR does not push to it.
-    if (pr?.headRefName && pr.headRefName !== props.task.branchName) {
+    // Push updates only this task's branch, so a PR on another branch, such as
+    // a contributor's PR the task started from, carries the work only while its
+    // head is the worktree's HEAD. An open PR's merge waits on a loading HEAD in
+    // its blocker; a merged one would offer Close task at once, so it waits here.
+    // An unreadable HEAD cannot vouch for the PR.
+    const head = props.headSha();
+    const awaitsHead = head === undefined && pr?.state === 'OPEN';
+    if (
+      pr?.headRefName &&
+      pr.headRefName !== props.task.branchName &&
+      !awaitsHead &&
+      head !== pr.headRefOid
+    ) {
       return `PR #${pr.number} is on ${pr.headRefName}, not this task's branch, so this merges locally.`;
     }
     return undefined;
