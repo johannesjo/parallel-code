@@ -125,7 +125,12 @@ export function createDocTour(options: DocTourOptions) {
     return stop ? stop.passage : locate()(node.card.source);
   }
 
-  /** The passage each question about a pick was asked on, by the question as it went out. */
+  /**
+   * The passage each question about a pick was asked on, by the question as it
+   * went out. Kept while the pane lives: a tour shown again after another
+   * document's still holds its questions, and files them by where they were asked.
+   */
+  // shortcut: keyed by the question alone — add the document's path if the same question on the same words in two documents has to be told apart
   const askedOn = new Map<string, Passage>();
 
   /** Where a card is shown: on the passage it quotes, else on the one picked to ask its question. */
@@ -281,7 +286,6 @@ export function createDocTour(options: DocTourOptions) {
       () => {
         setUnclear(new Set<string>());
         setTicks(new Map<string, boolean>());
-        askedOn.clear();
       },
       { defer: true },
     ),

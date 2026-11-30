@@ -134,6 +134,7 @@ function mount(doc = blocks, isHtml = false) {
   const onImprove = vi.fn();
   let tour: DocTour | undefined;
   const [source, setSource] = createSignal(sourceOf(doc));
+  const [path, setPath] = createSignal('docs/sync.md');
   const scroller = renderedDocument(doc);
   const host = document.createElement('div');
   document.body.append(host);
@@ -142,7 +143,7 @@ function mount(doc = blocks, isHtml = false) {
       const made = createDocTour({
         projectName: () => 'Notes',
         projectPath: () => '/repo',
-        documentPath: () => 'docs/sync.md',
+        documentPath: path,
         source,
         blocks: () => doc,
         isHtml: () => isHtml,
@@ -165,7 +166,7 @@ function mount(doc = blocks, isHtml = false) {
     }, host),
   );
   if (!tour) throw new Error('The tour was not created');
-  return { tour, host, onImprove, setSource };
+  return { tour, host, onImprove, setSource, setPath };
 }
 
 /** Starts the tour and lets the model's answer arrive. */
@@ -479,6 +480,33 @@ describe('a tour on the document', () => {
     button('Notes for the doc: 1').click();
 
     expect(filed()).toEqual({ kinds: ['Answered elsewhere'], ticked: 0 });
+  });
+
+  it('files a picked question the same way after another document was toured in between', async () => {
+    const { host, tour, setPath } = await startTour();
+    button('Next').click();
+    host.querySelector<HTMLElement>('[data-block-index="3"] p')?.click();
+    ask('Why in order?');
+    await flush();
+    await answer(
+      card({ title: 'So devices converge', source: 'Every device replays the op log in order' }),
+    );
+
+    setPath('docs/other.md');
+    tour.start();
+    await flush();
+    const other = channels[channels.length - 1];
+    other?.onmessage?.({ type: 'chunk', text: TOUR_JSON });
+    other?.onmessage?.({ type: 'done', exitCode: 0 });
+    await flush();
+    setPath('docs/sync.md');
+    tour.start();
+    await flush();
+    button('Notes for the doc: 1').click();
+
+    // Asked on block 3 and answered from block 3: still missing there, not "answered elsewhere".
+    expect(filed()).toEqual({ kinds: ['Not in the doc'], ticked: 1 });
+    expect(prompts()).toHaveLength(3);
   });
 
   it('takes words the document repeats where the reading has got to', async () => {
