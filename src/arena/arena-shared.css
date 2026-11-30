@@ -86,6 +86,13 @@
   -webkit-app-region: no-drag;
 }
 
+/* The view covers the title bar, and on macOS the native window buttons are
+   drawn over its top-left corner; start the title right of them, as
+   .mac-titlebar-spacer does. */
+.arena-header.is-mac {
+  padding-left: 90px;
+}
+
 .arena-title {
   font-size: 19px;
   font-weight: 700;
