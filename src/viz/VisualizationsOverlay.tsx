@@ -10,6 +10,7 @@ import {
   untrack,
 } from 'solid-js';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { SparkleIcon } from '../components/icons';
 import { topDialog } from '../lib/dialog-stack';
 import { createFocusRestore } from '../lib/focus-restore';
 import { createFocusTrap } from '../lib/focus-trap';
@@ -142,10 +143,11 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
         <div class="viz-actions">
           <button
             type="button"
-            class="viz-control"
+            class="viz-control btn-with-icon"
             title="Start a task that writes a new visualization from your description"
             onClick={buildWithAgent}
           >
+            <SparkleIcon size={12} />
             Build with an agent
           </button>
           <button
