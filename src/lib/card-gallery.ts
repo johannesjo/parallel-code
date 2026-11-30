@@ -20,6 +20,20 @@ const READS_ALL = ['task-name', 'prompts', 'agent-message', 'diff'] as const;
 
 export const AI_PRESETS: readonly CardPreset[] = [
   {
+    name: 'Goal',
+    description: "The task's goal in one plain sentence, updated when your prompts change it",
+    source: {
+      kind: 'model',
+      model: 'default',
+      prompt:
+        'State what the user wants this task to achieve, in one short sentence about the result, not the code. Keep the previous goal unless the new prompts change what the user wants.',
+      // Prompts only: the goal is the user's, and without code or replies the card reruns only when a prompt goes out.
+      inputs: ['task-name', 'prompts'],
+      trigger: 'after-turn',
+    },
+    slots: [{ id: 'goal', type: 'line', label: 'Goal' }],
+  },
+  {
     name: 'Plan progress',
     description: 'Steps of the plan, which is done, which is next',
     source: {

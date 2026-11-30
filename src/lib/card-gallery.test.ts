@@ -8,6 +8,7 @@ import {
   presetCard,
   sampleValue,
 } from './card-gallery';
+import { buildCardPrompt, parseCardResponse } from './card-model';
 import { parseCardValues } from './card-publish';
 import { checkCard } from './check-card';
 import { SLOT_TYPES, restoreSlotValue } from './card-slots';
@@ -62,6 +63,33 @@ describe('gallery', () => {
     });
     expect(values.gist).toEqual({ type: 'line', text: 'Retries back off now; ready to merge.' });
     expect(values.needs).toEqual({ type: 'items', items: [] });
+  });
+
+  it('offers an AI Goal card a model writes from the prompts alone', () => {
+    const preset = AI_PRESETS.find((entry) => entry.name === 'Goal');
+    expect(preset).toBeDefined();
+    if (preset?.source.kind !== 'model') throw new Error('Goal should be a model card.');
+    const card = presetCard(preset, new Set(['plan']));
+    expect(card).toMatchObject({ id: 'goal', enabled: true });
+    expect(preset.source.trigger).toBe('after-turn');
+    const sent = buildCardPrompt({
+      prompt: preset.source.prompt,
+      slots: card.slots,
+      inputs: preset.source.inputs,
+      taskName: 'Retry login',
+      prompts: ['Look at this stack trace: TypeError in login.ts'],
+      agentMessage: 'SECRET-REPLY',
+      rawDiff: '+SECRET-DIFF',
+      previous: { goal: { type: 'line', text: 'Logins survive a flaky network.' } },
+    });
+    expect(sent).toContain('TypeError in login.ts');
+    expect(sent).toContain('Logins survive a flaky network.');
+    // Only a new prompt can change the goal, so code and replies are neither sent nor a reason to run.
+    expect(sent).not.toContain('SECRET-REPLY');
+    expect(sent).not.toContain('SECRET-DIFF');
+    expect(parseCardResponse(card.slots, '{"goal":"Logins retry instead of failing."}')).toEqual({
+      goal: { type: 'line', text: 'Logins retry instead of failing.' },
+    });
   });
 
   it('offers only the app facts no card shows yet', () => {
