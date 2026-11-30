@@ -2,16 +2,19 @@
  * What a document tour noted about its document, kept for the next tour of
  * the same text. It sits beside the comments in a file of its own: a reader's
  * ticks change far more often than a comment does, and the comments file is
- * committed along with the document.
+ * committed along with the document. This one is git-excluded and stays on
+ * the machine.
  */
 
 import fs from 'fs';
 import path from 'path';
+import { appendGitInfoExcludeBlock } from '../ipc/git-exclude.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { validateDocumentPath } from './runs.js';
 import type { SavedTourNote, SavedTourNotes, TourNotesFile } from './types.js';
 
 const TOUR_NOTES_REL_PATH = path.posix.join('.parallel', 'tour-notes.json');
+const EXCLUDE_PATTERN = `/${TOUR_NOTES_REL_PATH}`;
 /** Far more than one document's tours raise; a longer list is not theirs. */
 const MAX_NOTES = 200;
 /** Longest text of a note: a question is as long as the reader typed it. */
@@ -83,6 +86,16 @@ function notesPath(projectRoot: string): string {
   return path.join(projectRoot, TOUR_NOTES_REL_PATH);
 }
 
+/** Keeps the notes out of the project's `git status`, as the run logs are. */
+function excludeFromGit(projectRoot: string): void {
+  appendGitInfoExcludeBlock(
+    projectRoot,
+    EXCLUDE_PATTERN,
+    `# parallel-code: document tour notes\n${EXCLUDE_PATTERN}\n`,
+    (err) => console.warn(`[documents] failed to git-exclude ${EXCLUDE_PATTERN}:`, err),
+  );
+}
+
 /** Every document's entry as the file has it. A map: a document may be named like a property of Object. */
 function readDocuments(projectRoot: string): Map<string, unknown> {
   try {
@@ -125,6 +138,8 @@ export function saveTourNotes(projectRoot: string, documentPathRaw: unknown, inp
   if (saved.notes.length === 0) documents.delete(documentPath);
   else documents.set(documentPath, saved);
   const file = { version: 1, documents: Object.fromEntries(documents) };
+  // Asking git takes a process: only when the file is new, not on every tick.
+  if (!fs.existsSync(notesPath(projectRoot))) excludeFromGit(projectRoot);
   fs.mkdirSync(path.dirname(notesPath(projectRoot)), { recursive: true });
   atomicWriteFileSync(notesPath(projectRoot), JSON.stringify(file, null, 2) + '\n');
 }

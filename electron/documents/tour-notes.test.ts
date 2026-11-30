@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -75,6 +76,18 @@ describe('the saved notes of a document tour', () => {
     const root = project();
     saveTourNotes(root, 'docs/spec.md', { textHash: 'a', notes: [] });
     expect(fs.existsSync(file(root))).toBe(false);
+  });
+
+  it('stay out of what git sees of the project: they are not committed with the document', () => {
+    const root = project();
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: root });
+    saveTourNotes(root, 'docs/spec.md', { textHash: 'a', notes: [unclear] });
+    const status = execFileSync('git', ['status', '--porcelain', '--untracked-files=all'], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+    expect(fs.existsSync(file(root))).toBe(true);
+    expect(status).toBe('');
   });
 
   it('keep only what a note is made of', () => {
