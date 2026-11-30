@@ -16,6 +16,17 @@ A **visualization** is one small web page that draws your agents' live work any 
 
 You can keep up to 12 pages of up to 250 KB each. They are stored with the app's state, not in a project.
 
+While the view is open, the app's other shortcuts wait, so nothing changes behind it. Zoom still works, and so do shortcuts that open on top of the view, such as Help and Settings. Once you click into the page itself, the page gets the keys: `Esc` still closes the view, and the app's other shortcuts work again after a click on the bar above the page.
+
+### The Star map
+
+Each project is a sun, each task a planet on its own orbit, a subtask a moon, and each agent a small ship around its task. Colour shows a task's state; the key is in the bottom right. A working task travels along its orbit. One that needs you sends out a ring and is listed in the top left.
+
+- Drag to pan, scroll to zoom, double-click to fit everything again.
+- Click a sun or a planet for its details and actions.
+- With the keyboard, once the map has focus: the arrow keys step through suns and planets, `+` and `-` zoom, `0` fits everything.
+- `Esc` closes the details first, then the view.
+
 ## Writing one
 
 A page is a single self-contained HTML file: all CSS, JavaScript and images inline. Draw with canvas, SVG or plain HTML. This is a complete page:

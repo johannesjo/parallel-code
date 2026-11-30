@@ -12,6 +12,7 @@ vi.mock('./live-snapshot', () => ({
 vi.mock('./star-map.html?raw', () => ({ default: '<p>stars</p>' }));
 vi.mock('../store/notification', () => ({ showNotification }));
 
+import { initShortcuts, registerShortcut } from '../lib/shortcuts';
 import { setStore, store } from '../store/core';
 import { openVisualizationsStopped, saveVisualization } from '../store/visualizations';
 import { VisualizationsOverlay } from './VisualizationsOverlay';
@@ -246,5 +247,29 @@ describe('Visualizations view', () => {
     fromFrame({ pcViz: 1, type: 'close' });
     button('Close')?.click();
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds back app shortcuts that would act on the workspace behind it', () => {
+    const behind = vi.fn();
+    const ownUi = vi.fn();
+    const off = [
+      initShortcuts(),
+      registerShortcut({ key: 'F9', modifiers: {}, global: true, handler: behind }),
+      // What the app marks dialog-safe opens its own UI: Help, Settings, Escape, zoom.
+      registerShortcut({ key: 'F8', modifiers: {}, dialogSafe: true, handler: ownUi }),
+    ];
+    const press = (key: string) =>
+      window.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true }));
+    try {
+      press('F9');
+      expect(behind).toHaveBeenCalledTimes(1);
+      mount();
+      press('F9');
+      press('F8');
+      expect(behind).toHaveBeenCalledTimes(1);
+      expect(ownUi).toHaveBeenCalledTimes(1);
+    } finally {
+      off.forEach((stop) => stop());
+    }
   });
 });

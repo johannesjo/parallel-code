@@ -1,0 +1,333 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import starMap from './star-map.html?raw';
+
+const parsed = new DOMParser().parseFromString(starMap, 'text/html');
+const script = parsed.querySelector('script')?.textContent ?? '';
+parsed.querySelector('script')?.remove();
+
+const SHOP = {
+  version: 1,
+  projects: [{ id: 'p1', name: 'Shop', color: '#ffd27a' }],
+  tasks: [
+    { id: 't1', name: 'Fix login', projectId: 'p1', status: 'working', agents: [] },
+    { id: 't2', name: 'Add tests', projectId: 'p1', status: 'idle', agents: [] },
+  ],
+};
+
+// Nothing is drawn here: every call on the canvas is taken and answered with the pen
+// itself. Only where the map is drawn is kept, to read it back: its shift, its zoom
+// and its circles.
+const scale = vi.fn();
+const translate = vi.fn();
+const arc = vi.fn();
+const answers: Record<string | symbol, unknown> = {
+  measureText: () => ({ width: 50 }),
+  scale,
+  translate,
+  arc,
+};
+const pen: unknown = new Proxy(() => pen, {
+  get: (_, key) => answers[key] ?? (() => pen),
+  set: () => true,
+});
+const zoom = () => Number(scale.mock.lastCall?.[0]);
+
+const el = <T extends HTMLElement = HTMLElement>(id: string) =>
+  document.getElementById(id) as unknown as T;
+const shown = (id: string) => getComputedStyle(el(id)).display !== 'none';
+const title = () => (shown('panel') ? el('title').textContent : null);
+
+// Nothing in it is working, so with motion on the map moves only when the camera does.
+const CALM = { ...SHOP, tasks: [SHOP.tasks[1]] };
+
+let size = { width: 800, height: 600 };
+let cleanup = () => {};
+afterEach(() => cleanup());
+
+/** Runs the page as the frame does: its markup and styles in the document, then its script. */
+function openPage(data: unknown = SHOP, motion = false) {
+  document.head.innerHTML = parsed.head.innerHTML;
+  document.body.innerHTML = parsed.body.innerHTML;
+  // happy-dom lays nothing out; the map needs a size to fit itself into.
+  size = { width: 800, height: 600 };
+  Object.defineProperties(el('map'), {
+    clientWidth: { get: () => size.width },
+    clientHeight: { get: () => size.height },
+  });
+  const frames: FrameRequestCallback[] = [];
+  const flush = (time = performance.now()) =>
+    frames.splice(0).forEach((callback) => callback(time));
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
+  // Reduced motion unless asked: the camera does not glide, so one frame settles everything.
+  vi.stubGlobal('matchMedia', () => ({ matches: !motion }));
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(pen as never);
+  let push: (next: unknown) => void = () => {};
+  const api = {
+    onData: (listener: (next: unknown) => void) => (push = listener),
+    openTask: vi.fn(async () => undefined),
+    finishTask: vi.fn(async () => undefined),
+    stopAgent: vi.fn(async () => undefined),
+    sendMessage: vi.fn(async () => undefined),
+    newTask: vi.fn(async () => ({ taskId: 'new' })),
+  };
+  vi.stubGlobal('parallelCode', api);
+  // The page listens on the window, which outlives it here: taken off again after the test.
+  const listen = vi.spyOn(window, 'addEventListener');
+  new Function(script)();
+  const added = listen.mock.calls.map(([type, listener]) => [type, listener] as const);
+  listen.mockRestore();
+  cleanup = () => {
+    added.forEach(([type, listener]) => window.removeEventListener(type, listener));
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  };
+  const update = (next: unknown) => {
+    push(next);
+    flush();
+  };
+  update(data);
+  return { api, update, flush };
+}
+
+/** Presses a key on the map, or on the element given; says whether the page kept the press. */
+function press(key: string, target: HTMLElement = el('map')): boolean {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+/** What the mouse does on the map, at a point of the window. */
+function mouse(type: string, x: number, y: number) {
+  el('map').dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true }));
+}
+
+function submit(formId: string, text: string) {
+  const form = el<HTMLFormElement>(formId);
+  const input = form.querySelector('input');
+  if (!input) throw new Error(`${formId} has no field`);
+  input.value = text;
+  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+}
+
+describe('the built-in Star map page', () => {
+  it('steps through suns and planets with the arrow keys, round and round', () => {
+    openPage();
+    expect(title()).toBeNull();
+    press('ArrowRight');
+    expect(title()).toBe('Shop');
+    press('ArrowDown');
+    expect(title()).toBe('Fix login');
+    press('ArrowRight');
+    expect(title()).toBe('Add tests');
+    press('ArrowRight');
+    expect(title()).toBe('Shop');
+    press('ArrowLeft');
+    expect(title()).toBe('Add tests');
+    press('ArrowUp');
+    expect(title()).toBe('Fix login');
+  });
+
+  it('starts at the far end when stepping backwards with nothing picked', () => {
+    openPage();
+    press('ArrowLeft');
+    expect(title()).toBe('Add tests');
+  });
+
+  it('offers a project only the new-task field, and a task only its own actions', () => {
+    openPage();
+    press('ArrowRight');
+    expect([shown('new-task'), shown('task-actions')]).toEqual([true, false]);
+    press('ArrowRight');
+    expect([shown('new-task'), shown('task-actions')]).toEqual([false, true]);
+    // Fix login is working, so it can be stopped; Add tests is idle.
+    expect(shown('stop')).toBe(true);
+    press('ArrowRight');
+    expect(shown('stop')).toBe(false);
+  });
+
+  it('closes the details on Escape and leaves the next press to the view', () => {
+    openPage();
+    press('ArrowRight');
+    // Kept: the frame closes the view on an Escape press the page did not keep.
+    expect(press('Escape')).toBe(true);
+    expect(title()).toBeNull();
+    expect(press('Escape')).toBe(false);
+  });
+
+  it('keeps an Escape pressed in a field of the details, too', () => {
+    openPage();
+    press('ArrowRight');
+    expect(press('Escape', el('new-task').querySelector('input') ?? undefined)).toBe(true);
+    expect(title()).toBeNull();
+  });
+
+  it('does not keep Escape for a picked task that has since been closed', () => {
+    const { update } = openPage();
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(title()).toBe('Fix login');
+    update({ ...SHOP, tasks: [SHOP.tasks[1]] });
+    expect(title()).toBeNull();
+    expect(press('Escape')).toBe(false);
+  });
+
+  it('takes the keys wherever focus is in the page, as after tabbing into it', () => {
+    openPage();
+    press('ArrowRight', document.body);
+    expect(title()).toBe('Shop');
+  });
+
+  it('zooms with + and -, towards what is picked, and shows everything again on 0', () => {
+    const { flush } = openPage();
+    const whole = zoom();
+    const after = (key: string) => {
+      press(key);
+      flush();
+      return zoom();
+    };
+    expect(after('+')).toBeGreaterThan(whole);
+    expect(after('-')).toBeCloseTo(whole);
+    expect(after('-')).toBeLessThan(whole);
+    expect(after('0')).toBe(whole);
+  });
+
+  it('leaves the keys of a field alone', () => {
+    openPage();
+    press('ArrowRight');
+    const field = el('new-task').querySelector('input') ?? undefined;
+    expect(press('ArrowRight', field)).toBe(false);
+    expect(title()).toBe('Shop');
+  });
+
+  it('starts a task in the picked project and messages the picked task', () => {
+    const { api } = openPage();
+    press('ArrowRight');
+    submit('new-task', 'Add a cart');
+    expect(api.newTask).toHaveBeenCalledWith({ projectId: 'p1', prompt: 'Add a cart' });
+    press('ArrowRight');
+    submit('message', 'Use the new form');
+    expect(api.sendMessage).toHaveBeenCalledWith('t1', 'Use the new form');
+  });
+
+  it('drops a half-typed message when another task is picked, so it cannot reach the wrong agent', () => {
+    openPage();
+    press('ArrowRight');
+    press('ArrowRight');
+    const field = el('message').querySelector('input') as HTMLInputElement;
+    field.value = 'Use the new form';
+    press('ArrowRight');
+    expect(title()).toBe('Add tests');
+    expect(field.value).toBe('');
+  });
+
+  it('zooms out, never in, on a map of many projects', () => {
+    const projects = Array.from({ length: 40 }, (_, p) => ({ id: `p${p}`, name: `P${p}` }));
+    const tasks = projects.flatMap((project) =>
+      Array.from({ length: 8 }, (_, t) => ({
+        id: `${project.id}t${t}`,
+        name: 'Task',
+        projectId: project.id,
+        status: 'idle',
+        agents: [],
+      })),
+    );
+    const { flush } = openPage({ version: 1, projects, tasks });
+    const whole = zoom();
+    press('-');
+    flush();
+    expect(zoom()).toBeLessThan(whole);
+  });
+
+  it('draws again after a frame that failed', () => {
+    const { update } = openPage();
+    scale.mockImplementationOnce(() => {
+      throw new Error('no pen');
+    });
+    expect(() => update(SHOP)).toThrow('no pen');
+    scale.mockClear();
+    update(SHOP);
+    expect(scale).toHaveBeenCalled();
+  });
+
+  it('picks the planet that is clicked from far away, not the moon beside it', () => {
+    const tasks = [
+      { id: 't1', name: 'Parent', projectId: 'p1', status: 'idle', agents: [] },
+      { id: 't2', name: 'Child', projectId: 'p1', parentId: 't1', status: 'idle', agents: [] },
+    ];
+    const { flush } = openPage({ ...SHOP, tasks });
+    // Far enough out that a click on the planet reaches its moon as well.
+    for (let presses = 0; presses < 6; presses++) press('-');
+    flush();
+    const [shiftX, shiftY] = translate.mock.lastCall ?? [];
+    // The planet is the one circle drawn 8 wide; a sun is 16, a moon 4.
+    const [x, y] = arc.mock.calls.filter(([, , radius]) => radius === 8).at(-1) ?? [];
+    mouse('pointerdown', shiftX + x * zoom(), shiftY + y * zoom());
+    mouse('pointerup', shiftX + x * zoom(), shiftY + y * zoom());
+    expect(title()).toBe('Parent');
+  });
+
+  it('lets go of the map when a press is cancelled', () => {
+    const { flush } = openPage();
+    const before = translate.mock.lastCall;
+    mouse('pointerdown', 400, 300);
+    mouse('pointercancel', 400, 300);
+    mouse('pointermove', 500, 300);
+    flush();
+    expect(translate.mock.lastCall).toEqual(before);
+  });
+
+  it('shows the hand only while something is under the mouse', () => {
+    const { update, flush } = openPage();
+    // The only sun sits in the middle of the map.
+    mouse('pointermove', 400, 300);
+    flush();
+    expect(el('map').style.cursor).toBe('pointer');
+    update({ ...SHOP, projects: [], tasks: [] });
+    expect(el('map').style.cursor).toBe('grab');
+  });
+
+  it('stays put when stepping through a map that is all in view', () => {
+    const projects = Array.from({ length: 100 }, (_, p) => ({ id: `p${p}`, name: `P${p}` }));
+    const { flush } = openPage({ version: 1, projects, tasks: [] });
+    const whole = [translate.mock.lastCall, zoom()];
+    projects.forEach(() => {
+      press('ArrowRight');
+      flush();
+      expect([translate.mock.lastCall, zoom()]).toEqual(whole);
+    });
+  });
+
+  it('glides to a new zoom over a few frames, then rests', () => {
+    const { flush } = openPage(CALM, true);
+    const whole = zoom();
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    press('-');
+    flush(1090);
+    const halfway = zoom();
+    expect(halfway).toBeLessThan(whole);
+    flush(1180);
+    expect(zoom()).toBeLessThan(halfway);
+    // Arrived: nothing is drawn again until something moves.
+    scale.mockClear();
+    flush(1200);
+    expect(scale).not.toHaveBeenCalled();
+  });
+
+  it('fits a resized window at once, without a glide', () => {
+    const { flush } = openPage(CALM, true);
+    const whole = zoom();
+    size = { width: 400, height: 300 };
+    window.dispatchEvent(new Event('resize'));
+    flush();
+    expect(zoom()).toBeLessThan(whole);
+    scale.mockClear();
+    flush();
+    expect(scale).not.toHaveBeenCalled();
+  });
+
+  it('says so when there is nothing open in a project', () => {
+    openPage({ ...SHOP, tasks: [] });
+    press('ArrowRight');
+    expect(el('facts').textContent).toBe('No open tasks');
+  });
+});

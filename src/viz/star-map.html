@@ -15,12 +15,20 @@
           13px/1.4 system-ui,
           sans-serif;
       }
+      /* `hidden` loses to any `display` set below, so it is given the last word. */
+      [hidden] {
+        display: none !important;
+      }
       canvas {
         display: block;
         width: 100%;
         height: 100%;
         cursor: grab;
         touch-action: none;
+      }
+      canvas:focus-visible {
+        outline: 2px solid #6f7fa8;
+        outline-offset: -2px;
       }
       nav,
       aside {
@@ -31,6 +39,7 @@
         background: #0e1424e6;
         border: 1px solid #26304a;
         border-radius: 8px;
+        overflow-wrap: anywhere;
       }
       nav {
         left: 12px;
@@ -48,6 +57,10 @@
         padding: 0;
         list-style: none;
         color: #8f9bb8;
+      }
+      ul {
+        max-height: 40vh;
+        overflow-y: auto;
       }
       form {
         display: flex;
@@ -72,21 +85,42 @@
       }
       footer {
         position: fixed;
+        right: 12px;
         bottom: 10px;
         left: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 2px 16px;
         color: #5f6b88;
+        /* Written over the map: a drag that starts on it still moves the map. */
+        pointer-events: none;
+      }
+      #legend i {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        margin: 0 5px 0 10px;
+        border-radius: 50%;
       }
     </style>
   </head>
   <body>
-    <canvas id="map" aria-label="Star map: projects are suns, tasks are planets"></canvas>
+    <canvas
+      id="map"
+      tabindex="0"
+      role="application"
+      aria-label="Star map: projects are suns, tasks are planets. Arrow keys step through them."
+    ></canvas>
     <nav id="attention" aria-label="Tasks that need you" hidden>
       <h2>Needs you</h2>
       <ul id="attention-list"></ul>
     </nav>
     <aside id="panel" hidden>
-      <h2 id="title"></h2>
-      <p id="facts"></p>
+      <div aria-live="polite">
+        <h2 id="title"></h2>
+        <p id="facts"></p>
+      </div>
       <div id="task-actions">
         <button id="open" type="button">Open task</button>
         <button id="stop" type="button">Stop agent</button>
@@ -112,7 +146,12 @@
       </form>
       <p id="status" role="status"></p>
     </aside>
-    <footer>Drag to pan · scroll to zoom · click a sun or planet · double-click to fit</footer>
+    <footer>
+      <span>
+        Drag to pan · scroll to zoom · click or use the arrow keys to pick · double-click to fit
+      </span>
+      <span id="legend"></span>
+    </footer>
     <script>
       // The app injects `window.parallelCode` before this script runs. It is the
       // whole API: onData() for live data, and a handful of actions.
@@ -127,13 +166,17 @@
         done: '#6fdc8c',
         failed: '#ff6b6b',
       };
+      const words = (status) => status.replace('-', ' ');
       const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
       let data = { projects: [], tasks: [] };
       let bodies = []; // suns and planets as last drawn, for hit testing
       let view = { x: 0, y: 0, zoom: 1 };
+      let glide = null; // { from, to, start }: the camera on its way to where it was sent
+      let snap = true; // the next camera move is immediate: the first frame, a resized window
       let selected = null; // { kind: 'project' | 'task', id }
       let hovered = null;
+      let pointer = null; // where the mouse is over the map
       let follow = true; // keep the whole map in view until the user moves it
       let running = false;
       let lastTime = 0;
@@ -154,7 +197,7 @@
         const angle = turn * Math.PI * 2 + (phase.get(task.id) ?? 0) * (90 / orbit);
         const x = center.x + Math.cos(angle) * orbit;
         const y = center.y + Math.sin(angle) * orbit;
-        return { kind: 'task', id: task.id, item: task, x, y, r, orbit, center };
+        return { kind: 'task', id: task.id, item: task, x, y, r, orbit, center, angle };
       }
 
       function systems() {
@@ -204,46 +247,117 @@
         return out;
       }
 
-      // Frames whole systems rather than planets, so the view holds still while they orbit.
+      // The view that frames whole systems rather than planets, so it holds still while they orbit.
       function fit() {
         const suns = bodies.filter((body) => body.kind === 'project');
-        if (!suns.length) return;
+        if (!suns.length) return { zoom: 1, x: 0, y: 0 };
         const left = Math.min(...suns.map((sun) => sun.x - sun.reach));
         const right = Math.max(...suns.map((sun) => sun.x + sun.reach));
         const top = Math.min(...suns.map((sun) => sun.y - sun.reach));
         const bottom = Math.max(...suns.map((sun) => sun.y + sun.reach));
-        const zoom = Math.min(
-          canvas.clientWidth / (right - left + 80),
-          canvas.clientHeight / (bottom - top + 80),
-          2.2,
+        // 40 pixels stay clear all round at any zoom, for the names under the suns and
+        // the line of hints. Never nothing, which a frame too small for that would give.
+        const zoom = Math.max(
+          0.01,
+          Math.min(
+            (canvas.clientWidth - 80) / (right - left),
+            (canvas.clientHeight - 80) / (bottom - top),
+            2.2,
+          ),
         );
-        view = { zoom, x: (-(left + right) / 2) * zoom, y: (-(top + bottom) / 2) * zoom };
+        return { zoom, x: (-(left + right) / 2) * zoom, y: (-(top + bottom) / 2) * zoom };
       }
 
+      // Out to twice the whole map at least: many projects fit only below the usual limit.
+      const clampZoom = (zoom) => Math.min(Math.max(zoom, Math.min(0.15, fit().zoom / 2)), 4);
+      const resting = () => glide?.to ?? view; // where the camera is, or is headed
+      const sameView = (a, b) => a.zoom === b.zoom && a.x === b.x && a.y === b.y;
+
+      // Sends the camera somewhere. It glides there, so the eye can follow where the map
+      // went; a drag or the wheel moves `view` directly instead.
+      function moveCamera(to) {
+        glide = motion && !snap ? { from: view, to, start: performance.now() } : null;
+        if (!glide) view = to;
+        kick();
+      }
+
+      function camera(time) {
+        const whole = follow && bodies.length ? fit() : null;
+        if (whole && !sameView(whole, resting())) moveCamera(whole);
+        snap = false;
+        if (!glide) return;
+        // 180ms, easing out: the app's pace for something that moves into place.
+        const t = Math.min(Math.max((time - glide.start) / 180, 0), 1);
+        const eased = 1 - (1 - t) ** 3;
+        const mix = (key) => glide.from[key] + (glide.to[key] - glide.from[key]) * eased;
+        // Its last step lands on the goal itself; the sum above can miss it by a hair.
+        view = t === 1 ? glide.to : { zoom: mix('zoom'), x: mix('x'), y: mix('y') };
+        if (t === 1) glide = null;
+      }
+
+      function zoomBy(factor) {
+        const from = resting();
+        const zoom = clampZoom(from.zoom * factor);
+        const grow = zoom / from.zoom;
+        // Towards what is picked, which stays where it is on screen. With nothing
+        // picked, towards the middle: the keyboard has no cursor to zoom to.
+        const body = bodies.find(isSelected);
+        const px = body ? body.x * from.zoom + from.x : 0;
+        const py = body ? body.y * from.zoom + from.y : 0;
+        follow = false;
+        moveCamera({ zoom, x: px - (px - from.x) * grow, y: py - (py - from.y) * grow });
+      }
+
+      // Brings a body picked by keyboard into sight when the map was moved away from it.
+      function reveal(body) {
+        const { zoom, x, y } = resting();
+        // On screen with its ring. Less than fit() keeps clear round the map, so a map
+        // shown whole stays put.
+        const inSight = (offset, size) => Math.abs(offset) < size / 2 - 24;
+        if (
+          inSight(body.x * zoom + x, canvas.clientWidth) &&
+          inSight(body.y * zoom + y, canvas.clientHeight)
+        )
+          return;
+        follow = false;
+        moveCamera({ zoom, x: -body.x * zoom, y: -body.y * zoom });
+      }
+
+      // Far stars slide a little against the camera, nearer ones a little more.
       function drawBackdrop(width, height) {
+        const wrap = (value, size) => ((value % size) + size) % size;
         let seed = 7;
         ctx.fillStyle = '#ffffff';
         for (let i = 0; i < 140; i++) {
           seed = (seed * 16807) % 2147483647;
-          const x = (seed % 10000) / 10000;
+          const x = ((seed % 10000) / 10000) * width;
           seed = (seed * 16807) % 2147483647;
-          const y = (seed % 10000) / 10000;
+          const y = ((seed % 10000) / 10000) * height;
+          const depth = 0.02 + (i % 3) * 0.03;
           ctx.globalAlpha = 0.15 + (i % 5) * 0.08;
-          ctx.fillRect(x * width, y * height, 1.2, 1.2);
+          ctx.fillRect(wrap(x + view.x * depth, width), wrap(y + view.y * depth, height), 1.2, 1.2);
         }
         ctx.globalAlpha = 1;
       }
 
-      function label(text, x, y, color) {
-        ctx.font = `${12 / view.zoom}px system-ui, sans-serif`;
-        ctx.textAlign = 'center';
-        // A dark outline keeps a name readable where an orbit or a planet runs behind it.
-        ctx.lineJoin = 'round';
-        ctx.lineWidth = 3 / view.zoom;
-        ctx.strokeStyle = 'rgba(5, 7, 15, 0.85)';
-        ctx.strokeText(text, x, y);
-        ctx.fillStyle = color;
-        ctx.fillText(text, x, y);
+      function ring(x, y, r, color, alpha) {
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1 / view.zoom;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      const isSelected = (body) => selected?.kind === body.kind && selected.id === body.id;
+
+      // Shows what is picked, and what a click would pick. Never smaller than a few
+      // pixels: from far away a moon is a dot, and its ring would be one too.
+      function halo(body, r) {
+        const wide = Math.max(r, 7 / view.zoom);
+        if (isSelected(body)) ring(body.x, body.y, wide, '#ffffff', 0.9);
+        else if (body === hovered) ring(body.x, body.y, wide, '#ffffff', 0.35);
       }
 
       function drawSun(sun) {
@@ -260,128 +374,179 @@
         ctx.beginPath();
         ctx.arc(sun.x, sun.y, 6, 0, Math.PI * 2);
         ctx.fill();
+        halo(sun, 12);
       }
 
-      function ring(x, y, r, color, alpha) {
-        ctx.globalAlpha = alpha;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1 / view.zoom;
+      // A working task leaves a wake along its orbit: it reads as busy without colour or motion.
+      function drawWake(planet, color) {
+        const { x, y } = planet.center;
+        const span = Math.min(46 / planet.orbit, 1.2);
+        const wake = ctx.createConicGradient(planet.angle - span, x, y);
+        wake.addColorStop(0, color + '00');
+        wake.addColorStop(span / (Math.PI * 2), color + 'aa');
+        ctx.strokeStyle = wake;
+        ctx.lineWidth = planet.r / 2;
         ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.arc(x, y, planet.orbit, planet.angle - span, planet.angle);
         ctx.stroke();
-        ctx.globalAlpha = 1;
       }
 
-      function drawPlanet(planet, time) {
-        const task = planet.item;
-        const color = STATUS_COLOR[task.status] || STATUS_COLOR.idle;
-        ring(planet.center.x, planet.center.y, planet.orbit, '#8f9bb8', 0.18);
-        // Lit from the upper left, so a planet reads as a ball rather than a dot.
-        const lit = planet.r * 0.4;
-        const shade = ctx.createRadialGradient(
-          planet.x - lit,
-          planet.y - lit,
-          0,
-          planet.x,
-          planet.y,
-          planet.r,
-        );
+      // Lit from the upper left, so a planet reads as a ball rather than a dot.
+      function drawBall({ x, y, r }, color) {
+        const shade = ctx.createRadialGradient(x - r * 0.4, y - r * 0.4, 0, x, y, r);
         shade.addColorStop(0, 'rgba(255, 255, 255, 0.5)');
         shade.addColorStop(1, 'rgba(0, 0, 0, 0.35)');
         for (const fill of [color, shade]) {
           ctx.fillStyle = fill;
           ctx.beginPath();
-          ctx.arc(planet.x, planet.y, planet.r, 0, Math.PI * 2);
+          ctx.arc(x, y, r, 0, Math.PI * 2);
           ctx.fill();
         }
-        if (task.status === 'needs-you') {
-          // The one loud signal on the map: a ring that keeps widening until you look.
-          const beat = motion ? (time / 1400) % 1 : 0.4;
-          ring(planet.x, planet.y, planet.r + 4 + beat * 12, color, 1 - beat);
-        }
-        if (isSelected(planet)) ring(planet.x, planet.y, planet.r + 4, '#ffffff', 0.9);
-        // Each agent is a ship; it circles only while that agent is working.
-        (task.agents || []).forEach((agent, index, all) => {
+      }
+
+      // Each agent is a ship; it circles only while that agent is working.
+      function drawShips(planet, time) {
+        const far = planet.r + 7;
+        (planet.item.agents || []).forEach((agent, index, all) => {
           const spin = agent.status === 'working' && motion ? time * 0.002 : 0;
           const angle = spin + (index / all.length) * Math.PI * 2;
           ctx.fillStyle = STATUS_COLOR[agent.status] || STATUS_COLOR.idle;
           ctx.beginPath();
-          ctx.arc(
-            planet.x + Math.cos(angle) * (planet.r + 7),
-            planet.y + Math.sin(angle) * (planet.r + 7),
-            2,
-            0,
-            Math.PI * 2,
-          );
+          ctx.arc(planet.x + Math.cos(angle) * far, planet.y + Math.sin(angle) * far, 2, 0, 7);
           ctx.fill();
         });
-        // Moons crowd their planet, so they are named only up close.
-        const near = planet.center.kind === 'task' ? 1.6 : 0.55;
-        if (view.zoom >= near || planet === hovered || isSelected(planet)) {
-          label(task.name, planet.x, planet.y - planet.r - 8 / view.zoom, '#b9c3dd');
+      }
+
+      function drawPlanet(planet, time) {
+        const status = planet.item.status;
+        const color = STATUS_COLOR[status] || STATUS_COLOR.idle;
+        ring(planet.center.x, planet.center.y, planet.orbit, '#8f9bb8', 0.18);
+        if (status === 'working') drawWake(planet, color);
+        drawBall(planet, color);
+        if (status === 'needs-you') {
+          // The one loud signal on the map: a ring that keeps widening until you look.
+          const beat = motion ? (time / 1400) % 1 : 0.4;
+          ring(planet.x, planet.y, planet.r + 4 + beat * 12, color, 1 - beat);
+        }
+        halo(planet, planet.r + 4);
+        drawShips(planet, time);
+      }
+
+      // How much a name matters: the lower, the earlier it claims its place on the map.
+      function rank(body) {
+        if (isSelected(body) || body === hovered) return 0;
+        if (body.kind === 'project') return 1;
+        return { 'needs-you': 2, working: 3 }[body.item.status] ?? 4;
+      }
+
+      // What waits for you is named at any distance; moons crowd their planet, so the
+      // others among them are named only up close.
+      const named = (body) =>
+        rank(body) <= 2 || view.zoom >= (body.center.kind === 'task' ? 1.6 : 0.4);
+
+      // Where a name goes, in screen pixels: a sun's under it, inside the first orbit; a
+      // planet's on the side away from its sun, clear of the ships around it.
+      function labelBox(body, text, { width, height }) {
+        const x = width / 2 + view.x + body.x * view.zoom;
+        const y = height / 2 + view.y + body.y * view.zoom;
+        const w = ctx.measureText(text).width / 2 + 3;
+        const h = 8;
+        if (body.kind === 'project') return { x, y: y + 22 * view.zoom + 12, w, h };
+        const ux = Math.cos(body.angle);
+        const uy = Math.sin(body.angle);
+        // Past the ships, then as far again as the name itself reaches back towards the planet.
+        const far = (body.r + 10) * view.zoom + 4 + Math.min(w / Math.abs(ux), h / Math.abs(uy));
+        return { x: x + ux * far, y: y + uy * far, w, h };
+      }
+
+      // Names go on last, the ones that matter most first. One that would cover a name
+      // already written is left out until there is room for it.
+      function drawLabels(size) {
+        ctx.font = '12px system-ui, sans-serif';
+        // A dark outline keeps a name readable where an orbit or a planet runs behind it.
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(5, 7, 15, 0.85)';
+        const written = [];
+        for (const body of bodies.filter(named).sort((a, b) => rank(a) - rank(b))) {
+          const name = body.item.name;
+          // Longer only for the one looked at: a long name would crowd out its neighbours.
+          const most = rank(body) > 0 ? 30 : 60;
+          const text = name.length > most ? name.slice(0, most - 1) + '…' : name;
+          const box = labelBox(body, text, size);
+          const covers = (other) =>
+            Math.abs(box.x - other.x) < box.w + other.w &&
+            Math.abs(box.y - other.y) < box.h + other.h;
+          if (rank(body) > 1 && written.some(covers)) continue;
+          written.push(box);
+          ctx.strokeText(text, box.x, box.y);
+          ctx.fillStyle = body.kind === 'project' ? '#d9e0f2' : '#b9c3dd';
+          ctx.fillText(text, box.x, box.y);
         }
       }
 
-      const isSelected = (body) => selected?.kind === body.kind && selected.id === body.id;
+      // Sized to the screen's own pixels, so nothing is drawn blurred. Text is centred on
+      // its point; both are set here because resizing a canvas resets them.
+      function clear() {
+        const dpr = devicePixelRatio || 1;
+        const size = { width: canvas.clientWidth, height: canvas.clientHeight, dpr };
+        if (canvas.width !== Math.round(size.width * dpr))
+          canvas.width = Math.round(size.width * dpr);
+        if (canvas.height !== Math.round(size.height * dpr))
+          canvas.height = Math.round(size.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, size.width, size.height);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        return size;
+      }
 
       function draw(time) {
-        const dpr = devicePixelRatio || 1;
-        const width = canvas.clientWidth;
-        const height = canvas.clientHeight;
-        if (
-          canvas.width !== Math.round(width * dpr) ||
-          canvas.height !== Math.round(height * dpr)
-        ) {
-          canvas.width = Math.round(width * dpr);
-          canvas.height = Math.round(height * dpr);
-        }
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, width, height);
-        drawBackdrop(width, height);
-        const hoveredId = hovered?.id;
-        bodies = layout();
-        hovered = bodies.find((body) => body.id === hoveredId) || null;
-        if (follow) fit();
+        const size = clear();
+        drawBackdrop(size.width, size.height);
         if (!bodies.length) {
           ctx.fillStyle = '#8f9bb8';
-          ctx.textAlign = 'center';
           ctx.font = '14px system-ui, sans-serif';
-          ctx.fillText(
-            'No projects yet. Add one in Parallel Code and it appears here as a sun.',
-            width / 2,
-            height / 2,
-          );
+          const empty = 'No projects yet. Add one in Parallel Code and it appears here as a sun.';
+          ctx.fillText(empty, size.width / 2, size.height / 2);
           return;
         }
-        ctx.translate(width / 2 + view.x, height / 2 + view.y);
+        ctx.translate(size.width / 2 + view.x, size.height / 2 + view.y);
         ctx.scale(view.zoom, view.zoom);
         for (const body of bodies) {
           if (body.kind === 'project') drawSun(body);
           else drawPlanet(body, time);
         }
-        // Sun names go on last: a planet may pass right where one is written.
-        for (const sun of bodies) {
-          if (sun.kind !== 'project') continue;
-          label(sun.item.name, sun.x, sun.y + 40 + 12 / view.zoom, '#d9e0f2');
-        }
+        ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+        drawLabels(size);
       }
 
       // Redraw only while something moves; a quiet map costs nothing.
       const busy = () =>
         motion &&
-        data.tasks.some((task) => task.status === 'working' || task.status === 'needs-you');
+        (glide !== null ||
+          data.tasks.some((task) => task.status === 'working' || task.status === 'needs-you'));
 
       function frame(time) {
         const elapsed = Math.min(time - lastTime, 100);
         lastTime = time;
-        for (const task of data.tasks) {
-          // A working task travels along its orbit and stays where it stopped.
-          if (motion && task.status === 'working')
-            phase.set(task.id, (phase.get(task.id) ?? 0) + elapsed * 0.00012);
+        try {
+          for (const task of data.tasks) {
+            // A working task travels along its orbit and stays where it stopped.
+            if (motion && task.status === 'working')
+              phase.set(task.id, (phase.get(task.id) ?? 0) + elapsed * 0.00012);
+          }
+          bodies = layout();
+          camera(time);
+          // Asked again each frame: planets travel, and the mouse may rest while they do.
+          hovered = pointer && bodyAt(pointer);
+          canvas.style.cursor = hovered ? 'pointer' : 'grab';
+          draw(time);
+        } finally {
+          // Also after a frame that failed, or the map would wait for a next one for good.
+          running = false;
         }
-        draw(time);
-        running = busy();
-        if (running) requestAnimationFrame(frame);
+        if (busy()) kick();
       }
 
       function kick() {
@@ -393,13 +558,18 @@
       function bodyAt(event) {
         const x = (event.clientX - canvas.clientWidth / 2 - view.x) / view.zoom;
         const y = (event.clientY - canvas.clientHeight / 2 - view.y) / view.zoom;
-        const reach = 8 / view.zoom;
-        // Planets are drawn over suns, so test them first.
-        return (
-          [...bodies]
-            .reverse()
-            .find((body) => Math.hypot(body.x - x, body.y - y) <= body.r + reach) || null
-        );
+        const gap = (body) => Math.hypot(body.x - x, body.y - y) - body.r;
+        // The nearest within a few pixels: from far away that reaches a planet and its
+        // moons at once. Of two as near, the later one, which is drawn on top.
+        return bodies.reduce((best, body) => {
+          const nearer = gap(body) <= 8 / view.zoom && (!best || gap(body) <= gap(best));
+          return nearer ? body : best;
+        }, null);
+      }
+
+      // Written only when it changes, so a screen reader hears a new pick once.
+      function write(id, text) {
+        if ($(id).textContent !== text) $(id).textContent = text;
       }
 
       function renderPanel() {
@@ -407,16 +577,16 @@
         $('panel').hidden = !body;
         if (!body) return;
         const isTask = body.kind === 'task';
-        $('title').textContent = body.item.name;
+        write('title', body.item.name);
         $('task-actions').hidden = !isTask;
         $('new-task').hidden = isTask;
         if (isTask) {
           const agents = (body.item.agents || []).map((agent) => `${agent.name}: ${agent.status}`);
-          $('facts').textContent = [body.item.status, ...agents].join(' · ');
+          write('facts', [words(body.item.status), ...agents].join(' · '));
           $('stop').hidden = body.item.status !== 'working';
         } else {
           const count = data.tasks.filter((task) => task.projectId === body.id).length;
-          $('facts').textContent = count === 1 ? '1 open task' : `${count} open tasks`;
+          write('facts', count === 1 ? '1 open task' : `${count || 'No'} open tasks`);
         }
       }
 
@@ -453,11 +623,55 @@
       }
 
       function select(body) {
+        // What was typed for one task or project must not be sent to the next one picked.
+        if (body?.id !== selected?.id)
+          for (const field of document.querySelectorAll('input')) field.value = '';
         selected = body && { kind: body.kind, id: body.id };
         $('status').textContent = '';
         renderPanel();
         kick();
       }
+
+      // Arrow keys walk the map in drawing order: a sun, its planets and their moons, the next sun.
+      function step(direction) {
+        if (!bodies.length) return;
+        const at = bodies.findIndex(isSelected);
+        const from = at < 0 && direction > 0 ? -1 : Math.max(at, 0); // nothing picked: start at an end
+        const next = bodies[(from + direction + bodies.length) % bodies.length];
+        select(next);
+        reveal(next);
+      }
+
+      const fitAll = () => {
+        follow = true;
+        kick();
+      };
+      const KEYS = {
+        ArrowRight: () => step(1),
+        ArrowDown: () => step(1),
+        ArrowLeft: () => step(-1),
+        ArrowUp: () => step(-1),
+        '+': () => zoomBy(1.3),
+        '=': () => zoomBy(1.3),
+        '-': () => zoomBy(1 / 1.3),
+        0: fitAll,
+      };
+      // Anywhere in the page (tabbing into it leaves focus on none of its parts), short
+      // of a field of the details: there these keys move the caret and type.
+      addEventListener('keydown', (event) => {
+        const typing = event.target instanceof HTMLInputElement;
+        const held = event.ctrlKey || event.metaKey || event.altKey;
+        if (typing || held || !Object.hasOwn(KEYS, event.key)) return;
+        event.preventDefault();
+        KEYS[event.key]();
+      });
+      addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || $('panel').hidden) return;
+        // Kept: the app closes the view on an Escape press the page did not keep.
+        event.preventDefault();
+        select(null);
+        canvas.focus();
+      });
 
       let drag = null;
       canvas.addEventListener('pointerdown', (event) => {
@@ -465,17 +679,15 @@
         canvas.setPointerCapture(event.pointerId);
       });
       canvas.addEventListener('pointermove', (event) => {
+        pointer = { clientX: event.clientX, clientY: event.clientY };
         if (drag) {
           const dx = event.clientX - drag.x;
           const dy = event.clientY - drag.y;
           if (!drag.moved && Math.hypot(dx, dy) < 4) return;
           drag = { x: event.clientX, y: event.clientY, moved: true };
           follow = false;
-          view.x += dx;
-          view.y += dy;
-        } else {
-          hovered = bodyAt(event);
-          canvas.style.cursor = hovered ? 'pointer' : 'grab';
+          glide = null;
+          view = { ...view, x: view.x + dx, y: view.y + dy };
         }
         kick();
       });
@@ -483,26 +695,33 @@
         if (drag && !drag.moved) select(bodyAt(event));
         drag = null;
       });
-      canvas.addEventListener('dblclick', () => {
-        follow = true;
+      // A press the system took over, as a touch can be: the map must not stay held.
+      canvas.addEventListener('pointercancel', () => (drag = null));
+      canvas.addEventListener('pointerleave', () => {
+        pointer = null;
         kick();
       });
+      canvas.addEventListener('dblclick', fitAll);
       canvas.addEventListener(
         'wheel',
         (event) => {
           event.preventDefault();
-          const zoom = Math.min(Math.max(view.zoom * Math.exp(-event.deltaY * 0.0015), 0.15), 4);
+          const zoom = clampZoom(view.zoom * Math.exp(-event.deltaY * 0.0015));
           const scale = zoom / view.zoom;
           const px = event.clientX - canvas.clientWidth / 2;
           const py = event.clientY - canvas.clientHeight / 2;
           // Keep the point under the cursor where it is.
           view = { zoom, x: px - (px - view.x) * scale, y: py - (py - view.y) * scale };
           follow = false;
+          glide = null;
           kick();
         },
         { passive: false },
       );
-      addEventListener('resize', kick);
+      addEventListener('resize', () => {
+        snap = true;
+        kick();
+      });
 
       $('open').onclick = () => run(pc.openTask(selected.id), '');
       $('stop').onclick = () => run(pc.stopAgent(selected.id), 'Stopped.');
@@ -517,6 +736,12 @@
         const input = event.target.elements.prompt;
         run(pc.newTask({ projectId: selected.id, prompt: input.value }), 'Task started.', input);
       };
+
+      for (const [status, color] of Object.entries(STATUS_COLOR)) {
+        const dot = document.createElement('i');
+        dot.style.background = color;
+        $('legend').append(dot, words(status));
+      }
 
       pc.onData((next) => {
         data = next;

@@ -113,9 +113,10 @@ export function registerJumpToTaskShortcuts(handler: (index: number) => void): (
   return () => cleanups.forEach((cleanup) => cleanup());
 }
 
-/** Whether a dialog overlay is currently mounted in the DOM. */
+/** Whether a dialog overlay is currently mounted in the DOM. The Visualizations
+ *  view counts as one: it covers the workspace, so nothing should act behind it. */
 function isDialogOpen(): boolean {
-  return document.querySelector('.dialog-overlay') !== null;
+  return document.querySelector('.dialog-overlay, .viz-overlay') !== null;
 }
 
 /** Returns true if the event matches any shortcut that should bypass terminal input. */
