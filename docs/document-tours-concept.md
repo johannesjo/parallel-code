@@ -21,7 +21,7 @@ would land.
 | Piece                | What it does                                                                                                                                                                                                                                             |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Spotlight            | Dims the page and frames the passage the stop is about. In running text it marks the exact sentence.                                                                                                                                                     |
-| Balloon              | White paper on the dark page, tied to the passage by a thin leader line. Title is a takeaway, three plain points, suggested questions, a field to ask your own.                                                                                          |
+| Balloon              | The app's tour card in the theme's colours, tied to the passage by a thin leader line. Title is a takeaway, three plain points, suggested questions, a field to ask your own.                                                                            |
 | Deep dive            | A question opens an answer in the same place. The spotlight moves to the passage that backs the answer. Earlier turns fold to one line you can step back to. Every answer says where it comes from: the doc, a file and line, or "neither answers this". |
 | Your pick            | While touring, click any passage to ask about it. No stop has to exist for it.                                                                                                                                                                           |
 | Route rail           | A thin strip on the right: numbered stops at their place in the document, red ticks where notes sit, a band for what is on screen. Click a number to jump or to start the tour there.                                                                    |
@@ -86,9 +86,9 @@ Not built:
 
 ## Decisions taken
 
-1. **Light balloon.** The white balloon is the one loud element and makes the tour unmistakable.
-   It bends the app rule that strong contrast is kept for urgent things, so the exception is
-   written into the UI rules in `AGENTS.md`.
+1. **The balloon follows the theme.** First built as a white balloon on the dark page, the one
+   loud element. That read as a foreign body in a dark theme, so the balloon is now the app's
+   tour card: dark in a dark theme, with a border and shadow to lift it off the dimmed page.
 2. **One tour feature.** Tours of a document play on the page; tours of code changes keep the
    cards until diffs get the same treatment.
 3. **Notes are automatic.** A question the document could not answer becomes a note that is
