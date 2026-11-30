@@ -15,7 +15,14 @@ export interface VizTask {
   /** The task that started this one, when that task is still open. */
   parentId?: string;
   status: VizStatus;
+  /** Lines the branch's commits changed since its base; absent while unknown. */
+  lines?: VizLines;
   agents: VizAgent[];
+}
+
+export interface VizLines {
+  added: number;
+  removed: number;
 }
 
 export interface VizProject {
@@ -25,7 +32,7 @@ export interface VizProject {
 }
 
 /**
- * Everything a visualization is told about the app: names and states only,
+ * Everything a visualization is told about the app: names, states and line counts only,
  * never prompts, agent output or paths.
  */
 export interface VizSnapshot {

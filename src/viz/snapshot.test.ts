@@ -11,6 +11,7 @@ function source(states: Record<string, CardTaskState>): VizSource {
       { id: 'orphan', name: 'Docs', projectId: 'p1', coordinatedBy: 'closed', agentIds: [] },
     ],
     taskState: (taskId) => states[taskId] ?? 'idle',
+    lines: (taskId) => (taskId === 'lead' ? { added: 120, removed: 30 } : undefined),
     agent: (agentId) =>
       agentId === 'gone'
         ? undefined
@@ -30,6 +31,7 @@ describe('visualization snapshot', () => {
           name: 'Checkout',
           projectId: 'p1',
           status: 'working',
+          lines: { added: 120, removed: 30 },
           agents: [{ id: 'a1', name: 'Claude Code', status: 'working' }],
         },
         {

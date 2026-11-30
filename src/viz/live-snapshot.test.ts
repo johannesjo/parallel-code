@@ -52,6 +52,17 @@ describe('what a visualization is told about the running app', () => {
     expect(second.agents).toEqual([{ id: 'gone', name: 'Codex CLI', status: 'exited' }]);
   });
 
+  it('gives the lines each branch changed, and nothing while they are unknown', () => {
+    setStore('taskGitStatus', {
+      t1: { lines_added: 12, lines_removed: 3, has_committed_changes: true },
+      // Counting failed: the status is there, the numbers are not.
+      t2: { has_committed_changes: false },
+    } as never);
+    const [first, second] = liveVizSnapshot().tasks;
+    expect(first.lines).toEqual({ added: 12, removed: 3 });
+    expect(second).not.toHaveProperty('lines');
+  });
+
   it('names the projects without their place on disk', () => {
     expect(liveVizSnapshot().projects).toEqual([{ id: 'p1', name: 'Shop', color: '#ffd27a' }]);
   });

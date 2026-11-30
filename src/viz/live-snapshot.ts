@@ -16,6 +16,11 @@ export function liveVizSnapshot(): VizSnapshot {
     // The order also lists terminals, which are not tasks.
     tasks: store.taskOrder.flatMap((id) => store.tasks[id] ?? []),
     taskState: (taskId) => cardTaskState(store.tasks[taskId]),
+    lines: (taskId) => {
+      // Only the numbers: a fresh object per git poll would still serialize the same.
+      const { lines_added: added, lines_removed: removed } = store.taskGitStatus[taskId] ?? {};
+      return added === undefined || removed === undefined ? undefined : { added, removed };
+    },
     agent: (agentId) => {
       const agent = store.agents[agentId];
       return (

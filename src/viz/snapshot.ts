@@ -1,5 +1,5 @@
 import type { CardTaskState } from '../components/board/task-state';
-import type { VizAgent, VizSnapshot, VizStatus, VizTask } from './types';
+import type { VizAgent, VizLines, VizSnapshot, VizStatus, VizTask } from './types';
 
 /** The slice of the app a snapshot is built from. */
 export interface VizSource {
@@ -13,6 +13,7 @@ export interface VizSource {
     agentIds: readonly string[];
   }[];
   taskState(taskId: string): CardTaskState;
+  lines(taskId: string): VizLines | undefined;
   agent(agentId: string): Omit<VizAgent, 'id'> | undefined;
 }
 
@@ -31,6 +32,7 @@ export function buildVizSnapshot(source: VizSource): VizSnapshot {
   const open = new Set(source.tasks.map((task) => task.id));
   const tasks = source.tasks.map((task): VizTask => {
     const parentId = task.coordinatedBy;
+    const lines = source.lines(task.id);
     return {
       id: task.id,
       name: task.name,
@@ -38,6 +40,7 @@ export function buildVizSnapshot(source: VizSource): VizSnapshot {
       // A parent the page was never told about would be a dangling reference.
       ...(parentId !== undefined && open.has(parentId) ? { parentId } : {}),
       status: STATUS[source.taskState(task.id)],
+      ...(lines ? { lines } : {}),
       agents: task.agentIds.flatMap((id) => {
         const agent = source.agent(id);
         return agent ? [{ id, ...agent }] : [];

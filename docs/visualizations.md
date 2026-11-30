@@ -20,7 +20,7 @@ While the view is open, the app's other shortcuts wait, so nothing changes behin
 
 ### The Star map
 
-Each project is a sun, each task a planet on its own orbit, a subtask a moon, and each agent a small ship around its task. Colour shows a task's state; the key is in the bottom right. A working task travels along its orbit. One that needs you sends out a ring and is listed in the top left.
+Each project is a sun, each task a planet on its own orbit, a subtask a moon, and each agent a small ship around its task. A planet or moon grows with the lines its branch's commits changed, smallest while nothing is committed, full size from 3,000 lines; uncommitted work does not count yet. Colour shows a task's state; the key is in the bottom right. A working task travels along its orbit. One that needs you sends out a ring and is listed in the top left.
 
 - Drag to pan, scroll to zoom, double-click to fit everything again.
 - Click a sun or a planet for its details and actions.
@@ -92,6 +92,7 @@ Every action returns a Promise. It rejects with an `Error` whose message says wh
       projectId,
       parentId, // optional: the coordinating task that started this one
       status, // "working" | "needs-you" | "done" | "failed" | "idle"
+      lines, // optional: { added, removed }, lines the branch's commits changed
       agents: [{ id, name, status }], // status: "working" | "idle" | "exited"
     },
   ],
@@ -112,7 +113,7 @@ Only open tasks are listed, in sidebar order. Both lists can be empty, so show a
 
 A page is code, often written by an agent, so it runs locked down.
 
-- **What it sees:** the names and colours of your projects, and the names, states and agent names of open tasks. A task the app named itself carries the first words of its prompt as its name. No agent output, code or file paths, and no more of a prompt than that.
+- **What it sees:** the names and colours of your projects, and the names, states, agent names and changed-line counts of open tasks. A task the app named itself carries the first words of its prompt as its name. No agent output, code or file paths, and no more of a prompt than that.
 - **What it cannot do:** load or send anything over the network, read files, keep storage, open windows or dialogs, or leave its frame. Fonts, scripts and images from a URL do not load.
 - **Acting on agents:** opening a task or its Finish dialog needs no permission, since both only take you somewhere. The first time a page wants to start a task, message an agent or stop one, the app asks whether to let it. Allowing covers all three for that page until its file changes; importing a new version asks again. Declining holds until you open the page again: its actions are rejected and it cannot ask a second time.
 - **What allowing means:** the page can give agents instructions of its own, in any project, without you seeing them first. Tasks it starts use your default agent and your usual new-task settings, including skipped permission prompts if that is your default. Allow a page as you would run a script.
@@ -131,6 +132,6 @@ A page is code, often written by an agent, so it runs locked down.
 ## Not yet
 
 - An MCP tool for agents to save a page straight into the app, without the Import step.
-- History (finished tasks, time spent) and per-task detail (diff size, last message) in the data.
+- History (finished tasks, time spent) and more per-task detail (files changed, last message) in the data.
 - Pages kept in a repository and shared with a team.
 - Visualizations on the phone.

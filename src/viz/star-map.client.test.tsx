@@ -249,9 +249,54 @@ describe('the built-in Star map page', () => {
     expect(scale).toHaveBeenCalled();
   });
 
-  it('picks the planet that is clicked from far away, not the moon beside it', () => {
+  it('sizes each planet and moon by the lines its branch changed', () => {
+    const task = (id: string, lines?: { added: number; removed: number }, parentId?: string) => ({
+      id,
+      name: id,
+      projectId: 'p1',
+      status: 'idle',
+      agents: [],
+      ...(lines ? { lines } : {}),
+      ...(parentId ? { parentId } : {}),
+    });
     const tasks = [
-      { id: 't1', name: 'Parent', projectId: 'p1', status: 'idle', agents: [] },
+      task('unknown'),
+      task('empty', { added: 0, removed: 0 }),
+      task('middle', { added: 40, removed: 14 }),
+      task('huge', { added: 9000, removed: 1000 }),
+      task('moon', { added: 0, removed: 0 }, 'huge'),
+    ];
+    const { update } = openPage({ ...SHOP, tasks });
+    // One frame's circles only.
+    arc.mockClear();
+    update({ ...SHOP, tasks });
+    // The sun's core is 6 across too: only circles away from the sun's middle are bodies.
+    const [sunX, sunY] = arc.mock.calls.find(([, , radius]) => radius === 46) ?? [];
+    const bodies = arc.mock.calls.filter(([x, y]) => x !== sunX || y !== sunY);
+    const radii = new Set(bodies.map(([, , radius]) => Number(radius)));
+    // Unknown and empty are the smallest planet, 6; 3000 lines or more the largest, 14;
+    // 54 lines, half way up log10(1 + lines) / log10(3001), sits half way between them.
+    // A ball is drawn twice, its colour and then its shading: count places, not circles.
+    const smallest = bodies.filter(([, , radius]) => radius === 6).map(([x, y]) => `${x},${y}`);
+    expect(new Set(smallest).size).toBe(2);
+    expect(radii.has(14)).toBe(true);
+    expect([...radii].some((radius) => Math.abs(radius - 10) < 0.05)).toBe(true);
+    // A moon runs from 3 to 6: one with nothing changed is the smallest.
+    expect(radii.has(3)).toBe(true);
+    // The details say how much, and say nothing while it is unknown.
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(el('facts').textContent).toBe('idle');
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(el('facts').textContent).toBe('idle · +40 −14 lines');
+  });
+
+  it('picks the planet that is clicked from far away, not the moon beside it', () => {
+    const BIG = { added: 3000, removed: 0 };
+    const tasks = [
+      // The largest a planet gets, which no other circle on this map is.
+      { id: 't1', name: 'Parent', projectId: 'p1', status: 'idle', agents: [], lines: BIG },
       { id: 't2', name: 'Child', projectId: 'p1', parentId: 't1', status: 'idle', agents: [] },
     ];
     const { flush } = openPage({ ...SHOP, tasks });
@@ -259,8 +304,7 @@ describe('the built-in Star map page', () => {
     for (let presses = 0; presses < 6; presses++) press('-');
     flush();
     const [shiftX, shiftY] = translate.mock.lastCall ?? [];
-    // The planet is the one circle drawn 8 wide; a sun is 16, a moon 4.
-    const [x, y] = arc.mock.calls.filter(([, , radius]) => radius === 8).at(-1) ?? [];
+    const [x, y] = arc.mock.calls.filter(([, , radius]) => radius === 14).at(-1) ?? [];
     mouse('pointerdown', shiftX + x * zoom(), shiftY + y * zoom());
     mouse('pointerup', shiftX + x * zoom(), shiftY + y * zoom());
     expect(title()).toBe('Parent');

@@ -192,6 +192,17 @@
         return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
       }
 
+      // 0..1: how much a task's branch changed, on a log scale that tops out at 3000 lines,
+      // so a one-line fix and a rewrite differ at a glance without the rewrite filling the map.
+      function weight(task) {
+        // A page's data is documented for anyone to send: odd numbers count as none.
+        const count = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
+        const lines = count(task.lines?.added) + count(task.lines?.removed);
+        return Math.min(Math.log10(1 + lines) / Math.log10(3001), 1);
+      }
+      const planetSize = (task) => 6 + weight(task) * 8;
+      const moonSize = (task) => 3 + weight(task) * 3;
+
       // `turn` (0..1) is where a task rests on its orbit; a working task travels on from there.
       function place(task, { center, orbit, r, turn }) {
         const angle = turn * Math.PI * 2 + (phase.get(task.id) ?? 0) * (90 / orbit);
@@ -212,8 +223,17 @@
       function layout() {
         const out = [];
         const all = systems();
-        const reach = (planets) => 64 + planets.length * 34; // outermost orbit plus its moons
-        const widest = Math.max(0, ...all.map((system) => reach(system.planets)));
+        // The outermost orbit plus room for its planet, or further if a big planet's moons go further.
+        const reach = ({ tasks, planets }) =>
+          Math.max(
+            64 + planets.length * 34,
+            ...planets.map((task, index) => {
+              const moons = tasks.filter((child) => child.parentId === task.id).length;
+              // Planet radius, gap, the outermost moon's orbit step and the largest moon.
+              return moons ? 64 + index * 34 + planetSize(task) + 10 + (moons - 1) * 9 + 6 : 0;
+            }),
+          );
+        const widest = Math.max(0, ...all.map(reach));
         // Golden-angle spiral: a new project takes the next free spot. Neighbours on it
         // are at least 1.5 steps apart, so this step keeps the two fullest systems clear.
         const step = (2 * widest + 60) / 1.5;
@@ -226,7 +246,7 @@
             x: Math.cos(index * 2.4) * distance,
             y: Math.sin(index * 2.4) * distance,
             r: 16,
-            reach: reach(planets),
+            reach: reach({ tasks, planets }),
           };
           out.push(sun);
           const spin = hash(project.id);
@@ -234,12 +254,19 @@
           const spot = (index) => spin + index * 0.382;
           planets.forEach((task, index) => {
             const orbit = 64 + index * 34;
-            const planet = place(task, { center: sun, orbit, r: 8, turn: spot(index) });
+            const planet = place(task, {
+              center: sun,
+              orbit,
+              r: planetSize(task),
+              turn: spot(index),
+            });
             out.push(planet);
             tasks
               .filter((child) => child.parentId === task.id)
               .forEach((child, moon) => {
-                const path = { center: planet, orbit: 18 + moon * 9, r: 4, turn: spot(moon) };
+                // Clear of the planet and its ships, however big it is.
+                const orbit = planet.r + 10 + moon * 9;
+                const path = { center: planet, orbit, r: moonSize(child), turn: spot(moon) };
                 out.push(place(child, path));
               });
           });
@@ -385,7 +412,7 @@
         wake.addColorStop(0, color + '00');
         wake.addColorStop(span / (Math.PI * 2), color + 'aa');
         ctx.strokeStyle = wake;
-        ctx.lineWidth = planet.r / 2;
+        ctx.lineWidth = Math.min(planet.r / 2, 4);
         ctx.beginPath();
         ctx.arc(x, y, planet.orbit, planet.angle - span, planet.angle);
         ctx.stroke();
@@ -582,7 +609,11 @@
         $('new-task').hidden = isTask;
         if (isTask) {
           const agents = (body.item.agents || []).map((agent) => `${agent.name}: ${agent.status}`);
-          write('facts', [words(body.item.status), ...agents].join(' · '));
+          const { lines } = body.item;
+          // Nothing yet says nothing, as on the task board.
+          const changed =
+            lines?.added || lines?.removed ? [`+${lines.added} −${lines.removed} lines`] : [];
+          write('facts', [words(body.item.status), ...changed, ...agents].join(' · '));
           $('stop').hidden = body.item.status !== 'working';
         } else {
           const count = data.tasks.filter((task) => task.projectId === body.id).length;

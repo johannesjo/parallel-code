@@ -27,6 +27,7 @@ How a visualization works:
       id, name, projectId,
       parentId,                                 // optional: the coordinating task that started this one
       status,                                   // "working" | "needs-you" | "done" | "failed" | "idle"
+      lines,                                    // optional: { added, removed } by the branch's commits
       agents: [{ id, name, status }]            // status: "working" | "idle" | "exited"
     }]
   }
