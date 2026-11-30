@@ -5,7 +5,7 @@ import { createHighlightedMarkdown } from '../../lib/marked-shiki';
 import { questionPoint, type TourNode } from '../../lib/tour-tree';
 import { GO_DEEPER_QUESTION } from '../../lib/understanding-prompt';
 import type { DocTour } from './create-doc-tour';
-import { partsOfQuestion } from './tour-notes';
+import { answerGroups, partsOfQuestion } from './tour-notes';
 
 const ASK_LIMITS = {
   depth: 'This thread is as deep as a tour goes. Ask from a stop further up.',
@@ -21,11 +21,7 @@ export function questionLabel(question: string | undefined): string {
 }
 
 /** The first card of every answer given under a card, one per question. */
-function answersUnder(node: TourNode): TourNode[] {
-  return node.children.filter(
-    (child, index) => child.question !== node.children[index - 1]?.question,
-  );
-}
+const answersUnder = (node: TourNode): TourNode[] => answerGroups(node).map(([first]) => first);
 
 /** One line to type a question into; Enter sends it. */
 export function AskField(props: {

@@ -3,6 +3,8 @@ import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '../../lib/ipc';
 import { GIST_LABEL } from '../../lib/understanding-tour';
+import { store as appStore } from '../../store/core';
+import { clearNotification } from '../../store/notification';
 import type { DocumentBlock } from '../markdown-blocks';
 import { dismissPinnedBubbles, registerPinnedBubble, stepOutOfDocumentTour } from '../workspace-ui';
 import { createDocTour, type DocTour } from './create-doc-tour';
@@ -35,6 +37,7 @@ afterEach(() => {
   disposers.splice(0).forEach((dispose) => dispose());
   document.body.replaceChildren();
   channels.length = 0;
+  clearNotification();
   vi.clearAllMocks();
 });
 
@@ -234,6 +237,26 @@ describe('a tour on the document', () => {
     expect(balloon().querySelector('.doc-tour-where')?.textContent).toBe('Sync design');
   });
 
+  it('takes the keyboard as it opens, so the arrow keys work without a click first', async () => {
+    // As a browser has it: an element that is still hidden takes no focus.
+    const focus = HTMLElement.prototype.focus;
+    const spy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (
+      this: HTMLElement,
+      options?: FocusOptions,
+    ) {
+      if (this.style.visibility !== 'hidden') focus.call(this, options);
+    });
+    disposers.push(() => spy.mockRestore());
+    // The reader clicked the toolbar's Tour button, and the focus is still on it.
+    const starter = document.createElement('button');
+    document.body.append(starter);
+    starter.focus();
+
+    await startTour();
+
+    expect(document.activeElement).toBe(balloon());
+  });
+
   it('moves between stops with the arrow keys', async () => {
     const { tour } = await startTour();
 
@@ -416,5 +439,33 @@ describe('a tour on the document', () => {
     press('Escape');
 
     expect(tour.pick()).toBeNull();
+  });
+
+  it('keeps its notes when the tour is ended and started again, without a second model run', async () => {
+    const { tour } = await startTour();
+    button('Next').click();
+    button('Unclear in the doc').click();
+
+    tour.stop();
+    tour.start();
+    await flush();
+
+    expect(button('Notes for the doc: 1').isConnected).toBe(true);
+    expect(prompts()).toHaveLength(1);
+  });
+
+  it('says so when the notes cannot be copied', async () => {
+    const writeText = vi.fn(() => Promise.reject(new Error('Write permission denied.')));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    await startTour();
+    button('Next').click();
+    button('Unclear in the doc').click();
+    button('Notes for the doc: 1').click();
+
+    button('Copy as context').click();
+    await flush();
+
+    expect(appStore.notification).toBe('Could not copy the notes: Write permission denied.');
+    expect(button('Copy as context').isConnected).toBe(true);
   });
 });

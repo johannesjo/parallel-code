@@ -1,0 +1,205 @@
+import { Show, createSignal, type JSX } from 'solid-js';
+import { render } from 'solid-js/web';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { IPC } from '../../electron/ipc/channels';
+import { Dialog } from '../components/Dialog';
+import { invoke } from '../lib/ipc';
+import { GIST_LABEL } from '../lib/understanding-tour';
+import { setStore, store } from '../store/core';
+import { DocumentWorkspacePanel } from './DocumentWorkspacePanel';
+import {
+  closeDocumentWorkspace,
+  documentStore,
+  openDocumentFile,
+  openDocumentWorkspace,
+} from './store';
+
+const channels = vi.hoisted(
+  () =>
+    [] as {
+      onmessage: ((message: { type: string; text?: string; exitCode?: number }) => void) | null;
+    }[],
+);
+vi.mock('../lib/ipc', () => ({
+  invoke: vi.fn(),
+  Channel: class {
+    onmessage = null;
+    dispose = vi.fn();
+    constructor() {
+      channels.push(this);
+    }
+  },
+}));
+vi.mock('../lib/shell', () => ({ openInEditor: vi.fn(), revealItemInDir: vi.fn() }));
+vi.mock('./RightPanel', () => ({ RightPanel: () => <div /> }));
+
+// Long enough to be worth a tour; the tour refuses a document it could repeat whole.
+const FILLER = 'The rest of this design note goes into detail nobody needs here. '.repeat(30);
+const FILES: Record<string, string> = {
+  'sync.md': `# Sync design\n\nDevices exchange operations, never whole files.\n\n## Replay\n\nEvery device replays the op log in order.\n\n${FILLER}\n`,
+  'short.md': '# Short\n\nNothing to walk through.\n',
+};
+const card = (over: Record<string, unknown>) => ({
+  label: 'KEY DECISION',
+  body: 'Body text.',
+  tone: 'neutral',
+  ...over,
+});
+const TOUR_JSON = JSON.stringify({
+  gist: card({ label: GIST_LABEL, title: 'Sync in one line' }),
+  cards: [
+    card({
+      title: 'Operations, not files',
+      source: 'Devices exchange operations, never whole files.',
+    }),
+    card({ title: 'Replay keeps devices equal', source: 'Every device replays the op log' }),
+  ],
+});
+
+let dispose: (() => void) | undefined;
+let host: HTMLElement;
+
+beforeEach(() => {
+  localStorage.clear();
+  vi.mocked(invoke).mockImplementation(async (channel, args) => {
+    const path = String(args?.documentPath);
+    if (channel !== IPC.ReadDocument) return [];
+    return {
+      content: FILES[path] ?? '',
+      missing: !(path in FILES),
+      headSha: 'abc',
+      branch: 'main',
+      dirty: false,
+    };
+  });
+  setStore({
+    documentWorkspacesEnabled: true,
+    availableAgents: [],
+    projects: [
+      {
+        id: 'docs',
+        name: 'Docs',
+        path: '/docs',
+        color: '',
+        kind: 'document',
+        documentPath: 'sync.md',
+      },
+    ],
+  });
+});
+
+afterEach(() => {
+  closeDocumentWorkspace();
+  dispose?.();
+  document.body.replaceChildren();
+  localStorage.clear();
+  channels.length = 0;
+  setStore({
+    projects: [],
+    activeDocumentProjectId: null,
+    documentWorkspacesEnabled: false,
+    tasks: {},
+    agents: {},
+    activeTaskId: null,
+    activeAgentId: null,
+  });
+  vi.clearAllMocks();
+});
+
+/** The workspace on its document; `beside` stands for what the app shows next to it. */
+async function mount(beside?: () => JSX.Element) {
+  await openDocumentWorkspace('docs');
+  host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <>
+        <Show when={store.activeDocumentProjectId}>
+          <DocumentWorkspacePanel />
+        </Show>
+        {beside?.()}
+      </>
+    ),
+    host,
+  );
+}
+
+const toolbarButton = (label: string) => {
+  const found = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
+  if (!found) throw new Error(`No ${label} button in the toolbar`);
+  return found;
+};
+const balloon = () => document.querySelector<HTMLElement>('.doc-tour-balloon');
+const tourButton = (name: string) => {
+  const found = [...document.querySelectorAll<HTMLButtonElement>('.doc-tour button')].find(
+    (el) => el.textContent?.trim() === name || el.getAttribute('aria-label') === name,
+  );
+  if (!found) throw new Error(`No button named ${name} on the tour`);
+  return found;
+};
+
+/** Starts the tour from the toolbar and lets the model's cards arrive. */
+async function startTour() {
+  await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
+  toolbarButton('Tour').click();
+  await vi.waitFor(() => expect(channels.length).toBeGreaterThan(0));
+  const run = channels[channels.length - 1];
+  run.onmessage?.({ type: 'chunk', text: TOUR_JSON });
+  run.onmessage?.({ type: 'done', exitCode: 0 });
+  await vi.waitFor(() => tourButton('Next'));
+}
+
+it('offers no tour of a document too short to need one', async () => {
+  await mount();
+  await openDocumentFile('short.md');
+
+  expect(toolbarButton('Tour').disabled).toBe(true);
+  expect(toolbarButton('Tour').title).toBe('This document is too short for a tour.');
+});
+
+it('ends a running tour when the composer takes the document', async () => {
+  await mount();
+  await startTour();
+
+  toolbarButton('Rewrite').click();
+
+  expect(balloon()).toBeNull();
+  expect(toolbarButton('Tour').getAttribute('aria-pressed')).toBe('false');
+  expect(toolbarButton('Tour').title).toBe('Close the editor, composer or review first.');
+});
+
+it('hands the ticked notes to a rewrite of the whole document and ends the tour', async () => {
+  await mount();
+  await startTour();
+  tourButton('Next').click();
+  tourButton('Unclear in the doc').click();
+  tourButton('Notes for the doc: 1').click();
+
+  tourButton('Improve the document').click();
+
+  expect(balloon()).toBeNull();
+  expect(documentStore.composerDraft?.mode).toBe('proposals');
+  expect(documentStore.composerDraft?.text).toContain(
+    'the reader marked the passage as unclear: "Devices exchange operations, never whole files."',
+  );
+});
+
+it('waits behind a dialog the app opens during the tour, and is back on its stop after', async () => {
+  const [open, setOpen] = createSignal(false);
+  await mount(() => (
+    <Dialog open={open()} onClose={() => setOpen(false)} ariaLabel="Settings">
+      Settings
+    </Dialog>
+  ));
+  await startTour();
+  tourButton('Next').click();
+
+  setOpen(true);
+
+  expect(balloon()).toBeNull();
+  expect(toolbarButton('Tour').getAttribute('aria-pressed')).toBe('true');
+
+  setOpen(false);
+
+  expect(balloon()?.querySelector('.doc-tour-title')?.textContent).toBe('Operations, not files');
+});

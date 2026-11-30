@@ -151,7 +151,15 @@ reader's questions and unclear marks into the brief a rewrite starts from.
 ## Not done yet
 
 - Editing cards or the outline in the app; the saved file can be edited instead.
-- Keeping the notes of a tour played on a document; they last as long as the tour on screen.
+- Keeping the notes of a tour played on a document. They go with the tour, when the
+  document changes or its view closes; the unclear marks go already when another
+  document is toured in between.
+- On a document, notes the guide raises itself by checking the document against the
+  code (out of date), and with them a line on each note saying who raised it. Today
+  every note comes from the reader's own question or mark.
+- On a document, answers that cite a file and line in the code. An answer is backed by
+  a passage of the document or says that none backs it.
+- On a document, showing the route before a tour is started, to start at a chosen stop.
 - Letting the agent add answers under a given card through MCP.
 - Showing two cards side by side.
 - Reloading an open tour when its file changes on disk; reopening it reads the

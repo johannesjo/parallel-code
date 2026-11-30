@@ -98,6 +98,7 @@ import {
   workspaceViewTransitionTypes,
 } from '../store/ui';
 import { isTerminalPaneOnScreen } from '../lib/terminalPaneVisibility';
+import { topDialog } from '../lib/dialog-stack';
 import { errMessage } from '../lib/log';
 import { withViewTransition } from '../lib/viewTransition';
 import { isMarkdownPath } from '../lib/canvas-tabs';
@@ -868,7 +869,9 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
           />
         </div>
       </Show>
-      <Show when={tour.active() && floatingUiVisible()}>
+      {/* The layer floats above the app's dialogs, so it waits while one is open
+          and is back on its stop when that closes. */}
+      <Show when={tour.active() && floatingUiVisible() && topDialog() === null}>
         <DocTourLayer
           tour={tour}
           scroller={() => scrollRef}

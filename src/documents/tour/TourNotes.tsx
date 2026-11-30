@@ -1,5 +1,7 @@
 import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js';
 import { CheckIcon, CopyIcon } from '../../components/icons';
+import { errMessage } from '../../lib/log';
+import { showNotification } from '../../store/notification';
 import type { DocTour } from './create-doc-tour';
 import type { TourNoteKind } from './tour-notes';
 import { questionLabel } from './TourStop';
@@ -29,7 +31,7 @@ export function TourNotes(props: {
     try {
       await navigator.clipboard.writeText(props.tour.brief());
     } catch (cause) {
-      console.warn('[doc-tour] copying the notes failed:', cause);
+      showNotification(`Could not copy the notes: ${errMessage(cause)}`);
       return;
     }
     setCopied(true);

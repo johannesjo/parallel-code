@@ -239,16 +239,19 @@ the document.
     the same passage. Click any other passage, or select words in it first, to ask about
     that instead; the answer then stays on the passage you picked. Tours work on Markdown
     and HTML pages of 1,500 characters or more, are written by the provider under
-    Settings → _Ask about code_, and are kept while the app runs. A tour ends when the
-    editor, the composer or a review takes the document, or when the document itself
-    changes; the next tour is then written from the new text.
+    Settings → _Ask about code_, and are kept while the document view stays open:
+    starting an ended tour again costs no new run, opening History or closing the
+    workspace drops it. A tour ends when the editor, the composer or a review takes the
+    document, or when the document itself changes; the next tour is then written from
+    the new text. While a dialog such as Settings is open, the tour waits behind it.
     What the reading turns up about the document is collected as **notes**: a question
     you had to ask that no passage answers, one the document answers in another place,
     and every stop you mark **Unclear in the doc**. The notes button at the foot of the
     route lists them, each with a tick. The copy button copies the ticked notes as a
     brief for any agent; **Improve the document** opens Rewrite on the whole document
     with that brief, so the changes come back as proposals to review, as any rewrite
-    does. Notes last as long as the tour on screen.
+    does. Notes are kept with their tour: ending the tour and starting it again brings
+    them back, a tour written anew starts without them.
 
 ### How it works
 

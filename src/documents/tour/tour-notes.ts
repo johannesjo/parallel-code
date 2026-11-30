@@ -61,7 +61,8 @@ function isOwnQuestion(question: string | undefined): question is string {
   return !!question && question !== GO_DEEPER_QUESTION && questionPoint(question) === undefined;
 }
 
-function answerGroups(node: TourNode): TourNode[][] {
+/** The answers given under a card, the cards of one question together. */
+export function answerGroups(node: TourNode): TourNode[][] {
   const groups: TourNode[][] = [];
   for (const child of node.children) {
     const last = groups.at(-1);

@@ -172,7 +172,10 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
           tabindex="-1"
           data-side={frame()?.side ?? 'docked'}
           style={{
-            visibility: frame() ? 'visible' : 'hidden',
+            // Unplaced it is out of sight, not hidden: a hidden element takes no
+            // focus, and the balloon takes the keys the moment it opens.
+            opacity: frame() ? undefined : '0',
+            'pointer-events': frame() ? undefined : 'none',
             transform: `translate(${px(frame()?.at.x ?? 0)}, ${px(frame()?.at.y ?? 0)})`,
             'max-width': room()?.width,
             'max-height': room()?.height,
