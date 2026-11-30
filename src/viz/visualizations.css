@@ -8,6 +8,12 @@
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-ui);
+  /* This view lies over the title bar, whose window-drag strip takes the clicks
+     of anything above it, whatever the stacking: document order decides, and
+     this view comes after the title bar. Carved out whole rather than per
+     control: that leaves no strip under the view's dialogs either, which are
+     mounted outside this element. The window cannot be dragged meanwhile. */
+  -webkit-app-region: no-drag;
   animation: viz-overlay-enter var(--motion-enter) var(--ease-out);
 }
 
@@ -22,11 +28,13 @@
   }
 }
 
+/* Wraps in a narrow window, so no control is cut off. */
 .viz-header {
   display: flex;
   flex-shrink: 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 8px 12px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
 }
@@ -39,6 +47,7 @@
 
 .viz-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-left: auto;
 }
@@ -51,8 +60,14 @@
   color: var(--fg);
   font: inherit;
   font-size: 13px;
+  white-space: nowrap;
   cursor: pointer;
   transition: background var(--motion-fast) var(--ease-out);
+}
+
+/* A long name shortens the picker instead of pushing it past the window edge. */
+select.viz-control {
+  min-width: 0;
 }
 
 .viz-control:hover:not(:disabled) {
