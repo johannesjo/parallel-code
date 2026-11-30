@@ -165,6 +165,19 @@ export function createTourFrame(options: TourFrameOptions): {
     place();
   }
 
+  /**
+   * The balloon changed size, as it does a moment into every stop when its text
+   * is rendered: what fitted beside the passage may not any more. Left alone
+   * where the reader scrolled the passage away.
+   */
+  function refit(): void {
+    const g = geometry();
+    const spot = measureSpot();
+    const onShow = g && spot && spot.bottom > g.pane.top && spot.top < g.pane.bottom;
+    if (onShow || travelTo !== undefined) travel();
+    else place();
+  }
+
   createAnchorEffect(() => true, place);
   // A new card on the same passage travels too: a taller balloon may need the room.
   const shown = () =>
@@ -177,8 +190,9 @@ export function createTourFrame(options: TourFrameOptions): {
     if (!scroller || !balloon) return;
     // The balloon grows and shrinks with what it says. The document does too,
     // without a scroll: an image loads, a diagram renders, a detail opens.
+    const fit = new ResizeObserver(refit);
+    fit.observe(balloon);
     const observer = new ResizeObserver(place);
-    observer.observe(balloon);
     observer.observe(scroller);
     if (scroller.firstElementChild) observer.observe(scroller.firstElementChild);
     // The reader's own scrolling wins over a travel still under way, by wheel or scrollbar.
@@ -190,6 +204,7 @@ export function createTourFrame(options: TourFrameOptions): {
     scroller.addEventListener('wheel', takeOver, { passive: true });
     scroller.addEventListener('pointerdown', takeOver, { passive: true });
     onCleanup(() => {
+      fit.disconnect();
       observer.disconnect();
       scroller.removeEventListener('wheel', takeOver);
       scroller.removeEventListener('pointerdown', takeOver);
