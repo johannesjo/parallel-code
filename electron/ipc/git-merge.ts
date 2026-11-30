@@ -716,7 +716,7 @@ export async function mergeTask(
         // A base that moved on since the task branched would get a merge commit;
         // replaying the task onto it first keeps the base's history linear.
         // Without a worktree there is nowhere to rebase, so it merges as before.
-        const rebased = fs.existsSync(checkWorktreePath);
+        let rebased = fs.existsSync(checkWorktreePath);
         if (rebased) {
           let failed: Awaited<ReturnType<typeof syncWithBaseUnlocked>>;
           try {
@@ -725,14 +725,13 @@ export async function mergeTask(
             await restoreBranch();
             throw e;
           }
-          if (failed) {
+          // Replaying commit by commit can conflict where the branches agree
+          // overall, which is all the Finish dialog's conflict check tests; the
+          // merge commit below then still lands it, or reports real conflicts.
+          if (failed?.conflicts.length) rebased = false;
+          else if (failed) {
             await restoreBranch();
-            throw mergeFailure(
-              'Merge',
-              failed.conflicts,
-              failed.error,
-              await conflictSources(failed.conflicts),
-            );
+            throw mergeFailure('Merge', failed.conflicts, failed.error);
           }
         }
         try {
