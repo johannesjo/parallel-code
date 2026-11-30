@@ -74,13 +74,13 @@ export function worktreeRelativePath(worktreePath: string, filePath: string): st
   return relative && !relative.split('/').includes('..') ? relative : undefined;
 }
 
-function notifyOnFailure(filePath: string, opening: Promise<unknown>): void {
+export function notifyOnFailure(filePath: string, opening: Promise<unknown>): void {
   opening.catch((err: unknown) =>
     showNotification(`Could not open ${filePath}: ${errMessage(err)}`),
   );
 }
 
-function openWithDefaultApp(filePath: string): void {
+export function openWithDefaultApp(filePath: string): void {
   // shell.openPath reports failure as a returned message, not a rejection.
   const opening = invoke<string>(IPC.OpenPath, { filePath }).then((message) => {
     if (message) throw new Error(message);
@@ -103,7 +103,7 @@ function openWithEditor(
   else notifyOnFailure(filePath, openInEditor(editorCommand, filePath));
 }
 
-function copyPath(filePath: string): void {
+export function copyPath(filePath: string): void {
   navigator.clipboard
     .writeText(filePath)
     .then(() => showNotification('Path copied to clipboard'))

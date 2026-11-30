@@ -6,8 +6,10 @@ import type { CoverageComparison } from '../lib/coverage-comparison';
 import { invoke } from '../lib/ipc';
 import type { UnderstandingTourState } from '../lib/create-understanding-tour';
 import { startWindowVisibilityTracking } from '../lib/windowVisibility';
+import { setStore } from '../store/core';
 import { UNCOMMITTED_SELECTION } from './CommitNavBar';
 import { ChangedFilesList } from './ChangedFilesList';
+import { changedFileMenuItems } from './changed-file-menu';
 
 vi.mock('../lib/ipc', () => ({
   invoke: vi.fn(),
@@ -615,5 +617,150 @@ describe('ChangedFilesList commit state', () => {
     await mountRows(selection, onUncommittedCountChange);
 
     expect(onUncommittedCountChange).toHaveBeenLastCalledWith(expected);
+  });
+});
+
+describe('ChangedFilesList row context menu', () => {
+  const files: ChangedFile[] = [
+    { path: 'src/kept.ts', status: 'M', lines_added: 1, lines_removed: 0, committed: false },
+    { path: 'src/gone.ts', status: 'D', lines_added: 0, lines_removed: 2, committed: false },
+  ];
+
+  afterEach(() => {
+    setStore('editorCommand', '');
+    vi.unstubAllGlobals();
+  });
+
+  /** Live files come from a worktree on disk; a snapshot does not. */
+  async function renderList(opts: { live: boolean; onFileClick?: (file: ChangedFile) => void }) {
+    vi.mocked(invoke).mockImplementation(((channel: string) => {
+      if (channel === IPC.GetUncommittedChangedFiles) return Promise.resolve(files);
+      if (channel === IPC.GetNestedRepos) return Promise.resolve([]);
+      return Promise.reject(new Error(`Unexpected IPC call: ${channel}`));
+    }) as typeof invoke);
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(
+        () => (
+          <ChangedFilesList
+            worktreePath="/task"
+            isActive
+            selectedCommit={UNCOMMITTED_SELECTION}
+            filesOverride={opts.live ? undefined : files}
+            onFileClick={opts.onFileClick}
+          />
+        ),
+        container,
+      ),
+    );
+    await waitFor(() => container.textContent?.includes('kept.ts') ?? false);
+    return container;
+  }
+
+  function rightClick(container: HTMLElement, name: string) {
+    const label = [...container.querySelectorAll<HTMLElement>('.file-row span[title]')].find(
+      (el) => el.textContent === name,
+    );
+    label?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 }));
+  }
+
+  const menuLabels = () =>
+    [...document.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent);
+  const menuItem = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (b) => b.textContent === label,
+    );
+
+  it('offers open, reveal and copy actions for a file on disk and opens its diff', async () => {
+    setStore('editorCommand', 'code');
+    const onFileClick = vi.fn();
+    const container = await renderList({ live: true, onFileClick });
+    rightClick(container, 'kept.ts');
+    expect(menuLabels()).toEqual([
+      'Open diff',
+      'Open in editor',
+      'Open with default app',
+      'Show in folder',
+      'Copy path',
+      'Copy relative path',
+    ]);
+    menuItem('Open diff')?.click();
+    expect(onFileClick).toHaveBeenCalledWith(files[0]);
+    expect(document.querySelector('[role="menuitem"]')).toBeNull();
+  });
+
+  it('leaves out the editor entry when no editor is configured', async () => {
+    const container = await renderList({ live: true });
+    rightClick(container, 'kept.ts');
+    expect(menuLabels()).not.toContain('Open in editor');
+    expect(menuLabels()).toContain('Open with default app');
+  });
+
+  it('copies the absolute and relative path', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const container = await renderList({ live: true });
+    rightClick(container, 'kept.ts');
+    menuItem('Copy path')?.click();
+    rightClick(container, 'kept.ts');
+    menuItem('Copy relative path')?.click();
+    expect(writeText.mock.calls).toEqual([['/task/src/kept.ts'], ['src/kept.ts']]);
+  });
+
+  it('disables on-disk actions for a deleted file', async () => {
+    const container = await renderList({ live: true });
+    rightClick(container, 'gone.ts');
+    expect(menuItem('Open with default app')?.disabled).toBe(true);
+    expect(menuItem('Show in folder')?.disabled).toBe(true);
+    expect(menuItem('Copy path')?.disabled).toBe(false);
+  });
+
+  it('offers reveal and copy actions for a folder', async () => {
+    const container = await renderList({ live: true });
+    rightClick(container, 'src/');
+    expect(menuLabels()).toEqual(['Show in folder', 'Copy path', 'Copy relative path']);
+  });
+
+  it("opens the selected row's menu with Shift+F10", async () => {
+    const container = await renderList({ live: true });
+    const panel = container.querySelector<HTMLElement>('.changed-files-list-panel');
+    const press = (init: KeyboardEventInit) =>
+      panel?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }));
+    press({ key: 'ArrowDown' });
+    press({ key: 'ArrowDown' });
+    press({ key: 'F10', shiftKey: true });
+    expect(menuLabels()).toContain('Copy relative path');
+    menuItem('Copy relative path')?.click();
+  });
+
+  it('never offers the default app for a script', () => {
+    const labels = changedFileMenuItems({
+      worktreePath: '/task',
+      path: 'scripts/run.sh',
+      isDir: false,
+      onDisk: true,
+    }).map((item) => item.label);
+    expect(labels).not.toContain('Open with default app');
+  });
+
+  it('copies a Windows path with backslashes', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const items = changedFileMenuItems({
+      worktreePath: 'C:\\wt',
+      path: 'src/a.ts',
+      isDir: false,
+      onDisk: true,
+    });
+    const copy = items.find((item) => item.label === 'Copy path');
+    copy?.run?.();
+    expect(writeText).toHaveBeenCalledWith('C:\\wt\\src\\a.ts');
+  });
+
+  it('offers only the diff and relative path for files not on disk', async () => {
+    const container = await renderList({ live: false, onFileClick: vi.fn() });
+    rightClick(container, 'kept.ts');
+    expect(menuLabels()).toEqual(['Open diff', 'Copy relative path']);
   });
 });
