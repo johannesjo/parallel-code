@@ -126,7 +126,7 @@ function handleGetProjects(req: RendererRequest): void {
 }
 
 /** The agent the desktop New Task dialog preselects: the last one used, else the first. */
-function defaultAgent(): AgentDef | undefined {
+export function defaultAgent(): AgentDef | undefined {
   return store.availableAgents.find((a) => a.id === store.lastAgentId) ?? store.availableAgents[0];
 }
 

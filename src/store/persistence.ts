@@ -111,6 +111,7 @@ import { defaultPresetForTone, isLookPreset } from '../lib/look';
 import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-theme';
 import type { CustomTheme } from '../lib/custom-theme';
 import { syncTerminalCounter } from './terminals';
+import { restoreVisualizations } from './visualizations';
 import { showNotification, NOTIFICATION_ERROR_MS } from './notification';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { canvasTabKey } from '../lib/canvas-tabs';
@@ -617,6 +618,11 @@ export async function saveState(): Promise<void> {
     taskIdeas:
       store.taskIdeas.length > 0 ? store.taskIdeas.map((idea) => ({ ...idea })) : undefined,
     lastIdeaProjectId: store.lastIdeaProjectId ?? undefined,
+    visualizations:
+      store.visualizations.length > 0
+        ? store.visualizations.map((page) => ({ ...page }))
+        : undefined,
+    activeVisualizationId: store.activeVisualizationId ?? undefined,
     focusMode: store.focusMode || undefined,
     boardView: store.boardView || undefined,
     boardSidePanelLeft: store.boardSidePanelLeft || undefined,
@@ -839,6 +845,8 @@ interface LegacyPersistedState {
   seenFeatureHints?: unknown;
   taskIdeas?: unknown;
   lastIdeaProjectId?: unknown;
+  visualizations?: unknown;
+  activeVisualizationId?: unknown;
   focusMode?: unknown;
   boardView?: unknown;
   boardSidePanelLeft?: unknown;
@@ -1305,6 +1313,9 @@ export async function loadState(): Promise<void> {
       s.taskIdeas = restoreTaskIdeas(raw.taskIdeas);
       s.lastIdeaProjectId =
         typeof raw.lastIdeaProjectId === 'string' ? raw.lastIdeaProjectId : null;
+      s.visualizations = restoreVisualizations(raw.visualizations);
+      s.activeVisualizationId =
+        typeof raw.activeVisualizationId === 'string' ? raw.activeVisualizationId : null;
 
       // Make custom agents findable during task restoration
       for (const ca of s.customAgents) {

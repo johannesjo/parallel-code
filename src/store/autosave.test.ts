@@ -212,3 +212,23 @@ describe('autosave snapshot includes new-task-default fields', () => {
     }
   });
 });
+
+describe('autosave snapshot covers visualizations', () => {
+  it('an added page, a given permission and the page shown each change the snapshot', () => {
+    setStore({ visualizations: [], activeVisualizationId: null });
+    const empty = persistedSnapshot();
+    setStore('visualizations', [{ id: 'v1', name: 'Farm', html: '<p>farm</p>' }]);
+    try {
+      const added = persistedSnapshot();
+      expect(added).not.toBe(empty);
+      // Granting writes nothing else, so without it here the permission would not be saved.
+      setStore('visualizations', 0, 'grantedDigest', 'abc123');
+      const granted = persistedSnapshot();
+      expect(granted).not.toBe(added);
+      setStore('activeVisualizationId', 'v1');
+      expect(persistedSnapshot()).not.toBe(granted);
+    } finally {
+      setStore({ visualizations: [], activeVisualizationId: null });
+    }
+  });
+});

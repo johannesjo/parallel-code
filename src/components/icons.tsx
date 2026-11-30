@@ -916,6 +916,16 @@ export function ScrambleIcon(props: IconProps): JSX.Element {
   );
 }
 
+/** A ringed planet: the Visualizations view. */
+export function OrbitIcon(props: IconProps): JSX.Element {
+  return (
+    <StrokeSvgIcon {...props} strokeWidth="1.4" roundCaps roundJoins>
+      <circle cx="8" cy="8" r="3" />
+      <ellipse cx="8" cy="8" rx="6.5" ry="2.4" transform="rotate(-25 8 8)" />
+    </StrokeSvgIcon>
+  );
+}
+
 /** Stroke-drawn download; see also the filled DownloadIcon above. */
 export function DownloadAltIcon(props: IconProps): JSX.Element {
   return (

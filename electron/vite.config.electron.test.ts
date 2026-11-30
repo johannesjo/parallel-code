@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import config, { RENDERER_CSP } from './vite.config.electron';
+import { VIZ_SCHEME } from './shared/viz-frame';
 
 describe('electron vite config', () => {
   it('watches this checkout even when it is itself inside a worktree', () => {
@@ -19,11 +20,13 @@ describe('electron vite config', () => {
 });
 
 describe('renderer Content-Security-Policy', () => {
-  it('restricts scripts to the bundle and forbids plugins, framing, and base overrides', () => {
+  it('restricts scripts to the bundle and forbids plugins, foreign frames, and base overrides', () => {
     expect(RENDERER_CSP).toContain("script-src 'self' 'wasm-unsafe-eval'");
     expect(RENDERER_CSP).toContain("object-src 'none'");
     expect(RENDERER_CSP).toContain("base-uri 'none'");
-    expect(RENDERER_CSP).toContain("frame-src 'none'");
+    // The only frame allowed is the visualization sandbox, served under its own scheme.
+    expect(VIZ_SCHEME).toBe('pc-viz');
+    expect(RENDERER_CSP).toMatch(/frame-src pc-viz:(;|$)/);
     expect(RENDERER_CSP).toContain("connect-src 'self';");
     expect(RENDERER_CSP).not.toContain("'unsafe-eval'");
     expect(RENDERER_CSP).not.toMatch(/script-src[^;]*unsafe-inline/);

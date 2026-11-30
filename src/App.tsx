@@ -137,6 +137,7 @@ import {
 import { switcherActions } from './lib/switcher-actions';
 import { openItemName } from './store/navigation';
 import { setupAutosave } from './store/autosave';
+import { toggleVisualizations } from './store/visualizations';
 import { buildCustomThemeCss } from './lib/custom-theme';
 import { osIsDark } from './lib/os-appearance';
 import { applyAppearanceMode, markCustomThemesReady, loadCustomThemes } from './store/store';
@@ -180,6 +181,9 @@ const ThinkingSpace = lazy(() =>
 );
 const ArenaOverlay = lazy(() =>
   import('./arena/ArenaOverlay').then((m) => ({ default: m.ArenaOverlay })),
+);
+const VisualizationsOverlay = lazy(() =>
+  import('./viz/VisualizationsOverlay').then((m) => ({ default: m.VisualizationsOverlay })),
 );
 
 const MIN_WINDOW_DIMENSION = 100;
@@ -839,6 +843,10 @@ function App() {
           closeArena();
           return;
         }
+        if (store.showVisualizations) {
+          toggleVisualizations(false);
+          return;
+        }
         if (store.activeDocumentProjectId && isDocumentAgentTaskId(store.activeTaskId)) {
           // A pinned note covers the prose and goes first. Then an inline
           // proposal review, left undecided (its open refine form first).
@@ -1159,6 +1167,9 @@ function App() {
         </Show>
         <Show when={store.showArena}>
           <ArenaOverlay onClose={closeArena} />
+        </Show>
+        <Show when={store.showVisualizations}>
+          <VisualizationsOverlay onClose={() => toggleVisualizations(false)} />
         </Show>
         <Show when={showDropOverlay()}>
           <DropOverlay />

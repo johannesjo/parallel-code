@@ -38,7 +38,7 @@ export function takeUnseenReview(taskId: string): boolean {
 }
 
 /** Finish opens only on a worktree task that has not landed; see TaskPanel. */
-function canFinish(task: Task | undefined): task is Task {
+export function canFinish(task: Task | undefined): task is Task {
   return task?.gitIsolation === 'worktree' && !isLandedTaskState(task.landingState);
 }
 

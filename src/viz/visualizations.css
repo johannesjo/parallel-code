@@ -1,0 +1,102 @@
+/* The Visualizations view: a full-window layer whose body is one sandboxed page. */
+.viz-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  animation: viz-overlay-enter var(--motion-enter) var(--ease-out);
+}
+
+/* Focused as a whole on open; a container, so no ring. */
+.viz-overlay:focus {
+  outline: none;
+}
+
+@keyframes viz-overlay-enter {
+  from {
+    opacity: 0;
+  }
+}
+
+.viz-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.viz-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.viz-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.viz-control {
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.viz-control:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.viz-control:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.viz-control:disabled {
+  color: var(--fg-subtle);
+  cursor: default;
+}
+
+.viz-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+
+/* Takes the frame's place, so the header above it does not move. */
+.viz-stopped {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  color: var(--fg-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.viz-stopped p {
+  max-width: 420px;
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viz-overlay {
+    animation: none;
+  }
+}

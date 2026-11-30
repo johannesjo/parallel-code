@@ -74,6 +74,9 @@ function structuralSnapshot(): string {
     seenFeatureHints: store.seenFeatureHints,
     superProductivityGroupTasks: store.superProductivityGroupTasks,
     taskIdeas: store.taskIdeas,
+    // A page's text never changes under its id (saveVisualization), so the id stands in for it.
+    visualizations: store.visualizations.map((page) => [page.id, page.name, page.grantedDigest]),
+    activeVisualizationId: store.activeVisualizationId,
     lastIdeaProjectId: store.lastIdeaProjectId,
     autoStartRemoteAccess: store.autoStartRemoteAccess,
     shareDockerAgentAuth: store.shareDockerAgentAuth,

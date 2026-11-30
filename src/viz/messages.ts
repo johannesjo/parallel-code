@@ -1,0 +1,54 @@
+import type { VizAction, VizFrameMessage } from './types';
+
+/** Longest id, and longest text, a visualization may send. */
+const MAX_ID = 200;
+const MAX_TEXT = 20_000;
+
+type Fields = Record<string, unknown>;
+
+function isFields(value: unknown): value is Fields {
+  return typeof value === 'object' && value !== null;
+}
+
+function id(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' && value.length <= MAX_ID ? value : null;
+}
+
+function text(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() !== '' && value.length <= MAX_TEXT
+    ? value
+    : null;
+}
+
+function parseNewTask(raw: Fields): VizAction | null {
+  const projectId = id(raw.projectId);
+  const prompt = text(raw.prompt);
+  if (!projectId || !prompt) return null;
+  if (raw.name === undefined) return { action: 'newTask', projectId, prompt };
+  const name = id(raw.name)?.trim();
+  return name ? { action: 'newTask', projectId, prompt, name } : null;
+}
+
+function parseAction(raw: unknown): VizAction | null {
+  if (!isFields(raw)) return null;
+  if (raw.action === 'newTask') return parseNewTask(raw);
+  const taskId = id(raw.taskId);
+  if (!taskId) return null;
+  if (raw.action === 'openTask' || raw.action === 'finishTask' || raw.action === 'stopAgent')
+    return { action: raw.action, taskId };
+  const message = raw.action === 'sendMessage' ? text(raw.text) : null;
+  return message ? { action: 'sendMessage', taskId, text: message } : null;
+}
+
+/**
+ * Reads a message from a visualization's frame. The page is untrusted, so
+ * anything that is not exactly one of the known messages is dropped: null.
+ */
+export function parseFrameMessage(data: unknown): VizFrameMessage | null {
+  if (!isFields(data) || data.pcViz !== 1) return null;
+  if (data.type === 'ready' || data.type === 'close') return { type: data.type };
+  if (data.type !== 'action' || typeof data.id !== 'number' || !Number.isSafeInteger(data.id))
+    return null;
+  const action = parseAction(data.action);
+  return action ? { type: 'action', id: data.id, action } : null;
+}

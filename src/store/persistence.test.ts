@@ -2296,6 +2296,30 @@ describe('feature tips persistence', () => {
     expect(saved.taskIdeas).toEqual([idea]);
     expect(saved.lastIdeaProjectId).toBe('p1');
   });
+
+  it('round-trips the user’s visualizations with their permission, and drops malformed ones', async () => {
+    const page = { id: 'v1', name: 'Farm', html: '<p>farm</p>', grantedDigest: 'abc123' };
+    mockInvoke.mockResolvedValueOnce(
+      stateJson({
+        visualizations: [page, { id: 'v2', name: 'No page' }],
+        activeVisualizationId: 'v1',
+      }),
+    );
+    await loadState();
+    expect(store.visualizations).toEqual([page]);
+    expect(store.activeVisualizationId).toBe('v1');
+    const saved = await lastSaved();
+    expect(saved.visualizations).toEqual([page]);
+    expect(saved.activeVisualizationId).toBe('v1');
+  });
+
+  it('starts with no visualizations of the user’s own when none were saved', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({}));
+    await loadState();
+    expect(store.visualizations).toEqual([]);
+    expect(store.activeVisualizationId).toBeNull();
+    expect((await lastSaved()).visualizations).toBeUndefined();
+  });
 });
 
 describe('code Q&A model persistence', () => {

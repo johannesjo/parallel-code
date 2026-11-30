@@ -1,0 +1,60 @@
+/** How a task is doing, in the words a visualization is given. */
+export type VizStatus = 'working' | 'needs-you' | 'done' | 'failed' | 'idle';
+export type VizAgentStatus = 'working' | 'idle' | 'exited';
+
+export interface VizAgent {
+  id: string;
+  name: string;
+  status: VizAgentStatus;
+}
+
+export interface VizTask {
+  id: string;
+  name: string;
+  projectId: string;
+  /** The task that started this one, when that task is still open. */
+  parentId?: string;
+  status: VizStatus;
+  agents: VizAgent[];
+}
+
+export interface VizProject {
+  id: string;
+  name: string;
+  color: string;
+}
+
+/**
+ * Everything a visualization is told about the app: names and states only,
+ * never prompts, agent output or paths.
+ */
+export interface VizSnapshot {
+  version: 1;
+  projects: VizProject[];
+  tasks: VizTask[];
+}
+
+/** What a visualization may ask the app to do. */
+export type VizAction =
+  | { action: 'openTask'; taskId: string }
+  | { action: 'finishTask'; taskId: string }
+  | { action: 'stopAgent'; taskId: string }
+  | { action: 'sendMessage'; taskId: string; text: string }
+  | { action: 'newTask'; projectId: string; prompt: string; name?: string };
+
+/** A message from the visualization's frame, once checked. */
+export type VizFrameMessage =
+  | { type: 'ready' }
+  | { type: 'close' }
+  | { type: 'action'; id: number; action: VizAction };
+
+/** A visualization the app can show: one self-contained HTML page. */
+export interface VizPage {
+  id: string;
+  name: string;
+  html: string;
+  /** Ships with the app, so its actions need no permission and it cannot be removed. */
+  builtIn?: boolean;
+  /** Digest of the page the user allowed to act; void once the page changes. */
+  grantedDigest?: string;
+}

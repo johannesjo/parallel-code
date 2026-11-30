@@ -28,6 +28,7 @@ import type { ChatPermissionMode, ChatSession } from '../../electron/shared/agen
 import type { AskCodeProvider } from '../../electron/shared/ask-code-models';
 import type { BriefModelId, TaskNameModelId } from '../../electron/shared/task-name-model';
 import type { CardDefinition, CardValues } from '../lib/cards';
+import type { VizPage } from '../viz/types';
 import type { TaskFacts } from '../lib/app-facts';
 import type { PlanStep } from '../../electron/shared/agent-plan';
 import type { CloseSuggestion } from '../../electron/shared/close-suggestion';
@@ -700,6 +701,8 @@ export interface PersistedState {
   superProductivityGroupTasks?: boolean;
   taskIdeas?: TaskIdea[];
   lastIdeaProjectId?: string | null;
+  visualizations?: VizPage[];
+  activeVisualizationId?: string;
   focusMode?: boolean;
   boardView?: boolean;
   boardSidePanelLeft?: boolean;
@@ -904,6 +907,12 @@ export interface AppStore {
   /** Project whose Kanban board occupies the task area. */
   kanbanProjectId: string | null;
   showArena: boolean;
+  /** The Visualizations view covers the window. */
+  showVisualizations: boolean;
+  /** Visualizations the user added, oldest first; the built-in ones are not stored. */
+  visualizations: VizPage[];
+  /** The visualization last shown; null, or an id no longer known, means the built-in one. */
+  activeVisualizationId: string | null;
   /** The thinking space: how it opens, or null when closed. */
   thinkingSpace: 'list' | 'new' | null;
   keybindingPreset: string;

@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import { parseFrameMessage } from './messages';
+
+const action = (fields: Record<string, unknown>) =>
+  parseFrameMessage({ pcViz: 1, type: 'action', id: 7, action: fields });
+
+describe('messages from a visualization', () => {
+  it('reads the handshake and the close request', () => {
+    expect(parseFrameMessage({ pcViz: 1, type: 'ready' })).toEqual({ type: 'ready' });
+    expect(parseFrameMessage({ pcViz: 1, type: 'close', extra: 'ignored' })).toEqual({
+      type: 'close',
+    });
+  });
+
+  it('reads each action, keeping only the fields that action has', () => {
+    expect(action({ action: 'openTask', taskId: 't1', text: 'dropped' })).toEqual({
+      type: 'action',
+      id: 7,
+      action: { action: 'openTask', taskId: 't1' },
+    });
+    expect(action({ action: 'sendMessage', taskId: 't1', text: 'run the tests' })?.type).toBe(
+      'action',
+    );
+    expect(action({ action: 'newTask', projectId: 'p1', prompt: 'Fix the build' })).toEqual({
+      type: 'action',
+      id: 7,
+      action: { action: 'newTask', projectId: 'p1', prompt: 'Fix the build' },
+    });
+    expect(
+      action({ action: 'newTask', projectId: 'p1', prompt: 'Fix the build', name: ' Build ' }),
+    ).toEqual({
+      type: 'action',
+      id: 7,
+      action: { action: 'newTask', projectId: 'p1', prompt: 'Fix the build', name: 'Build' },
+    });
+  });
+
+  it('drops anything that is not one of the known messages', () => {
+    expect(parseFrameMessage(null)).toBeNull();
+    expect(parseFrameMessage('ready')).toBeNull();
+    expect(parseFrameMessage({ type: 'ready' })).toBeNull();
+    expect(parseFrameMessage({ pcViz: 1, type: 'load', html: '<p>' })).toBeNull();
+    expect(parseFrameMessage({ pcViz: 1, type: 'action', id: '7', action: {} })).toBeNull();
+    expect(action({ action: 'deleteTask', taskId: 't1' })).toBeNull();
+    expect(action({ action: 'openTask' })).toBeNull();
+    expect(action({ action: 'openTask', taskId: 42 })).toBeNull();
+  });
+
+  it('drops empty and oversized text', () => {
+    expect(action({ action: 'sendMessage', taskId: 't1', text: '   ' })).toBeNull();
+    expect(action({ action: 'sendMessage', taskId: 't1', text: 'x'.repeat(20_001) })).toBeNull();
+    expect(action({ action: 'sendMessage', taskId: 'x'.repeat(201), text: 'hi' })).toBeNull();
+    expect(action({ action: 'newTask', projectId: 'p1', prompt: '' })).toBeNull();
+    expect(action({ action: 'newTask', projectId: 'p1', prompt: 'ok', name: 7 })).toBeNull();
+  });
+});

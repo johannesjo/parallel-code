@@ -1,0 +1,159 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  invoke: vi.fn(async (): Promise<unknown> => undefined),
+  createTask: vi.fn(async (): Promise<string> => 'new-task'),
+  sendPrompt: vi.fn(async (): Promise<void> => undefined),
+  showTask: vi.fn(),
+  canFinish: vi.fn(() => true),
+  openTaskReview: vi.fn(),
+  isAgentIdle: vi.fn((agentId: string) => agentId === 'idle-agent'),
+  isAgentChat: vi.fn((_task: unknown, agentId: string) => agentId === 'chat-agent'),
+  noteAgentTerminalInput: vi.fn(),
+}));
+
+vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke }));
+vi.mock('../store/tasks', () => ({ createTask: mocks.createTask, sendPrompt: mocks.sendPrompt }));
+vi.mock('../components/board/task-state', () => ({ openTask: mocks.showTask }));
+vi.mock('../store/task-review', () => ({
+  canFinish: mocks.canFinish,
+  openTaskReview: mocks.openTaskReview,
+}));
+vi.mock('../store/taskStatus', () => ({ isAgentIdle: mocks.isAgentIdle }));
+vi.mock('../store/agent-chat', () => ({ isAgentChat: mocks.isAgentChat }));
+vi.mock('../store/agentHookStatus', () => ({
+  noteAgentTerminalInput: mocks.noteAgentTerminalInput,
+}));
+vi.mock('../store/task-git-defaults', () => ({
+  newTaskGitDefaults: async () => ({ gitIsolation: 'worktree', baseBranch: 'main' }),
+}));
+vi.mock('../store/remoteTaskHandler', () => ({
+  defaultAgent: () => ({ id: 'claude', name: 'Claude Code', command: 'claude' }),
+  remoteSkipPermissions: (enabled: boolean) => enabled,
+}));
+
+import { IPC } from '../../electron/ipc/channels';
+import { setStore, store } from '../store/core';
+import { performVizAction } from './actions';
+
+const agent = (id: string, status: 'running' | 'exited') => ({ id, taskId: 't1', status });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.canFinish.mockReturnValue(true);
+  mocks.isAgentIdle.mockImplementation((agentId: string) => agentId === 'idle-agent');
+  setStore({
+    showVisualizations: true,
+    defaultSkipPermissions: false,
+    projects: [{ id: 'p1', name: 'Shop', path: '/shop', color: '#000' }],
+    taskOrder: ['t1'],
+    tasks: {
+      t1: { id: 't1', agentIds: ['term-agent', 'chat-agent', 'idle-agent', 'dead-agent'] },
+      folded: { id: 'folded', agentIds: [] },
+    },
+    agents: {
+      'term-agent': agent('term-agent', 'running'),
+      'chat-agent': agent('chat-agent', 'running'),
+      'idle-agent': agent('idle-agent', 'running'),
+      'dead-agent': agent('dead-agent', 'exited'),
+    },
+  } as never);
+});
+
+describe('visualization actions', () => {
+  it('opens a task and leaves the visualization', async () => {
+    await performVizAction({ action: 'openTask', taskId: 't1' });
+    expect(mocks.showTask).toHaveBeenCalledWith(store.tasks.t1);
+    expect(store.showVisualizations).toBe(false);
+  });
+
+  it('refuses a task the page was never told about', async () => {
+    for (const taskId of ['folded', 'missing', 'constructor']) {
+      await expect(performVizAction({ action: 'openTask', taskId })).rejects.toThrow(
+        'Task not found.',
+      );
+      await expect(performVizAction({ action: 'sendMessage', taskId, text: 'hi' })).rejects.toThrow(
+        'Task not found.',
+      );
+    }
+    expect(mocks.showTask).not.toHaveBeenCalled();
+    expect(mocks.sendPrompt).not.toHaveBeenCalled();
+    expect(store.showVisualizations).toBe(true);
+  });
+
+  it('opens the Finish dialog instead of finishing by itself', async () => {
+    await performVizAction({ action: 'finishTask', taskId: 't1' });
+    expect(mocks.openTaskReview).toHaveBeenCalledWith('t1');
+    expect(store.showVisualizations).toBe(false);
+  });
+
+  it('says so when a task cannot be finished, and stays where it is', async () => {
+    mocks.canFinish.mockReturnValue(false);
+    await expect(performVizAction({ action: 'finishTask', taskId: 't1' })).rejects.toThrow(
+      'Finish is not available',
+    );
+    expect(mocks.openTaskReview).not.toHaveBeenCalled();
+    expect(store.showVisualizations).toBe(true);
+  });
+
+  it('interrupts the agents that are working, and only those', async () => {
+    await performVizAction({ action: 'stopAgent', taskId: 't1' });
+    expect(mocks.invoke.mock.calls).toEqual([
+      [IPC.WriteToAgent, { agentId: 'term-agent', taskId: 't1', data: '\x1b' }],
+      [IPC.AgentChat, { action: 'interrupt', agentId: 'chat-agent' }],
+    ]);
+    expect(mocks.noteAgentTerminalInput.mock.calls.map(([agentId]) => agentId)).toEqual([
+      'term-agent',
+    ]);
+    expect(store.showVisualizations).toBe(true);
+  });
+
+  it('says so when no agent is working, instead of reporting a stop', async () => {
+    mocks.isAgentIdle.mockReturnValue(true);
+    await expect(performVizAction({ action: 'stopAgent', taskId: 't1' })).rejects.toThrow(
+      'No agent is working on this task.',
+    );
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  // The guard makes the app refuse the message while the agent waits on a
+  // question: sent as plain input, it would answer that question for the user.
+  it('sends a message to the task’s running agent, guarded against answering its question', async () => {
+    await performVizAction({ action: 'sendMessage', taskId: 't1', text: 'Add tests' });
+    expect(mocks.sendPrompt).toHaveBeenCalledWith('t1', 'term-agent', 'Add tests', {
+      stopOnQuestion: true,
+    });
+  });
+
+  it('starts a task in the background with the usual defaults', async () => {
+    const result = await performVizAction({
+      action: 'newTask',
+      projectId: 'p1',
+      prompt: 'Fix the login page',
+    });
+    expect(result).toEqual({ taskId: 'new-task' });
+    expect(mocks.createTask).toHaveBeenCalledWith({
+      name: 'Fix the login page',
+      nameIsAutoGenerated: true,
+      agentDef: { id: 'claude', name: 'Claude Code', command: 'claude' },
+      projectId: 'p1',
+      gitIsolation: 'worktree',
+      baseBranch: 'main',
+      initialPrompt: 'Fix the login page',
+      skipPermissions: false,
+      activate: false,
+    });
+    expect(store.showVisualizations).toBe(true);
+  });
+
+  it('keeps a name the page chose, and refuses an unknown project', async () => {
+    await performVizAction({ action: 'newTask', projectId: 'p1', prompt: 'x', name: 'Login' });
+    expect(mocks.createTask).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: 'Login', nameIsAutoGenerated: false }),
+    );
+    await expect(
+      performVizAction({ action: 'newTask', projectId: 'nope', prompt: 'x' }),
+    ).rejects.toThrow('Project not found.');
+    expect(mocks.createTask).toHaveBeenCalledTimes(1);
+  });
+});

@@ -38,6 +38,7 @@ docs/*
 !docs/market/
 !docs/cards.md
 !docs/plan-handoff-design.md
+!docs/visualizations.md
 
 # Sandbox bind-mount artifacts from user home (not project files).
 # Root-anchored so legitimate nested files with these names are still tracked.
