@@ -22,3 +22,47 @@ export async function gitOk(cwd: string, args: string[]): Promise<boolean> {
     return false;
   }
 }
+
+/** Who document commits are attributed to when Git knows no one at all. */
+const FALLBACK_IDENTITY: ReadonlyArray<readonly [string, string]> = [
+  ['user.name', 'Parallel Code'],
+  ['user.email', 'parallel-code@localhost'],
+];
+
+/** `git var` fails exactly where `git commit` would for want of an identity. */
+async function identityResolves(cwd: string, extra: string[]): Promise<boolean> {
+  return (
+    (await gitOk(cwd, [...extra, 'var', 'GIT_AUTHOR_IDENT'])) &&
+    (await gitOk(cwd, [...extra, 'var', 'GIT_COMMITTER_IDENT']))
+  );
+}
+
+async function configured(cwd: string, key: string): Promise<boolean> {
+  try {
+    return (await git(cwd, ['config', '--get', key])).trim() !== '';
+  } catch {
+    return false; // `git config --get` exits 1 for an unset key
+  }
+}
+
+/**
+ * `-c` options that let a commit succeed on a machine with no Git identity.
+ * Whatever identity Git can already find (config, `EMAIL`, `GIT_AUTHOR_*`)
+ * gets nothing; a key set in config is never replaced; and one key is tried
+ * on its own before both, so a half Git can detect (the OS user name, an
+ * `EMAIL` address) survives the other half being filled in.
+ */
+async function fallbackIdentityArgs(cwd: string): Promise<string[]> {
+  if (await identityResolves(cwd, [])) return [];
+  const options: string[][] = [];
+  for (const [key, value] of FALLBACK_IDENTITY) {
+    if (!(await configured(cwd, key))) options.push(['-c', `${key}=${value}`]);
+  }
+  for (const single of options) if (await identityResolves(cwd, single)) return single;
+  return options.flat();
+}
+
+/** `git commit <args>`, with a stand-in identity only when Git has none. */
+export async function gitCommit(cwd: string, args: string[]): Promise<string> {
+  return git(cwd, [...(await fallbackIdentityArgs(cwd)), 'commit', ...args]);
+}

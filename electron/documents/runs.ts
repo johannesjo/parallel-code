@@ -21,7 +21,7 @@ import {
   parseStatusV2,
   removeWorktree,
 } from '../ipc/git.js';
-import { git, gitOk } from './git.js';
+import { git, gitCommit, gitOk } from './git.js';
 import { buildHeadlessLaunch, createHeadlessParser } from './agents.js';
 import { buildDocumentPrompt, parseDocumentRationale, type MergeCandidateInput } from './prompt.js';
 import { appendCandidateLog, ensureDocumentLogsExclude } from './logs.js';
@@ -598,7 +598,7 @@ export async function commitPendingEdits(projectRoot: string): Promise<string> {
  * staged instead of riding along in a commit this app attributes to itself.
  */
 async function commitPaths(projectRoot: string, message: string, paths: string[]): Promise<void> {
-  await git(projectRoot, ['commit', '-q', '--only', '-m', message, '--', ...paths]);
+  await gitCommit(projectRoot, ['-q', '--only', '-m', message, '--', ...paths]);
 }
 
 /**
@@ -879,7 +879,7 @@ async function finalizeCandidate(
       ]),
     ].join('\n');
     await git(worktreePath, ['add', '--', docPath]);
-    await git(worktreePath, ['commit', '-q', '--only', '-m', body, '--', docPath]);
+    await gitCommit(worktreePath, ['-q', '--only', '-m', body, '--', docPath]);
     const committed = (await git(worktreePath, ['show', '--format=', '--name-only', 'HEAD']))
       .split('\n')
       .filter((l) => l.trim());

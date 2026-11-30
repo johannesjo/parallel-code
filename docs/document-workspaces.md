@@ -418,6 +418,8 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   folder, `git init`, the starter document, the first commit — so the workspace never opens
   on a folder its own dispatch would reject. Every step is skipped when it is already true,
   and the commit takes the document alone, leaving anything you had staged staged.
+  Workspace commits use your Git identity; where Git has none configured, the missing name
+  or email falls back to `Parallel Code <parallel-code@localhost>` instead of failing.
 - **HTML pages are worked on as pages.** A document that starts with a doctype or `<html>`
   is parsed with parse5 and rendered inline as itself: the body's markup stays whole, so
   its own layout holds, and the innermost block-level elements (a paragraph, a heading, a

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -257,5 +257,89 @@ describe('prepareDocumentProject', () => {
 
     await expect(prepareDocumentProject(sub, 'plan.md')).rejects.toThrow(/sits inside/);
     expect(fs.existsSync(path.join(sub, '.git'))).toBe(false);
+  });
+});
+
+describe('prepareDocumentProject on a machine without a Git identity', () => {
+  let home: string;
+
+  // A fresh machine: no system config, nothing in the environment, and a
+  // global config that turns off Git's guess from the OS user and hostname so
+  // the result does not depend on the machine running the test.
+  beforeEach(() => {
+    home = tmpFolder();
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.stubEnv('XDG_CONFIG_HOME', home);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', path.join(home, 'gitconfig'));
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    for (const name of [
+      'EMAIL',
+      'GIT_AUTHOR_NAME',
+      'GIT_AUTHOR_EMAIL',
+      'GIT_COMMITTER_NAME',
+      'GIT_COMMITTER_EMAIL',
+    ])
+      vi.stubEnv(name, undefined);
+    globalConfig('useConfigOnly = true');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  function globalConfig(...lines: string[]): void {
+    fs.writeFileSync(
+      path.join(home, 'gitconfig'),
+      `[user]\n${lines.map((l) => `\t${l}\n`).join('')}`,
+    );
+  }
+
+  function identities(dir: string): string {
+    return git(dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>').trim();
+  }
+
+  it('commits the document as Parallel Code', async () => {
+    const dir = tmpFolder();
+    fs.writeFileSync(path.join(dir, 'plan.md'), '# Plan\n');
+
+    const result = await prepareDocumentProject(dir, 'plan.md');
+
+    expect(result.actions).toEqual(['Initialised a Git repository', 'Committed plan.md']);
+    expect(git(dir, 'show', '--format=', '--name-only', 'HEAD').trim()).toBe('plan.md');
+    expect(identities(dir)).toBe(
+      'Parallel Code <parallel-code@localhost>|Parallel Code <parallel-code@localhost>',
+    );
+  });
+
+  it('commits as the identity the user configured', async () => {
+    globalConfig('name = Ada', 'email = ada@example.com');
+    const dir = tmpFolder();
+
+    await prepareDocumentProject(dir, 'plan.md');
+
+    expect(identities(dir)).toBe('Ada <ada@example.com>|Ada <ada@example.com>');
+  });
+
+  it('keeps a name configured in the repository when only the email is missing', async () => {
+    const dir = tmpFolder();
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'config', 'user.name', 'Repo Name');
+
+    await prepareDocumentProject(dir, 'plan.md');
+
+    expect(identities(dir)).toBe(
+      'Repo Name <parallel-code@localhost>|Repo Name <parallel-code@localhost>',
+    );
+  });
+
+  it('fills an empty name but keeps the email Git found in the environment', async () => {
+    globalConfig('name =');
+    vi.stubEnv('EMAIL', 'me@example.com');
+    const dir = tmpFolder();
+
+    await prepareDocumentProject(dir, 'plan.md');
+
+    expect(identities(dir)).toBe('Parallel Code <me@example.com>|Parallel Code <me@example.com>');
   });
 });
