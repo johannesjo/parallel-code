@@ -1,4 +1,4 @@
-import { Show } from 'solid-js';
+import { Show, createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../../electron/ipc/channels';
@@ -125,7 +125,7 @@ function seed(notes: SavedTourNote[], textHash = diffFingerprint(SOURCE)) {
 }
 
 /** The document pane with the tour, as the workspace mounts it; `close` is the pane being closed. */
-function mount(keepsNotes = true) {
+function mount(keepsNotes = true, codeFolder?: () => string | null | undefined) {
   const onImprove = vi.fn();
   let tour: DocTour | undefined;
   const scroller = document.createElement('div');
@@ -147,6 +147,7 @@ function mount(keepsNotes = true) {
       isHtml: () => false,
       blocked: () => false,
       keepsNotes,
+      ...(codeFolder && { codeFolder }),
     });
     tour = made;
     return (
@@ -354,6 +355,70 @@ describe('a saved note that names a file and line', () => {
     expect(texts[1]).toContain('How often, really?');
     expect(texts.join(' ')).not.toContain('src/gone.ts');
     expect(texts.join(' ')).not.toContain('src/retry.ts');
+  });
+
+  it('is checked where the code lies, and read from the folder the document is worked on in', async () => {
+    seed([STALE]);
+    held = [9];
+    const mounted = mount(true, () => '/original');
+    await play(mounted, TOUR);
+
+    expect(callsTo(IPC.LoadDocumentTourNotes)[0][1]).toEqual({
+      projectRoot: '/repo',
+      documentPath: 'docs/sync.md',
+    });
+    expect(callsTo(IPC.VerifyTourCitations)[0][1]).toEqual({
+      worktreePath: '/original',
+      citations: [CITE],
+    });
+    expect(mounted.tour.notes().map((note) => note.kind)).toEqual(['outdated']);
+  });
+
+  it('waits until it is known where the code lies, and overwrites nothing meanwhile', async () => {
+    seed([STALE]);
+    held = [9];
+    const [codeFolder, setCodeFolder] = createSignal<string | null | undefined>(undefined);
+    // eslint-disable-next-line solid/reactivity -- the tour tracks this signal in its own effects
+    const mounted = mount(true, codeFolder);
+    await play(mounted, TOUR);
+    expect(mounted.tour.notes()).toEqual([]);
+
+    button('Next').click();
+    button('Unclear in the doc').click();
+    await flush();
+    expect(saves()).toEqual([]);
+    expect(callsTo(IPC.VerifyTourCitations)).toEqual([]);
+
+    setCodeFolder('/original');
+    await flush();
+    expect(mounted.tour.notes().map((note) => note.kind)).toEqual(['unclear', 'outdated']);
+    expect(disk.get('docs/sync.md')?.notes.map((note) => note.kind)).toEqual([
+      'unclear',
+      'outdated',
+    ]);
+  });
+
+  // No code found may only mean it cannot be reached just now: dropping the note would erase it for good.
+  it('is left as it was saved, and not offered, where no code is found to check it against', async () => {
+    seed([STALE, MARKED]);
+    const mounted = mount(true, () => null);
+    await play(mounted, TOUR);
+    expect(callsTo(IPC.VerifyTourCitations)).toEqual([]);
+    expect(mounted.tour.notes()).toEqual([]);
+
+    button('Next').click();
+    button('Unclear in the doc').click();
+    await flush();
+    expect(saves()).toEqual([]);
+    expect(disk.get('docs/sync.md')?.notes).toEqual([STALE, MARKED]);
+  });
+
+  it('is not needed for marks that name none: they are offered where no code is found', async () => {
+    seed([MARKED]);
+    const mounted = mount(true, () => null);
+    await play(mounted, TOUR);
+
+    expect(mounted.tour.notes().map((note) => note.kind)).toEqual(['unclear']);
   });
 
   it('is left as it was saved, and not offered, when the file cannot be checked', async () => {

@@ -56,6 +56,13 @@ export interface DocTourOptions {
    * to write into.
    */
   keepsNotes?: boolean;
+  /**
+   * Where the code the document describes can be read, for a host whose
+   * project folder is not that place: a quick edit runs on a private copy
+   * holding the document alone. Null where there is no code, undefined while
+   * that is not known yet. Left out, the project folder is read.
+   */
+  codeFolder?: () => string | null | undefined;
 }
 
 /** Longest quote of a picked passage sent along with the reader's question. */
@@ -80,6 +87,8 @@ const ON_PAGE_REQUEST = `This tour is shown on top of the document itself, one s
 /** Shown on the switch when the code check cannot run. */
 const NEEDS_READING_PROVIDER =
   'Checking against the code needs Claude Code or Codex as the code Q&A provider. Change it in Settings.';
+/** A check with nothing to read would find nothing wrong, and say the document is up to date. */
+const NO_CODE_TO_READ = 'No code was found beside this document to check it against.';
 
 const samePassage = (a: Passage | null, b: Passage | null): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -105,10 +114,13 @@ export function createDocTour(options: DocTourOptions) {
   // Off until asked for, and not remembered: a tour that reads the repository
   // is a larger, costlier run, and nobody should start one by an old choice.
   const [codeCheck, setCodeCheck] = createSignal(false);
+  const codeFolder = () => (options.codeFolder ? options.codeFolder() : options.projectPath());
   /** Why the document cannot be checked against the code; empty when it can. */
-  const codeCheckUnavailable = (): string =>
+  function codeCheckUnavailable(): string {
     // MiniMax answers over plain HTTP and has no way to open a file.
-    store.askCodeProvider === 'minimax' ? NEEDS_READING_PROVIDER : '';
+    if (store.askCodeProvider === 'minimax') return NEEDS_READING_PROVIDER;
+    return codeFolder() ? '' : NO_CODE_TO_READ;
+  }
   const checksCode = (): boolean => codeCheck() && codeCheckUnavailable() === '';
   const controller = createUnderstandingTour({
     ...options.hooks,
@@ -135,6 +147,7 @@ export function createDocTour(options: DocTourOptions) {
   const marks = createTourMarks({
     keeps: options.keepsNotes === true,
     projectPath: options.projectPath,
+    codeFolder,
     documentPath: options.documentPath,
     content,
   });
@@ -256,7 +269,8 @@ export function createDocTour(options: DocTourOptions) {
   function input(): UnderstandingTourInput {
     const shared = {
       taskName: options.projectName(),
-      worktreePath: options.projectPath(),
+      // A plain tour runs where it always did; only one that reads the code goes to it.
+      worktreePath: (checksCode() && codeFolder()) || options.projectPath(),
       subject: options.documentPath(),
       instructions: ON_PAGE_REQUEST,
       ...(checksCode() && { codeCheck: true }),
@@ -295,7 +309,6 @@ export function createDocTour(options: DocTourOptions) {
       setView('stops');
       setActive(true);
     });
-    void marks.recall();
     prepare();
   }
 
@@ -372,6 +385,13 @@ export function createDocTour(options: DocTourOptions) {
   // The cards explain the words they were written from. Once those change, a
   // card may point at nothing and a note may say the document lacks what it has.
   createEffect(on(content, stop, { defer: true }));
+  // What earlier tours noted is read when a tour starts, or as soon after as it is
+  // known where the code lies that those notes cite.
+  createEffect(
+    on([active, codeFolder], ([touring, folder]) => {
+      if (touring && folder !== undefined) void marks.recall();
+    }),
+  );
   // Every note as it stands goes to the document's saved notes, where the host keeps them.
   createEffect(() => marks.keep(notes().map(toSave)));
 

@@ -257,6 +257,7 @@ const ALLOWED_CHANNELS = new Set([
   'document_annotation_event',
   'load_document_tour_notes',
   'save_document_tour_notes',
+  'document_code_folder',
   'list_document_files',
   'read_document_candidate_log',
   'list_sessions',

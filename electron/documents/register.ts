@@ -53,6 +53,7 @@ import {
   stopAllAsks,
 } from './annotations.js';
 import { readTourNotes, saveTourNotes } from './tour-notes.js';
+import { documentCodeFolder } from './code-folder.js';
 
 type IpcArgs = Record<string, unknown>;
 
@@ -236,6 +237,12 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
 
   ipcMain.handle(IPC.SaveDocumentTourNotes, (_e, args) => {
     return saveTourNotes(projectRootArg(args), args.documentPath, args.saved);
+  });
+
+  ipcMain.handle(IPC.DocumentCodeFolder, (_e, args) => {
+    const { quickEditSource } = args;
+    if (quickEditSource !== undefined) validatePath(quickEditSource, 'quickEditSource');
+    return documentCodeFolder(projectRootArg(args), quickEditSource as string | undefined);
   });
 }
 

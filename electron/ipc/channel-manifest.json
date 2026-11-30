@@ -250,6 +250,7 @@
   "DocumentAnnotationEvent": "document_annotation_event",
   "LoadDocumentTourNotes": "load_document_tour_notes",
   "SaveDocumentTourNotes": "save_document_tour_notes",
+  "DocumentCodeFolder": "document_code_folder",
   "ListDocumentFiles": "list_document_files",
   "ReadDocumentCandidateLog": "read_document_candidate_log",
   "ListSessions": "list_sessions",

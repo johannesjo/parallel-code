@@ -11,6 +11,8 @@ export interface TourMarksOptions {
   /** False for a host that saves nothing: its marks last as long as the text stays on screen. */
   keeps: boolean;
   projectPath: () => string;
+  /** Where the code a saved note cites is read: null where there is none, undefined while not known. */
+  codeFolder: () => string | null | undefined;
   documentPath: () => string;
   /** The text the tour is made from; notes are about this text and no other. */
   content: () => string;
@@ -20,15 +22,17 @@ export interface TourMarksOptions {
  * Saved notes as far as the code still bears them out. A finding whose line
  * is gone has nothing left to show for it and is dropped; an answer stays,
  * without the place it named.
+ *
+ * Null where a note cites code and none is found: the code may only be out of
+ * reach just now, so the notes are neither shown unchecked nor dropped.
  */
 async function stillHolding(
-  worktreePath: string,
+  codeFolder: string | null,
   notes: readonly SavedTourNote[],
-): Promise<SavedTourNote[]> {
-  const held = await citationsThatHold(
-    worktreePath,
-    notes.flatMap((note) => (note.cite ? [note.cite] : [])),
-  );
+): Promise<SavedTourNote[] | null> {
+  const cites = notes.flatMap((note) => (note.cite ? [note.cite] : []));
+  if (codeFolder === null) return cites.length ? null : [...notes];
+  const held = await citationsThatHold(codeFolder, cites);
   let next = 0;
   return notes.flatMap((note) => {
     if (!note.cite) return [note];
@@ -75,16 +79,20 @@ export function createTourMarks(options: TourMarksOptions) {
   /** Brings in what earlier tours of this text noted; once per text, and again after a failure. */
   async function recall(): Promise<void> {
     const of = text();
-    if (!options.keeps || recalled() === of || recalling === of) return;
+    const codeFolder = options.codeFolder();
+    // Read once it is known where the code lies: a citation nobody could check is not dropped for it.
+    if (!options.keeps || codeFolder === undefined) return;
+    if (recalled() === of || recalling === of) return;
     recalling = of;
-    const projectRoot = options.projectPath();
     const hash = textHash();
     try {
       const saved = await invoke<SavedTourNotes | null>(IPC.LoadDocumentTourNotes, {
-        projectRoot,
+        projectRoot: options.projectPath(),
         documentPath: options.documentPath(),
       });
-      const notes = await stillHolding(projectRoot, saved?.textHash === hash ? saved.notes : []);
+      const notes = await stillHolding(codeFolder, saved?.textHash === hash ? saved.notes : []);
+      // Left unread and so unsaved: what is in the file stays as it is.
+      if (notes === null) return;
       // The reader may have moved on to another text meanwhile.
       if (text() !== of) return;
       batch(() => (take(notes), setRecalled(of)));

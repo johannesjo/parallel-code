@@ -106,7 +106,7 @@ async function flush() {
 }
 
 /** The document pane with the tour and its switch, as the workspace mounts them. */
-function mount(isHtml = false) {
+function mount(isHtml = false, codeFolder?: () => string | null) {
   const onImprove = vi.fn();
   let tour: DocTour | undefined;
   const scroller = document.createElement('div');
@@ -128,6 +128,7 @@ function mount(isHtml = false) {
         blocks: () => blocks,
         isHtml: () => isHtml,
         blocked: () => false,
+        ...(codeFolder && { codeFolder }),
       });
       tour = made;
       return (
@@ -171,7 +172,13 @@ const asked = () =>
   vi
     .mocked(invoke)
     .mock.calls.filter(([channel]) => channel === IPC.AskAboutCode)
-    .map(([, args]) => args as { purpose: string; prompt: string });
+    .map(([, args]) => args as { purpose: string; prompt: string; cwd: string });
+/** The folders whose files were read to check what the tour cites. */
+const checkedIn = () =>
+  vi
+    .mocked(invoke)
+    .mock.calls.filter(([channel]) => channel === IPC.VerifyTourCitations)
+    .map(([, args]) => (args as { worktreePath: string }).worktreePath);
 
 /** Starts the tour and lets the model's answer arrive. */
 async function play(mounted: ReturnType<typeof mount>, json: string) {
@@ -207,6 +214,35 @@ describe('the code check, off', () => {
     mounted.tour.start();
     await flush();
     expect(asked()[0].purpose).toBe('understand');
+  });
+});
+
+describe('the code check, for a document whose code lies elsewhere', () => {
+  it('reads and checks the code where it lies, and leaves a plain tour where it ran before', async () => {
+    const mounted = mount(false, () => '/original');
+    await play(mounted, tourJson());
+    expect(asked().map((request) => request.cwd)).toEqual(['/repo']);
+    mounted.tour.stop();
+
+    mounted.tour.setCodeCheck(true);
+    held = [2];
+    await play(mounted, tourJson([STALE_RETRIES]));
+
+    expect(asked().map((request) => request.cwd)).toEqual(['/repo', '/original']);
+    expect(checkedIn()).toEqual(['/original']);
+    expect(mounted.tour.notes().map((note) => note.kind)).toEqual(['outdated']);
+  });
+
+  it('cannot be switched on where no code lies beside the document', async () => {
+    const mounted = mount(false, () => null);
+    expect(checkbox().input.disabled).toBe(true);
+    expect(checkbox().label.title).toContain('No code was found');
+
+    mounted.tour.setCodeCheck(true);
+    mounted.tour.start();
+    await flush();
+    expect(asked()[0].purpose).toBe('understand');
+    expect(mounted.tour.codeChecked()).toBe(false);
   });
 });
 

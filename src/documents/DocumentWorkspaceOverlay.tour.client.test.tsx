@@ -58,11 +58,15 @@ const TOUR_JSON = JSON.stringify({
 
 let dispose: (() => void) | undefined;
 let host: HTMLElement;
+/** Where the backend finds the project's code; null where it finds none. */
+let codeFolder: string | null;
 
 beforeEach(() => {
   localStorage.clear();
+  codeFolder = '/docs';
   vi.mocked(invoke).mockImplementation(async (channel, args) => {
     const path = String(args?.documentPath);
+    if (channel === IPC.DocumentCodeFolder) return codeFolder;
     if (channel !== IPC.ReadDocument) return [];
     return {
       content: FILES[path] ?? '',
@@ -249,6 +253,15 @@ it('lets the tour read the code once the check beside the Tour button is on', as
   await startTour();
 
   expect(tourRequests()).toEqual(['understand-code']);
+});
+
+it('offers no code check where the backend finds no code beside the document', async () => {
+  codeFolder = null;
+  await mount();
+  await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
+
+  expect(codeCheck().input.disabled).toBe(true);
+  expect(codeCheck().label.title).toContain('No code was found');
 });
 
 it('offers no code check from a provider that cannot read the repository', async () => {

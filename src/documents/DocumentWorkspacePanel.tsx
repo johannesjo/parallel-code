@@ -62,6 +62,7 @@ import { DocumentViewer, releasesSelection, selectionFromRange } from './Documen
 import { HistoryView } from './HistoryView';
 import { RunComposer } from './RunComposer';
 import { RightPanel } from './RightPanel';
+import { createCodeFolder } from './tour/create-code-folder';
 import { createDocTour } from './tour/create-doc-tour';
 import { DocTourLayer } from './tour/DocTourLayer';
 import { TourRoute } from './tour/TourRoute';
@@ -461,6 +462,7 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
     isHtml,
     blocked: () => editingMarkdown() || composerOpen() || !!inlineReview() || !!currentEdit(),
     keepsNotes: true,
+    codeFolder: createCodeFolder(() => props.project),
   });
   /** Hands what the tour turned up to a rewrite of the whole document, reviewed before it lands. */
   function improveFromTour(brief: string) {
