@@ -28,6 +28,7 @@ docs/*
 !docs/guided-understanding-plan.md
 !docs/tour-polish-plan.md
 !docs/tour-outline.md
+!docs/document-tours-concept.md
 !docs/runtime-separation-plan.md
 !docs/agent-coordination-plan.md
 !docs/agent-handoff-plan.md

@@ -148,6 +148,9 @@ line, how far to scroll, where the pins sit), `create-tour-frame.ts` keeps it on
 passage while the document scrolls or re-renders, and `tour-notes.ts` turns the
 reader's questions and unclear marks into the brief a rewrite starts from.
 
+The concept behind it, and what of it is still open, is in
+`docs/document-tours-concept.md`.
+
 ## Not done yet
 
 - Editing cards or the outline in the app; the saved file can be edited instead.
