@@ -24,10 +24,20 @@ function node(
   };
 }
 
+/** The document the cards quote, one sentence per block. */
+const DOCUMENT = [
+  'The preview is armed while picking.',
+  'Because of the sandbox.',
+  'Every device replays the op log in order.',
+];
 const sources = (overrides: Partial<NoteSources> = {}): NoteSources => ({
   unclear: new Set(),
   headingOf: () => undefined,
-  backed: (n) => n.card.source !== undefined,
+  blockOf: (n) => {
+    const block = DOCUMENT.indexOf(n.card.source ?? '');
+    return block < 0 ? undefined : block;
+  },
+  pickedBlock: () => undefined,
   ...overrides,
 });
 
@@ -64,6 +74,41 @@ describe('collectNotes', () => {
     ];
     const notes = collectNotes(roots, sources());
     expect(notes.map((n) => [n.id, n.kind])).toEqual([['asked:a1', 'elsewhere']]);
+  });
+
+  it('notes it as missing when the answer only quotes the passage the reader was on', () => {
+    const roots = [
+      node('a', 'Stop', {
+        source: 'Because of the sandbox.',
+        children: [
+          node('a1', 'It keeps pages apart', {
+            question: 'Why?',
+            source: 'Because of the sandbox.',
+          }),
+        ],
+      }),
+    ];
+    expect(collectNotes(roots, sources()).map((n) => [n.id, n.kind])).toEqual([
+      ['asked:a1', 'missing'],
+    ]);
+  });
+
+  it('takes an answer that quotes nothing to be read where its question was asked', () => {
+    const quoting = (source: string) => [
+      node('a', 'Stop', {
+        source: 'Because of the sandbox.',
+        children: [
+          node('a1', 'Deeper', {
+            question: GO_DEEPER_QUESTION,
+            children: [node('a1x', 'Answer', { question: 'Why?', source })],
+          }),
+        ],
+      }),
+    ];
+    const kinds = (source: string) => collectNotes(quoting(source), sources()).map((n) => n.kind);
+    // Still on the stop's passage two cards down: its own words answer nothing new.
+    expect(kinds('Because of the sandbox.')).toEqual(['missing']);
+    expect(kinds('The preview is armed while picking.')).toEqual(['elsewhere']);
   });
 
   it('leaves out "Go deeper", which asks for more rather than for something missing', () => {
@@ -170,6 +215,30 @@ describe('a question about a picked passage', () => {
     expect(buildBrief(notes).split('\n')[2]).toBe(
       '1. Under "Replay", the reader had to ask about "Every device replays the op log in order.": "Why in order?". No passage answers it. Answer it where the question comes up. The tour\'s own answer, to check before using it: "So devices converge".',
     );
+  });
+});
+
+describe('a question about a picked passage, answered from the document', () => {
+  const asked =
+    'Why in order? (about this passage under "Replay": "Every device replays the op log in order.")';
+  const kinds = (source: string) =>
+    collectNotes(
+      [
+        node('a', 'Stop', {
+          source: 'Because of the sandbox.',
+          children: [node('a1', 'Answer', { question: asked, source })],
+        }),
+      ],
+      // The reader picked block 2 while on the stop at block 1.
+      sources({ pickedBlock: (question) => (question === asked ? 2 : undefined) }),
+    ).map((n) => n.kind);
+
+  it('is missing when the answer only quotes the picked passage', () => {
+    expect(kinds('Every device replays the op log in order.')).toEqual(['missing']);
+  });
+
+  it('is answered elsewhere by the passage of the stop it was asked from', () => {
+    expect(kinds('Because of the sandbox.')).toEqual(['elsewhere']);
   });
 });
 

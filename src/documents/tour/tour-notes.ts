@@ -3,7 +3,7 @@ import { questionPoint, type TourNode } from '../../lib/tour-tree';
 
 /**
  * What a reading of the document turned up about the document itself:
- * - `missing`: the reader had to ask, and no passage backs the answer;
+ * - `missing`: the reader had to ask, and no passage but the one they asked on backs the answer;
  * - `elsewhere`: the reader had to ask, and the answer sits in another passage;
  * - `unclear`: the reader marked a stop's passage as unclear.
  */
@@ -29,8 +29,10 @@ export interface NoteSources {
   unclear: ReadonlySet<string>;
   /** Heading over the card's own passage; undefined when it has none. */
   headingOf: (node: TourNode) => string | undefined;
-  /** Whether a passage of the document backs the card. */
-  backed: (node: TourNode) => boolean;
+  /** The block of the document whose words the card quotes; undefined when it quotes none. */
+  blockOf: (node: TourNode) => number | undefined;
+  /** The block a question was asked about, for one about a passage the reader picked. */
+  pickedBlock: (asked: string) => number | undefined;
 }
 
 const ABOUT_PASSAGE = / \(about this passage(?: under "(.*?)")?: "(.*)"\)$/s;
@@ -72,29 +74,46 @@ export function answerGroups(node: TourNode): TourNode[][] {
   return groups;
 }
 
+/** Where the reader is in the document: under which heading, on which block. */
+interface Place {
+  heading?: string;
+  block?: number;
+}
+
+/**
+ * Whether the document answers the question somewhere else. Words of the very
+ * passage the reader asked on are no such answer: they had read them, and asked.
+ */
+function answeredElsewhere(
+  answers: readonly TourNode[],
+  askedOn: number | undefined,
+  sources: NoteSources,
+): boolean {
+  return answers.some((answer) => {
+    const block = sources.blockOf(answer);
+    return block !== undefined && block !== askedOn;
+  });
+}
+
 /** The notes a tour's tree holds, in reading order. */
 export function collectNotes(roots: readonly TourNode[], sources: NoteSources): TourNote[] {
   const notes: TourNote[] = [];
-  const visit = (node: TourNode, stop: number, inherited: string | undefined): void => {
-    const heading = sources.headingOf(node) ?? inherited;
+  const visit = (node: TourNode, stop: number, from: Place): void => {
+    const heading = sources.headingOf(node) ?? from.heading;
+    // A card that quotes nothing is read where the reader already was.
+    const block = sources.blockOf(node) ?? from.block;
     if (sources.unclear.has(node.id)) {
-      const { title, source } = node.card;
-      notes.push({
-        id: `unclear:${node.id}`,
-        kind: 'unclear',
-        stop,
-        heading,
-        claim: title,
-        quote: source,
-      });
+      const { title: claim, source: quote } = node.card;
+      notes.push({ id: `unclear:${node.id}`, kind: 'unclear', stop, heading, claim, quote });
     }
     for (const answers of answerGroups(node)) {
       const asked = answers[0].question;
+      const askedOn = (asked ? sources.pickedBlock(asked) : undefined) ?? block;
       if (isOwnQuestion(asked)) {
         const parts = partsOfQuestion(asked);
         notes.push({
           id: `asked:${answers[0].id}`,
-          kind: answers.some(sources.backed) ? 'elsewhere' : 'missing',
+          kind: answeredElsewhere(answers, askedOn, sources) ? 'elsewhere' : 'missing',
           stop,
           // A picked passage may lie anywhere; the question belongs where it is.
           heading: parts.heading ?? heading,
@@ -103,10 +122,10 @@ export function collectNotes(roots: readonly TourNode[], sources: NoteSources): 
           ...(parts.passage !== undefined && { quote: parts.passage }),
         });
       }
-      for (const answer of answers) visit(answer, stop, heading);
+      for (const answer of answers) visit(answer, stop, { heading, block: askedOn });
     }
   };
-  roots.forEach((root, stop) => visit(root, stop, undefined));
+  roots.forEach((root, stop) => visit(root, stop, {}));
   return notes;
 }
 

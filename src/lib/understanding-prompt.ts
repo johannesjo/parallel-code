@@ -299,6 +299,8 @@ export function buildFollowUpPrompt(input: {
   contextNote?: string;
   /** Follow-ups already answered under the current card, oldest first. */
   earlier?: { question: string; cards: TourCard[] }[];
+  /** A rule of the surface showing the answer, on top of the card rules. */
+  rule?: string;
 }): string {
   const { tour, currentIndex } = input;
   const subject = FOLLOW_UP_SUBJECT[tour.kind];
@@ -315,7 +317,7 @@ export function buildFollowUpPrompt(input: {
   return withinBudget(`You are answering a follow-up question inside an understanding tour of ${subject} ${JSON.stringify(tour.subject)}.
 Answer only the question, in 1 to ${TOUR_CARD_LIMITS.branchMaxCards} cards. Do not restate the tour and do not start a new tour.
 ${cardInstructions(BRANCH_OUTPUT, { sources: isTextTourKind(tour.kind), slides: isSlideTourKind(tour.kind) })}
-${position} If the tour follows a concrete example, keep using it.
+${input.rule ? `${input.rule}\n` : ''}${position} If the tour follows a concrete example, keep using it.
 Write in the language the tour is written in.
 ${UNTRUSTED}
 The tour so far, as compact JSON including diagrams and comparisons:

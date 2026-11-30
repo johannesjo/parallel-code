@@ -37,11 +37,13 @@ export interface DocTourOptions {
 /** Longest quote of a picked passage sent along with the reader's question. */
 const MAX_PICK_QUOTE_CHARS = 280;
 
+/** All a balloon shows of a card; asked of the tour and of every answer in it. */
+const PLAIN_CARDS = 'Use plain slide cards only: no diagram, comparison or flow forms.';
+
 // shortcut: the on-page tour's needs ride on the reader-request channel of the
 // document tour prompt — give the prompt builder its own on-page flag if a
 // reader's rework request ever has to combine with them.
-const ON_PAGE_REQUEST =
-  'This tour is shown on top of the document itself, one small speech balloon per card pointing at the passage the card explains. Give every card except the gist a "source": one sentence or phrase copied character for character from the document, at the place the card is about. Order the cards the way the document reads, top to bottom. Use plain slide cards only: no diagram, comparison or flow forms.';
+const ON_PAGE_REQUEST = `This tour is shown on top of the document itself, one small speech balloon per card pointing at the passage the card explains. Give every card except the gist a "source": one sentence or phrase copied character for character from the document, at the place the card is about. Order the cards the way the document reads, top to bottom. ${PLAIN_CARDS}`;
 
 const samePassage = (a: Passage | null, b: Passage | null): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -64,7 +66,7 @@ function pageText(blocks: readonly DocumentBlock[], texts: readonly string[]): s
  * in the rendered document and what the reading turned up about the document.
  */
 export function createDocTour(options: DocTourOptions) {
-  const controller = createUnderstandingTour();
+  const controller = createUnderstandingTour({ answerRule: PLAIN_CARDS });
   const [active, setActive] = createSignal(false);
   const [pick, setPick] = createSignal<TourPick | null>(null);
   const [view, setView] = createSignal<'stops' | 'notes'>('stops');
@@ -150,7 +152,8 @@ export function createDocTour(options: DocTourOptions) {
     collectNotes(controller.tree(), {
       unclear: unclear(),
       headingOf,
-      backed: (node) => locate()(node.card.source) !== null,
+      blockOf: (node) => passageOf(node)?.block,
+      pickedBlock: (asked) => askedOn.get(asked)?.block,
     }),
   );
   const isTicked = (note: TourNote): boolean => ticks().get(note.id) ?? tickedByDefault(note);

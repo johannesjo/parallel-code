@@ -210,6 +210,19 @@ function ask(question: string): void {
   askField().form?.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
 }
 
+/** Lets the model's answer to the question in flight arrive. */
+async function answer(...cards: Record<string, unknown>[]) {
+  const run = channels[channels.length - 1];
+  run?.onmessage?.({ type: 'chunk', text: JSON.stringify({ cards }) });
+  run?.onmessage?.({ type: 'done', exitCode: 0 });
+  await flush();
+}
+/** How the notes list files its notes, and how many of them are ticked. */
+const filed = () => ({
+  kinds: [...balloon().querySelectorAll('.doc-tour-kind')].map((el) => el.textContent?.trim()),
+  ticked: balloon().querySelectorAll('.doc-tour-notes input:checked').length,
+});
+
 describe('a tour on the document', () => {
   it('opens at once and says the tour is being written', async () => {
     const { tour } = mount();
@@ -371,6 +384,69 @@ describe('a tour on the document', () => {
     expect(title()).toBe('The document does not say');
     // Blocks 1 and 4 read the same; the click was on block 4.
     expect(tour.target()?.block).toBe(4);
+  });
+
+  it('asks for plain cards in an answer too, which is all the balloon shows', async () => {
+    await startTour();
+    button('Next').click();
+
+    ask('Why not whole files?');
+    await flush();
+
+    expect(prompts()[1]).toContain(
+      'Use plain slide cards only: no diagram, comparison or flow forms.',
+    );
+  });
+
+  it('notes a question as not in the doc when its answer only quotes the passage asked about', async () => {
+    const { host } = await startTour();
+    button('Next').click();
+    host.querySelector<HTMLElement>('[data-block-index="3"] p')?.click();
+    ask('Why in order?');
+    await flush();
+
+    await answer(
+      card({ title: 'So devices converge', source: 'Every device replays the op log in order' }),
+    );
+    button('Notes for the doc: 1').click();
+
+    // The reader had that passage in front of them and still had to ask.
+    expect(filed()).toEqual({ kinds: ['Not in the doc'], ticked: 1 });
+  });
+
+  it('notes it the same way when a stop’s own passage is all the answer quotes', async () => {
+    await startTour();
+    button('Next').click();
+    ask('Why not whole files?');
+    await flush();
+
+    await answer(
+      card({
+        title: 'Whole files would overwrite each other',
+        source: 'Devices exchange operations, never whole files.',
+      }),
+    );
+    button('Notes for the doc: 1').click();
+
+    expect(filed()).toEqual({ kinds: ['Not in the doc'], ticked: 1 });
+  });
+
+  it('notes it as answered elsewhere, and unticked, when another passage holds the answer', async () => {
+    await startTour();
+    button('Next').click();
+    ask('How do two devices end up equal?');
+    await flush();
+
+    // Asked on stop 2, which sits on block 1; the answer quotes block 3.
+    await answer(
+      card({
+        title: 'Each replays the same log',
+        source: 'Every device replays the op log in order',
+      }),
+    );
+    button('Notes for the doc: 1').click();
+
+    expect(filed()).toEqual({ kinds: ['Answered elsewhere'], ticked: 0 });
   });
 
   it('takes words the document repeats where the reading has got to', async () => {

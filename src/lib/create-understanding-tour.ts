@@ -77,6 +77,8 @@ export function documentTourKind(task: { planPath?: string }, path: string): 'pl
 export interface UnderstandingTourOptions {
   onReady?: (subject: string) => void;
   onError?: (message: string) => void;
+  /** A rule every answer to a question keeps, for a surface that shows less of a card than the tour dialog. */
+  answerRule?: string;
 }
 
 /** The reader's "Rework tour" request, carried so Retry repeats it. */
@@ -1109,6 +1111,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
         question,
         context,
         earlier: answersUnder(asked),
+        rule: options.answerRule,
       });
       const text = await run({ prompt, request: 'follow-up', active, nodeId });
       if (text === undefined) return;
