@@ -126,14 +126,32 @@ the user sends it. Reopening the tour keeps the reader's place.
 | Markdown file and chat format | `src/lib/tour-file.ts`                                                               |
 | Writing into the worktree     | `electron/ipc/tour-files.ts` (`SaveTourFile`)                                        |
 | Viewer                        | `src/components/UnderstandingTourDialog.tsx`, `src/components/understanding/`        |
+| Tour played on a document     | `src/documents/tour/` (see below)                                                    |
 
 `SaveTourFile` only writes `.tour.md` files, only into folders whose real path is
 inside the worktree, never through a symlink, and never into `.git` or the app's
 folders.
 
+## On the document itself
+
+In a document workspace the same cards play on the rendered document instead of
+in the dialog (`docs/document-workspaces.md`, **Take a tour**). Nothing about the
+card format changes: a stop is anchored by the card's `source` quote, which the
+tour request asks for on every card. `quote-locator.ts` finds the quote in the
+text the reader sees, across Markdown markers and an ellipsis, and takes words
+the document repeats where the reading has got to; a card whose quote is not
+found falls back to its block, then to the nearest stop above it. The spotlight
+covers the quote's whole block while that is a short read, else only its lines.
+An answer that quotes nothing stays on the passage its question was asked
+about. `placement.ts` is the geometry (which side the balloon takes, the leader
+line, how far to scroll, where the pins sit), `create-tour-frame.ts` keeps it on the
+passage while the document scrolls or re-renders, and `tour-notes.ts` turns the
+reader's questions and unclear marks into the brief a rewrite starts from.
+
 ## Not done yet
 
 - Editing cards or the outline in the app; the saved file can be edited instead.
+- Keeping the notes of a tour played on a document; they last as long as the tour on screen.
 - Letting the agent add answers under a given card through MCP.
 - Showing two cards side by side.
 - Reloading an open tour when its file changes on disk; reopening it reads the

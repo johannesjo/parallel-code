@@ -1,0 +1,661 @@
+/* The document tour: a spotlight on the passage, a speech balloon tied to it,
+   and the route along the pane's edge. Floats over the window from
+   document.body, so nothing here depends on the document's own styles. */
+
+.doc-tour {
+  --doc-tour-redline: #ff6a55;
+  position: fixed;
+  inset: 0;
+  z-index: var(--docws-floating-z);
+  pointer-events: none;
+  font: 400 13px/1.5 var(--font-ui);
+}
+
+/* ---- spotlight and leader line ---- */
+
+/* Clipped to the document pane, so the tour dims the document and nothing else. */
+.doc-tour-scrim {
+  position: fixed;
+  overflow: hidden;
+}
+
+.doc-tour-hole {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 1px rgba(243, 245, 247, 0.5),
+    0 0 0 200vmax rgba(5, 8, 12, 0.62);
+  animation: doc-tour-appear var(--motion-fast) var(--ease-out);
+}
+
+/* The exact words a stop quotes, marked without touching the document's markup. */
+::highlight(docws-tour-quote) {
+  background-color: rgba(255, 209, 102, 0.3);
+}
+
+.doc-tour-leader {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  fill: none;
+  stroke: #f3f5f7;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+/* Drawn from the balloon to the passage each time the line appears. */
+.doc-tour-leader path {
+  stroke-dasharray: 1;
+  animation: doc-tour-draw var(--motion-enter) var(--ease-out) backwards;
+}
+
+.doc-tour-ring,
+.doc-tour-dot {
+  animation: doc-tour-appear var(--motion-fast) var(--ease-out) var(--motion-fast) backwards;
+}
+
+.doc-tour-ring {
+  fill: #0b1016;
+}
+
+.doc-tour-dot {
+  fill: #f3f5f7;
+  stroke: none;
+}
+
+@keyframes doc-tour-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+}
+
+@keyframes doc-tour-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---- balloon ---- */
+
+/* A balloon brings its own light, so it reads on any document and any theme.
+   It is the one bright surface on screen while a tour is on. */
+.doc-tour-balloon {
+  --b-bg: #f3f5f7;
+  --b-fg: #0e151c;
+  --b-fg2: #46535f;
+  --b-fg3: #6d7985;
+  --b-line: #c9d1d9;
+  --b-hover: #e3e8ed;
+  --b-red: #c8321f;
+  position: fixed;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  width: min(372px, calc(100vw - 64px));
+  overflow-y: auto;
+  padding: 16px 18px 14px;
+  border-radius: 16px;
+  outline: none;
+  background: var(--b-bg);
+  box-shadow:
+    0 22px 48px -12px rgba(0, 0, 0, 0.6),
+    0 2px 6px rgba(0, 0, 0, 0.28);
+  color: var(--b-fg);
+  pointer-events: auto;
+}
+
+/* The corner the leader line leaves from is squared, like a speech balloon's tail. */
+.doc-tour-balloon[data-side='right'],
+.doc-tour-balloon[data-side='below'] {
+  border-top-left-radius: 4px;
+}
+
+.doc-tour-balloon[data-side='left'] {
+  border-top-right-radius: 4px;
+}
+
+.doc-tour-balloon[data-side='above'] {
+  border-bottom-left-radius: 4px;
+}
+
+.doc-tour-balloon button,
+.doc-tour-balloon input {
+  font: inherit;
+  color: inherit;
+}
+
+.doc-tour-balloon button {
+  cursor: pointer;
+}
+
+.doc-tour-balloon button:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.doc-tour-balloon :focus-visible {
+  outline: 2px solid var(--b-fg);
+  outline-offset: 2px;
+}
+
+.doc-tour-balloon p,
+.doc-tour-balloon ul,
+.doc-tour-balloon ol,
+.doc-tour-balloon dl,
+.doc-tour-balloon blockquote {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.doc-tour-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  color: var(--b-fg3);
+  font-size: 12px;
+}
+
+.doc-tour-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--b-fg);
+  color: var(--b-bg);
+  font: 600 11px/1 var(--font-ui);
+}
+
+/* Where in the document the balloon points; a click scrolls back there. */
+.doc-tour-where {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-tour-where:hover:not(:disabled) {
+  color: var(--b-fg);
+}
+
+.doc-tour-balloon .doc-tour-where:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.doc-tour-count {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-tour-round {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--b-line);
+  border-radius: 50%;
+  background: none;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.doc-tour-round.is-quiet {
+  width: 24px;
+  height: 24px;
+  border-color: transparent;
+  color: var(--b-fg3);
+}
+
+.doc-tour-round:hover:not(:disabled) {
+  background: var(--b-hover);
+  color: var(--b-fg);
+}
+
+.doc-tour-title {
+  margin: 0 0 10px;
+  font: 600 19px/1.22 var(--font-display);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+.doc-tour-points {
+  display: grid;
+  gap: 7px;
+  color: var(--b-fg2);
+  font-size: 13.5px;
+}
+
+.doc-tour-points li {
+  position: relative;
+  padding-left: 14px;
+}
+
+.doc-tour-points li::before {
+  position: absolute;
+  top: 0.68em;
+  left: 0;
+  width: 6px;
+  height: 1.5px;
+  background: var(--b-fg3);
+  content: '';
+}
+
+.doc-tour-points strong,
+.doc-tour-prose strong {
+  color: var(--b-fg);
+  font-weight: 600;
+}
+
+.doc-tour-balloon code {
+  font: 400 0.88em/1 var(--font-mono);
+}
+
+.doc-tour-balloon a {
+  color: inherit;
+}
+
+.doc-tour-prose {
+  margin-top: 9px;
+  color: var(--b-fg2);
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.doc-tour-prose > :first-child {
+  margin-top: 0;
+}
+
+.doc-tour-prose > :last-child {
+  margin-bottom: 0;
+}
+
+.doc-tour-prose pre {
+  overflow-x: auto;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.doc-tour-sides {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 12px;
+  margin-top: 10px;
+  color: var(--b-fg2);
+  font-size: 13px;
+}
+
+.doc-tour-sides dt {
+  color: var(--b-fg);
+  font-weight: 600;
+}
+
+.doc-tour-sides dd {
+  margin: 0;
+}
+
+.doc-tour-more {
+  margin-top: 10px;
+  color: var(--b-fg3);
+  font-size: 12.5px;
+}
+
+.doc-tour-more summary {
+  cursor: pointer;
+}
+
+.doc-tour-more summary:hover {
+  color: var(--b-fg);
+}
+
+/* What the reader asked, set apart from the tour's own words. */
+.doc-tour-asked {
+  margin-bottom: 6px;
+  color: var(--b-fg3);
+  font-size: 12.5px;
+}
+
+.doc-tour-asked::before {
+  content: '↳ ';
+}
+
+.doc-tour-quote {
+  padding-left: 12px;
+  border-left: 2px solid var(--b-line);
+  color: var(--b-fg2);
+  font-size: 13.5px;
+}
+
+.doc-tour-origin {
+  margin-top: 10px;
+  color: var(--b-fg3);
+  font-size: 12px;
+}
+
+/* A remark about the document itself, in the reviewer's red pen. */
+.doc-tour-origin.is-unbacked,
+.doc-tour-kind,
+.doc-tour-link[aria-pressed='true'] {
+  color: var(--b-red);
+}
+
+.doc-tour-error {
+  margin-top: 10px;
+  color: var(--b-red);
+  font-size: 12.5px;
+}
+
+/* Earlier turns fold to one line each, so a thread stays a short chain. */
+.doc-tour-trail,
+.doc-tour-answers {
+  display: grid;
+  gap: 4px;
+}
+
+.doc-tour-trail {
+  margin-bottom: 12px;
+}
+
+.doc-tour-answers {
+  margin-top: 12px;
+}
+
+.doc-tour-trail button,
+.doc-tour-answers button {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--b-hover);
+  color: var(--b-fg2);
+  font-size: 12.5px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.doc-tour-answers button::before {
+  content: '↳ ';
+}
+
+.doc-tour-trail button:hover,
+.doc-tour-answers button:hover {
+  color: var(--b-fg);
+}
+
+.doc-tour-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.doc-tour-chips button {
+  padding: 5px 11px;
+  border: 1px solid var(--b-line);
+  border-radius: 999px;
+  background: none;
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-align: left;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.doc-tour-chips button:hover {
+  background: var(--b-hover);
+}
+
+.doc-tour-ask {
+  display: flex;
+  align-items: center;
+  margin-top: 10px;
+  border-bottom: 1px solid var(--b-line);
+}
+
+.doc-tour-ask:focus-within {
+  border-color: var(--b-fg);
+}
+
+.doc-tour-ask input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font-size: 13px;
+}
+
+.doc-tour-ask input::placeholder {
+  color: var(--b-fg3);
+}
+
+.doc-tour-ask button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--b-fg3);
+}
+
+.doc-tour-ask button:hover:not(:disabled) {
+  background: var(--b-hover);
+  color: var(--b-fg);
+}
+
+.doc-tour-working {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 10px;
+  color: var(--b-fg2);
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-tour-working .doc-tour-link {
+  margin-left: auto;
+}
+
+/* Three dots from one element; the pulse says an answer is being written. */
+.doc-tour-dots {
+  flex: none;
+  width: 28px;
+  height: 6px;
+  background: radial-gradient(circle 3px, var(--b-fg3) 96%, transparent) 0 0 / 11px 6px repeat-x;
+  animation: statusPulse 1s ease-in-out infinite;
+}
+
+.doc-tour-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+/* The way back sits on the left; what moves the tour on, on the right. */
+.doc-tour-foot > :first-child {
+  margin-right: auto;
+}
+
+.doc-tour-link {
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--b-fg3);
+  font-size: 12.5px;
+  transition: color var(--motion-fast) var(--ease-out);
+}
+
+.doc-tour-link:hover:not(:disabled) {
+  color: var(--b-fg);
+}
+
+.doc-tour-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  margin-left: 6px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--b-fg);
+  color: var(--b-bg) !important;
+  font-weight: 500;
+}
+
+/* ---- notes ---- */
+
+.doc-tour-notes {
+  display: grid;
+  gap: 10px;
+}
+
+.doc-tour-notes label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.doc-tour-notes input {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--b-fg);
+}
+
+.doc-tour-kind,
+.doc-tour-under {
+  display: block;
+  font-size: 11.5px;
+}
+
+.doc-tour-kind {
+  font-weight: 500;
+}
+
+.doc-tour-under {
+  color: var(--b-fg3);
+}
+
+.doc-tour-round.is-done {
+  color: var(--b-fg);
+}
+
+/* ---- route rail ---- */
+
+.doc-tour-rail {
+  position: fixed;
+  width: 36px;
+  pointer-events: none;
+}
+
+.doc-tour-track {
+  position: absolute;
+  top: 12px;
+  left: 17px;
+  width: 1px;
+  background: var(--border);
+}
+
+/* The part of the document in view. */
+.doc-tour-view {
+  position: absolute;
+  right: 3px;
+  left: 3px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+
+.doc-tour-pin,
+.doc-tour-notes-btn {
+  position: absolute;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--fg-subtle);
+  font: 500 10.5px/1 var(--font-ui);
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.doc-tour-pin {
+  height: 20px;
+  border-radius: 50%;
+}
+
+.doc-tour-pin:hover,
+.doc-tour-notes-btn:hover {
+  border-color: var(--fg-subtle);
+  color: var(--fg);
+}
+
+.doc-tour-pin[aria-current='step'],
+.doc-tour-notes-btn[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--fg);
+  color: var(--bg-elevated);
+  font-weight: 600;
+}
+
+/* A stop the reading left a note on. */
+.doc-tour-pin.has-note::before {
+  position: absolute;
+  top: 8px;
+  left: -7px;
+  width: 6px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--doc-tour-redline);
+  content: '';
+}
+
+.doc-tour-notes-btn {
+  bottom: 10px;
+  gap: 2px;
+  height: 34px;
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-tour-notes-btn.is-empty:not(:hover) {
+  opacity: 0.55;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doc-tour-hole,
+  .doc-tour-leader path,
+  .doc-tour-ring,
+  .doc-tour-dot,
+  .doc-tour-dots {
+    animation: none;
+  }
+}

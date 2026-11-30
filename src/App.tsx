@@ -155,7 +155,12 @@ import {
   setDocumentComposerDraft,
   setDocumentSelection,
 } from './documents/store';
-import { closeTopCompareForm, dismissPinnedBubbles, setFilesOpen } from './documents/workspace-ui';
+import {
+  closeTopCompareForm,
+  dismissPinnedBubbles,
+  setFilesOpen,
+  stepOutOfDocumentTour,
+} from './documents/workspace-ui';
 import { resetForNewMatch } from './arena/store';
 import { startDesktopNotificationWatcher } from './store/desktopNotifications';
 import { startSuperProductivitySync, startSpOpenListener } from './store/store';
@@ -848,12 +853,14 @@ function App() {
           return;
         }
         if (store.activeDocumentProjectId && isDocumentAgentTaskId(store.activeTaskId)) {
-          // A pinned note covers the prose and goes first. Then an inline
+          // A pinned note covers the prose and goes first. Then a tour on the
+          // document, one step out per press. Then an inline
           // proposal review, left undecided (its open refine form first).
           // Then the composer, up with a passage or with a draft opened from
           // the toolbar or a note. Escape never closes the workspace itself: it is a full
           // view, and a stray press would throw away the reading position.
           if (dismissPinnedBubbles()) return;
+          if (stepOutOfDocumentTour()) return;
           if (inlineReview()) {
             if (!closeTopCompareForm()) closeDocumentReview();
             return;

@@ -1,0 +1,420 @@
+import { Show, createSignal } from 'solid-js';
+import { render } from 'solid-js/web';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { invoke } from '../../lib/ipc';
+import { GIST_LABEL } from '../../lib/understanding-tour';
+import type { DocumentBlock } from '../markdown-blocks';
+import { dismissPinnedBubbles, registerPinnedBubble, stepOutOfDocumentTour } from '../workspace-ui';
+import { createDocTour, type DocTour } from './create-doc-tour';
+import { DocTourLayer } from './DocTourLayer';
+
+const channels = vi.hoisted(
+  () =>
+    [] as {
+      onmessage: ((message: { type: string; text?: string; exitCode?: number }) => void) | null;
+    }[],
+);
+vi.mock('../../lib/ipc', () => ({
+  invoke: vi.fn(() => Promise.resolve()),
+  Channel: class {
+    onmessage = null;
+    dispose = vi.fn();
+    constructor() {
+      channels.push(this);
+    }
+  },
+}));
+vi.mock('../../store/store', async () => {
+  const { createStore } = await import('solid-js/store');
+  const [store] = createStore({ askCodeProvider: 'minimax', agentEnvFiles: {} });
+  return { store };
+});
+
+const disposers: (() => void)[] = [];
+afterEach(() => {
+  disposers.splice(0).forEach((dispose) => dispose());
+  document.body.replaceChildren();
+  channels.length = 0;
+  vi.clearAllMocks();
+});
+
+// Long enough to be worth a tour; the tour refuses a document it could repeat whole.
+const FILLER = 'The rest of this design note goes into detail nobody needs here. '.repeat(30);
+const PROSE: Prose = [
+  ['heading', '<h1>Sync design</h1>', '# Sync design'],
+  [
+    'paragraph',
+    '<p>Devices exchange <strong>operations</strong>, never whole files.</p>',
+    'Devices exchange **operations**, never whole files.',
+  ],
+  ['heading', '<h2>Replay</h2>', '## Replay'],
+  [
+    'paragraph',
+    '<p>Every device replays the op log in order, so two devices end with the same state.</p>',
+    'Every device replays the op log in order, so two devices end with the same state.',
+  ],
+  ['paragraph', `<p>${FILLER}</p>`, FILLER],
+];
+type Prose = [type: string, html: string, raw: string][];
+const blocksOf = (prose: Prose): DocumentBlock[] =>
+  prose.map(([type, html, raw], index) => ({
+    index,
+    type,
+    html,
+    raw,
+    startLine: index * 2 + 1,
+    endLine: index * 2 + 1,
+    ...(type === 'heading' && {
+      headingLevel: raw.startsWith('## ') ? 2 : 1,
+      headingText: raw.replace(/^#+ /, ''),
+    }),
+  }));
+const blocks = blocksOf(PROSE);
+const sourceOf = (doc: DocumentBlock[]) => doc.map((block) => block.raw).join('\n\n');
+
+function card(over: Record<string, unknown>) {
+  return { label: 'KEY DECISION', body: 'Body text.', tone: 'neutral', ...over };
+}
+/** A document that says one sentence twice, under different headings. */
+const REPEATED = blocksOf([
+  ['heading', '<h1>Queues</h1>', '# Queues'],
+  ['paragraph', '<p>Retries are bounded.</p>', 'Retries are bounded.'],
+  ['heading', '<h2>Uploads</h2>', '## Uploads'],
+  [
+    'paragraph',
+    '<p>Uploads wait in a queue of their own.</p>',
+    'Uploads wait in a queue of their own.',
+  ],
+  ['paragraph', '<p>Retries are bounded.</p>', 'Retries are bounded.'],
+  ['paragraph', `<p>${FILLER}</p>`, FILLER],
+]);
+const REPEATED_JSON = JSON.stringify({
+  gist: card({ label: GIST_LABEL, title: 'Queues in one line' }),
+  cards: [
+    card({ title: 'Uploads queue alone', source: 'Uploads wait in a queue of their own.' }),
+    card({ title: 'Upload retries stop', source: 'Retries are bounded.' }),
+  ],
+});
+const TOUR_JSON = JSON.stringify({
+  gist: card({ label: GIST_LABEL, title: 'Sync in one line' }),
+  cards: [
+    card({
+      title: 'Operations, not files',
+      source: 'Devices exchange operations, never whole files.',
+    }),
+    card({
+      title: 'Replay keeps devices equal',
+      source: 'Every device replays the op log in order',
+    }),
+  ],
+});
+
+async function flush() {
+  for (let i = 0; i < 8; i += 1) await Promise.resolve();
+}
+
+/** The rendered document: one element per block, as the viewer lays them out. */
+function renderedDocument(doc: DocumentBlock[]): HTMLDivElement {
+  const pane = document.createElement('div');
+  for (const block of doc) {
+    const el = document.createElement('div');
+    el.setAttribute('data-block-index', String(block.index));
+    el.innerHTML = block.html;
+    pane.append(el);
+  }
+  return pane;
+}
+
+/** The document pane with a tour on it, as the workspace mounts the two. */
+function mount(doc = blocks) {
+  const onImprove = vi.fn();
+  let tour: DocTour | undefined;
+  const [source, setSource] = createSignal(sourceOf(doc));
+  const scroller = renderedDocument(doc);
+  const host = document.createElement('div');
+  document.body.append(host);
+  disposers.push(
+    render(() => {
+      const made = createDocTour({
+        projectName: () => 'Notes',
+        projectPath: () => '/repo',
+        documentPath: () => 'docs/sync.md',
+        source,
+        blocks: () => doc,
+        isHtml: () => false,
+        blocked: () => false,
+      });
+      tour = made;
+      return (
+        <>
+          {scroller}
+          <Show when={made.active()}>
+            <DocTourLayer
+              tour={made}
+              scroller={() => scroller}
+              blockElement={(index) => host.querySelector(`[data-block-index="${index}"]`)}
+              onImprove={onImprove}
+            />
+          </Show>
+        </>
+      );
+    }, host),
+  );
+  if (!tour) throw new Error('The tour was not created');
+  return { tour, host, onImprove, setSource };
+}
+
+/** Starts the tour and lets the model's answer arrive. */
+async function startTour(json = TOUR_JSON, doc = blocks) {
+  const mounted = mount(doc);
+  mounted.tour.start();
+  await flush();
+  channels[0]?.onmessage?.({ type: 'chunk', text: json });
+  channels[0]?.onmessage?.({ type: 'done', exitCode: 0 });
+  await flush();
+  return mounted;
+}
+
+const balloon = () => {
+  const el = document.querySelector<HTMLElement>('.doc-tour-balloon');
+  if (!el) throw new Error('No balloon on screen');
+  return el;
+};
+const title = () => balloon().querySelector('.doc-tour-title')?.textContent;
+const button = (name: string) => {
+  const found = [...document.querySelectorAll<HTMLButtonElement>('.doc-tour button')].find(
+    (el) => el.textContent?.trim() === name || el.getAttribute('aria-label') === name,
+  );
+  if (!found) throw new Error(`No button named ${name}`);
+  return found;
+};
+const press = (key: string) =>
+  balloon().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+/** What the model was asked, one entry per request. */
+const prompts = () =>
+  vi
+    .mocked(invoke)
+    .mock.calls.map(([, args]) => (args as { prompt?: string } | undefined)?.prompt)
+    .filter((prompt): prompt is string => typeof prompt === 'string');
+const askField = () => {
+  const field = balloon().querySelector<HTMLInputElement>('.doc-tour-ask input');
+  if (!field) throw new Error('Nothing to type a question into');
+  return field;
+};
+function ask(question: string): void {
+  askField().value = question;
+  askField().dispatchEvent(new InputEvent('input', { bubbles: true }));
+  askField().form?.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+}
+
+describe('a tour on the document', () => {
+  it('opens at once and says the tour is being written', async () => {
+    const { tour } = mount();
+
+    tour.start();
+    await flush();
+
+    expect(balloon().textContent).toContain('Reading the document');
+  });
+
+  it('opens on the gist and walks the stops, each pointing at the passage it quotes', async () => {
+    const { tour } = await startTour();
+
+    expect(title()).toBe('Sync in one line');
+    expect(balloon().querySelector('.doc-tour-count')?.textContent).toBe('1 of 3');
+
+    button('Next').click();
+
+    expect(title()).toBe('Operations, not files');
+    // The quote runs through bold text in the source; on the page it is one run of words.
+    expect(tour.target()).toEqual({
+      block: 1,
+      span: { start: { block: 1, offset: 0 }, end: { block: 1, offset: 47 } },
+    });
+    expect(balloon().querySelector('.doc-tour-where')?.textContent).toBe('Sync design');
+  });
+
+  it('moves between stops with the arrow keys', async () => {
+    const { tour } = await startTour();
+
+    press('ArrowRight');
+    press('ArrowRight');
+
+    expect(title()).toBe('Replay keeps devices equal');
+    expect(tour.target()?.block).toBe(3);
+
+    press('ArrowLeft');
+
+    expect(title()).toBe('Operations, not files');
+  });
+
+  it('jumps to a stop from its pin on the route', async () => {
+    await startTour();
+
+    button('Stop 3: Replay keeps devices equal').click();
+
+    expect(title()).toBe('Replay keeps devices equal');
+    expect(button('Stop 3: Replay keeps devices equal').getAttribute('aria-current')).toBe('step');
+  });
+
+  it('turns a stop marked unclear into a note, and the ticked notes into a brief', async () => {
+    const { onImprove } = await startTour();
+    button('Next').click();
+
+    button('Unclear in the doc').click();
+
+    expect(button('Marked unclear').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Stop 2: Operations, not files').classList.contains('has-note')).toBe(true);
+
+    button('Notes for the doc: 1').click();
+
+    expect(title()).toBe('Notes for the doc');
+    expect(balloon().querySelectorAll('.doc-tour-notes input:checked')).toHaveLength(1);
+
+    button('Improve the document').click();
+
+    expect(onImprove).toHaveBeenCalledTimes(1);
+    expect(onImprove.mock.calls[0][0]).toContain(
+      '1. Under "Sync design", the reader marked the passage as unclear: "Devices exchange operations, never whole files.". Rewrite it so it reads clearly the first time.',
+    );
+  });
+
+  it('puts a clicked passage up for a question of the reader’s own', async () => {
+    const { host, tour } = await startTour();
+
+    host.querySelector<HTMLElement>('[data-block-index="3"] p')?.click();
+
+    expect(balloon().querySelector('.doc-tour-quote')?.textContent).toBe(
+      'Every device replays the op log in order, so two devices end with the same state.',
+    );
+    expect(tour.target()).toEqual({ block: 3, span: null });
+    // The click was for a question, so the next key typed is its first letter.
+    expect(document.activeElement).toBe(askField());
+  });
+
+  it('asks about a picked passage in the reader’s own words, the passage sent along', async () => {
+    const { host } = await startTour();
+    button('Next').click();
+    host.querySelector<HTMLElement>('[data-block-index="3"] p')?.click();
+
+    ask('Why in order?');
+    await flush();
+
+    expect(balloon().querySelector('.doc-tour-asked')?.textContent).toBe('Why in order?');
+    // The prompt carries the question as a JSON string.
+    expect(prompts()[1]).toContain(
+      JSON.stringify(
+        'Why in order? (about this passage under "Replay": "Every device replays the op log in order, so two devices end with the same state.")',
+      ),
+    );
+  });
+
+  it('keeps an answer that quotes nothing on the passage it was asked about', async () => {
+    const { host, tour } = await startTour();
+    button('Next').click();
+    host.querySelector<HTMLElement>('[data-block-index="3"] p')?.click();
+    ask('Why in order?');
+    await flush();
+
+    channels[1]?.onmessage?.({
+      type: 'chunk',
+      text: JSON.stringify({ cards: [card({ title: 'So devices converge' })] }),
+    });
+    channels[1]?.onmessage?.({ type: 'done', exitCode: 0 });
+    await flush();
+
+    expect(title()).toBe('So devices converge');
+    // Asked from stop 2, which sits on block 1; the question was about block 3.
+    expect(tour.target()?.block).toBe(3);
+    // Shown on that passage, yet no words of it back the answer.
+    expect(balloon().querySelector('.doc-tour-origin')?.textContent).toBe(
+      'No passage in the document says this.',
+    );
+  });
+
+  it('keeps that answer on the picked passage where the document says the same twice', async () => {
+    const { host, tour } = await startTour(REPEATED_JSON, REPEATED);
+    host.querySelector<HTMLElement>('[data-block-index="4"] p')?.click();
+    ask('Bounded by what?');
+    await flush();
+
+    channels[1]?.onmessage?.({
+      type: 'chunk',
+      text: JSON.stringify({ cards: [card({ title: 'The document does not say' })] }),
+    });
+    channels[1]?.onmessage?.({ type: 'done', exitCode: 0 });
+    await flush();
+
+    expect(title()).toBe('The document does not say');
+    // Blocks 1 and 4 read the same; the click was on block 4.
+    expect(tour.target()?.block).toBe(4);
+  });
+
+  it('takes words the document repeats where the reading has got to', async () => {
+    const { tour } = await startTour(REPEATED_JSON, REPEATED);
+
+    expect(tour.stops().map((stop) => stop.passage?.block)).toEqual([0, 3, 4]);
+  });
+
+  it('drops a question still being answered when the tour ends', async () => {
+    const { tour } = await startTour();
+    button('Next').click();
+    ask('Why operations?');
+    await flush();
+    expect(tour.controller.asking()).toBe(true);
+
+    tour.stop();
+
+    expect(tour.controller.asking()).toBe(false);
+  });
+
+  it('ends when the document changes under it, so no card explains words that are gone', async () => {
+    const { tour, setSource } = await startTour();
+
+    setSource(`${sourceOf(blocks)}\n\nA paragraph written since.`);
+
+    expect(tour.active()).toBe(false);
+  });
+
+  it('steps out one level per Escape: the pick, the notes, then the tour', async () => {
+    const { host, tour } = await startTour();
+    host.querySelector<HTMLElement>('[data-block-index="3"] p')?.click();
+
+    press('Escape');
+
+    expect(tour.pick()).toBeNull();
+    expect(tour.active()).toBe(true);
+
+    button('Notes for the doc: 0').click();
+    press('Escape');
+
+    expect(title()).toBe('Sync in one line');
+
+    // With the focus in the document, the window's Escape reaches the tour all the same.
+    expect(stepOutOfDocumentTour()).toBe(true);
+
+    expect(tour.active()).toBe(false);
+    expect(document.querySelector('.doc-tour')).toBeNull();
+    expect(stepOutOfDocumentTour()).toBe(false);
+  });
+
+  it('leaves Escape to a pinned note first, which lies on top of the tour', async () => {
+    const { host, tour } = await startTour();
+    host.querySelector<HTMLElement>('[data-block-index="3"] p')?.click();
+    const closeNote = vi.fn();
+    const unpin = registerPinnedBubble(closeNote);
+    disposers.push(unpin);
+
+    // The window's Escape, as the app chains it: pinned notes, then the tour.
+    expect(dismissPinnedBubbles()).toBe(true);
+    press('Escape');
+
+    expect(closeNote).toHaveBeenCalledTimes(2);
+    expect(tour.pick()).not.toBeNull();
+
+    unpin();
+    press('Escape');
+
+    expect(tour.pick()).toBeNull();
+  });
+});

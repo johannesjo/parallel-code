@@ -1,0 +1,138 @@
+import { GO_DEEPER_QUESTION } from '../../lib/understanding-prompt';
+import { questionPoint, type TourNode } from '../../lib/tour-tree';
+
+/**
+ * What a reading of the document turned up about the document itself:
+ * - `missing`: the reader had to ask, and no passage backs the answer;
+ * - `elsewhere`: the reader had to ask, and the answer sits in another passage;
+ * - `unclear`: the reader marked a stop's passage as unclear.
+ */
+export type TourNoteKind = 'missing' | 'elsewhere' | 'unclear';
+
+export interface TourNote {
+  id: string;
+  kind: TourNoteKind;
+  /** Position of the tour stop the note was raised under, from 0. */
+  stop: number;
+  /** Heading the reader was under when the note came up. */
+  heading?: string;
+  /** The reader's question; absent on an unclear mark. */
+  question?: string;
+  /** The tour's answer as its claim, or the claim of the stop marked unclear. */
+  claim: string;
+  /** The passage the note is about: the one a stop marked unclear points at, or the one the reader picked to ask about. */
+  quote?: string;
+}
+
+export interface NoteSources {
+  /** Cards the reader marked as unclear, by node id. */
+  unclear: ReadonlySet<string>;
+  /** Heading over the card's own passage; undefined when it has none. */
+  headingOf: (node: TourNode) => string | undefined;
+  /** Whether a passage of the document backs the card. */
+  backed: (node: TourNode) => boolean;
+}
+
+const ABOUT_PASSAGE = / \(about this passage(?: under "(.*?)")?: "(.*)"\)$/s;
+
+/**
+ * A question about a passage the reader picked, as it is put to the tour: the
+ * passage and its heading ride along in the question, the one thing a tour
+ * keeps of what was asked.
+ */
+export function askAbout(question: string, passage: { quote: string; heading?: string }): string {
+  const under = passage.heading ? ` under "${passage.heading}"` : '';
+  return `${question.trim()} (about this passage${under}: "${passage.quote}")`;
+}
+
+/** The reader's own words of a question, with the passage it was asked about, if it was. */
+export function partsOfQuestion(asked: string): {
+  question: string;
+  heading?: string;
+  passage?: string;
+} {
+  const match = ABOUT_PASSAGE.exec(asked);
+  if (!match) return { question: asked };
+  return { question: asked.slice(0, match.index), heading: match[1], passage: match[2] };
+}
+
+/** "Go deeper" asks for more of the same; only a question of the reader's own says the document left something open. */
+function isOwnQuestion(question: string | undefined): question is string {
+  return !!question && question !== GO_DEEPER_QUESTION && questionPoint(question) === undefined;
+}
+
+function answerGroups(node: TourNode): TourNode[][] {
+  const groups: TourNode[][] = [];
+  for (const child of node.children) {
+    const last = groups.at(-1);
+    if (last && last[0].question === child.question) last.push(child);
+    else groups.push([child]);
+  }
+  return groups;
+}
+
+/** The notes a tour's tree holds, in reading order. */
+export function collectNotes(roots: readonly TourNode[], sources: NoteSources): TourNote[] {
+  const notes: TourNote[] = [];
+  const visit = (node: TourNode, stop: number, inherited: string | undefined): void => {
+    const heading = sources.headingOf(node) ?? inherited;
+    if (sources.unclear.has(node.id)) {
+      const { title, source } = node.card;
+      notes.push({
+        id: `unclear:${node.id}`,
+        kind: 'unclear',
+        stop,
+        heading,
+        claim: title,
+        quote: source,
+      });
+    }
+    for (const answers of answerGroups(node)) {
+      const asked = answers[0].question;
+      if (isOwnQuestion(asked)) {
+        const parts = partsOfQuestion(asked);
+        notes.push({
+          id: `asked:${answers[0].id}`,
+          kind: answers.some(sources.backed) ? 'elsewhere' : 'missing',
+          stop,
+          // A picked passage may lie anywhere; the question belongs where it is.
+          heading: parts.heading ?? heading,
+          question: parts.question,
+          claim: answers[0].card.title,
+          ...(parts.passage !== undefined && { quote: parts.passage }),
+        });
+      }
+      for (const answer of answers) visit(answer, stop, heading);
+    }
+  };
+  roots.forEach((root, stop) => visit(root, stop, undefined));
+  return notes;
+}
+
+/** A note counts towards the brief unless the reader says otherwise; an answer the document already gives starts out. */
+export function tickedByDefault(note: TourNote): boolean {
+  return note.kind !== 'elsewhere';
+}
+
+function noteLine(note: TourNote): string {
+  const place = note.heading ? `Under "${note.heading}"` : 'In the document';
+  if (note.kind === 'unclear') {
+    const passage = note.quote ? `: "${note.quote}"` : ` about "${note.claim}"`;
+    return `${place}, the reader marked the passage as unclear${passage}. Rewrite it so it reads clearly the first time.`;
+  }
+  const about = note.quote ? ` about "${note.quote}"` : '';
+  const asked = `${place}, the reader had to ask${about}: "${note.question ?? ''}".`;
+  return note.kind === 'missing'
+    ? `${asked} No passage answers it. Answer it where the question comes up. The tour's own answer, to check before using it: "${note.claim}".`
+    : `${asked} The document answers it in another place ("${note.claim}"). Say it here, or point there.`;
+}
+
+/** The notes as an instruction for the agent that revises the document. */
+export function buildBrief(notes: readonly TourNote[]): string {
+  const lines = notes.map((note, index) => `${index + 1}. ${noteLine(note)}`);
+  return [
+    'Improve this document so a first-time reader no longer runs into the problems below. Each came up while reading it. Change only what they call for and leave the rest as it is.',
+    '',
+    ...lines,
+  ].join('\n');
+}

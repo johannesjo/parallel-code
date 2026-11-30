@@ -1,0 +1,303 @@
+import { batch, createEffect, createMemo, createSignal, on } from 'solid-js';
+import { TOUR_MIN_DOCUMENT_CHARS } from '../../../electron/shared/understanding-limits';
+import {
+  createUnderstandingTour,
+  type UnderstandingTourInput,
+} from '../../lib/create-understanding-tour';
+import type { TourNode } from '../../lib/tour-tree';
+import { nearestHeading, type DocumentBlock } from '../markdown-blocks';
+import { htmlText } from './passage';
+import { quoteLocator, type QuoteSpan } from './quote-locator';
+import { askAbout, buildBrief, collectNotes, tickedByDefault, type TourNote } from './tour-notes';
+
+/** Where a tour card points in the document: a block, and the quoted words in it when they were found in its rendered text. */
+export interface Passage {
+  block: number;
+  span: QuoteSpan | null;
+}
+
+/** A passage the reader clicked to ask about, outside the tour's own stops. */
+export interface TourPick {
+  passage: Passage;
+  quote: string;
+}
+
+export interface DocTourOptions {
+  projectName: () => string;
+  projectPath: () => string;
+  documentPath: () => string;
+  /** The document's source; null while it loads or when the file is missing. */
+  source: () => string | null;
+  blocks: () => DocumentBlock[];
+  isHtml: () => boolean;
+  /** True while something else has the document: an editor, the composer, a review. */
+  blocked: () => boolean;
+}
+
+/** Longest quote of a picked passage sent along with the reader's question. */
+const MAX_PICK_QUOTE_CHARS = 280;
+
+// shortcut: the on-page tour's needs ride on the reader-request channel of the
+// document tour prompt — give the prompt builder its own on-page flag if a
+// reader's rework request ever has to combine with them.
+const ON_PAGE_REQUEST =
+  'This tour is shown on top of the document itself, one small speech balloon per card pointing at the passage the card explains. Give every card except the gist a "source": one sentence or phrase copied character for character from the document, at the place the card is about. Order the cards the way the document reads, top to bottom. Use plain slide cards only: no diagram, comparison or flow forms.';
+
+const samePassage = (a: Passage | null, b: Passage | null): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/** A page's text for the tour prompt: headings marked as such, one block per paragraph. */
+function pageText(blocks: readonly DocumentBlock[], texts: readonly string[]): string {
+  return blocks
+    .map((block, index) => {
+      const text = (block.headingText ?? texts[index] ?? '').replace(/\s+/g, ' ').trim();
+      return text && block.headingLevel ? `${'#'.repeat(block.headingLevel)} ${text}` : text;
+    })
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+/**
+ * A tour of the document on screen, played on the document itself: every card
+ * points at the passage it explains. Wraps the understanding tour, which
+ * generates the cards and answers follow-ups, and adds where each card sits
+ * in the rendered document and what the reading turned up about the document.
+ */
+export function createDocTour(options: DocTourOptions) {
+  const controller = createUnderstandingTour();
+  const [active, setActive] = createSignal(false);
+  const [pick, setPick] = createSignal<TourPick | null>(null);
+  const [view, setView] = createSignal<'stops' | 'notes'>('stops');
+  // shortcut: marks and ticks live for the tour on screen — save them with the
+  // document's comments if notes should survive a restart or a regenerated tour.
+  const [unclear, setUnclear] = createSignal<ReadonlySet<string>>(new Set());
+  const [ticks, setTicks] = createSignal<ReadonlyMap<string, boolean>>(new Map());
+
+  // Read off the rendered blocks only when something needs it: a page's text
+  // is what its tour is made from, a Markdown document has its source for that.
+  const texts = createMemo(() =>
+    active() || options.isHtml() ? options.blocks().map((block) => htmlText(block.html)) : [],
+  );
+  const content = createMemo(() =>
+    options.isHtml() ? pageText(options.blocks(), texts()) : (options.source() ?? ''),
+  );
+  const locate = createMemo(() => {
+    const rendered = quoteLocator(texts());
+    // Words the rendered text lacks, such as an image's alt text, still name a block.
+    const raw = quoteLocator(options.blocks().map((block) => block.raw));
+    return (quote: string | undefined, fromBlock = 0): Passage | null => {
+      if (!quote) return null;
+      const span = rendered(quote, fromBlock);
+      if (span) return { block: span.start.block, span };
+      const inSource = raw(quote, fromBlock);
+      return inSource ? { block: inSource.start.block, span: null } : null;
+    };
+  });
+
+  /**
+   * Every stop with the passage it quotes. The stops follow the document, so
+   * words it repeats are taken where the reading has got to. The gist quotes
+   * nothing and opens on the document's first block.
+   */
+  const stops = createMemo(() => {
+    let reached = 0;
+    return controller.tree().map((node, index) => {
+      const quoted = locate()(node.card.source, reached);
+      if (quoted) reached = quoted.block;
+      const opening = index === 0 && options.blocks().length > 0 ? { block: 0, span: null } : null;
+      return { node, passage: quoted ?? opening };
+    });
+  });
+
+  /** The passage a card quotes: a stop's, or wherever an answer's words are found. */
+  function passageOf(node: TourNode): Passage | null {
+    const stop = stops().find((candidate) => candidate.node.id === node.id);
+    return stop ? stop.passage : locate()(node.card.source);
+  }
+
+  /** The passage each question about a pick was asked on, by the question as it went out. */
+  const askedOn = new Map<string, Passage>();
+
+  /** Where a card is shown: on the passage it quotes, else on the one picked to ask its question. */
+  function shownOn(node: TourNode): Passage | null {
+    const picked = node.question ? askedOn.get(node.question) : undefined;
+    return passageOf(node) ?? picked ?? null;
+  }
+
+  /** The passage on show: the reader's pick, else the card's, else the nearest card's above it. */
+  const target = createMemo(
+    (): Passage | null => {
+      if (!active() || view() === 'notes') return null;
+      const picked = pick();
+      if (picked) return picked.passage;
+      for (const node of controller.trail().reverse()) {
+        const passage = shownOn(node);
+        if (passage) return passage;
+      }
+      return null;
+    },
+    null,
+    { equals: samePassage },
+  );
+
+  /** The heading over the place a card is shown. */
+  const headingOf = (node: TourNode): string | undefined => {
+    const passage = shownOn(node);
+    return passage ? nearestHeading(options.blocks(), passage.block) : undefined;
+  };
+
+  const notes = createMemo(() =>
+    collectNotes(controller.tree(), {
+      unclear: unclear(),
+      headingOf,
+      backed: (node) => locate()(node.card.source) !== null,
+    }),
+  );
+  const isTicked = (note: TourNote): boolean => ticks().get(note.id) ?? tickedByDefault(note);
+  const tickedNotes = () => notes().filter(isTicked);
+
+  function input(): UnderstandingTourInput {
+    return {
+      kind: 'document',
+      taskName: options.projectName(),
+      worktreePath: options.projectPath(),
+      content: content(),
+      subject: options.documentPath(),
+      instructions: ON_PAGE_REQUEST,
+    };
+  }
+
+  /** Why no tour can start; empty when one can. */
+  function unavailable(): string {
+    if (options.source() === null) return 'There is no document to tour.';
+    if (content().length < TOUR_MIN_DOCUMENT_CHARS) return 'This document is too short for a tour.';
+    if (options.blocked()) return 'Close the editor, composer or review first.';
+    return '';
+  }
+
+  /** Enters the tour at once; its cards arrive when they are generated. */
+  function start(): void {
+    if (active() || unavailable()) return;
+    batch(() => {
+      setPick(null);
+      setView('stops');
+      setActive(true);
+    });
+    const request = input();
+    if (!controller.open(request)) void controller.generate(request);
+  }
+
+  function stop(): void {
+    if (!active()) return;
+    // A tour or an answer nobody waits for is not worth its model run; a finished tour stays cached.
+    if (controller.loading() || controller.asking()) controller.cancel();
+    batch(() => {
+      setActive(false);
+      setPick(null);
+      setView('stops');
+    });
+  }
+
+  /** One step out, for Escape: the pick, then the notes, then the tour. */
+  function back(): void {
+    if (pick()) setPick(null);
+    else if (view() === 'notes') setView('stops');
+    else stop();
+  }
+
+  /** Puts a clicked block, or the words selected in it, up for a question. */
+  function pickBlock(block: number, selected = ''): void {
+    const text = texts()[block] ?? '';
+    const quote = (selected.trim() || text).replace(/\s+/g, ' ').trim();
+    if (!quote || !controller.tour()) return;
+    const only = texts().map((blockText, index) => (index === block ? blockText : ''));
+    const span = selected.trim() ? quoteLocator(only)(selected) : null;
+    batch(() => {
+      setView('stops');
+      setPick({ passage: { block, span }, quote: quote.slice(0, MAX_PICK_QUOTE_CHARS) });
+    });
+  }
+
+  /** Asks about the picked passage; the answer lands under the card on screen. */
+  function askAboutPick(question: string): void {
+    const picked = pick();
+    if (!picked || !question.trim() || !controller.canAsk()) return;
+    setPick(null);
+    const heading = nearestHeading(options.blocks(), picked.passage.block);
+    const asked = askAbout(question, { quote: picked.quote, heading });
+    askedOn.set(asked, picked.passage);
+    void controller.ask(asked);
+  }
+
+  /** Shows a card of the tour, whatever the balloon was showing. */
+  function goTo(nodeId: string): void {
+    batch(() => {
+      setPick(null);
+      setView('stops');
+      controller.select(nodeId);
+    });
+  }
+
+  function toggleUnclear(nodeId: string): void {
+    setUnclear((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(nodeId)) next.add(nodeId);
+      return next;
+    });
+  }
+
+  function toggleNote(note: TourNote): void {
+    setTicks((prev) => new Map(prev).set(note.id, !isTicked(note)));
+  }
+
+  createEffect(() => {
+    if (active() && options.blocked()) stop();
+  });
+  createEffect(on(options.documentPath, stop, { defer: true }));
+  // The cards explain the words they were written from. Once those change, a
+  // card may point at nothing and a note may say the document lacks what it has.
+  createEffect(on(content, stop, { defer: true }));
+  // Node ids are only unique within one tour, so marks never outlive theirs.
+  createEffect(
+    on(
+      controller.tour,
+      () => {
+        setUnclear(new Set<string>());
+        setTicks(new Map<string, boolean>());
+        askedOn.clear();
+      },
+      { defer: true },
+    ),
+  );
+
+  return {
+    controller,
+    active,
+    start,
+    stop,
+    back,
+    unavailable,
+    texts,
+    target,
+    stops,
+    goTo,
+    passageOf,
+    headingOf,
+    pick,
+    pickBlock,
+    clearPick: () => setPick(null),
+    askAboutPick,
+    view,
+    showNotes: () => batch(() => (setPick(null), setView('notes'))),
+    showStops: () => setView('stops'),
+    notes,
+    isTicked,
+    toggleNote,
+    isUnclear: (nodeId: string) => unclear().has(nodeId),
+    toggleUnclear,
+    brief: () => buildBrief(tickedNotes()),
+    tickedCount: () => tickedNotes().length,
+  };
+}
+
+export type DocTour = ReturnType<typeof createDocTour>;
