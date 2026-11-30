@@ -56,10 +56,8 @@ import { PromptPeek } from './components/PromptPeek';
 import { syncAttentionBadge } from './lib/attention-badge';
 import { TaskSwitcher } from './components/TaskSwitcher';
 import { SettingsDialog } from './components/SettingsDialog';
-import { WorkspaceControls } from './components/WorkspaceControls';
 import { WindowTitleBar } from './components/WindowTitleBar';
-import { TaskBoardControls } from './components/TaskBoardControls';
-import { FocusModeTaskIndicators } from './components/FocusModeTaskIndicators';
+import { MacTitleBar } from './components/MacTitleBar';
 import { UsageStatusBar } from './components/UsageStatusBar';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { CardChangeRequest } from './components/cards/CardChangeRequest';
@@ -1052,13 +1050,7 @@ function App() {
           <WindowTitleBar bare={bare()} />
         </Show>
         <Show when={isMac}>
-          <div class="mac-titlebar-spacer" data-tauri-drag-region>
-            <Show when={!bare()}>
-              <WorkspaceControls />
-              <FocusModeTaskIndicators />
-              <TaskBoardControls />
-            </Show>
-          </div>
+          <MacTitleBar bare={bare()} />
         </Show>
         <Show when={!bare() && !store.keybindingMigrationDismissed}>
           <div

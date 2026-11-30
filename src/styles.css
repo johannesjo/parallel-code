@@ -4921,6 +4921,13 @@ html[data-look='islands-light'] .window-title-icon {
   -webkit-backdrop-filter: none;
 }
 
+/* The whole row drags the window, traffic-light corner included; the
+   controls drawn above it carve themselves out. */
+.mac-titlebar-drag-region {
+  position: absolute;
+  inset: 0;
+}
+
 .keybinding-migration-notice {
   position: fixed;
   top: 46px;
