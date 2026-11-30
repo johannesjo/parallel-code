@@ -1,10 +1,11 @@
-import { Show, createSignal } from 'solid-js';
+import { Show, createEffect, createRoot, createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { invoke } from '../../lib/ipc';
 import { GIST_LABEL } from '../../lib/understanding-tour';
 import { store as appStore } from '../../store/core';
 import { clearNotification } from '../../store/notification';
+import { renderHtmlBlocks } from '../html-blocks';
 import type { DocumentBlock } from '../markdown-blocks';
 import { dismissPinnedBubbles, registerPinnedBubble, stepOutOfDocumentTour } from '../workspace-ui';
 import { createDocTour, type DocTour } from './create-doc-tour';
@@ -129,7 +130,7 @@ function renderedDocument(doc: DocumentBlock[]): HTMLDivElement {
 }
 
 /** The document pane with a tour on it, as the workspace mounts the two. */
-function mount(doc = blocks) {
+function mount(doc = blocks, isHtml = false) {
   const onImprove = vi.fn();
   let tour: DocTour | undefined;
   const [source, setSource] = createSignal(sourceOf(doc));
@@ -144,7 +145,7 @@ function mount(doc = blocks) {
         documentPath: () => 'docs/sync.md',
         source,
         blocks: () => doc,
-        isHtml: () => false,
+        isHtml: () => isHtml,
         blocked: () => false,
       });
       tour = made;
@@ -168,8 +169,8 @@ function mount(doc = blocks) {
 }
 
 /** Starts the tour and lets the model's answer arrive. */
-async function startTour(json = TOUR_JSON, doc = blocks) {
-  const mounted = mount(doc);
+async function startTour(json = TOUR_JSON, doc = blocks, isHtml = false) {
+  const mounted = mount(doc, isHtml);
   mounted.tour.start();
   await flush();
   channels[0]?.onmessage?.({ type: 'chunk', text: json });
@@ -345,6 +346,25 @@ describe('a tour on the document', () => {
     );
   });
 
+  it('stays on the picked passage while its answer is being written', async () => {
+    const { host, tour } = await startTour();
+    button('Next').click();
+    host.querySelector<HTMLElement>('[data-block-index="3"] p')?.click();
+    const shown: (number | undefined)[] = [];
+    disposers.push(
+      createRoot((dispose) => {
+        createEffect(() => shown.push(tour.target()?.block));
+        return dispose;
+      }),
+    );
+
+    ask('Why in order?');
+    await flush();
+
+    // Asked from stop 2, on block 1: a look back there, however short, scrolls the page away and back.
+    expect(shown).toEqual([3]);
+  });
+
   it('keeps an answer that quotes nothing on the passage it was asked about', async () => {
     const { host, tour } = await startTour();
     button('Next').click();
@@ -453,6 +473,29 @@ describe('a tour on the document', () => {
     const { tour } = await startTour(REPEATED_JSON, REPEATED);
 
     expect(tour.stops().map((stop) => stop.passage?.block)).toEqual([0, 3, 4]);
+  });
+
+  it('tours a web page from the words on it, each stop on the element it quotes', async () => {
+    const page = renderHtmlBlocks(
+      `<!doctype html><html><head><title>Sync</title></head><body>
+<h1>Sync design</h1>
+<p>Devices exchange <strong>operations</strong>, never whole files.</p>
+<h2>Replay</h2>
+<p>Every device replays the op log in order, so two devices end with the same state.</p>
+<p>${FILLER}</p>
+</body></html>`,
+    ).blocks;
+
+    const { tour } = await startTour(TOUR_JSON, page, true);
+
+    // The model reads the page as text, its headings marked; the prompt carries it as a JSON string.
+    expect(prompts()[0]).toContain(
+      '# Sync design\\n\\nDevices exchange operations, never whole files.\\n\\n## Replay\\n\\nEvery device replays the op log in order, so two devices end with the same state.',
+    );
+    expect(tour.stops().map((stop) => stop.passage?.block)).toEqual([0, 1, 3]);
+    button('Next').click();
+    expect(title()).toBe('Operations, not files');
+    expect(tour.target()?.block).toBe(1);
   });
 
   it('drops a question still being answered when the tour ends', async () => {

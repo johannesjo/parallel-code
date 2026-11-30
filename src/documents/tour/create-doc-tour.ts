@@ -126,12 +126,15 @@ export function createDocTour(options: DocTourOptions) {
     return passageOf(node) ?? picked ?? null;
   }
 
-  /** The passage on show: the reader's pick, else the card's, else the nearest card's above it. */
+  /**
+   * The passage on show: the reader's pick, or the one their question is still
+   * waiting on, else the card's, else the nearest card's above it.
+   */
   const target = createMemo(
     (): Passage | null => {
       if (!active() || view() === 'notes') return null;
-      const picked = pick();
-      if (picked) return picked.passage;
+      const asked = pick()?.passage ?? askedOn.get(controller.pendingQuestion());
+      if (asked) return asked;
       for (const node of controller.trail().reverse()) {
         const passage = shownOn(node);
         if (passage) return passage;
@@ -225,11 +228,14 @@ export function createDocTour(options: DocTourOptions) {
   function askAboutPick(question: string): void {
     const picked = pick();
     if (!picked || !question.trim() || !controller.canAsk()) return;
-    setPick(null);
     const heading = nearestHeading(options.blocks(), picked.passage.block);
     const asked = askAbout(question, { quote: picked.quote, heading });
     askedOn.set(asked, picked.passage);
-    void controller.ask(asked);
+    // In one step, so the page never sees the stop's own passage in between and scrolls there.
+    batch(() => {
+      setPick(null);
+      void controller.ask(asked);
+    });
   }
 
   /** Shows a card of the tour, whatever the balloon was showing. */
