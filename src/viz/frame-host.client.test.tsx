@@ -12,6 +12,7 @@ function setup(onAction = vi.fn(async (): Promise<unknown> => undefined)) {
   host = connectVizFrame({
     frame: { contentWindow: frameWindow as unknown as Window },
     html: '<p>map</p>',
+    css: '.pc-card {}',
     onAction,
     onClose,
     onFlood,
@@ -35,7 +36,7 @@ describe('visualization frame host', () => {
 
     receive({ pcViz: 1, type: 'ready' });
     expect(sent()).toEqual([
-      { pcViz: 1, type: 'load', html: '<p>map</p>' },
+      { pcViz: 1, type: 'load', html: '<p>map</p>', css: '.pc-card {}' },
       { pcViz: 1, type: 'data', data: snapshot },
     ]);
 
@@ -82,6 +83,7 @@ describe('visualization frame host', () => {
     host = connectVizFrame({
       frame: { contentWindow: null },
       html: '<p>map</p>',
+      css: '',
       onAction: vi.fn(async () => undefined),
       onClose,
       onFlood: vi.fn(),

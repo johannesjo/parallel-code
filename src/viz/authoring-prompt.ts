@@ -18,7 +18,11 @@ How a visualization works:
   - stopAgent(taskId): interrupt the task's working agents.
   - sendMessage(taskId, text): send a prompt to the task's agent.
   - newTask({ projectId, prompt, name? }): start a task in the background. Resolves to { taskId }.
-  Every action returns a Promise and rejects with an Error whose message says why (unknown task, no agent working, the agent is waiting for my answer, I declined, too many actions). Show that message; do not retry in a loop.
+  - openNewTask({ projectId?, prompt? }): leave the visualization for the app's own New Task panel, filled in; I pick the agent and start it there.
+  - ui.taskCard(task, options?): returns an element that shows a task as the app's board card (state, project, agents, and an Answer / Show error / Review button that opens it). Use it to list what needs me.
+  - ui.card({ title, status?, meta?, label?, action?: { text, onClick }, onClick? }): the same look for anything else. meta is a list of strings or { text, color }. taskCard's options override these fields.
+  The cards follow the app's theme. Restyle them with your own CSS, which wins: variables --pc-fg, --pc-fg-muted, --pc-font, --pc-focus, --pc-radius and the state colours --pc-working, --pc-needs-you, --pc-done, --pc-failed, --pc-idle; classes .pc-card (with data-status), .pc-card-title, .pc-card-name, .pc-card-meta, .pc-card-label, .pc-card-action.
+  Every action returns a Promise and rejects with an Error whose message says why (unknown task, no agent working, the agent is waiting for my answer, a task draft is already open, I declined, too many actions). Show that message; do not retry in a loop.
 - The data:
   {
     version: 1,
@@ -36,4 +40,4 @@ How a visualization works:
 - Escape closes the visualization. Call event.preventDefault() on an Escape press you handle yourself.
 - Keep things where they are between updates: a new task must not move the others (place by id or by position in the list, never Math.random). Honor prefers-reduced-motion, and keep it smooth with a few dozen tasks.
 
-Test it by opening the file in a browser with a small stand-in for window.parallelCode that feeds sample data, then remove the stand-in.`;
+Test it by opening the file in a browser with a small stand-in for window.parallelCode that feeds sample data (its ui calls can return a plain div with the title), then remove the stand-in.`;

@@ -8,6 +8,7 @@ import { store } from '../store/core';
 import { defaultAgent, remoteSkipPermissions } from '../store/remoteTaskHandler';
 import { newTaskGitDefaults } from '../store/task-git-defaults';
 import { canFinish, openTaskReview } from '../store/task-review';
+import { DRAFT_OPEN_MESSAGE, openNewTaskDraft } from '../store/navigation';
 import { isAgentIdle } from '../store/taskStatus';
 import { createTask, sendPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
@@ -72,9 +73,23 @@ async function newTask(
   return { taskId };
 }
 
+/** The app's own New Task panel, filled in: the user picks the rest and starts the task there. */
+function openNewTask(action: Extract<VizAction, { action: 'openNewTask' }>): void {
+  const projectId = action.projectId ?? null;
+  if (projectId !== null && !store.projects.some((project) => project.id === projectId))
+    throw new Error('Project not found.');
+  // Refused while the page is still open: it keeps what was typed, and can say why.
+  // Without a project the app would open a folder picker the user never asked for.
+  if (store.projects.length === 0) throw new Error('Add a project first.');
+  if (store.showNewTaskPanel) throw new Error(`${DRAFT_OPEN_MESSAGE}.`);
+  toggleVisualizations(false);
+  openNewTaskDraft({ prompt: action.prompt, projectId });
+}
+
 /** Does what a visualization asked for; throws a message for the page when it cannot. */
 export async function performVizAction(action: VizAction): Promise<unknown> {
   if (action.action === 'newTask') return newTask(action);
+  if (action.action === 'openNewTask') return openNewTask(action);
   const task = knownTask(action.taskId);
   switch (action.action) {
     case 'openTask':

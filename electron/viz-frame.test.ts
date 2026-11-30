@@ -46,6 +46,21 @@ interface PageApi {
   openTask(taskId: string): Promise<unknown>;
   sendMessage(taskId: string, text: string): Promise<unknown>;
   newTask(options: { projectId: string; prompt: string }): Promise<unknown>;
+  openNewTask(options: { projectId?: string; prompt?: string }): Promise<unknown>;
+  ui: { card(options: { title: string }): unknown };
+}
+
+/** Just enough of an element for the cards to be built from, to see where the sheet goes. */
+function element() {
+  const children: Record<string, unknown>[] = [];
+  return {
+    children,
+    dataset: {},
+    style: {},
+    setAttribute: () => undefined,
+    append: (...added: Record<string, unknown>[]) => children.push(...added),
+    prepend: (...added: Record<string, unknown>[]) => children.unshift(...added),
+  };
 }
 
 /** A key press as a listener sees it. */
@@ -61,6 +76,7 @@ function runBridge() {
   const timers: (() => void)[] = [];
   const sent: Record<string, unknown>[] = [];
   const written: string[] = [];
+  const head = element();
   const parent = { postMessage: (message: Record<string, unknown>) => sent.push(message) };
   const listen = (type: string, listener: (event: unknown) => void) =>
     listeners.set(type, [...(listeners.get(type) ?? []), listener]);
@@ -74,6 +90,8 @@ function runBridge() {
       open: () => listeners.clear(),
       write: (html: string) => written.push(html),
       close: () => undefined,
+      head,
+      createElement: element,
     },
   };
   frame.window = frame;
@@ -95,6 +113,7 @@ function runBridge() {
   return {
     sent,
     written,
+    head,
     api: frame.parallelCode as PageApi,
     fromApp: (message: Record<string, unknown>, source: unknown = parent) =>
       emit('message', { source, data: { pcViz: 1, ...message } }),
@@ -164,6 +183,7 @@ describe('the page API a visualization is given', () => {
     const opened = bridge.api.openTask('t1');
     const sent = bridge.api.sendMessage('t1', 'Add tests');
     const started = bridge.api.newTask({ projectId: 'p1', prompt: 'Fix login' });
+    void bridge.api.openNewTask({ prompt: 'Add a cart' });
     expect(bridge.sent.slice(1)).toEqual([
       { pcViz: 1, type: 'action', id: 1, action: { action: 'openTask', taskId: 't1' } },
       {
@@ -178,6 +198,7 @@ describe('the page API a visualization is given', () => {
         id: 3,
         action: { action: 'newTask', projectId: 'p1', prompt: 'Fix login' },
       },
+      { pcViz: 1, type: 'action', id: 4, action: { action: 'openNewTask', prompt: 'Add a cart' } },
     ]);
 
     bridge.fromApp({ type: 'result', id: 3, ok: true, value: { taskId: 't9' } });
@@ -186,6 +207,17 @@ describe('the page API a visualization is given', () => {
     await expect(started).resolves.toEqual({ taskId: 't9' });
     await expect(sent).rejects.toThrow('Not allowed to act on agents.');
     await expect(opened).resolves.toBeUndefined();
+  });
+
+  it('styles the cards with the sheet that came with the page, ahead of the page’s own', () => {
+    const bridge = runBridge();
+    bridge.head.children.push({ textContent: 'page styles' });
+    bridge.fromApp({ type: 'load', html: '<p>map</p>', css: '.pc-card {}' });
+    bridge.api.ui.card({ title: 'Fix login' });
+    expect(bridge.head.children.map((child) => child.textContent)).toEqual([
+      '.pc-card {}',
+      'page styles',
+    ]);
   });
 
   it('listens to the app only, not to a message from any other window', () => {

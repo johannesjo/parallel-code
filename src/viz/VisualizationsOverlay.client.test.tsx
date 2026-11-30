@@ -242,6 +242,36 @@ describe('Visualizations view', () => {
     expect(frame().title).toBe('Farm');
   });
 
+  it('hands Build with an agent to a new task, named from its prompt rather than a stock name', () => {
+    setStore({
+      projects: [{ id: 'p1', name: 'Shop', path: '/shop' }],
+      showNewTaskPanel: false,
+      newTaskPrefillPrompt: null,
+    } as never);
+    mount();
+    button('Build with an agent')?.click();
+    expect(store.showVisualizations).toBe(false);
+    expect(store.showNewTaskPanel).toBe(true);
+    expect(store.newTaskPrefillPrompt).toMatchObject({ name: '', projectId: null });
+    expect(store.newTaskPrefillPrompt?.prompt).toMatch(/^Build a visualization for Parallel Code/);
+  });
+
+  it('shows a task draft that is already open, rather than filling it with the instructions', () => {
+    const draft = { prompt: 'Half typed', projectId: 'p1' };
+    setStore({
+      projects: [{ id: 'p1', name: 'Shop', path: '/shop' }],
+      showNewTaskPanel: true,
+      newTaskPrefillPrompt: draft,
+    } as never);
+    mount();
+    button('Build with an agent')?.click();
+    expect(store.showVisualizations).toBe(false);
+    expect(store.newTaskPrefillPrompt).toEqual(draft);
+    expect(showNotification).toHaveBeenCalledWith(
+      'Finish or dismiss your open task draft before starting another',
+    );
+  });
+
   it('closes when the page passes on an Escape press, and from its Close button', () => {
     mount();
     fromFrame({ pcViz: 1, type: 'close' });

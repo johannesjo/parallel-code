@@ -7,6 +7,7 @@ import { performVizAction } from './actions';
 import { connectVizFrame } from './frame-host';
 import { liveVizSnapshot } from './live-snapshot';
 import type { VizAction, VizPage, VizSnapshot } from './types';
+import { vizUiCss } from './ui-kit';
 
 /**
  * shortcut: fixed budgets for every page the user allowed, so one that
@@ -73,6 +74,7 @@ export function VizFrame(props: VizFrameProps) {
     const host = connectVizFrame({
       frame,
       html: page.html,
+      css: vizUiCss(getComputedStyle(document.documentElement)),
       onAction: runAction,
       onClose: () => props.onClose(),
       onFlood: () => props.onFlood(),

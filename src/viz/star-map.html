@@ -96,6 +96,26 @@
         /* Written over the map: a drag that starts on it still moves the map. */
         pointer-events: none;
       }
+      /* The app's cards (pc.ui), in the map's colours rather than the app's theme. */
+      :root {
+        --pc-fg: #d9e0f2;
+        --pc-fg-muted: #8f9bb8;
+        --pc-focus: #6f7fa8;
+        --pc-working: #5ec8ff;
+        --pc-needs-you: #ffb347;
+        --pc-idle: #8a93ad;
+        --pc-done: #6fdc8c;
+        --pc-failed: #ff6b6b;
+      }
+      /* The 1px leaves room for a focused card's ring, which the scrolling list would cut. */
+      #attention-list {
+        display: grid;
+        gap: 6px;
+        padding: 1px;
+      }
+      #draft {
+        margin-top: 6px;
+      }
       #legend i {
         display: inline-block;
         width: 8px;
@@ -144,6 +164,7 @@
         />
         <button>Start</button>
       </form>
+      <button id="draft" type="button">More options…</button>
       <p id="status" role="status"></p>
     </aside>
     <footer>
@@ -671,6 +692,7 @@
         write('title', body.item.name);
         $('task-actions').hidden = !isTask;
         $('new-task').hidden = isTask;
+        $('draft').hidden = isTask;
         if (isTask) {
           const agents = (body.item.agents || []).map((agent) => `${agent.name}: ${agent.status}`);
           const { lines } = body.item;
@@ -687,20 +709,19 @@
         }
       }
 
+      // The app's own task cards: they open the task and say there if they cannot.
       function renderAttention() {
-        const waiting = data.tasks.filter((task) => task.status === 'needs-you');
-        const key = waiting.map((task) => task.id + task.name).join('|');
+        const cards = data.tasks
+          .filter((task) => task.status === 'needs-you')
+          .map((task) => pc.ui.taskCard(task));
+        const key = cards.map((card) => card.dataset.taskId + card.textContent).join('|');
         if ($('attention').dataset.key === key) return; // keep focus on an unchanged list
         $('attention').dataset.key = key;
-        $('attention').hidden = waiting.length === 0;
+        $('attention').hidden = cards.length === 0;
         $('attention-list').replaceChildren(
-          ...waiting.map((task) => {
+          ...cards.map((card) => {
             const item = document.createElement('li');
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = task.name;
-            button.onclick = () => run(pc.openTask(task.id), '');
-            item.append(button);
+            item.append(card);
             return item;
           }),
         );
@@ -832,6 +853,11 @@
         event.preventDefault();
         const input = event.target.elements.prompt;
         run(pc.newTask({ projectId: selected.id, prompt: input.value }), 'Task started.', input);
+      };
+      // The app's New Task panel, for an agent, a branch or anything else to pick first.
+      $('draft').onclick = () => {
+        const input = $('new-task').elements.prompt;
+        run(pc.openNewTask({ projectId: selected.id, prompt: input.value }), '', input);
       };
 
       for (const [status, color] of Object.entries(STATUS_COLOR)) {

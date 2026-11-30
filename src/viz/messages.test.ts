@@ -35,6 +35,30 @@ describe('messages from a visualization', () => {
     });
   });
 
+  // Both fields are optional: the panel opens empty, or on the user's default project.
+  it('reads a request for the New Task panel, with or without a project and a prompt', () => {
+    expect(action({ action: 'openNewTask' })).toEqual({
+      type: 'action',
+      id: 7,
+      action: { action: 'openNewTask', prompt: '' },
+    });
+    expect(action({ action: 'openNewTask', projectId: 'p1', prompt: 'Fix the build' })).toEqual({
+      type: 'action',
+      id: 7,
+      action: { action: 'openNewTask', projectId: 'p1', prompt: 'Fix the build' },
+    });
+    // A page that clears its project choice to null means "no project chosen".
+    expect(action({ action: 'openNewTask', projectId: null, prompt: 'x' })).toEqual({
+      type: 'action',
+      id: 7,
+      action: { action: 'openNewTask', prompt: 'x' },
+    });
+    expect(action({ action: 'openNewTask', projectId: 7 })).toBeNull();
+    expect(action({ action: 'openNewTask', projectId: '' })).toBeNull();
+    expect(action({ action: 'openNewTask', prompt: 7 })).toBeNull();
+    expect(action({ action: 'openNewTask', prompt: 'x'.repeat(20_001) })).toBeNull();
+  });
+
   it('drops anything that is not one of the known messages', () => {
     expect(parseFrameMessage(null)).toBeNull();
     expect(parseFrameMessage('ready')).toBeNull();

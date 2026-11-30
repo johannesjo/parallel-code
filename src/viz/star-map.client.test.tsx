@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import starMap from './star-map.html?raw';
+import { VIZ_UI_KIT } from '../../electron/shared/viz-ui-kit';
 
 const parsed = new DOMParser().parseFromString(starMap, 'text/html');
 const script = parsed.querySelector('script')?.textContent ?? '';
@@ -64,13 +65,20 @@ function openPage(data: unknown = SHOP, motion = false) {
   vi.stubGlobal('matchMedia', () => ({ matches: !motion }));
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(pen as never);
   let push: (next: unknown) => void = () => {};
+  let latest: { projects?: unknown[] } = {};
+  const openTask = vi.fn(async () => undefined);
+  // The app's own cards, as the frame builds them.
+  const kit = new Function(`return ${VIZ_UI_KIT}`)() as (deps: unknown) => unknown;
   const api = {
-    onData: (listener: (next: unknown) => void) => (push = listener),
-    openTask: vi.fn(async () => undefined),
+    onData: (listener: (next: unknown) => void) =>
+      (push = (next) => listener((latest = next as typeof latest))),
+    openTask,
     finishTask: vi.fn(async () => undefined),
     stopAgent: vi.fn(async () => undefined),
     sendMessage: vi.fn(async () => undefined),
     newTask: vi.fn(async () => ({ taskId: 'new' })),
+    openNewTask: vi.fn(async () => undefined),
+    ui: kit({ openTask, projects: () => latest.projects ?? [], css: () => '' }),
   };
   vi.stubGlobal('parallelCode', api);
   // The page listens on the window, which outlives it here: taken off again after the test.
@@ -209,6 +217,32 @@ describe('the built-in Star map page', () => {
     press('ArrowRight');
     submit('message', 'Use the new form');
     expect(api.sendMessage).toHaveBeenCalledWith('t1', 'Use the new form');
+  });
+
+  it('hands what was typed to the app’s New Task panel, for the picked project', () => {
+    const { api } = openPage();
+    press('ArrowRight');
+    (el('new-task').querySelector('input') as HTMLInputElement).value = 'Add a cart';
+    el('draft').click();
+    expect(api.openNewTask).toHaveBeenCalledWith({ projectId: 'p1', prompt: 'Add a cart' });
+    press('ArrowRight');
+    expect(shown('draft')).toBe(false);
+  });
+
+  it('lists what needs you as the app’s task cards, which open the task', () => {
+    const asking = { id: 't3', name: 'Pick a font', projectId: 'p1', status: 'needs-you' };
+    const { api, update } = openPage({ ...SHOP, tasks: [...SHOP.tasks, asking] });
+    const cards = el('attention-list').querySelectorAll<HTMLElement>('.pc-card');
+    expect([...cards].map((card) => card.dataset.taskId)).toEqual(['t3']);
+    expect(cards[0]?.querySelector('.pc-card-meta')?.textContent).toBe('Shop');
+    cards[0]?.querySelector<HTMLButtonElement>('.pc-card-action')?.click();
+    expect(api.openTask).toHaveBeenCalledWith('t3');
+
+    // Unchanged data keeps the same cards, and with them where focus is.
+    update({ ...SHOP, tasks: [...SHOP.tasks, asking] });
+    expect(el('attention-list').querySelector('.pc-card')).toBe(cards[0]);
+    update(SHOP);
+    expect(shown('attention')).toBe(false);
   });
 
   it('drops a half-typed message when another task is picked, so it cannot reach the wrong agent', () => {

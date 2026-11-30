@@ -7,6 +7,9 @@ export default defineConfig({
   plugins: [solidPlugin({ ssr: false, hot: false })],
   test: {
     environment: 'happy-dom',
+    // Tests see CSS as empty unless listed: the visualization cards' sheet is
+    // sent into a frame as text, so tests read it.
+    css: { include: [/ui-kit\.css/] },
     setupFiles: ['./vitest.setup.ts'],
     include: ['src/**/*.client.test.tsx'],
   },

@@ -1,0 +1,142 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { VIZ_UI_KIT } from '../../electron/shared/viz-ui-kit';
+import { vizUiCss } from './ui-kit';
+
+interface Card {
+  title: string;
+  status?: string;
+  meta?: unknown[];
+  label?: string;
+  action?: { text: string; onClick: () => void };
+  onClick?: () => void;
+}
+interface Kit {
+  card(options: Card): HTMLElement;
+  taskCard(task: unknown, options?: Partial<Card>): HTMLElement;
+}
+
+const SHOP = { id: 'p1', name: 'Shop', color: '#ffd27a' };
+const asking = {
+  id: 't1',
+  name: 'Fix login',
+  projectId: 'p1',
+  status: 'needs-you',
+  agents: [{ name: 'Claude Code' }, { name: 'Claude Code' }, { name: 'Codex' }],
+};
+
+/** The kit as the frame builds it, around stand-ins for the page's own action and data. */
+function makeKit(openTask: (taskId: string) => Promise<unknown> = async () => undefined): Kit {
+  const create = new Function(`return ${VIZ_UI_KIT}`)() as (deps: unknown) => Kit;
+  return create({ openTask, projects: () => [SHOP], css: () => '.pc-card { order: 1; }' });
+}
+
+const text = (root: Element, selector: string) =>
+  [...root.querySelectorAll(selector)].map((element) => element.textContent);
+
+afterEach(() => {
+  document.head.innerHTML = '';
+  document.body.innerHTML = '';
+});
+
+describe('a card a visualization builds', () => {
+  it('shows the page’s text as text, never as markup', () => {
+    const card = makeKit().card({ title: '<img src=x onerror=alert(1)>', meta: ['<b>a</b>'] });
+    expect(card.querySelector('img, b')).toBeNull();
+    expect(text(card, '.pc-card-name')).toEqual(['<img src=x onerror=alert(1)>']);
+    expect(text(card, '.pc-card-meta-text')).toEqual(['<b>a</b>']);
+  });
+
+  it('marks its state for styling and for a screen reader, and opens on a click', () => {
+    const onClick = vi.fn();
+    const answer = vi.fn();
+    const card = makeKit().card({
+      title: 'Checkout',
+      status: 'needs-you',
+      meta: [{ text: 'Shop', color: '#ffd27a' }, 'in 2 days', null],
+      label: 'Due soon',
+      action: { text: 'Plan', onClick: answer },
+      onClick,
+    });
+    expect(card.dataset.status).toBe('needs-you');
+    expect(card.querySelector('.pc-card-glyph')?.getAttribute('aria-label')).toBe('Needs you');
+    expect(text(card, '.pc-card-meta-text')).toEqual(['Shop', 'in 2 days']);
+    expect(card.querySelector<HTMLElement>('.pc-card-color')?.style.background).toBe('#ffd27a');
+    expect(text(card, '.pc-card-label')).toEqual(['Due soon']);
+
+    card.querySelector<HTMLButtonElement>('button.pc-card-title')?.click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+    card.querySelector<HTMLButtonElement>('.pc-card-action')?.click();
+    expect(answer).toHaveBeenCalledTimes(1);
+  });
+
+  it('is plain content without a click, a known state or anything to ask', () => {
+    const card = makeKit().card({ title: 'Note', status: 'unknown' });
+    expect(card.querySelector('button')).toBeNull();
+    expect(card.dataset.status).toBeUndefined();
+    expect(card.querySelector('.pc-card-glyph')?.getAttribute('aria-hidden')).toBe('true');
+    expect(card.querySelector('.pc-card-meta, .pc-card-ask')).toBeNull();
+  });
+
+  it('adds its stylesheet once, ahead of the page’s own', () => {
+    document.head.innerHTML = '<style>.pc-card { order: 2; }</style>';
+    const kit = makeKit();
+    kit.card({ title: 'One' });
+    kit.card({ title: 'Two' });
+    expect(text(document.head, 'style')).toEqual([
+      '.pc-card { order: 1; }',
+      '.pc-card { order: 2; }',
+    ]);
+  });
+});
+
+describe('a task card', () => {
+  it('reads like the board’s card: project, agents once each, and what the task asks for', () => {
+    const card = makeKit().taskCard(asking);
+    expect(card.dataset.taskId).toBe('t1');
+    expect(card.dataset.status).toBe('needs-you');
+    expect(text(card, '.pc-card-name')).toEqual(['Fix login']);
+    expect(text(card, '.pc-card-meta-text')).toEqual(['Shop', 'Claude Code, Codex']);
+    expect(text(card, '.pc-card-label')).toEqual(['Needs input']);
+    expect(text(card, '.pc-card-action')).toEqual(['Answer']);
+  });
+
+  it('names what a failed or finished task asks for, and asks nothing of a working one', () => {
+    const kit = makeKit();
+    const ask = (status: string) =>
+      text(kit.taskCard({ ...asking, status }), '.pc-card-label, .pc-card-action');
+    expect(ask('failed')).toEqual(['Failed', 'Show error']);
+    expect(ask('done')).toEqual(['Ready for review', 'Review']);
+    expect(ask('working')).toEqual([]);
+    expect(ask('idle')).toEqual([]);
+  });
+
+  it('opens the task from its title and its action', () => {
+    const openTask = vi.fn(async () => undefined);
+    const card = makeKit(openTask).taskCard(asking);
+    card.querySelector<HTMLButtonElement>('.pc-card-title')?.click();
+    card.querySelector<HTMLButtonElement>('.pc-card-action')?.click();
+    expect(openTask.mock.calls).toEqual([['t1'], ['t1']]);
+  });
+
+  it('says on the card when the app could not open the task, in one line', async () => {
+    const card = makeKit(async () => Promise.reject(new Error('Task not found.'))).taskCard(asking);
+    card.querySelector<HTMLButtonElement>('.pc-card-action')?.click();
+    card.querySelector<HTMLButtonElement>('.pc-card-action')?.click();
+    await vi.waitFor(() => expect(text(card, '[role="alert"]')).toEqual(['Task not found.']));
+  });
+
+  it('takes the page’s own label and action over the task’s', () => {
+    const card = makeKit().taskCard(asking, { label: 'Waiting 2 h', action: undefined });
+    expect(text(card, '.pc-card-label')).toEqual(['Waiting 2 h']);
+    expect(card.querySelector('.pc-card-action')).toBeNull();
+  });
+});
+
+describe('the cards’ stylesheet', () => {
+  it('ends with the app’s theme, leaving the defaults where the app has no value', () => {
+    const theme: Record<string, string> = { '--fg': ' #fff', '--warning': '#fa0' };
+    const css = vizUiCss({ getPropertyValue: (name) => theme[name] ?? '' });
+    expect(css.startsWith('/*')).toBe(true);
+    expect(css.endsWith(':root {\n  --pc-fg: #fff;\n  --pc-needs-you: #fa0;\n}\n')).toBe(true);
+  });
+});

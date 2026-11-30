@@ -29,9 +29,19 @@ function parseNewTask(raw: Fields): VizAction | null {
   return name ? { action: 'newTask', projectId, prompt, name } : null;
 }
 
+/** Every field may be left out, or a project be null: the panel then opens as it would from the app. */
+function parseOpenNewTask(raw: Fields): VizAction | null {
+  const projectId =
+    raw.projectId === undefined || raw.projectId === null ? undefined : id(raw.projectId);
+  const prompt = raw.prompt ?? '';
+  if (projectId === null || typeof prompt !== 'string' || prompt.length > MAX_TEXT) return null;
+  return { action: 'openNewTask', prompt, ...(projectId ? { projectId } : {}) };
+}
+
 function parseAction(raw: unknown): VizAction | null {
   if (!isFields(raw)) return null;
   if (raw.action === 'newTask') return parseNewTask(raw);
+  if (raw.action === 'openNewTask') return parseOpenNewTask(raw);
   const taskId = id(raw.taskId);
   if (!taskId) return null;
   if (raw.action === 'openTask' || raw.action === 'finishTask' || raw.action === 'stopAgent')

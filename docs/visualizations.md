@@ -2,7 +2,7 @@
 
 Status: first version built. The engine, the full-window view, one built-in page (**Star map**) and import of your own pages are in. Agents saving a page straight into the app, history and per-task detail come later (see [Not yet](#not-yet)).
 
-A **visualization** is one small web page that draws your agents' live work any way you like: a star map, a farm, a control room. The app hands the page a snapshot of every open task across all projects and tells it again on every change. The page can also act: open a task, start one, message an agent, stop it.
+A **visualization** is one small web page that draws your agents' live work any way you like: a star map, a farm, a control room. The app hands the page a snapshot of every open task across all projects and tells it again on every change. The page can also act: open a task, start one, message an agent, stop it. It can borrow the app's own parts too: the Board's task cards and the New Task panel.
 
 ## Using it
 
@@ -20,10 +20,10 @@ While the view is open, the app's other shortcuts wait, so nothing changes behin
 
 ### The Star map
 
-Each project is a sun, each task a planet on its own orbit, a subtask a moon, and each agent a small ship around its task. A planet or moon grows with the lines its branch's commits changed, smallest while nothing is committed, full size from 3,000 lines; uncommitted work does not count yet. Colour shows a task's state; the key is in the bottom right. A working task travels along its orbit. One that needs you sends out a ring and is listed in the top left.
+Each project is a sun, each task a planet on its own orbit, a subtask a moon, and each agent a small ship around its task. A planet or moon grows with the lines its branch's commits changed, smallest while nothing is committed, full size from 3,000 lines; uncommitted work does not count yet. Colour shows a task's state; the key is in the bottom right. A working task travels along its orbit. One that needs you sends out a ring and is listed in the top left, as a card like the Board's.
 
 - Drag to pan, scroll to zoom, double-click to fit everything again.
-- Click a sun or a planet for its details and actions.
+- Click a sun or a planet for its details and actions. A sun's **Start** starts a task at once; **More options…** opens the app's New Task panel with what you typed, to pick the agent and the rest first.
 - With the keyboard, once the map has focus: the arrow keys step through suns and planets, `+` and `-` zoom, `0` fits everything.
 - `Esc` closes the details first, then the view.
 
@@ -67,17 +67,43 @@ A page is a single self-contained HTML file: all CSS, JavaScript and images inli
 
 ### `window.parallelCode`
 
-| Call                                   | What it does                                                                         |
-| -------------------------------------- | ------------------------------------------------------------------------------------ |
-| `onData(callback)`                     | Calls back with the data now and on every change. Returns a function to unsubscribe. |
-| `getData()`                            | The latest data, or `null` before the first delivery.                                |
-| `openTask(taskId)`                     | Leaves the visualization and shows that task.                                        |
-| `finishTask(taskId)`                   | Shows that task's Finish dialog. Nothing is merged without you.                      |
-| `stopAgent(taskId)`                    | Interrupts the task's working agents, like pressing `Esc` in them.                   |
-| `sendMessage(taskId, text)`            | Sends a prompt to the task's agent, unless it is waiting for your answer.            |
-| `newTask({ projectId, prompt, name })` | Starts a task in the background; `name` is optional. Resolves to `{ taskId }`.       |
+| Call                                   | What it does                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------------- |
+| `onData(callback)`                     | Calls back with the data now and on every change. Returns a function to unsubscribe.  |
+| `getData()`                            | The latest data, or `null` before the first delivery.                                 |
+| `openTask(taskId)`                     | Leaves the visualization and shows that task.                                         |
+| `finishTask(taskId)`                   | Shows that task's Finish dialog. Nothing is merged without you.                       |
+| `stopAgent(taskId)`                    | Interrupts the task's working agents, like pressing `Esc` in them.                    |
+| `sendMessage(taskId, text)`            | Sends a prompt to the task's agent, unless it is waiting for your answer.             |
+| `newTask({ projectId, prompt, name })` | Starts a task in the background; `name` is optional. Resolves to `{ taskId }`.        |
+| `openNewTask({ projectId, prompt })`   | Leaves the visualization for the app's New Task panel, filled in; you start it there. |
+| `ui.taskCard(task, options)`           | A Board card for a task from the data. See [Cards](#cards).                           |
+| `ui.card(options)`                     | A card of the page's own, in the same look. See [Cards](#cards).                      |
 
 Every action returns a Promise. It rejects with an `Error` whose message says why: the task is gone, no agent is working, the agent is waiting for your answer, you declined, or the page acted too often. Show the message and do not retry in a loop.
+
+`openNewTask` needs neither field: without `projectId`, or with `null`, the panel picks its usual project. It is refused before you have added a project, and while you have a task draft open, so that draft is never replaced; the page stays open and can show why.
+
+### Cards
+
+`window.parallelCode.ui` builds the cards the Board shows, so a list of what needs you looks like the app's. Each call returns an element to put anywhere in the page.
+
+- `ui.taskCard(task, options)` shows a task from the data as the Board does: its state, project and agents, and what it waits for (**Answer**, **Show error**, **Review**). A click opens the task; if that fails, the card says why. `options` is optional and replaces any field of `ui.card`, such as `{ label: 'Waiting 2 h' }` or `{ action: undefined }`.
+- `ui.card({ title, status, meta, label, action, onClick })` shows anything else. Only `title` is required. `status` is one of the task states and colours the dot. `meta` is a list of short texts, or `{ text, color }` for one with a colour bar. `label` and `action: { text, onClick }` make the bottom row, and `onClick` makes the whole card clickable.
+
+Text is always shown as text, never read as HTML. The cards follow the app's theme; the page restyles them with its own rules, which win over the cards' own:
+
+```css
+:root {
+  --pc-fg: #e6e9f2; /* text; the card's background is mixed from it */
+  --pc-needs-you: #ffb347; /* and --pc-working, --pc-done, --pc-failed, --pc-idle */
+}
+.pc-card {
+  background: #1b2033;
+}
+```
+
+The other variables are `--pc-font`, `--pc-fg-muted`, `--pc-focus`, `--pc-radius` and `--pc-radius-sm`. The parts are `.pc-card` (with `data-status`, and `data-task-id` on a task's card), `.pc-card-title`, `.pc-card-glyph`, `.pc-card-name`, `.pc-card-meta`, `.pc-card-meta-item`, `.pc-card-color`, `.pc-card-ask`, `.pc-card-label`, `.pc-card-action` and `.pc-card-error`.
 
 ### The data
 
@@ -107,7 +133,7 @@ Only open tasks are listed, in sidebar order. Both lists can be empty, so show a
 - Honour `prefers-reduced-motion`, and stop drawing when nothing moves.
 - Call the three actions that need permission only from something the user clicked.
 - `Esc` closes the view. Call `event.preventDefault()` on an `Esc` press you handle yourself.
-- Test in a browser with a small stand-in for `window.parallelCode` that feeds sample data.
+- Test in a browser with a small stand-in for `window.parallelCode` that feeds sample data. Its `ui` calls can return a plain `<div>` with the title; the real cards exist only in the app.
 
 ## Safety
 
@@ -115,10 +141,10 @@ A page is code, often written by an agent, so it runs locked down.
 
 - **What it sees:** the names and colours of your projects, and the names, states, agent names and changed-line counts of open tasks. A task the app named itself carries the first words of its prompt as its name. No agent output, code or file paths, and no more of a prompt than that.
 - **What it cannot do:** load or send anything over the network, read files, keep storage, open windows or dialogs, or leave its frame. Fonts, scripts and images from a URL do not load.
-- **Acting on agents:** opening a task or its Finish dialog needs no permission, since both only take you somewhere. The first time a page wants to start a task, message an agent or stop one, the app asks whether to let it. Allowing covers all three for that page until its file changes; importing a new version asks again. Declining holds until you open the page again: its actions are rejected and it cannot ask a second time.
+- **Acting on agents:** opening a task, its Finish dialog or a filled-in New Task panel needs no permission, since each only takes you somewhere. The first time a page wants to start a task, message an agent or stop one, the app asks whether to let it. Allowing covers all three for that page until its file changes; importing a new version asks again. Declining holds until you open the page again: its actions are rejected and it cannot ask a second time.
 - **What allowing means:** the page can give agents instructions of its own, in any project, without you seeing them first. Tasks it starts use your default agent and your usual new-task settings, including skipped permission prompts if that is your default. Allow a page as you would run a script.
 - **Limits:** one of your pages can run 20 such actions a minute and start 10 tasks in 10 minutes; both counts start afresh when the page is opened again. A message is refused while the agent waits for your answer to a question, so a page cannot answer for you. A page that sends the app more than 200 messages a second is stopped and replaced by a notice with **Run**.
-- **What a page can still do:** take keyboard focus, close the view, or open a task or its Finish dialog without a click. None of that changes your work. Shift-click **Visualizations** to get to a page that will not let you stay.
+- **What a page can still do:** take keyboard focus, close the view, or open a task, its Finish dialog or a filled-in New Task panel without a click. None of that changes your work. Shift-click **Visualizations** to get to a page that will not let you stay.
 - **Known gap:** Chromium has no content rule for peer connections (WebRTC), so a page written to leak could still signal the names it sees to the outside. Whether a page can make the browser look up a domain name it chose was not tested. Import only pages you or your agents wrote.
 
 ## How it is built
@@ -126,6 +152,7 @@ A page is code, often written by an agent, so it runs locked down.
 - `electron/shared/viz-frame.ts`, `electron/viz-frame.ts`: the `pc-viz:` scheme serves one fixed, empty page with its own content policy and the bridge that defines `window.parallelCode`. A guard in the main process keeps embedded frames from navigating anywhere else.
 - `src/viz/VizFrame.tsx`, `frame-host.ts`, `messages.ts`: the renderer embeds that page in a sandboxed frame with no origin of its own, writes the visualization into it and talks to it by `postMessage`. Messages are read only from that frame's window, counted, and checked field by field.
 - `src/viz/snapshot.ts`, `live-snapshot.ts`: the data a page receives.
+- `electron/shared/viz-ui-kit.ts`, `src/viz/ui-kit.css`, `ui-kit.ts`: the cards. The stylesheet copies the Board card's look by hand and is sent with the page, with the app's theme read when the page opens.
 - `src/viz/action-gate.ts`, `actions.ts`: the permission (stored as a SHA-256 of the page's text), the action limits, and what each action does.
 - `src/store/visualizations.ts`: the saved pages and their limits. `src/viz/authoring-prompt.ts` is what **Build with an agent** hands the agent; keep it in step with this file.
 

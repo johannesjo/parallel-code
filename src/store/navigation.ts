@@ -188,17 +188,30 @@ export function retryTeleportInRepo(sessionId: string, repo: string): void {
   toggleNewTaskPanel(true);
 }
 
+/** What a start that would replace an open task draft tells the user instead. */
+export const DRAFT_OPEN_MESSAGE = 'Finish or dismiss your open task draft before starting another';
+
 /**
- * Opens a blank new-task form for the project. An already open form keeps its
- * draft and project, as with the other prefilled starts.
+ * Opens the new-task form filled in with `prompt`, on `projectId` or, with
+ * null, the form's usual project. A form that is already open is shown with
+ * its own draft and project, as with the other prefilled starts, and the
+ * result is false.
  */
-export function startProjectTask(projectId: string): void {
-  if (!store.showNewTaskPanel) {
+export function openNewTaskDraft(draft: { prompt: string; projectId: string | null }): boolean {
+  const fresh = !store.showNewTaskPanel;
+  // Without a project no form opens, and a prefill left behind would fill the next one.
+  if (fresh && store.projects.length > 0) {
     setStore('newTaskDropUrl', null);
     // An empty name lets the model name the task from the prompt.
-    setStore('newTaskPrefillPrompt', { prompt: '', name: '', projectId });
+    setStore('newTaskPrefillPrompt', { ...draft, name: '' });
   }
   toggleNewTaskPanel(true);
+  return fresh;
+}
+
+/** Opens a blank new-task form for the project. */
+export function startProjectTask(projectId: string): void {
+  openNewTaskDraft({ prompt: '', projectId });
 }
 
 /**

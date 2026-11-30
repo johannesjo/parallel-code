@@ -16,9 +16,8 @@ import { createFocusRestore } from '../lib/focus-restore';
 import { createFocusTrap } from '../lib/focus-trap';
 import { errMessage } from '../lib/log';
 import { store } from '../store/core';
-import { toggleNewTaskPanel } from '../store/navigation';
+import { DRAFT_OPEN_MESSAGE, openNewTaskDraft } from '../store/navigation';
 import { showNotification } from '../store/notification';
-import { setNewTaskPrefillPrompt } from '../store/tasks';
 import {
   VISUALIZATION_LIMITS,
   removeVisualization,
@@ -54,9 +53,10 @@ async function importPage(file: File): Promise<void> {
 
 /** Hands the user a New Task dialog whose prompt explains how to write a visualization. */
 function buildWithAgent(): void {
-  setNewTaskPrefillPrompt(VIZ_AUTHORING_PROMPT, null);
   toggleVisualizations(false);
-  toggleNewTaskPanel(true);
+  if (!openNewTaskDraft({ prompt: VIZ_AUTHORING_PROMPT, projectId: null })) {
+    showNotification(DRAFT_OPEN_MESSAGE);
+  }
 }
 
 /** A page that is on show but not running, and why. */

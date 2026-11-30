@@ -7,6 +7,8 @@ export interface VizFrameHostOptions {
   frame: Pick<HTMLIFrameElement, 'contentWindow'>;
   /** The visualization's page, written into the frame once it says it is ready. */
   html: string;
+  /** The stylesheet of the cards the page may build, sent along with it. */
+  css: string;
   onAction(action: VizAction): Promise<unknown>;
   onClose(): void;
   /** The page sent more than the app can keep up with. Nothing more is read from it. */
@@ -60,7 +62,7 @@ export function connectVizFrame(options: VizFrameHostOptions): VizFrameHost {
     // A page that says "ready" again gets nothing: it is already loaded.
     if (loaded) return;
     loaded = true;
-    post({ type: 'load', html: options.html });
+    post({ type: 'load', html: options.html, css: options.css });
     if (latest) post({ type: 'data', data: latest });
   };
   window.addEventListener('message', onMessage);

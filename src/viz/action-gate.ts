@@ -6,12 +6,19 @@ export async function pageDigest(html: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+/** Actions that only move the user to a place where they decide themselves. */
+const ONLY_NAVIGATE: ReadonlySet<VizAction['action']> = new Set([
+  'openTask',
+  'finishTask',
+  'openNewTask',
+]);
+
 /**
- * Whether an action changes what agents do. Opening a task or its Finish
- * dialog only moves the user to a place where they decide themselves.
+ * Whether an action changes what agents do. Opening a task, its Finish dialog
+ * or a filled-in New Task panel starts nothing until the user says so there.
  */
 export function needsPermission(action: VizAction): boolean {
-  return action.action !== 'openTask' && action.action !== 'finishTask';
+  return !ONLY_NAVIGATE.has(action.action);
 }
 
 /** Allows `max` calls per `windowMs`; `take()` is false once the budget is spent. */

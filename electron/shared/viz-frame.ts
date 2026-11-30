@@ -1,3 +1,5 @@
+import { VIZ_UI_KIT } from './viz-ui-kit.js';
+
 /**
  * The page every visualization runs in. The main process serves it and the
  * renderer embeds it, so both read its address and rules from here.
@@ -45,6 +47,7 @@ const BRIDGE = `(() => {
   const listeners = new Set();
   const pending = new Map();
   let data = null;
+  let css = '';
   let nextId = 1;
   let loaded = false;
   const post = (message) => parent.postMessage({ pcViz: 1, ...message }, '*');
@@ -83,20 +86,23 @@ const BRIDGE = `(() => {
       data = message.data;
       [...listeners].forEach(tell);
     } else if (message.type === 'result') settle(message);
-    else if (message.type === 'load' && !loaded) load(message.html);
+    else if (message.type === 'load' && !loaded) load(message.html, message.css);
   };
   const listen = () => {
     addEventListener('message', onMessage);
     addEventListener('keydown', onKey);
   };
-  const load = (html) => {
+  const load = (html, styles) => {
     loaded = true;
+    // Before the page's own code runs, which may build a card at once.
+    if (typeof styles === 'string') css = styles;
     document.open();
     // document.open() drops every listener on the window, these two included.
     listen();
     document.write(html);
     document.close();
   };
+  const openTask = (taskId) => act('openTask', { taskId });
   window.parallelCode = Object.freeze({
     getData: () => data,
     onData: (listener) => {
@@ -104,11 +110,17 @@ const BRIDGE = `(() => {
       if (data) tell(listener);
       return () => listeners.delete(listener);
     },
-    openTask: (taskId) => act('openTask', { taskId }),
+    openTask,
     finishTask: (taskId) => act('finishTask', { taskId }),
     stopAgent: (taskId) => act('stopAgent', { taskId }),
     sendMessage: (taskId, text) => act('sendMessage', { taskId, text }),
     newTask: (options) => act('newTask', { ...options }),
+    openNewTask: (options) => act('openNewTask', { ...options }),
+    ui: (${VIZ_UI_KIT})({
+      openTask,
+      projects: () => (data && data.projects) || [],
+      css: () => css,
+    }),
   });
   listen();
   post({ type: 'ready' });
