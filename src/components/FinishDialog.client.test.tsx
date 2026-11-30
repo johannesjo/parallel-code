@@ -1469,12 +1469,16 @@ describe('FinishDialog base sync with an open PR', () => {
     expect(document.body.textContent).toContain('main has 3 new commits');
   });
 
-  it('shows local conflicts with the base even while GitHub can merge', async () => {
-    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails());
+  // GitHub merges against its own base; the local one may hold commits it never saw.
+  it.each([
+    ['MERGEABLE' as const, false],
+    ['UNKNOWN' as const, true],
+  ])('shows local conflicts with the base while GitHub says %s: %s', async (mergeable, shown) => {
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails({ mergeable }));
     baseMovedOn(['src/a.ts']);
     mount({ task: task({ baseBranch: 'main', prUrl: PR_URL }) });
     await flush();
-    expect(document.body.textContent).toContain('Conflicts with main in 1 file');
+    expect(document.body.textContent?.includes('Conflicts with main in 1 file')).toBe(shown);
   });
 });
 
@@ -1941,12 +1945,31 @@ describe('FinishDialog with an open PR', () => {
     expect(document.body.textContent).not.toContain('merges locally');
   });
 
-  it("holds another branch's PR until the worktree HEAD is known", async () => {
-    mockInvoke((channel) =>
-      channel === IPC.GetWorktreeStatus
-        ? new Promise(() => {})
-        : { conflicting_files: [], main_ahead_count: 0 },
+  it("offers a local merge beside another branch's PR, and a push of the task branch", async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return { conflicting_files: [], main_ahead_count: 0, remote: 'unpushed' };
+      return { current_branch: 'task/parent', has_committed_changes: true, head_sha: 'local' };
+    });
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails({ headRefName: 'fix/elsewhere' }));
+    mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    expect(confirmButton()?.disabled).toBe(false);
+    expect(document.body.textContent).toContain(
+      "PR #42 is on fix/elsewhere, not this task's branch.",
     );
+    expect(button('Push')?.getAttribute('aria-disabled')).toBe('false');
+    button('Merge locally instead')?.click();
+    expect(confirmButton()?.textContent).toBe('Merge into local main');
+  });
+
+  it("holds another branch's PR until the worktree HEAD is known", async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.GetWorktreeStatus) return new Promise(() => {});
+      return { conflicting_files: [], main_ahead_count: 0 };
+    });
     vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails({ headRefName: 'fix/elsewhere' }));
     mount({ task: task({ prUrl: PR_URL }) });
     await flush();
@@ -1957,48 +1980,37 @@ describe('FinishDialog with an open PR', () => {
     );
   });
 
-  // Close task would drop commits made after the merge, so it waits for HEAD to match.
-  it.each([
-    ['loading', () => new Promise(() => {})],
-    [
-      'unreadable',
-      () => {
-        throw new Error('worktree gone');
-      },
-    ],
-  ])(
-    "does not offer Close task for another branch's merged PR while HEAD is %s",
-    async (_, worktreeStatus) => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      mockInvoke((channel) =>
-        channel === IPC.GetWorktreeStatus
-          ? worktreeStatus()
-          : { conflicting_files: [], main_ahead_count: 0 },
-      );
-      vi.mocked(getPullRequestDetails).mockResolvedValue(
-        prDetails({ headRefName: 'fix/elsewhere', state: 'MERGED' }),
-      );
-      mount({ task: task({ prUrl: PR_URL }) });
-      await flush();
-      expect(confirmButton()?.textContent).not.toBe('Close task');
-      expect(confirmButton()?.disabled).toBe(true);
-    },
-  );
-
-  it.each([
-    [{ state: 'CLOSED' as const }, 'PR #42 is closed'],
-    // Push updates this task's branch, never the PR's, so the PR cannot get them.
-    [{ headRefName: 'someone/else', headRefOid: 'older' }, 'PR #42 is on someone/else'],
-    [
-      { headRefName: 'someone/else', headRefOid: 'older', state: 'MERGED' as const },
-      'PR #42 is on someone/else',
-    ],
-  ])('merges locally when the PR cannot carry the work: %j', async (overrides, note) => {
-    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails(overrides));
+  it('merges locally when the PR is closed', async () => {
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails({ state: 'CLOSED' }));
     mount({ task: task({ githubUrl: PR_URL }) });
     await flush();
     expect(confirmButton()?.textContent).toBe('Merge into local main');
-    expect(document.body.textContent).toContain(note);
+    expect(document.body.textContent).toContain('PR #42 is closed');
+  });
+
+  // Push updates this task's branch, never the PR's, so the PR cannot get the
+  // newer commits from here; it stays the route, and a local merge is a choice.
+  it("keeps another branch's PR the route while it lacks the latest commits", async () => {
+    vi.mocked(getPullRequestDetails).mockResolvedValue(
+      prDetails({ headRefName: 'someone/else', headRefOid: 'older' }),
+    );
+    mount({ task: task({ githubUrl: PR_URL }) });
+    await flush();
+    expect(confirmButton()?.textContent).toBe('Squash and merge on GitHub');
+    expect(confirmButton()?.disabled).toBe(true);
+    // Push stays on offer for the task's branch, so the note says where it goes.
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
+      'PR #42 is missing your latest commits; Push updates task/parent, not someone/else.',
+    );
+    expect(footerNoteBlocks()).toBe('true');
+    expect(document.body.textContent).toContain(
+      "Push updates only this task's branch, not the PR's. Merge without them",
+    );
+    expect(button('Merge as is')?.disabled).toBe(false);
+    button('Merge locally instead')?.click();
+    expect(confirmButton()?.textContent).toBe('Merge into local main');
+    button('Use PR #42 instead')?.click();
+    expect(confirmButton()?.textContent).toBe('Squash and merge on GitHub');
   });
 
   it('clears the push-first blocker once a push lands on the PR', async () => {
@@ -2031,17 +2043,20 @@ describe('FinishDialog with an open PR', () => {
     expect(button('Address review')).toBeUndefined();
   });
 
-  it('offers a local merge for commits made after the PR merged', async () => {
-    vi.mocked(getPullRequestDetails).mockResolvedValue(
-      prDetails({ state: 'MERGED', headRefOid: 'older' }),
-    );
-    mount({ task: task({ prUrl: PR_URL }) });
-    await flush();
-    expect(confirmButton()?.textContent).toBe('Close task');
-    expect(document.body.textContent).toContain('commits that are not in PR #42');
-    button('Merge locally instead')?.click();
-    expect(confirmButton()?.textContent).toBe('Merge into local main');
-  });
+  it.each(['task/parent', 'fix/elsewhere'])(
+    'offers a local merge for commits made after the PR on %s merged',
+    async (headRefName) => {
+      vi.mocked(getPullRequestDetails).mockResolvedValue(
+        prDetails({ state: 'MERGED', headRefOid: 'older', headRefName }),
+      );
+      mount({ task: task({ prUrl: PR_URL }) });
+      await flush();
+      expect(confirmButton()?.textContent).toBe('Close task');
+      expect(document.body.textContent).toContain('commits that are not in PR #42');
+      button('Merge locally instead')?.click();
+      expect(confirmButton()?.textContent).toBe('Merge into local main');
+    },
+  );
 });
 
 describe('FinishDialog without a known PR', () => {

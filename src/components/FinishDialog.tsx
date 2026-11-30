@@ -150,15 +150,17 @@ export function FinishDialog(props: FinishDialogProps) {
   // task is all that is left.
   const landed = () => pr.mode() === 'merged' || (pr.mode() === 'local' && nothingLeft());
   // A PR merges on GitHub, so a base that moved on locally matters only where
-  // it conflicts or GitHub asks for the branch to be updated.
+  // GitHub reports a conflict or asks for the branch to be updated. Local
+  // conflicts count only until GitHub has decided: the local base may hold
+  // commits GitHub never saw.
   const showBaseSync = () => {
     const mode = pr.mode();
     if (mode !== 'pr') return mode === 'local';
     const details = pr.pr();
     return (
-      merge.hasConflicts() ||
       details?.mergeStateStatus === 'BEHIND' ||
-      details?.mergeable === 'CONFLICTING'
+      details?.mergeable === 'CONFLICTING' ||
+      (details?.mergeable === 'UNKNOWN' && merge.hasConflicts())
     );
   };
   // Only a failure on the current commit counts; an older run is said in readiness below.
@@ -187,11 +189,16 @@ export function FinishDialog(props: FinishDialogProps) {
 
   // Reading an errored resource throws; an unknown remote offers no push.
   const remote = () => (merge.mergeStatus.error ? undefined : merge.mergeStatus()?.remote);
-  // Merging a PR is pinned to its head, so local commits must be pushed first.
-  const pushFirst = () => pr.mode() === 'pr' && pr.headDiffers();
-  // A local merge uses local commits, so pushing is only on offer, never required.
+  // Merging a PR is pinned to its head, so it leaves out local commits not in it.
+  const prMissesCommits = () => pr.mode() === 'pr' && pr.headDiffers();
+  // Push updates only the task's branch, so it cannot fix another branch's PR.
+  const pushFirst = () => prMissesCommits() && !pr.otherBranch();
+  // A local merge uses local commits, so pushing is only on offer, never required;
+  // so is pushing beside another branch's PR, which the push leaves as it is.
   const offerPush = () =>
-    pr.mode() === 'local' && !nothingLeft() && (remote() === 'unpushed' || remote() === 'differs');
+    (pr.mode() === 'local' || (pr.mode() === 'pr' && pr.otherBranch())) &&
+    !nothingLeft() &&
+    (remote() === 'unpushed' || remote() === 'differs');
   // Undefined while loading; a loaded status without a remote means there is no origin.
   const createPrRemote = () =>
     merge.mergeStatus.loading || merge.mergeStatus.error || !merge.mergeStatus()
@@ -521,7 +528,7 @@ export function FinishDialog(props: FinishDialogProps) {
                 {/* Merging now would leave work out of the PR, so this warns rather than hints.
                     Merge as is is rare and leaves local commits behind, so it sits apart from
                     the footer's Merge. */}
-                <Show when={pushFirst()}>
+                <Show when={prMissesCommits()}>
                   <p
                     style={{
                       ...bannerStyle(theme.warning),
@@ -530,8 +537,10 @@ export function FinishDialog(props: FinishDialogProps) {
                     }}
                   >
                     <AlertIcon size={13} style={{ 'vertical-align': '-2px' }} />{' '}
-                    <strong>PR #{pr.number()} is missing your latest commits.</strong> Push them
-                    before merging, or merge without them; the task stays open for them.{' '}
+                    <strong>PR #{pr.number()} is missing your latest commits.</strong>{' '}
+                    {pushFirst()
+                      ? 'Push them before merging, or merge without them; the task stays open for them.'
+                      : "Push updates only this task's branch, not the PR's. Merge without them, and the task stays open for them, or merge locally instead."}{' '}
                     <button
                       type="button"
                       style={linkButtonStyle}

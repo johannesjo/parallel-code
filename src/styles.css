@@ -3438,6 +3438,12 @@ html:is(
   font-size: 13px;
 }
 
+/* Beside a blocker an error would wrap around its box; it reads as its own line. */
+.dialog-footer-blocker + .dialog-footer-error:not(:empty) {
+  display: block;
+  margin-top: 6px;
+}
+
 .dialog-footer :is(.btn-primary, .btn-secondary, .btn-danger) {
   display: inline-flex;
   flex-shrink: 0;
