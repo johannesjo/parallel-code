@@ -76,11 +76,14 @@ beforeEach(() => {
   });
 });
 
+// A cold transform of these lazy modules exceeds the default 10s hook timeout
+// when the whole client suite runs in parallel (pre-push hook).
+const COLD_TRANSFORM_TIMEOUT_MS = 60_000;
 // The panel lazy-loads the document editor; transform it up front so the
 // first test's polling budget is not spent compiling CodeMirror.
 beforeAll(async () => {
   await import('./TaskCanvasDocument');
-});
+}, COLD_TRANSFORM_TIMEOUT_MS);
 
 afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();

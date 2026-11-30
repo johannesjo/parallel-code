@@ -324,6 +324,9 @@ vi.mock('./TaskReasoningGraphHost', () => ({
   TaskReasoningGraphHost: () => <textarea class="test-graph" />,
 }));
 
+// A cold transform of these lazy modules exceeds the default 10s hook timeout
+// when the whole client suite runs in parallel (pre-push hook).
+const COLD_TRANSFORM_TIMEOUT_MS = 60_000;
 let dispose: (() => void) | undefined;
 // The graph canvases and document tabs are lazy-loaded; transform them before the tests poll for them.
 beforeAll(async () => {
@@ -332,7 +335,7 @@ beforeAll(async () => {
     import('./TaskReasoningGraphHost'),
     import('./TaskCanvasDocument'),
   ]);
-});
+}, COLD_TRANSFORM_TIMEOUT_MS);
 
 afterEach(() => {
   dispose?.();
