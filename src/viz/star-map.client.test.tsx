@@ -20,11 +20,13 @@ const SHOP = {
 const scale = vi.fn();
 const translate = vi.fn();
 const arc = vi.fn();
+const fillText = vi.fn();
 const answers: Record<string | symbol, unknown> = {
   measureText: () => ({ width: 50 }),
   scale,
   translate,
   arc,
+  fillText,
 };
 const pen: unknown = new Proxy(() => pen, {
   get: (_, key) => answers[key] ?? (() => pen),
@@ -287,9 +289,61 @@ describe('the built-in Star map page', () => {
     press('ArrowRight');
     press('ArrowRight');
     expect(el('facts').textContent).toBe('idle');
+    // Nothing changed yet says nothing either, as on the task board.
     press('ArrowRight');
+    expect([title(), el('facts').textContent]).toEqual(['empty', 'idle']);
     press('ArrowRight');
     expect(el('facts').textContent).toBe('idle · +40 −14 lines');
+  });
+
+  it('spaces orbits by what circles there, so neighbours never touch as they travel', () => {
+    const big = { added: 3000, removed: 0 };
+    const ship = { id: 's', name: 'Codex', status: 'idle' };
+    const tasks = [
+      { id: 'a', name: 'a', projectId: 'p1', status: 'idle', agents: [] },
+      { id: 'b', name: 'b', projectId: 'p1', status: 'idle', agents: [], lines: big },
+      { id: 'b1', name: 'b1', projectId: 'p1', parentId: 'b', status: 'idle', agents: [] },
+      { id: 'b2', name: 'b2', projectId: 'p1', parentId: 'b', status: 'idle', agents: [ship] },
+      { id: 'c', name: 'c', projectId: 'p1', status: 'idle', agents: [] },
+    ];
+    const { update } = openPage({ ...SHOP, tasks });
+    arc.mockClear();
+    update({ ...SHOP, tasks });
+    const [sunX, sunY] = arc.mock.calls.find(([, , radius]) => radius === 46) ?? [];
+    const rings = arc.mock.calls
+      .filter(([x, y, radius]) => x === sunX && y === sunY && radius > 46)
+      .map(([, , radius]) => radius);
+    // A small planet takes 15 either side of its orbit: radius 6, ships 7 out and 2 wide.
+    // The big one takes 45: radius 14, its second moon 10 + 9 out, 3 wide with nothing
+    // changed, and that moon's own ship 9 past it. 4 more between neighbours, and the
+    // first orbit 64 out as before.
+    expect([...new Set(rings)]).toEqual([64, 64 + 15 + 45 + 4, 64 + 15 + 45 + 4 + 45 + 15 + 4]);
+  });
+
+  it('writes a name where no planet or moon is', () => {
+    const moon = (id: string) => ({ id, name: id, projectId: 'p1', parentId: 'hub' });
+    const tasks = [
+      { id: 'hub', name: 'Hub', projectId: 'p1', status: 'needs-you', agents: [] },
+      ...['m1', 'm2', 'm3', 'm4', 'm5'].map(moon),
+    ].map((task) => ({ status: 'idle', agents: [], ...task }));
+    const { update } = openPage({ ...SHOP, tasks });
+    arc.mockClear();
+    fillText.mockClear();
+    update({ ...SHOP, tasks });
+    const [shiftX, shiftY] = translate.mock.lastCall ?? [];
+    const [sunX, sunY] = arc.mock.calls.find(([, , radius]) => radius === 46) ?? [];
+    // Planets and moons, on screen: rings are wider, ships smaller, and the sun is left out.
+    const balls = arc.mock.calls
+      .filter(([x, y, r]) => r >= 3 && r <= 14 && (x !== sunX || y !== sunY))
+      .map(([x, y, r]) => [shiftX + x * zoom(), shiftY + y * zoom(), r * zoom()]);
+    const [, x, y] = fillText.mock.calls.find(([text]) => text === 'Hub') ?? [];
+    // The name's box: half the measured width and 3 more across, 8 up and down.
+    const nearX = (cx: number) => Math.min(Math.max(cx, x - 28), x + 28);
+    const nearY = (cy: number) => Math.min(Math.max(cy, y - 8), y + 8);
+    const covered = balls.filter(([cx, cy, r]) => Math.hypot(nearX(cx) - cx, nearY(cy) - cy) < r);
+    expect(x).toEqual(expect.any(Number));
+    expect(balls.length).toBeGreaterThan(0);
+    expect(covered).toEqual([]);
   });
 
   it('picks the planet that is clicked from far away, not the moon beside it', () => {

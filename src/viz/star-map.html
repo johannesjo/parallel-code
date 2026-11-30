@@ -194,10 +194,10 @@
 
       // 0..1: how much a task's branch changed, on a log scale that tops out at 3000 lines,
       // so a one-line fix and a rewrite differ at a glance without the rewrite filling the map.
+      // A page's data is documented for anyone to send: odd numbers count as none.
+      const lineCount = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
       function weight(task) {
-        // A page's data is documented for anyone to send: odd numbers count as none.
-        const count = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
-        const lines = count(task.lines?.added) + count(task.lines?.removed);
+        const lines = lineCount(task.lines?.added) + lineCount(task.lines?.removed);
         return Math.min(Math.log10(1 + lines) / Math.log10(3001), 1);
       }
       const planetSize = (task) => 6 + weight(task) * 8;
@@ -220,55 +220,69 @@
         });
       }
 
+      // How far out from its orbit a planet and what circles it reach: its ships, 7 out
+      // and 2 wide, or a moon and that moon's own ships.
+      function extent(task, moons) {
+        const r = planetSize(task);
+        const ships = (moon) => (moon.agents?.length ? 9 : 0);
+        return Math.max(
+          r + 9,
+          ...moons.map((moon, index) => r + 10 + index * 9 + moonSize(moon) + ships(moon)),
+        );
+      }
+
+      // Each planet's orbit, spaced by what circles there so neighbours never touch as they
+      // travel, and how far out the whole system reaches.
+      function orbits({ tasks, planets }) {
+        let reach = 64;
+        let outer = 49 - 4; // so the first orbit of a smallest planet is 64 out
+        const radii = planets.map((task) => {
+          const size = extent(
+            task,
+            tasks.filter((child) => child.parentId === task.id),
+          );
+          const orbit = outer + 4 + size;
+          outer = orbit + size;
+          reach = outer + 19;
+          return orbit;
+        });
+        return { radii, reach };
+      }
+
       function layout() {
         const out = [];
-        const all = systems();
-        // The outermost orbit plus room for its planet, or further if a big planet's moons go further.
-        const reach = ({ tasks, planets }) =>
-          Math.max(
-            64 + planets.length * 34,
-            ...planets.map((task, index) => {
-              const moons = tasks.filter((child) => child.parentId === task.id).length;
-              // Planet radius, gap, the outermost moon's orbit step and the largest moon.
-              return moons ? 64 + index * 34 + planetSize(task) + 10 + (moons - 1) * 9 + 6 : 0;
-            }),
-          );
-        const widest = Math.max(0, ...all.map(reach));
+        const all = systems().map((system) => ({ ...system, ...orbits(system) }));
+        const widest = Math.max(0, ...all.map((system) => system.reach));
         // Golden-angle spiral: a new project takes the next free spot. Neighbours on it
         // are at least 1.5 steps apart, so this step keeps the two fullest systems clear.
         const step = (2 * widest + 60) / 1.5;
-        all.forEach(({ project, tasks, planets }, index) => {
+        all.forEach(({ project, tasks, planets, radii, reach }, index) => {
           const distance = step * Math.sqrt(index + 0.5);
-          const sun = {
-            kind: 'project',
-            id: project.id,
-            item: project,
-            x: Math.cos(index * 2.4) * distance,
-            y: Math.sin(index * 2.4) * distance,
-            r: 16,
-            reach: reach({ tasks, planets }),
-          };
+          const x = Math.cos(index * 2.4) * distance;
+          const y = Math.sin(index * 2.4) * distance;
+          const sun = { kind: 'project', id: project.id, item: project, x, y, r: 16, reach };
           out.push(sun);
           const spin = hash(project.id);
           // Golden-angle steps: planets on neighbouring orbits, and their names, stay apart.
           const spot = (index) => spin + index * 0.382;
           planets.forEach((task, index) => {
-            const orbit = 64 + index * 34;
-            const planet = place(task, {
+            const path = {
               center: sun,
-              orbit,
+              orbit: radii[index],
               r: planetSize(task),
               turn: spot(index),
-            });
+            };
+            const moons = tasks.filter((child) => child.parentId === task.id);
+            // How far its moons and ships reach, for a name crowded out by them.
+            const planet = { ...place(task, path), extent: extent(task, moons) };
             out.push(planet);
-            tasks
-              .filter((child) => child.parentId === task.id)
-              .forEach((child, moon) => {
-                // Clear of the planet and its ships, however big it is.
-                const orbit = planet.r + 10 + moon * 9;
-                const path = { center: planet, orbit, r: moonSize(child), turn: spot(moon) };
-                out.push(place(child, path));
-              });
+            moons.forEach((child, moon) => {
+              // Clear of the planet and its ships, however big it is.
+              const orbit = planet.r + 10 + moon * 9;
+              out.push(
+                place(child, { center: planet, orbit, r: moonSize(child), turn: spot(moon) }),
+              );
+            });
           });
         });
         return out;
@@ -472,18 +486,65 @@
         rank(body) <= 2 || view.zoom >= (body.center.kind === 'task' ? 1.6 : 0.4);
 
       // Where a name goes, in screen pixels: a sun's under it, inside the first orbit; a
-      // planet's on the side away from its sun, clear of the ships around it.
-      function labelBox(body, text, { width, height }) {
+      // planet's `out` from its middle, on the side away from its sun turned by `turn`.
+      function labelBox(body, textWidth, { width, height }, { turn, out } = labelSpots(body)[0]) {
         const x = width / 2 + view.x + body.x * view.zoom;
         const y = height / 2 + view.y + body.y * view.zoom;
-        const w = ctx.measureText(text).width / 2 + 3;
+        const w = textWidth / 2 + 3;
         const h = 8;
         if (body.kind === 'project') return { x, y: y + 22 * view.zoom + 12, w, h };
-        const ux = Math.cos(body.angle);
-        const uy = Math.sin(body.angle);
-        // Past the ships, then as far again as the name itself reaches back towards the planet.
-        const far = (body.r + 10) * view.zoom + 4 + Math.min(w / Math.abs(ux), h / Math.abs(uy));
+        const ux = Math.cos(body.angle + turn);
+        const uy = Math.sin(body.angle + turn);
+        // Past `out`, then as far again as the name itself reaches back towards the planet.
+        const far = out * view.zoom + 4 + Math.min(w / Math.abs(ux), h / Math.abs(uy));
         return { x: x + ux * far, y: y + uy * far, w, h };
+      }
+
+      // Where a name may go, first choice first: just past the ships, away from the sun,
+      // across the orbit either way or towards the sun; then the same past its moons, for
+      // when they crowd all four.
+      const SIDES = [0, Math.PI / 2, -Math.PI / 2, Math.PI];
+      function labelSpots(body) {
+        if (body.kind === 'project') return [{ turn: 0, out: 0 }]; // always under the sun
+        const near = body.r + 10;
+        const outs = body.extent > near ? [near, body.extent + 1] : [near];
+        return outs.flatMap((out) => SIDES.map((turn) => ({ turn, out })));
+      }
+      const labelSpot = new Map(); // task id → which of its spots its name last took
+
+      // The spot covering the fewest planets and moons and never a name already written,
+      // trying the spot it had first so a passing moon moves it once, not back and forth.
+      function placeLabel(body, textWidth, size, written) {
+        const free = (box) =>
+          !written.some(
+            (other) =>
+              Math.abs(box.x - other.x) < box.w + other.w &&
+              Math.abs(box.y - other.y) < box.h + other.h,
+          );
+        const spots = labelSpots(body);
+        const order = [...spots.keys()];
+        const last = labelSpot.get(body.id) ?? 0;
+        if (last < spots.length) order.unshift(...order.splice(last, 1));
+        let best = null;
+        for (const spot of order) {
+          const box = { spot, ...labelBox(body, textWidth, size, spots[spot]) };
+          if (!free(box)) continue;
+          box.hits = bodies.filter((other) => onBall(box, other, size)).length;
+          if (!best || box.hits < best.hits) best = box;
+          if (best.hits === 0) break;
+        }
+        if (best) labelSpot.set(body.id, best.spot);
+        return best;
+      }
+
+      // Whether a name's box, in screen pixels, covers a planet or moon.
+      function onBall(box, body, { width, height }) {
+        if (body.kind !== 'task') return false;
+        const x = width / 2 + view.x + body.x * view.zoom;
+        const y = height / 2 + view.y + body.y * view.zoom;
+        const nearX = Math.min(Math.max(x, box.x - box.w), box.x + box.w);
+        const nearY = Math.min(Math.max(y, box.y - box.h), box.y + box.h);
+        return Math.hypot(nearX - x, nearY - y) < body.r * view.zoom;
       }
 
       // Names go on last, the ones that matter most first. One that would cover a name
@@ -500,11 +561,14 @@
           // Longer only for the one looked at: a long name would crowd out its neighbours.
           const most = rank(body) > 0 ? 30 : 60;
           const text = name.length > most ? name.slice(0, most - 1) + '…' : name;
-          const box = labelBox(body, text, size);
-          const covers = (other) =>
-            Math.abs(box.x - other.x) < box.w + other.w &&
-            Math.abs(box.y - other.y) < box.h + other.h;
-          if (rank(body) > 1 && written.some(covers)) continue;
+          // What matters most is named even where every side is taken, as before.
+          const textWidth = ctx.measureText(text).width;
+          const box =
+            placeLabel(body, textWidth, size, written) ??
+            (rank(body) <= 1
+              ? labelBox(body, textWidth, size, labelSpots(body)[labelSpot.get(body.id) ?? 0])
+              : null);
+          if (!box) continue;
           written.push(box);
           ctx.strokeText(text, box.x, box.y);
           ctx.fillStyle = body.kind === 'project' ? '#d9e0f2' : '#b9c3dd';
@@ -610,9 +674,11 @@
         if (isTask) {
           const agents = (body.item.agents || []).map((agent) => `${agent.name}: ${agent.status}`);
           const { lines } = body.item;
-          // Nothing yet says nothing, as on the task board.
+          // Nothing yet says nothing, as on the task board; odd numbers from a page count as 0.
           const changed =
-            lines?.added || lines?.removed ? [`+${lines.added} −${lines.removed} lines`] : [];
+            lineCount(lines?.added) || lineCount(lines?.removed)
+              ? [`+${lineCount(lines.added)} −${lineCount(lines.removed)} lines`]
+              : [];
           write('facts', [words(body.item.status), ...changed, ...agents].join(' · '));
           $('stop').hidden = body.item.status !== 'working';
         } else {
