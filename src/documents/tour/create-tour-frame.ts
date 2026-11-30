@@ -57,6 +57,8 @@ export function createTourFrame(options: TourFrameOptions): {
   let highlighted: Range | null = null;
   /** Scroll position a travel is heading for; undefined at rest. */
   let travelTo: number | undefined;
+  /** Where the last travel left the page, or is taking it; the reader may have scrolled on since. */
+  let parked: number | undefined;
   let run = 0;
 
   /** The quoted words on the page; found again when the viewer re-rendered them away. */
@@ -162,23 +164,20 @@ export function createTourFrame(options: TourFrameOptions): {
       if (prefersMotion() && Math.abs(to - g.scroller.scrollTop) >= 2) glide(g.scroller, to);
       else g.scroller.scrollTop = to;
     }
+    parked = travelTo ?? g?.scroller.scrollTop;
     place();
   }
 
   /**
    * The balloon changed size, as it does a moment into every stop when its text
-   * is rendered. Where it fits on no side of the passage any more it would drop
-   * onto it, so the page makes room as it does for a new stop. Otherwise the
-   * page stays where the reader has it.
+   * is rendered: what fitted beside the passage may not any more. While the page
+   * is where the tour left it, the tour makes room again as for a new stop. Once
+   * the reader has scrolled, the page is theirs and only the balloon moves.
    */
   function refit(): void {
-    const g = geometry();
-    const spot = measureSpot();
-    const crowded =
-      g && spot && spot.bottom > g.area.top && spot.top < g.area.bottom
-        ? chooseSide(spot, g.size, g.area) === 'docked'
-        : false;
-    if (crowded || travelTo !== undefined) travel();
+    const top = options.scroller()?.scrollTop;
+    const untouched = top !== undefined && parked !== undefined && Math.abs(top - parked) < 1;
+    if (untouched || travelTo !== undefined) travel();
     else place();
   }
 

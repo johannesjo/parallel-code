@@ -131,6 +131,18 @@ describe('the tour frame', () => {
     expect(covers()).toBe(false);
   });
 
+  it('leaves the page where the reader moved it, even with the balloon left no room beside the passage', () => {
+    const { frame, scroller, grow } = mountFrame(280);
+    // A short scroll on: the passage is on show, with too little room above or below it.
+    scroller.scrollTop = 100;
+    window.dispatchEvent(new Event('scroll'));
+    expect(frame()?.side).toBe('docked');
+
+    grow(360);
+
+    expect(scroller.scrollTop).toBe(100);
+  });
+
   it('does not pull the reader back to a passage they scrolled away from', () => {
     const { frame, scroller, grow } = mountFrame(280);
     scroller.scrollTop = 1500;
