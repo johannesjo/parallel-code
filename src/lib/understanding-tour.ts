@@ -32,6 +32,16 @@ export interface TourRef {
   endLine?: number;
 }
 
+/** A passage of the document the code contradicts, and the place in the code that shows it. */
+export interface TourOutdated {
+  /** The passage, word for word as the document has it. */
+  quote: string;
+  /** What the code says instead. */
+  actual: string;
+  filePath: string;
+  line: number;
+}
+
 /** One side of a comparison card, such as "Before" or "Option A". */
 export interface TourSide {
   label: string;
@@ -94,6 +104,12 @@ export interface UnderstandingTour {
   cards: TourCard[];
   /** Headings of the source a plan or document tour left out on purpose. */
   omitted?: string[];
+  /**
+   * What a tour that read the repository found the code to contradict. Present,
+   * if empty, on every tour that made the check, and only ever filled by
+   * verifiedOutdated(): each entry's file was found to hold the cited code.
+   */
+  outdated?: TourOutdated[];
 }
 
 export interface TourBranch {
@@ -146,6 +162,11 @@ function parseDiagram(value: unknown, where: string): TourDiagram | undefined {
   return { kind, source };
 }
 
+/** Whether a path a model named stays inside the worktree: relative, with no way up. */
+export function isWorktreePath(path: string): boolean {
+  return path !== '' && !path.startsWith('/') && !/(^|\/)\.\.(\/|$)/.test(path);
+}
+
 /** Refs are hints that only open a file, so a bad ref is dropped, never fatal (D4). */
 function parseRefs(value: unknown): TourRef[] {
   if (!Array.isArray(value)) return [];
@@ -154,9 +175,8 @@ function parseRefs(value: unknown): TourRef[] {
     if (refs.length >= TOUR_CARD_LIMITS.refs) break;
     const record = asRecord(entry);
     const filePath = record?.filePath;
-    if (typeof filePath !== 'string' || !filePath.trim()) continue;
+    if (typeof filePath !== 'string' || !isWorktreePath(filePath.trim())) continue;
     const path = filePath.trim();
-    if (path.startsWith('/') || /(^|\/)\.\.(\/|$)/.test(path)) continue;
     const line = record?.line;
     if (line === undefined || line === null) {
       refs.push({ filePath: path });

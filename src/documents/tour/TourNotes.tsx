@@ -3,14 +3,33 @@ import { CheckIcon, CopyIcon } from '../../components/icons';
 import { errMessage } from '../../lib/log';
 import { showNotification } from '../../store/notification';
 import type { DocTour } from './create-doc-tour';
-import type { TourNoteKind } from './tour-notes';
+import { raisedBy, type TourNote, type TourNoteKind, type TourNoteOrigin } from './tour-notes';
 import { questionLabel } from './TourStop';
 
 const KIND_LABELS: Record<TourNoteKind, string> = {
+  outdated: 'Out of date',
   missing: 'Not in the doc',
   elsewhere: 'Answered elsewhere',
   unclear: 'Unclear',
 };
+
+const RAISED_BY: Record<TourNoteOrigin, string> = {
+  guide: 'Raised by the guide',
+  question: 'Raised by your question',
+  reader: 'Raised by you',
+};
+
+/** What a note is about, in the reader's words where it has them. */
+function noteText(note: TourNote): string {
+  if (note.kind === 'outdated') return `“${note.quote ?? ''}”`;
+  return note.question === undefined ? note.claim : questionLabel(note.question);
+}
+
+/** Who raised a note, and under which heading. */
+function origin(note: TourNote): string {
+  const under = note.heading ? ` · under “${note.heading}”` : '';
+  return `${RAISED_BY[raisedBy(note)]}${under}`;
+}
 
 /** How long "Copied" stands in for the button's label. */
 const COPIED_MS = 1500;
@@ -43,6 +62,11 @@ export function TourNotes(props: {
     <>
       <h2 class="doc-tour-title">Notes for the doc</h2>
       <Show
+        when={props.tour.codeChecked() && !props.tour.notes().some((n) => n.kind === 'outdated')}
+      >
+        <p class="doc-tour-origin">Checked against the code: nothing out of date found.</p>
+      </Show>
+      <Show
         when={props.tour.notes().length > 0}
         fallback={
           <p class="doc-tour-origin">
@@ -64,10 +88,18 @@ export function TourNotes(props: {
                     <span class="doc-tour-kind" data-kind={note.kind}>
                       {KIND_LABELS[note.kind]}
                     </span>
-                    {note.question === undefined ? note.claim : questionLabel(note.question)}
-                    <Show when={note.heading}>
-                      <span class="doc-tour-under">Under “{note.heading}”</span>
+                    {noteText(note)}
+                    <Show when={note.cite}>
+                      {(cite) => (
+                        <span class="doc-tour-under">
+                          The code says: {note.claim}{' '}
+                          <code>
+                            {cite().filePath}:{cite().line}
+                          </code>
+                        </span>
+                      )}
                     </Show>
+                    <span class="doc-tour-under">{origin(note)}</span>
                   </span>
                 </label>
               </li>

@@ -64,6 +64,7 @@ import { RunComposer } from './RunComposer';
 import { RightPanel } from './RightPanel';
 import { createDocTour } from './tour/create-doc-tour';
 import { DocTourLayer } from './tour/DocTourLayer';
+import { TourCodeCheck } from './tour/TourCodeCheck';
 import { AttentionLine } from './AttentionLine';
 import { InlineReview } from './InlineReview';
 import { FilesPopover } from './FilesPopover';
@@ -588,6 +589,10 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
               <TourIcon size={13} />
               Tour
             </button>
+            <TourCodeCheck
+              tour={tour}
+              style={{ visibility: editingMarkdown() ? 'hidden' : 'visible' }}
+            />
             {/* Comment and Ask live beside the passage, where a click or the
                 block toolbar opens them; the bar keeps to the whole document. */}
             <span class="docws-toolbar-label" title={toolbarTitle()}>

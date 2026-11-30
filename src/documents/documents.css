@@ -1911,6 +1911,16 @@
   user-select: none;
 }
 
+/* The tour's code check reads as one phrase beside its button; while it cannot
+   be changed it stops inviting a click. */
+.docws-tour-check {
+  white-space: nowrap;
+}
+
+.docws-tour-check:has(input:disabled) {
+  cursor: default;
+}
+
 .docws-columns {
   flex: 1;
   min-height: 0;

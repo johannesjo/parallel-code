@@ -18,6 +18,7 @@ import {
   askCodeSystemPrompt,
   askCodeTimeoutMs,
   isStructuredPurpose,
+  readsWorktree,
   type AskCodePurpose,
 } from './ask-code-purpose.js';
 import {
@@ -102,7 +103,7 @@ function readUserSettings(env: Record<string, string>): Record<string, unknown> 
 }
 
 /**
- * A review runs `--restricted`, which skips the user's settings file, where
+ * A request that reads the worktree runs `--restricted`, which skips the user's settings file, where
  * their Claude login or endpoint may live, so its login part is passed back:
  * the helper commands as `--settings`, and its `env` through the environment,
  * where an API key in it stays out of the process list.
@@ -133,6 +134,9 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
 
   // Route to MiniMax backend when configured
   if (provider === 'minimax') {
+    // It answers from the prompt alone, so a check of the code would be made up.
+    if (args.purpose === 'understand-code')
+      throw new Error('Checking against the code needs Claude Code or Codex as the provider.');
     activeRequests.cancel(requestId);
     askAboutCodeMinimax(win, { requestId, channelId, prompt, purpose: args.purpose });
     return;
@@ -157,7 +161,8 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
 
   validateCommand('claude');
   const baseEnv = askCodeEnv(envFile, args.projectId);
-  const login = args.purpose === 'review' ? reviewLogin(baseEnv) : { args: [], env: baseEnv };
+  const reads = readsWorktree(args.purpose);
+  const login = reads ? reviewLogin(baseEnv) : { args: [], env: baseEnv };
 
   const proc = spawn(
     'claude',
@@ -172,12 +177,13 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
       '--effort',
       args.effort || ASK_CODE_CLAUDE_EFFORT,
       // Empty string disables all tool usage for quick Q&A responses. A review
-      // reads callers and tests outside the diff, so it may read but not run
-      // or change anything. Repo text steers what it reads, so reads stay in
-      // the worktree (--restricted) and nothing reaches an MCP server.
+      // reads callers and tests outside the diff, and a code check the files a
+      // document describes, so they may read but not run or change anything.
+      // Repo text steers what they read, so reads stay in the worktree
+      // (--restricted) and nothing reaches an MCP server.
       '--tools',
-      args.purpose === 'review' ? 'Read,Grep,Glob' : '',
-      ...(args.purpose === 'review' ? ['--restricted', '--strict-mcp-config', ...login.args] : []),
+      reads ? 'Read,Grep,Glob' : '',
+      ...(reads ? ['--restricted', '--strict-mcp-config', ...login.args] : []),
       '--no-session-persistence',
       // A title replaces Claude Code's prompt: appended to it, the repository
       // context there (status, recent commits) leads Haiku to answer a vague

@@ -203,3 +203,45 @@ it('waits behind a dialog the app opens during the tour, and is back on its stop
 
   expect(balloon()?.querySelector('.doc-tour-title')?.textContent).toBe('Operations, not files');
 });
+
+const codeCheck = () => {
+  const label = [...host.querySelectorAll('label')].find((el) =>
+    el.textContent?.includes('Check against the code'),
+  );
+  const input = label?.querySelector('input');
+  if (!label || !input) throw new Error('No code check switch in the toolbar');
+  return { label, input };
+};
+const tourRequests = () =>
+  vi
+    .mocked(invoke)
+    .mock.calls.filter(([channel]) => channel === IPC.AskAboutCode)
+    .map(([, args]) => (args as { purpose?: string }).purpose);
+
+it('starts a tour that leaves the code alone unless the check is switched on', async () => {
+  await mount();
+  expect(codeCheck().input.checked).toBe(false);
+
+  await startTour();
+
+  expect(tourRequests()).toEqual(['understand']);
+});
+
+it('lets the tour read the code once the check beside the Tour button is on', async () => {
+  await mount();
+  await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
+
+  codeCheck().input.click();
+  await startTour();
+
+  expect(tourRequests()).toEqual(['understand-code']);
+});
+
+it('offers no code check from a provider that cannot read the repository', async () => {
+  setStore('askCodeProvider', 'minimax');
+  await mount();
+
+  expect(codeCheck().input.disabled).toBe(true);
+  expect(codeCheck().label.title).toContain('needs Claude Code or Codex');
+  setStore('askCodeProvider', 'claude');
+});

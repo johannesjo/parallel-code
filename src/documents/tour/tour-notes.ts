@@ -1,13 +1,18 @@
 import { GO_DEEPER_QUESTION } from '../../lib/understanding-prompt';
 import { questionPoint, type TourNode } from '../../lib/tour-tree';
+import type { TourOutdated } from '../../lib/understanding-tour';
 
 /**
  * What a reading of the document turned up about the document itself:
+ * - `outdated`: the guide read the code, and it contradicts the passage;
  * - `missing`: the reader had to ask, and no passage but the one they asked on backs the answer;
  * - `elsewhere`: the reader had to ask, and the answer sits in another passage;
  * - `unclear`: the reader marked a stop's passage as unclear.
  */
-export type TourNoteKind = 'missing' | 'elsewhere' | 'unclear';
+export type TourNoteKind = 'outdated' | 'missing' | 'elsewhere' | 'unclear';
+
+/** Who raised a note: the guide found it, a question of the reader's showed it, or the reader marked it. */
+export type TourNoteOrigin = 'guide' | 'question' | 'reader';
 
 export interface TourNote {
   id: string;
@@ -18,10 +23,18 @@ export interface TourNote {
   heading?: string;
   /** The reader's question; absent on an unclear mark. */
   question?: string;
-  /** The tour's answer as its claim, or the claim of the stop marked unclear. */
+  /** The tour's answer as its claim, the claim of the stop marked unclear, or what the code says instead of the passage. */
   claim: string;
-  /** The passage the note is about: the one a stop marked unclear points at, or the one the reader picked to ask about. */
+  /** The passage the note is about: the one a stop marked unclear points at, the one the reader picked to ask about, or the one the code contradicts. */
   quote?: string;
+  /** Where the code shows what an out-of-date note says; checked against the real file before it got here. */
+  cite?: { filePath: string; line: number };
+}
+
+/** A passage the code contradicts, with the stop it is read at and the heading over it. */
+export interface PlacedOutdated extends TourOutdated {
+  stop: number;
+  heading?: string;
 }
 
 export interface NoteSources {
@@ -33,6 +46,8 @@ export interface NoteSources {
   blockOf: (node: TourNode) => number | undefined;
   /** The block a question was asked about, for one about a passage the reader picked. */
   pickedBlock: (asked: string) => number | undefined;
+  /** What a tour that checked the document against the code found out of date. */
+  outdated: readonly PlacedOutdated[];
 }
 
 const ABOUT_PASSAGE = / \(about this passage(?: under "(.*?)")?: "(.*)"\)$/s;
@@ -95,7 +110,21 @@ function answeredElsewhere(
   });
 }
 
-/** The notes a tour's tree holds, in reading order. */
+function outdatedNote(found: PlacedOutdated): TourNote {
+  const { quote, actual, filePath, line, stop, heading } = found;
+  return {
+    // By the passage, not a position: the same finding of a later tour is the same note.
+    id: `outdated:${quote}`,
+    kind: 'outdated',
+    stop,
+    ...(heading !== undefined && { heading }),
+    claim: actual,
+    quote,
+    cite: { filePath, line },
+  };
+}
+
+/** The notes a tour holds, in reading order. */
 export function collectNotes(roots: readonly TourNode[], sources: NoteSources): TourNote[] {
   const notes: TourNote[] = [];
   const visit = (node: TourNode, stop: number, from: Place): void => {
@@ -126,7 +155,13 @@ export function collectNotes(roots: readonly TourNode[], sources: NoteSources): 
     }
   };
   roots.forEach((root, stop) => visit(root, stop, {}));
-  return notes;
+  // By stop, and stable: what the guide found at a stop comes before what the reader asked there.
+  return [...sources.outdated.map(outdatedNote), ...notes].sort((a, b) => a.stop - b.stop);
+}
+
+export function raisedBy(note: Pick<TourNote, 'kind'>): TourNoteOrigin {
+  if (note.kind === 'outdated') return 'guide';
+  return note.kind === 'unclear' ? 'reader' : 'question';
 }
 
 /** A note counts towards the brief unless the reader says otherwise; an answer the document already gives starts out. */
@@ -136,6 +171,11 @@ export function tickedByDefault(note: TourNote): boolean {
 
 function noteLine(note: TourNote): string {
   const place = note.heading ? `Under "${note.heading}"` : 'In the document';
+  if (note.kind === 'outdated') {
+    const where = note.cite ? ` (${note.cite.filePath}:${note.cite.line})` : '';
+    // The file and line were checked; that they contradict the passage is still the guide's reading.
+    return `${place}, the document says: "${note.quote ?? ''}". The tour's guide read the code and found otherwise: "${note.claim}"${where}. Check it there, then bring the passage in line with the code.`;
+  }
   if (note.kind === 'unclear') {
     const passage = note.quote ? `: "${note.quote}"` : ` about "${note.claim}"`;
     return `${place}, the reader marked the passage as unclear${passage}. Rewrite it so it reads clearly the first time.`;

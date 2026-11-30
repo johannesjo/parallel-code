@@ -57,6 +57,7 @@ import {
   readPlanForWorktree,
 } from './plans.js';
 import { readFileTourContext } from './understanding-context.js';
+import { verifyTourCitations } from './tour-citations.js';
 import { saveTourFile } from './tour-files.js';
 import { readKanbanBoard, writeKanbanBoard } from './kanban.js';
 import { listThinkingTours } from './thinking-tours.js';
@@ -1763,6 +1764,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
     validatePath(args.worktreePath, 'worktreePath');
     assertString(args.filePath, 'filePath');
     return readFileTourContext(args.worktreePath, args.filePath);
+  });
+
+  ipcMain.handle(IPC.VerifyTourCitations, (_e, args) => {
+    validatePath(args.worktreePath, 'worktreePath');
+    return verifyTourCitations(args.worktreePath, args.citations);
   });
 
   ipcMain.handle(IPC.SaveTourFile, (_e, args) => {

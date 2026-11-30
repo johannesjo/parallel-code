@@ -99,9 +99,13 @@ function Waiting(props: { tour: DocTour }): JSX.Element {
         <>
           <p class="doc-tour-working" role="status">
             <span class="inline-spinner" aria-hidden="true" />
-            Reading the document… {c().elapsedSeconds()}s
+            {props.tour.checksCode() ? 'Reading the document and the code' : 'Reading the document'}
+            … {c().elapsedSeconds()}s
           </p>
-          <p class="doc-tour-origin">The first stop appears here, on the passage it explains.</p>
+          <p class="doc-tour-origin">
+            The first stop appears here, on the passage it explains.
+            <Show when={props.tour.checksCode()}> Checking the code takes a few minutes.</Show>
+          </p>
           <footer class="doc-tour-foot">
             <button type="button" class="doc-tour-link" onClick={() => props.tour.stop()}>
               Cancel

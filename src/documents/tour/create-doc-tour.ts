@@ -6,6 +6,7 @@ import {
   type UnderstandingTourOptions,
 } from '../../lib/create-understanding-tour';
 import type { TourNode } from '../../lib/tour-tree';
+import { store } from '../../store/store';
 import { nearestHeading, type DocumentBlock } from '../markdown-blocks';
 import { htmlText } from './passage';
 import { quoteLocator, type QuoteSpan } from './quote-locator';
@@ -58,6 +59,10 @@ const QUOTED_ANSWERS =
 // reader's rework request ever has to combine with them.
 const ON_PAGE_REQUEST = `This tour is shown on top of the document itself, one small speech balloon per card pointing at the passage the card explains. Give every card except the gist a "source": one sentence or phrase copied character for character from the document, at the place the card is about. Order the cards the way the document reads, top to bottom. ${PLAIN_CARDS}`;
 
+/** Shown on the switch when the code check cannot run. */
+const NEEDS_READING_PROVIDER =
+  'Checking against the code needs Claude Code or Codex as the code Q&A provider. Change it in Settings.';
+
 const samePassage = (a: Passage | null, b: Passage | null): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
 
@@ -87,6 +92,14 @@ export function createDocTour(options: DocTourOptions) {
   const [active, setActive] = createSignal(false);
   const [pick, setPick] = createSignal<TourPick | null>(null);
   const [view, setView] = createSignal<'stops' | 'notes'>('stops');
+  // Off until asked for, and not remembered: a tour that reads the repository
+  // is a larger, costlier run, and nobody should start one by an old choice.
+  const [codeCheck, setCodeCheck] = createSignal(false);
+  /** Why the document cannot be checked against the code; empty when it can. */
+  const codeCheckUnavailable = (): string =>
+    // MiniMax answers over plain HTTP and has no way to open a file.
+    store.askCodeProvider === 'minimax' ? NEEDS_READING_PROVIDER : '';
+  const checksCode = (): boolean => codeCheck() && codeCheckUnavailable() === '';
   // shortcut: marks and ticks live for the tour on screen — save them with the
   // document's comments if notes should survive a restart or a regenerated tour.
   const [unclear, setUnclear] = createSignal<ReadonlySet<string>>(new Set());
@@ -173,12 +186,31 @@ export function createDocTour(options: DocTourOptions) {
     return passage ? nearestHeading(options.blocks(), passage.block) : undefined;
   };
 
+  /** The stop a passage is read at: the last one at or above it. */
+  function stopAt(block: number): number {
+    let at = 0;
+    stops().forEach((stop, index) => {
+      if (stop.passage && stop.passage.block <= block) at = index;
+    });
+    return at;
+  }
+
+  /** What the tour found the code to contradict, each at the stop its passage is read at. */
+  const outdated = createMemo(() =>
+    (controller.tour()?.outdated ?? []).map((found) => {
+      const block = locate()(found.quote)?.block;
+      if (block === undefined) return { ...found, stop: 0 };
+      return { ...found, stop: stopAt(block), heading: nearestHeading(options.blocks(), block) };
+    }),
+  );
+
   const notes = createMemo(() =>
     collectNotes(controller.tree(), {
       unclear: unclear(),
       headingOf,
       blockOf: (node) => passageOf(node)?.block,
       pickedBlock: (asked) => askedOn.get(asked)?.block,
+      outdated: outdated(),
     }),
   );
   const isTicked = (note: TourNote): boolean => ticks().get(note.id) ?? tickedByDefault(note);
@@ -190,6 +222,7 @@ export function createDocTour(options: DocTourOptions) {
       worktreePath: options.projectPath(),
       subject: options.documentPath(),
       instructions: ON_PAGE_REQUEST,
+      ...(checksCode() && { codeCheck: true }),
     };
     return kind() === 'plan'
       ? { ...shared, kind: 'plan', planContent: content() }
@@ -339,6 +372,13 @@ export function createDocTour(options: DocTourOptions) {
     toggleNote,
     isUnclear: (nodeId: string) => unclear().has(nodeId),
     toggleUnclear,
+    codeCheck,
+    setCodeCheck,
+    codeCheckUnavailable,
+    /** Whether a tour started now reads the repository too. */
+    checksCode,
+    /** Whether the tour on screen was checked against the code, whatever it found. */
+    codeChecked: () => controller.tour()?.outdated !== undefined,
     brief: () => buildBrief(tickedNotes()),
     tickedCount: () => tickedNotes().length,
   };

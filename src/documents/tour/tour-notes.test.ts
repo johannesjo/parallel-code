@@ -6,6 +6,7 @@ import {
   buildBrief,
   collectNotes,
   partsOfQuestion,
+  raisedBy,
   tickedByDefault,
   type NoteSources,
 } from './tour-notes';
@@ -38,6 +39,7 @@ const sources = (overrides: Partial<NoteSources> = {}): NoteSources => ({
     return block < 0 ? undefined : block;
   },
   pickedBlock: () => undefined,
+  outdated: [],
   ...overrides,
 });
 
@@ -242,9 +244,63 @@ describe('a question about a picked passage, answered from the document', () => 
   });
 });
 
+describe('a passage the code contradicts', () => {
+  const found = {
+    quote: 'Every device replays the op log in order.',
+    actual: 'Devices replay only the ops after their last snapshot.',
+    filePath: 'src/sync/replay.ts',
+    line: 41,
+    stop: 2,
+    heading: 'Replay',
+  };
+
+  it('is noted with the passage, what the code says and where', () => {
+    expect(collectNotes([node('a', 'The gist')], sources({ outdated: [found] }))).toEqual([
+      {
+        id: 'outdated:Every device replays the op log in order.',
+        kind: 'outdated',
+        stop: 2,
+        heading: 'Replay',
+        claim: 'Devices replay only the ops after their last snapshot.',
+        quote: 'Every device replays the op log in order.',
+        cite: { filePath: 'src/sync/replay.ts', line: 41 },
+      },
+    ]);
+  });
+
+  it('is listed with its stop, ahead of what the reader asked there', () => {
+    const roots = [
+      node('a', 'The gist'),
+      node('b', 'Sessions are reused', {
+        children: [node('b1', 'Nothing clears them', { question: 'When are sessions cleared?' })],
+      }),
+      node('c', 'Replay', {
+        children: [node('c1', 'It is not said', { question: 'How long does replay take?' })],
+      }),
+    ];
+    const notes = collectNotes(roots, sources({ outdated: [found] }));
+    expect(notes.map((note) => [note.kind, note.stop])).toEqual([
+      ['missing', 1],
+      ['outdated', 2],
+      ['missing', 2],
+    ]);
+  });
+});
+
+describe('raisedBy', () => {
+  it('says who raised a note: the guide, the reader’s question, or the reader', () => {
+    const note = { id: 'x', stop: 0, claim: 'c' };
+    expect(raisedBy({ ...note, kind: 'outdated' })).toBe('guide');
+    expect(raisedBy({ ...note, kind: 'missing' })).toBe('question');
+    expect(raisedBy({ ...note, kind: 'elsewhere' })).toBe('question');
+    expect(raisedBy({ ...note, kind: 'unclear' })).toBe('reader');
+  });
+});
+
 describe('tickedByDefault', () => {
   it('leaves out only what the document already answers', () => {
     const note = { id: 'x', stop: 0, claim: 'c' };
+    expect(tickedByDefault({ ...note, kind: 'outdated' })).toBe(true);
     expect(tickedByDefault({ ...note, kind: 'missing' })).toBe(true);
     expect(tickedByDefault({ ...note, kind: 'unclear' })).toBe(true);
     expect(tickedByDefault({ ...note, kind: 'elsewhere' })).toBe(false);
@@ -278,6 +334,25 @@ describe('buildBrief', () => {
       '1. Under "Sessions", the reader had to ask: "When are sessions cleared?". No passage answers it. Answer it where the question comes up. The tour\'s own answer, to check before using it: "Nothing clears them".',
       '2. In the document, the reader marked the passage as unclear: "The preview is armed.". Rewrite it so it reads clearly the first time.',
       '3. Under "Limits", the reader had to ask: "Why?". The document answers it in another place ("Because of the sandbox"). Say it here, or point there.',
+    ]);
+  });
+});
+
+describe('buildBrief for a passage the code contradicts', () => {
+  it('quotes the passage, says what the code says, and names the file and line', () => {
+    const brief = buildBrief([
+      {
+        id: '1',
+        kind: 'outdated',
+        stop: 2,
+        heading: 'Limits',
+        claim: 'Uploads are retried three times.',
+        quote: 'A failed upload is retried five times.',
+        cite: { filePath: 'src/limits.ts', line: 2 },
+      },
+    ]);
+    expect(brief.split('\n').slice(2)).toEqual([
+      '1. Under "Limits", the document says: "A failed upload is retried five times.". The tour\'s guide read the code and found otherwise: "Uploads are retried three times." (src/limits.ts:2). Check it there, then bring the passage in line with the code.',
     ]);
   });
 });
