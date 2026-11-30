@@ -53,7 +53,8 @@ the document.
    repository, not a folder of code, and not over an existing file), that folder becomes
    a document project, and the quick edit is removed. The original stays where it was and
    no longer receives changes. Agents in a quick edit see only the copied document, not the
-   files around the original.
+   files around the original. The one exception is a tour with **Check against the code**
+   ticked: it reads the repository the original lies in, and changes nothing there.
 3. The workspace opens as a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The side-panel icon in the header shows or hides it and remembers your choice per project; hiding keeps the agent session mounted. A manually resized width is remembered.
    The workspace has one header bar: the project name, the **Document** / **History** tabs and
@@ -248,14 +249,35 @@ the document.
     **Take Tour** has it written in the background, and once it is ready opens the text
     in a read-only view for the tour. **Improve the document** there puts the notes into
     the task's prompt. A plan is toured whatever its length.
+    **Check against the code**, beside **Tour**, has the next tour read the project's
+    files as well. It is off until you tick it, and a tour with it is a larger, costlier
+    run. What the document says and the code contradicts is then listed in the notes as
+    **Out of date**, with what the code says and the file and line. While it is on, an
+    answer may also come from the code and names its file and line under the answer.
+    Every file and line is looked up in the real file before it is shown: one that has
+    moved is shown where it is now, one that is not there is left out. It needs Claude
+    Code or Codex under Settings → _Ask about code_. Ticking it has a tour that was
+    written without the check written again; unticking it keeps the checked one.
+    In a quick edit the code is read in the repository the original lies in, not in the
+    private copy. Where no code lies beside the document (a folder of writing, or a
+    quick edit of a file outside any repository) the box cannot be ticked, so a check
+    that had nothing to read never reports the document as up to date. A repository
+    that is your home folder, or holds it, is never read either.
+    After a tour, its route stays along the right edge of the document. A pin there
+    starts the tour again at that stop, at no new run, until the document changes.
     What the reading turns up about the document is collected as **notes**: a question
     you had to ask that no passage answers, one the document answers in another place,
     and every stop you mark **Unclear in the doc**. The notes button at the foot of the
     route lists them, each with a tick. The copy button copies the ticked notes as a
     brief for any agent; **Improve the document** opens Rewrite on the whole document
     with that brief, so the changes come back as proposals to review, as any rewrite
-    does. Notes are kept with their tour: ending the tour and starting it again brings
-    them back, a tour written anew starts without them.
+    does. Each note says who raised it: the guide, your question, or you. Notes, unclear
+    marks and ticks are saved with the document and offered again on the next tour of the
+    same text, also after closing the document or the app, marked **from an earlier
+    tour**. A saved file and line is looked up again first. While the code cannot be
+    found, saved notes that name a file and line are kept as they are and not offered.
+    Once the document reads differently, its saved notes are no longer offered. A
+    task's tour saves no notes.
 
 ### How it works
 
@@ -368,6 +390,10 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   carry records written elsewhere. Worktree paths, branch names and commit hashes are
   validated against what this app would have produced before they reach git or the
   filesystem; a record that fails is ignored.
+- **Tour notes stay on this machine.** They are kept in `.parallel/tour-notes.json`
+  (`version: 1`), one entry per document with a fingerprint of the text they were raised
+  on. Unlike the comments, the file is not committed with the document: it is listed in
+  `.git/info/exclude`, like the run logs.
 - **Compare view** renders base and candidates with the same renderer, marks changed,
   added and removed blocks at block granularity, navigates by changed block, and hides
   agent identity until you toggle _Show agents_. _Source diff_ swaps the rendering for the

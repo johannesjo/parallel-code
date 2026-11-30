@@ -152,6 +152,41 @@ line, how far to scroll, where the pins sit), `create-tour-frame.ts` keeps it on
 passage while the document scrolls or re-renders, and `tour-notes.ts` turns the
 reader's questions and unclear marks into the brief a rewrite starts from.
 
+In a document workspace a tour can also be checked against the code. The choice
+is `codeCheck` on the tour input, off unless **Check against the code** is ticked;
+with it the request runs as `understand-code`, which may read the repository, and
+asks for an `outdated` list beside the cards, and every answer may carry a `cite`.
+Nothing the model names is shown unchecked: `src/lib/tour-citations.ts` sends each
+file, line and quoted line to `verify_tour_citations`
+(`electron/ipc/tour-citations.ts`), which reads only inside the worktree and
+answers with the line the quoted code is really on, or none. A report or citation
+without a line is dropped. A tour written without the check does not stand in for
+one asked to check; the other way round it does.
+
+The folder a check reads is `codeFolder` on the tour's options, not always the
+project folder: a quick edit's project is a private copy holding the document alone.
+The workspace asks `document_code_folder` (`electron/documents/code-folder.ts`),
+which answers with a document project's own folder, with the repository a quick
+edit's original lies in, or with none where no code is found, the lookup fails, or
+the folder is the home folder or holds it. With none the check is not offered, and
+saved notes that cite code are left unread and unsaved, as they are when their check
+fails: the code may only be out of reach. Until the answer is in, no saved notes are
+read. A tour without the check still runs in the project folder.
+
+`create-tour-marks.ts` holds what the reader marked and ticked, by what each note
+is about, not by the tour that raised it. A document workspace passes
+`keepsNotes`, and the notes are then saved through `load_document_tour_notes` and
+`save_document_tour_notes` (`electron/documents/tour-notes.ts`) in
+`.parallel/tour-notes.json`, one entry per document with a fingerprint of its
+text. They are read when a tour starts, offered only for the same text, and their
+citations are checked again first. If that check fails, nothing is offered and
+nothing is written over the file.
+
+`peek()` on the tour controller tells which finished tour `open()` would show,
+without showing or dropping it. The document workspace uses it for the route
+before the tour (`TourRoute.tsx`): the rail in its preview mode, where a pin
+starts the tour at its stop.
+
 The concept behind it, and what of it is still open, is in
 `docs/document-tours-concept.md`.
 
@@ -161,15 +196,12 @@ The concept behind it, and what of it is still open, is in
 - Saving, reworking or copying a tour played on a document or plan. Those live in
   the dialog, which a task's plan or document no longer opens; a `.tour.md` saved
   earlier still opens there.
-- Keeping the notes of a tour played on a document. They go with the tour, when the
-  document changes or its view closes; the unclear marks go already when another
-  document is toured in between.
-- On a document, notes the guide raises itself by checking the document against the
-  code (out of date), and with them a line on each note saying who raised it. Today
-  every note comes from the reader's own question or mark.
-- On a document, answers that cite a file and line in the code. An answer is backed by
-  a passage of the document or says that none backs it.
-- On a document, showing the route before a tour is started, to start at a chosen stop.
+- Carrying a document's saved notes over to a changed text. They are offered for the
+  text they were raised on and replaced by the next note on the new one.
+- Showing the route before a tour after a restart or in a newly opened document view.
+  The route is that of the tour kept in memory, and the tour itself is not saved.
+- In a task's tour of its plan or document: the check against the code, saved notes
+  and the route before the tour. Those are in the document workspace only.
 - Letting the agent add answers under a given card through MCP.
 - Showing two cards side by side.
 - Reloading an open tour when its file changes on disk; reopening it reads the
