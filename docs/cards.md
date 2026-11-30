@@ -49,7 +49,7 @@ Every value is validated against its slot and clipped; malformed values are drop
 
 **Add-up mode** (`items` only): each run's items are prepended and tagged with the turn number the run belongs to (a manual re-run uses the current turn). An item whose text matches an existing one, ignoring case and surrounding whitespace, is not added again and keeps its first tag. The cap is per slot per task: older items beyond 20 are dropped. The card shows the newest few and "+ N earlier", which opens the rest and then offers "Show fewer". Every other slot is replaced on each run.
 
-Each slot shows under its label. A card's only slot shows without one when it is a list (`items`, `checklist`, `status`) or `text`, since the card's name already says it ("Decisions" over "Decisions"); a lone `line`, `score` or `stat` keeps its label, which says what the short value is (`showsSlotLabel`, `src/lib/card-display.ts`).
+Each slot shows under its label. A card's only slot shows without one when it is a list (`items`, `checklist`, `status`) or `text`, since the card's name already says it ("Decisions" over "Decisions"); a lone `line`, `score` or `stat` keeps its label, which says what the short value is, unless the label is the card's name ("Goal" over "Goal") (`showsSlotLabel`, `src/lib/card-display.ts`).
 
 Any slot can be set to `hidden` (editor: **Show in card** unticked): it still fills, can be pinned and is read by Finish, but the card body leaves it out. Confidence keeps its findings, changes, key line and question that way, since the Finish review shows them in full.
 
