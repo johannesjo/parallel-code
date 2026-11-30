@@ -255,6 +255,23 @@ describe('a document tour in a task', () => {
     expect(prompts()).toHaveLength(1);
   });
 
+  it('writes the tour again when the text changed since, never playing the old one on it', async () => {
+    const { host } = mountTask();
+    host.request(SYNC);
+    await finishRun();
+
+    // The agent rewrote the document between the two clicks.
+    host.request({
+      ...SYNC,
+      content: SYNC.content.replace('never whole files', 'not whole files'),
+    });
+    await flush();
+
+    expect(view()).toBeNull();
+    expect(prompts()).toHaveLength(2);
+    expect(prompts()[1]).toContain('not whole files');
+  });
+
   it('hands its notes to the task as a request that names the document, and steps aside', async () => {
     const { host, onImprove } = await openTour();
     button('Next').click();

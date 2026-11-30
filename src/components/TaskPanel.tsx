@@ -1383,7 +1383,11 @@ export function TaskPanel(props: TaskPanelProps) {
       <Show when={docTour.toured()}>
         <TaskTourDialog
           host={docTour}
-          onImprove={(request) => referenceTourCard(props.task.id, request)}
+          onImprove={(request) => {
+            // The prompt lies behind the plan viewer too, when the tour was started in it.
+            setPlanFullscreen(false);
+            referenceTourCard(props.task.id, request);
+          }}
           zIndex={1450}
         />
       </Show>

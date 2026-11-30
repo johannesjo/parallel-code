@@ -19,6 +19,7 @@ import {
   setTaskFocusedPanel,
   setShowCards,
   setActiveTask,
+  referenceTourCard,
 } from '../store/store';
 import { GIST_LABEL } from '../lib/understanding-tour';
 import type { Task } from '../store/types';
@@ -80,6 +81,7 @@ vi.mock('../store/store', () => {
     openCanvasMindMap: vi.fn(),
     openCanvasBrowser: vi.fn(),
     openCanvasDocument: vi.fn(),
+    referenceTourCard: vi.fn(),
     showNotification: vi.fn(),
     registerAction: vi.fn(),
     unregisterAction: vi.fn(),
@@ -195,7 +197,11 @@ vi.mock('./DiffViewerDialog', () => ({
     </div>
   ),
 }));
-vi.mock('./PlanViewerDialog', () => ({ PlanViewerDialog: () => null }));
+vi.mock('./PlanViewerDialog', () => ({
+  PlanViewerDialog: (props: { open: boolean }) => (
+    <div class="test-plan-viewer" data-open={props.open} />
+  ),
+}));
 vi.mock('./EditProjectDialog', () => ({ EditProjectDialog: () => null }));
 vi.mock('./TaskTitleBar', () => ({
   TaskTitleBar: (props: { onFinish: () => void }) => (
@@ -214,6 +220,9 @@ vi.mock('./TaskNotesBody', async (importOriginal) => ({
       <textarea class="test-notes" />
       <button class="test-plan-tour" onClick={() => props.onPlanTour()}>
         Take Tour
+      </button>
+      <button class="test-plan-fullscreen" onClick={() => props.onPlanFullscreen()}>
+        Fullscreen
       </button>
       <Show when={props.task.agentTour}>
         <button class="test-agent-tour" onClick={() => props.onAgentTour?.()}>
@@ -253,7 +262,11 @@ vi.mock('../documents/tour/TaskTourDialog', () => ({
       data-open={props.host.tour.active()}
       data-subject={props.host.tour.controller.subject()}
       data-kind={props.host.tour.controller.kind() ?? ''}
-    />
+    >
+      <button class="test-page-tour-improve" onClick={() => props.onImprove('Improve the plan.')}>
+        Improve the document
+      </button>
+    </div>
   ),
 }));
 vi.mock('./TaskChangedFilesSection', () => ({
@@ -323,6 +336,7 @@ afterEach(() => {
   document.body.replaceChildren();
   channels.length = 0;
   vi.mocked(showNotification).mockClear();
+  vi.mocked(referenceTourCard).mockClear();
   vi.mocked(invoke).mockReset();
   vi.mocked(invoke).mockResolvedValue(undefined);
   vi.useRealTimers();
@@ -843,6 +857,27 @@ it('keeps a plan tour while browsing commits and drops it when the task changes'
   await flush();
   expect(channels).toHaveLength(2);
   expect((await pageTour()).open).toBe('false');
+});
+
+it('steps the plan viewer aside too when a tour started in it hands its notes to the prompt', async () => {
+  const { click, pageTour, container } = mountPlanTask();
+  const planViewer = () =>
+    expectDefined(container.querySelector<HTMLElement>('.test-plan-viewer')).dataset;
+
+  click('.test-plan-fullscreen');
+  click('.test-plan-tour');
+  await flush();
+  finishTourStream();
+  await flush();
+  click('.test-plan-tour');
+  await pageTour();
+  expect(planViewer().open).toBe('true');
+
+  click('.test-page-tour-improve');
+
+  expect(referenceTourCard).toHaveBeenCalledExactlyOnceWith('task', 'Improve the plan.');
+  // The prompt the notes went to lies behind the plan viewer as well.
+  expect(planViewer().open).toBe('false');
 });
 
 // The same holds for a tour shown as cards, here the one an agent published.
