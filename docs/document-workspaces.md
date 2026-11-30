@@ -244,6 +244,10 @@ the document.
     workspace drops it. A tour ends when the editor, the composer or a review takes the
     document, or when the document itself changes; the next tour is then written from
     the new text. While a dialog such as Settings is open, the tour waits behind it.
+    A task plays the same tour for its plan and for a Markdown document on its canvas:
+    **Take Tour** has it written in the background, and once it is ready opens the text
+    in a read-only view for the tour. **Improve the document** there puts the notes into
+    the task's prompt. A plan is toured whatever its length.
     What the reading turns up about the document is collected as **notes**: a question
     you had to ask that no passage answers, one the document answers in another place,
     and every stop you mark **Unclear in the doc**. The notes button at the foot of the

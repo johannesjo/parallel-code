@@ -10,6 +10,36 @@
   font: 400 13px/1.5 var(--font-ui);
 }
 
+/* ---- a task's tour view: the document on its own, for the tour to play on ---- */
+
+.task-tour-head {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px 8px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.task-tour-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font: 500 13px/1.5 var(--font-ui);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The prose sizes itself to this column, as it does in a document workspace. */
+.task-tour-page {
+  container-type: inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 /* ---- spotlight and leader line ---- */
 
 /* Clipped to the document pane, so the tour dims the document and nothing else. */

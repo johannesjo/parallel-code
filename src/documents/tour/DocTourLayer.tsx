@@ -22,6 +22,11 @@ interface LayerProps {
   blockElement: (index: number) => HTMLElement | null;
   /** Hands the notes' brief to whatever rewrites the document. */
   onImprove: (brief: string) => void;
+  /**
+   * Where the layer is put instead of the window's body: the dialog showing the
+   * document, whose focus trap would otherwise keep Tab out of the balloon.
+   */
+  mount?: HTMLElement;
 }
 
 /** The words selected inside one block; empty when the selection reaches beyond it. */
@@ -118,7 +123,7 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
     };
   };
   return (
-    <Portal>
+    <Portal mount={props.mount}>
       <div class="doc-tour">
         <Show when={frame()}>
           {(f) => (

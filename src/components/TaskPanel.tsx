@@ -97,9 +97,14 @@ import {
 import { parseAgentTour } from '../lib/understanding-tour';
 import { isTourFilePath, parseTourFile } from '../lib/tour-file';
 import { UnderstandingTourDialog } from './UnderstandingTourDialog';
+import { createTaskDocTour } from '../documents/tour/create-task-doc-tour';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
 import { createPrInOneClick, oneClickPrStep } from './one-click-pr';
 
+// Lazy: the document viewer and its styles only load once a task asks for a document tour.
+const TaskTourDialog = lazy(() =>
+  import('../documents/tour/TaskTourDialog').then((m) => ({ default: m.TaskTourDialog })),
+);
 // Lazy: d3 and the graph editors only load once a task opens one of these tabs.
 const TaskMindMap = lazy(() => import('./TaskMindMap').then((m) => ({ default: m.TaskMindMap })));
 const TaskReasoningGraphHost = lazy(() =>
@@ -205,6 +210,13 @@ export function TaskPanel(props: TaskPanelProps) {
     onError: (message) => showNotification(`Tour failed: ${message}`),
   });
   const [understandingOpen, setUnderstandingOpen] = createSignal(false);
+  // A plan or document is toured on its own page; the cards above keep the
+  // tours that have no page to play on: an agent's, a code file's, a saved one.
+  const docTour = createTaskDocTour({
+    taskName: () => props.task.name,
+    worktreePath: () => props.task.worktreePath,
+    notify: showNotification,
+  });
   const tourBranchName = () =>
     store.taskGitStatus[props.task.id]?.current_branch ?? props.task.branchName;
   const diffBaseBranch = () =>
@@ -267,11 +279,14 @@ export function TaskPanel(props: TaskPanelProps) {
   const understandingIdentity = createMemo(() =>
     JSON.stringify([props.task.id, props.task.projectId, props.task.worktreePath]),
   );
-  createEffect(() => {
-    void understandingIdentity();
-    understanding.reset();
-    setUnderstandingOpen(false);
-  });
+  // `on`, so that only a change of identity resets: resetting reads the tours' own state.
+  createEffect(
+    on(understandingIdentity, () => {
+      understanding.reset();
+      setUnderstandingOpen(false);
+      docTour.reset();
+    }),
+  );
   /**
    * Shows the tour the agent published through the tour_publish MCP tool. Card
    * validation lives in the renderer, so a malformed publish is reported here
@@ -349,12 +364,10 @@ export function TaskPanel(props: TaskPanelProps) {
     ),
   );
   const openPlanTour = () =>
-    startOrOpenTour({
+    docTour.request({
       kind: 'plan',
-      taskName: props.task.name,
-      worktreePath: props.task.worktreePath,
-      planContent: props.task.planContent ?? '',
       subject: planTourSubject(props.task),
+      content: props.task.planContent ?? '',
     });
   const openFileTour = (filePath: string) =>
     startOrOpenTour({
@@ -407,19 +420,13 @@ export function TaskPanel(props: TaskPanelProps) {
       openPlanTour();
       return;
     }
-    const { worktreePath, name: taskName } = props.task;
     void invoke<DocumentSnapshot>(IPC.ReadDocument, {
-      projectRoot: worktreePath,
+      projectRoot: props.task.worktreePath,
       documentPath: path,
     })
       .then((snapshot) => {
         if (snapshot.missing) throw new Error('the file is not in the worktree');
-        const content = snapshot.content;
-        startOrOpenTour(
-          kind === 'plan'
-            ? { kind, taskName, worktreePath, planContent: content, subject: path }
-            : { kind, taskName, worktreePath, content, subject: path },
-        );
+        docTour.request({ kind, subject: path, content: snapshot.content });
       })
       .catch((error: unknown) => showNotification(`Could not read ${path}: ${errMessage(error)}`));
   };
@@ -756,7 +763,7 @@ export function TaskPanel(props: TaskPanelProps) {
       isActive={props.isActive}
       reasoning={reasoningGraphEl()}
       mindmap={mindMapEl()}
-      understanding={understanding}
+      understanding={docTour.tour.controller}
       onTakeTour={openDocumentTour}
     />
   );
@@ -766,6 +773,7 @@ export function TaskPanel(props: TaskPanelProps) {
       agentId={firstAgentId()}
       onPlanFullscreen={() => setPlanFullscreen(true)}
       understanding={understanding}
+      planTour={docTour.tour.controller}
       onPlanTour={openPlanTour}
       onAgentTour={openAgentTour}
     />
@@ -1372,6 +1380,13 @@ export function TaskPanel(props: TaskPanelProps) {
         changes={tourChangesLink()}
         zIndex={1450}
       />
+      <Show when={docTour.toured()}>
+        <TaskTourDialog
+          host={docTour}
+          onImprove={(request) => referenceTourCard(props.task.id, request)}
+          zIndex={1450}
+        />
+      </Show>
     </div>
   );
 }

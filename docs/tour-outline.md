@@ -134,8 +134,11 @@ folders.
 
 ## On the document itself
 
-In a document workspace the same cards play on the rendered document instead of
-in the dialog (`docs/document-workspaces.md`, **Take a tour**). Nothing about the
+A tour of a document or a plan plays on the rendered text instead of in the
+dialog (`docs/document-workspaces.md`, **Take a tour**): in a document workspace
+on the page itself, in a task in a read-only view of the text that **Take Tour**
+opens (`TaskTourDialog`). The dialog keeps the tours with no page to play on: a
+code file's, an agent's, and a saved `.tour.md`. Nothing about the
 card format changes: a stop is anchored by the card's `source` quote, which the
 tour request asks for on every card, and the request for an answer on every card
 the document backs, so an answer without one is shown as not backed by the document. `quote-locator.ts` finds the quote in the
@@ -155,6 +158,9 @@ The concept behind it, and what of it is still open, is in
 ## Not done yet
 
 - Editing cards or the outline in the app; the saved file can be edited instead.
+- Saving, reworking or copying a tour played on a document or plan. Those live in
+  the dialog, which a task's plan or document no longer opens; a `.tour.md` saved
+  earlier still opens there.
 - Keeping the notes of a tour played on a document. They go with the tour, when the
   document changes or its view closes; the unclear marks go already when another
   document is toured in between.

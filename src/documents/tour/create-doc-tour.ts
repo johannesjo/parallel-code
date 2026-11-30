@@ -3,6 +3,7 @@ import { TOUR_MIN_DOCUMENT_CHARS } from '../../../electron/shared/understanding-
 import {
   createUnderstandingTour,
   type UnderstandingTourInput,
+  type UnderstandingTourOptions,
 } from '../../lib/create-understanding-tour';
 import type { TourNode } from '../../lib/tour-tree';
 import { nearestHeading, type DocumentBlock } from '../markdown-blocks';
@@ -32,6 +33,10 @@ export interface DocTourOptions {
   isHtml: () => boolean;
   /** True while something else has the document: an editor, the composer, a review. */
   blocked: () => boolean;
+  /** A task's own plan is toured as its plan, whatever its length; anything else as a document. */
+  kind?: () => 'plan' | 'document';
+  /** For a host that has the tour written behind its entry button: told when it is there, or failed. */
+  hooks?: Pick<UnderstandingTourOptions, 'onReady' | 'onError'>;
 }
 
 /** Longest quote of a picked passage sent along with the reader's question. */
@@ -74,7 +79,11 @@ function pageText(blocks: readonly DocumentBlock[], texts: readonly string[]): s
  * in the rendered document and what the reading turned up about the document.
  */
 export function createDocTour(options: DocTourOptions) {
-  const controller = createUnderstandingTour({ answerRule: `${QUOTED_ANSWERS} ${PLAIN_CARDS}` });
+  const controller = createUnderstandingTour({
+    ...options.hooks,
+    answerRule: `${QUOTED_ANSWERS} ${PLAIN_CARDS}`,
+  });
+  const kind = () => options.kind?.() ?? 'document';
   const [active, setActive] = createSignal(false);
   const [pick, setPick] = createSignal<TourPick | null>(null);
   const [view, setView] = createSignal<'stops' | 'notes'>('stops');
@@ -176,22 +185,36 @@ export function createDocTour(options: DocTourOptions) {
   const tickedNotes = () => notes().filter(isTicked);
 
   function input(): UnderstandingTourInput {
-    return {
-      kind: 'document',
+    const shared = {
       taskName: options.projectName(),
       worktreePath: options.projectPath(),
-      content: content(),
       subject: options.documentPath(),
       instructions: ON_PAGE_REQUEST,
     };
+    return kind() === 'plan'
+      ? { ...shared, kind: 'plan', planContent: content() }
+      : { ...shared, kind: 'document', content: content() };
   }
 
   /** Why no tour can start; empty when one can. */
   function unavailable(): string {
     if (options.source() === null) return 'There is no document to tour.';
-    if (content().length < TOUR_MIN_DOCUMENT_CHARS) return 'This document is too short for a tour.';
+    if (kind() === 'document' && content().length < TOUR_MIN_DOCUMENT_CHARS)
+      return 'This document is too short for a tour.';
     if (options.blocked()) return 'Close the editor, composer or review first.';
     return '';
+  }
+
+  /**
+   * Has the tour written without showing it, for a host that plays it from its
+   * entry button once it is there. True when it is ready to play.
+   */
+  function prepare(): boolean {
+    if (unavailable()) return false;
+    const request = input();
+    if (controller.open(request)) return true;
+    void controller.generate(request);
+    return false;
   }
 
   /** Enters the tour at once; its cards arrive when they are generated. */
@@ -202,8 +225,7 @@ export function createDocTour(options: DocTourOptions) {
       setView('stops');
       setActive(true);
     });
-    const request = input();
-    if (!controller.open(request)) void controller.generate(request);
+    prepare();
   }
 
   function stop(): void {
@@ -294,6 +316,7 @@ export function createDocTour(options: DocTourOptions) {
   return {
     controller,
     active,
+    prepare,
     start,
     stop,
     back,

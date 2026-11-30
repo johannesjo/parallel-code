@@ -52,6 +52,9 @@ Built, for Markdown documents and whole HTML pages:
   and a passage marked unclear.
 - **Improve the document**, which hands the ticked notes to the existing Rewrite composer. The
   changes come back through the existing review of proposals.
+- The same tour in a task, for its plan and for a Markdown document on its canvas. **Take Tour**
+  opens the text in a read-only view for the tour to play on, and **Improve the document** puts
+  the notes into the task's prompt, for its agent.
 
 Not built:
 
@@ -63,6 +66,8 @@ Not built:
 - **The route before the tour.** The rail appears once a tour runs, so a tour cannot start at a
   chosen stop.
 - **Diagrams in a balloon.** The tour and every answer are asked for plain cards.
+- **Keeping a tour.** A tour played on the page cannot be saved to a `.tour.md` file, reworked
+  or copied, which the card tour it replaced in a task could.
 
 ## How it is built, against the plan
 
@@ -89,8 +94,10 @@ Not built:
 1. **The balloon follows the theme.** First built as a white balloon on the dark page, the one
    loud element. That read as a foreign body in a dark theme, so the balloon is now the app's
    tour card: dark in a dark theme, with a border and shadow to lift it off the dimmed page.
-2. **One tour feature.** Tours of a document play on the page; tours of code changes keep the
-   cards until diffs get the same treatment.
+2. **One tour for documents.** A document or a plan is toured on its own text everywhere: in a
+   document workspace on the page being worked on, in a task in a read-only view of it. A code
+   change has its tour beside the diff already. Cards remain for what has no page to play on: a
+   code file's tour, an agent's, and a saved one.
 3. **Notes are automatic.** A question the document could not answer becomes a note that is
    ticked for the rewrite and can be unticked. One the document answers elsewhere is listed
    unticked. The reader stays in charge at review time, where each change is kept or discarded.

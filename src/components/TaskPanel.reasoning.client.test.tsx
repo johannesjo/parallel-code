@@ -27,6 +27,7 @@ import { UNCOMMITTED_SELECTION } from './CommitNavBar';
 import type { DiffViewerDialog } from './DiffViewerDialog';
 import type { TaskNotesBody } from './TaskNotesBody';
 import type { UnderstandingTourDialog } from './UnderstandingTourDialog';
+import type { TaskTourDialog } from '../documents/tour/TaskTourDialog';
 
 // Understanding tours stream through Channel, so the panel's ipc mock provides one.
 const fileInventory = vi.hoisted(() => ({
@@ -242,6 +243,17 @@ vi.mock('./UnderstandingTourDialog', () => ({
         file-0.ts:12
       </button>
     </div>
+  ),
+}));
+// The tour view of a plan or document: what it shows of the tour it was handed.
+vi.mock('../documents/tour/TaskTourDialog', () => ({
+  TaskTourDialog: (props: ComponentProps<typeof TaskTourDialog>) => (
+    <div
+      class="test-page-tour"
+      data-open={props.host.tour.active()}
+      data-subject={props.host.tour.controller.subject()}
+      data-kind={props.host.tour.controller.kind() ?? ''}
+    />
   ),
 }));
 vi.mock('./TaskChangedFilesSection', () => ({
@@ -665,34 +677,45 @@ function mountPlanTask() {
       expectDefined(container.querySelector<HTMLButtonElement>(selector)).click(),
     tourState: () =>
       expectDefined(container.querySelector<HTMLElement>('.test-understanding')).dataset,
+    /** The plan's tour view, which loads on the first request for a tour. */
+    pageTour: async () =>
+      (
+        await vi.waitFor(() =>
+          expectDefined(container.querySelector<HTMLElement>('.test-page-tour')),
+        )
+      ).dataset,
   };
 }
 
-it('generates a plan tour in the background and opens it on the next click', async () => {
-  const { click, tourState } = mountPlanTask();
+it('generates a plan tour in the background and plays it on the plan on the next click', async () => {
+  const { click, tourState, pageTour, container } = mountPlanTask();
 
-  expect(tourState().subject).toBe('');
-  expect(tourState().open).toBe('false');
+  // Nothing of the tour view exists before a tour is asked for.
+  expect(container.querySelector('.test-page-tour')).toBeNull();
 
   click('.test-plan-tour');
+  const page = await pageTour();
   await flush();
-  // Generation runs behind the panel: the dialog stays closed.
-  expect(tourState().subject).toBe('plan.md');
-  expect(tourState().kind).toBe('plan');
-  expect(tourState().open).toBe('false');
+  // Generation runs behind the panel: the plan's tour view stays closed.
+  expect(page.subject).toBe('plan.md');
+  expect(page.kind).toBe('plan');
+  expect(page.open).toBe('false');
   expect(showNotification).not.toHaveBeenCalled();
 
   finishTourStream();
   await flush();
   expect(showNotification).toHaveBeenCalledWith('Tour ready: plan.md');
-  expect(tourState().open).toBe('false');
+  expect(page.open).toBe('false');
 
   click('.test-plan-tour');
-  expect(tourState().open).toBe('true');
+  expect(page.open).toBe('true');
+  // A plan plays on its own page; the cards are for tours that have none.
+  expect(tourState().open).toBe('false');
+  expect(tourState().subject).toBe('');
 });
 
-it('reports a failed tour without opening the dialog', async () => {
-  const { click, tourState } = mountPlanTask();
+it('reports a failed tour without opening it', async () => {
+  const { click, tourState, pageTour } = mountPlanTask();
 
   click('.test-plan-tour');
   await flush();
@@ -700,6 +723,7 @@ it('reports a failed tour without opening the dialog', async () => {
   channels[0]?.onmessage?.({ type: 'done', exitCode: 0 });
   await flush();
 
+  expect((await pageTour()).open).toBe('false');
   expect(tourState().open).toBe('false');
   expect(vi.mocked(showNotification).mock.calls[0][0]).toContain('Tour failed:');
 });
@@ -797,18 +821,41 @@ it('reports a published tour with a card the validator rejects', () => {
 
 // A plan tour survives diff navigation: its identity is the task, not the diff.
 it('keeps a plan tour while browsing commits and drops it when the task changes', async () => {
-  const { setTask, click, tourState } = mountPlanTask();
+  const { setTask, click, pageTour, container } = mountPlanTask();
 
   click('.test-plan-tour');
   await flush();
   finishTourStream();
   await flush();
   click('.test-plan-tour');
-  expect(tourState().subject).toBe('plan.md');
+  const page = await pageTour();
+  expect(page.subject).toBe('plan.md');
+  expect(page.open).toBe('true');
+
+  click('.test-diff-select');
+  expect(page.subject).toBe('plan.md');
+  expect(page.open).toBe('true');
+
+  setTask('id', 'task-2');
+  // The view goes with the tour it showed, and the next click writes a new one.
+  expect(container.querySelector('.test-page-tour')).toBeNull();
+  click('.test-plan-tour');
+  await flush();
+  expect(channels).toHaveLength(2);
+  expect((await pageTour()).open).toBe('false');
+});
+
+// The same holds for a tour shown as cards, here the one an agent published.
+it('keeps a card tour while browsing commits and drops it when the task changes', () => {
+  const card = { label: 'KEY DECISION', title: 'One idea', body: 'Body text.' };
+  const { setTask, click, tourState } = mountPlanTask();
+
+  setTask('agentTour', { revision: 1, payload: { subject: 'the bug', gist: card, cards: [card] } });
+  expect(tourState().subject).toBe('the bug');
   expect(tourState().open).toBe('true');
 
   click('.test-diff-select');
-  expect(tourState().subject).toBe('plan.md');
+  expect(tourState().subject).toBe('the bug');
   expect(tourState().open).toBe('true');
 
   setTask('id', 'task-2');
