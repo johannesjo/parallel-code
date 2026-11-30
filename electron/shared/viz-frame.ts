@@ -47,7 +47,6 @@ const BRIDGE = `(() => {
   const listeners = new Set();
   const pending = new Map();
   let data = null;
-  let css = '';
   let nextId = 1;
   let loaded = false;
   const post = (message) => parent.postMessage({ pcViz: 1, ...message }, '*');
@@ -87,22 +86,29 @@ const BRIDGE = `(() => {
       [...listeners].forEach(tell);
     } else if (message.type === 'result') settle(message);
     else if (message.type === 'load' && !loaded) load(message.html, message.css);
+    else if (message.type === 'style' && typeof message.css === 'string') kit.style(message.css);
   };
   const listen = () => {
     addEventListener('message', onMessage);
     addEventListener('keydown', onKey);
   };
-  const load = (html, styles) => {
+  const load = (html, css) => {
     loaded = true;
-    // Before the page's own code runs, which may build a card at once.
-    if (typeof styles === 'string') css = styles;
     document.open();
     // document.open() drops every listener on the window, these two included.
     listen();
+    // Held before the page's own code runs, which may build a card at once.
+    if (typeof css === 'string') kit.style(css);
     document.write(html);
     document.close();
+    // A page that only uses the classes has built no card to add them.
+    kit.style();
   };
   const openTask = (taskId) => act('openTask', { taskId });
+  const kit = (${VIZ_UI_KIT})({
+    openTask,
+    projects: () => (data && data.projects) || [],
+  });
   window.parallelCode = Object.freeze({
     getData: () => data,
     onData: (listener) => {
@@ -116,11 +122,7 @@ const BRIDGE = `(() => {
     sendMessage: (taskId, text) => act('sendMessage', { taskId, text }),
     newTask: (options) => act('newTask', { ...options }),
     openNewTask: (options) => act('openNewTask', { ...options }),
-    ui: (${VIZ_UI_KIT})({
-      openTask,
-      projects: () => (data && data.projects) || [],
-      css: () => css,
-    }),
+    ui: kit.ui,
   });
   listen();
   post({ type: 'ready' });

@@ -56,6 +56,7 @@ import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
 import { TaskBranchAdoptionBanner } from './TaskBranchAdoptionBanner';
 import { TaskSuperProductivityBanner } from './TaskSuperProductivityBanner';
 import { TaskSuggestionCards } from './TaskSuggestionCards';
+import { VisualizationOfferCard } from './VisualizationOfferCard';
 import { TaskNotesBody, notesMinHeight } from './TaskNotesBody';
 import { TaskChangedFilesSection } from './TaskChangedFilesSection';
 import { isCommitHashSelection, type CommitSelection } from './CommitNavBar';
@@ -704,6 +705,7 @@ export function TaskPanel(props: TaskPanelProps) {
         />
       </div>
       <TaskSuggestionCards task={props.task} />
+      <VisualizationOfferCard task={props.task} />
     </div>
   );
   const shellSectionEl = (

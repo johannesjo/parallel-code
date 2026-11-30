@@ -7,7 +7,7 @@ export interface VizFrameHostOptions {
   frame: Pick<HTMLIFrameElement, 'contentWindow'>;
   /** The visualization's page, written into the frame once it says it is ready. */
   html: string;
-  /** The stylesheet of the cards the page may build, sent along with it. */
+  /** The stylesheet of the cards and controls the page may use, sent along with it. */
   css: string;
   onAction(action: VizAction): Promise<unknown>;
   onClose(): void;
@@ -25,6 +25,8 @@ const MESSAGES_PER_SECOND = 200;
 export interface VizFrameHost {
   /** Sends the latest data; data from before the page loaded reaches it on load. */
   sendData(snapshot: VizSnapshot): void;
+  /** Sends the stylesheet again after the app's theme changed; sent with the page if not loaded. */
+  sendCss(css: string): void;
   dispose(): void;
 }
 
@@ -36,6 +38,7 @@ export interface VizFrameHost {
 export function connectVizFrame(options: VizFrameHostOptions): VizFrameHost {
   let loaded = false;
   let latest: VizSnapshot | undefined;
+  let css = options.css;
   // '*' because a sandboxed frame has no origin to name. The frame cannot
   // leave its page (see guardFrameNavigation), so nothing else can be listening.
   const post = (message: Record<string, unknown>) =>
@@ -62,7 +65,7 @@ export function connectVizFrame(options: VizFrameHostOptions): VizFrameHost {
     // A page that says "ready" again gets nothing: it is already loaded.
     if (loaded) return;
     loaded = true;
-    post({ type: 'load', html: options.html, css: options.css });
+    post({ type: 'load', html: options.html, css });
     if (latest) post({ type: 'data', data: latest });
   };
   window.addEventListener('message', onMessage);
@@ -70,6 +73,11 @@ export function connectVizFrame(options: VizFrameHostOptions): VizFrameHost {
     sendData(snapshot) {
       latest = snapshot;
       if (loaded) post({ type: 'data', data: snapshot });
+    },
+    sendCss(next) {
+      if (next === css) return;
+      css = next;
+      if (loaded) post({ type: 'style', css });
     },
     dispose: () => window.removeEventListener('message', onMessage),
   };

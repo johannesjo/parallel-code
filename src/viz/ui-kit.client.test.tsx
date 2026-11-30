@@ -24,10 +24,18 @@ const asking = {
   agents: [{ name: 'Claude Code' }, { name: 'Claude Code' }, { name: 'Codex' }],
 };
 
+type Made = { ui: Kit; style(css?: string): void };
+
 /** The kit as the frame builds it, around stand-ins for the page's own action and data. */
+function makeKitWithStyle(openTask: (taskId: string) => Promise<unknown>): Made {
+  const create = new Function(`return ${VIZ_UI_KIT}`)() as (deps: unknown) => Made;
+  const made = create({ openTask, projects: () => [SHOP] });
+  made.style('.pc-card { order: 1; }');
+  return made;
+}
+
 function makeKit(openTask: (taskId: string) => Promise<unknown> = async () => undefined): Kit {
-  const create = new Function(`return ${VIZ_UI_KIT}`)() as (deps: unknown) => Kit;
-  return create({ openTask, projects: () => [SHOP], css: () => '.pc-card { order: 1; }' });
+  return makeKitWithStyle(openTask).ui;
 }
 
 const text = (root: Element, selector: string) =>
@@ -77,13 +85,18 @@ describe('a card a visualization builds', () => {
     expect(card.querySelector('.pc-card-meta, .pc-card-ask')).toBeNull();
   });
 
-  it('adds its stylesheet once, ahead of the page’s own', () => {
+  it('adds its stylesheet once, ahead of the page’s own, and takes a new one in place', () => {
     document.head.innerHTML = '<style>.pc-card { order: 2; }</style>';
-    const kit = makeKit();
-    kit.card({ title: 'One' });
-    kit.card({ title: 'Two' });
+    const { ui, style } = makeKitWithStyle(async () => undefined);
+    ui.card({ title: 'One' });
+    ui.card({ title: 'Two' });
     expect(text(document.head, 'style')).toEqual([
       '.pc-card { order: 1; }',
+      '.pc-card { order: 2; }',
+    ]);
+    style('.pc-card { order: 3; }');
+    expect(text(document.head, 'style')).toEqual([
+      '.pc-card { order: 3; }',
       '.pc-card { order: 2; }',
     ]);
   });
@@ -98,6 +111,25 @@ describe('a task card', () => {
     expect(text(card, '.pc-card-meta-text')).toEqual(['Shop', 'Claude Code, Codex']);
     expect(text(card, '.pc-card-label')).toEqual(['Needs input']);
     expect(text(card, '.pc-card-action')).toEqual(['Answer']);
+  });
+
+  it('says why the task waits on the user and for how long, in the app’s words', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-01T12:00:00Z') });
+    try {
+      const since = Date.parse('2026-12-01T11:58:00Z');
+      const attention = { kind: 'question', label: 'Approve request', since };
+      const card = makeKit().taskCard({ ...asking, attention });
+      document.body.append(card);
+      expect(text(card, '.pc-card-label')).toEqual(['Approve request']);
+      expect(text(card, '.pc-card-action')).toEqual(['Answer']);
+      expect(text(card, '.pc-card-age')).toEqual(['2m']);
+      expect(card.querySelector('time')?.dateTime).toBe('2026-12-01T11:58:00.000Z');
+      // The age keeps counting while the page shows the same card.
+      vi.advanceTimersByTime(60 * 60_000);
+      expect(text(card, '.pc-card-age')).toEqual(['1h']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('names what a failed or finished task asks for, and asks nothing of a working one', () => {
@@ -132,11 +164,34 @@ describe('a task card', () => {
   });
 });
 
+describe('the controls a page’s own panel can wear', () => {
+  it('draw a routine button quiet and the panel’s main one in full-strength text', () => {
+    makeKitWithStyle(async () => undefined).style(vizUiCss({ getPropertyValue: () => '' }));
+    document.head.querySelector('style')?.append(':root { --pc-fg: #fff; --pc-fg-muted: #999; }');
+    document.body.innerHTML =
+      '<button class="pc-button">Cancel</button>' +
+      '<button class="pc-button pc-button-primary">Save</button><input class="pc-input" />';
+    const [cancel, save, field] = [...document.body.children].map((el) => getComputedStyle(el));
+    expect(cancel.color).toBe('#999');
+    expect(cancel.backgroundColor).toBe('transparent');
+    expect(save.color).toBe('#fff');
+    expect(field.color).toBe('#fff');
+  });
+});
+
 describe('the cards’ stylesheet', () => {
   it('ends with the app’s theme, leaving the defaults where the app has no value', () => {
-    const theme: Record<string, string> = { '--fg': ' #fff', '--warning': '#fa0' };
+    const theme: Record<string, string> = {
+      '--fg': ' #fff',
+      '--bg-input': '#123',
+      '--warning': '#fa0',
+    };
     const css = vizUiCss({ getPropertyValue: (name) => theme[name] ?? '' });
     expect(css.startsWith('/*')).toBe(true);
-    expect(css.endsWith(':root {\n  --pc-fg: #fff;\n  --pc-needs-you: #fa0;\n}\n')).toBe(true);
+    expect(
+      css.endsWith(
+        ':root {\n  --pc-fg: #fff;\n  --pc-input-bg: #123;\n  --pc-needs-you: #fa0;\n}\n',
+      ),
+    ).toBe(true);
   });
 });

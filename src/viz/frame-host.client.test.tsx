@@ -45,6 +45,20 @@ describe('visualization frame host', () => {
     expect(sent()).toHaveLength(2);
   });
 
+  it('sends a changed theme to the page, or with the page when it is not loaded yet', () => {
+    const { host, receive, sent } = setup();
+    host.sendCss('.pc-card { color: red; }');
+    expect(sent()).toEqual([]);
+    receive({ pcViz: 1, type: 'ready' });
+    host.sendCss('.pc-card { color: red; }');
+    host.sendCss('.pc-card { color: blue; }');
+    expect(sent()).toEqual([
+      { pcViz: 1, type: 'load', html: '<p>map</p>', css: '.pc-card { color: red; }' },
+      // The same sheet twice is sent once.
+      { pcViz: 1, type: 'style', css: '.pc-card { color: blue; }' },
+    ]);
+  });
+
   it('answers an action with its result, or with the reason it was refused', async () => {
     const onAction = vi
       .fn<() => Promise<unknown>>()

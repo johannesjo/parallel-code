@@ -68,7 +68,7 @@ function openPage(data: unknown = SHOP, motion = false) {
   let latest: { projects?: unknown[] } = {};
   const openTask = vi.fn(async () => undefined);
   // The app's own cards, as the frame builds them.
-  const kit = new Function(`return ${VIZ_UI_KIT}`)() as (deps: unknown) => unknown;
+  const kit = new Function(`return ${VIZ_UI_KIT}`)() as (deps: unknown) => { ui: unknown };
   const api = {
     onData: (listener: (next: unknown) => void) =>
       (push = (next) => listener((latest = next as typeof latest))),
@@ -78,7 +78,7 @@ function openPage(data: unknown = SHOP, motion = false) {
     sendMessage: vi.fn(async () => undefined),
     newTask: vi.fn(async () => ({ taskId: 'new' })),
     openNewTask: vi.fn(async () => undefined),
-    ui: kit({ openTask, projects: () => latest.projects ?? [], css: () => '' }),
+    ui: kit({ openTask, projects: () => latest.projects ?? [] }).ui,
   };
   vi.stubGlobal('parallelCode', api);
   // The page listens on the window, which outlives it here: taken off again after the test.

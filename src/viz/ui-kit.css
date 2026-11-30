@@ -1,6 +1,7 @@
 /*
  * The cards a visualization borrows from the board (`pc.ui.card` and
- * `pc.ui.taskCard`), sent into its frame with the page. The class names and
+ * `pc.ui.taskCard`) and the controls its own panels can wear (`.pc-button`,
+ * `.pc-input`), sent into its frame with the page. The class names and
  * variables here are what pages style, so they are a contract: rename none.
  *
  * shortcut: a copy of `.task-board-card` in src/components/task-board.css,
@@ -18,6 +19,9 @@
   --pc-focus: #2ec8ff;
   --pc-radius: 8px;
   --pc-radius-sm: 6px;
+  --pc-input-bg: #1a232e;
+  --pc-border: #2e3e50;
+  --pc-hover: #253240;
   --pc-working: #2ec8ff;
   --pc-needs-you: #ffc569;
   --pc-failed: #ff5f73;
@@ -143,6 +147,10 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* Short already, and meaningless cut: the project and agents give way instead. */
+.pc-card-meta-item:has(> .pc-card-age) {
+  flex-shrink: 0;
+}
 /* A bar, not a dot: the dot beside the title is the state. */
 .pc-card-color {
   flex-shrink: 0;
@@ -190,6 +198,50 @@
 }
 .pc-card-error {
   color: var(--pc-failed);
+}
+
+/*
+ * Controls for a page's own panels, as the app's dialogs draw them: a routine
+ * button stays quiet, the one a panel is for has full-strength text, not colour.
+ */
+.pc-button {
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--pc-radius);
+  background: transparent;
+  color: var(--pc-fg-muted);
+  font: 500 13px var(--pc-font);
+  cursor: pointer;
+}
+.pc-button-primary {
+  background: var(--pc-input-bg);
+  color: var(--pc-fg);
+}
+.pc-button:where(:hover:not(:disabled)) {
+  background: var(--pc-hover);
+  color: var(--pc-fg);
+}
+.pc-button:where(:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
+.pc-input {
+  box-sizing: border-box;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--pc-border);
+  border-radius: var(--pc-radius);
+  background: var(--pc-input-bg);
+  color: var(--pc-fg);
+  font: 13px/1.4 var(--pc-font);
+}
+.pc-button:where(:focus-visible),
+.pc-input:where(:focus) {
+  border-color: var(--pc-focus);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--pc-focus) 38%, transparent);
+  outline: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

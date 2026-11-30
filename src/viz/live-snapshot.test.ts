@@ -3,9 +3,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   cardTaskState: vi.fn((task: { id: string }) => (task.id === 't1' ? 'active' : 'needs_input')),
   isAgentIdle: vi.fn((agentId: string) => agentId !== 'busy'),
+  mostPressingAttention: vi.fn((taskId: string) =>
+    taskId === 't2' ? { kind: 'question', label: 'Approve request', since: 7 } : undefined,
+  ),
 }));
 vi.mock('../components/board/task-state', () => ({ cardTaskState: mocks.cardTaskState }));
 vi.mock('../store/taskStatus', () => ({ isAgentIdle: mocks.isAgentIdle }));
+vi.mock('../store/sidebar-attention', () => ({
+  mostPressingAttention: mocks.mostPressingAttention,
+}));
 
 import { setStore } from '../store/core';
 import { liveVizSnapshot } from './live-snapshot';
@@ -61,6 +67,13 @@ describe('what a visualization is told about the running app', () => {
     const [first, second] = liveVizSnapshot().tasks;
     expect(first.lines).toEqual({ added: 12, removed: 3 });
     expect(second).not.toHaveProperty('lines');
+  });
+
+  it('says why a task waits on the user, as the Needs you list does', () => {
+    expect(liveVizSnapshot().tasks.map((task) => task.attention)).toEqual([
+      undefined,
+      { kind: 'question', label: 'Approve request', since: 7 },
+    ]);
   });
 
   it('names the projects without their place on disk', () => {

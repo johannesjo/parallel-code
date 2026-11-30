@@ -5,7 +5,7 @@
  */
 export const VIZ_AUTHORING_PROMPT = `Build a visualization for Parallel Code that shows my agents' work as: <describe it, e.g. "a medieval farm where each agent is a villager">
 
-Write it as ONE self-contained HTML file named visualization.html in this folder. When it is done, tell me the file's full path so I can add it under Visualizations > Import.
+Write it as ONE self-contained HTML file named visualization.html in this folder. When it is done, and again after each change I ask for, offer it with the visualization_save tool under a short name, keeping the name for later versions; I add it from the card on this task. Without that tool, tell me the file's full path so I can add it under Visualizations > Import.
 
 How a visualization works:
 - It runs full-window inside a locked-down frame: no network, no files, no storage. Put all CSS, JavaScript and images inline (data: URLs). Do not load fonts, scripts or images from a URL; they will not load.
@@ -19,9 +19,10 @@ How a visualization works:
   - sendMessage(taskId, text): send a prompt to the task's agent.
   - newTask({ projectId, prompt, name? }): start a task in the background. Resolves to { taskId }.
   - openNewTask({ projectId?, prompt? }): leave the visualization for the app's own New Task panel, filled in; I pick the agent and start it there.
-  - ui.taskCard(task, options?): returns an element that shows a task as the app's board card (state, project, agents, and an Answer / Show error / Review button that opens it). Use it to list what needs me.
+  - ui.taskCard(task, options?): returns an element that shows a task as the app's board card (state, project, agents, why it waits on me and for how long, and an Answer / Show error / Review button that opens it). Use it to list what needs me.
   - ui.card({ title, status?, meta?, label?, action?: { text, onClick }, onClick? }): the same look for anything else. meta is a list of strings or { text, color }. taskCard's options override these fields.
-  The cards follow the app's theme. Restyle them with your own CSS, which wins: variables --pc-fg, --pc-fg-muted, --pc-font, --pc-focus, --pc-radius and the state colours --pc-working, --pc-needs-you, --pc-done, --pc-failed, --pc-idle; classes .pc-card (with data-status), .pc-card-title, .pc-card-name, .pc-card-meta, .pc-card-label, .pc-card-action.
+  For your own panels and forms, the classes pc-button, pc-button pc-button-primary (the panel's main action) and pc-input give buttons and fields the app's look.
+  Cards and controls follow the app's theme, also when I change it while the page runs. Restyle them with your own CSS, which wins: variables --pc-fg, --pc-fg-muted, --pc-font, --pc-focus, --pc-radius, --pc-input-bg, --pc-border, --pc-hover and the state colours --pc-working, --pc-needs-you, --pc-done, --pc-failed, --pc-idle; classes .pc-card (with data-status), .pc-card-title, .pc-card-name, .pc-card-meta, .pc-card-label, .pc-card-action.
   Every action returns a Promise and rejects with an Error whose message says why (unknown task, no agent working, the agent is waiting for my answer, a task draft is already open, I declined, too many actions). Show that message; do not retry in a loop.
 - The data:
   {
@@ -32,6 +33,7 @@ How a visualization works:
       parentId,                                 // optional: the coordinating task that started this one
       status,                                   // "working" | "needs-you" | "done" | "failed" | "idle"
       lines,                                    // optional: { added, removed } by the branch's commits
+      attention: { kind, label, since },        // optional: why the task waits on me. kind: "question" | "review" | "problem"; label: the app's words, e.g. "Approve request"; since: ms since 1970, optional
       agents: [{ id, name, status }]            // status: "working" | "idle" | "exited"
     }]
   }

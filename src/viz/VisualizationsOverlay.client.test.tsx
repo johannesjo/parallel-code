@@ -134,6 +134,30 @@ describe('Visualizations view', () => {
     expect(frame().title).toBe('Star map');
   });
 
+  it('restyles a running page’s cards when the app’s theme changes', async () => {
+    mount();
+    const post = vi.spyOn(frame().contentWindow as Window, 'postMessage');
+    fromFrame({ pcViz: 1, type: 'ready' });
+    const root = document.documentElement;
+    try {
+      // As the app applies a theme: its variables on the root, then the look named.
+      root.style.setProperty('--warning', '#123456');
+      root.dataset.look = 'test-look';
+      await vi.waitFor(() =>
+        expect(post).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: 'style',
+            css: expect.stringContaining('--pc-needs-you: #123456;'),
+          }),
+          '*',
+        ),
+      );
+    } finally {
+      root.style.removeProperty('--warning');
+      delete root.dataset.look;
+    }
+  });
+
   it('lets the built-in page act on agents without asking', async () => {
     mount();
     fromFrame(stop);

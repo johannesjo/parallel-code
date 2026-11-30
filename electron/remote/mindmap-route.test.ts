@@ -17,6 +17,7 @@ import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
 import type { CanvasRequest } from '../shared/canvas-view.js';
 import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
+import type { VisualizationOffer } from '../shared/visualization.js';
 
 vi.mock('../ipc/git-exclude.js', () => ({ appendGitInfoExcludeBlock: () => 'appended' }));
 
@@ -86,6 +87,11 @@ const changeTaskSuggestions = vi.fn(
   }),
 );
 const publishGitHubList = vi.fn(async (_taskId: string, _list: unknown) => ({ ok: true }));
+const offerVisualization = vi.fn(async (_taskId: string, offer: VisualizationOffer) => ({
+  status: 'waiting' as const,
+  name: offer.name,
+  message: 'Nothing was added yet.',
+}));
 const read = vi.fn(async (_taskId: string) => structuredClone(map));
 const update = vi.fn(
   async (
@@ -130,6 +136,7 @@ beforeEach(async () => {
     publishFinishItems,
     changeTaskSuggestions,
     publishGitHubList,
+    offerVisualization,
   });
   token = server.registerCanvasAgent('task-1', 'agent-1');
   client = new MCPClient(`http://127.0.0.1:${server.port}`, token);
@@ -341,6 +348,23 @@ it('queues task suggestions for the owning task only and validates them', async 
   expect(changeTaskSuggestions).toHaveBeenCalledTimes(1);
 });
 
+it('offers a visualization for the owning task only and validates it', async () => {
+  const offer = { name: 'Rain radar', html: '<p>rain</p>' };
+  await expect(client.offerVisualization('task-1', offer)).resolves.toMatchObject({
+    status: 'waiting',
+    name: 'Rain radar',
+  });
+  expect(offerVisualization).toHaveBeenCalledWith('task-1', offer);
+  await expect(client.offerVisualization('task-2', offer)).rejects.toThrow('403');
+  const empty = await fetch(`http://127.0.0.1:${server.port}/api/visualizations/task-1`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...offer, html: '' }),
+  });
+  expect(empty.status).toBe(400);
+  expect(offerVisualization).toHaveBeenCalledTimes(1);
+});
+
 it('publishes a tour for the owning task only and validates the payload', async () => {
   const card = { label: 'KEY DECISION', title: 'One idea', body: 'Body text.' };
   const tour = { subject: 'the retry bug', gist: card, cards: [card], context: 'The facts.' };
@@ -487,6 +511,7 @@ it('serves discoverable tools over real MCP stdio and reflects subsequent manual
       'finish_items_publish',
       'suggest_task',
       'withdraw_task_suggestion',
+      'visualization_save',
     ]);
     const opened = await mcp.callTool({ name: 'canvas_open', arguments: { view: 'mindmap' } });
     expect(opened.isError).not.toBe(true);

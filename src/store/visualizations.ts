@@ -1,13 +1,7 @@
 import { batch } from 'solid-js';
+import { VISUALIZATION_LIMITS } from '../../electron/shared/visualization';
 import type { VizPage } from '../viz/types';
 import { setStore, store } from './core';
-
-/**
- * shortcut: pages are kept in the app's state file, which is rewritten whole
- * on every save, so they stay few and small. Upgrade path: one file per page
- * in the profile folder.
- */
-export const VISUALIZATION_LIMITS = { pages: 12, htmlLength: 256_000, nameLength: 60 } as const;
 
 export function toggleVisualizations(show?: boolean): void {
   setStore('showVisualizations', show ?? !store.showVisualizations);

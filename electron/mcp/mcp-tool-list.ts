@@ -17,6 +17,7 @@ import {
   isProjectPageAgentTaskId,
 } from '../shared/project-page-agents.js';
 import { TASK_SUGGESTION_LIMITS } from '../shared/task-suggestion.js';
+import { VISUALIZATION_LIMITS } from '../shared/visualization.js';
 /** Pure tool-list logic — extracted so it can be unit-tested without starting the MCP server. */
 
 export interface ToolDef {
@@ -464,6 +465,26 @@ export const TASK_SUGGESTION_TOOLS: ToolDef[] = [
         },
       },
       required: ['suggestionId'],
+    },
+  },
+];
+
+export const VISUALIZATION_TOOLS: ToolDef[] = [
+  {
+    name: 'visualization_save',
+    description:
+      "Offer a page for the app's Visualizations view, which draws the user's open tasks live. Use it when the user asks you to build or change a visualization. " +
+      'Nothing is added yet: the user sees the page on this task and adds it with one click, or dismisses it. You are not told which. Calling again replaces the page that waits. ' +
+      'A page of the user’s with the same name is replaced once they add yours, so keep the name to update a page you made. ' +
+      `name is what the view lists it as (at most ${VISUALIZATION_LIMITS.nameLength} characters). html is the whole page, one self-contained file with all CSS and JavaScript inline, at most ${VISUALIZATION_LIMITS.htmlLength} characters. ` +
+      'How to write one, and what window.parallelCode offers it, is in the instructions the user gave you or docs/visualizations.md of Parallel Code.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', maxLength: VISUALIZATION_LIMITS.nameLength },
+        html: { type: 'string', maxLength: VISUALIZATION_LIMITS.htmlLength },
+      },
+      required: ['name', 'html'],
     },
   },
 ];
@@ -935,6 +956,8 @@ export function selectTools(
     // Publishing opens the GitHub page's list picker; other tasks have no page to publish to.
     ...(isGitHubAgentTaskId(taskId) ? GITHUB_LIST_TOOLS : []),
     ...(hasTaskSuggestionTools(taskId) ? TASK_SUGGESTION_TOOLS : []),
+    // The offer waits on the task panel, as a suggestion card does.
+    ...(hasTaskSuggestionTools(taskId) ? VISUALIZATION_TOOLS : []),
   ];
   if (capabilities) {
     const taskTools =

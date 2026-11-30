@@ -879,6 +879,32 @@ describe('mind map tools', () => {
     expect(client.changeTaskSuggestions).toHaveBeenCalledTimes(2);
   });
 
+  it('offers a visualization only for a task session, checked before transport', async () => {
+    const client = {
+      offerVisualization: vi.fn().mockResolvedValue({ status: 'waiting', name: 'Rain radar' }),
+    } as unknown as MCPClient;
+    const context = { client, taskId: 'own-task', coordinatorId: '', canvasOnly: true };
+    const offer = { name: '  Rain\n radar ', html: '<p>rain</p>', taskId: 'other' };
+    expect(await handleMCPToolCall(context, 'visualization_save', offer)).not.toHaveProperty(
+      'isError',
+    );
+    expect(client.offerVisualization).toHaveBeenCalledWith('own-task', {
+      name: 'Rain radar',
+      html: '<p>rain</p>',
+    });
+    expect(
+      await handleMCPToolCall(context, 'visualization_save', { ...offer, html: '' }),
+    ).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining('html must not be empty.') }],
+    });
+    const coordinator = { ...context, taskId: '', coordinatorId: 'coord-1', canvasOnly: false };
+    expect(await handleMCPToolCall(coordinator, 'visualization_save', offer)).toMatchObject({
+      isError: true,
+    });
+    expect(client.offerVisualization).toHaveBeenCalledTimes(1);
+  });
+
   it('publishes a GitHub list for the session task and rejects a malformed one before transport', async () => {
     const client = {
       publishGitHubList: vi.fn().mockResolvedValue({ ok: true, name: 'This week' }),

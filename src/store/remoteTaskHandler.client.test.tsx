@@ -8,6 +8,7 @@ import { setStore, store } from './core';
 import { startRemoteTaskHandlers } from './remoteTaskHandler';
 import { sendPrompt } from './tasks';
 import type { Task } from './types';
+import { visualizationOffer } from './visualization-offers';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('./persistence', () => ({ saveState: vi.fn(async () => undefined) }));
@@ -80,6 +81,10 @@ const canvasChannels = [
   },
   { channel: IPC.MCP_OpenCanvasRequest, payload: { view: 'mindmap' } },
   { channel: IPC.MCP_PublishTourRequest, payload: { payload: tourPayload } },
+  {
+    channel: IPC.MCP_VisualizationOfferRequest,
+    payload: { offer: { name: 'Rain radar', html: '<p>rain</p>' } },
+  },
 ];
 
 it.each(canvasChannels)(
@@ -141,6 +146,14 @@ it('publishes an agent tour for a known task and bumps its revision', async () =
   expect(invalid?.ok).toBe(false);
   expect(invalid?.error).toBe('gist must be an object.');
   expect(store.tasks.task.agentTour?.revision).toBe(2);
+});
+
+it('holds an agent’s visualization for the user instead of adding it', async () => {
+  const offer = { name: 'Rain radar', html: '<p>rain</p>' };
+  const reply = await request(IPC.MCP_VisualizationOfferRequest, { taskId: 'task', offer });
+  expect(reply).toMatchObject({ ok: true, data: { status: 'waiting', name: 'Rain radar' } });
+  expect(visualizationOffer('task')).toMatchObject(offer);
+  expect(store.visualizations.map((page) => page.name)).not.toContain('Rain radar');
 });
 
 it('opens a canvas view for a known task only', async () => {

@@ -71,6 +71,12 @@ import {
   type TaskSuggestionRequest,
   type TaskSuggestionResult,
 } from '../shared/task-suggestion.js';
+import {
+  parseVisualizationOffer,
+  VISUALIZATION_LIMITS,
+  type VisualizationOffer,
+  type VisualizationOfferResult,
+} from '../shared/visualization.js';
 import type {
   SessionCaller,
   SessionCapabilities,
@@ -455,6 +461,7 @@ type CanvasOps = Pick<
   | 'publishFinishItems'
   | 'publishGitHubList'
   | 'changeTaskSuggestions'
+  | 'offerVisualization'
 >;
 type CanvasRoute =
   | 'mindmaps'
@@ -467,7 +474,8 @@ type CanvasRoute =
   | 'pr-drafts'
   | 'finish-items'
   | 'github-lists'
-  | 'task-suggestions';
+  | 'task-suggestions'
+  | 'visualizations';
 /** A published tour inlines its own context; the shared parser caps it again. */
 const TOUR_MAX_BODY_BYTES = 256 * 1024;
 /** 100 items with full-length titles and reasons, plus JSON overhead. */
@@ -563,6 +571,14 @@ async function canvasRequest(
       await readJsonBody(req, TASK_SUGGESTION_LIMITS.payloadBytes),
     );
     return ops.changeTaskSuggestions(taskId, request);
+  }
+  if (route === 'visualizations') {
+    if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
+    if (!ops.offerVisualization) throw httpError(503, 'Visualizations unavailable');
+    const offer = parseVisualizationOffer(
+      await readJsonBody(req, VISUALIZATION_LIMITS.payloadBytes),
+    );
+    return ops.offerVisualization(taskId, offer);
   }
   if (route === 'github-lists') {
     if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
@@ -1122,6 +1138,11 @@ export function startRemoteServer(opts: {
     taskId: string,
     request: TaskSuggestionRequest,
   ) => Promise<TaskSuggestionResult>;
+  /** Offer a page for Visualizations from the agent's own task; the user adds it (renderer-backed). */
+  offerVisualization?: (
+    taskId: string,
+    offer: VisualizationOffer,
+  ) => Promise<VisualizationOfferResult>;
   /** Show an issue list the agent ordered and grouped on its project's GitHub page. */
   publishGitHubList?: (taskId: string, list: GitHubCustomList) => Promise<unknown>;
   /** Read a task's notes (renderer-backed). */
@@ -1429,7 +1450,7 @@ export function startRemoteServer(opts: {
       };
 
       const mapMatch = url.pathname.match(
-        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions)\/([^/]+)$/,
+        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations)\/([^/]+)$/,
       );
       if (mapMatch) {
         const route = mapMatch[1] as CanvasRoute;

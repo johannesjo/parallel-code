@@ -1,5 +1,6 @@
 import type { CardTaskState } from '../components/board/task-state';
-import type { VizAgent, VizLines, VizSnapshot, VizStatus, VizTask } from './types';
+import type { TaskReason } from '../store/sidebar-attention';
+import type { VizAgent, VizAttention, VizLines, VizSnapshot, VizStatus, VizTask } from './types';
 
 /** The slice of the app a snapshot is built from. */
 export interface VizSource {
@@ -14,6 +15,8 @@ export interface VizSource {
   }[];
   taskState(taskId: string): CardTaskState;
   lines(taskId: string): VizLines | undefined;
+  /** The task's most pressing reason in the Needs you list, if any. */
+  attention(taskId: string): Pick<TaskReason, 'kind' | 'label' | 'since' | 'detail'> | undefined;
   agent(agentId: string): Omit<VizAgent, 'id'> | undefined;
 }
 
@@ -27,12 +30,28 @@ const STATUS: Record<CardTaskState, VizStatus> = {
   idle: 'idle',
 };
 
+const ATTENTION: Record<TaskReason['kind'], VizAttention['kind']> = {
+  question: 'question',
+  review: 'review',
+  launch_failed: 'problem',
+  delivery_failed: 'problem',
+  integration_issue: 'problem',
+};
+
+/** The reason without its detail, which can hold error text and paths. */
+function attentionFor(reason: ReturnType<VizSource['attention']>): VizAttention | undefined {
+  if (!reason) return undefined;
+  const { kind, label, since } = reason;
+  return { kind: ATTENTION[kind], label, ...(since !== undefined ? { since } : {}) };
+}
+
 /** What a visualization is told: every project, and every open task with its agents. */
 export function buildVizSnapshot(source: VizSource): VizSnapshot {
   const open = new Set(source.tasks.map((task) => task.id));
   const tasks = source.tasks.map((task): VizTask => {
     const parentId = task.coordinatedBy;
     const lines = source.lines(task.id);
+    const attention = attentionFor(source.attention(task.id));
     return {
       id: task.id,
       name: task.name,
@@ -41,6 +60,7 @@ export function buildVizSnapshot(source: VizSource): VizSnapshot {
       ...(parentId !== undefined && open.has(parentId) ? { parentId } : {}),
       status: STATUS[source.taskState(task.id)],
       ...(lines ? { lines } : {}),
+      ...(attention ? { attention } : {}),
       agents: task.agentIds.flatMap((id) => {
         const agent = source.agent(id);
         return agent ? [{ id, ...agent }] : [];

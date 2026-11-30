@@ -1,5 +1,6 @@
 import { cardTaskState } from '../components/board/task-state';
 import { store } from '../store/core';
+import { mostPressingAttention } from '../store/sidebar-attention';
 import { isAgentIdle } from '../store/taskStatus';
 import { buildVizSnapshot } from './snapshot';
 import type { VizAgentStatus, VizSnapshot } from './types';
@@ -21,6 +22,7 @@ export function liveVizSnapshot(): VizSnapshot {
       const { lines_added: added, lines_removed: removed } = store.taskGitStatus[taskId] ?? {};
       return added === undefined || removed === undefined ? undefined : { added, removed };
     },
+    attention: mostPressingAttention,
     agent: (agentId) => {
       const agent = store.agents[agentId];
       return (

@@ -1,6 +1,6 @@
 # Visualizations
 
-Status: first version built. The engine, the full-window view, one built-in page (**Star map**) and import of your own pages are in. Agents saving a page straight into the app, history and per-task detail come later (see [Not yet](#not-yet)).
+Status: first version built. The engine, the full-window view, one built-in page (**Star map**), import of your own pages and agents offering a page from their task are in. History and per-task detail come later (see [Not yet](#not-yet)).
 
 A **visualization** is one small web page that draws your agents' live work any way you like: a star map, a farm, a control room. The app hands the page a snapshot of every open task across all projects and tells it again on every change. The page can also act: open a task, start one, message an agent, stop it. It can borrow the app's own parts too: the Board's task cards and the New Task panel.
 
@@ -10,7 +10,8 @@ A **visualization** is one small web page that draws your agents' live work any 
 
 - Pick a page from the list in the header. The app remembers the one you looked at last.
 - **Import…** adds an `.html` file as a page, named after the file. Importing a file with a name you already have replaces that page. A file cannot take the name of a built-in page.
-- **Build with an agent** opens a new task with the instructions below already filled in; describe what you want in its first line. The agent writes `visualization.html` and tells you where it is, and you add it with **Import…**.
+- **Build with an agent** opens a new task with the instructions below already filled in; describe what you want in its first line. The agent writes `visualization.html` and offers it: a card on its task names the page and its size, and says which of your pages it would replace. **Add to Visualizations** saves it, and the notice after that has **Open**; **Dismiss** drops it. The agent is not told which you chose. An agent without the app's tools tells you where the file is instead, and you add it with **Import…**.
+- A page an agent offers waits until you answer, at most one per task: a newer version replaces the waiting one. Offers are not kept when the app restarts. A page added this way asks before it acts on agents, like an imported one.
 - **Remove** deletes one of your pages. The built-in Star map stays.
 - **Shift-click Visualizations** to open the view without running the page. Use it to remove a page that closes the view or misbehaves as soon as it runs; **Run** starts it after all.
 
@@ -80,6 +81,8 @@ A page is a single self-contained HTML file: all CSS, JavaScript and images inli
 | `ui.taskCard(task, options)`           | A Board card for a task from the data. See [Cards](#cards).                           |
 | `ui.card(options)`                     | A card of the page's own, in the same look. See [Cards](#cards).                      |
 
+For a page's own panels and forms, the classes `pc-button`, `pc-button pc-button-primary` and `pc-input` give buttons and fields the app's look. See [Controls](#controls).
+
 Every action returns a Promise. It rejects with an `Error` whose message says why: the task is gone, no agent is working, the agent is waiting for your answer, you declined, or the page acted too often. Show the message and do not retry in a loop.
 
 `openNewTask` needs neither field: without `projectId`, or with `null`, the panel picks its usual project. It is refused before you have added a project, and while you have a task draft open, so that draft is never replaced; the page stays open and can show why.
@@ -88,10 +91,10 @@ Every action returns a Promise. It rejects with an `Error` whose message says wh
 
 `window.parallelCode.ui` builds the cards the Board shows, so a list of what needs you looks like the app's. Each call returns an element to put anywhere in the page.
 
-- `ui.taskCard(task, options)` shows a task from the data as the Board does: its state, project and agents, and what it waits for (**Answer**, **Show error**, **Review**). A click opens the task; if that fails, the card says why. `options` is optional and replaces any field of `ui.card`, such as `{ label: 'Waiting 2 h' }` or `{ action: undefined }`.
-- `ui.card({ title, status, meta, label, action, onClick })` shows anything else. Only `title` is required. `status` is one of the task states and colours the dot. `meta` is a list of short texts, or `{ text, color }` for one with a colour bar. `label` and `action: { text, onClick }` make the bottom row, and `onClick` makes the whole card clickable.
+- `ui.taskCard(task, options)` shows a task from the data as the Board does: its state, project and agents, and what it waits for (**Answer**, **Show error**, **Review**). Where the app knows why and since when, the card says so in its words, such as **Approve request**, with an age that keeps counting (`4m`, `2h`). A click opens the task; if that fails, the card says why. `options` is optional and replaces any field of `ui.card`, such as `{ label: 'Waiting 2 h' }` or `{ action: undefined }`.
+- `ui.card({ title, status, meta, label, action, onClick })` shows anything else. Only `title` is required. `status` is one of the task states and colours the dot. `meta` is a list of short texts, `{ text, color }` for one with a colour bar, or `{ since }` (milliseconds since 1970) for an age that keeps counting. `label` and `action: { text, onClick }` make the bottom row, and `onClick` makes the whole card clickable.
 
-Text is always shown as text, never read as HTML. The cards follow the app's theme; the page restyles them with its own rules, which win over the cards' own:
+Text is always shown as text, never read as HTML. A card's details stay on one line and end in an ellipsis when it is narrow; in a grid or flex list, let it shrink (`minmax(0, 1fr)` columns, or `min-width: 0` on its item) or the list scrolls sideways instead. The cards follow the app's theme, also when it changes while the page runs; the page restyles them with its own rules, which win over the cards' own:
 
 ```css
 :root {
@@ -103,7 +106,19 @@ Text is always shown as text, never read as HTML. The cards follow the app's the
 }
 ```
 
-The other variables are `--pc-font`, `--pc-fg-muted`, `--pc-focus`, `--pc-radius` and `--pc-radius-sm`. The parts are `.pc-card` (with `data-status`, and `data-task-id` on a task's card), `.pc-card-title`, `.pc-card-glyph`, `.pc-card-name`, `.pc-card-meta`, `.pc-card-meta-item`, `.pc-card-color`, `.pc-card-ask`, `.pc-card-label`, `.pc-card-action` and `.pc-card-error`.
+The other variables are `--pc-font`, `--pc-fg-muted`, `--pc-focus`, `--pc-radius` and `--pc-radius-sm`. The parts are `.pc-card` (with `data-status`, and `data-task-id` on a task's card), `.pc-card-title`, `.pc-card-glyph`, `.pc-card-name`, `.pc-card-meta`, `.pc-card-meta-item`, `.pc-card-color`, `.pc-card-age`, `.pc-card-ask`, `.pc-card-label`, `.pc-card-action` and `.pc-card-error`.
+
+### Controls
+
+The same stylesheet gives a page's own panels the app's buttons and fields, so a form of its own sits well next to the cards:
+
+```html
+<input class="pc-input" placeholder="What should it do?" />
+<button class="pc-button">Cancel</button>
+<button class="pc-button pc-button-primary">Start</button>
+```
+
+`pc-button` is a routine action: quiet text, a plain border. Add `pc-button-primary` to the panel's main action, which gets full-strength text rather than a colour, as in the app. They use `--pc-input-bg`, `--pc-border` and `--pc-hover` besides the card variables, and follow the theme as the cards do. Rules of the page's own win here too.
 
 ### The data
 
@@ -119,6 +134,7 @@ The other variables are `--pc-font`, `--pc-fg-muted`, `--pc-focus`, `--pc-radius
       parentId, // optional: the coordinating task that started this one
       status, // "working" | "needs-you" | "done" | "failed" | "idle"
       lines, // optional: { added, removed }, lines the branch's commits changed
+      attention: { kind, label, since }, // optional: why the task waits on you
       agents: [{ id, name, status }], // status: "working" | "idle" | "exited"
     },
   ],
@@ -126,6 +142,8 @@ The other variables are `--pc-font`, `--pc-fg-muted`, `--pc-focus`, `--pc-radius
 ```
 
 Only open tasks are listed, in sidebar order. Both lists can be empty, so show an empty state.
+
+`attention` is there while a task waits on you, for its most pressing reason: `kind` is `"question"`, `"review"` or `"problem"`, `label` is the sidebar's words for it, such as `"Approve request"`, and `since` is when it began, in milliseconds since 1970, where the app knows. It carries no question text, error output or paths.
 
 ### Good manners
 
@@ -139,7 +157,7 @@ Only open tasks are listed, in sidebar order. Both lists can be empty, so show a
 
 A page is code, often written by an agent, so it runs locked down.
 
-- **What it sees:** the names and colours of your projects, and the names, states, agent names and changed-line counts of open tasks. A task the app named itself carries the first words of its prompt as its name. No agent output, code or file paths, and no more of a prompt than that.
+- **What it sees:** the names and colours of your projects, and the names, states, agent names and changed-line counts of open tasks, and why and since when one waits on you, in the sidebar's short words. A task the app named itself carries the first words of its prompt as its name. No agent output, code or file paths, and no more of a prompt than that.
 - **What it cannot do:** load or send anything over the network, read files, keep storage, open windows or dialogs, or leave its frame. Fonts, scripts and images from a URL do not load.
 - **Acting on agents:** opening a task, its Finish dialog or a filled-in New Task panel needs no permission, since each only takes you somewhere. The first time a page wants to start a task, message an agent or stop one, the app asks whether to let it. Allowing covers all three for that page until its file changes; importing a new version asks again. Declining holds until you open the page again: its actions are rejected and it cannot ask a second time.
 - **What allowing means:** the page can give agents instructions of its own, in any project, without you seeing them first. Tasks it starts use your default agent and your usual new-task settings, including skipped permission prompts if that is your default. Allow a page as you would run a script.
@@ -152,13 +170,13 @@ A page is code, often written by an agent, so it runs locked down.
 - `electron/shared/viz-frame.ts`, `electron/viz-frame.ts`: the `pc-viz:` scheme serves one fixed, empty page with its own content policy and the bridge that defines `window.parallelCode`. A guard in the main process keeps embedded frames from navigating anywhere else.
 - `src/viz/VizFrame.tsx`, `frame-host.ts`, `messages.ts`: the renderer embeds that page in a sandboxed frame with no origin of its own, writes the visualization into it and talks to it by `postMessage`. Messages are read only from that frame's window, counted, and checked field by field.
 - `src/viz/snapshot.ts`, `live-snapshot.ts`: the data a page receives.
-- `electron/shared/viz-ui-kit.ts`, `src/viz/ui-kit.css`, `ui-kit.ts`: the cards. The stylesheet copies the Board card's look by hand and is sent with the page, with the app's theme read when the page opens.
+- `electron/shared/viz-ui-kit.ts`, `src/viz/ui-kit.css`, `ui-kit.ts`: the cards and controls. The stylesheet copies the Board card's look by hand and is sent with the page, with the app's theme; `VizFrame.tsx` sends it again when the theme changes.
+- `electron/shared/visualization.ts`, `src/store/visualization-offers.ts`, `src/components/VisualizationOfferCard.tsx`: the `visualization_save` MCP tool, the offer waiting on its task, and the card that adds it.
 - `src/viz/action-gate.ts`, `actions.ts`: the permission (stored as a SHA-256 of the page's text), the action limits, and what each action does.
 - `src/store/visualizations.ts`: the saved pages and their limits. `src/viz/authoring-prompt.ts` is what **Build with an agent** hands the agent; keep it in step with this file.
 
 ## Not yet
 
-- An MCP tool for agents to save a page straight into the app, without the Import step.
 - History (finished tasks, time spent) and more per-task detail (files changed, last message) in the data.
 - Pages kept in a repository and shared with a team.
 - Visualizations on the phone.

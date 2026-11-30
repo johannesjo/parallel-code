@@ -20,6 +20,7 @@ import {
   FINISH_ITEMS_TOOLS,
   GITHUB_LIST_TOOLS,
   TASK_SUGGESTION_TOOLS,
+  VISUALIZATION_TOOLS,
   TASK_SUGGESTION_INSTRUCTIONS,
   hasCanvasTools,
   APP_TASK_INSTRUCTIONS,
@@ -43,6 +44,7 @@ describe('selectTools — role-based tool list', () => {
       ...CARD_TOOLS,
       ...PR_DRAFT_TOOLS,
       ...TASK_SUGGESTION_TOOLS,
+      ...VISUALIZATION_TOOLS,
     ]);
     expect(tools.map((t: ToolDef) => t.name)).toStrictEqual([
       'land_self',
@@ -62,6 +64,7 @@ describe('selectTools — role-based tool list', () => {
       'pr_draft_publish',
       'suggest_task',
       'withdraw_task_suggestion',
+      'visualization_save',
     ]);
   });
 
@@ -177,6 +180,7 @@ it('ordinary canvas sessions advertise only map tools', () => {
     ...PR_DRAFT_TOOLS,
     ...FINISH_ITEMS_TOOLS,
     ...TASK_SUGGESTION_TOOLS,
+    ...VISUALIZATION_TOOLS,
   ]);
 });
 
@@ -332,7 +336,8 @@ describe('session capability tool sets', () => {
   ];
   // Only sessions that reach the Finish dialog record loose ends for it.
   const finish = ['finish_items_publish'];
-  const suggestions = ['suggest_task', 'withdraw_task_suggestion'];
+  // Both wait on the task panel for the user.
+  const suggestions = ['suggest_task', 'withdraw_task_suggestion', 'visualization_save'];
   const supervision = [
     'list_tasks',
     'get_task_status',

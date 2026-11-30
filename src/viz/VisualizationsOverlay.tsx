@@ -12,6 +12,7 @@ import {
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { SparkleIcon } from '../components/icons';
 import { topDialog } from '../lib/dialog-stack';
+import { VISUALIZATION_LIMITS } from '../../electron/shared/visualization';
 import { createFocusRestore } from '../lib/focus-restore';
 import { createFocusTrap } from '../lib/focus-trap';
 import { errMessage } from '../lib/log';
@@ -19,7 +20,6 @@ import { store } from '../store/core';
 import { DRAFT_OPEN_MESSAGE, openNewTaskDraft } from '../store/navigation';
 import { showNotification } from '../store/notification';
 import {
-  VISUALIZATION_LIMITS,
   removeVisualization,
   saveVisualization,
   setActiveVisualization,

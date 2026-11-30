@@ -8,6 +8,14 @@ export interface VizAgent {
   status: VizAgentStatus;
 }
 
+/** Why a task waits on the user, as the app's Needs you list says it. */
+export interface VizAttention {
+  kind: 'question' | 'review' | 'problem';
+  /** The list's own words, such as "Approve request" or "Review result". */
+  label: string;
+  /** Since when, in milliseconds since 1970; left out where the app has no time for it. */
+  since?: number;
+}
 export interface VizTask {
   id: string;
   name: string;
@@ -17,6 +25,8 @@ export interface VizTask {
   status: VizStatus;
   /** Lines the branch's commits changed since its base; absent while unknown. */
   lines?: VizLines;
+  /** Present while the task waits on the user: its most pressing reason. */
+  attention?: VizAttention;
   agents: VizAgent[];
 }
 

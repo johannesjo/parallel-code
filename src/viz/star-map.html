@@ -43,6 +43,8 @@
       }
       nav {
         left: 12px;
+        /* Room for a card's project, agent and age on one line. */
+        width: 280px;
       }
       aside {
         right: 12px;
@@ -71,18 +73,6 @@
         flex: 1;
         min-width: 0;
       }
-      button,
-      input {
-        padding: 4px 8px;
-        background: #141c31;
-        color: inherit;
-        border: 1px solid #33405f;
-        border-radius: 5px;
-        font: inherit;
-      }
-      button:hover {
-        border-color: #6f7fa8;
-      }
       footer {
         position: fixed;
         right: 12px;
@@ -96,11 +86,14 @@
         /* Written over the map: a drag that starts on it still moves the map. */
         pointer-events: none;
       }
-      /* The app's cards (pc.ui), in the map's colours rather than the app's theme. */
+      /* The app's cards and controls (pc.ui), in the map's colours rather than the app's theme. */
       :root {
         --pc-fg: #d9e0f2;
         --pc-fg-muted: #8f9bb8;
         --pc-focus: #6f7fa8;
+        --pc-input-bg: #141c31;
+        --pc-border: #33405f;
+        --pc-hover: #1d2742;
         --pc-working: #5ec8ff;
         --pc-needs-you: #ffb347;
         --pc-idle: #8a93ad;
@@ -110,6 +103,8 @@
       /* The 1px leaves room for a focused card's ring, which the scrolling list would cut. */
       #attention-list {
         display: grid;
+        /* Lets a card narrow below its one-line meta, which then ends in an ellipsis. */
+        grid-template-columns: minmax(0, 1fr);
         gap: 6px;
         padding: 1px;
       }
@@ -142,29 +137,31 @@
         <p id="facts"></p>
       </div>
       <div id="task-actions">
-        <button id="open" type="button">Open task</button>
-        <button id="stop" type="button">Stop agent</button>
-        <button id="finish" type="button">Finish…</button>
+        <button id="open" class="pc-button pc-button-primary" type="button">Open task</button>
+        <button id="stop" class="pc-button" type="button">Stop agent</button>
+        <button id="finish" class="pc-button" type="button">Finish…</button>
         <form id="message">
           <input
+            class="pc-input"
             name="text"
             aria-label="Message the agent"
             placeholder="Message the agent"
             required
           />
-          <button>Send</button>
+          <button class="pc-button">Send</button>
         </form>
       </div>
       <form id="new-task">
         <input
+          class="pc-input"
           name="prompt"
           aria-label="New task"
           placeholder="New task in this project"
           required
         />
-        <button>Start</button>
+        <button class="pc-button pc-button-primary">Start</button>
       </form>
-      <button id="draft" type="button">More options…</button>
+      <button id="draft" class="pc-button" type="button">More options…</button>
       <p id="status" role="status"></p>
     </aside>
     <footer>
@@ -711,15 +708,15 @@
 
       // The app's own task cards: they open the task and say there if they cannot.
       function renderAttention() {
-        const cards = data.tasks
-          .filter((task) => task.status === 'needs-you')
-          .map((task) => pc.ui.taskCard(task));
-        const key = cards.map((card) => card.dataset.taskId + card.textContent).join('|');
+        const tasks = data.tasks.filter((task) => task.status === 'needs-you');
+        // By what the cards show, not their text: the age on a card counts up by itself.
+        const key = JSON.stringify([tasks, data.projects]);
         if ($('attention').dataset.key === key) return; // keep focus on an unchanged list
         $('attention').dataset.key = key;
-        $('attention').hidden = cards.length === 0;
+        $('attention').hidden = tasks.length === 0;
         $('attention-list').replaceChildren(
-          ...cards.map((card) => {
+          ...tasks.map((task) => {
+            const card = pc.ui.taskCard(task);
             const item = document.createElement('li');
             item.append(card);
             return item;

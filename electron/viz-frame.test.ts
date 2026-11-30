@@ -55,6 +55,8 @@ function element() {
   const children: Record<string, unknown>[] = [];
   return {
     children,
+    // Every element here stands in the page; the kit adds its sheet anew only once it is gone.
+    isConnected: true,
     dataset: {},
     style: {},
     setAttribute: () => undefined,
@@ -218,6 +220,16 @@ describe('the page API a visualization is given', () => {
       '.pc-card {}',
       'page styles',
     ]);
+  });
+
+  it('gives a page the sheet without a card, and takes the app’s new theme in place', () => {
+    const bridge = runBridge();
+    const sheets = () => bridge.head.children.map((child) => child.textContent);
+    bridge.fromApp({ type: 'load', html: '<p>map</p>', css: '.pc-button {}' });
+    expect(sheets()).toEqual(['.pc-button {}']);
+    bridge.fromApp({ type: 'style', css: '.pc-button { color: red; }' });
+    bridge.fromApp({ type: 'style', css: 42 });
+    expect(sheets()).toEqual(['.pc-button { color: red; }']);
   });
 
   it('listens to the app only, not to a message from any other window', () => {
