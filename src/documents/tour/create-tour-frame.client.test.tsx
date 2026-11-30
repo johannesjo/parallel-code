@@ -117,6 +117,20 @@ describe('the tour frame', () => {
     expect(covers()).toBe(false);
   });
 
+  it('leaves the page alone when the taller balloon still fits beside a passage moved half out of view', () => {
+    const { frame, scroller, grow, covers } = mountFrame(280);
+    // The reader scrolled on: the passage's upper half is above the pane now.
+    scroller.scrollTop = 450;
+    window.dispatchEvent(new Event('scroll'));
+    expect(frame()?.side).toBe('below');
+
+    grow(360);
+
+    expect(scroller.scrollTop).toBe(450);
+    expect(frame()?.side).toBe('below');
+    expect(covers()).toBe(false);
+  });
+
   it('does not pull the reader back to a passage they scrolled away from', () => {
     const { frame, scroller, grow } = mountFrame(280);
     scroller.scrollTop = 1500;

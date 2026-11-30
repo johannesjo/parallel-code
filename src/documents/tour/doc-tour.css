@@ -1,6 +1,7 @@
 /* The document tour: a spotlight on the passage, a speech balloon tied to it,
-   and the route along the pane's edge. Floats over the window from
-   document.body, so nothing here depends on the document's own styles. */
+   and the route along the pane's edge. Floats over the window, or over a
+   task's tour view, outside the document, so nothing here depends on the
+   document's own styles. */
 
 .doc-tour {
   position: fixed;

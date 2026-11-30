@@ -42,6 +42,8 @@ const parentNavigation = vi.hoisted(() => ({ setCollapsed: (_value: boolean) => 
 const pending = vi.hoisted(() => ({ set: (_action: unknown) => {} }));
 const projectStub = vi.hoisted(() => ({ value: undefined as unknown }));
 const viewport = vi.hoisted(() => ({ set: (_taskId: string, _visibility: string) => {} }));
+// How long the canvas document says it is; the canvas offers a tour of a long one only.
+const canvasDoc = vi.hoisted(() => ({ chars: 0 }));
 
 const channels = vi.hoisted(
   () =>
@@ -310,7 +312,10 @@ vi.mock('./TaskShellSection', async (importOriginal) => ({
 }));
 vi.mock('./CanvasFilePicker', () => ({ CanvasFilePicker: () => null }));
 vi.mock('./TaskCanvasDocument', () => ({
-  TaskCanvasDocument: () => <textarea class="test-canvas" />,
+  TaskCanvasDocument: (props: { onLength?: (chars: number) => void }) => {
+    createEffect(() => props.onLength?.(canvasDoc.chars));
+    return <textarea class="test-canvas" />;
+  },
 }));
 vi.mock('./ConfirmDialog', () => ({ ConfirmDialog: () => null }));
 vi.mock('./TaskClosingOverlay', () => ({ TaskClosingOverlay: () => null }));
@@ -335,6 +340,7 @@ afterEach(() => {
   setTaskFocusedPanel('task', 'prompt');
   document.body.replaceChildren();
   channels.length = 0;
+  canvasDoc.chars = 0;
   vi.mocked(showNotification).mockClear();
   vi.mocked(referenceTourCard).mockClear();
   vi.mocked(invoke).mockReset();
@@ -857,6 +863,54 @@ it('keeps a plan tour while browsing commits and drops it when the task changes'
   await flush();
   expect(channels).toHaveLength(2);
   expect((await pageTour()).open).toBe('false');
+});
+
+const GUIDE = `# Guide\n\n${'Every release moves through four stages. '.repeat(200)}`;
+
+/** A task with a long Markdown document on its canvas, read from disk when its tour is asked for. */
+function mountCanvasDocumentTask(read: () => Promise<unknown>) {
+  canvasDoc.chars = GUIDE.length;
+  vi.mocked(invoke).mockImplementation((cmd) =>
+    cmd === IPC.ReadDocument ? read() : Promise.resolve(undefined),
+  );
+  const mounted = mountPlanTask();
+  mounted.setTask({
+    canvasOpen: true,
+    canvasTabs: [{ kind: 'markdown', path: 'docs/guide.md' }],
+    canvasActiveTab: 'markdown:docs/guide.md',
+  });
+  return mounted;
+}
+
+it('has a canvas document toured on the page, not as cards', async () => {
+  const { click, pageTour, tourState } = mountCanvasDocumentTask(() =>
+    Promise.resolve({ content: GUIDE, missing: false }),
+  );
+
+  click('.canvas-tour-btn');
+  const page = await pageTour();
+  await flush();
+
+  expect(page.subject).toBe('docs/guide.md');
+  expect(page.kind).toBe('document');
+  expect(channels).toHaveLength(1);
+  expect(tourState().open).toBe('false');
+});
+
+it('drops a canvas document that is read only after the panel moved on to another task', async () => {
+  let arrive: (snapshot: unknown) => void = () => {};
+  const { click, setTask, container } = mountCanvasDocumentTask(
+    () => new Promise((resolve) => (arrive = resolve)),
+  );
+
+  click('.canvas-tour-btn');
+  setTask('id', 'task-2');
+  arrive({ content: GUIDE, missing: false });
+  await flush();
+
+  // No tour of the first task's document is written under the second one.
+  expect(channels).toHaveLength(0);
+  expect(container.querySelector('.test-page-tour')).toBeNull();
 });
 
 it('steps the plan viewer aside too when a tour started in it hands its notes to the prompt', async () => {

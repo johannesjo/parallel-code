@@ -167,14 +167,18 @@ export function createTourFrame(options: TourFrameOptions): {
 
   /**
    * The balloon changed size, as it does a moment into every stop when its text
-   * is rendered: what fitted beside the passage may not any more. Left alone
-   * where the reader scrolled the passage away.
+   * is rendered. Where it fits on no side of the passage any more it would drop
+   * onto it, so the page makes room as it does for a new stop. Otherwise the
+   * page stays where the reader has it.
    */
   function refit(): void {
     const g = geometry();
     const spot = measureSpot();
-    const onShow = g && spot && spot.bottom > g.pane.top && spot.top < g.pane.bottom;
-    if (onShow || travelTo !== undefined) travel();
+    const crowded =
+      g && spot && spot.bottom > g.area.top && spot.top < g.area.bottom
+        ? chooseSide(spot, g.size, g.area) === 'docked'
+        : false;
+    if (crowded || travelTo !== undefined) travel();
     else place();
   }
 

@@ -420,12 +420,15 @@ export function TaskPanel(props: TaskPanelProps) {
       openPlanTour();
       return;
     }
+    const taskId = props.task.id;
     void invoke<DocumentSnapshot>(IPC.ReadDocument, {
       projectRoot: props.task.worktreePath,
       documentPath: path,
     })
       .then((snapshot) => {
         if (snapshot.missing) throw new Error('the file is not in the worktree');
+        // The panel may show another task by now, whose tour this file is not.
+        if (untrack(() => props.task.id) !== taskId) return;
         docTour.request({ kind, subject: path, content: snapshot.content });
       })
       .catch((error: unknown) => showNotification(`Could not read ${path}: ${errMessage(error)}`));
