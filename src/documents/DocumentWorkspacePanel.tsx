@@ -459,6 +459,7 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
     blocks: blocks.blocks,
     isHtml,
     blocked: () => editingMarkdown() || composerOpen() || !!inlineReview() || !!currentEdit(),
+    keepsNotes: true,
   });
   /** Hands what the tour turned up to a rewrite of the whole document, reviewed before it lands. */
   function improveFromTour(brief: string) {

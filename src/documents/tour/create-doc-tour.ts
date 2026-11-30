@@ -8,9 +8,20 @@ import {
 import type { TourNode } from '../../lib/tour-tree';
 import { store } from '../../store/store';
 import { nearestHeading, type DocumentBlock } from '../markdown-blocks';
+import { createTourMarks } from './create-tour-marks';
 import { htmlText } from './passage';
 import { quoteLocator, type QuoteSpan } from './quote-locator';
-import { askAbout, buildBrief, collectNotes, tickedByDefault, type TourNote } from './tour-notes';
+import {
+  askAbout,
+  buildBrief,
+  collectNotes,
+  keptNote,
+  savedNote,
+  tickedByDefault,
+  unclearId,
+  withKeptNotes,
+  type TourNote,
+} from './tour-notes';
 
 /** Where a tour card points in the document: a block, and the quoted words in it when they were found in its rendered text. */
 export interface Passage {
@@ -38,6 +49,13 @@ export interface DocTourOptions {
   kind?: () => 'plan' | 'document';
   /** For a host that has the tour written behind its entry button: told when it is there, or failed. */
   hooks?: Pick<UnderstandingTourOptions, 'onReady' | 'onError'>;
+  /**
+   * Saves what the tour notes with the document's comments, and offers it
+   * again on the next tour of the same text. Only for a document project: the
+   * notes file lies in the project folder, and a task's worktree is not ours
+   * to write into.
+   */
+  keepsNotes?: boolean;
 }
 
 /** Longest quote of a picked passage sent along with the reader's question. */
@@ -102,10 +120,6 @@ export function createDocTour(options: DocTourOptions) {
   const [active, setActive] = createSignal(false);
   const [pick, setPick] = createSignal<TourPick | null>(null);
   const [view, setView] = createSignal<'stops' | 'notes'>('stops');
-  // shortcut: marks and ticks live for the tour on screen — save them with the
-  // document's comments if notes should survive a restart or a regenerated tour.
-  const [unclear, setUnclear] = createSignal<ReadonlySet<string>>(new Set());
-  const [ticks, setTicks] = createSignal<ReadonlyMap<string, boolean>>(new Map());
 
   // Read off the rendered blocks only when something needs it: a page's text
   // is what its tour is made from, a Markdown document has its source for that.
@@ -115,6 +129,12 @@ export function createDocTour(options: DocTourOptions) {
   const content = createMemo(() =>
     options.isHtml() ? pageText(options.blocks(), texts()) : (options.source() ?? ''),
   );
+  const marks = createTourMarks({
+    keeps: options.keepsNotes === true,
+    projectPath: options.projectPath,
+    documentPath: options.documentPath,
+    content,
+  });
   const locate = createMemo(() => {
     const rendered = quoteLocator(texts());
     // Words the rendered text lacks, such as an image's alt text, still name a block.
@@ -202,20 +222,24 @@ export function createDocTour(options: DocTourOptions) {
     (controller.tour()?.outdated ?? []).map((found) => {
       const block = locate()(found.quote)?.block;
       if (block === undefined) return { ...found, stop: 0 };
-      return { ...found, stop: stopAt(block), heading: nearestHeading(options.blocks(), block) };
+      const heading = nearestHeading(options.blocks(), block);
+      return { ...found, stop: stopAt(block), heading, block };
     }),
   );
 
-  const notes = createMemo(() =>
-    collectNotes(controller.tree(), {
-      unclear: unclear(),
+  /** What the tour on screen turned up, and what earlier tours of the same text did. */
+  const notes = createMemo(() => {
+    const raised = collectNotes(controller.tree(), {
+      unclear: marks.unclear(),
       headingOf,
       blockOf: (node) => passageOf(node)?.block,
       pickedBlock: (asked) => askedOn.get(asked)?.block,
       outdated: outdated(),
-    }),
-  );
-  const isTicked = (note: TourNote): boolean => ticks().get(note.id) ?? tickedByDefault(note);
+    });
+    const earlier = marks.kept().map((saved) => keptNote(saved, stopAt));
+    return withKeptNotes(raised, earlier);
+  });
+  const isTicked = (note: TourNote): boolean => marks.ticks().get(note.id) ?? tickedByDefault(note);
   const tickedNotes = () => notes().filter(isTicked);
 
   function input(): UnderstandingTourInput {
@@ -260,6 +284,7 @@ export function createDocTour(options: DocTourOptions) {
       setView('stops');
       setActive(true);
     });
+    void marks.recall();
     prepare();
   }
 
@@ -317,16 +342,10 @@ export function createDocTour(options: DocTourOptions) {
     });
   }
 
-  function toggleUnclear(nodeId: string): void {
-    setUnclear((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(nodeId)) next.add(nodeId);
-      return next;
-    });
-  }
-
-  function toggleNote(note: TourNote): void {
-    setTicks((prev) => new Map(prev).set(note.id, !isTicked(note)));
+  /** A note as it is saved: at the block it was raised at, with the reader's tick. */
+  function toSave(note: TourNote) {
+    const block = stops()[note.stop]?.passage?.block;
+    return savedNote(note, { ...(block !== undefined && { block }), ticked: isTicked(note) });
   }
 
   createEffect(() => {
@@ -336,17 +355,8 @@ export function createDocTour(options: DocTourOptions) {
   // The cards explain the words they were written from. Once those change, a
   // card may point at nothing and a note may say the document lacks what it has.
   createEffect(on(content, stop, { defer: true }));
-  // Node ids are only unique within one tour, so marks never outlive theirs.
-  createEffect(
-    on(
-      controller.tour,
-      () => {
-        setUnclear(new Set<string>());
-        setTicks(new Map<string, boolean>());
-      },
-      { defer: true },
-    ),
-  );
+  // Every note as it stands goes to the document's saved notes, where the host keeps them.
+  createEffect(() => marks.keep(notes().map(toSave)));
 
   return {
     controller,
@@ -371,9 +381,10 @@ export function createDocTour(options: DocTourOptions) {
     showStops: () => setView('stops'),
     notes,
     isTicked,
-    toggleNote,
-    isUnclear: (nodeId: string) => unclear().has(nodeId),
-    toggleUnclear,
+    toggleNote: (note: TourNote) => marks.setTicked(note.id, !isTicked(note)),
+    /** Whether the reader marked the passage a card quotes as unclear, on this tour or an earlier one. */
+    isUnclear: (node: TourNode) => marks.unclear().has(unclearId(node.card)),
+    toggleUnclear: (node: TourNode) => marks.toggleUnclear(unclearId(node.card)),
     codeCheck,
     setCodeCheck,
     codeCheckUnavailable,

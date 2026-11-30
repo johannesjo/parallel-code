@@ -40,12 +40,16 @@ export interface TourOutdated {
   actual: string;
   filePath: string;
   line: number;
+  /** That line as it read when it was checked. */
+  code: string;
 }
 
 /** A place in the code a card rests on. */
 export interface TourCited {
   filePath: string;
   line: number;
+  /** That line as it read when it was checked, so the place can be checked again later. */
+  code: string;
 }
 
 /** One side of a comparison card, such as "Before" or "Option A". */

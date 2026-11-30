@@ -244,11 +244,11 @@ export function TourStop(props: { tour: DocTour; node: TourNode }): JSX.Element 
         <button
           type="button"
           class="doc-tour-link"
-          aria-pressed={props.tour.isUnclear(props.node.id)}
+          aria-pressed={props.tour.isUnclear(props.node)}
           title="Note that the document is unclear here"
-          onClick={() => props.tour.toggleUnclear(props.node.id)}
+          onClick={() => props.tour.toggleUnclear(props.node)}
         >
-          {props.tour.isUnclear(props.node.id) ? 'Marked unclear' : 'Unclear in the doc'}
+          {props.tour.isUnclear(props.node) ? 'Marked unclear' : 'Unclear in the doc'}
         </button>
         <button
           type="button"

@@ -275,7 +275,9 @@ describe('a document tour in a task', () => {
   it('hands its notes to the task as a request that names the document, and steps aside', async () => {
     const { host, onImprove } = await openTour();
     button('Next').click();
-    host.tour.toggleUnclear(host.tour.controller.currentNode()?.id ?? '');
+    const shown = host.tour.controller.currentNode();
+    if (!shown) throw new Error('No card on show');
+    host.tour.toggleUnclear(shown);
     host.tour.showNotes();
     await flush();
 

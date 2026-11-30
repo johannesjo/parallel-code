@@ -248,6 +248,8 @@
   "DeleteDocumentAnnotation": "delete_document_annotation",
   "AskDocumentAnnotation": "ask_document_annotation",
   "DocumentAnnotationEvent": "document_annotation_event",
+  "LoadDocumentTourNotes": "load_document_tour_notes",
+  "SaveDocumentTourNotes": "save_document_tour_notes",
   "ListDocumentFiles": "list_document_files",
   "ReadDocumentCandidateLog": "read_document_candidate_log",
   "ListSessions": "list_sessions",

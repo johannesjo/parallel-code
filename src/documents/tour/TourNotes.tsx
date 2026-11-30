@@ -25,10 +25,10 @@ function noteText(note: TourNote): string {
   return note.question === undefined ? note.claim : questionLabel(note.question);
 }
 
-/** Who raised a note, and under which heading. */
+/** Who raised a note, under which heading, and whether on a tour before this one. */
 function origin(note: TourNote): string {
   const under = note.heading ? ` · under “${note.heading}”` : '';
-  return `${RAISED_BY[raisedBy(note)]}${under}`;
+  return `${RAISED_BY[raisedBy(note)]}${under}${note.earlier ? ' · from an earlier tour' : ''}`;
 }
 
 /** How long "Copied" stands in for the button's label. */

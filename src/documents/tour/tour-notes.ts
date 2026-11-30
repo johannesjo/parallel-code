@@ -1,6 +1,7 @@
 import { GO_DEEPER_QUESTION } from '../../lib/understanding-prompt';
 import { questionPoint, type TourNode } from '../../lib/tour-tree';
-import type { TourOutdated } from '../../lib/understanding-tour';
+import type { TourCard, TourCited, TourOutdated } from '../../lib/understanding-tour';
+import type { SavedTourNote } from '../types';
 
 /**
  * What a reading of the document turned up about the document itself:
@@ -15,6 +16,7 @@ export type TourNoteKind = 'outdated' | 'missing' | 'elsewhere' | 'unclear';
 export type TourNoteOrigin = 'guide' | 'question' | 'reader';
 
 export interface TourNote {
+  /** Names what the note is about, see noteId(); the same note of a later tour has the same one. */
   id: string;
   kind: TourNoteKind;
   /** Position of the tour stop the note was raised under, from 0. */
@@ -28,17 +30,23 @@ export interface TourNote {
   /** The passage the note is about: the one a stop marked unclear points at, the one the reader picked to ask about, or the one the code contradicts. */
   quote?: string;
   /** Where the code shows what an out-of-date note says, or what an answer rests on; checked against the real file before it got here. */
-  cite?: { filePath: string; line: number };
+  cite?: TourCited;
+  /** The document block the note was raised at, where it is known apart from its stop: on a note kept from an earlier tour, and on what the guide found. */
+  block?: number;
+  /** Set on a note the tour on screen did not raise: it was kept from an earlier tour of the same text. */
+  earlier?: true;
 }
 
 /** A passage the code contradicts, with the stop it is read at and the heading over it. */
 export interface PlacedOutdated extends TourOutdated {
   stop: number;
   heading?: string;
+  /** The document block the passage is in, where it was found. */
+  block?: number;
 }
 
 export interface NoteSources {
-  /** Cards the reader marked as unclear, by node id. */
+  /** Passages the reader marked as unclear, by the id of their note, see unclearId(). */
   unclear: ReadonlySet<string>;
   /** Heading over the card's own passage; undefined when it has none. */
   headingOf: (node: TourNode) => string | undefined;
@@ -110,18 +118,46 @@ function answeredElsewhere(
   });
 }
 
+/**
+ * What names a note: what it is about, never the card it came from. A later
+ * tour of the same text numbers its cards anew, and the same passage or
+ * question in it is still the same note, with the tick the reader gave it.
+ */
+export function noteId(
+  note: Pick<TourNote, 'kind' | 'heading' | 'question' | 'claim' | 'quote'>,
+): string {
+  if (note.kind === 'outdated') return `outdated:${note.quote ?? ''}`;
+  if (note.kind === 'unclear') return `unclear:${note.quote ?? note.claim}`;
+  return `asked:${note.heading ?? ''}|${note.question ?? ''}|${note.quote ?? ''}`;
+}
+
+/** The id of the note that marks a card's passage as unclear. */
+export function unclearId(card: Pick<TourCard, 'title' | 'source'>): string {
+  return noteId({ kind: 'unclear', claim: card.title, quote: card.source });
+}
+
 function outdatedNote(found: PlacedOutdated): TourNote {
-  const { quote, actual, filePath, line, stop, heading } = found;
+  const { quote, actual, filePath, line, code, stop, heading, block } = found;
   return {
-    // By the passage, not a position: the same finding of a later tour is the same note.
-    id: `outdated:${quote}`,
+    id: noteId({ kind: 'outdated', claim: actual, quote }),
     kind: 'outdated',
     stop,
     ...(heading !== undefined && { heading }),
     claim: actual,
     quote,
-    cite: { filePath, line },
+    cite: { filePath, line, code },
+    ...(block !== undefined && { block }),
   };
+}
+
+/** Two cards may quote the same words, and a question may be asked twice: one note each. */
+function oncePerId(notes: readonly TourNote[]): TourNote[] {
+  const seen = new Set<string>();
+  return notes.filter((note) => {
+    if (seen.has(note.id)) return false;
+    seen.add(note.id);
+    return true;
+  });
 }
 
 /** The notes a tour holds, in reading order. */
@@ -131,33 +167,75 @@ export function collectNotes(roots: readonly TourNode[], sources: NoteSources): 
     const heading = sources.headingOf(node) ?? from.heading;
     // A card that quotes nothing is read where the reader already was.
     const block = sources.blockOf(node) ?? from.block;
-    if (sources.unclear.has(node.id)) {
+    if (sources.unclear.has(unclearId(node.card))) {
       const { title: claim, source: quote } = node.card;
-      notes.push({ id: `unclear:${node.id}`, kind: 'unclear', stop, heading, claim, quote });
+      notes.push({ id: unclearId(node.card), kind: 'unclear', stop, heading, claim, quote });
     }
     for (const answers of answerGroups(node)) {
       const asked = answers[0].question;
       const askedOn = (asked ? sources.pickedBlock(asked) : undefined) ?? block;
       if (isOwnQuestion(asked)) {
         const parts = partsOfQuestion(asked);
-        notes.push({
-          id: `asked:${answers[0].id}`,
+        const about = {
           kind: answeredElsewhere(answers, askedOn, sources) ? 'elsewhere' : 'missing',
-          stop,
           // A picked passage may lie anywhere; the question belongs where it is.
           heading: parts.heading ?? heading,
           question: parts.question,
           claim: answers[0].card.title,
           ...(parts.passage !== undefined && { quote: parts.passage }),
-          ...(answers[0].card.cited && { cite: answers[0].card.cited }),
-        });
+        } as const;
+        const cited = answers[0].card.cited;
+        notes.push({ id: noteId(about), stop, ...about, ...(cited && { cite: cited }) });
       }
       for (const answer of answers) visit(answer, stop, { heading, block: askedOn });
     }
   };
   roots.forEach((root, stop) => visit(root, stop, {}));
   // By stop, and stable: what the guide found at a stop comes before what the reader asked there.
-  return [...sources.outdated.map(outdatedNote), ...notes].sort((a, b) => a.stop - b.stop);
+  const byStop = [...sources.outdated.map(outdatedNote), ...notes].sort((a, b) => a.stop - b.stop);
+  return oncePerId(byStop);
+}
+
+/**
+ * A note as it is kept for a later tour: without its stop, which only the
+ * tour on screen has, at the block it was raised at. Its fields always come
+ * in this order, so two savings of the same notes read the same.
+ */
+export function savedNote(note: TourNote, at: { block?: number; ticked: boolean }): SavedTourNote {
+  const block = note.block ?? at.block;
+  return {
+    kind: note.kind,
+    ...(note.heading !== undefined && { heading: note.heading }),
+    ...(note.question !== undefined && { question: note.question }),
+    claim: note.claim,
+    ...(note.quote !== undefined && { quote: note.quote }),
+    ...(note.cite && {
+      cite: { filePath: note.cite.filePath, line: note.cite.line, code: note.cite.code },
+    }),
+    ...(block !== undefined && { block }),
+    ticked: at.ticked,
+  };
+}
+
+/** A kept note as a later tour offers it: at the stop its block is read at now. */
+export function keptNote(saved: SavedTourNote, stopAt: (block: number) => number): TourNote {
+  const { ticked: _ticked, block, ...about } = saved;
+  return {
+    ...about,
+    id: noteId(about),
+    stop: block === undefined ? 0 : stopAt(block),
+    ...(block !== undefined && { block }),
+    earlier: true,
+  };
+}
+
+/**
+ * The notes of the tour on screen with those kept from earlier tours, in
+ * reading order. The tour's own note of a thing stands for the kept one.
+ */
+export function withKeptNotes(live: readonly TourNote[], kept: readonly TourNote[]): TourNote[] {
+  const raised = new Set(live.map((note) => note.id));
+  return [...live, ...kept.filter((note) => !raised.has(note.id))].sort((a, b) => a.stop - b.stop);
 }
 
 export function raisedBy(note: Pick<TourNote, 'kind'>): TourNoteOrigin {

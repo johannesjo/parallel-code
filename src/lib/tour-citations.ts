@@ -89,6 +89,24 @@ function verifyCitations(
 }
 
 /**
+ * Citations checked before, checked again: each on the line its code is on
+ * now, or undefined when the file no longer has it. For what was saved and is
+ * shown at a later time, when the code may have moved on.
+ */
+export async function citationsThatHold(
+  worktreePath: string,
+  cites: readonly TourCited[],
+): Promise<(TourCited | undefined)[]> {
+  // shortcut: one request, so what lies past its cap counts as not holding — check in batches if a document ever keeps that many cited notes.
+  const checked = cites.slice(0, TOUR_CODE_LIMITS.maxCitations);
+  const lines = await verifyCitations(worktreePath, checked);
+  return cites.map((cite, index) => {
+    const line = lines[index];
+    return typeof line === 'number' ? { ...cite, line } : undefined;
+  });
+}
+
+/**
  * The reports of a tour's response that hold: the passage is in the document,
  * and the cited file has the quoted code, at the line given back.
  */
@@ -99,9 +117,9 @@ export async function verifiedOutdated(
   const text = normalizeForMatch(against.text);
   const claims = parseOutdatedClaims(response).filter((claim) => quoteAppearsIn(claim.quote, text));
   const lines = await verifyCitations(against.worktreePath, claims);
-  return claims.flatMap(({ quote, actual, filePath }, index) => {
+  return claims.flatMap((claim, index) => {
     const line = lines[index];
-    return typeof line === 'number' ? [{ quote, actual, filePath, line }] : [];
+    return typeof line === 'number' ? [{ ...claim, line }] : [];
   });
 }
 
@@ -135,7 +153,7 @@ export async function withVerifiedCitations(
   const cited = new Map<number, TourCited>();
   named.forEach(({ claim, index }, at) => {
     const line = lines[at];
-    if (typeof line === 'number') cited.set(index, { filePath: claim.filePath, line });
+    if (typeof line === 'number') cited.set(index, { ...claim, line });
   });
   return cards.map((card, index) => {
     const found = cited.get(index);

@@ -138,6 +138,7 @@ describe('a tour that checks the document against the code', () => {
         actual: 'Uploads are retried three times.',
         filePath: 'src/limits.ts',
         line: 2,
+        code: '  retries: 3,',
       },
     ]);
   });
@@ -211,7 +212,7 @@ describe('a follow-up answer and the code', () => {
       worktreePath: '/repo',
       citations: [cite],
     });
-    expect(tour.currentNode()?.card.cited).toEqual({ filePath: 'src/limits.ts', line: 2 });
+    expect(tour.currentNode()?.card.cited).toEqual(cite);
   });
 
   it('shows the line the code is really on, and no citation the file does not bear out', async () => {
@@ -222,7 +223,7 @@ describe('a follow-up answer and the code', () => {
       .tree()
       .flatMap((root) => root.children)
       .map((node) => node.card.cited);
-    expect(cards).toEqual([{ filePath: 'src/limits.ts', line: 14 }, undefined]);
+    expect(cards).toEqual([{ ...cite, line: 14 }, undefined]);
   });
 
   it('keeps the answer, without its citations, when they could not be checked', async () => {

@@ -52,6 +52,7 @@ import {
   saveAnnotation,
   stopAllAsks,
 } from './annotations.js';
+import { readTourNotes, saveTourNotes } from './tour-notes.js';
 
 type IpcArgs = Record<string, unknown>;
 
@@ -226,6 +227,15 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
       command: args.command,
       envFile: args.envFile,
     });
+  });
+
+  // --- Tour notes ---
+  ipcMain.handle(IPC.LoadDocumentTourNotes, (_e, args) => {
+    return readTourNotes(projectRootArg(args), args.documentPath);
+  });
+
+  ipcMain.handle(IPC.SaveDocumentTourNotes, (_e, args) => {
+    return saveTourNotes(projectRootArg(args), args.documentPath, args.saved);
   });
 }
 

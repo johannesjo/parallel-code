@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('./ipc', () => ({ invoke: vi.fn() }));
 
 import { invoke } from './ipc';
-import { parseOutdatedClaims, verifiedOutdated } from './tour-citations';
+import { citationsThatHold, parseOutdatedClaims, verifiedOutdated } from './tour-citations';
 
 afterEach(() => vi.clearAllMocks());
 
@@ -72,6 +72,7 @@ describe('verifiedOutdated', () => {
         actual: claim.actual,
         filePath: 'src/limits.ts',
         line: 2,
+        code: '  retries: 3,',
       },
     ]);
     expect(invoke).toHaveBeenCalledWith('verify_tour_citations', {
@@ -100,6 +101,28 @@ describe('verifiedOutdated', () => {
   it('drops a report that quotes words the document does not have, without asking for its file', async () => {
     const invented = { ...claim, quote: 'Uploads are never retried under any circumstances.' };
     await expect(verifiedOutdated(response([invented]), against)).resolves.toEqual([]);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+describe('citationsThatHold', () => {
+  const cite = { filePath: 'src/limits.ts', line: 2, code: '  retries: 3,' };
+
+  it('gives a citation back on the line its code is on now, and nothing for code that is gone', async () => {
+    vi.mocked(invoke).mockResolvedValue([9, null]);
+    const gone = { ...cite, filePath: 'src/gone.ts' };
+    await expect(citationsThatHold('/repo', [cite, gone])).resolves.toEqual([
+      { ...cite, line: 9 },
+      undefined,
+    ]);
+    expect(invoke).toHaveBeenCalledWith('verify_tour_citations', {
+      worktreePath: '/repo',
+      citations: [cite, gone],
+    });
+  });
+
+  it('asks nothing when there is nothing to check', async () => {
+    await expect(citationsThatHold('/repo', [])).resolves.toEqual([]);
     expect(invoke).not.toHaveBeenCalled();
   });
 });
