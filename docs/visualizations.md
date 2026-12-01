@@ -21,12 +21,14 @@ While the view is open, the app's other shortcuts wait, so nothing changes behin
 
 ### The Star map
 
-Each project is a sun, each task a planet on its own orbit, a subtask a moon, and each agent a small ship around its task. A planet or moon grows with the lines its branch's commits changed, smallest while nothing is committed, full size from 3,000 lines; uncommitted work does not count yet. Colour shows a task's state; the key is in the bottom right. A working task travels along its orbit. One that needs you sends out a ring and is listed in the top left, as a card like the Board's.
+Each project is a sun, each task a planet on its own orbit, a subtask a moon, and each agent a small ship around its task. A planet or moon grows with the lines its branch's commits changed, smallest while nothing is committed, full size from 3,000 lines; uncommitted work does not count yet. Colour shows a task's state; the key is in the bottom right. A working task travels along its orbit. One that needs you sends out a ring. Projects sit close together, and when one grows, its neighbours glide aside.
+
+The top left lists what the app's Needs you list has, as cards like the Board's, with their count: questions first, the newest first, then problems, reviews last. Pointing at a card, or tabbing to it, rings its planet on the map. The map fits itself beside the list rather than under it.
 
 - Drag to pan, scroll to zoom, double-click to fit everything again.
-- Click a sun or a planet for its details and actions. A sun's **Start** starts a task at once; **More options…** opens the app's New Task panel with what you typed, to pick the agent and the rest first.
-- With the keyboard, once the map has focus: the arrow keys step through suns and planets, `+` and `-` zoom, `0` fits everything.
-- `Esc` closes the details first, then the view.
+- Click a sun or a planet for its details and actions. A task's details say why it waits on you and which agents it has; a sun's details count its tasks by state. A sun's **Start** starts a task at once; **More options…** opens the app's New Task panel with what you typed, to pick the agent and the rest first.
+- With the keyboard, once the map has focus: the arrow keys step through suns and planets, `Enter` opens the picked task or starts typing a new one in the picked project, `+` and `-` zoom, `0` fits everything.
+- `Esc` or the details' close button closes the details; `Esc` again closes the view.
 
 ### The Skyline
 

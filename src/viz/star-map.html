@@ -34,7 +34,8 @@
       aside {
         position: fixed;
         top: 12px;
-        width: 240px;
+        /* Room for a card's project, agent and age on one line, and a task's three buttons. */
+        width: 280px;
         padding: 10px 12px;
         background: #0e1424e6;
         border: 1px solid #26304a;
@@ -43,8 +44,6 @@
       }
       nav {
         left: 12px;
-        /* Room for a card's project, agent and age on one line. */
-        width: 280px;
       }
       aside {
         right: 12px;
@@ -108,15 +107,47 @@
         gap: 6px;
         padding: 1px;
       }
+      #attention-count {
+        margin-left: 4px;
+        color: #8f9bb8;
+        font-weight: normal;
+      }
       #draft {
         margin-top: 6px;
       }
-      #legend i {
+      /* Clear of the close button in the corner. */
+      #title {
+        padding-right: 22px;
+      }
+      #close {
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border: 0;
+        font-size: 16px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      /* A part wraps to the next line whole, unless it is longer than a line itself. */
+      #facts span,
+      #roster span {
+        display: inline-block;
+      }
+      .dot {
         display: inline-block;
         width: 8px;
         height: 8px;
-        margin: 0 5px 0 10px;
+        margin-right: 5px;
         border-radius: 50%;
+      }
+      #legend .dot {
+        margin-left: 10px;
       }
     </style>
   </head>
@@ -125,21 +156,27 @@
       id="map"
       tabindex="0"
       role="application"
-      aria-label="Star map: projects are suns, tasks are planets. Arrow keys step through them."
+      aria-label="Star map: projects are suns, tasks are planets. Arrow keys step through them, Enter opens the one picked."
     ></canvas>
     <nav id="attention" aria-label="Tasks that need you" hidden>
-      <h2>Needs you</h2>
+      <h2>Needs you <span id="attention-count"></span></h2>
       <ul id="attention-list"></ul>
     </nav>
     <aside id="panel" hidden>
+      <button id="close" class="pc-button" type="button" aria-label="Close details" title="Close">
+        ×
+      </button>
       <div aria-live="polite">
         <h2 id="title"></h2>
         <p id="facts"></p>
+        <p id="roster"></p>
       </div>
       <div id="task-actions">
-        <button id="open" class="pc-button pc-button-primary" type="button">Open task</button>
-        <button id="stop" class="pc-button" type="button">Stop agent</button>
-        <button id="finish" class="pc-button" type="button">Finish…</button>
+        <div class="row">
+          <button id="open" class="pc-button pc-button-primary" type="button">Open task</button>
+          <button id="stop" class="pc-button" type="button">Stop agent</button>
+          <button id="finish" class="pc-button" type="button">Finish…</button>
+        </div>
         <form id="message">
           <input
             class="pc-input"
@@ -166,7 +203,8 @@
     </aside>
     <footer>
       <span>
-        Drag to pan · scroll to zoom · click or use the arrow keys to pick · double-click to fit
+        Drag to pan · scroll to zoom · click or use the arrow keys to pick · Enter to open ·
+        double-click to fit
       </span>
       <span id="legend"></span>
     </footer>
@@ -185,6 +223,16 @@
         failed: '#ff6b6b',
       };
       const words = (status) => status.replace('-', ' ');
+      // What the app lists under Needs you: a question, a problem or a review waiting on
+      // you. A page's data may leave `attention` out, so a task that asks counts as well.
+      const waits = (task) => Boolean(task.attention) || task.status === 'needs-you';
+      // Most pressing first, as in the app: a blocked agent, then a problem, reviews last.
+      const URGENCY = { question: 0, problem: 1, review: 2 };
+      const urgency = (task) => URGENCY[task.attention?.kind] ?? 0;
+      const since = (task) => (Number.isFinite(task.attention?.since) ? task.attention.since : 0);
+      // Among questions, the newest first, as in the app.
+      const byUrgency = (a, b) =>
+        urgency(a) - urgency(b) || (urgency(a) === 0 ? since(b) - since(a) : 0);
       const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
       let data = { projects: [], tasks: [] };
@@ -194,6 +242,7 @@
       let snap = true; // the next camera move is immediate: the first frame, a resized window
       let selected = null; // { kind: 'project' | 'task', id }
       let hovered = null;
+      let pointed = null; // the task whose Needs you card the mouse or focus is on
       let pointer = null; // where the mouse is over the map
       let follow = true; // keep the whole map in view until the user moves it
       let running = false;
@@ -267,18 +316,73 @@
         return { radii, reach };
       }
 
+      // Where each sun goes: the first project in the middle, each next one in the spot
+      // nearest the middle that touches one already placed and stays GAP clear of all,
+      // so a small project sits beside a big one rather than a big one's width away.
+      // Worked out again only when a system's size changes, not on every frame.
+      const GAP = 48;
+      let packed = { key: '', spots: [] };
+      function arrange(reaches) {
+        const key = reaches.join();
+        if (packed.key === key) return packed.spots;
+        const spots = [];
+        for (const reach of reaches) {
+          // Touching counts as clear; the sum can miss it by a hair.
+          const clear = (x, y) =>
+            spots.every((o) => Math.hypot(o.x - x, o.y - y) >= o.reach + reach + GAP - 1e-6);
+          let best = spots.length ? null : { x: 0, y: 0 };
+          for (const other of spots) {
+            const distance = other.reach + reach + GAP;
+            for (let k = 0; k < 24; k++) {
+              const x = other.x + Math.cos((k * Math.PI) / 12) * distance;
+              const y = other.y + Math.sin((k * Math.PI) / 12) * distance;
+              if (best && Math.hypot(x, y) >= Math.hypot(best.x, best.y)) continue;
+              if (clear(x, y)) best = { x, y };
+            }
+          }
+          // None of those free: past the outermost edge, which is clear of every system.
+          if (!best) {
+            const edge = Math.max(...spots.map((o) => Math.hypot(o.x, o.y) + o.reach));
+            const angle = spots.length * 2.4;
+            const distance = edge + reach + GAP;
+            best = { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance };
+          }
+          spots.push({ ...best, reach });
+        }
+        packed = { key, spots };
+        return spots;
+      }
+
+      // A value on its way to where the layout last put it: a system pushed aside glides
+      // there and a new planet grows from nothing, so the eye sees what moved or arrived.
+      // What is there when the page opens is not news, and stands still.
+      const tweens = new Map(); // key → { from, to, start, seen }
+      let now = 0; // this frame's time
+      let opened = false; // once a first map is drawn
+      function eased({ from, to, start }) {
+        if (!motion) return to;
+        // 200ms, easing out, like the camera's glide; a newer goal takes over from here.
+        const t = Math.min(Math.max((now - start) / 200, 0), 1);
+        return t === 1 ? to : from + (to - from) * (1 - (1 - t) ** 3);
+      }
+      function ease(key, to, from = to) {
+        let tween = tweens.get(key);
+        if (!tween) tweens.set(key, (tween = { from: opened ? from : to, to, start: now }));
+        else if (tween.to !== to) Object.assign(tween, { from: eased(tween), to, start: now });
+        tween.seen = now;
+        return eased(tween);
+      }
+      const easing = () => [...tweens.values()].some((tween) => eased(tween) !== tween.to);
+
       function layout() {
         const out = [];
         const all = systems().map((system) => ({ ...system, ...orbits(system) }));
-        const widest = Math.max(0, ...all.map((system) => system.reach));
-        // Golden-angle spiral: a new project takes the next free spot. Neighbours on it
-        // are at least 1.5 steps apart, so this step keeps the two fullest systems clear.
-        const step = (2 * widest + 60) / 1.5;
+        const spots = arrange(all.map((system) => system.reach));
         all.forEach(({ project, tasks, planets, radii, reach }, index) => {
-          const distance = step * Math.sqrt(index + 0.5);
-          const x = Math.cos(index * 2.4) * distance;
-          const y = Math.sin(index * 2.4) * distance;
-          const sun = { kind: 'project', id: project.id, item: project, x, y, r: 16, reach };
+          const goal = spots[index]; // where it is headed, for the camera to frame
+          const x = ease(`sun:${project.id}:x`, goal.x);
+          const y = ease(`sun:${project.id}:y`, goal.y);
+          const sun = { kind: 'project', id: project.id, item: project, x, y, r: 16, reach, goal };
           out.push(sun);
           const spin = hash(project.id);
           // Golden-angle steps: planets on neighbouring orbits, and their names, stay apart.
@@ -286,8 +390,8 @@
           planets.forEach((task, index) => {
             const path = {
               center: sun,
-              orbit: radii[index],
-              r: planetSize(task),
+              orbit: ease(`task:${task.id}:orbit`, radii[index]),
+              r: ease(`task:${task.id}:r`, planetSize(task), 0),
               turn: spot(index),
             };
             const moons = tasks.filter((child) => child.parentId === task.id);
@@ -298,33 +402,70 @@
               // Clear of the planet and its ships, however big it is.
               const orbit = planet.r + 10 + moon * 9;
               out.push(
-                place(child, { center: planet, orbit, r: moonSize(child), turn: spot(moon) }),
+                place(child, {
+                  center: planet,
+                  orbit,
+                  r: ease(`task:${child.id}:r`, moonSize(child), 0),
+                  turn: spot(moon),
+                }),
               );
             });
           });
         });
+        // Forget what is gone: a task that comes back grows in again.
+        for (const [key, tween] of tweens) if (tween.seen !== now) tweens.delete(key);
         return out;
       }
 
-      // The view that frames whole systems rather than planets, so it holds still while they orbit.
+      // Where a panel over the map is, or nothing while it is hidden. Unlaid-out, as in a
+      // test, counts as hidden too.
+      function overlay(id) {
+        const box = $(id).hidden ? null : $(id).getBoundingClientRect();
+        return box?.width ? box : null;
+      }
+
+      // The parts of the window the map may fill: all of it, or while the Needs you list
+      // shows, the part right of it and the part below it.
+      function areas() {
+        const whole = { left: 0, top: 0, right: canvas.clientWidth, bottom: canvas.clientHeight };
+        const list = overlay('attention');
+        return list
+          ? [
+              { ...whole, left: list.right },
+              { ...whole, top: list.bottom },
+            ]
+          : [whole];
+      }
+
+      // The view that frames whole systems rather than planets, so it holds still while they
+      // orbit, wherever the map shows largest.
       function fit() {
         const suns = bodies.filter((body) => body.kind === 'project');
         if (!suns.length) return { zoom: 1, x: 0, y: 0 };
-        const left = Math.min(...suns.map((sun) => sun.x - sun.reach));
-        const right = Math.max(...suns.map((sun) => sun.x + sun.reach));
-        const top = Math.min(...suns.map((sun) => sun.y - sun.reach));
-        const bottom = Math.max(...suns.map((sun) => sun.y + sun.reach));
-        // 40 pixels stay clear all round at any zoom, for the names under the suns and
-        // the line of hints. Never nothing, which a frame too small for that would give.
-        const zoom = Math.max(
-          0.01,
-          Math.min(
-            (canvas.clientWidth - 80) / (right - left),
-            (canvas.clientHeight - 80) / (bottom - top),
-            2.2,
-          ),
-        );
-        return { zoom, x: (-(left + right) / 2) * zoom, y: (-(top + bottom) / 2) * zoom };
+        // Where the suns are headed: the camera glides once, not after each step of theirs.
+        const left = Math.min(...suns.map((sun) => sun.goal.x - sun.reach));
+        const right = Math.max(...suns.map((sun) => sun.goal.x + sun.reach));
+        const top = Math.min(...suns.map((sun) => sun.goal.y - sun.reach));
+        const bottom = Math.max(...suns.map((sun) => sun.goal.y + sun.reach));
+        const views = areas().map((area) => {
+          // 40 pixels stay clear all round at any zoom, for the names under the suns and
+          // the line of hints. Never nothing, which a frame too small for that would give.
+          const zoom = Math.max(
+            0.01,
+            Math.min(
+              (area.right - area.left - 80) / (right - left),
+              (area.bottom - area.top - 80) / (bottom - top),
+              2.2,
+            ),
+          );
+          // The map's middle on the area's middle; `view` counts from the window's middle.
+          return {
+            zoom,
+            x: (area.left + area.right - canvas.clientWidth) / 2 - ((left + right) / 2) * zoom,
+            y: (area.top + area.bottom - canvas.clientHeight) / 2 - ((top + bottom) / 2) * zoom,
+          };
+        });
+        return views.reduce((best, view) => (view.zoom > best.zoom ? view : best));
       }
 
       // Out to twice the whole map at least: many projects fit only below the usual limit.
@@ -367,15 +508,33 @@
         moveCamera({ zoom, x: px - (px - from.x) * grow, y: py - (py - from.y) * grow });
       }
 
-      // Brings a body picked by keyboard into sight when the map was moved away from it.
+      // Whether a point of the window is under the Needs you list or the details, or near
+      // enough that its ring would be.
+      const covered = (px, py) =>
+        ['attention', 'panel'].some((id) => {
+          const box = overlay(id);
+          return (
+            box &&
+            px > box.left - 24 &&
+            px < box.right + 24 &&
+            py > box.top - 24 &&
+            py < box.bottom + 24
+          );
+        });
+
+      // Brings a body picked by keyboard into sight when the map was moved away from it, or
+      // a panel covers it.
       function reveal(body) {
         const { zoom, x, y } = resting();
         // On screen with its ring. Less than fit() keeps clear round the map, so a map
         // shown whole stays put.
         const inSight = (offset, size) => Math.abs(offset) < size / 2 - 24;
+        const px = body.x * zoom + x;
+        const py = body.y * zoom + y;
         if (
-          inSight(body.x * zoom + x, canvas.clientWidth) &&
-          inSight(body.y * zoom + y, canvas.clientHeight)
+          inSight(px, canvas.clientWidth) &&
+          inSight(py, canvas.clientHeight) &&
+          !covered(px + canvas.clientWidth / 2, py + canvas.clientHeight / 2)
         )
           return;
         follow = false;
@@ -393,8 +552,14 @@
           seed = (seed * 16807) % 2147483647;
           const y = ((seed % 10000) / 10000) * height;
           const depth = 0.02 + (i % 3) * 0.03;
+          const size = 0.8 + (i % 3) * 0.4; // the nearer, the bigger
           ctx.globalAlpha = 0.15 + (i % 5) * 0.08;
-          ctx.fillRect(wrap(x + view.x * depth, width), wrap(y + view.y * depth, height), 1.2, 1.2);
+          ctx.fillRect(
+            wrap(x + view.x * depth, width),
+            wrap(y + view.y * depth, height),
+            size,
+            size,
+          );
         }
         ctx.globalAlpha = 1;
       }
@@ -410,13 +575,15 @@
       }
 
       const isSelected = (body) => selected?.kind === body.kind && selected.id === body.id;
+      // Under the mouse, or the task of the card the mouse or focus is on.
+      const isLit = (body) => body === hovered || (body.kind === 'task' && body.id === pointed);
 
       // Shows what is picked, and what a click would pick. Never smaller than a few
       // pixels: from far away a moon is a dot, and its ring would be one too.
       function halo(body, r) {
         const wide = Math.max(r, 7 / view.zoom);
         if (isSelected(body)) ring(body.x, body.y, wide, '#ffffff', 0.9);
-        else if (body === hovered) ring(body.x, body.y, wide, '#ffffff', 0.35);
+        else if (isLit(body)) ring(body.x, body.y, wide, '#ffffff', 0.35);
       }
 
       function drawSun(sun) {
@@ -479,7 +646,9 @@
       function drawPlanet(planet, time) {
         const status = planet.item.status;
         const color = STATUS_COLOR[status] || STATUS_COLOR.idle;
-        ring(planet.center.x, planet.center.y, planet.orbit, '#8f9bb8', 0.18);
+        // The orbit of what is picked or pointed at stands out a little, to follow it round.
+        const traced = isSelected(planet) || isLit(planet);
+        ring(planet.center.x, planet.center.y, planet.orbit, '#8f9bb8', traced ? 0.4 : 0.18);
         if (status === 'working') drawWake(planet, color);
         drawBall(planet, color);
         if (status === 'needs-you') {
@@ -493,9 +662,10 @@
 
       // How much a name matters: the lower, the earlier it claims its place on the map.
       function rank(body) {
-        if (isSelected(body) || body === hovered) return 0;
+        if (isSelected(body) || isLit(body)) return 0;
         if (body.kind === 'project') return 1;
-        return { 'needs-you': 2, working: 3 }[body.item.status] ?? 4;
+        if (waits(body.item)) return 2;
+        return body.item.status === 'working' ? 3 : 4;
       }
 
       // What waits for you is named at any distance; moons crowd their planet, so the
@@ -530,7 +700,7 @@
       }
       const labelSpot = new Map(); // task id → which of its spots its name last took
 
-      // The spot covering the fewest planets and moons and never a name already written,
+      // The spot covering the fewest planets, moons and suns and never a name already written,
       // trying the spot it had first so a passing moon moves it once, not back and forth.
       function placeLabel(body, textWidth, size, written) {
         const free = (box) =>
@@ -555,9 +725,9 @@
         return best;
       }
 
-      // Whether a name's box, in screen pixels, covers a planet or moon.
+      // Whether a name's box, in screen pixels, covers a planet, a moon or a sun (the sun's
+      // bright middle, its `r`).
       function onBall(box, body, { width, height }) {
-        if (body.kind !== 'task') return false;
         const x = width / 2 + view.x + body.x * view.zoom;
         const y = height / 2 + view.y + body.y * view.zoom;
         const nearX = Math.min(Math.max(x, box.x - box.w), box.x + box.w);
@@ -634,11 +804,13 @@
       const busy = () =>
         motion &&
         (glide !== null ||
+          easing() ||
           data.tasks.some((task) => task.status === 'working' || task.status === 'needs-you'));
 
       function frame(time) {
         const elapsed = Math.min(time - lastTime, 100);
         lastTime = time;
+        now = time;
         try {
           for (const task of data.tasks) {
             // A working task travels along its orbit and stays where it stopped.
@@ -651,6 +823,7 @@
           hovered = pointer && bodyAt(pointer);
           canvas.style.cursor = hovered ? 'pointer' : 'grab';
           draw(time);
+          if (bodies.length) opened = true;
         } finally {
           // Also after a frame that failed, or the map would wait for a next one for good.
           running = false;
@@ -676,9 +849,29 @@
         }, null);
       }
 
-      // Written only when it changes, so a screen reader hears a new pick once.
-      function write(id, text) {
-        if ($(id).textContent !== text) $(id).textContent = text;
+      function dot(color) {
+        const mark = document.createElement('i');
+        mark.className = 'dot';
+        mark.style.background = color;
+        return mark;
+      }
+      const colorOf = (status) => STATUS_COLOR[status] || STATUS_COLOR.idle;
+
+      // Written only when it changes, so a screen reader hears a new pick once. Each part is
+      // a text, after a dot of its colour where it has one; a line with none is hidden.
+      function write(id, parts) {
+        const key = JSON.stringify(parts);
+        if ($(id).dataset.key === key) return;
+        $(id).dataset.key = key;
+        $(id).hidden = parts.length === 0;
+        $(id).replaceChildren(
+          ...parts.flatMap(({ text, color }, index) => {
+            const part = document.createElement('span');
+            if (color) part.append(dot(color));
+            part.append(text);
+            return index ? [' · ', part] : [part];
+          }),
+        );
       }
 
       function renderPanel() {
@@ -686,34 +879,56 @@
         $('panel').hidden = !body;
         if (!body) return;
         const isTask = body.kind === 'task';
-        write('title', body.item.name);
+        if ($('title').textContent !== body.item.name) $('title').textContent = body.item.name;
         $('task-actions').hidden = !isTask;
         $('new-task').hidden = isTask;
         $('draft').hidden = isTask;
-        if (isTask) {
-          const agents = (body.item.agents || []).map((agent) => `${agent.name}: ${agent.status}`);
-          const { lines } = body.item;
-          // Nothing yet says nothing, as on the task board; odd numbers from a page count as 0.
-          const changed =
-            lineCount(lines?.added) || lineCount(lines?.removed)
-              ? [`+${lineCount(lines.added)} −${lineCount(lines.removed)} lines`]
-              : [];
-          write('facts', [words(body.item.status), ...changed, ...agents].join(' · '));
-          $('stop').hidden = body.item.status !== 'working';
-        } else {
-          const count = data.tasks.filter((task) => task.projectId === body.id).length;
-          write('facts', count === 1 ? '1 open task' : `${count || 'No'} open tasks`);
-        }
+        if (isTask) renderTask(body.item);
+        else renderProject(body.id);
+      }
+
+      function renderTask(task) {
+        const { lines, attention } = task;
+        // Why it waits on you, in the app's words.
+        const why = typeof attention?.label === 'string' ? [{ text: attention.label }] : [];
+        // Nothing yet says nothing, as on the task board; odd numbers from a page count as 0.
+        const changed =
+          lineCount(lines?.added) || lineCount(lines?.removed)
+            ? [{ text: `+${lineCount(lines.added)} −${lineCount(lines.removed)} lines` }]
+            : [];
+        const status = { text: words(task.status), color: colorOf(task.status) };
+        write('facts', [status, ...why, ...changed]);
+        const agents = (task.agents || []).map((agent) => ({
+          text: `${agent.name} ${agent.status}`,
+          color: colorOf(agent.status),
+        }));
+        write('roster', agents);
+        $('stop').hidden = task.status !== 'working';
+      }
+
+      function renderProject(projectId) {
+        const tasks = data.tasks.filter((task) => task.projectId === projectId);
+        const count = tasks.length;
+        write('facts', [{ text: count === 1 ? '1 open task' : `${count || 'No'} open tasks` }]);
+        // How many in each state, in the order of the key in the corner.
+        const states = Object.keys(STATUS_COLOR).flatMap((status) => {
+          const many = tasks.filter((task) => task.status === status).length;
+          return many ? [{ text: `${many} ${words(status)}`, color: STATUS_COLOR[status] }] : [];
+        });
+        write('roster', states);
       }
 
       // The app's own task cards: they open the task and say there if they cannot.
       function renderAttention() {
-        const tasks = data.tasks.filter((task) => task.status === 'needs-you');
+        const tasks = data.tasks.filter(waits).sort(byUrgency);
+        // A card that goes takes no pointer or focus event with it: its ring goes here.
+        if (!tasks.some((task) => task.id === pointed)) pointed = null;
         // By what the cards show, not their text: the age on a card counts up by itself.
         const key = JSON.stringify([tasks, data.projects]);
         if ($('attention').dataset.key === key) return; // keep focus on an unchanged list
         $('attention').dataset.key = key;
         $('attention').hidden = tasks.length === 0;
+        $('attention-count').textContent = tasks.length;
         $('attention-list').replaceChildren(
           ...tasks.map((task) => {
             const card = pc.ui.taskCard(task);
@@ -780,12 +995,25 @@
         event.preventDefault();
         KEYS[event.key]();
       });
+      const closeDetails = () => {
+        select(null);
+        canvas.focus();
+      };
+      // Enter on the map, not on a button or card that has its own: open the picked task, or
+      // start typing a new one in the picked project.
+      addEventListener('keydown', (event) => {
+        const onMap = event.target === canvas || event.target === document.body;
+        const held = event.ctrlKey || event.metaKey || event.altKey || event.repeat;
+        if (event.key !== 'Enter' || !onMap || held || $('panel').hidden) return;
+        event.preventDefault();
+        if (selected.kind === 'task') $('open').click();
+        else $('new-task').querySelector('input').focus();
+      });
       addEventListener('keydown', (event) => {
         if (event.key !== 'Escape' || $('panel').hidden) return;
         // Kept: the app closes the view on an Escape press the page did not keep.
         event.preventDefault();
-        select(null);
-        canvas.focus();
+        closeDetails();
       });
 
       let drag = null;
@@ -817,6 +1045,16 @@
         kick();
       });
       canvas.addEventListener('dblclick', fitAll);
+      // A card's planet is ringed while the mouse or focus is on the card, to find it on the map.
+      const point = (taskId) => {
+        pointed = taskId;
+        kick();
+      };
+      const cardOf = (event) => event.target.closest?.('[data-task-id]')?.dataset.taskId ?? null;
+      $('attention-list').addEventListener('pointerover', (event) => point(cardOf(event)));
+      $('attention-list').addEventListener('focusin', (event) => point(cardOf(event)));
+      $('attention-list').addEventListener('focusout', () => point(null));
+      $('attention').addEventListener('pointerleave', () => point(null));
       canvas.addEventListener(
         'wheel',
         (event) => {
@@ -838,6 +1076,7 @@
         kick();
       });
 
+      $('close').onclick = closeDetails;
       $('open').onclick = () => run(pc.openTask(selected.id), '');
       $('stop').onclick = () => run(pc.stopAgent(selected.id), 'Stopped.');
       $('finish').onclick = () => run(pc.finishTask(selected.id), '');
@@ -857,11 +1096,8 @@
         run(pc.openNewTask({ projectId: selected.id, prompt: input.value }), '', input);
       };
 
-      for (const [status, color] of Object.entries(STATUS_COLOR)) {
-        const dot = document.createElement('i');
-        dot.style.background = color;
-        $('legend').append(dot, words(status));
-      }
+      for (const [status, color] of Object.entries(STATUS_COLOR))
+        $('legend').append(dot(color), words(status));
 
       pc.onData((next) => {
         data = next;

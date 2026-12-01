@@ -17,13 +17,15 @@ const SHOP = {
 
 // Nothing is drawn here: every call on the canvas is taken and answered with the pen
 // itself. Only where the map is drawn is kept, to read it back: its shift, its zoom
-// and its circles.
+// and its circles, each with the opacity it was drawn at as its result.
+let alpha = 1;
 const scale = vi.fn();
 const translate = vi.fn();
-const arc = vi.fn();
+const arc = vi.fn((..._circle: number[]) => alpha);
 const fillText = vi.fn();
+let nameWidth = 50; // how wide every name measures
 const answers: Record<string | symbol, unknown> = {
-  measureText: () => ({ width: 50 }),
+  measureText: () => ({ width: nameWidth }),
   scale,
   translate,
   arc,
@@ -31,7 +33,10 @@ const answers: Record<string | symbol, unknown> = {
 };
 const pen: unknown = new Proxy(() => pen, {
   get: (_, key) => answers[key] ?? (() => pen),
-  set: () => true,
+  set: (_, key, value) => {
+    if (key === 'globalAlpha') alpha = Number(value);
+    return true;
+  },
 });
 const zoom = () => Number(scale.mock.lastCall?.[0]);
 
@@ -45,7 +50,10 @@ const CALM = { ...SHOP, tasks: [SHOP.tasks[1]] };
 
 let size = { width: 800, height: 600 };
 let cleanup = () => {};
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  nameWidth = 50;
+});
 
 /** Runs the page as the frame does: its markup and styles in the document, then its script. */
 function openPage(data: unknown = SHOP, motion = false) {
@@ -155,6 +163,40 @@ describe('the built-in Star map page', () => {
     expect(shown('stop')).toBe(false);
   });
 
+  it('acts on what is picked on Enter: a task opens, a project takes a new task', () => {
+    const { api } = openPage();
+    press('ArrowRight');
+    expect(press('Enter')).toBe(true);
+    expect(document.activeElement).toBe(el('new-task').querySelector('input'));
+    press('ArrowRight', document.body);
+    press('Enter', document.body);
+    expect(api.openTask).toHaveBeenCalledWith('t1');
+  });
+
+  it('leaves Enter to a button or card that has focus, and to nothing picked', () => {
+    const { api } = openPage();
+    expect(press('Enter')).toBe(false);
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(press('Enter', el('finish'))).toBe(false);
+    expect(api.openTask).not.toHaveBeenCalled();
+  });
+
+  it('opens a task once for an Enter held down, and not for Enter with a modifier', () => {
+    const { api } = openPage();
+    press('ArrowRight');
+    press('ArrowRight');
+    const enter = (init: KeyboardEventInit) =>
+      el('map').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, ...init }),
+      );
+    enter({ ctrlKey: true });
+    enter({ metaKey: true });
+    enter({});
+    enter({ repeat: true });
+    expect(api.openTask).toHaveBeenCalledTimes(1);
+  });
+
   it('closes the details on Escape and leaves the next press to the view', () => {
     openPage();
     press('ArrowRight');
@@ -243,6 +285,85 @@ describe('the built-in Star map page', () => {
     expect(el('attention-list').querySelector('.pc-card')).toBe(cards[0]);
     update(SHOP);
     expect(shown('attention')).toBe(false);
+  });
+
+  it('lists every task the app’s Needs you list has, the most pressing first', () => {
+    const waiting = (id: string, status: string, kind?: string, since?: number) => ({
+      id,
+      name: id,
+      projectId: 'p1',
+      status,
+      agents: [],
+      ...(kind ? { attention: { kind, label: kind, since } } : {}),
+    });
+    openPage({
+      ...SHOP,
+      tasks: [
+        waiting('review', 'done', 'review'),
+        waiting('quiet', 'done'),
+        waiting('problem', 'failed', 'problem'),
+        waiting('asking', 'needs-you', 'question', 1000),
+        waiting('asking-too', 'needs-you'),
+        waiting('asking-last', 'needs-you', 'question', 2000),
+      ],
+    });
+    const cards = el('attention-list').querySelectorAll<HTMLElement>('.pc-card');
+    // As in the app: an agent blocked on a question first, the newest of them first, then
+    // a problem, reviews last.
+    expect([...cards].map((card) => card.dataset.taskId)).toEqual([
+      'asking-last',
+      'asking',
+      'asking-too',
+      'problem',
+      'review',
+    ]);
+    expect(el('attention').querySelector('h2')?.textContent).toBe('Needs you 5');
+  });
+
+  it('rings a task’s planet while the mouse or focus is on its card', () => {
+    const asking = { id: 't3', name: 'Pick a font', projectId: 'p1', status: 'needs-you' };
+    const { flush } = openPage({ ...SHOP, tasks: [...SHOP.tasks, { ...asking, agents: [] }] });
+    // The ring of what a click would pick is the one drawn at 0.35.
+    const ringed = () => {
+      arc.mockClear();
+      flush();
+      return arc.mock.results.filter((result) => result.value === 0.35).length;
+    };
+    const card = el('attention-list').querySelector<HTMLElement>('.pc-card-title');
+    if (!card) throw new Error('no card');
+    expect(ringed()).toBe(0);
+    card.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    expect(ringed()).toBe(1);
+    el('attention').dispatchEvent(new MouseEvent('pointerleave'));
+    expect(ringed()).toBe(0);
+    card.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    expect(ringed()).toBe(1);
+    card.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    expect(ringed()).toBe(0);
+  });
+
+  it('takes the ring off when the card pointed at goes, as when its question is answered', () => {
+    const asking = {
+      id: 't3',
+      name: 'Pick a font',
+      projectId: 'p1',
+      status: 'needs-you',
+      agents: [],
+    };
+    const { update } = openPage({ ...SHOP, tasks: [...SHOP.tasks, asking] });
+    // The ring of what a click would pick is the one drawn at 0.35.
+    const rings = (change: () => void) => {
+      arc.mockClear();
+      change();
+      return arc.mock.results.filter((result) => result.value === 0.35).length;
+    };
+    const card = el('attention-list').querySelector('.pc-card-title');
+    card?.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }));
+    expect(rings(() => update({ ...SHOP, tasks: [...SHOP.tasks, asking] }))).toBe(1);
+    // Answered: still on the map, no longer on the list, and no pointer or focus event says so.
+    expect(
+      rings(() => update({ ...SHOP, tasks: [...SHOP.tasks, { ...asking, status: 'working' }] })),
+    ).toBe(0);
   });
 
   it('drops a half-typed message when another task is picked, so it cannot reach the wrong agent', () => {
@@ -354,6 +475,106 @@ describe('the built-in Star map page', () => {
     expect([...new Set(rings)]).toEqual([64, 64 + 15 + 45 + 4, 64 + 15 + 45 + 4 + 45 + 15 + 4]);
   });
 
+  /** Each sun's middle and its outermost orbit, from one frame's circles. */
+  function systemsDrawn() {
+    const suns = arc.mock.calls.filter(([, , radius]) => radius === 46);
+    return suns.map(([x, y]) => {
+      const rings = arc.mock.calls.filter(([rx, ry, r]) => rx === x && ry === y && r > 46);
+      return { x: Number(x), y: Number(y), outer: Math.max(0, ...rings.map(([, , r]) => r)) };
+    });
+  }
+
+  it('sets a small project beside a big one, not a big one’s width away', () => {
+    const BIG = { added: 3000, removed: 0 };
+    const task = (id: string, projectId: string, lines?: typeof BIG) => ({
+      id,
+      name: id,
+      projectId,
+      status: 'idle',
+      agents: [],
+      ...(lines ? { lines } : {}),
+    });
+    const data = {
+      version: 1,
+      projects: [
+        { id: 'big', name: 'Big' },
+        { id: 'small', name: 'Small' },
+      ],
+      tasks: [
+        task('a', 'big', BIG),
+        task('b', 'big', BIG),
+        task('c', 'big', BIG),
+        task('d', 'small'),
+      ],
+    };
+    const { update } = openPage(data);
+    arc.mockClear();
+    update(data);
+    const [big, small] = systemsDrawn();
+    // Big: planets of radius 14 with ships 23 either side, orbits 72, 122 and 172 out,
+    // reaching 172 + 23 + 19 for names = 214. Small: one planet of radius 6 at 64, reaching
+    // 64 + 15 + 19 = 98. Side by side, 48 apart: 214 + 98 + 48.
+    expect(Math.hypot(big.x - small.x, big.y - small.y)).toBeCloseTo(360);
+  });
+
+  it('keeps every project clear of the others however many there are', () => {
+    const projects = Array.from({ length: 12 }, (_, p) => ({ id: `p${p}`, name: `P${p}` }));
+    const tasks = projects.flatMap((project, p) =>
+      Array.from({ length: (p * 5) % 7 }, (_, t) => ({
+        id: `${project.id}t${t}`,
+        name: 'Task',
+        projectId: project.id,
+        status: 'idle',
+        agents: [],
+        lines: { added: 10 ** (t % 4), removed: 0 },
+      })),
+    );
+    const { update } = openPage({ version: 1, projects, tasks });
+    arc.mockClear();
+    update({ version: 1, projects, tasks });
+    const systems = systemsDrawn();
+    expect(systems).toHaveLength(12);
+    for (const [i, a] of systems.entries())
+      for (const b of systems.slice(i + 1))
+        expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(a.outer + b.outer);
+  });
+
+  it('fits the map beside the Needs you list, not under it', () => {
+    const asking = { id: 't3', name: 'Pick a font', projectId: 'p1', status: 'needs-you' };
+    const data = { ...SHOP, tasks: [...SHOP.tasks, { ...asking, agents: [] }] };
+    const { update } = openPage(data);
+    // happy-dom lays nothing out: the list as a window of 800 by 600 shows it.
+    const list = { left: 12, top: 12, right: 292, bottom: 250, width: 280, height: 238 };
+    vi.spyOn(el('attention'), 'getBoundingClientRect').mockReturnValue(list as DOMRect);
+    arc.mockClear();
+    update(data);
+    const [shiftX, shiftY] = translate.mock.lastCall ?? [];
+    const [sun] = systemsDrawn();
+    const x = shiftX + sun.x * zoom();
+    const y = shiftY + sun.y * zoom();
+    const reach = sun.outer * zoom();
+    const nearX = Math.min(Math.max(x, list.left), list.right);
+    const nearY = Math.min(Math.max(y, list.top), list.bottom);
+    expect(Math.hypot(nearX - x, nearY - y)).toBeGreaterThan(reach);
+  });
+
+  it('brings a planet picked with the keys out from under the details', () => {
+    const { flush } = openPage();
+    // The details as a band over the top of the map.
+    const band = { left: 0, top: 0, right: 800, bottom: 250, width: 800, height: 250 };
+    vi.spyOn(el('panel'), 'getBoundingClientRect').mockReturnValue(band as DOMRect);
+    for (const picked of ['Shop', 'Fix login', 'Add tests']) {
+      press('ArrowRight');
+      arc.mockClear();
+      flush();
+      expect(title()).toBe(picked);
+      // What is picked has the one ring drawn at 0.9.
+      const ring = arc.mock.calls.findIndex((_, call) => arc.mock.results[call]?.value === 0.9);
+      const [, shiftY] = translate.mock.lastCall ?? [];
+      expect(shiftY + Number(arc.mock.calls[ring]?.[1]) * zoom()).toBeGreaterThan(band.bottom);
+    }
+  });
+
   it('writes a name where no planet or moon is', () => {
     const moon = (id: string) => ({ id, name: id, projectId: 'p1', parentId: 'hub' });
     const tasks = [
@@ -378,6 +599,36 @@ describe('the built-in Star map page', () => {
     expect(x).toEqual(expect.any(Number));
     expect(balls.length).toBeGreaterThan(0);
     expect(covered).toEqual([]);
+  });
+
+  it('never writes a name over a sun', () => {
+    // A long name, which reaches back across the orbit, on a big planet anywhere round its
+    // sun: where a planet rests turns with its project.
+    nameWidth = 200;
+    const over = Array.from({ length: 40 }, (_, n) => `p${n}`).filter((projectId) => {
+      cleanup(); // the page before, which would draw too
+      const project = { id: projectId, name: 'Shop', color: '#ffd27a' };
+      const lines = { added: 5000, removed: 0 };
+      const task = { id: 't1', name: 'Fix', projectId, status: 'needs-you', lines, agents: [] };
+      const { flush } = openPage({ version: 1, projects: [project], tasks: [task] });
+      // Out to about life size, where the orbit is shorter than the name.
+      while (zoom() > 1.2) {
+        arc.mockClear();
+        fillText.mockClear();
+        press('-');
+        flush();
+      }
+      const [shiftX, shiftY] = translate.mock.lastCall ?? [];
+      const [sunX, sunY] = arc.mock.calls.find(([, , radius]) => radius === 46) ?? [];
+      const [x, y] = [shiftX + sunX * zoom(), shiftY + sunY * zoom()];
+      const [, cx, cy] = fillText.mock.calls.find(([text]) => text === 'Fix') ?? [];
+      // The name's box: half the measured width and 3 more across, 8 up and down. The sun
+      // is as wide as the ring round it when picked.
+      const nearX = Math.min(Math.max(x, cx - 103), cx + 103);
+      const nearY = Math.min(Math.max(y, cy - 8), cy + 8);
+      return !(Math.hypot(nearX - x, nearY - y) >= 12 * zoom());
+    });
+    expect(over).toEqual([]);
   });
 
   it('picks the planet that is clicked from far away, not the moon beside it', () => {
@@ -445,6 +696,56 @@ describe('the built-in Star map page', () => {
     expect(scale).not.toHaveBeenCalled();
   });
 
+  it('glides a project that is pushed aside, and grows a new planet from nothing', () => {
+    const projects = [
+      { id: 'a', name: 'A' },
+      { id: 'b', name: 'B' },
+    ];
+    const { update, flush } = openPage({ version: 1, projects, tasks: [] }, true);
+    const BIG = { added: 3000, removed: 0 };
+    const tasks = ['t1', 't2', 't3'].map((id) => ({
+      ...{ id, name: id, projectId: 'a', status: 'idle', agents: [], lines: BIG },
+    }));
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const at = (time: number) => {
+      arc.mockClear();
+      flush(time);
+      const [a, b] = systemsDrawn();
+      // Circles away from both suns' middles; none of those at all is size 0.
+      const off = ([x, y]: number[]) => [a, b].every((sun) => x !== sun.x || y !== sun.y);
+      const planets = arc.mock.calls.filter((circle) => off(circle) && Number(circle[2]) <= 14);
+      return {
+        apart: Math.round(Math.hypot(a.x - b.x, a.y - b.y)),
+        size: Math.max(0, ...planets.map(([, , r]) => Number(r))),
+      };
+    };
+    update({ version: 1, projects, tasks });
+    // Side by side, 48 apart: 64 + 64 + 48 while A is empty, 214 + 64 + 48 once it is full.
+    expect(at(1000)).toEqual({ apart: 176, size: 0 });
+    const halfway = at(1100);
+    expect(halfway.apart).toBeGreaterThan(176);
+    expect(halfway.apart).toBeLessThan(326);
+    expect(halfway.size).toBeGreaterThan(0);
+    expect(halfway.size).toBeLessThan(14);
+    const done = at(1200);
+    expect(done.apart).toBe(326);
+    expect(done.size).toBe(14);
+    // Arrived: nothing is drawn again until something moves.
+    scale.mockClear();
+    flush(1220);
+    expect(scale).not.toHaveBeenCalled();
+  });
+
+  it('draws what is there when the page opens at once, without growing it', () => {
+    const BIG = { added: 3000, removed: 0 };
+    const tasks = [
+      { id: 't1', name: 't1', projectId: 'p1', status: 'idle', agents: [], lines: BIG },
+    ];
+    arc.mockClear();
+    openPage({ ...SHOP, tasks }, true);
+    expect(arc.mock.calls.some(([, , r]) => r === 14)).toBe(true);
+  });
+
   it('fits a resized window at once, without a glide', () => {
     const { flush } = openPage(CALM, true);
     const whole = zoom();
@@ -455,6 +756,58 @@ describe('the built-in Star map page', () => {
     scale.mockClear();
     flush();
     expect(scale).not.toHaveBeenCalled();
+  });
+
+  it('says why a picked task waits on you, and names its agents on a line of their own', () => {
+    const asking = {
+      id: 't1',
+      name: 'Fix login',
+      projectId: 'p1',
+      status: 'needs-you',
+      lines: { added: 10, removed: 2 },
+      attention: { kind: 'question', label: 'Approve request', since: 0 },
+      agents: [
+        { id: 'a1', name: 'Claude', status: 'working' },
+        { id: 'a2', name: 'Codex', status: 'exited' },
+      ],
+    };
+    openPage({ ...SHOP, tasks: [asking] });
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(el('facts').textContent).toBe('needs you · Approve request · +10 −2 lines');
+    expect(el('roster').textContent).toBe('Claude working · Codex exited');
+  });
+
+  it('counts a picked project’s tasks by state', () => {
+    const task = (id: string, status: string) => ({
+      id,
+      name: id,
+      projectId: 'p1',
+      status,
+      agents: [],
+    });
+    openPage({
+      ...SHOP,
+      tasks: [
+        task('a', 'working'),
+        task('b', 'done'),
+        task('c', 'working'),
+        task('d', 'needs-you'),
+      ],
+    });
+    press('ArrowRight');
+    expect(el('facts').textContent).toBe('4 open tasks');
+    // In the order of the key in the corner.
+    expect(el('roster').textContent).toBe('2 working · 1 needs you · 1 done');
+  });
+
+  it('closes the details from their close button and hands focus back to the map', () => {
+    openPage();
+    press('ArrowRight');
+    el('close').focus();
+    el('close').click();
+    expect(title()).toBeNull();
+    expect(document.activeElement).toBe(el('map'));
   });
 
   it('says so when there is nothing open in a project', () => {
