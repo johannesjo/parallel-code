@@ -1,0 +1,177 @@
+// --- Joining the rows a link may span -------------------------------------------
+//
+// A link can run over several buffer rows in two ways. xterm soft-wraps a line
+// that is too long and sets `isWrapped` on each continuation row. Agent TUIs
+// (Claude Code, Codex) instead wrap their own text: they break a token too long
+// for a row with a real line break and indent the rest, so xterm sees separate
+// lines. These helpers rebuild the text around a row across both kinds of break
+// and keep each character's buffer position, so a match maps back to cells.
+
+/** Minimal structural view of the xterm buffer API these helpers need. */
+export interface TerminalBufferCell {
+  getChars(): string;
+  getWidth(): number;
+}
+export interface TerminalBufferLine {
+  readonly length: number;
+  readonly isWrapped: boolean;
+  translateToString(trimRight?: boolean): string;
+  getCell(x: number, cell?: TerminalBufferCell): TerminalBufferCell | undefined;
+}
+export interface TerminalBuffer {
+  getLine(y: number): TerminalBufferLine | undefined;
+  getNullCell(): TerminalBufferCell;
+}
+
+/** Where one character of a joined line sits: its row and cells [start, end). */
+interface CharCell {
+  row: number;
+  start: number;
+  end: number;
+}
+
+export interface JoinedLine {
+  text: string;
+  /** One entry per UTF-16 unit of `text`. */
+  cells: CharCell[];
+  /** Offsets in `text` where a row an agent broke onto begins. */
+  hardBreaks: number[];
+}
+
+interface RowChars {
+  text: string;
+  cells: CharCell[];
+  /** Length of `text` up to the last cell anything was written to. */
+  contentLength: number;
+}
+
+interface Piece {
+  row: number;
+  /** How this row continues the row above, if it does. */
+  joint?: 'soft' | 'hard';
+  chars: RowChars;
+}
+
+// Cap how far we scan across joined rows, matching xterm's own guard.
+const MAX_JOIN_SCAN = 2048;
+// An agent that breaks a token fills the row to its wrap width, this many cells
+// short of the edge: Claude Code's replies none, Codex one, Claude Code's tool
+// output five (its gutter). A row ending anywhere else was word-wrapped whole.
+const AGENT_WRAP_MARGINS = [0, 1, 5];
+const URL_START = /^https?:\/\//i;
+
+/** A row's text from column `from`, with the cells behind each character. */
+function readRow(buffer: TerminalBuffer, row: number, from = 0): RowChars | undefined {
+  const line = buffer.getLine(row);
+  if (!line) return undefined;
+  const reuse = buffer.getNullCell();
+  const result: RowChars = { text: '', cells: [], contentLength: 0 };
+  for (let x = from; x < line.length; x++) {
+    const cell = line.getCell(x, reuse);
+    if (!cell) break;
+    const width = cell.getWidth();
+    // The spacer cell behind a wide character carries nothing of its own.
+    if (!width) continue;
+    const chars = cell.getChars();
+    result.text += chars || ' ';
+    for (let i = 0; i < Math.max(chars.length, 1); i++) {
+      result.cells.push({ row, start: x, end: x + width });
+    }
+    if (chars) result.contentLength = result.text.length;
+  }
+  return result;
+}
+
+/**
+ * The column where row `row + 1` carries on a token an agent broke at the end of
+ * row `row`. Agents indent the rest of a broken token, so the next row must be
+ * indented, and the upper row must end at an agent's wrap width.
+ */
+function hardBreakColumn(buffer: TerminalBuffer, row: number): number | undefined {
+  const cols = buffer.getLine(row)?.length ?? 0;
+  const upper = readRow(buffer, row);
+  const lower = readRow(buffer, row + 1);
+  if (!upper || !lower) return undefined;
+  const upperText = upper.text.trimEnd();
+  const upperEnd = upper.cells[upperText.length - 1]?.end ?? 0;
+  const indent = lower.text.search(/\S/);
+  if (!AGENT_WRAP_MARGINS.includes(cols - upperEnd) || indent < 1) return undefined;
+  const trail = /\S+$/.exec(upperText)?.[0] ?? '';
+  const lead = /^\S+/.exec(lower.text.slice(indent))?.[0] ?? '';
+  // Separate URLs printed one under the other stay separate.
+  if (URL_START.test(lead)) return undefined;
+  // A wrapper moves a whole token down only when it fits on the fresh row. The
+  // upper row's last token plus the next row's first one would not have fit
+  // there exactly when the next row's token reaches past the column where the
+  // upper token starts, so it was one token the agent broke.
+  const trailStart = upper.cells[upperText.length - trail.length].start;
+  const leadEnd = lower.cells[indent + lead.length - 1].end;
+  return leadEnd > trailStart ? lower.cells[indent].start : undefined;
+}
+
+/** Row `row` with how it continues the row above; `hardBreaks` allows agent breaks. */
+function pieceAt(buffer: TerminalBuffer, row: number, hardBreaks: boolean): Piece | undefined {
+  const line = buffer.getLine(row);
+  if (!line) return undefined;
+  if (line.isWrapped) {
+    const chars = readRow(buffer, row);
+    return chars && { row, joint: 'soft', chars };
+  }
+  const from = hardBreaks ? hardBreakColumn(buffer, row - 1) : undefined;
+  const chars = readRow(buffer, row, from ?? 0);
+  return chars && { row, joint: from === undefined ? undefined : 'hard', chars };
+}
+
+/** Whether a row has a gap in its content, which ends any token crossing it. */
+function hasGap(piece: Piece): boolean {
+  return /\s/.test(piece.chars.text.slice(0, piece.chars.contentLength));
+}
+
+/**
+ * The rows joined to `row`. Like xterm's WebLinksAddon, the walk stops at a row
+ * with a gap: no token reaches past it.
+ */
+function piecesAround(buffer: TerminalBuffer, row: number, hardBreaks: boolean): Piece[] {
+  const piece = pieceAt(buffer, row, hardBreaks);
+  if (!piece) return [];
+  const pieces = [piece];
+  let scanned = 0;
+  // A row that starts with a blank carries no token over from the row above.
+  for (let top = piece; top.joint && /^\S/.test(top.chars.text) && scanned < MAX_JOIN_SCAN; ) {
+    const prev = pieceAt(buffer, top.row - 1, hardBreaks);
+    if (!prev) break;
+    pieces.unshift(prev);
+    scanned += prev.chars.text.length;
+    if (hasGap(prev)) break;
+    top = prev;
+  }
+  scanned = 0;
+  for (let bottom = piece; scanned < MAX_JOIN_SCAN; ) {
+    const next = pieceAt(buffer, bottom.row + 1, hardBreaks);
+    if (!next?.joint) break;
+    pieces.push(next);
+    scanned += next.chars.text.length;
+    if (hasGap(next)) break;
+    bottom = next;
+  }
+  return pieces;
+}
+
+/**
+ * The text around buffer row `row` (0-based) with its soft-wrapped rows joined,
+ * and, when `hardBreaks` is set, the rows an agent broke a long token across.
+ */
+export function joinedLineAt(buffer: TerminalBuffer, row: number, hardBreaks: boolean): JoinedLine {
+  const pieces = piecesAround(buffer, row, hardBreaks);
+  const line: JoinedLine = { text: '', cells: [], hardBreaks: [] };
+  pieces.forEach((piece, i) => {
+    const { text, cells, contentLength } = piece.chars;
+    // A soft wrap keeps a space written in the row's last cell, while the blank
+    // cell a wide character skips at the edge goes; an agent's break keeps no blanks.
+    const length = pieces[i + 1]?.joint === 'soft' ? contentLength : text.trimEnd().length;
+    if (piece.joint === 'hard') line.hardBreaks.push(line.text.length);
+    line.text += text.slice(0, length);
+    line.cells.push(...cells.slice(0, length));
+  });
+  return line;
+}

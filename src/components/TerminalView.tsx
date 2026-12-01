@@ -12,7 +12,6 @@ import {
 import { Terminal, type IBufferRange, type ILink, type IMarker } from '@xterm/xterm';
 import type { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
 import { TerminalSearchOverlay } from './TerminalSearchOverlay';
 import { TerminalBookmarkGutter } from './TerminalBookmarks';
@@ -45,7 +44,7 @@ import { clearTerminalInputPendingFromQuestion } from '../store/tasks';
 import { isLandedTaskState } from '../store/landing';
 import { taskPortEnv } from '../store/task-ports';
 import { boardCoversWorkspace, boardSidePanelOpen } from '../store/project-pages';
-import { warn as logWarn } from '../lib/log';
+import { errMessage, warn as logWarn } from '../lib/log';
 import {
   registerTerminal,
   unregisterTerminal,
@@ -58,10 +57,14 @@ import { terminalBufferText } from '../remote/terminalText';
 import { hasTerminalUserActivity, nextTerminalInputPending } from '../lib/terminalInputPending';
 import { isEditableDocumentPath } from '../lib/document-path';
 import {
-  computeWrappedPathLinks,
+  computeTerminalLinks,
   createTerminalHttpLinkHandler,
+  knownTerminalLinkTargets,
+  lookUpTerminalLink,
   terminalLinkFilePath,
-  type TerminalPathLink,
+  type TerminalLink,
+  type TerminalLinkLookups,
+  type TerminalLinkTarget,
   terminalLinkLine,
 } from '../lib/terminalLinks';
 import { recordSharedWebglContextLoss, WEBGL_REATTACH_DELAY_MS } from '../lib/webglContextLoss';
@@ -565,7 +568,6 @@ export function TerminalView(props: TerminalViewProps) {
 
     fitAddon = new LayoutFitAddon();
     term.loadAddon(fitAddon);
-    term.loadAddon(new WebLinksAddon(openTerminalHttpLinkWithModifier));
 
     term.open(containerRef);
     // The screen element is created by open(); cache it for cell-height measurement.
@@ -608,7 +610,19 @@ export function TerminalView(props: TerminalViewProps) {
       if (term) term.options.disableStdin = taskPtyDetached();
     });
 
-    // File path link provider — makes file paths clickable in terminal output
+    const linkLookups: TerminalLinkLookups = {
+      resolvePath: resolveLinkPath,
+      findBareFile: (name) => props.findBareFile?.(name) ?? Promise.resolve(undefined),
+      pathExists: (path) =>
+        invoke<boolean>(IPC.CheckPathExists, { path }).catch((err: unknown) => {
+          logWarn('terminal.links', 'Could not check a link path', { error: errMessage(err) });
+          return false;
+        }),
+    };
+
+    // Link provider for web URLs and file paths. It stands in for xterm's
+    // WebLinksAddon, which joins only rows xterm wrapped itself: a link an agent
+    // broke onto the next row would be clickable on its first row alone.
     // Must be registered after term.open() so the DOM is available.
     term.registerLinkProvider({
       provideLinks(y, callback) {
@@ -616,37 +630,28 @@ export function TerminalView(props: TerminalViewProps) {
           callback(undefined);
           return;
         }
-        // Reconstruct wrapped lines so a path that spans multiple rows stays a
-        // single clickable link across every row it occupies.
-        const links = computeWrappedPathLinks(term.buffer.active, y - 1);
-        const findBareFile = props.findBareFile;
-        if (!links.some((link) => link.bare)) {
-          callback(links.map((link) => toTerminalLink(link, resolveLinkPath(link.text))));
+        const links = computeTerminalLinks(term.buffer.active, y - 1);
+        const known = knownTerminalLinkTargets(links, resolveLinkPath);
+        if (known) {
+          callback(known.map(toXtermLink));
           return;
         }
-        // A bare name links only to a file that is found, never to a guess.
         // shortcut: a reply that lands after the pointer moved rows can replace that
         // row's links until the next move; xterm can't cancel a reply, so caching
         // lookups to answer synchronously is the fix if that shows.
-        void Promise.all(
-          links.map((link) =>
-            link.bare
-              ? findBareFile?.(terminalLinkFilePath(link.text))
-              : resolveLinkPath(link.text),
-          ),
-        ).then((paths) =>
-          callback(
-            links.flatMap((link, i) => {
-              const filePath = paths[i];
-              return filePath ? [toTerminalLink(link, filePath)] : [];
-            }),
-          ),
+        void Promise.all(links.map((link) => lookUpTerminalLink(link, linkLookups))).then((found) =>
+          callback(found.flat().map(toXtermLink)),
         );
       },
     });
 
+    function toXtermLink({ link, target }: TerminalLinkTarget): ILink {
+      if (link.kind !== 'url') return toFileLink(link, target);
+      return { range: link.range, text: link.text, activate: openTerminalHttpLinkWithModifier };
+    }
+
     /** The xterm link for a matched path, opening `resolved` wherever it is clicked. */
-    function toTerminalLink(link: TerminalPathLink, resolved: string): ILink {
+    function toFileLink(link: TerminalLink, resolved: string): ILink {
       return {
         range: link.range,
         text: link.text,

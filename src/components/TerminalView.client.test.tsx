@@ -162,6 +162,40 @@ describe('TerminalView', () => {
     expect(invoke.mock.calls.filter(([cmd]) => cmd === IPC.ShellOpenExternal)).toHaveLength(1);
   });
 
+  it('opens the whole URL from either row of one an agent broke itself', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(256);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(16);
+    const term = mountTerminal();
+    // Codex breaks a long URL one cell short of the edge and indents the rest.
+    const url = `https://example.com/${'a'.repeat(term.cols - 10)}/end`;
+    const head = url.slice(0, term.cols - 3);
+    await new Promise<void>((resolve) =>
+      term.write(`• ${head}\r\n  ${url.slice(head.length)}`, resolve),
+    );
+    const screen = term.element?.querySelector<HTMLElement>('.xterm-screen');
+    if (!screen) throw new Error('Missing terminal screen');
+    screen.style.padding = '0px';
+    for (const clientY of [8, 24]) {
+      for (const type of ['mousemove', 'mousedown', 'mouseup']) {
+        screen.dispatchEvent(
+          new MouseEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            clientX: 36,
+            clientY,
+            ctrlKey: true,
+            metaKey: true,
+            buttons: type === 'mousedown' ? 1 : 0,
+          }),
+        );
+      }
+    }
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === IPC.ShellOpenExternal)).toEqual([
+      [IPC.ShellOpenExternal, { url }],
+      [IPC.ShellOpenExternal, { url }],
+    ]);
+  });
+
   it('releases step markers when scrollback truncates their lines', async () => {
     const onTranscriptMarksReady =
       vi.fn<NonNullable<ComponentProps<typeof TerminalView>['onTranscriptMarksReady']>>();

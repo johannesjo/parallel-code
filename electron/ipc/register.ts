@@ -1438,8 +1438,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
   });
 
   ipcMain.handle(IPC.CheckPathExists, (_e, args) => {
-    validatePath(args.path, 'path');
-    return fs.existsSync(args.path);
+    assertString(args.path, 'path');
+    // Terminal links check ~/ paths too.
+    const filePath = expandHome(args.path);
+    validatePath(filePath, 'path');
+    return fs.existsSync(filePath);
   });
 
   // --- Plan watcher cleanup ---
