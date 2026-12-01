@@ -1,3 +1,4 @@
+import garden from './garden.html?raw';
 import skyline from './skyline.html?raw';
 import starMap from './star-map.html?raw';
 import type { VizPage } from './types';
@@ -6,6 +7,7 @@ import type { VizPage } from './types';
 export const BUILT_IN_PAGES: readonly VizPage[] = [
   { id: 'built-in:star-map', name: 'Star map', html: starMap, builtIn: true },
   { id: 'built-in:skyline', name: 'Skyline', html: skyline, builtIn: true },
+  { id: 'built-in:garden', name: 'Garden', html: garden, builtIn: true },
 ];
 
 /**

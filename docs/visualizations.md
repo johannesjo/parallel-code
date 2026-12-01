@@ -1,6 +1,6 @@
 # Visualizations
 
-Status: first version built. The engine, the full-window view, two built-in pages (**Star map** and **Skyline**), import of your own pages and agents offering a page from their task are in. History and per-task detail come later (see [Not yet](#not-yet)).
+Status: first version built. The engine, the full-window view, three built-in pages (**Star map**, **Skyline** and **Garden**), import of your own pages and agents offering a page from their task are in. History and per-task detail come later (see [Not yet](#not-yet)).
 
 A **visualization** is one small web page that draws your agents' live work any way you like: a star map, a farm, a control room. The app hands the page a snapshot of every open task across all projects and tells it again on every change. The page can also act: open a task, start one, message an agent, stop it, or show you an agent's question to answer without leaving the view. It can borrow the app's own parts too: the Board's task cards and the New Task panel.
 
@@ -42,6 +42,16 @@ A new task is built at the end of its district, and the districts after it slide
 - A city wider than the window scrolls: drag it, or use the scroll wheel. The arrow keys step through districts and buildings and bring the one picked into view.
 - `Esc` closes the details first, then the view.
 
+### The Garden
+
+A garden at sunset: each project is a raised bed, each task a plant, a subtask a seedling in a pot beside its parent, and each agent a bee. A plant grows with the lines its branch's commits changed, from a sprout while nothing is committed to full height from 3,000 lines, as a building does on the Skyline. Its flower shows the task's state, in the project's colour: a closed bud while idle, opening while its agent works, half open while it waits for you, a full bloom with a golden heart once done, and a wilted head hanging once failed. A working plant sways. One that needs you hangs a lantern whose warm light breathes, and is listed in the top left, as a card like the Board's; the garden keeps clear of that corner, as the city does. In a narrow window the list may still cover the first beds. A bee flies round its flower while its agent works, rests on it otherwise, and dozes on the soil, or on its pot's rim, once the agent has exited. The key in the bottom right shows each state.
+
+A new task is planted at the end of its bed, and the beds after it slide along to make room. Names are written under the beds, as on the Skyline.
+
+- Click a plant or a bed's board for its details and actions, the same as on the Star map. For a plant in bloom, **Finish…** is the leading action: it is ready to harvest.
+- A garden wider than the window scrolls: drag it, or use the scroll wheel. The arrow keys step through beds and plants and bring the one picked into view.
+- `Esc` closes the details first, then the view.
+
 ## Writing one
 
 A page is a single self-contained HTML file: all CSS, JavaScript and images inline. Draw with canvas, SVG or plain HTML. This is a complete page:
@@ -78,7 +88,7 @@ A page is a single self-contained HTML file: all CSS, JavaScript and images inli
 </script>
 ```
 
-`src/viz/star-map.html` and `src/viz/skyline.html` are the built-in pages and longer examples: a detail panel and every action, with pan and zoom in the first and a scrolling street with eased changes in the second.
+`src/viz/star-map.html`, `src/viz/skyline.html` and `src/viz/garden.html` are the built-in pages and longer examples: a detail panel and every action, with pan and zoom in the first and a scrolling scene with eased changes in the other two.
 
 ### `window.parallelCode`
 

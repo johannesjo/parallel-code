@@ -11,6 +11,7 @@ vi.mock('./live-snapshot', () => ({
 }));
 vi.mock('./star-map.html?raw', () => ({ default: '<p>stars</p>' }));
 vi.mock('./skyline.html?raw', () => ({ default: '<p>city</p>' }));
+vi.mock('./garden.html?raw', () => ({ default: '<p>garden</p>' }));
 vi.mock('../store/notification', () => ({ showNotification }));
 // Task t1's agent waits on a question, in a chat: its cards need no terminal to read.
 vi.mock('../store/taskStatus', async (importOriginal) => ({
@@ -85,7 +86,7 @@ describe('Visualizations view', () => {
     setStore('visualizations', [farm]);
     mount();
     const options = [...document.querySelectorAll('option')].map((o) => o.textContent);
-    expect(options).toEqual(['Star map', 'Skyline', 'Farm']);
+    expect(options).toEqual(['Star map', 'Skyline', 'Garden', 'Farm']);
     expect(frame().title).toBe('Star map');
     expect(frame().contentWindow).not.toBeNull();
     expect(frame().getAttribute('sandbox')).toBe('allow-scripts allow-forms');
