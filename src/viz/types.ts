@@ -6,6 +6,16 @@ export interface VizAgent {
   id: string;
   name: string;
   status: VizAgentStatus;
+  /** Sub-agents and background commands the agent runs now; left out when none. */
+  work?: VizWork[];
+}
+
+/** A sub-agent (or workflow) or a background command an agent runs beside its turn. */
+export interface VizWork {
+  id: string;
+  kind: 'subagent' | 'process';
+  /** Since when it runs, in milliseconds since 1970. */
+  since: number;
 }
 
 /** Why a task waits on the user, as the app's Needs you list says it. */

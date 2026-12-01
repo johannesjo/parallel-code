@@ -163,6 +163,7 @@
   "NotificationFailed": "notification_failed",
   "AgentHookEvent": "agent_hook_event",
   "AgentHookSnapshot": "agent_hook_snapshot",
+  "AgentBackgroundWork": "agent_background_work",
   "StartPrChecksWatcher": "start_pr_checks_watcher",
   "StopPrChecksWatcher": "stop_pr_checks_watcher",
   "DetectPrForBranch": "detect_pr_for_branch",

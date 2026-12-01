@@ -1,3 +1,4 @@
+import type { RunningWork } from '../shared/background-work.js';
 import { isServerCommand } from './server-command.js';
 import {
   describeShells,
@@ -7,11 +8,14 @@ import {
 } from './status.js';
 
 /** Hook update after the gate; null drops the event. */
-type SubagentGate = (
+type SubagentGate = ((
   launchId: string,
   payload: unknown,
   update: AgentHookStatusUpdate | null,
-) => AgentHookStatusUpdate | null;
+) => AgentHookStatusUpdate | null) & {
+  /** The launch's sub-agents and background commands running after the last event. */
+  running(launchId: string): RunningWork[];
+};
 
 /** Claude Code's name for an MCP tool call it moved to the background. */
 const MCP_TASK = 'MCP task';
@@ -149,6 +153,13 @@ function track(prev: LaunchWork | undefined, payload: unknown): LaunchWork {
   return { open, stopped, workflows, shells, monitors, ...counts, leadIdle, leadMessage, prompt };
 }
 
+/** The open work by kind: listed shell commands and MCP tool calls are processes, the rest sub-agents. */
+function runningWork(work: LaunchWork | undefined): RunningWork[] {
+  if (!work) return [];
+  const processes = new Set(work.shells.map((task) => field(task, 'id')));
+  return [...work.open].map((id) => ({ id, kind: processes.has(id) ? 'process' : 'subagent' }));
+}
+
 /** What a launch with no open work still has to remember: its watchers and stopped sub-agents. */
 function settled(work: LaunchWork): LaunchWork {
   const none = { open: new Set<string>(), workflows: [], shells: [], agents: new Set<string>() };
@@ -221,7 +232,11 @@ export function createSubagentGate(): SubagentGate {
   // running or with stopped sub-agents still listed are never removed — a few
   // ids or commands per launch; hook retireAgentLaunch if that ever matters.
   const launches = new Map<string, LaunchWork>();
-  return (launchId, payload, mapped) => {
+  const gate = (
+    launchId: string,
+    payload: unknown,
+    mapped: AgentHookStatusUpdate | null,
+  ): AgentHookStatusUpdate | null => {
     const previous = launches.get(launchId);
     const update = mapped ?? ownerStopped(previous?.prompt, payload);
     const work = track(previous, payload);
@@ -250,4 +265,7 @@ export function createSubagentGate(): SubagentGate {
     if (work.workflows.length > 0 && !prompt) return held(work);
     return update ? { ...update, background: true } : update;
   };
+  return Object.assign(gate, {
+    running: (launchId: string) => runningWork(launches.get(launchId)),
+  });
 }

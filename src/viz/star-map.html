@@ -273,6 +273,28 @@
       const planetSize = (task) => 6 + weight(task) * 8;
       const moonSize = (task) => 3 + weight(task) * 3;
 
+      // What a task's agents run beside their turn, sub-agents and background commands, as
+      // small pale moons. An exited agent's work is over, whatever it last said.
+      const WORK_COLOR = '#c9cfdf';
+      const workOf = (task) =>
+        (task.agents || []).flatMap((agent) =>
+          agent.status === 'exited' || !Array.isArray(agent.work)
+            ? []
+            : agent.work.filter((item) => Number.isFinite(item?.since)),
+        );
+      // Grows with how long it has run, on a log scale so the first minutes show: from 1.5
+      // when it starts to WORK_MAX from an hour on.
+      const WORK_MAX = 4;
+      function workSize(item, at) {
+        const minutes = Math.max(at - item.since, 0) / 60000;
+        return 1.5 + (WORK_MAX - 1.5) * Math.min(Math.log10(1 + minutes) / Math.log10(61), 1);
+      }
+      // How far past a body's edge its ships and work moons reach, 7 out; work moons make
+      // that ring wider. Subtask moons orbit clear of it.
+      const ringReach = (task) => 7 + (workOf(task).length ? WORK_MAX : 2);
+      const satellites = (task) => (task.agents?.length ? ringReach(task) : 0);
+      const moonOrbit = (planet, task, index) => planet.r + ringReach(task) + 1 + index * 9;
+
       // `turn` (0..1) is where a task rests on its orbit; a working task travels on from there.
       function place(task, { center, orbit, r, turn }) {
         const angle = turn * Math.PI * 2 + (phase.get(task.id) ?? 0) * (90 / orbit);
@@ -290,14 +312,15 @@
         });
       }
 
-      // How far out from its orbit a planet and what circles it reach: its ships, 7 out
-      // and 2 wide, or a moon and that moon's own ships.
+      // How far out from its orbit a planet and what circles it reach: its ships and work
+      // moons, or a subtask moon and what circles that.
       function extent(task, moons) {
-        const r = planetSize(task);
-        const ships = (moon) => (moon.agents?.length ? 9 : 0);
+        const planet = { r: planetSize(task) };
         return Math.max(
-          r + 9,
-          ...moons.map((moon, index) => r + 10 + index * 9 + moonSize(moon) + ships(moon)),
+          planet.r + ringReach(task),
+          ...moons.map(
+            (moon, index) => moonOrbit(planet, task, index) + moonSize(moon) + satellites(moon),
+          ),
         );
       }
 
@@ -402,8 +425,8 @@
             const planet = { ...place(task, path), extent: extent(task, moons) };
             out.push(planet);
             moons.forEach((child, moon) => {
-              // Clear of the planet and its ships, however big it is.
-              const orbit = planet.r + 10 + moon * 9;
+              // Clear of the planet, its ships and work moons, however big it is.
+              const orbit = moonOrbit(planet, task, moon);
               out.push(
                 place(child, {
                   center: planet,
@@ -648,6 +671,20 @@
         });
       }
 
+      // Each sub-agent or background command is a pale moon on the ships' ring, half a step
+      // from them, that grows the longer it runs and circles slowly while it does.
+      function drawWork(planet, time) {
+        const work = workOf(planet.item);
+        const spin = motion ? time * 0.0008 : 0;
+        const at = Date.now();
+        work.forEach((item, index) => {
+          const angle = spin + ((index + 0.5) / work.length) * Math.PI * 2;
+          const x = planet.x + Math.cos(angle) * (planet.r + 7);
+          const y = planet.y + Math.sin(angle) * (planet.r + 7);
+          drawBall({ x, y, r: workSize(item, at) }, WORK_COLOR);
+        });
+      }
+
       function drawPlanet(planet, time) {
         const status = planet.item.status;
         const color = STATUS_COLOR[status] || STATUS_COLOR.idle;
@@ -662,6 +699,7 @@
           ring(planet.x, planet.y, planet.r + 4 + beat * 12, color, 1 - beat);
         }
         halo(planet);
+        drawWork(planet, time);
         drawShips(planet, time);
       }
 
@@ -913,6 +951,19 @@
         if (body && !$('panel').hidden) pc.ui.place($('panel'), boxOf(body));
       }
 
+      // What its agents run beside their turn, as the work moons show it.
+      function runningBeside(task) {
+        const work = workOf(task);
+        const count = (kind, one, many) => {
+          const n = work.filter((item) => item.kind === kind).length;
+          return n ? [{ text: n === 1 ? `1 ${one}` : `${n} ${many}`, color: WORK_COLOR }] : [];
+        };
+        return [
+          ...count('subagent', 'sub-agent', 'sub-agents'),
+          ...count('process', 'background command', 'background commands'),
+        ];
+      }
+
       function renderTask(task) {
         const { lines, attention } = task;
         // Why it waits on you, in the app's words.
@@ -923,7 +974,7 @@
             ? [{ text: `+${lineCount(lines.added)} −${lineCount(lines.removed)} lines` }]
             : [];
         const status = { text: words(task.status), color: colorOf(task.status) };
-        write('facts', [status, ...why, ...changed]);
+        write('facts', [status, ...why, ...changed, ...runningBeside(task)]);
         const agents = (task.agents || []).map((agent) => ({
           text: `${agent.name} ${agent.status}`,
           color: colorOf(agent.status),
@@ -1136,6 +1187,12 @@
 
       for (const [status, color] of Object.entries(STATUS_COLOR))
         $('legend').append(dot(color), words(status));
+      $('legend').append(dot(WORK_COLOR), 'sub-agent or command');
+
+      // Work moons grow with time alone, also on a map with nothing else moving.
+      setInterval(() => {
+        if (data.tasks.some((task) => workOf(task).length)) kick();
+      }, 15000);
 
       pc.onData((next) => {
         data = next;

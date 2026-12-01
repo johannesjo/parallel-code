@@ -21,6 +21,7 @@ import {
   buildStatusLineScript,
 } from './hook-script.js';
 import { createHookPayloadMapper } from './hook-pipeline.js';
+import { createBackgroundWorkClock, type AgentBackgroundWork } from '../shared/background-work.js';
 import { isCurrentAgentLaunch, reconcileCodexHook } from './observations.js';
 import { recordSessionHook } from './session-recorder.js';
 import type { AgentHookEventPayload } from './status.js';
@@ -38,6 +39,8 @@ export interface AgentHookServerOptions {
   onEvent: (event: AgentHookEventPayload) => void;
   /** Also given each event that came from Codex, after `onEvent`. */
   onCodexEvent?: (event: AgentHookEventPayload) => void;
+  /** An agent's running sub-agents and background commands changed. */
+  onBackgroundWork?: (work: AgentBackgroundWork) => void;
   /** A Claude Code status line payload, which carries the rate-limit windows. */
   onUsage?: (payload: unknown) => void;
   now?: () => number;
@@ -162,6 +165,7 @@ export function startAgentHookServer(options: AgentHookServerOptions): Promise<A
   const token = randomUUID();
   const now = options.now ?? Date.now;
   const mapPayload = createHookPayloadMapper();
+  const clockWork = createBackgroundWorkClock(now);
   const server = http.createServer(async (req, res) => {
     if (req.method !== 'POST' || !ROUTES.has(req.url ?? '')) {
       res.writeHead(404).end();
@@ -188,6 +192,9 @@ export function startAgentHookServer(options: AgentHookServerOptions): Promise<A
     const source = fromCodex ? 'codex' : 'claude';
     recordSessionHook(launchId, source, payload);
     const mapped = mapPayload(source, launchId, payload);
+    // Before the status check: a sub-agent's stop often changes no status, only the work.
+    const work = clockWork(agentId, launchId, mapPayload.running(launchId));
+    if (work) options.onBackgroundWork?.({ agentId, work });
     const update = fromCodex && mapped ? reconcileCodexHook(agentId, mapped) : mapped;
     if (!update) return;
     const event = { ...update, agentId, taskId, launchId, at: now() };

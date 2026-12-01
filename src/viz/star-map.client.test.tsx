@@ -502,6 +502,48 @@ describe('the built-in Star map page', () => {
     expect(el('facts').textContent).toBe('idle · +40 −14 lines');
   });
 
+  it('shows sub-agents and background commands as moons that grow the longer they run', () => {
+    const NOW = 10_000_000;
+    vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const busy = {
+      id: 't1',
+      name: 'Fix login',
+      projectId: 'p1',
+      status: 'working',
+      agents: [
+        {
+          id: 'a1',
+          name: 'Claude',
+          status: 'working',
+          work: [
+            { id: 's1', kind: 'subagent', since: NOW },
+            { id: 's2', kind: 'subagent', since: NOW - 2 * 3_600_000 },
+            { id: 'b1', kind: 'process', since: NOW - 60_000 },
+          ],
+        },
+        // Its work never ended, but an exited agent runs nothing.
+        {
+          id: 'a2',
+          name: 'Codex',
+          status: 'exited',
+          work: [{ id: 'x', kind: 'process', since: 0 }],
+        },
+      ],
+    };
+    openPage({ ...SHOP, tasks: [busy] });
+    const radii = arc.mock.calls.map(([, , radius]) => Number(radius));
+    // Just started is the smallest, 1.5; an hour or more the largest, 4; one minute,
+    // log10(2) / log10(61) of the way, about 2.0.
+    expect(radii).toContain(1.5);
+    expect(radii).toContain(4);
+    expect(radii.some((radius) => Math.abs(radius - 1.92) < 0.01)).toBe(true);
+    // Each moon is a ball, two circles; the exited agent's work draws none.
+    expect(radii.filter((radius) => radius === 4)).toHaveLength(2);
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(el('facts').textContent).toBe('working · 2 sub-agents · 1 background command');
+  });
+
   it('spaces orbits by what circles there, so neighbours never touch as they travel', () => {
     const big = { added: 3000, removed: 0 };
     const ship = { id: 's', name: 'Codex', status: 'idle' };

@@ -6,6 +6,14 @@ const mocks = vi.hoisted(() => ({
   mostPressingAttention: vi.fn((taskId: string) =>
     taskId === 't2' ? { kind: 'question', label: 'Approve request', since: 7 } : undefined,
   ),
+  agentBackgroundWork: vi.fn((agentId: string) =>
+    agentId === 'busy' || agentId === 'gone'
+      ? [{ id: 's1', kind: 'subagent', since: 5, extra: 'never shown' }]
+      : [],
+  ),
+}));
+vi.mock('../store/agent-background-work', () => ({
+  agentBackgroundWork: mocks.agentBackgroundWork,
 }));
 vi.mock('../components/board/task-state', () => ({ cardTaskState: mocks.cardTaskState }));
 vi.mock('../store/taskStatus', () => ({ isAgentIdle: mocks.isAgentIdle }));
@@ -50,11 +58,16 @@ describe('what a visualization is told about the running app', () => {
   it('says of each agent whether it is working, idle or has exited', () => {
     const [first, second] = liveVizSnapshot().tasks;
     expect(first.agents).toEqual([
-      { id: 'busy', name: 'Claude Code', status: 'working' },
+      {
+        id: 'busy',
+        name: 'Claude Code',
+        status: 'working',
+        work: [{ id: 's1', kind: 'subagent', since: 5 }],
+      },
       { id: 'waiting', name: 'Codex CLI', status: 'idle' },
     ]);
-    // An agent that has exited is not idle, whatever its last activity was; one
-    // the app holds nothing about is left out.
+    // An agent that has exited is not idle, whatever its last activity was, and runs
+    // nothing, whatever work it last reported; one the app holds nothing about is left out.
     expect(second.agents).toEqual([{ id: 'gone', name: 'Codex CLI', status: 'exited' }]);
   });
 

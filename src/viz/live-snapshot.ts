@@ -2,6 +2,7 @@ import { cardTaskState } from '../components/board/task-state';
 import { store } from '../store/core';
 import { mostPressingAttention } from '../store/sidebar-attention';
 import { isAgentIdle } from '../store/taskStatus';
+import { agentBackgroundWork } from '../store/agent-background-work';
 import { buildVizSnapshot } from './snapshot';
 import type { VizAgentStatus, VizSnapshot } from './types';
 
@@ -25,12 +26,17 @@ export function liveVizSnapshot(): VizSnapshot {
     attention: mostPressingAttention,
     agent: (agentId) => {
       const agent = store.agents[agentId];
-      return (
-        agent && {
-          name: agent.def.name,
-          status: agentStatus(agentId, agent.status === 'exited'),
-        }
-      );
+      if (!agent) return undefined;
+      const status = agentStatus(agentId, agent.status === 'exited');
+      // An agent that exited mid-run never reports its work's end.
+      const work = status === 'exited' ? [] : agentBackgroundWork(agentId);
+      return {
+        name: agent.def.name,
+        status,
+        ...(work.length > 0
+          ? { work: work.map(({ id, kind, since }) => ({ id, kind, since })) }
+          : {}),
+      };
     },
   });
 }

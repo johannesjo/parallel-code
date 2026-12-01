@@ -511,3 +511,24 @@ describe('createSubagentGate', () => {
     expect(replay([start('a1'), ask])[1]?.state).toBe('waiting');
   });
 });
+
+describe('createSubagentGate running', () => {
+  it('lists running sub-agents and background commands, but not servers, until they end', () => {
+    const gate = createSubagentGate();
+    const feed = (payload: Record<string, unknown>) => {
+      gate('launch-1', payload, mapClaudeHookPayload(payload));
+      return gate.running('launch-1');
+    };
+    expect(feed(start('a1'))).toEqual([{ id: 'a1', kind: 'subagent' }]);
+    const tests = { id: 'b1', type: 'shell', status: 'running', command: 'npm test' };
+    const server = { id: 'b2', type: 'shell', status: 'running', command: 'npm run dev' };
+    const listed = { id: 'a1', type: 'subagent', status: 'running' };
+    expect(feed({ ...turnEnd, background_tasks: [listed, tests, server] })).toEqual([
+      { id: 'a1', kind: 'subagent' },
+      { id: 'b1', kind: 'process' },
+    ]);
+    expect(feed(stop('a1'))).toEqual([{ id: 'b1', kind: 'process' }]);
+    expect(feed({ ...turnEnd, background_tasks: [server] })).toEqual([]);
+    expect(gate.running('other-launch')).toEqual([]);
+  });
+});

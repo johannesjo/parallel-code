@@ -172,6 +172,7 @@ import { isStaleBuildError } from './lib/stale-build';
 import { startRemoteTaskHandlers } from './store/remoteTaskHandler';
 import { startRemoteStatusSync } from './store/remoteStatusSync';
 import { startAgentHookStatusListener } from './store/agentHookStatus';
+import { startAgentBackgroundWorkListener } from './store/agent-background-work';
 import { applyPlanContent } from './store/canvas';
 import { startBackgroundChecks } from './store/background-checks';
 import { startPreviousTaskTracker } from './store/previous-task';
@@ -454,6 +455,7 @@ function App() {
     // loadState spawns them, and IPC does not replay what nobody listened to.
     const stopMCPListeners = initMCPListeners();
     const stopAgentHookStatusListener = startAgentHookStatusListener();
+    const stopAgentBackgroundWorkListener = startAgentBackgroundWorkListener();
     const stopBackgroundChecks = startBackgroundChecks();
     const stopPreviousTaskTracker = startPreviousTaskTracker();
     const stopTaskVisitTracker = startTaskVisitTracker();
@@ -947,6 +949,7 @@ function App() {
       stopRemoteTaskHandlers();
       stopRemoteStatusSync();
       stopAgentHookStatusListener();
+      stopAgentBackgroundWorkListener();
       stopBackgroundChecks();
       stopPreviousTaskTracker();
       stopTaskVisitTracker();

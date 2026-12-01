@@ -36,7 +36,7 @@ How a visualization works:
       status,                                   // "working" | "needs-you" | "done" | "failed" | "idle"
       lines,                                    // optional: { added, removed } by the branch's commits
       attention: { kind, label, since },        // optional: why the task waits on me. kind: "question" | "review" | "problem"; label: the app's words, e.g. "Approve request"; since: ms since 1970, optional
-      agents: [{ id, name, status }]            // status: "working" | "idle" | "exited"
+      agents: [{ id, name, status, work }]      // status: "working" | "idle" | "exited"; work: optional [{ id, kind, since }], the sub-agents ("subagent") and background commands ("process") it runs now, since ms since 1970
     }]
   }
   Only open tasks are listed. Lists can be empty: show a friendly empty state.

@@ -23,7 +23,7 @@ While the view is open, the app's other shortcuts wait, so nothing changes behin
 
 ### The Star map
 
-Each project is a sun, each task a planet on its own orbit, a subtask a moon, and each agent a small ship around its task. A planet or moon grows with the lines its branch's commits changed, smallest while nothing is committed, full size from 3,000 lines; uncommitted work does not count yet. Colour shows a task's state; the key is in the bottom right. A working task travels along its orbit, except while it is picked. One that needs you sends out a ring. Projects sit close together, and when one grows, its neighbours glide aside.
+Each project is a sun, each task a planet on its own orbit, a subtask a moon, and each agent a small ship around its task. Each sub-agent or background command an agent runs, such as a test run, is a small pale moon beside the ships that grows the longer it runs, full size from an hour; dev servers and other commands that never end are left out. Only Claude Code reports these. A planet or moon grows with the lines its branch's commits changed, smallest while nothing is committed, full size from 3,000 lines; uncommitted work does not count yet. Colour shows a task's state; the key is in the bottom right. A working task travels along its orbit, except while it is picked. One that needs you sends out a ring. Projects sit close together, and when one grows, its neighbours glide aside.
 
 The top left lists what the app's Needs you list has, as cards like the Board's, with their count: questions first, the newest first, then problems, reviews last. Pointing at a card, or tabbing to it, rings its planet on the map. The map fits itself beside the list rather than under it.
 
@@ -171,13 +171,15 @@ The same stylesheet gives a page's own panels the app's buttons and fields, so a
       status, // "working" | "needs-you" | "done" | "failed" | "idle"
       lines, // optional: { added, removed }, lines the branch's commits changed
       attention: { kind, label, since }, // optional: why the task waits on you
-      agents: [{ id, name, status }], // status: "working" | "idle" | "exited"
+      agents: [{ id, name, status, work }], // status: "working" | "idle" | "exited"
     },
   ],
 }
 ```
 
 Only open tasks are listed, in sidebar order. Both lists can be empty, so show an empty state.
+
+`work` is there while an agent runs sub-agents or background commands beside its turn: `[{ id, kind, since }]`, where `kind` is `"subagent"` or `"process"` and `since` is when the app first saw it run, in milliseconds since 1970. Only Claude Code reports it.
 
 `attention` is there while a task waits on you, for its most pressing reason: `kind` is `"question"`, `"review"` or `"problem"`, `label` is the sidebar's words for it, such as `"Approve request"`, and `since` is when it began, in milliseconds since 1970, where the app knows. It carries no question text, error output or paths.
 
@@ -202,7 +204,7 @@ Anything that is not a box or an element is ignored, as is a hidden element, whi
 
 A page is code, often written by an agent, so it runs locked down.
 
-- **What it sees:** the names and colours of your projects, and the names, states, agent names and changed-line counts of open tasks, and why and since when one waits on you, in the sidebar's short words. A task the app named itself carries the first words of its prompt as its name. No agent output, code or file paths, and no more of a prompt than that.
+- **What it sees:** the names and colours of your projects, and the names, states, agent names and changed-line counts of open tasks, why and since when one waits on you, in the sidebar's short words, and since when each sub-agent or background command of an agent runs, without its name or command. A task the app named itself carries the first words of its prompt as its name. No agent output, code or file paths, and no more of a prompt than that.
 - **What it cannot do:** load or send anything over the network, read files, keep storage, open windows or dialogs, or leave its frame. Fonts, scripts and images from a URL do not load.
 - **Acting on agents:** opening a task, its Finish dialog, an agent's question or a filled-in New Task panel needs no permission, since each only shows you something and you decide there. The first time a page wants to start a task, message an agent or stop one, the app asks whether to let it. Allowing covers all three for that page until its file changes; importing a new version asks again. Declining holds until you open the page again: its actions are rejected and it cannot ask a second time.
 - **What allowing means:** the page can give agents instructions of its own, in any project, without you seeing them first. Tasks it starts use your default agent and your usual new-task settings, including skipped permission prompts if that is your default. Allow a page as you would run a script.
