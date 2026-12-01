@@ -39,6 +39,13 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* The view covers the title bar, and on macOS the native window buttons are
+   drawn over its top-left corner; start the title right of them, as
+   .mac-titlebar-spacer does. */
+.viz-header.is-mac {
+  padding-left: 90px;
+}
+
 .viz-title {
   margin: 0;
   font-size: 15px;

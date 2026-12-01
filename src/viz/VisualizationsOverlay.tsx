@@ -16,6 +16,7 @@ import { VISUALIZATION_LIMITS } from '../../electron/shared/visualization';
 import { createFocusRestore } from '../lib/focus-restore';
 import { createFocusTrap } from '../lib/focus-trap';
 import { errMessage } from '../lib/log';
+import { isMac } from '../lib/platform';
 import { store } from '../store/core';
 import { DRAFT_OPEN_MESSAGE, openNewTaskDraft } from '../store/navigation';
 import { showNotification } from '../store/notification';
@@ -131,7 +132,7 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
       aria-label="Visualizations"
       tabIndex={-1}
     >
-      <header class="viz-header">
+      <header class="viz-header" classList={{ 'is-mac': isMac }}>
         <h2 class="viz-title">Visualizations</h2>
         <select
           ref={picker}
