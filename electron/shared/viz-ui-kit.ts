@@ -4,7 +4,7 @@
  * app-styled controls. A function expression as plain text, for the same
  * reason as the bridge it is part of: keep it free of backticks, `${`
  * and a closing script tag. The bridge calls it with:
- * - `openTask(taskId)`: the page's own action, a Promise.
+ * - `openTask(taskId)` and `answerTask(taskId)`: the page's own actions, Promises.
  * - `projects()`: the projects in the latest data.
  * It returns `ui`, the page's API, and `style(css)`, which the bridge calls
  * with the stylesheet the app sends and again, with nothing, once the page is
@@ -13,7 +13,7 @@
  * Built from `document.createElement` and `textContent` only, so a task name
  * is never read as markup.
  */
-export const VIZ_UI_KIT = `({ openTask, projects }) => {
+export const VIZ_UI_KIT = `({ openTask, answerTask, projects }) => {
   // The status words, also what the glyph says to a screen reader.
   const STATUS = {
     working: 'Working',
@@ -145,6 +145,8 @@ export const VIZ_UI_KIT = `({ openTask, projects }) => {
     // The app's reason, such as Approve request, says more than the status does.
     const attention = task.attention || {};
     const open = () => openTask(task.id).catch((error) => report(root, error));
+    // A waiting agent is answered over the page; anything else needs the task itself.
+    const answer = () => answerTask(task.id).catch((error) => report(root, error));
     const root = card({
       title: task.name,
       status: task.status,
@@ -154,7 +156,7 @@ export const VIZ_UI_KIT = `({ openTask, projects }) => {
         attention.since !== undefined && { since: attention.since },
       ],
       label: attention.label || (ask && ask[0]),
-      action: ask && { text: ask[1], onClick: open },
+      action: ask && { text: ask[1], onClick: attention.kind === 'question' ? answer : open },
       onClick: open,
       ...options,
     });

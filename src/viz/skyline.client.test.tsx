@@ -71,18 +71,20 @@ function openPage(data: unknown = SHOP, motion = false) {
   let push: (next: unknown) => void = () => {};
   let latest: { projects?: unknown[] } = {};
   const openTask = vi.fn(async () => undefined);
+  const answerTask = vi.fn(async () => undefined);
   // The app's own cards, as the frame builds them.
   const kit = new Function(`return ${VIZ_UI_KIT}`)() as (deps: unknown) => { ui: unknown };
   const api = {
     onData: (listener: (next: unknown) => void) =>
       (push = (next) => listener((latest = next as typeof latest))),
     openTask,
+    answerTask,
     finishTask: vi.fn(async () => undefined),
     stopAgent: vi.fn(async () => undefined),
     sendMessage: vi.fn(async () => undefined),
     newTask: vi.fn(async () => ({ taskId: 'new' })),
     openNewTask: vi.fn(async () => undefined),
-    ui: kit({ openTask, projects: () => latest.projects ?? [] }).ui,
+    ui: kit({ openTask, answerTask, projects: () => latest.projects ?? [] }).ui,
   };
   vi.stubGlobal('parallelCode', api);
   // The page listens on the window, which outlives it here: taken off again after the test.
@@ -207,6 +209,30 @@ describe('the built-in Skyline page', () => {
     press('ArrowRight');
     expect(title()).toBe('Login tests');
     expect(field.value).toBe('');
+  });
+
+  it('answers a waiting agent over the page, from the details and from its card', () => {
+    const question = { kind: 'question', label: 'Approve request' };
+    const waiting = (one: (typeof SHOP.tasks)[number]) =>
+      one.id === 't1' ? { ...one, status: 'needs-you', attention: question } : one;
+    const { api, update } = openPage({ ...SHOP, tasks: SHOP.tasks.map(waiting) });
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(title()).toBe('Fix login');
+    expect(shown('answer')).toBe(true);
+    // One main action: the answer, not the task.
+    expect(el('open').classList.contains('pc-button-primary')).toBe(false);
+    el('answer').click();
+    expect(api.answerTask).toHaveBeenCalledWith('t1');
+    el('attention-list').querySelector<HTMLButtonElement>('.pc-card-action')?.click();
+    expect(api.answerTask).toHaveBeenCalledTimes(2);
+    expect(api.openTask).not.toHaveBeenCalled();
+
+    // Answered: back to opening the task.
+    update(SHOP);
+    expect(title()).toBe('Fix login');
+    expect(shown('answer')).toBe(false);
+    expect(el('open').classList.contains('pc-button-primary')).toBe(true);
   });
 
   it('lists what needs you as the app’s task cards, which open the task', () => {

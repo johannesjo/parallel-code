@@ -44,7 +44,12 @@ function parseAction(raw: unknown): VizAction | null {
   if (raw.action === 'openNewTask') return parseOpenNewTask(raw);
   const taskId = id(raw.taskId);
   if (!taskId) return null;
-  if (raw.action === 'openTask' || raw.action === 'finishTask' || raw.action === 'stopAgent')
+  if (
+    raw.action === 'openTask' ||
+    raw.action === 'finishTask' ||
+    raw.action === 'answerTask' ||
+    raw.action === 'stopAgent'
+  )
     return { action: raw.action, taskId };
   const message = raw.action === 'sendMessage' ? text(raw.text) : null;
   return message ? { action: 'sendMessage', taskId, text: message } : null;

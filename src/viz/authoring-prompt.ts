@@ -14,16 +14,17 @@ How a visualization works:
   - onData(callback): called with the current data now and again on every change. Returns a function that unsubscribes.
   - getData(): the latest data, or null before the first delivery.
   - openTask(taskId): leave the visualization and show that task.
+  - answerTask(taskId): show the question the task's agent waits on (attention.kind "question") in the app's own popup over the visualization, where I answer it. The page never sees the question or my answer.
   - finishTask(taskId): show that task's Finish dialog (nothing is merged without me).
   - stopAgent(taskId): interrupt the task's working agents.
   - sendMessage(taskId, text): send a prompt to the task's agent.
   - newTask({ projectId, prompt, name? }): start a task in the background. Resolves to { taskId }.
   - openNewTask({ projectId?, prompt? }): leave the visualization for the app's own New Task panel, filled in; I pick the agent and start it there.
-  - ui.taskCard(task, options?): returns an element that shows a task as the app's board card (state, project, agents, why it waits on me and for how long, and an Answer / Show error / Review button that opens it). Use it to list what needs me.
+  - ui.taskCard(task, options?): returns an element that shows a task as the app's board card (state, project, agents, why it waits on me and for how long, and an Answer / Show error / Review button: Answer shows the waiting question over the page, the others open the task). Use it to list what needs me.
   - ui.card({ title, status?, meta?, label?, action?: { text, onClick }, onClick? }): the same look for anything else. meta is a list of strings or { text, color }. taskCard's options override these fields.
   For your own panels and forms, the classes pc-button, pc-button pc-button-primary (the panel's main action) and pc-input give buttons and fields the app's look.
   Cards and controls follow the app's theme, also when I change it while the page runs. Restyle them with your own CSS, which wins: variables --pc-fg, --pc-fg-muted, --pc-font, --pc-focus, --pc-radius, --pc-input-bg, --pc-border, --pc-hover and the state colours --pc-working, --pc-needs-you, --pc-done, --pc-failed, --pc-idle; classes .pc-card (with data-status), .pc-card-title, .pc-card-name, .pc-card-meta, .pc-card-label, .pc-card-action.
-  Every action returns a Promise and rejects with an Error whose message says why (unknown task, no agent working, the agent is waiting for my answer, a task draft is already open, I declined, too many actions). Show that message; do not retry in a loop.
+  Every action returns a Promise and rejects with an Error whose message says why (unknown task, no agent working, the agent is waiting for my answer, nothing waits for my answer, a task draft is already open, I declined, too many actions). Show that message; do not retry in a loop.
 - The data:
   {
     version: 1,

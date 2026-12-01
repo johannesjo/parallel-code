@@ -105,8 +105,10 @@ const BRIDGE = `(() => {
     kit.style();
   };
   const openTask = (taskId) => act('openTask', { taskId });
+  const answerTask = (taskId) => act('answerTask', { taskId });
   const kit = (${VIZ_UI_KIT})({
     openTask,
+    answerTask,
     projects: () => (data && data.projects) || [],
   });
   window.parallelCode = Object.freeze({
@@ -117,6 +119,7 @@ const BRIDGE = `(() => {
       return () => listeners.delete(listener);
     },
     openTask,
+    answerTask,
     finishTask: (taskId) => act('finishTask', { taskId }),
     stopAgent: (taskId) => act('stopAgent', { taskId }),
     sendMessage: (taskId, text) => act('sendMessage', { taskId, text }),

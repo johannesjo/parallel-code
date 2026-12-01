@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   canFinish: vi.fn(() => true),
   openTaskReview: vi.fn(),
   isAgentIdle: vi.fn((agentId: string) => agentId === 'idle-agent'),
+  getTaskOpenQuestion: vi.fn((): { agentId: string; since: number } | null => null),
   isAgentChat: vi.fn((_task: unknown, agentId: string) => agentId === 'chat-agent'),
   noteAgentTerminalInput: vi.fn(),
 }));
@@ -19,7 +20,10 @@ vi.mock('../store/task-review', () => ({
   canFinish: mocks.canFinish,
   openTaskReview: mocks.openTaskReview,
 }));
-vi.mock('../store/taskStatus', () => ({ isAgentIdle: mocks.isAgentIdle }));
+vi.mock('../store/taskStatus', () => ({
+  isAgentIdle: mocks.isAgentIdle,
+  getTaskOpenQuestion: mocks.getTaskOpenQuestion,
+}));
 vi.mock('../store/agent-chat', () => ({ isAgentChat: mocks.isAgentChat }));
 vi.mock('../store/agentHookStatus', () => ({
   noteAgentTerminalInput: mocks.noteAgentTerminalInput,
@@ -35,6 +39,7 @@ vi.mock('../store/remoteTaskHandler', () => ({
 import { IPC } from '../../electron/ipc/channels';
 import { setStore, store } from '../store/core';
 import { performVizAction } from './actions';
+import { closeVizAnswer, vizAnswer } from './answer-state';
 
 const agent = (id: string, status: 'running' | 'exited') => ({ id, taskId: 't1', status });
 
@@ -42,6 +47,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.canFinish.mockReturnValue(true);
   mocks.isAgentIdle.mockImplementation((agentId: string) => agentId === 'idle-agent');
+  mocks.getTaskOpenQuestion.mockReturnValue(null);
+  closeVizAnswer();
   setStore({
     showVisualizations: true,
     showNewTaskPanel: false,
@@ -81,6 +88,27 @@ describe('visualization actions', () => {
     expect(mocks.showTask).not.toHaveBeenCalled();
     expect(mocks.sendPrompt).not.toHaveBeenCalled();
     expect(store.showVisualizations).toBe(true);
+  });
+
+  it('shows the waiting question over the visualization, which stays open', async () => {
+    mocks.getTaskOpenQuestion.mockReturnValue({ agentId: 'term-agent', since: 1 });
+    await performVizAction({ action: 'answerTask', taskId: 't1' });
+    expect(vizAnswer()?.taskId).toBe('t1');
+    expect(store.showVisualizations).toBe(true);
+    expect(mocks.showTask).not.toHaveBeenCalled();
+    // Only shown: the answer is the user's to give there.
+    expect(mocks.sendPrompt).not.toHaveBeenCalled();
+    expect(mocks.invoke).not.toHaveBeenCalled();
+  });
+
+  it('says so when nothing waits for an answer, and shows nothing', async () => {
+    await expect(performVizAction({ action: 'answerTask', taskId: 't1' })).rejects.toThrow(
+      'Nothing on this task waits for your answer.',
+    );
+    await expect(performVizAction({ action: 'answerTask', taskId: 'folded' })).rejects.toThrow(
+      'Task not found.',
+    );
+    expect(vizAnswer()).toBeNull();
   });
 
   it('opens the Finish dialog instead of finishing by itself', async () => {

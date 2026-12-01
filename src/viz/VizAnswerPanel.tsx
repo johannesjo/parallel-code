@@ -1,0 +1,171 @@
+import '../components/chat/chat.css';
+import { For, Show, createEffect, createMemo, on, onCleanup } from 'solid-js';
+import { IPC } from '../../electron/ipc/channels';
+import { openTask } from '../components/board/task-state';
+import {
+  focusRequestCard,
+  RequestCard,
+  type RespondToRequest,
+} from '../components/chat/RequestCard';
+import { CloseIcon } from '../components/icons';
+import { nextWaitingTaskId, PeekBody } from '../components/PromptPeek';
+import { topDialog } from '../lib/dialog-stack';
+import { invoke } from '../lib/ipc';
+import { agentChatProvider, isAgentChat } from '../store/agent-chat';
+import { store } from '../store/core';
+import { getTaskOpenQuestion } from '../store/taskStatus';
+import { toggleVisualizations } from '../store/visualizations';
+import { closeVizAnswer, openVizAnswer, vizAnswer } from './answer-state';
+
+/**
+ * How long the panel ignores clicks after a page opened it. A page can open it
+ * at any moment, so without this it could time the panel under a click aimed
+ * at the page and have the user approve something unseen. Browsers hold their
+ * own permission prompts back the same way.
+ */
+const ANSWER_CLICK_DELAY_MS = 500;
+
+/** A chat agent's pending requests, answered as in its chat. */
+function ChatRequests(props: { taskId: string; agentId: string }) {
+  let list: HTMLDivElement | undefined;
+  const respond: RespondToRequest = (request, decision, answers) =>
+    invoke(IPC.AgentChat, {
+      action: 'respond',
+      agentId: props.agentId,
+      requestId: request.id,
+      decision,
+      answers,
+    });
+  return (
+    <div class="prompt-peek-body">
+      <p class="prompt-peek-head">{store.tasks[props.taskId]?.name}</p>
+      <div ref={list} class="chat-requests">
+        <For each={store.agents[props.agentId]?.chatState?.requests ?? []}>
+          {(request) => (
+            <RequestCard
+              agentName={agentChatProvider(props.agentId) === 'claude' ? 'Claude' : 'Codex'}
+              request={request}
+              respond={respond}
+              // Never by itself: a page could open the panel while the user types.
+              autoFocus={false}
+              onResolved={() => focusRequestCard(list?.querySelector('.chat-request'))}
+            />
+          )}
+        </For>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The question a task's agent waits on, over the visualization, answered in the
+ * app's own controls: the page that opened it never sees the question or the
+ * answer. It does not take the keyboard by itself; Tab from the page's last
+ * control, or a click, reaches it.
+ */
+export function VizAnswerPanel(props: {
+  /** Where the keyboard goes when the panel closes with it. */
+  restoreFocus: () => void;
+}) {
+  let panel: HTMLElement | undefined;
+  // A request that arrived after its page went is not this page's to show.
+  closeVizAnswer();
+  const target = createMemo(
+    () => {
+      const taskId = vizAnswer()?.taskId;
+      const agentId = taskId && getTaskOpenQuestion(taskId)?.agentId;
+      return taskId && agentId ? { taskId, agentId, reply: false } : null;
+    },
+    null,
+    // Only another agent gets a fresh body; an unchanged one keeps a half-typed reply.
+    { equals: (a, b) => a?.taskId === b?.taskId && a?.agentId === b?.agentId },
+  );
+  // Answered, here or elsewhere: nothing is left to show.
+  createEffect(() => {
+    if (vizAnswer() && !target()) closeVizAnswer();
+  });
+  // The keyboard left with the panel's content: hand it back rather than drop it on the body.
+  createEffect(
+    on(
+      target,
+      () => {
+        const restore = props.restoreFocus;
+        queueMicrotask(() => {
+          const active = document.activeElement;
+          if (!active || active === document.body) restore();
+        });
+      },
+      { defer: true },
+    ),
+  );
+  const close = (refocus: boolean) => {
+    const held = !!panel?.contains(document.activeElement);
+    closeVizAnswer();
+    if (refocus && held) props.restoreFocus();
+  };
+  const leaveForTask = (taskId: string) => {
+    const task = store.tasks[taskId];
+    toggleVisualizations(false);
+    if (task) openTask(task);
+  };
+  // Escape closes the panel before the view, unless a dialog above both takes it.
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || !vizAnswer() || topDialog() !== null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    close(true);
+  };
+  document.addEventListener('keydown', onKeyDown, true);
+  const holdClicks = (event: MouseEvent) => {
+    const opened = vizAnswer()?.openedAt ?? 0;
+    if (Date.now() - opened >= ANSWER_CLICK_DELAY_MS) return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  onCleanup(() => {
+    document.removeEventListener('keydown', onKeyDown, true);
+    closeVizAnswer();
+  });
+  return (
+    <Show when={target()} keyed>
+      {(t) => (
+        <section
+          ref={(element) => {
+            panel = element;
+            // Captured on the panel itself, so no control inside hears a held click.
+            element.addEventListener('click', holdClicks, true);
+          }}
+          class="prompt-peek viz-answer"
+          role="dialog"
+          aria-label={`Question from ${store.tasks[t.taskId]?.name ?? 'task'}`}
+        >
+          <button
+            type="button"
+            class="viz-answer-close"
+            title="Close"
+            aria-label="Close"
+            onClick={() => close(true)}
+          >
+            <CloseIcon size={12} />
+          </button>
+          <Show
+            when={isAgentChat(store.tasks[t.taskId], t.agentId)}
+            fallback={
+              <PeekBody
+                target={t}
+                onDone={close}
+                onOpenTask={() => leaveForTask(t.taskId)}
+                onNext={() => {
+                  const next = nextWaitingTaskId(t.taskId);
+                  if (next) openVizAnswer(next);
+                }}
+              />
+            }
+          >
+            <ChatRequests taskId={t.taskId} agentId={t.agentId} />
+          </Show>
+        </section>
+      )}
+    </Show>
+  );
+}

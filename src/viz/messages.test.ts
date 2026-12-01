@@ -18,6 +18,11 @@ describe('messages from a visualization', () => {
       id: 7,
       action: { action: 'openTask', taskId: 't1' },
     });
+    expect(action({ action: 'answerTask', taskId: 't1', text: 'dropped' })).toEqual({
+      type: 'action',
+      id: 7,
+      action: { action: 'answerTask', taskId: 't1' },
+    });
     expect(action({ action: 'sendMessage', taskId: 't1', text: 'run the tests' })?.type).toBe(
       'action',
     );
@@ -68,6 +73,7 @@ describe('messages from a visualization', () => {
     expect(action({ action: 'deleteTask', taskId: 't1' })).toBeNull();
     expect(action({ action: 'openTask' })).toBeNull();
     expect(action({ action: 'openTask', taskId: 42 })).toBeNull();
+    expect(action({ action: 'answerTask' })).toBeNull();
   });
 
   it('drops empty and oversized text', () => {

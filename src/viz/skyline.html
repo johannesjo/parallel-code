@@ -147,6 +147,9 @@
         <p id="facts"></p>
       </div>
       <div id="task-actions">
+        <button id="answer" class="pc-button pc-button-primary" type="button" hidden>
+          Answer…
+        </button>
         <button id="open" class="pc-button pc-button-primary" type="button">Open task</button>
         <button id="stop" class="pc-button" type="button">Stop agent</button>
         <button id="finish" class="pc-button" type="button">Finish…</button>
@@ -729,13 +732,18 @@
               : [];
           write('facts', [words(body.item.status), ...changed, ...agents].join(' · '));
           $('stop').hidden = body.item.status !== 'working';
+          // One main action: the answer while an agent waits, the task otherwise.
+          const asks = body.item.attention?.kind === 'question';
+          $('answer').hidden = !asks;
+          $('open').classList.toggle('pc-button-primary', !asks);
         } else {
           const count = data.tasks.filter((task) => task.projectId === body.id).length;
           write('facts', count === 1 ? '1 open task' : `${count || 'No'} open tasks`);
         }
       }
 
-      // The app's own task cards: they open the task and say there if they cannot.
+      // The app's own task cards: they answer a waiting agent over this page, or
+      // open the task, and say there if they cannot.
       function renderAttention() {
         const tasks = data.tasks.filter((task) => task.status === 'needs-you');
         // By what the cards show, not their text: the age on a card counts up by itself.
@@ -853,6 +861,7 @@
       );
       addEventListener('resize', kick);
 
+      $('answer').onclick = () => run(pc.answerTask(selected.id), '');
       $('open').onclick = () => run(pc.openTask(selected.id), '');
       $('stop').onclick = () => run(pc.stopAgent(selected.id), 'Stopped.');
       $('finish').onclick = () => run(pc.finishTask(selected.id), '');

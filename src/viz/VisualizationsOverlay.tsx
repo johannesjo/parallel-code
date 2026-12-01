@@ -28,6 +28,8 @@ import {
 } from '../store/visualizations';
 import { VIZ_AUTHORING_PROMPT } from './authoring-prompt';
 import { activeVizPage, allVizPages, isBuiltInName } from './built-in';
+import { closeVizAnswer } from './answer-state';
+import { VizAnswerPanel } from './VizAnswerPanel';
 import { VizFrame } from './VizFrame';
 
 /** Above this view, which is itself a full-window layer (--z-overlay). */
@@ -86,6 +88,7 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
   let overlayRef: HTMLDivElement | undefined;
   let fileInput: HTMLInputElement | undefined;
   let picker: HTMLSelectElement | undefined;
+  let stage: HTMLDivElement | undefined;
   const [removing, setRemoving] = createSignal(false);
   const page = createMemo(() => activeVizPage(store.visualizations, store.activeVisualizationId));
   const noDialog = () => topDialog() === null;
@@ -197,12 +200,22 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
               />
             }
           >
-            <VizFrame
-              page={page()}
-              dialogLayer={DIALOG_LAYER}
-              onClose={() => props.onClose()}
-              onFlood={() => setStopped({ id, flooded: true })}
-            />
+            {/* The panel after the frame: Tab past the page's last control reaches it. */}
+            <div ref={stage} class="viz-stage">
+              <VizFrame
+                page={page()}
+                dialogLayer={DIALOG_LAYER}
+                // Escape in the page closes an open answer panel before the view.
+                onClose={() => closeVizAnswer() || props.onClose()}
+                onFlood={() => setStopped({ id, flooded: true })}
+              />
+              {/* Inside the page's own branch, so it closes with the page that opened it. */}
+              <VizAnswerPanel
+                restoreFocus={() =>
+                  (stage?.querySelector<HTMLIFrameElement>('.viz-frame') ?? overlayRef)?.focus()
+                }
+              />
+            </div>
           </Show>
         )}
       </Show>

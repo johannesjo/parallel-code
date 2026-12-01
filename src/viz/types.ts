@@ -55,6 +55,8 @@ export interface VizSnapshot {
 export type VizAction =
   | { action: 'openTask'; taskId: string }
   | { action: 'finishTask'; taskId: string }
+  /** The app's own panel over the visualization, where the user answers the task's agent. */
+  | { action: 'answerTask'; taskId: string }
   | { action: 'stopAgent'; taskId: string }
   | { action: 'sendMessage'; taskId: string; text: string }
   | { action: 'newTask'; projectId: string; prompt: string; name?: string }

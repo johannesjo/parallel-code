@@ -26,16 +26,18 @@ const asking = {
 
 type Made = { ui: Kit; style(css?: string): void };
 
-/** The kit as the frame builds it, around stand-ins for the page's own action and data. */
-function makeKitWithStyle(openTask: (taskId: string) => Promise<unknown>): Made {
+type Act = (taskId: string) => Promise<unknown>;
+
+/** The kit as the frame builds it, around stand-ins for the page's own actions and data. */
+function makeKitWithStyle(openTask: Act, answerTask: Act = async () => undefined): Made {
   const create = new Function(`return ${VIZ_UI_KIT}`)() as (deps: unknown) => Made;
-  const made = create({ openTask, projects: () => [SHOP] });
+  const made = create({ openTask, answerTask, projects: () => [SHOP] });
   made.style('.pc-card { order: 1; }');
   return made;
 }
 
-function makeKit(openTask: (taskId: string) => Promise<unknown> = async () => undefined): Kit {
-  return makeKitWithStyle(openTask).ui;
+function makeKit(openTask: Act = async () => undefined, answerTask?: Act): Kit {
+  return makeKitWithStyle(openTask, answerTask).ui;
 }
 
 const text = (root: Element, selector: string) =>
@@ -148,6 +150,38 @@ describe('a task card', () => {
     card.querySelector<HTMLButtonElement>('.pc-card-title')?.click();
     card.querySelector<HTMLButtonElement>('.pc-card-action')?.click();
     expect(openTask.mock.calls).toEqual([['t1'], ['t1']]);
+  });
+
+  it('answers a waiting agent over the page, and opens the task for anything else', () => {
+    const openTask = vi.fn(async () => undefined);
+    const answerTask = vi.fn(async () => undefined);
+    const kit = makeKit(openTask, answerTask);
+    const question = { kind: 'question', label: 'Approve request' };
+    const card = kit.taskCard({ ...asking, attention: question });
+    card.querySelector<HTMLButtonElement>('.pc-card-action')?.click();
+    expect(answerTask.mock.calls).toEqual([['t1']]);
+    expect(openTask).not.toHaveBeenCalled();
+    // The title still goes to the task, where the whole conversation is.
+    card.querySelector<HTMLButtonElement>('.pc-card-title')?.click();
+    expect(openTask.mock.calls).toEqual([['t1']]);
+
+    const problem = { kind: 'problem', label: 'Launch failed' };
+    kit
+      .taskCard({ ...asking, attention: problem })
+      .querySelector<HTMLButtonElement>('.pc-card-action')
+      ?.click();
+    expect(openTask.mock.calls).toEqual([['t1'], ['t1']]);
+    expect(answerTask).toHaveBeenCalledTimes(1);
+  });
+
+  it('says on the card when there is nothing left to answer', async () => {
+    const card = makeKit(undefined, async () =>
+      Promise.reject(new Error('Nothing on this task waits for your answer.')),
+    ).taskCard({ ...asking, attention: { kind: 'question', label: 'Answer question' } });
+    card.querySelector<HTMLButtonElement>('.pc-card-action')?.click();
+    await vi.waitFor(() =>
+      expect(text(card, '[role="alert"]')).toEqual(['Nothing on this task waits for your answer.']),
+    );
   });
 
   it('says on the card when the app could not open the task, in one line', async () => {

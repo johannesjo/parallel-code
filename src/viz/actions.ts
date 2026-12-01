@@ -9,10 +9,11 @@ import { defaultAgent, remoteSkipPermissions } from '../store/remoteTaskHandler'
 import { newTaskGitDefaults } from '../store/task-git-defaults';
 import { canFinish, openTaskReview } from '../store/task-review';
 import { DRAFT_OPEN_MESSAGE, openNewTaskDraft } from '../store/navigation';
-import { isAgentIdle } from '../store/taskStatus';
+import { getTaskOpenQuestion, isAgentIdle } from '../store/taskStatus';
 import { createTask, sendPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
 import { toggleVisualizations } from '../store/visualizations';
+import { openVizAnswer } from './answer-state';
 import type { VizAction } from './types';
 
 const ESC = '\x1b';
@@ -95,6 +96,11 @@ export async function performVizAction(action: VizAction): Promise<unknown> {
     case 'openTask':
       toggleVisualizations(false);
       return showTask(task);
+    case 'answerTask':
+      if (!getTaskOpenQuestion(task.id))
+        throw new Error('Nothing on this task waits for your answer.');
+      // Only shown: the page never sees the question, and the answer is the user's to give.
+      return openVizAnswer(task.id);
     case 'finishTask':
       if (!canFinish(task)) throw new Error('Finish is not available for this task.');
       // The Finish dialog is where the user decides; nothing is merged from here.

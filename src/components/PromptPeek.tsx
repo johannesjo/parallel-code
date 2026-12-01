@@ -107,7 +107,13 @@ export function PromptPeek() {
             aria-label={`Question from ${store.tasks[t.taskId]?.name ?? 'task'}`}
             style={placement(t.anchor)}
           >
-            <PeekBody target={t} onDone={close} />
+            <PeekBody
+              target={t}
+              onDone={close}
+              onOpenTask={() => jumpToWaitingTask(t.taskId, askingPanel(t.taskId))}
+              onNext={() => goNext(t)}
+              autoFocus
+            />
           </div>
         </Portal>
       )}
@@ -115,7 +121,21 @@ export function PromptPeek() {
   );
 }
 
-function PeekBody(props: { target: PeekTarget; onDone: (refocus: boolean) => void }) {
+/**
+ * The question, its choices and the reply box, for one waiting agent. Mount a
+ * new one for another agent.
+ */
+export function PeekBody(props: {
+  target: { taskId: string; agentId: string; reply: boolean };
+  /** Answered, or about to open the task: whether focus should go back where it was. */
+  onDone: (refocus: boolean) => void;
+  /** Shows the task itself, after `onDone(false)`: nothing to read here, or O was pressed. */
+  onOpenTask: () => void;
+  /** Tab: the next waiting question. */
+  onNext: () => void;
+  /** Takes the keyboard once the question shows. */
+  autoFocus?: boolean;
+}) {
   let body: HTMLDivElement | undefined;
   // The parent is keyed on the target, so this body never sees another one.
   const target = untrack(() => props.target);
@@ -133,6 +153,7 @@ function PeekBody(props: { target: PeekTarget; onDone: (refocus: boolean) => voi
         if (!loaded) return;
         // Nothing to read (no terminal mirror): the task itself is the only place to answer.
         if (peek() === null) return openTask();
+        if (!props.autoFocus) return;
         queueMicrotask(() => {
           const reply = body?.querySelector<HTMLElement>('textarea');
           const first = body?.querySelector<HTMLElement>('button');
@@ -143,7 +164,7 @@ function PeekBody(props: { target: PeekTarget; onDone: (refocus: boolean) => voi
   );
   const openTask = () => {
     props.onDone(false);
-    jumpToWaitingTask(target.taskId, askingPanel(target.taskId));
+    props.onOpenTask();
   };
   // One action at a time: a second key before the agent redraws would still match.
   let busy = false;
@@ -176,7 +197,7 @@ function PeekBody(props: { target: PeekTarget; onDone: (refocus: boolean) => voi
     const option = menu()?.options.find((o) => String(o.n) === event.key);
     if (option) pick(option);
     // Shift+Tab stays the browser's, so focus can still move back inside the popup.
-    else if (event.key === 'Tab' && !event.shiftKey) goNext(target);
+    else if (event.key === 'Tab' && !event.shiftKey) props.onNext();
     else if (event.key.toLowerCase() === 'o') openTask();
     else return;
     event.preventDefault();

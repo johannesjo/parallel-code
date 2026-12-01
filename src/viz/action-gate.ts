@@ -10,12 +10,14 @@ export async function pageDigest(html: string): Promise<string> {
 const ONLY_NAVIGATE: ReadonlySet<VizAction['action']> = new Set([
   'openTask',
   'finishTask',
+  'answerTask',
   'openNewTask',
 ]);
 
 /**
- * Whether an action changes what agents do. Opening a task, its Finish dialog
- * or a filled-in New Task panel starts nothing until the user says so there.
+ * Whether an action changes what agents do. Opening a task, its Finish dialog,
+ * the answer panel or a filled-in New Task panel starts nothing until the user
+ * says so there.
  */
 export function needsPermission(action: VizAction): boolean {
   return !ONLY_NAVIGATE.has(action.action);

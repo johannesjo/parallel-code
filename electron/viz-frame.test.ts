@@ -44,6 +44,7 @@ interface PageApi {
   getData(): unknown;
   onData(listener: (data: unknown) => void): () => void;
   openTask(taskId: string): Promise<unknown>;
+  answerTask(taskId: string): Promise<unknown>;
   sendMessage(taskId: string, text: string): Promise<unknown>;
   newTask(options: { projectId: string; prompt: string }): Promise<unknown>;
   openNewTask(options: { projectId?: string; prompt?: string }): Promise<unknown>;
@@ -186,6 +187,7 @@ describe('the page API a visualization is given', () => {
     const sent = bridge.api.sendMessage('t1', 'Add tests');
     const started = bridge.api.newTask({ projectId: 'p1', prompt: 'Fix login' });
     void bridge.api.openNewTask({ prompt: 'Add a cart' });
+    void bridge.api.answerTask('t2');
     expect(bridge.sent.slice(1)).toEqual([
       { pcViz: 1, type: 'action', id: 1, action: { action: 'openTask', taskId: 't1' } },
       {
@@ -201,6 +203,7 @@ describe('the page API a visualization is given', () => {
         action: { action: 'newTask', projectId: 'p1', prompt: 'Fix login' },
       },
       { pcViz: 1, type: 'action', id: 4, action: { action: 'openNewTask', prompt: 'Add a cart' } },
+      { pcViz: 1, type: 'action', id: 5, action: { action: 'answerTask', taskId: 't2' } },
     ]);
 
     bridge.fromApp({ type: 'result', id: 3, ok: true, value: { taskId: 't9' } });

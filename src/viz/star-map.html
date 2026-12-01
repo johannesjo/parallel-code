@@ -173,6 +173,9 @@
       </div>
       <div id="task-actions">
         <div class="row">
+          <button id="answer" class="pc-button pc-button-primary" type="button" hidden>
+            Answer…
+          </button>
           <button id="open" class="pc-button pc-button-primary" type="button">Open task</button>
           <button id="stop" class="pc-button" type="button">Stop agent</button>
           <button id="finish" class="pc-button" type="button">Finish…</button>
@@ -904,6 +907,10 @@
         }));
         write('roster', agents);
         $('stop').hidden = task.status !== 'working';
+        // One main action: the answer while an agent waits, the task otherwise.
+        const asks = attention?.kind === 'question';
+        $('answer').hidden = !asks;
+        $('open').classList.toggle('pc-button-primary', !asks);
       }
 
       function renderProject(projectId) {
@@ -918,7 +925,8 @@
         write('roster', states);
       }
 
-      // The app's own task cards: they open the task and say there if they cannot.
+      // The app's own task cards: they answer a waiting agent over this page, or
+      // open the task, and say there if they cannot.
       function renderAttention() {
         const tasks = data.tasks.filter(waits).sort(byUrgency);
         // A card that goes takes no pointer or focus event with it: its ring goes here.
@@ -1077,6 +1085,7 @@
       });
 
       $('close').onclick = closeDetails;
+      $('answer').onclick = () => run(pc.answerTask(selected.id), '');
       $('open').onclick = () => run(pc.openTask(selected.id), '');
       $('stop').onclick = () => run(pc.stopAgent(selected.id), 'Stopped.');
       $('finish').onclick = () => run(pc.finishTask(selected.id), '');

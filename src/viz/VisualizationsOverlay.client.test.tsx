@@ -12,10 +12,20 @@ vi.mock('./live-snapshot', () => ({
 vi.mock('./star-map.html?raw', () => ({ default: '<p>stars</p>' }));
 vi.mock('./skyline.html?raw', () => ({ default: '<p>city</p>' }));
 vi.mock('../store/notification', () => ({ showNotification }));
+// Task t1's agent waits on a question, in a chat: its cards need no terminal to read.
+vi.mock('../store/taskStatus', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../store/taskStatus')>()),
+  getTaskOpenQuestion: (taskId: string) => (taskId === 't1' ? { agentId: 'a1', since: 0 } : null),
+}));
+vi.mock('../store/agent-chat', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../store/agent-chat')>()),
+  isAgentChat: () => true,
+}));
 
 import { initShortcuts, registerShortcut } from '../lib/shortcuts';
 import { setStore, store } from '../store/core';
 import { openVisualizationsStopped, saveVisualization } from '../store/visualizations';
+import { openVizAnswer, vizAnswer } from './answer-state';
 import { VisualizationsOverlay } from './VisualizationsOverlay';
 
 // SHA-256 of "<p>farm</p>", from `printf '<p>farm</p>' | sha256sum`.
@@ -302,6 +312,27 @@ describe('Visualizations view', () => {
     fromFrame({ pcViz: 1, type: 'close' });
     button('Close')?.click();
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('closes an answer panel before itself, and with the page that opened it', async () => {
+    setStore('visualizations', [farm]);
+    mount();
+    const answerPanel = () => document.querySelector('.viz-answer');
+    openVizAnswer('t1');
+    await vi.waitFor(() => expect(answerPanel()).not.toBeNull());
+    fromFrame({ pcViz: 1, type: 'close' });
+    await vi.waitFor(() => expect(answerPanel()).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+    fromFrame({ pcViz: 1, type: 'close' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    openVizAnswer('t1');
+    await vi.waitFor(() => expect(answerPanel()).not.toBeNull());
+    const select = document.querySelector('select') as HTMLSelectElement;
+    select.value = 'v1';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(answerPanel()).toBeNull();
+    expect(vizAnswer()).toBeNull();
   });
 
   it('holds back app shortcuts that would act on the workspace behind it', () => {

@@ -30,6 +30,8 @@ describe('which actions need permission', () => {
   it('lets a page send the user somewhere, and asks before it acts on agents', () => {
     expect(needsPermission(open)).toBe(false);
     expect(needsPermission({ action: 'finishTask', taskId: 't1' })).toBe(false);
+    // The user answers in the app's own panel; the page never sees or sends the answer.
+    expect(needsPermission({ action: 'answerTask', taskId: 't1' })).toBe(false);
     expect(needsPermission({ action: 'openNewTask', projectId: 'p1', prompt: 'hi' })).toBe(false);
     expect(needsPermission(stop)).toBe(true);
     expect(needsPermission({ action: 'sendMessage', taskId: 't1', text: 'hi' })).toBe(true);
