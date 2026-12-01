@@ -10,6 +10,7 @@ vi.mock('./live-snapshot', () => ({
   liveVizSnapshot: () => ({ version: 1, projects: [], tasks: [] }),
 }));
 vi.mock('./star-map.html?raw', () => ({ default: '<p>stars</p>' }));
+vi.mock('./skyline.html?raw', () => ({ default: '<p>city</p>' }));
 vi.mock('../store/notification', () => ({ showNotification }));
 
 import { initShortcuts, registerShortcut } from '../lib/shortcuts';
@@ -70,11 +71,11 @@ afterEach(() => {
 });
 
 describe('Visualizations view', () => {
-  it('offers the built-in star map first, then the user’s own pages', () => {
+  it('offers the built-in pages first, the star map leading, then the user’s own pages', () => {
     setStore('visualizations', [farm]);
     mount();
     const options = [...document.querySelectorAll('option')].map((o) => o.textContent);
-    expect(options).toEqual(['Star map', 'Farm']);
+    expect(options).toEqual(['Star map', 'Skyline', 'Farm']);
     expect(frame().title).toBe('Star map');
     expect(frame().contentWindow).not.toBeNull();
     expect(frame().getAttribute('sandbox')).toBe('allow-scripts allow-forms');

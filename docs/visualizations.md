@@ -1,6 +1,6 @@
 # Visualizations
 
-Status: first version built. The engine, the full-window view, one built-in page (**Star map**), import of your own pages and agents offering a page from their task are in. History and per-task detail come later (see [Not yet](#not-yet)).
+Status: first version built. The engine, the full-window view, two built-in pages (**Star map** and **Skyline**), import of your own pages and agents offering a page from their task are in. History and per-task detail come later (see [Not yet](#not-yet)).
 
 A **visualization** is one small web page that draws your agents' live work any way you like: a star map, a farm, a control room. The app hands the page a snapshot of every open task across all projects and tells it again on every change. The page can also act: open a task, start one, message an agent, stop it. It can borrow the app's own parts too: the Board's task cards and the New Task panel.
 
@@ -12,7 +12,7 @@ A **visualization** is one small web page that draws your agents' live work any 
 - **Import…** adds an `.html` file as a page, named after the file. Importing a file with a name you already have replaces that page. A file cannot take the name of a built-in page.
 - **Build with an agent** opens a new task with the instructions below already filled in; describe what you want in its first line. The agent writes `visualization.html` and offers it: a card on its task names the page and its size, and says which of your pages it would replace. **Add to Visualizations** saves it, and the notice after that has **Open**; **Dismiss** drops it. The agent is not told which you chose. An agent without the app's tools tells you where the file is instead, and you add it with **Import…**.
 - A page an agent offers waits until you answer, at most one per task: a newer version replaces the waiting one. Offers are not kept when the app restarts. A page added this way asks before it acts on agents, like an imported one.
-- **Remove** deletes one of your pages. The built-in Star map stays.
+- **Remove** deletes one of your pages. The built-in pages stay.
 - **Shift-click Visualizations** to open the view without running the page. Use it to remove a page that closes the view or misbehaves as soon as it runs; **Run** starts it after all.
 
 You can keep up to 12 pages of up to 250 KB each. They are stored with the app's state, not in a project.
@@ -26,6 +26,16 @@ Each project is a sun, each task a planet on its own orbit, a subtask a moon, an
 - Drag to pan, scroll to zoom, double-click to fit everything again.
 - Click a sun or a planet for its details and actions. A sun's **Start** starts a task at once; **More options…** opens the app's New Task panel with what you typed, to pick the agent and the rest first.
 - With the keyboard, once the map has focus: the arrow keys step through suns and planets, `+` and `-` zoom, `0` fits everything.
+- `Esc` closes the details first, then the view.
+
+### The Skyline
+
+Each project is a district along a street at night, each task a building, a subtask an annex joined to its parent by a walkway, and each agent a drone. A building grows with the lines its branch's commits changed, from two storeys while nothing is committed to nineteen from 3,000 lines, as a planet does on the Star map. Its lit windows show the task's state in the colours of the key in the bottom right. A working building has a crane on its roof and lights that switch on and off. One that needs you sweeps a searchlight across the sky and is listed in the top left, as a card like the Board's; the city keeps clear of that corner, so it stays put when the list comes and goes. In a narrow window the list may still cover the first buildings. A finished building flies a flag, and a failed one shows a red light. A drone circles while its agent works and rests on the roof otherwise.
+
+A new task is built at the end of its district, and the districts after it slide along to make room. Names are written under the street; where they would run into each other, what needs you is named first.
+
+- Click a building or a district's band for its details and actions, the same as on the Star map.
+- A city wider than the window scrolls: drag it, or use the scroll wheel. The arrow keys step through districts and buildings and bring the one picked into view.
 - `Esc` closes the details first, then the view.
 
 ## Writing one
@@ -64,7 +74,7 @@ A page is a single self-contained HTML file: all CSS, JavaScript and images inli
 </script>
 ```
 
-`src/viz/star-map.html` is the built-in page and a longer example: pan and zoom, a detail panel, every action.
+`src/viz/star-map.html` and `src/viz/skyline.html` are the built-in pages and longer examples: a detail panel and every action, with pan and zoom in the first and a scrolling street with eased changes in the second.
 
 ### `window.parallelCode`
 

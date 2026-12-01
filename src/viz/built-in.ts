@@ -1,9 +1,11 @@
+import skyline from './skyline.html?raw';
 import starMap from './star-map.html?raw';
 import type { VizPage } from './types';
 
 /** Visualizations that ship with the app. They are trusted, and not kept in the user's state. */
 export const BUILT_IN_PAGES: readonly VizPage[] = [
   { id: 'built-in:star-map', name: 'Star map', html: starMap, builtIn: true },
+  { id: 'built-in:skyline', name: 'Skyline', html: skyline, builtIn: true },
 ];
 
 /**
