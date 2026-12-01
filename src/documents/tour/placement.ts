@@ -29,6 +29,9 @@ export const SPOT_PAD = 8;
 /** Air between spotlight and balloon; the leader line crosses it. */
 export const BALLOON_GAP = 30;
 
+/** A length in pixels, as inline styles take it. */
+export const px = (value: number): string => `${value}px`;
+
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(Math.max(value, min), Math.max(min, max));
 

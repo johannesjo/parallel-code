@@ -76,6 +76,8 @@ export const [store, setStore] = createStore<AppStore>({
   autoTrustFolders: false,
   showPlans: true,
   kanbanHideDetails: false,
+  docTourCards: false,
+  changeTourFocus: false,
   modelTaskNames: false,
   taskNameModel: DEFAULT_TASK_NAME_MODEL,
   briefModel: DEFAULT_BRIEF_MODEL,

@@ -30,6 +30,7 @@ import {
   referenceTourCard,
   openCanvasDocument,
   enabledCards,
+  setDocTourCards,
   isTaskPromptInputShown,
 } from '../store/store';
 import { markFeatureHintSeen } from '../store/onboarding';
@@ -481,13 +482,13 @@ export function TaskPanel(props: TaskPanelProps) {
           open: openChangedFile,
         };
   /** The diff opens behind the tour, so the tour steps aside; reopening keeps the reader's place. */
-  const tourChangesLink = (): ChangesLink | undefined => {
+  const tourChangesLink = (stepAside: () => void): ChangesLink | undefined => {
     const link = changesLink();
     return (
       link && {
         has: link.has,
         open: (path, line) => {
-          setUnderstandingOpen(false);
+          stepAside();
           link.open(path, line);
         },
       }
@@ -1382,19 +1383,46 @@ export function TaskPanel(props: TaskPanelProps) {
           setUnderstandingOpen(false);
           openCanvasDocument(props.task.id, path);
         }}
-        changes={tourChangesLink()}
+        changes={tourChangesLink(() => setUnderstandingOpen(false))}
         zIndex={1450}
       />
+      {/* One tour, two views: switching keeps its cards, answers and place. */}
       <Show when={docTour.toured()}>
-        <TaskTourDialog
-          host={docTour}
-          onImprove={(request) => {
-            // The prompt lies behind the plan viewer too, when the tour was started in it.
-            setPlanFullscreen(false);
-            referenceTourCard(props.task.id, request);
-          }}
-          zIndex={1450}
-        />
+        <Show
+          when={store.docTourCards}
+          fallback={
+            <TaskTourDialog
+              host={docTour}
+              onImprove={(request) => {
+                // The prompt lies behind the plan viewer too, when the tour was started in it.
+                setPlanFullscreen(false);
+                referenceTourCard(props.task.id, request);
+              }}
+              onCardView={() => setDocTourCards(true)}
+              zIndex={1450}
+            />
+          }
+        >
+          <UnderstandingTourDialog
+            tour={docTour.tour.controller}
+            open={docTour.tour.active()}
+            onClose={() => docTour.tour.stop()}
+            worktreePath={props.task.worktreePath}
+            onReference={(reference) => {
+              docTour.tour.stop();
+              setPlanFullscreen(false);
+              referenceTourCard(props.task.id, reference);
+            }}
+            onOpenFile={(path) => {
+              docTour.tour.stop();
+              setPlanFullscreen(false);
+              openCanvasDocument(props.task.id, path);
+            }}
+            changes={tourChangesLink(() => docTour.tour.stop())}
+            onFocusView={() => setDocTourCards(false)}
+            zIndex={1450}
+          />
+        </Show>
       </Show>
     </div>
   );

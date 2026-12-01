@@ -19,6 +19,7 @@ import {
 import { TourAskBar } from './understanding/TourAskBar';
 import { TourCard } from './understanding/TourCard';
 import { TourCopyButton } from './understanding/TourCopyButton';
+import { TourFocusToggle } from './understanding/TourFocusToggle';
 import { TourIconButton } from './understanding/TourIconButton';
 import { TourOverview } from './understanding/TourOverview';
 import { TourProgress } from './understanding/TourProgress';
@@ -34,6 +35,9 @@ export function ChangeTour(props: {
   onNavigate: (location: TourLocation) => void;
   onFinish: () => void;
   worktreePath: string;
+  /** Whether the tour plays over the diff, the rest dimmed, rather than beside it. */
+  focus: boolean;
+  onFocusChange: (focus: boolean) => void;
 }) {
   const cards = createMemo(() => props.tour.stops().map(stopToCard));
   const card = () => cards()[props.tour.step()];
@@ -123,6 +127,11 @@ export function ChangeTour(props: {
           >
             <PencilIcon size={14} />
           </TourIconButton>
+          <TourFocusToggle
+            focus={props.focus}
+            onToggle={() => props.onFocusChange(!props.focus)}
+            stage="the diff"
+          />
         </Show>
       </div>
 
@@ -202,8 +211,9 @@ export function ChangeTour(props: {
               </Show>
               <Show when={props.tour.omittedFileCount() > 0}>
                 <p class="change-tour-note">
-                  {props.tour.omittedFileCount()} files are outside this tour. Use “Show all
-                  changes” to review them.
+                  {props.tour.omittedFileCount()} files are outside this tour.
+                  {/* The button sits beside the cards, which the focus view hides. */}
+                  {props.focus ? '' : ' Use “Show all changes” to review them.'}
                 </p>
               </Show>
             </div>

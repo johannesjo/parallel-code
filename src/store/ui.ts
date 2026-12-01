@@ -174,6 +174,16 @@ export function setKanbanHideDetails(hide: boolean): void {
   setStore('kanbanHideDetails', hide);
 }
 
+/** Remembers how a task's plan and document tours show: as cards, or on the text. */
+export function setDocTourCards(cards: boolean): void {
+  setStore('docTourCards', cards);
+}
+
+/** Remembers whether the change tour plays over the diff or beside it. */
+export function setChangeTourFocus(focus: boolean): void {
+  setStore('changeTourFocus', focus);
+}
+
 export function setModelTaskNames(enabled: boolean): void {
   setStore('modelTaskNames', enabled);
 }

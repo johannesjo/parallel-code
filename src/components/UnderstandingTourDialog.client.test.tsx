@@ -977,6 +977,43 @@ describe('UnderstandingTourDialog', () => {
     expect(String(asks[1][1]?.prompt)).toContain('"Only the risks"');
   });
 
+  it('offers the focus view, not rework, for a tour that also plays on its text', async () => {
+    const onFocusView = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const tour = createUnderstandingTour();
+    disposers.push(
+      render(
+        () => (
+          <UnderstandingTourDialog
+            tour={tour}
+            open={true}
+            onClose={vi.fn()}
+            worktreePath="/repo"
+            onReference={vi.fn()}
+            onFocusView={onFocusView}
+          />
+        ),
+        host,
+      ),
+    );
+    void tour.generate(PLAN_INPUT);
+    await flush();
+    channels[0].onmessage?.({ type: 'chunk', text: TOUR_JSON });
+    channels[0].onmessage?.({ type: 'done', exitCode: 0 });
+    await flush();
+
+    expect(iconButton('Focus view').getAttribute('aria-pressed')).toBe('false');
+    expect(buttons().some((b) => b.getAttribute('aria-label') === 'Rework tour')).toBe(false);
+    clickIcon('Focus view');
+    expect(onFocusView).toHaveBeenCalledOnce();
+  });
+
+  it('offers no focus view for a tour with nothing to play on', async () => {
+    await mountWithTour();
+    expect(buttons().some((b) => b.getAttribute('aria-label') === 'Focus view')).toBe(false);
+  });
+
   it('offers Regenerate when a reopened file tour is out of date', async () => {
     let content = 'export const a = 1;';
     vi.mocked(invoke).mockImplementation(((channel: IPC) =>

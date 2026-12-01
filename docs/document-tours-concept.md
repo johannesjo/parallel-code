@@ -78,8 +78,10 @@ Not built:
 
 - **Diagrams in a balloon.** The tour and every answer are asked for plain cards.
 - **Keeping a tour.** A tour played on the page cannot be saved to a `.tour.md` file, reworked
-  or copied, which the card tour it replaced in a task could. So the route before the tour is
-  there only while the document view that had the tour written stays open, not after a restart.
+  or copied, so the route before the tour is there only while the document view that had the
+  tour written stays open, not after a restart. In a task, switched to cards, it can be saved
+  and copied but not reworked: a reader's instructions would replace the rules that anchor each
+  card on the page.
 - **Notes for a changed text.** A note is about the words it was raised on. Once the document
   reads differently, its saved notes are not offered, and the next note replaces them.
 - **The code half in a task.** A task's tour of its plan or document has no check against the
@@ -121,7 +123,10 @@ Not built:
 2. **One tour for documents.** A document or a plan is toured on its own text everywhere: in a
    document workspace on the page being worked on, in a task in a read-only view of it. A code
    change has its tour beside the diff already. Cards remain for what has no page to play on: a
-   code file's tour, an agent's, and a saved one.
+   code file's tour, an agent's, and a saved one. In a task the reader can still switch a plan or
+   document tour to cards and back: it is one tour in two views, so nothing is generated again,
+   and the choice is remembered. A code change's tour can likewise play over the diff, the rest
+   dimmed, in a focus view.
 3. **Notes are automatic.** A question the document could not answer becomes a note that is
    ticked for the rewrite and can be unticked. One the document answers elsewhere is listed
    unticked. The reader stays in charge at review time, where each change is kept or discarded.

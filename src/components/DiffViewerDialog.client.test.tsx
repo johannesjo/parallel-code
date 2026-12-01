@@ -9,7 +9,7 @@ import { createChangeTour, type ChangeTourController } from '../lib/create-chang
 import type { TourStop } from '../lib/change-tour';
 import type { ChangedFile } from '../ipc/types';
 import { useReview } from './ReviewProvider';
-import { store, updateTaskNotes } from '../store/store';
+import { setChangeTourFocus, store, updateTaskNotes } from '../store/store';
 import type { Task } from '../store/types';
 
 const channels = vi.hoisted(
@@ -36,12 +36,14 @@ vi.mock('../store/store', async () => {
     askCodeProvider: 'claude',
     agentEnvFiles: {},
     tasks: {} as Record<string, Pick<Task, 'id' | 'notes'>>,
+    changeTourFocus: false,
   });
   return {
     store,
     updateTaskNotes: vi.fn((id: string, notes: string) => {
       setStore('tasks', id, { id, notes });
     }),
+    setChangeTourFocus: (focus: boolean) => setStore('changeTourFocus', focus),
   };
 });
 vi.mock('./Dialog', () => ({
@@ -84,6 +86,7 @@ vi.mock('./ScrollingDiffView', async (importOriginal) => {
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
+  setChangeTourFocus(false);
   document.body.replaceChildren();
   vi.clearAllMocks();
   vi.restoreAllMocks();
@@ -91,6 +94,10 @@ afterEach(() => {
 });
 
 const diff = 'diff --git a/first.ts b/first.ts\n@@ -1 +1 @@\n-old\n+new\n';
+function expectButton(button: HTMLButtonElement | null): HTMLButtonElement {
+  if (!button) throw new Error('Missing button');
+  return button;
+}
 function mount(background = false, rawDiff = diff) {
   vi.mocked(invoke).mockImplementation(async (channel) =>
     channel === IPC.GetAllFileDiffs
@@ -271,6 +278,98 @@ it('focuses both views on each step, can reveal all changes, and finishes withou
   host.querySelector('button')?.click();
   await vi.waitFor(() => expect(displayedPaths()).toEqual(['first.ts', 'related.ts']));
   expect(channels).toHaveLength(1);
+});
+it('plays the tour over the diff in the focus view, and opens it there next time', async () => {
+  const { host, setTarget } = mount(true);
+  const tourPanel = () => host.querySelector('[aria-label="Guided change tour"]');
+  const focusToggle = () =>
+    expectButton(host.querySelector<HTMLButtonElement>('button[aria-label="Focus view"]'));
+  host.querySelector('button')?.click();
+  await vi.waitFor(() => expect(channels).toHaveLength(1));
+  complete();
+  host.querySelector('button')?.click();
+  await vi.waitFor(() => expect(tourPanel()).not.toBeNull());
+  expect(host.querySelector('aside')?.contains(tourPanel())).toBe(true);
+
+  focusToggle().click();
+  // The card leaves the sidebar, which steps out of the way, and floats over the diff.
+  expect(store.changeTourFocus).toBe(true);
+  expect(host.querySelector('aside')?.style.display).toBe('none');
+  expect(tourPanel()?.parentElement?.classList.contains('change-tour-balloon')).toBe(true);
+  expect(tourPanel()?.querySelector('h2')?.textContent).toBe('Behavior');
+  expect(focusToggle().getAttribute('aria-pressed')).toBe('true');
+  expect(channels).toHaveLength(1);
+
+  setTarget(null);
+  host.querySelector('button')?.click();
+  await vi.waitFor(() => expect(tourPanel()).not.toBeNull());
+  expect(tourPanel()?.parentElement?.classList.contains('change-tour-balloon')).toBe(true);
+
+  focusToggle().click();
+  expect(store.changeTourFocus).toBe(false);
+  expect(host.querySelector('aside')?.style.display).toBe('flex');
+  expect(host.querySelector('aside')?.contains(tourPanel())).toBe(true);
+  expect(host.querySelector('.change-tour-balloon')).toBeNull();
+});
+it('plays a tour without a stop in the sidebar, so a cancelled rework in the focus view is not a dead end', async () => {
+  const { host, tour } = mount(true);
+  const tourPanel = () => host.querySelector('[aria-label="Guided change tour"]');
+  host.querySelector('button')?.click();
+  await vi.waitFor(() => expect(channels).toHaveLength(1));
+  complete();
+  host.querySelector('button')?.click();
+  await vi.waitFor(() => expect(tourPanel()).not.toBeNull());
+  host.querySelector<HTMLButtonElement>('button[aria-label="Focus view"]')?.click();
+  expect(tourPanel()?.parentElement?.classList.contains('change-tour-balloon')).toBe(true);
+
+  tour.rework('Focus on error handling');
+  await vi.waitFor(() => expect(channels).toHaveLength(2));
+  // Regenerating: the card and the file list are back beside the diff, nothing lit.
+  expect(host.querySelector('aside')?.style.display).toBe('flex');
+  expect(host.querySelector('aside')?.contains(tourPanel())).toBe(true);
+  expect(host.querySelector('.change-tour-balloon')).toBeNull();
+
+  host.querySelector<HTMLButtonElement>('button[aria-label="Cancel generation"]')?.click();
+  expect(host.querySelector('aside')?.style.display).toBe('flex');
+  expect(store.changeTourFocus).toBe(true);
+
+  tour.retry();
+  await vi.waitFor(() => expect(channels).toHaveLength(3));
+  channels[2].onmessage?.({
+    type: 'chunk',
+    text: JSON.stringify({
+      stops: [
+        {
+          title: 'Reworked',
+          explanation: 'Again.',
+          locations: [{ filePath: 'first.ts', line: 1 }],
+        },
+      ],
+    }),
+  });
+  channels[2].onmessage?.({ type: 'done', exitCode: 0 });
+  // The reader's choice stands: the new tour plays in the focus view again.
+  await vi.waitFor(() =>
+    expect(tourPanel()?.parentElement?.classList.contains('change-tour-balloon')).toBe(true),
+  );
+  expect(tourPanel()?.querySelector('h2')?.textContent).toBe('Reworked');
+});
+it('keeps keyboard focus on the tour as it switches between the two views', async () => {
+  const { host } = mount(true);
+  const focusToggle = () =>
+    expectButton(host.querySelector<HTMLButtonElement>('button[aria-label="Focus view"]'));
+  host.querySelector('button')?.click();
+  await vi.waitFor(() => expect(channels).toHaveLength(1));
+  complete();
+  host.querySelector('button')?.click();
+  await vi.waitFor(() => expect(host.querySelector('.change-tour')).not.toBeNull());
+
+  for (const pressed of ['true', 'false']) {
+    focusToggle().focus();
+    focusToggle().click();
+    expect(focusToggle().getAttribute('aria-pressed')).toBe(pressed);
+    expect(document.activeElement).toBe(focusToggle());
+  }
 });
 it('does not show a duplicate tour control in the ordinary changes overlay', async () => {
   const { host } = mount();

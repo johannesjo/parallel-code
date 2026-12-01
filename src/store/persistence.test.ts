@@ -2424,6 +2424,22 @@ describe('code Q&A model persistence', () => {
     expect((await lastSaved()).kanbanHideDetails).toBe(true);
   });
 
+  it('remembers which view each kind of tour was switched to', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({ docTourCards: 'yes', changeTourFocus: 1 }));
+    await loadState();
+    // Unset or malformed, a plan plays on its text and a change beside its diff.
+    expect(store.docTourCards).toBe(false);
+    expect(store.changeTourFocus).toBe(false);
+
+    mockInvoke.mockResolvedValueOnce(stateJson({ docTourCards: true, changeTourFocus: true }));
+    await loadState();
+    expect(store.docTourCards).toBe(true);
+    expect(store.changeTourFocus).toBe(true);
+    const saved = await lastSaved();
+    expect(saved.docTourCards).toBe(true);
+    expect(saved.changeTourFocus).toBe(true);
+  });
+
   it('keeps a chosen naming model and falls back to Haiku for an unknown one', async () => {
     mockInvoke.mockResolvedValueOnce(stateJson({ taskNameModel: 'luna' }));
     await loadState();

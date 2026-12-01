@@ -40,9 +40,10 @@ import type { ReviewAnnotation } from './review-types';
 import type { CommitInfo } from '../ipc/types';
 import type { GitIsolationMode } from '../store/types';
 import { ChangeTour } from './ChangeTour';
+import { ChangeTourFocus, FOCUS_CARD_ROOM, type FocusLines } from './ChangeTourFocus';
 import { createChangeTour, type ChangeTourController } from '../lib/create-change-tour';
 import type { TourLocation } from '../lib/change-tour';
-import { store, updateTaskNotes } from '../store/store';
+import { setChangeTourFocus, store, updateTaskNotes } from '../store/store';
 
 /** Pause after the last keystroke before the diff search re-highlights. */
 const SEARCH_DEBOUNCE_MS = 150;
@@ -189,6 +190,12 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
   onCleanup(() => clearTimeout(searchTimer));
   const [activeFilePath, setActiveFilePath] = createSignal<string | null>(null);
   const [tourOpen, setTourOpen] = createSignal(false);
+  // With no stop to light (a rework generating, cancelled or failed) the tour waits in
+  // the sidebar, where its progress, error and Retry sit beside the file list.
+  const tourFocus = () => tourOpen() && store.changeTourFocus && props.tour.stops().length > 0;
+  /** The lines the tour last brought up, which the focus view lights. */
+  const [focusLines, setFocusLines] = createSignal<FocusLines>();
+  const [diffPane, setDiffPane] = createSignal<HTMLDivElement>();
   const [showAllChanges, setShowAllChanges] = createSignal(false);
   const stepFiles = createMemo(
     () =>
@@ -207,13 +214,35 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
     const { filePath } = location;
     setActiveFilePath(filePath);
     const file = parsedFiles().find((entry) => entry.path === filePath);
+    const side = file?.status === 'D' ? 'old' : 'new';
+    setFocusLines({ filePath, line: location.line, endLine: location.endLine, side });
     review.setScrollTarget({
       filePath,
       startLine: location.line,
       ...(location.endLine !== undefined && { endLine: location.endLine }),
-      side: file?.status === 'D' ? 'old' : 'new',
+      side,
     });
   }
+
+  const changeTour = () => (
+    <ChangeTour
+      tour={props.tour}
+      worktreePath={props.worktreePath}
+      onNavigate={navigateTour}
+      onFinish={() => {
+        props.tour.navigate(0);
+        props.onClose();
+      }}
+      focus={store.changeTourFocus}
+      onFocusChange={(focus) => {
+        setChangeTourFocus(focus);
+        // The card is rebuilt in its new place, so focus would drop with the old toggle.
+        containerRef
+          ?.querySelector<HTMLElement>('.change-tour button[aria-label="Focus view"]')
+          ?.focus();
+      }}
+    />
+  );
 
   // Findings can point outside the current step. Reveal their file rather than
   // leaving the review sidebar's navigation aimed at a hidden diff.
@@ -525,7 +554,8 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
             width: tourOpen() ? '380px' : '300px',
             'min-width': '240px',
             'max-width': tourOpen() ? '40vw' : '34vw',
-            display: 'flex',
+            // Hidden, not removed, so the file list keeps its state for the way back.
+            display: tourFocus() ? 'none' : 'flex',
             'flex-direction': 'column',
             background: theme.taskContainerBg,
             'overflow-y': 'auto',
@@ -533,17 +563,7 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
             'flex-shrink': '0',
           }}
         >
-          <Show when={tourOpen() && !loading() && !error()}>
-            <ChangeTour
-              tour={props.tour}
-              worktreePath={props.worktreePath}
-              onNavigate={navigateTour}
-              onFinish={() => {
-                props.tour.navigate(0);
-                props.onClose();
-              }}
-            />
-          </Show>
+          <Show when={tourOpen() && !tourFocus() && !loading() && !error()}>{changeTour()}</Show>
           <div
             style={{
               padding: '8px 10px',
@@ -648,7 +668,15 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
           </Show>
         </aside>
 
-        <div style={{ flex: '1', overflow: 'hidden' }}>
+        <div
+          ref={setDiffPane}
+          style={{
+            flex: '1',
+            overflow: 'hidden',
+            // Room beside the lines for the tour's card, which floats over it.
+            'padding-right': tourFocus() ? `${FOCUS_CARD_ROOM}px` : undefined,
+          }}
+        >
           <Show when={loading()}>
             <div
               style={{
@@ -688,6 +716,13 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
                 diffScrollRef = el;
               }}
             />
+          </Show>
+          <Show when={tourFocus() && !loading() && !error() && diffPane()}>
+            {(pane) => (
+              <ChangeTourFocus pane={pane()} scroller={() => diffScrollRef} lines={focusLines()}>
+                {changeTour()}
+              </ChangeTourFocus>
+            )}
           </Show>
         </div>
 

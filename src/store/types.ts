@@ -674,6 +674,8 @@ export interface PersistedState {
   autoTrustFolders?: boolean;
   showPlans?: boolean;
   kanbanHideDetails?: boolean;
+  docTourCards?: boolean;
+  changeTourFocus?: boolean;
   modelTaskNames?: boolean;
   taskNameModel?: TaskNameModelId;
   briefModel?: BriefModelId;
@@ -839,6 +841,10 @@ export interface AppStore {
   showPlans: boolean;
   /** Plan cards leave out their description and checklist. */
   kanbanHideDetails: boolean;
+  /** A task's plan and document tours show as cards, not on the text itself. */
+  docTourCards: boolean;
+  /** The change tour plays over the diff, the rest dimmed, not as a card beside it. */
+  changeTourFocus: boolean;
   /** Opt-in: ask a cheap model for a short title when a task is named from its prompt. */
   modelTaskNames: boolean;
   taskNameModel: TaskNameModelId;

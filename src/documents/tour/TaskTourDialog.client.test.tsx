@@ -74,6 +74,7 @@ async function flush() {
 function mountTask() {
   const notify = vi.fn();
   const onImprove = vi.fn();
+  const onCardView = vi.fn();
   let host: TaskDocTour | undefined;
   const root = document.createElement('div');
   document.body.append(root);
@@ -85,11 +86,13 @@ function mountTask() {
         notify,
       });
       host = made;
-      return <TaskTourDialog host={made} onImprove={onImprove} zIndex={1450} />;
+      return (
+        <TaskTourDialog host={made} onImprove={onImprove} onCardView={onCardView} zIndex={1450} />
+      );
     }, root),
   );
   if (!host) throw new Error('The tour host was not created');
-  return { host, notify, onImprove };
+  return { host, notify, onImprove, onCardView };
 }
 
 /** Lets the model's answer to the run in flight arrive. */
@@ -155,6 +158,15 @@ describe('a document tour in a task', () => {
     );
     expect(balloon().querySelector('.doc-tour-title')?.textContent).toBe('Sync in one line');
     expect(prompts()).toHaveLength(1);
+  });
+
+  it('switches to cards from the pressed focus view button, leaving the tour as it was', async () => {
+    const { host, onCardView } = await openTour();
+
+    expect(button('Focus view').getAttribute('aria-pressed')).toBe('true');
+    button('Focus view').click();
+    expect(onCardView).toHaveBeenCalledOnce();
+    expect(host.tour.active()).toBe(true);
   });
 
   it('keeps the balloon inside the view, where Tab can reach it', async () => {

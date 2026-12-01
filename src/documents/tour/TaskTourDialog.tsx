@@ -3,6 +3,7 @@ import './doc-tour.css';
 import { Show, createSignal, createUniqueId, type JSX } from 'solid-js';
 import { Dialog } from '../../components/Dialog';
 import { CloseIcon } from '../../components/icons';
+import { TourFocusToggle } from '../../components/understanding/TourFocusToggle';
 import { DocumentViewer } from '../DocumentViewer';
 import { DocTourLayer } from './DocTourLayer';
 import type { TaskDocTour } from './create-task-doc-tour';
@@ -11,6 +12,8 @@ interface TaskTourDialogProps {
   host: TaskDocTour;
   /** Hands the notes to the task's agent, as a request that names the document. */
   onImprove: (request: string) => void;
+  /** Shows the same tour as cards instead; absent where cards are not offered. */
+  onCardView?: () => void;
   zIndex?: number;
 }
 
@@ -54,6 +57,9 @@ export function TaskTourDialog(props: TaskTourDialogProps): JSX.Element {
         <span id={titleId} class="task-tour-title">
           Tour of {subject()}
         </span>
+        <Show when={props.onCardView}>
+          {(toCards) => <TourFocusToggle focus onToggle={toCards()} stage="the text" />}
+        </Show>
         <button
           type="button"
           class="doc-tour-round is-quiet"

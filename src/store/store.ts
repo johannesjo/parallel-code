@@ -174,6 +174,8 @@ export {
   setAutoTrustFolders,
   setShowPlans,
   setKanbanHideDetails,
+  setDocTourCards,
+  setChangeTourFocus,
   setShowPromptInput,
   setModelTaskNames,
   setTaskNameModel,

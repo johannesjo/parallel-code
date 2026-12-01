@@ -20,6 +20,7 @@ import {
   setShowCards,
   setActiveTask,
   referenceTourCard,
+  setDocTourCards,
 } from '../store/store';
 import { GIST_LABEL } from '../lib/understanding-tour';
 import type { Task } from '../store/types';
@@ -68,6 +69,7 @@ vi.mock('../store/store', () => {
     askCodeProvider: 'minimax',
     agentEnvFiles: {},
     showCards: true,
+    docTourCards: false,
     pendingAction: null as unknown,
   });
   pending.set = (action: unknown) => setStore('pendingAction', action);
@@ -106,6 +108,7 @@ vi.mock('../store/store', () => {
     clearPendingAction: () => setStore('pendingAction', null),
     toggleFocusMode: (on?: boolean) => setStore('focusMode', on ?? !store.focusMode),
     setShowCards: (on: boolean) => setStore('showCards', on),
+    setDocTourCards: (on: boolean) => setStore('docTourCards', on),
     // One card stands in for all of them, so cards follow the master switch.
     enabledCards: () => (store.showCards ? [{ id: 'notes', slots: [] }] : []),
     isTaskPromptInputShown: (task?: { promptInputRevealed?: boolean }) =>
@@ -253,6 +256,13 @@ vi.mock('./UnderstandingTourDialog', () => ({
       >
         file-0.ts:12
       </button>
+      <Show when={props.onFocusView}>
+        {(toFocus) => (
+          <button class="test-understanding-focus" onClick={() => toFocus()()}>
+            Focus view
+          </button>
+        )}
+      </Show>
     </div>
   ),
 }));
@@ -268,6 +278,13 @@ vi.mock('../documents/tour/TaskTourDialog', () => ({
       <button class="test-page-tour-improve" onClick={() => props.onImprove('Improve the plan.')}>
         Improve the document
       </button>
+      <Show when={props.onCardView}>
+        {(toCards) => (
+          <button class="test-page-tour-cards" onClick={() => toCards()()}>
+            Cards
+          </button>
+        )}
+      </Show>
     </div>
   ),
 }));
@@ -340,6 +357,7 @@ beforeAll(async () => {
 afterEach(() => {
   dispose?.();
   toggleFocusMode(false);
+  setDocTourCards(false);
   setTaskFocusedPanel('task', 'prompt');
   document.body.replaceChildren();
   channels.length = 0;
@@ -735,6 +753,43 @@ it('generates a plan tour in the background and plays it on the plan on the next
   // A plan plays on its own page; the cards are for tours that have none.
   expect(tourState().open).toBe('false');
   expect(tourState().subject).toBe('');
+});
+
+it('switches a plan tour between the page and cards, and remembers the choice', async () => {
+  const { click, pageTour, container } = mountPlanTask();
+  /** The cards view of the plan's tour: the only cards that offer a way back to the page. */
+  const cardsView = () =>
+    container.querySelector<HTMLElement>('.test-understanding-focus')?.parentElement ?? undefined;
+  const cards = () => cardsView()?.dataset;
+
+  click('.test-plan-tour');
+  await pageTour();
+  await flush();
+  finishTourStream();
+  await flush();
+  click('.test-plan-tour');
+  expect((await pageTour()).open).toBe('true');
+  expect(cards()).toBeUndefined();
+
+  click('.test-page-tour-cards');
+  // The tour written for the page, shown as cards: nothing is generated again.
+  expect(container.querySelector('.test-page-tour')).toBeNull();
+  expect(cards()).toMatchObject({ open: 'true', subject: 'plan.md', kind: 'plan' });
+  expect(cards()?.gist).toBe('Gist title');
+  expect(store.docTourCards).toBe(true);
+  expect(channels).toHaveLength(1);
+
+  // Closing the cards ends the tour; the next one opens as cards straight away.
+  expectDefined(cardsView()?.querySelector<HTMLButtonElement>('.test-understanding-close')).click();
+  expect(cards()?.open).toBe('false');
+  expect(container.querySelector('.test-page-tour')).toBeNull();
+
+  click('.test-plan-tour');
+  expect(cards()?.open).toBe('true');
+  click('.test-understanding-focus');
+  expect((await pageTour()).open).toBe('true');
+  expect(store.docTourCards).toBe(false);
+  expect(channels).toHaveLength(1);
 });
 
 it('reports a failed tour without opening it', async () => {

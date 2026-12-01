@@ -17,6 +17,7 @@ import { TourAskBar } from './understanding/TourAskBar';
 import { TourCard } from './understanding/TourCard';
 import { TourCopyButton } from './understanding/TourCopyButton';
 import { TourDeeper, questionLabel } from './understanding/TourDeeper';
+import { TourFocusToggle } from './understanding/TourFocusToggle';
 import { TourIconButton } from './understanding/TourIconButton';
 import { TourNotes } from './understanding/TourNotes';
 import { TourOutline } from './understanding/TourOutline';
@@ -88,6 +89,8 @@ export function UnderstandingTourDialog(props: {
   onOpenFile?: (path: string) => void;
   /** Sends refs to changed files to the task's diff; absent where there is no diff. */
   changes?: ChangesLink;
+  /** Plays the tour on the text it explains instead; absent for a tour with no text to play on. */
+  onFocusView?: () => void;
 }) {
   const headingId = createUniqueId();
   /** The action the reader is most likely to press next; see the focus effect. */
@@ -676,7 +679,9 @@ export function UnderstandingTourDialog(props: {
                   <GitGraphIcon size={14} />
                 </TourIconButton>
               </Show>
-              <Show when={!props.tour.fromFile() && !props.tour.thinking()}>
+              {/* A reader's instructions would replace the rules a tour that also
+                  plays on its text is written by, which anchor each card there. */}
+              <Show when={!props.tour.fromFile() && !props.tour.thinking() && !props.onFocusView}>
                 <TourIconButton
                   label="Rework tour"
                   tooltip="Rework tour with your own instructions"
@@ -685,6 +690,9 @@ export function UnderstandingTourDialog(props: {
                   <PencilIcon size={14} />
                 </TourIconButton>
               </Show>
+            </Show>
+            <Show when={props.onFocusView}>
+              {(toFocus) => <TourFocusToggle focus={false} onToggle={toFocus()} stage="the text" />}
             </Show>
             {closeButton()}
           </div>

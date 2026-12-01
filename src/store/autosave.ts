@@ -36,6 +36,8 @@ function structuralSnapshot(): string {
     autoTrustFolders: store.autoTrustFolders,
     showPlans: store.showPlans,
     kanbanHideDetails: store.kanbanHideDetails,
+    docTourCards: store.docTourCards,
+    changeTourFocus: store.changeTourFocus,
     preferUiMode: store.preferUiMode,
     disableClaudeUiMode: store.disableClaudeUiMode,
     defaultSkipPermissions: store.defaultSkipPermissions,

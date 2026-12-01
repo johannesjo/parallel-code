@@ -67,6 +67,7 @@ function mount(initialDiff = diff, initiallyDisabled = false) {
   const [disabled, setDisabled] = createSignal(initiallyDisabled);
   const [readerOpen, setReaderOpen] = createSignal(false);
   const [outdated, setOutdated] = createSignal(false);
+  const [focus, setFocus] = createSignal(false);
   const navigate = vi.fn();
   const host = document.createElement('div');
   document.body.append(host);
@@ -97,6 +98,8 @@ function mount(initialDiff = diff, initiallyDisabled = false) {
               worktreePath="/repo"
               onNavigate={navigate}
               onFinish={() => setReaderOpen(false)}
+              focus={focus()}
+              onFocusChange={setFocus}
             />
           </Show>
         </>
@@ -384,6 +387,20 @@ describe('guided tour', () => {
     expect(progressText(host)).toContain('2 / 2');
     expect(host.querySelector('h2')?.textContent).toBe('Tests');
     expect(content.scrollTop).toBe(0);
+  });
+
+  it('switches between the card beside the diff and the focus view over it', () => {
+    const { host } = mount();
+    host.querySelector('button')?.click();
+    complete();
+    host.querySelector('button')?.click();
+
+    const toggle = () => buttonByText(host, 'Focus view');
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    toggle().click();
+    expect(toggle().getAttribute('aria-pressed')).toBe('true');
+    toggle().click();
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
   });
 
   it('cancels and ignores a stale response when the diff changes', () => {
