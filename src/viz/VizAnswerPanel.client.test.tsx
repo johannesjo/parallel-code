@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createSignal } from 'solid-js';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { IPC } from '../../electron/ipc/channels';
@@ -20,11 +21,13 @@ vi.mock('../components/board/task-state', async (importOriginal) => ({
   openTask: vi.fn(),
 }));
 // Which tasks wait comes from terminal output and hooks, too far removed to drive here.
-const waiting = vi.hoisted(() => ({ taskIds: [] as string[] }));
+const waiting = vi.hoisted(() => ({ taskIds: [] as string[], track: (): unknown => 0 }));
 vi.mock('../store/taskStatus', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/taskStatus')>()),
-  getTaskOpenQuestion: (taskId: string) =>
-    waiting.taskIds.includes(taskId) ? { agentId: `${taskId}-agent`, since: 0 } : null,
+  getTaskOpenQuestion: (taskId: string) => {
+    waiting.track();
+    return waiting.taskIds.includes(taskId) ? { agentId: `${taskId}-agent`, since: 0 } : null;
+  },
 }));
 vi.mock('../store/sidebar-attention', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/sidebar-attention')>()),
@@ -43,6 +46,14 @@ vi.mock('../store/agent-chat', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../store/agent-chat')>()),
   isAgentChat: (_task: unknown, agentId: string) => chat.agentIds.includes(agentId),
 }));
+
+// Reactive like the real status, which follows the store.
+const [statusVersion, setStatusVersion] = createSignal(0);
+waiting.track = statusVersion;
+function setWaiting(taskIds: string[]) {
+  waiting.taskIds = taskIds;
+  setStatusVersion((n) => n + 1);
+}
 
 const MENU = parsePromptMenu(
   [
@@ -143,23 +154,27 @@ it('sends the chosen answer to the agent and closes, with the visualization stil
 });
 
 // A page could open the panel under a click the user aimed at the page.
-it('ignores clicks for half a second after a page opened it', async () => {
+it('ignores clicks and presses for half a second after a page opened it', async () => {
+  const press = () => {
+    const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    choice('Yes')?.dispatchEvent(event);
+    return event;
+  };
   openVizAnswer('a');
   await vi.waitFor(() => expect(choice('Yes')).toBeDefined());
   now += 499;
+  // A press would focus a choice, and the next key the user typed would answer.
+  expect(press().defaultPrevented).toBe(true);
   choice('Yes')?.click();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.AnswerAgentPrompt, expect.anything());
   expect(panel()).not.toBeNull();
 
-  // Asked again: the hold starts over.
+  // Asked again for the question on screen: nothing changed under the cursor, so
+  // the hold still ends on time, however often a page asks.
   openVizAnswer('a');
-  now += 499;
-  choice('Yes')?.click();
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.AnswerAgentPrompt, expect.anything());
-
   now += 1;
+  expect(press().defaultPrevented).toBe(false);
   choice('Yes')?.click();
   await vi.waitFor(() =>
     expect(vi.mocked(invoke)).toHaveBeenCalledWith(IPC.AnswerAgentPrompt, expect.anything()),
@@ -223,9 +238,7 @@ it('answers a chat agent’s request card as its chat would', async () => {
 it('closes once the question is answered elsewhere, and hands the keyboard back', async () => {
   await openOn('a');
   choice('Yes')?.focus();
-  waiting.taskIds = [];
-  // Nothing re-reads the mocked status by itself; asking again re-checks it.
-  openVizAnswer('a');
+  setWaiting([]);
   await vi.waitFor(() => expect(panel()).toBeNull());
   expect(vizAnswer()).toBeNull();
   await vi.waitFor(() => expect(document.activeElement).toBe(page));
@@ -274,6 +287,8 @@ it('moves to the next waiting question with Tab', async () => {
     new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }),
   );
   await vi.waitFor(() => expect(panel()?.getAttribute('aria-label')).toBe('Question from Task b'));
+  // The user moved here by keyboard, so the keyboard comes along rather than back to the page.
+  await vi.waitFor(() => expect(panel()?.contains(document.activeElement)).toBe(true));
 });
 
 it('closes with the page that opened it', async () => {

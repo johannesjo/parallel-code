@@ -26,7 +26,7 @@ import { closeVizAnswer, openVizAnswer, vizAnswer } from './answer-state';
 const ANSWER_CLICK_DELAY_MS = 500;
 
 /** A chat agent's pending requests, answered as in its chat. */
-function ChatRequests(props: { taskId: string; agentId: string }) {
+function ChatRequests(props: { taskId: string; agentId: string; autoFocus: boolean }) {
   let list: HTMLDivElement | undefined;
   const respond: RespondToRequest = (request, decision, answers) =>
     invoke(IPC.AgentChat, {
@@ -47,7 +47,7 @@ function ChatRequests(props: { taskId: string; agentId: string }) {
               request={request}
               respond={respond}
               // Never by itself: a page could open the panel while the user types.
-              autoFocus={false}
+              autoFocus={props.autoFocus}
               onResolved={() => focusRequestCard(list?.querySelector('.chat-request'))}
             />
           )}
@@ -84,11 +84,13 @@ export function VizAnswerPanel(props: {
   createEffect(() => {
     if (vizAnswer() && !target()) closeVizAnswer();
   });
-  // The keyboard left with the panel's content: hand it back rather than drop it on the body.
+  // The keyboard left with the panel's content: hand it back rather than drop it on the body,
+  // unless the user moved on by keyboard and the next question takes it.
   createEffect(
     on(
       target,
       () => {
+        if (vizAnswer()?.focus) return;
         const restore = props.restoreFocus;
         queueMicrotask(() => {
           const active = document.activeElement;
@@ -116,6 +118,7 @@ export function VizAnswerPanel(props: {
     close(true);
   };
   document.addEventListener('keydown', onKeyDown, true);
+  // A press is held too: it would focus a control, and the next key typed would answer.
   const holdClicks = (event: MouseEvent) => {
     const opened = vizAnswer()?.openedAt ?? 0;
     if (Date.now() - opened >= ANSWER_CLICK_DELAY_MS) return;
@@ -133,6 +136,7 @@ export function VizAnswerPanel(props: {
           ref={(element) => {
             panel = element;
             // Captured on the panel itself, so no control inside hears a held click.
+            element.addEventListener('mousedown', holdClicks, true);
             element.addEventListener('click', holdClicks, true);
           }}
           class="prompt-peek viz-answer"
@@ -153,16 +157,21 @@ export function VizAnswerPanel(props: {
             fallback={
               <PeekBody
                 target={t}
+                autoFocus={vizAnswer()?.focus}
                 onDone={close}
                 onOpenTask={() => leaveForTask(t.taskId)}
                 onNext={() => {
                   const next = nextWaitingTaskId(t.taskId);
-                  if (next) openVizAnswer(next);
+                  if (next) openVizAnswer(next, true);
                 }}
               />
             }
           >
-            <ChatRequests taskId={t.taskId} agentId={t.agentId} />
+            <ChatRequests
+              taskId={t.taskId}
+              agentId={t.agentId}
+              autoFocus={vizAnswer()?.focus ?? false}
+            />
           </Show>
         </section>
       )}
