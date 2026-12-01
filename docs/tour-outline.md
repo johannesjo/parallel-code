@@ -159,9 +159,10 @@ asks for an `outdated` list beside the cards, and every answer may carry a `cite
 Nothing the model names is shown unchecked: `src/lib/tour-citations.ts` sends each
 file, line and quoted line to `verify_tour_citations`
 (`electron/ipc/tour-citations.ts`), which reads only inside the worktree and
-answers with the line the quoted code is really on, or none. A report or citation
-without a line is dropped. A tour written without the check does not stand in for
-one asked to check; the other way round it does.
+answers with the line the quoted code is really on, or none. The quote has to be
+there as whole words: one that stops inside a name or a number is not on the line. A
+report or citation without a line is dropped. A tour written without the check does
+not stand in for one asked to check; the other way round it does.
 
 The folder a check reads is `codeFolder` on the tour's options, not always the
 project folder: a quick edit's project is a private copy holding the document alone.
@@ -180,7 +181,8 @@ is about, not by the tour that raised it. A document workspace passes
 `.parallel/tour-notes.json`, one entry per document with a fingerprint of its
 text. They are read when a tour starts, offered only for the same text, and their
 citations are checked again first. If that check fails, nothing is offered and
-nothing is written over the file.
+nothing is written over the file, which also leaves the marks made on that tour
+unsaved.
 
 `peek()` on the tour controller tells which finished tour `open()` would show,
 without showing or dropping it. The document workspace uses it for the route

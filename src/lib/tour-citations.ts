@@ -97,9 +97,13 @@ export async function citationsThatHold(
   worktreePath: string,
   cites: readonly TourCited[],
 ): Promise<(TourCited | undefined)[]> {
-  // shortcut: one request, so what lies past its cap counts as not holding — check in batches if a document ever keeps that many cited notes.
-  const checked = cites.slice(0, TOUR_CODE_LIMITS.maxCitations);
-  const lines = await verifyCitations(worktreePath, checked);
+  // One request takes a bounded list, and a document may keep more cited notes than that.
+  const batches: (readonly TourCited[])[] = [];
+  for (let from = 0; from < cites.length; from += TOUR_CODE_LIMITS.maxCitations) {
+    batches.push(cites.slice(from, from + TOUR_CODE_LIMITS.maxCitations));
+  }
+  const checked = await Promise.all(batches.map((batch) => verifyCitations(worktreePath, batch)));
+  const lines = checked.flat();
   return cites.map((cite, index) => {
     const line = lines[index];
     return typeof line === 'number' ? { ...cite, line } : undefined;

@@ -35,6 +35,24 @@ async function readLines(worktreeReal: string, filePath: string): Promise<string
   }
 }
 
+const inWord = (char: string): boolean => /[\w$]/.test(char);
+
+/**
+ * True where the line has the quoted code as whole words. A quote that stops
+ * inside a name or a number says something else than the line does: `= 10` is
+ * not what `= 100_000` reads.
+ */
+function hasWhole(line: string, needle: string): boolean {
+  const startsInWord = inWord(needle.charAt(0));
+  const endsInWord = inWord(needle.charAt(needle.length - 1));
+  for (let at = line.indexOf(needle); at !== -1; at = line.indexOf(needle, at + 1)) {
+    const cutsStart = startsInWord && inWord(line.charAt(at - 1));
+    const cutsEnd = endsInWord && inWord(line.charAt(at + needle.length));
+    if (!cutsStart && !cutsEnd) return true;
+  }
+  return false;
+}
+
 /** The line that holds the quoted code: the named one, else the nearest that does. */
 function lineHolding(lines: readonly string[], claim: CitationClaim): number | null {
   const quoted = claim.code.split('\n').find((line) => line.trim()) ?? '';
@@ -42,7 +60,7 @@ function lineHolding(lines: readonly string[], claim: CitationClaim): number | n
   if (needle.length < TOUR_CODE_LIMITS.minCode) return null;
   let best: number | null = null;
   lines.forEach((text, index) => {
-    if (!squeeze(text).includes(needle)) return;
+    if (!hasWhole(squeeze(text), needle)) return;
     const line = index + 1;
     if (best === null || Math.abs(line - claim.line) < Math.abs(best - claim.line)) best = line;
   });

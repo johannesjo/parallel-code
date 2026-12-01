@@ -89,6 +89,7 @@ const NEEDS_READING_PROVIDER =
   'Checking against the code needs Claude Code or Codex as the code Q&A provider. Change it in Settings.';
 /** A check with nothing to read would find nothing wrong, and say the document is up to date. */
 const NO_CODE_TO_READ = 'No code was found beside this document to check it against.';
+const LOOKING_FOR_CODE = 'Looking for the code beside this document…';
 
 const samePassage = (a: Passage | null, b: Passage | null): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -119,7 +120,9 @@ export function createDocTour(options: DocTourOptions) {
   function codeCheckUnavailable(): string {
     // MiniMax answers over plain HTTP and has no way to open a file.
     if (store.askCodeProvider === 'minimax') return NEEDS_READING_PROVIDER;
-    return codeFolder() ? '' : NO_CODE_TO_READ;
+    const folder = codeFolder();
+    if (folder === undefined) return LOOKING_FOR_CODE;
+    return folder ? '' : NO_CODE_TO_READ;
   }
   const checksCode = (): boolean => codeCheck() && codeCheckUnavailable() === '';
   const controller = createUnderstandingTour({

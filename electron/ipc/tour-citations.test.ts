@@ -88,6 +88,19 @@ describe('verifyTourCitations', () => {
     ).toEqual([null, 2]);
   });
 
+  // A misquoted value would otherwise pass as checked: the file says 100_000, not 10.
+  it('drops a quote that is only part of a word or number the line has', async () => {
+    const root = makeDir();
+    write(root, 'src/limits.ts', 'export const TIMEOUT_MS = 100_000;\nconst maxRetries = 30;\n');
+    expect(
+      await verifyTourCitations(root, [
+        { filePath: 'src/limits.ts', line: 1, code: 'export const TIMEOUT_MS = 10' },
+        { filePath: 'src/limits.ts', line: 2, code: 'Retries = 30;' },
+        { filePath: 'src/limits.ts', line: 2, code: 'maxRetries = 30' },
+      ]),
+    ).toEqual([null, null, 2]);
+  });
+
   it('drops code too short to tell one line from another', async () => {
     const root = makeDir();
     write(root, 'src/limits.ts', LIMITS);

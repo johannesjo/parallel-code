@@ -1,4 +1,4 @@
-import { Show } from 'solid-js';
+import { createSignal, Show } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../../electron/ipc/channels';
@@ -106,7 +106,7 @@ async function flush() {
 }
 
 /** The document pane with the tour and its switch, as the workspace mounts them. */
-function mount(isHtml = false, codeFolder?: () => string | null) {
+function mount(isHtml = false, codeFolder?: () => string | null | undefined) {
   const onImprove = vi.fn();
   let tour: DocTour | undefined;
   const scroller = document.createElement('div');
@@ -231,6 +231,19 @@ describe('the code check, for a document whose code lies elsewhere', () => {
     expect(asked().map((request) => request.cwd)).toEqual(['/repo', '/original']);
     expect(checkedIn()).toEqual(['/original']);
     expect(mounted.tour.notes().map((note) => note.kind)).toEqual(['outdated']);
+  });
+
+  // Not yet looked up is not the same as none: the box waits, without saying none was found.
+  it('waits, without a wrong reason, while the code is still being looked for', () => {
+    const [codeFolder, setCodeFolder] = createSignal<string | null | undefined>(undefined);
+    // eslint-disable-next-line solid/reactivity -- the tour reads the accessor in its own tracked scopes
+    mount(false, codeFolder);
+    expect(checkbox().input.disabled).toBe(true);
+    expect(checkbox().label.title).not.toContain('No code was found');
+    expect(checkbox().label.title).toContain('Looking for');
+
+    setCodeFolder('/original');
+    expect(checkbox().input.disabled).toBe(false);
   });
 
   it('cannot be switched on where no code lies beside the document', async () => {

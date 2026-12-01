@@ -275,7 +275,8 @@ the document.
     marks and ticks are saved with the document and offered again on the next tour of the
     same text, also after closing the document or the app, marked **from an earlier
     tour**. A saved file and line is looked up again first. While the code cannot be
-    found, saved notes that name a file and line are kept as they are and not offered.
+    found, saved notes that name a file and line are kept as they are and not offered,
+    and what you mark meanwhile is not saved, so the kept notes are not written over.
     Once the document reads differently, its saved notes are no longer offered. A
     task's tour saves no notes.
 

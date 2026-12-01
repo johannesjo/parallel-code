@@ -263,11 +263,6 @@ function answers(cached: CachedTour, input: UnderstandingTourInput): boolean {
 }
 
 /**
- * The tour a response holds. One that checked the code also carries what it
- * found out of date, and only what the real files bear out; a checker that
- * fails throws, so no tour is shown on citations nobody looked up.
- */
-/**
  * An answer's cards with the code they cite, where the files bear it out. The
  * answer is paid for, so when the files cannot be read it is shown without its
  * citations rather than lost: uncited, it claims nothing about the code.
@@ -283,6 +278,11 @@ async function citedCards(text: string, cards: TourCard[], cwd: string): Promise
   }
 }
 
+/**
+ * The tour a response holds. One that checked the code also carries what it
+ * found out of date, and only what the real files bear out; a checker that
+ * fails throws, so no tour is shown on citations nobody looked up.
+ */
 async function tourOf(
   text: string,
   input: UnderstandingTourInput,

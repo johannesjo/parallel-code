@@ -121,6 +121,26 @@ describe('citationsThatHold', () => {
     });
   });
 
+  // One request takes 40. What lies past that is checked too, not counted as gone and then deleted.
+  it('checks more citations than one request takes', async () => {
+    const cites = Array.from({ length: 45 }, (_, index) => ({
+      ...cite,
+      filePath: `src/f${index}.ts`,
+    }));
+    vi.mocked(invoke).mockImplementation((_channel, args) =>
+      Promise.resolve((args as { citations: unknown[] }).citations.map(() => 7)),
+    );
+
+    const held = await citationsThatHold('/repo', cites);
+
+    expect(held).toEqual(cites.map((each) => ({ ...each, line: 7 })));
+    expect(
+      vi
+        .mocked(invoke)
+        .mock.calls.map(([, args]) => (args as { citations: unknown[] }).citations.length),
+    ).toEqual([40, 5]);
+  });
+
   it('asks nothing when there is nothing to check', async () => {
     await expect(citationsThatHold('/repo', [])).resolves.toEqual([]);
     expect(invoke).not.toHaveBeenCalled();
