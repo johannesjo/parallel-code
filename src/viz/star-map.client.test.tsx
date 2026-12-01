@@ -544,6 +544,31 @@ describe('the built-in Star map page', () => {
     expect(el('facts').textContent).toBe('working · 2 sub-agents · 1 background command');
   });
 
+  it('keeps a work moon where it is when another starts beside it', () => {
+    const NOW = 10_000_000;
+    vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    const old = { id: 's1', kind: 'subagent', since: NOW - 2 * 3_600_000 };
+    const fresh = { id: 'b1', kind: 'process', since: NOW };
+    const task = (work: unknown[]) => ({
+      id: 't1',
+      name: 'Fix login',
+      projectId: 'p1',
+      status: 'idle',
+      agents: [{ id: 'a1', name: 'Claude', status: 'idle', work }],
+    });
+    // The full-size moon is the only circle 4 across.
+    const oldMoon = () =>
+      arc.mock.calls.filter(([, , radius]) => radius === 4).map(([x, y]) => [x, y]);
+    // With a work moon on both maps, the planet's ring and so the layout stay the same.
+    const { update } = openPage({ ...SHOP, tasks: [task([old])] });
+    // The page settles its layout after the first frame, so compare where the moon ends up.
+    const before = oldMoon().at(-1);
+    arc.mockClear();
+    update({ ...SHOP, tasks: [task([old, fresh])] });
+    expect(before).toBeDefined();
+    expect(oldMoon().at(-1)).toEqual(before);
+  });
+
   it('spaces orbits by what circles there, so neighbours never touch as they travel', () => {
     const big = { added: 3000, removed: 0 };
     const ship = { id: 's', name: 'Codex', status: 'idle' };

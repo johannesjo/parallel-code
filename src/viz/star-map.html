@@ -671,18 +671,18 @@
         });
       }
 
-      // Each sub-agent or background command is a pale moon on the ships' ring, half a step
-      // from them, that grows the longer it runs and circles slowly while it does.
-      function drawWork(planet, time) {
-        const work = workOf(planet.item);
-        const spin = motion ? time * 0.0008 : 0;
+      // Each sub-agent or background command is a pale moon on the ships' ring that grows the
+      // longer it runs. Its spot comes from its id, so one that starts or ends moves no other;
+      // it circles as far as its planet has travelled, so it rests where it was when work pauses.
+      function drawWork(planet) {
+        const spin = (phase.get(planet.item.id) ?? 0) * 6;
         const at = Date.now();
-        work.forEach((item, index) => {
-          const angle = spin + ((index + 0.5) / work.length) * Math.PI * 2;
+        for (const item of workOf(planet.item)) {
+          const angle = spin + hash(`work:${item.id}`) * Math.PI * 2;
           const x = planet.x + Math.cos(angle) * (planet.r + 7);
           const y = planet.y + Math.sin(angle) * (planet.r + 7);
           drawBall({ x, y, r: workSize(item, at) }, WORK_COLOR);
-        });
+        }
       }
 
       function drawPlanet(planet, time) {
@@ -699,7 +699,7 @@
           ring(planet.x, planet.y, planet.r + 4 + beat * 12, color, 1 - beat);
         }
         halo(planet);
-        drawWork(planet, time);
+        drawWork(planet);
         drawShips(planet, time);
       }
 
