@@ -1,6 +1,6 @@
 # Visualizations
 
-Status: first version built. The engine, the full-window view, three built-in pages (**Star map**, **Skyline** and **Garden**), import of your own pages and agents offering a page from their task are in. History and per-task detail come later (see [Not yet](#not-yet)).
+Status: first version built. The engine, the full-window view, four built-in pages (**Star map**, **Skyline**, **Garden** and **Village**), import of your own pages and agents offering a page from their task are in. History and per-task detail come later (see [Not yet](#not-yet)).
 
 A **visualization** is one small web page that draws your agents' live work any way you like: a star map, a farm, a control room. The app hands the page a snapshot of every open task across all projects and tells it again on every change. The page can also act: open a task, start one, message an agent, stop it, or show you an agent's question to answer without leaving the view. It can borrow the app's own parts too: the Board's task cards and the New Task panel.
 
@@ -52,6 +52,16 @@ A new task is planted at the end of its bed, and the beds after it slide along t
 - A garden wider than the window scrolls: drag it, or use the scroll wheel. The arrow keys step through beds and plants and bring the one picked into view.
 - `Esc` closes the details first, then the view.
 
+### The Village
+
+A village in pixel art, seen from above as in an old role-playing game: each project is a hamlet on a road, with a market square, a well and a bridge over the river behind it; each task is a house on the street, a subtask a smaller house beside its parent's, and each agent a villager. Fields, pastures with sheep, woods and now and then a chapel fill the land beyond. A house grows with the lines its branch's commits changed: a tent while nothing is committed, a hut, a cottage or a stone croft from 50 lines, a farmhouse from 500 and a town house from 3,000. Its windows are lit while someone is home: while its agent works, waits for you, or has finished. A working house's chimney smokes, and a working tent's campfire burns. A villager walks to and fro before the house and hammers while its agent works, stands by the door otherwise, and sits on a bench once the agent has exited. A house that needs you shows a speech bubble with a question mark over its roof and is listed in the top left, as a card like the Board's; the village keeps clear of that corner. In a narrow window the list may still cover the first hamlet. A finished house has a haystack beside it, and a failed one is a burnt-out shell with embers. The key in the bottom right shows each state.
+
+A new house is built at the end of its hamlet, and the hamlets after it slide along to make room. Each hamlet has a sign under the road with the project's name, and the tasks are named under the signs, as on the Skyline.
+
+- Click a house or a hamlet's sign for its details and actions, the same as on the Star map. For a finished house, **Finish…** is the leading action.
+- A village wider than the window scrolls: drag it, or use the scroll wheel. The arrow keys step through hamlets and houses and bring the one picked into view.
+- `Esc` closes the details first, then the view.
+
 ## Writing one
 
 A page is a single self-contained HTML file: all CSS, JavaScript and images inline. Draw with canvas, SVG or plain HTML. This is a complete page:
@@ -88,7 +98,7 @@ A page is a single self-contained HTML file: all CSS, JavaScript and images inli
 </script>
 ```
 
-`src/viz/star-map.html`, `src/viz/skyline.html` and `src/viz/garden.html` are the built-in pages and longer examples: a detail panel and every action, with pan and zoom in the first and a scrolling scene with eased changes in the other two.
+`src/viz/star-map.html`, `src/viz/skyline.html`, `src/viz/garden.html` and `src/viz/village.html` are the built-in pages and longer examples: a detail panel and every action, with pan and zoom in the first and a scrolling scene with eased changes in the others.
 
 ### `window.parallelCode`
 
