@@ -214,6 +214,7 @@
       const SOIL = 3; // how far the earth in a bed stands above the ground
       const POT = 10; // a seedling's pot, standing on the soil
       const NODE = 20; // stem between two leaves
+      const AIR = 14; // the outline round a plant stands this far over its head
       const CROWN = 34; // over a plant's head: its bees, and room to pick it
       const TALLEST = 240 + CROWN; // the view always makes room for this
       const BELOW = 170; // screen pixels under the ground: the beds' boards, the names, the hints
@@ -1018,7 +1019,7 @@
         drawFireflies(time, from, to);
         for (const plant of plants) {
           const pad = 2 / cam.zoom;
-          const top = plant.h + 14 + pad;
+          const top = plant.h + AIR + pad;
           outline(plant, { x: plant.x - pad, y: -top, w: plant.w + pad * 2, h: top }, 1 / cam.zoom);
         }
         ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
@@ -1047,6 +1048,7 @@
           hovered = pointer && bodyAt(pointer);
           canvas.style.cursor = hovered ? 'pointer' : cam.fits ? 'default' : 'grab';
           draw(size, time);
+          placePanel();
         } finally {
           // Also after a frame that failed, or the garden would wait for a next one for good.
           running = false;
@@ -1108,6 +1110,26 @@
           const count = data.tasks.filter((task) => task.projectId === body.id).length;
           write('facts', count === 1 ? '1 open task' : `${count || 'No'} open tasks`);
         }
+        placePanel();
+      }
+
+      // Where the outline round a body is in the window, as drawn.
+      function boxOf(body) {
+        const left = cam.x + body.x * cam.zoom;
+        if (!isTask(body)) return { left, top: cam.ground, width: body.w * cam.zoom, height: 22 };
+        const high = (body.h + AIR) * cam.zoom + 2;
+        return {
+          left: left - 2,
+          top: cam.ground - high,
+          width: body.w * cam.zoom + 4,
+          height: high,
+        };
+      }
+
+      // The details beside what is picked, following it as the garden moves.
+      function placePanel() {
+        const body = selected && bodies.find(isSelected);
+        if (body && !$('panel').hidden) pc.ui.place($('panel'), boxOf(body));
       }
 
       // The app's own task cards: they open the task and say there if they cannot.
@@ -1227,6 +1249,8 @@
         { passive: false },
       );
       addEventListener('resize', kick);
+      // Kept inside the window as a line is added to or taken from the details.
+      new ResizeObserver(placePanel).observe($('panel'));
 
       $('open').onclick = () => run(pc.openTask(selected.id), '');
       $('stop').onclick = () => run(pc.stopAgent(selected.id), 'Stopped.');

@@ -511,19 +511,18 @@
         moveCamera({ zoom, x: px - (px - from.x) * grow, y: py - (py - from.y) * grow });
       }
 
-      // Whether a point of the window is under the Needs you list or the details, or near
-      // enough that its ring would be.
-      const covered = (px, py) =>
-        ['attention', 'panel'].some((id) => {
-          const box = overlay(id);
-          return (
-            box &&
-            px > box.left - 24 &&
-            px < box.right + 24 &&
-            py > box.top - 24 &&
-            py < box.bottom + 24
-          );
-        });
+      // Whether a point of the window is under the Needs you list, or near enough that its
+      // ring would be. The details go beside what is picked, so they need no room kept.
+      const covered = (px, py) => {
+        const box = overlay('attention');
+        return (
+          box &&
+          px > box.left - 24 &&
+          px < box.right + 24 &&
+          py > box.top - 24 &&
+          py < box.bottom + 24
+        );
+      };
 
       // Brings a body picked by keyboard into sight when the map was moved away from it, or
       // a panel covers it.
@@ -581,10 +580,13 @@
       // Under the mouse, or the task of the card the mouse or focus is on.
       const isLit = (body) => body === hovered || (body.kind === 'task' && body.id === pointed);
 
+      // Round a sun's core, or just clear of a planet or moon.
+      const ringRadius = (body) => (body.kind === 'project' ? 12 : body.r + 4);
+
       // Shows what is picked, and what a click would pick. Never smaller than a few
       // pixels: from far away a moon is a dot, and its ring would be one too.
-      function halo(body, r) {
-        const wide = Math.max(r, 7 / view.zoom);
+      function halo(body) {
+        const wide = Math.max(ringRadius(body), 7 / view.zoom);
         if (isSelected(body)) ring(body.x, body.y, wide, '#ffffff', 0.9);
         else if (isLit(body)) ring(body.x, body.y, wide, '#ffffff', 0.35);
       }
@@ -603,7 +605,7 @@
         ctx.beginPath();
         ctx.arc(sun.x, sun.y, 6, 0, Math.PI * 2);
         ctx.fill();
-        halo(sun, 12);
+        halo(sun);
       }
 
       // A working task leaves a wake along its orbit: it reads as busy without colour or motion.
@@ -659,7 +661,7 @@
           const beat = motion ? (time / 1400) % 1 : 0.4;
           ring(planet.x, planet.y, planet.r + 4 + beat * 12, color, 1 - beat);
         }
-        halo(planet, planet.r + 4);
+        halo(planet);
         drawShips(planet, time);
       }
 
@@ -815,9 +817,14 @@
         lastTime = time;
         now = time;
         try {
+          // What is picked holds still, and a picked moon's planet with it, so the details
+          // beside it stay put to read and click.
+          const picked =
+            selected?.kind === 'task' && data.tasks.find((task) => task.id === selected.id);
           for (const task of data.tasks) {
+            const held = picked && (task === picked || task.id === picked.parentId);
             // A working task travels along its orbit and stays where it stopped.
-            if (motion && task.status === 'working')
+            if (motion && task.status === 'working' && !held)
               phase.set(task.id, (phase.get(task.id) ?? 0) + elapsed * 0.00012);
           }
           bodies = layout();
@@ -826,6 +833,7 @@
           hovered = pointer && bodyAt(pointer);
           canvas.style.cursor = hovered ? 'pointer' : 'grab';
           draw(time);
+          placePanel();
           if (bodies.length) opened = true;
         } finally {
           // Also after a frame that failed, or the map would wait for a next one for good.
@@ -888,6 +896,21 @@
         $('draft').hidden = isTask;
         if (isTask) renderTask(body.item);
         else renderProject(body.id);
+        placePanel();
+      }
+
+      // Where a body's ring is in the window, drawn or not.
+      function boxOf(body) {
+        const r = Math.max(ringRadius(body) * view.zoom, 7);
+        const x = canvas.clientWidth / 2 + view.x + body.x * view.zoom;
+        const y = canvas.clientHeight / 2 + view.y + body.y * view.zoom;
+        return { left: x - r, top: y - r, width: r * 2, height: r * 2 };
+      }
+
+      // The details beside what is picked, following it as the map moves.
+      function placePanel() {
+        const body = selected && bodies.find(isSelected);
+        if (body && !$('panel').hidden) pc.ui.place($('panel'), boxOf(body));
       }
 
       function renderTask(task) {
@@ -1083,9 +1106,15 @@
         snap = true;
         kick();
       });
+      // Kept inside the window as a line is added to or taken from the details.
+      new ResizeObserver(placePanel).observe($('panel'));
 
       $('close').onclick = closeDetails;
-      $('answer').onclick = () => run(pc.answerTask(selected.id), '');
+      // The question opens beside the planet, over its details.
+      $('answer').onclick = () => {
+        const body = bodies.find(isSelected);
+        run(pc.answerTask(selected.id, body ? { near: boxOf(body) } : {}), '');
+      };
       $('open').onclick = () => run(pc.openTask(selected.id), '');
       $('stop').onclick = () => run(pc.stopAgent(selected.id), 'Stopped.');
       $('finish').onclick = () => run(pc.finishTask(selected.id), '');

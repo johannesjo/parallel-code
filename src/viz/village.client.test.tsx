@@ -34,6 +34,9 @@ const SHOP = {
 const scale = vi.fn();
 const translate = vi.fn();
 const fillText = vi.fn();
+// The outlines drawn, each with how opaque the pen was: a picked house's is the one at 0.9.
+const outlines: { args: number[]; alpha: number }[] = [];
+let alpha = 1;
 const paints = new Set<unknown>();
 // How deep in save() the drawing is: the river, the mill or a name moves the pen on its own.
 let saved = 0;
@@ -44,11 +47,13 @@ const answers: Record<string | symbol, unknown> = {
   scale,
   translate: (x: number, y: number) => translate(x, y, saved),
   fillText,
+  roundRect: (...args: number[]) => outlines.push({ args, alpha }),
 };
 const pen: unknown = new Proxy(() => pen, {
   get: (_, key) => answers[key] ?? (() => pen),
   set: (_, key, value) => {
     if (key === 'fillStyle') paints.add(value);
+    if (key === 'globalAlpha') alpha = Number(value);
     return true;
   },
 });
@@ -141,6 +146,25 @@ function ground(update: (next: unknown) => void, data: unknown) {
   if (!whole) throw new Error('no village was drawn');
   return { x: Number(whole[0]), y: Number(whole[1]) };
 }
+
+/** The outline round what is picked, where it was drawn in the window (the page sets its own scale). */
+function pickedOutline() {
+  const drawn = outlines.findLast((outline) => outline.alpha === 0.9);
+  const [x, y, w] = drawn?.args ?? [];
+  const [shiftX, shiftY] = translate.mock.calls.find(([, , depth]) => depth === 0) ?? [];
+  const zoom = Number(scale.mock.lastCall?.[0]);
+  return {
+    left: shiftX + x * zoom,
+    top: shiftY + y * zoom,
+    right: shiftX + (x + w) * zoom,
+  };
+}
+
+/** Where the details are, as the page placed them. */
+const panelAt = () => ({
+  left: parseFloat(el('panel').style.left),
+  top: parseFloat(el('panel').style.top),
+});
 
 function submit(formId: string, text: string) {
   const form = el<HTMLFormElement>(formId);
@@ -396,6 +420,32 @@ describe('the built-in Village page', () => {
     el('village').dispatchEvent(new WheelEvent('wheel', { deltaY: 300, cancelable: true }));
     flush();
     expect(ground(update, SHOP).x).toBe(small);
+  });
+
+  it('shows the details beside the picked house, and keeps them there as the village moves', () => {
+    const projects = Array.from({ length: 30 }, (_, p) => ({ id: `p${p}`, name: `P${p}` }));
+    const tasks = projects.map((project, p) => task(`T${p}`, { projectId: project.id }));
+    const data = { version: 1, projects, tasks };
+    const { update, flush } = openPage(data);
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(title()).toBe('T0');
+    translate.mockClear();
+    outlines.length = 0;
+    flush();
+    // happy-dom gives the details no size: right of the outline, 8px clear, level with its top.
+    const before = pickedOutline();
+    expect(panelAt().left).toBeCloseTo(before.right + 8);
+    expect(panelAt().top).toBeCloseTo(Math.max(12, before.top));
+    // Walking along moves the house; the details go with it.
+    translate.mockClear();
+    outlines.length = 0;
+    el('village').dispatchEvent(new WheelEvent('wheel', { deltaY: 60, cancelable: true }));
+    flush();
+    const after = pickedOutline();
+    expect(after.left).toBeLessThan(before.left);
+    expect(panelAt().left).toBeCloseTo(after.right + 8);
+    update(data);
   });
 
   it('draws only while something moves', () => {

@@ -101,6 +101,13 @@ describe('visualization actions', () => {
     expect(mocks.invoke).not.toHaveBeenCalled();
   });
 
+  it('shows the question beside the task where the page drew it', async () => {
+    mocks.getTaskOpenQuestion.mockReturnValue({ agentId: 'term-agent', since: 1 });
+    const near = { left: 100, top: 50, width: 40, height: 40 };
+    await performVizAction({ action: 'answerTask', taskId: 't1', near });
+    expect(vizAnswer()?.near).toEqual({ left: 100, top: 50, width: 40, height: 40 });
+  });
+
   it('says so when nothing waits for an answer, and shows nothing', async () => {
     await expect(performVizAction({ action: 'answerTask', taskId: 't1' })).rejects.toThrow(
       'Nothing on this task waits for your answer.',

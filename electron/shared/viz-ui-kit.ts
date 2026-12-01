@@ -4,11 +4,12 @@
  * app-styled controls. A function expression as plain text, for the same
  * reason as the bridge it is part of: keep it free of backticks, `${`
  * and a closing script tag. The bridge calls it with:
- * - `openTask(taskId)` and `answerTask(taskId)`: the page's own actions, Promises.
+ * - `openTask(taskId)` and `answerTask(taskId, { near })`: the page's own actions, Promises.
  * - `projects()`: the projects in the latest data.
- * It returns `ui`, the page's API, and `style(css)`, which the bridge calls
+ * It returns `ui`, the page's API; `style(css)`, which the bridge calls
  * with the stylesheet the app sends and again, with nothing, once the page is
- * written, so a page that only uses the classes gets them too.
+ * written, so a page that only uses the classes gets them too; and `box(near)`,
+ * which the bridge uses to say where the page drew a task.
  *
  * Built from `document.createElement` and `textContent` only, so a task name
  * is never read as markup.
@@ -128,6 +129,36 @@ export const VIZ_UI_KIT = `({ openTask, answerTask, projects }) => {
     if (options.label || options.action) root.append(askRow(options.label, options.action));
     return root;
   };
+  // Where something is in the window, from an element or the page's own numbers;
+  // null for anything else, which leaves a popup where it would be without it.
+  const box = (near) => {
+    const element = Boolean(near) && typeof near.getBoundingClientRect === 'function';
+    const rect = element ? near.getBoundingClientRect() : near;
+    if (!rect) return null;
+    // A hidden or detached element measures 0 × 0 at the origin: nowhere to be beside.
+    if (element && rect.width === 0 && rect.height === 0) return null;
+    const { left, top, width, height } = rect;
+    const finite = [left, top, width, height].every(
+      (value) => typeof value === 'number' && Number.isFinite(value),
+    );
+    return finite && width >= 0 && height >= 0 ? { left, top, width, height } : null;
+  };
+  // A fixed panel of the page's beside near: to its right where there is room,
+  // else to its left, level with its top, inside the window. Keep in step with
+  // placeBeside in src/viz/place.ts, which places the app's popups the same way.
+  const place = (element, near) => {
+    const at = box(near);
+    if (!element || !at) return;
+    const width = element.offsetWidth;
+    const height = element.offsetHeight;
+    const right = at.left + at.width + 8;
+    const left = right + width <= innerWidth - 12 ? right : at.left - 8 - width;
+    const inside = (value, length, room) => Math.max(12, Math.min(value, room - length - 12));
+    element.style.left = inside(left, width, innerWidth) + 'px';
+    element.style.top = inside(at.top, height, innerHeight) + 'px';
+    element.style.right = 'auto';
+    element.style.bottom = 'auto';
+  };
   // Said on the card that failed to act, since the page may not be listening.
   const report = (root, error) => {
     let line = root.querySelector('.pc-card-error');
@@ -146,7 +177,8 @@ export const VIZ_UI_KIT = `({ openTask, answerTask, projects }) => {
     const attention = task.attention || {};
     const open = () => openTask(task.id).catch((error) => report(root, error));
     // A waiting agent is answered over the page; anything else needs the task itself.
-    const answer = () => answerTask(task.id).catch((error) => report(root, error));
+    // Beside the card, which is where the page shows the task.
+    const answer = () => answerTask(task.id, { near: root }).catch((error) => report(root, error));
     const root = card({
       title: task.name,
       status: task.status,
@@ -163,5 +195,5 @@ export const VIZ_UI_KIT = `({ openTask, answerTask, projects }) => {
     root.dataset.taskId = task.id;
     return root;
   };
-  return { ui: Object.freeze({ card, taskCard }), style };
+  return { ui: Object.freeze({ card, taskCard, place }), style, box };
 }`;

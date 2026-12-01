@@ -106,9 +106,9 @@ select.viz-control {
   min-height: 0;
 }
 
-/* An agent's question over the page, top right: on the built-in pages that
-   covers the details of the same task, and leaves their list of what needs
-   you in view. */
+/* An agent's question over the page, beside the task where the page drew it,
+   placed inline by VizAnswerPanel. A page that does not say where is given the
+   top right corner, which leaves a list of what needs you in view. */
 .prompt-peek.viz-answer {
   position: absolute;
   top: 12px;

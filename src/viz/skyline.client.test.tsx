@@ -33,11 +33,13 @@ const SHOP = {
 const scale = vi.fn();
 const translate = vi.fn();
 const fillText = vi.fn();
+const strokeRect = vi.fn();
 const answers: Record<string | symbol, unknown> = {
   measureText: () => ({ width: 50 }),
   scale,
   translate,
   fillText,
+  strokeRect,
 };
 const pen: unknown = new Proxy(() => pen, {
   get: (_, key) => answers[key] ?? (() => pen),
@@ -111,6 +113,31 @@ function press(key: string, target: HTMLElement = el('city')): boolean {
   target.dispatchEvent(event);
   return event.defaultPrevented;
 }
+
+/** The outline round what is picked in the last frame drawn, where it is in the window. */
+function pickedBox() {
+  const [x, y, w, h] = strokeRect.mock.lastCall ?? [];
+  const [shiftX, shiftY] = translate.mock.calls[0] ?? [];
+  const [zoom] = scale.mock.lastCall ?? [];
+  return {
+    left: shiftX + Number(x) * zoom,
+    top: shiftY + Number(y) * zoom,
+    width: Number(w) * zoom,
+    height: Number(h) * zoom,
+  };
+}
+
+/** Draws a frame and clears what the last one recorded first. */
+function redraw(flush: () => void) {
+  for (const spy of [translate, scale, strokeRect]) spy.mockClear();
+  flush();
+}
+
+/** Where the details are, as the page placed them. */
+const panelAt = () => ({
+  left: parseFloat(el('panel').style.left),
+  top: parseFloat(el('panel').style.top),
+});
 
 function mouse(type: string, x: number, y: number) {
   el('city').dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true }));
@@ -215,15 +242,25 @@ describe('the built-in Skyline page', () => {
     const question = { kind: 'question', label: 'Approve request' };
     const waiting = (one: (typeof SHOP.tasks)[number]) =>
       one.id === 't1' ? { ...one, status: 'needs-you', attention: question } : one;
-    const { api, update } = openPage({ ...SHOP, tasks: SHOP.tasks.map(waiting) });
+    const { api, update, flush } = openPage({ ...SHOP, tasks: SHOP.tasks.map(waiting) });
     press('ArrowRight');
     press('ArrowRight');
     expect(title()).toBe('Fix login');
     expect(shown('answer')).toBe(true);
     // One main action: the answer, not the task.
     expect(el('open').classList.contains('pc-button-primary')).toBe(false);
+    redraw(flush);
     el('answer').click();
-    expect(api.answerTask).toHaveBeenCalledWith('t1');
+    // The question opens beside the building, where its outline is.
+    const box = pickedBox();
+    expect(api.answerTask).toHaveBeenCalledWith('t1', {
+      near: {
+        left: expect.closeTo(box.left),
+        top: expect.closeTo(box.top),
+        width: expect.closeTo(box.width),
+        height: expect.closeTo(box.height),
+      },
+    });
     el('attention-list').querySelector<HTMLButtonElement>('.pc-card-action')?.click();
     expect(api.answerTask).toHaveBeenCalledTimes(2);
     expect(api.openTask).not.toHaveBeenCalled();
@@ -233,6 +270,36 @@ describe('the built-in Skyline page', () => {
     expect(title()).toBe('Fix login');
     expect(shown('answer')).toBe(false);
     expect(el('open').classList.contains('pc-button-primary')).toBe(true);
+  });
+
+  it('shows the details beside the picked building, and moves them with the street', () => {
+    const { flush } = openPage();
+    for (const picked of ['Fix login', 'Login tests', 'Add tests']) {
+      press('ArrowRight');
+      if (title() === 'Shop') press('ArrowRight');
+      redraw(flush);
+      expect(title()).toBe(picked);
+      // happy-dom gives the details no size: right of the outline, 8px clear, level with its top.
+      const box = pickedBox();
+      expect(panelAt().left).toBeCloseTo(box.left + box.width + 8);
+      expect(panelAt().top).toBeCloseTo(Math.max(12, box.top));
+    }
+  });
+
+  it('keeps the details beside the building while the street is walked', () => {
+    const projects = Array.from({ length: 30 }, (_, p) => ({ id: `p${p}`, name: `P${p}` }));
+    const tasks = projects.map((project, p) => task(`T${p}`, { projectId: project.id }));
+    const { flush: flushWide } = openPage({ version: 1, projects, tasks });
+    // A city wider than the window: the wheel walks it, and the building moves.
+    press('ArrowRight');
+    press('ArrowRight');
+    redraw(flushWide);
+    const start = pickedBox();
+    el('city').dispatchEvent(new WheelEvent('wheel', { deltaY: 100, cancelable: true }));
+    redraw(flushWide);
+    const walked = pickedBox();
+    expect(walked.left).toBeLessThan(start.left);
+    expect(panelAt().left).toBeCloseTo(Math.max(12, walked.left + walked.width + 8));
   });
 
   it('lists what needs you as the app’s task cards, which open the task', () => {

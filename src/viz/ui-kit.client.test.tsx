@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VIZ_UI_KIT } from '../../electron/shared/viz-ui-kit';
+import { placeBeside } from './place';
 import { vizUiCss } from './ui-kit';
 
 interface Card {
@@ -13,6 +14,7 @@ interface Card {
 interface Kit {
   card(options: Card): HTMLElement;
   taskCard(task: unknown, options?: Partial<Card>): HTMLElement;
+  place(element: HTMLElement, near: unknown): void;
 }
 
 const SHOP = { id: 'p1', name: 'Shop', color: '#ffd27a' };
@@ -26,7 +28,7 @@ const asking = {
 
 type Made = { ui: Kit; style(css?: string): void };
 
-type Act = (taskId: string) => Promise<unknown>;
+type Act = (taskId: string, options?: unknown) => Promise<unknown>;
 
 /** The kit as the frame builds it, around stand-ins for the page's own actions and data. */
 function makeKitWithStyle(openTask: Act, answerTask: Act = async () => undefined): Made {
@@ -159,7 +161,8 @@ describe('a task card', () => {
     const question = { kind: 'question', label: 'Approve request' };
     const card = kit.taskCard({ ...asking, attention: question });
     card.querySelector<HTMLButtonElement>('.pc-card-action')?.click();
-    expect(answerTask.mock.calls).toEqual([['t1']]);
+    // The card is where the page shows the task, so the question opens beside it.
+    expect(answerTask.mock.calls).toEqual([['t1', { near: card }]]);
     expect(openTask).not.toHaveBeenCalled();
     // The title still goes to the task, where the whole conversation is.
     card.querySelector<HTMLButtonElement>('.pc-card-title')?.click();
@@ -195,6 +198,69 @@ describe('a task card', () => {
     const card = makeKit().taskCard(asking, { label: 'Waiting 2 h', action: undefined });
     expect(text(card, '.pc-card-label')).toEqual(['Waiting 2 h']);
     expect(card.querySelector('.pc-card-action')).toBeNull();
+  });
+});
+
+describe('a panel placed beside what the page drew', () => {
+  /** A panel of a known size: happy-dom lays nothing out. */
+  function panel(width: number, height: number): HTMLElement {
+    const element = document.createElement('aside');
+    Object.defineProperties(element, {
+      offsetWidth: { get: () => width },
+      offsetHeight: { get: () => height },
+    });
+    element.style.right = '12px';
+    return element;
+  }
+  const at = (element: HTMLElement) => ({
+    left: parseFloat(element.style.left),
+    top: parseFloat(element.style.top),
+  });
+  const view = { width: window.innerWidth, height: window.innerHeight };
+
+  it('goes where the app puts its own popups beside a task, inside the window', () => {
+    const kit = makeKit();
+    const near = [
+      { left: 100, top: 100, width: 40, height: 40 },
+      { left: view.width - 60, top: 100, width: 40, height: 40 },
+      { left: 100, top: view.height - 20, width: 40, height: 40 },
+      { left: -500, top: -500, width: 0, height: 0 },
+    ];
+    for (const box of near) {
+      const element = panel(300, 200);
+      kit.place(element, box);
+      expect(at(element)).toEqual(placeBeside(box, { width: 300, height: 200 }, view));
+      // The stylesheet's corner no longer pulls it, whichever side it went.
+      expect(element.style.right).toBe('auto');
+    }
+  });
+
+  it('reads where an element of the page is', () => {
+    const kit = makeKit();
+    const house = document.createElement('div');
+    house.getBoundingClientRect = () => DOMRect.fromRect({ x: 100, y: 50, width: 40, height: 40 });
+    const element = panel(300, 200);
+    kit.place(element, house);
+    expect(at(element)).toEqual({ left: 148, top: 50 });
+  });
+
+  it('stays where it is when the page does not say where', () => {
+    const kit = makeKit();
+    // happy-dom lays nothing out, so a plain element measures 0 × 0 at the
+    // origin, as a hidden or detached one does in the app.
+    const hidden = document.createElement('div');
+    for (const near of [
+      undefined,
+      null,
+      { left: 1 },
+      { left: 1, top: 2, width: -3, height: 4 },
+      hidden,
+    ]) {
+      const element = panel(300, 200);
+      kit.place(element, near);
+      expect(element.style.left).toBe('');
+      expect(element.style.right).toBe('12px');
+    }
   });
 });
 

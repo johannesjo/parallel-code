@@ -109,6 +109,20 @@ function openPage(data: unknown = SHOP, motion = false) {
   return { api, update, flush };
 }
 
+/** The ring round what is picked in the last frame drawn, where it is in the window. */
+function pickedRing() {
+  const call = arc.mock.results.findIndex((result) => result.value === 0.9);
+  const [x, y, r] = arc.mock.calls[call] ?? [];
+  const [shiftX, shiftY] = translate.mock.lastCall ?? [];
+  return { x: shiftX + Number(x) * zoom(), y: shiftY + Number(y) * zoom(), r: Number(r) * zoom() };
+}
+
+/** Where the details are, as the page placed them. */
+const panelAt = () => ({
+  left: parseFloat(el('panel').style.left),
+  top: parseFloat(el('panel').style.top),
+});
+
 /** Presses a key on the map, or on the element given; says whether the page kept the press. */
 function press(key: string, target: HTMLElement = el('map')): boolean {
   const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
@@ -277,15 +291,26 @@ describe('the built-in Star map page', () => {
     const question = { kind: 'question', label: 'Approve request' };
     const waiting = (one: (typeof SHOP.tasks)[number]) =>
       one.id === 't1' ? { ...one, status: 'needs-you', attention: question } : one;
-    const { api, update } = openPage({ ...SHOP, tasks: SHOP.tasks.map(waiting) });
+    const { api, update, flush } = openPage({ ...SHOP, tasks: SHOP.tasks.map(waiting) });
     press('ArrowRight');
     press('ArrowRight');
+    arc.mockClear();
+    flush();
     expect(title()).toBe('Fix login');
     expect(shown('answer')).toBe(true);
     // One main action: the answer, not the task.
     expect(el('open').classList.contains('pc-button-primary')).toBe(false);
     el('answer').click();
-    expect(api.answerTask).toHaveBeenCalledWith('t1');
+    // The question opens beside the planet, where its ring is.
+    const ring = pickedRing();
+    expect(api.answerTask).toHaveBeenCalledWith('t1', {
+      near: {
+        left: expect.closeTo(ring.x - ring.r),
+        top: expect.closeTo(ring.y - ring.r),
+        width: expect.closeTo(ring.r * 2),
+        height: expect.closeTo(ring.r * 2),
+      },
+    });
     el('attention-list').querySelector<HTMLButtonElement>('.pc-card-action')?.click();
     expect(api.answerTask).toHaveBeenCalledTimes(2);
     expect(api.openTask).not.toHaveBeenCalled();
@@ -584,21 +609,73 @@ describe('the built-in Star map page', () => {
     expect(Math.hypot(nearX - x, nearY - y)).toBeGreaterThan(reach);
   });
 
-  it('brings a planet picked with the keys out from under the details', () => {
+  it('brings a planet picked with the keys out from under the Needs you list', () => {
+    const asking = { id: 't3', name: 'Pick a font', projectId: 'p1', status: 'needs-you' };
+    const { flush } = openPage({ ...SHOP, tasks: [...SHOP.tasks, { ...asking, agents: [] }] });
+    // Zoomed in, the map no longer fits itself round the list: picking has to clear it.
+    press('+');
+    flush();
+    // The list as a band over the lower part of the map, where two planets now are:
+    // where it lies matters here, not where the real list goes.
+    const band = { left: 0, top: 350, right: 800, bottom: 600, width: 800, height: 250 };
+    vi.spyOn(el('attention'), 'getBoundingClientRect').mockReturnValue(band as DOMRect);
+    for (const picked of ['Shop', 'Fix login', 'Add tests', 'Pick a font']) {
+      press('ArrowRight');
+      arc.mockClear();
+      flush();
+      expect(title()).toBe(picked);
+      expect(pickedRing().y).toBeLessThan(band.top);
+    }
+  });
+
+  it('shows the details beside what is picked, and moves them with the map', () => {
     const { flush } = openPage();
-    // The details as a band over the top of the map.
-    const band = { left: 0, top: 0, right: 800, bottom: 250, width: 800, height: 250 };
-    vi.spyOn(el('panel'), 'getBoundingClientRect').mockReturnValue(band as DOMRect);
     for (const picked of ['Shop', 'Fix login', 'Add tests']) {
       press('ArrowRight');
       arc.mockClear();
       flush();
       expect(title()).toBe(picked);
-      // What is picked has the one ring drawn at 0.9.
-      const ring = arc.mock.calls.findIndex((_, call) => arc.mock.results[call]?.value === 0.9);
-      const [, shiftY] = translate.mock.lastCall ?? [];
-      expect(shiftY + Number(arc.mock.calls[ring]?.[1]) * zoom()).toBeGreaterThan(band.bottom);
+      // happy-dom gives the details no size: right of the ring, 8px clear, level with its top.
+      const ring = pickedRing();
+      expect(panelAt().left).toBeCloseTo(ring.x + ring.r + 8);
+      expect(panelAt().top).toBeCloseTo(Math.max(12, ring.y - ring.r));
     }
+    press('+');
+    arc.mockClear();
+    flush();
+    const ring = pickedRing();
+    expect(panelAt().left).toBeCloseTo(ring.x + ring.r + 8);
+  });
+
+  it('holds a picked planet still, so its details stay put, while the others travel on', () => {
+    const { flush } = openPage(SHOP, true);
+    let time = performance.now();
+    const next = () => {
+      arc.mockClear();
+      flush((time += 1000));
+    };
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(title()).toBe('Fix login');
+    // Long frames: the camera settles on what is picked.
+    for (let i = 0; i < 5; i++) next();
+    const held = pickedRing();
+    const panel = panelAt();
+    next();
+    next();
+    expect(pickedRing()).toEqual(held);
+    expect(panelAt()).toEqual(panel);
+
+    // Another picked, the working planet travels on.
+    press('ArrowRight');
+    expect(title()).toBe('Add tests');
+    // Where the planets are: balls of their size, away from the sun's core of the same size.
+    const planets = () => {
+      next();
+      const [sunX, sunY] = arc.mock.calls.find(([, , r]) => r === 46) ?? [];
+      return arc.mock.calls.filter(([x, y, r]) => r === 6 && (x !== sunX || y !== sunY));
+    };
+    expect(planets()).not.toEqual(planets());
   });
 
   it('writes a name where no planet or moon is', () => {

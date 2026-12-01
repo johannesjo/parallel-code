@@ -1,5 +1,5 @@
 import '../components/chat/chat.css';
-import { For, Show, createEffect, createMemo, on, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import { openTask } from '../components/board/task-state';
 import {
@@ -16,6 +16,7 @@ import { store } from '../store/core';
 import { getTaskOpenQuestion } from '../store/taskStatus';
 import { toggleVisualizations } from '../store/visualizations';
 import { closeVizAnswer, openVizAnswer, vizAnswer } from './answer-state';
+import { placeBeside } from './place';
 
 /**
  * How long the panel ignores clicks after a page opened it. A page can open it
@@ -80,6 +81,28 @@ export function VizAnswerPanel(props: {
     // Only another agent gets a fresh body; an unchanged one keeps a half-typed reply.
     { equals: (a, b) => a?.taskId === b?.taskId && a?.agentId === b?.agentId },
   );
+  // Beside the task where the page drew it, if it said; the stylesheet's corner otherwise.
+  const [spot, setSpot] = createSignal<{ left: number; top: number } | null>(null);
+  const place = () => {
+    const near = vizAnswer()?.near;
+    const stage = panel?.parentElement;
+    if (!near || !panel || !stage) return setSpot(null);
+    const size = { width: panel.offsetWidth, height: panel.offsetHeight };
+    setSpot(placeBeside(near, size, { width: stage.clientWidth, height: stage.clientHeight }));
+  };
+  const spotStyle = () => {
+    const at = spot();
+    return at ? { left: `${at.left}px`, top: `${at.top}px`, right: 'auto' } : {};
+  };
+  // Again as a question grows or shrinks and as the window does, so it stays inside the view.
+  createEffect(() => {
+    if (!target() || !panel) return;
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(panel);
+    if (panel.parentElement) watch.observe(panel.parentElement);
+    onCleanup(() => watch.disconnect());
+  });
   // Answered, here or elsewhere: nothing is left to show.
   createEffect(() => {
     if (vizAnswer() && !target()) closeVizAnswer();
@@ -140,6 +163,7 @@ export function VizAnswerPanel(props: {
             element.addEventListener('click', holdClicks, true);
           }}
           class="prompt-peek viz-answer"
+          style={spotStyle()}
           role="dialog"
           aria-label={`Question from ${store.tasks[t.taskId]?.name ?? 'task'}`}
         >
@@ -162,7 +186,9 @@ export function VizAnswerPanel(props: {
                 onOpenTask={() => leaveForTask(t.taskId)}
                 onNext={() => {
                   const next = nextWaitingTaskId(t.taskId);
-                  if (next) openVizAnswer(next, true);
+                  // Where this one was: the page did not say where the next task is.
+                  const near = vizAnswer()?.near;
+                  if (next) openVizAnswer(next, { focus: true, ...(near ? { near } : {}) });
                 }}
               />
             }

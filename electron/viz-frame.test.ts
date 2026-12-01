@@ -44,7 +44,7 @@ interface PageApi {
   getData(): unknown;
   onData(listener: (data: unknown) => void): () => void;
   openTask(taskId: string): Promise<unknown>;
-  answerTask(taskId: string): Promise<unknown>;
+  answerTask(taskId: string, options?: { near?: unknown }): Promise<unknown>;
   sendMessage(taskId: string, text: string): Promise<unknown>;
   newTask(options: { projectId: string; prompt: string }): Promise<unknown>;
   openNewTask(options: { projectId?: string; prompt?: string }): Promise<unknown>;
@@ -212,6 +212,40 @@ describe('the page API a visualization is given', () => {
     await expect(started).resolves.toEqual({ taskId: 't9' });
     await expect(sent).rejects.toThrow('Not allowed to act on agents.');
     await expect(opened).resolves.toBeUndefined();
+  });
+
+  it('tells the app where the page drew the task it asks to answer, as a plain box', () => {
+    const bridge = runBridge();
+    const box = { left: 10, top: 20, width: 30, height: 40 };
+    const house = {
+      getBoundingClientRect: () => ({ ...box, x: 10, y: 20, right: 40, bottom: 60 }),
+    };
+    void bridge.api.answerTask('t1', { near: house });
+    void bridge.api.answerTask('t1', { near: { ...box, label: 'dropped' } });
+    // A box that is not one is left out: the question still opens, in its corner.
+    void bridge.api.answerTask('t1', { near: { left: 10, top: 'x', width: 30, height: 40 } });
+    void bridge.api.answerTask('t1', {});
+    const near = bridge.sent.slice(1).map((message) => (message.action as { near?: unknown }).near);
+    expect(near).toEqual([box, box, undefined, undefined]);
+    expect(bridge.sent.slice(3).map((message) => 'near' in (message.action as object))).toEqual([
+      false,
+      false,
+    ]);
+  });
+
+  it('rejects, as every action does, when where the page drew the task cannot be read', async () => {
+    const bridge = runBridge();
+    const gone = {
+      getBoundingClientRect: () => {
+        throw new Error('The house was pulled down');
+      },
+    };
+    let asked: Promise<unknown> | undefined;
+    expect(() => {
+      asked = bridge.api.answerTask('t1', { near: gone });
+    }).not.toThrow();
+    await expect(asked).rejects.toThrow('The house was pulled down');
+    expect(bridge.sent).toEqual([{ pcViz: 1, type: 'ready' }]);
   });
 
   it('styles the cards with the sheet that came with the page, ahead of the page’s own', () => {

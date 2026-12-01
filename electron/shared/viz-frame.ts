@@ -105,7 +105,17 @@ const BRIDGE = `(() => {
     kit.style();
   };
   const openTask = (taskId) => act('openTask', { taskId });
-  const answerTask = (taskId) => act('answerTask', { taskId });
+  // Where the page drew the task, as plain numbers; the question opens beside it.
+  // A near that throws when read rejects, so the page's catch sees it as with any action.
+  const answerTask = (taskId, options) => {
+    let near;
+    try {
+      near = options && kit.box(options.near);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return act('answerTask', near ? { taskId, near } : { taskId });
+  };
   const kit = (${VIZ_UI_KIT})({
     openTask,
     answerTask,

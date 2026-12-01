@@ -40,6 +40,39 @@ describe('messages from a visualization', () => {
     });
   });
 
+  it('reads where the page drew the task it asks to answer, as a box in its window', () => {
+    expect(
+      action({
+        action: 'answerTask',
+        taskId: 't1',
+        near: { left: 10, top: -20.5, width: 30, height: 0, x: 'dropped' },
+      }),
+    ).toEqual({
+      type: 'action',
+      id: 7,
+      action: {
+        action: 'answerTask',
+        taskId: 't1',
+        near: { left: 10, top: -20.5, width: 30, height: 0 },
+      },
+    });
+    expect(action({ action: 'answerTask', taskId: 't1', near: undefined })).toEqual({
+      type: 'action',
+      id: 7,
+      action: { action: 'answerTask', taskId: 't1' },
+    });
+    for (const near of [
+      null,
+      'here',
+      { left: 1, top: 2, width: 3 },
+      { left: Number.NaN, top: 2, width: 3, height: 4 },
+      { left: 1, top: Number.POSITIVE_INFINITY, width: 3, height: 4 },
+      { left: 1, top: 2, width: -3, height: 4 },
+      { left: '1', top: 2, width: 3, height: 4 },
+    ])
+      expect(action({ action: 'answerTask', taskId: 't1', near })).toBeNull();
+  });
+
   // Both fields are optional: the panel opens empty, or on the user's default project.
   it('reads a request for the New Task panel, with or without a project and a prompt', () => {
     expect(action({ action: 'openNewTask' })).toEqual({

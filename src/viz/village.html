@@ -1292,6 +1292,7 @@
           hovered = pointer && bodyAt(pointer);
           canvas.style.cursor = hovered ? 'pointer' : cam.fits ? 'default' : 'grab';
           draw(size, time);
+          placePanel();
         } finally {
           // Also after a frame that failed, or the village would wait for a next one for good.
           running = false;
@@ -1354,6 +1355,27 @@
           const count = data.tasks.filter((task) => task.projectId === body.id).length;
           write('facts', count === 1 ? '1 open task' : `${count || 'No'} open tasks`);
         }
+        placePanel();
+      }
+
+      // Where a house or sign is in the window, with the outline drawn round it when picked.
+      function boxOf(body) {
+        const left = cam.x + body.x * cam.zoom;
+        if (!isTask(body))
+          return { left, top: Math.round(signTop()), width: body.w * cam.zoom, height: 22 };
+        const rise = (body.h + 4) * cam.zoom + 2;
+        return {
+          left: left - 2,
+          top: cam.ground - rise,
+          width: body.w * cam.zoom + 4,
+          height: rise + FOOT * cam.zoom,
+        };
+      }
+
+      // The details beside what is picked, following it as the village moves.
+      function placePanel() {
+        const body = selected && bodies.find(isSelected);
+        if (body && !$('panel').hidden) pc.ui.place($('panel'), boxOf(body));
       }
 
       // The app's own task cards: they open the task and say there if they cannot.
@@ -1473,6 +1495,8 @@
         { passive: false },
       );
       addEventListener('resize', kick);
+      // Kept inside the window as a line is added to or taken from the details.
+      new ResizeObserver(placePanel).observe($('panel'));
 
       $('open').onclick = () => run(pc.openTask(selected.id), '');
       $('stop').onclick = () => run(pc.stopAgent(selected.id), 'Stopped.');

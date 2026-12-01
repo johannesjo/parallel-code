@@ -51,12 +51,23 @@ export interface VizSnapshot {
   tasks: VizTask[];
 }
 
+/** A box in the visualization's window, in CSS pixels from its top left corner. */
+export interface VizRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 /** What a visualization may ask the app to do. */
 export type VizAction =
   | { action: 'openTask'; taskId: string }
   | { action: 'finishTask'; taskId: string }
-  /** The app's own panel over the visualization, where the user answers the task's agent. */
-  | { action: 'answerTask'; taskId: string }
+  /**
+   * The app's own panel over the visualization, where the user answers the task's agent;
+   * beside `near`, where the page drew the task, when it says.
+   */
+  | { action: 'answerTask'; taskId: string; near?: VizRect }
   | { action: 'stopAgent'; taskId: string }
   | { action: 'sendMessage'; taskId: string; text: string }
   | { action: 'newTask'; projectId: string; prompt: string; name?: string }

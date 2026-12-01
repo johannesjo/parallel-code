@@ -679,6 +679,7 @@
           hovered = pointer && bodyAt(pointer);
           canvas.style.cursor = hovered ? 'pointer' : cam.fits ? 'default' : 'grab';
           draw(size, time);
+          placePanel();
         } finally {
           // Also after a frame that failed, or the city would wait for a next one for good.
           running = false;
@@ -740,6 +741,27 @@
           const count = data.tasks.filter((task) => task.projectId === body.id).length;
           write('facts', count === 1 ? '1 open task' : `${count || 'No'} open tasks`);
         }
+        placePanel();
+      }
+
+      // Where a body is in the window, outline included: a building with its 2px of air round
+      // it, a district as its band.
+      function boxOf(body) {
+        const { zoom, x, ground } = cam;
+        if (!isTask(body))
+          return { left: x + body.x * zoom, top: ground + 1, width: body.w * zoom, height: 20 };
+        return {
+          left: x + body.x * zoom - 2,
+          top: ground - body.h * zoom - 2,
+          width: body.w * zoom + 4,
+          height: body.h * zoom + 2,
+        };
+      }
+
+      // The details beside what is picked, following it as the street moves.
+      function placePanel() {
+        const body = selected && bodies.find(isSelected);
+        if (body && !$('panel').hidden) pc.ui.place($('panel'), boxOf(body));
       }
 
       // The app's own task cards: they answer a waiting agent over this page, or
@@ -861,7 +883,14 @@
       );
       addEventListener('resize', kick);
 
-      $('answer').onclick = () => run(pc.answerTask(selected.id), '');
+      // Kept inside the window as a line is added to or taken from the details.
+      new ResizeObserver(placePanel).observe($('panel'));
+
+      // The question opens beside the building, over its details.
+      $('answer').onclick = () => {
+        const body = bodies.find(isSelected);
+        run(pc.answerTask(selected.id, body ? { near: boxOf(body) } : {}), '');
+      };
       $('open').onclick = () => run(pc.openTask(selected.id), '');
       $('stop').onclick = () => run(pc.stopAgent(selected.id), 'Stopped.');
       $('finish').onclick = () => run(pc.finishTask(selected.id), '');

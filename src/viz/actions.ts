@@ -100,7 +100,7 @@ export async function performVizAction(action: VizAction): Promise<unknown> {
       if (!getTaskOpenQuestion(task.id))
         throw new Error('Nothing on this task waits for your answer.');
       // Only shown: the page never sees the question, and the answer is the user's to give.
-      return openVizAnswer(task.id);
+      return openVizAnswer(task.id, action.near ? { near: action.near } : {});
     case 'finishTask':
       if (!canFinish(task)) throw new Error('Finish is not available for this task.');
       // The Finish dialog is where the user decides; nothing is merged from here.

@@ -83,6 +83,7 @@ function task(id: string): Task {
 
 let now = 0;
 let page: HTMLButtonElement;
+let stage: HTMLDivElement;
 let dispose: () => void;
 const restoreFocus = vi.fn(() => page.focus());
 
@@ -102,7 +103,8 @@ beforeEach(() => {
   page = document.createElement('button');
   document.body.append(page);
   page.focus();
-  const root = document.createElement('div');
+  // Stands in for the view's stage, which the panel is laid over.
+  const root = (stage = document.createElement('div'));
   document.body.append(root);
   const stop = render(() => <VizAnswerPanel restoreFocus={restoreFocus} />, root);
   dispose = () => {
@@ -289,6 +291,67 @@ it('moves to the next waiting question with Tab', async () => {
   await vi.waitFor(() => expect(panel()?.getAttribute('aria-label')).toBe('Question from Task b'));
   // The user moved here by keyboard, so the keyboard comes along rather than back to the page.
   await vi.waitFor(() => expect(panel()?.contains(document.activeElement)).toBe(true));
+});
+
+it('opens beside the task where the page drew it, and stays there for the next question', async () => {
+  waiting.taskIds = ['a', 'b'];
+  // happy-dom lays nothing out: the stage needs a size for the panel to fit into.
+  Object.defineProperties(stage, {
+    clientWidth: { get: () => 1000 },
+    clientHeight: { get: () => 600 },
+  });
+  openVizAnswer('a', { near: { left: 100, top: 50, width: 40, height: 40 } });
+  now += 600;
+  await vi.waitFor(() => expect(choice('Yes')).toBeDefined());
+  // Right of the task, 8px clear of it, level with its top.
+  await vi.waitFor(() => expect(panel()?.style.left).toBe('148px'));
+  expect(panel()?.style.top).toBe('50px');
+
+  // The page did not say where the next task is: the panel stays where the user looks.
+  choice('Yes')?.focus();
+  document.activeElement?.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }),
+  );
+  await vi.waitFor(() => expect(panel()?.getAttribute('aria-label')).toBe('Question from Task b'));
+  await vi.waitFor(() => expect(panel()?.style.left).toBe('148px'));
+  expect(panel()?.style.top).toBe('50px');
+});
+
+it('keeps beside the task when the window narrows', async () => {
+  // happy-dom never resizes: what watches the stage is called by hand.
+  const watched: { target: Element; resized: () => void }[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private readonly resized: () => void) {}
+      observe(target: Element) {
+        watched.push({ target, resized: this.resized });
+      }
+      disconnect() {}
+    },
+  );
+  try {
+    let width = 1000;
+    Object.defineProperties(stage, {
+      clientWidth: { get: () => width },
+      clientHeight: { get: () => 600 },
+    });
+    openVizAnswer('a', { near: { left: 500, top: 50, width: 40, height: 40 } });
+    now += 600;
+    await vi.waitFor(() => expect(panel()?.style.left).toBe('548px'));
+
+    // 548 no longer fits inside 550 − 12, so it goes 8px left of the task.
+    width = 550;
+    for (const { target, resized } of watched) if (target === stage) resized();
+    await vi.waitFor(() => expect(panel()?.style.left).toBe('492px'));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('opens in the corner when the page does not say where the task is', async () => {
+  await openOn('a');
+  expect(panel()?.style.left).toBe('');
 });
 
 it('closes with the page that opened it', async () => {

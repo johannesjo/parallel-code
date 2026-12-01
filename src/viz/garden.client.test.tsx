@@ -33,6 +33,7 @@ const SHOP = {
 const scale = vi.fn();
 const translate = vi.fn();
 const fillText = vi.fn();
+const roundRect = vi.fn();
 // How deep in save() the drawing is: a leaf, a flower or a name moves the pen on its own.
 let saved = 0;
 const answers: Record<string | symbol, unknown> = {
@@ -42,6 +43,7 @@ const answers: Record<string | symbol, unknown> = {
   scale,
   translate: (x: number, y: number) => translate(x, y, saved),
   fillText,
+  roundRect,
 };
 const pen: unknown = new Proxy(() => pen, {
   get: (_, key) => answers[key] ?? (() => pen),
@@ -136,6 +138,24 @@ function ground(update: (next: unknown) => void, data: unknown) {
   if (!whole) throw new Error('no garden was drawn');
   return { x: Number(whole[0]), y: Number(whole[1]) };
 }
+
+/** The outline round what is picked, as the last frame drew it, where it is in the window. */
+function pickedBox() {
+  const [x, y, w] = roundRect.mock.lastCall ?? [];
+  const [shiftX, shiftY] = translate.mock.calls.findLast(([, , depth]) => depth === 0) ?? [];
+  const [zoom] = scale.mock.lastCall ?? [];
+  return {
+    left: shiftX + x * zoom,
+    right: shiftX + (x + w) * zoom,
+    top: shiftY + y * zoom,
+  };
+}
+
+/** Where the details are, as the page placed them. */
+const panelAt = () => ({
+  left: parseFloat(el('panel').style.left),
+  top: parseFloat(el('panel').style.top),
+});
 
 function submit(formId: string, text: string) {
   const form = el<HTMLFormElement>(formId);
@@ -257,6 +277,25 @@ describe('the built-in Garden page', () => {
     expect(ground(update, { ...SHOP, tasks })).toEqual(before);
     expect(el('attention').hidden).toBe(false);
     expect(ground(update, SHOP)).toEqual(before);
+  });
+
+  it('shows the details beside the picked plant, and moves them with the view', () => {
+    const projects = Array.from({ length: 30 }, (_, p) => ({ id: `p${p}`, name: `P${p}` }));
+    const tasks = projects.map((project, p) => task(`T${p}`, { projectId: project.id }));
+    const { flush } = openPage({ version: 1, projects, tasks });
+    press('ArrowLeft');
+    expect(title()).toBe('T29');
+    for (const deltaY of [0, -100, 300]) {
+      el('garden').dispatchEvent(new WheelEvent('wheel', { deltaY, cancelable: true }));
+      roundRect.mockClear();
+      scale.mockClear();
+      translate.mockClear();
+      flush();
+      // happy-dom gives the details no size: right of the plant, 8px clear, level with its top.
+      const plant = pickedBox();
+      expect(panelAt().left).toBeCloseTo(plant.right + 8);
+      expect(panelAt().top).toBeCloseTo(Math.max(12, plant.top));
+    }
   });
 
   it('grows a plant taller with the lines its branch changed, up to 3000', () => {
