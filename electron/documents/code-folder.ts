@@ -12,7 +12,8 @@ import { inspectDocumentFolder, repoToplevel } from './setup.js';
 /** The folder as the filesystem names it, or as given when it cannot be resolved. */
 function real(folder: string): string {
   try {
-    return fs.realpathSync(folder);
+    // native expands Windows 8.3 short names (RUNNER~1) the way git reports them
+    return fs.realpathSync.native(folder);
   } catch {
     // Gone or unreadable: the caller finds no code in it either way.
     return path.resolve(folder);
