@@ -422,6 +422,44 @@ describe('the built-in Village page', () => {
     expect(ground(update, data)).toEqual(still);
   });
 
+  it('draws a small village bigger, to fill the window', () => {
+    const projects = Array.from({ length: 8 }, (_, p) => ({ id: `p${p}`, name: `P${p}` }));
+    const tasks = projects.flatMap((project, p) =>
+      [0, 1, 2].map((n) => task(`T${p}.${n}`, { id: `t${p}.${n}`, projectId: project.id })),
+    );
+    const { update, flush } = openPage({ version: 1, projects, tasks }, false, 2142, 1031);
+    const houseWidth = () => {
+      press('ArrowRight'); // the first hamlet
+      press('ArrowRight'); // its first house
+      outlines.length = 0;
+      flush();
+      const { left, right } = pickedOutline();
+      return right - left;
+    };
+    const crowded = houseWidth();
+    // Down to one house: the window has room to spare, so the house is drawn larger.
+    update({ version: 1, projects: projects.slice(0, 1), tasks: tasks.slice(0, 1) });
+    press('Escape');
+    expect(houseWidth()).toBeGreaterThan(crowded * 1.5);
+  });
+
+  it('keeps a task with many subtasks inside the window, even when drawn large', () => {
+    const subtasks = Array.from({ length: 9 }, (_, n) =>
+      task(`Sub ${n}`, { id: `s${n}`, parentId: 't1' }),
+    );
+    const data = {
+      version: 1,
+      projects: [{ id: 'p1', name: 'Shop' }],
+      tasks: [task('Big', { id: 't1' }), ...subtasks],
+    };
+    const { flush } = openPage(data, false, 1000, 800);
+    press('ArrowLeft'); // round to the last house
+    outlines.length = 0;
+    flush();
+    expect(title()).toBe('Sub 8');
+    expect(pickedOutline().right).toBeLessThanOrEqual(1000);
+  });
+
   it('goes on with a long hamlet in the next street, under a sign of its own', () => {
     const tasks = Array.from({ length: 12 }, (_, n) => task(`Long ${n}`, { id: `l${n}` }));
     const data = { version: 1, projects: [{ id: 'p1', name: 'Shop' }], tasks };

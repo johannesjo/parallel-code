@@ -59,7 +59,7 @@ A village in pixel art, seen from above as in an old role-playing game: each pro
 A new house is built at the end of its hamlet, and the hamlets after it slide along to make room. Each hamlet has a sign under the road with the project's name, and the tasks are named under the signs, as on the Skyline.
 
 - Click a house or a hamlet's sign for its details and actions, the same as on the Star map. For a finished house, **Finish…** is the leading action.
-- The hamlets line streets as wide as the window, one under the other; a hamlet too long for what is left of a street goes on in the next one, under its own sign. The village shrinks down to half its full size to show every street at once; beyond that it scrolls up and down: drag it, or use the scroll wheel. The arrow keys step through hamlets and houses and bring the one picked into view.
+- The hamlets line streets as wide as the window, one under the other; a hamlet too long for what is left of a street goes on in the next one, under its own sign. The village is drawn as large as the window allows, bigger while it is small, and shrinks to show every street at once; beyond the smallest size it scrolls up and down: drag it, or use the scroll wheel. The arrow keys step through hamlets and houses and bring the one picked into view.
 - `Esc` closes the details first, then the view.
 
 ## Writing one

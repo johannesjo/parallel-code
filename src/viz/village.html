@@ -220,9 +220,9 @@
       const ROAD = [FOOT + 1, FOOT + 9]; // the road in front of the houses, from and to
       const CROWN = 16; // over a roof: its smoke, and room to pick it
       const TALLEST = 29 + CROWN; // the town house: the view always makes room for it
-      const BELOW = 230; // screen pixels under the last street: the road, the signs, the names
+      const FOOTER = 30; // screen pixels at the bottom for the hint and the key
       const LABELS = 130; // screen pixels under a street's road taken by its signs and names
-      const ZOOM = [2, 4]; // screen pixels to a pixel of the art: never so small a house is a speck
+      const ZOOM = [2, 8]; // screen pixels to a pixel of the art: never a speck, and a few houses fill the window
       // Behind the houses, from near to far: each hamlet's square, the river, then fields,
       // pastures and woods in plots, as far as the window shows.
       const SQUARE = [-60, -40];
@@ -478,18 +478,21 @@
         const list = $('attention').getBoundingClientRect();
         const margin = Math.max(40, Math.min(list.right + 24, width / 3));
         const span = Math.max(width - margin - 40, 100);
-        const last = height - BELOW; // where the last street's front may be, at the lowest
         let pick = null;
         // Whole screen pixels to a pixel of the art: the art stays sharp. Largest first.
         for (let k = Math.floor(ZOOM[1] * dpr); k >= Math.ceil(ZOOM[0] * dpr); k--) {
           const zoom = k / dpr;
           const bodies = layout(span / zoom);
           const streets = Math.max(0, ...bodies.map((body) => body.row)) + 1;
-          const top = 40 + TALLEST * zoom; // the first street's front, at the highest
-          pick = { zoom, bodies, streets, top, step: pitch(zoom) };
-          if (top + (streets - 1) * pick.step * zoom <= last) break;
+          const top = TALLEST * zoom; // the first street's front, at the highest
+          // The last street's front, at the lowest: under it its road, signs and names, then the key.
+          const last = height - FOOTER - LABELS - ROAD[1] * zoom;
+          pick = { zoom, bodies, streets, top, last, step: pitch(zoom) };
+          // A task too wide for a whole street runs past its end: only fine at the smallest zoom.
+          const fitsAcross = bodies.every((body) => body.x + body.w <= span / zoom);
+          if (fitsAcross && top + (streets - 1) * pick.step * zoom <= last) break;
         }
-        const { zoom, bodies, streets, top, step } = pick;
+        const { zoom, bodies, streets, top, last, step } = pick;
         for (const body of bodies) body.y = body.row * step;
         const deep = (streets - 1) * step; // the last street's front, in world units
         const view = (last - top) / zoom; // how far the first street's front can move down
