@@ -43,6 +43,16 @@ export function TourNotes(props: {
   onImprove: (brief: string) => void;
 }): JSX.Element {
   const [copied, setCopied] = createSignal(false);
+  /** What the check against the code came to, where the notes do not already show it. */
+  const checked = (): string => {
+    if (!props.tour.codeChecked()) return '';
+    const leftOut = props.tour.unconfirmed();
+    // Said in place of "nothing found": the guide did find something, and it did not hold up.
+    if (leftOut > 0)
+      return `Checked against the code. Findings that could not be confirmed, and so are not shown: ${leftOut}.`;
+    const found = props.tour.notes().some((note) => note.kind === 'outdated');
+    return found ? '' : 'Checked against the code: nothing out of date found.';
+  };
   let timer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(timer));
 
@@ -61,10 +71,8 @@ export function TourNotes(props: {
   return (
     <>
       <h2 class="doc-tour-title">Notes for the doc</h2>
-      <Show
-        when={props.tour.codeChecked() && !props.tour.notes().some((n) => n.kind === 'outdated')}
-      >
-        <p class="doc-tour-origin">Checked against the code: nothing out of date found.</p>
+      <Show when={checked()}>
+        <p class="doc-tour-origin">{checked()}</p>
       </Show>
       <Show
         when={props.tour.notes().length > 0}

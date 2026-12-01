@@ -161,7 +161,8 @@ file, line and quoted line to `verify_tour_citations`
 (`electron/ipc/tour-citations.ts`), which reads only inside the worktree and
 answers with the line the quoted code is really on, or none. The quote has to be
 there as whole words: one that stops inside a name or a number is not on the line. A
-report or citation without a line is dropped. A tour written without the check does
+report or citation without a line is dropped, and the tour counts the reports left out
+(`unconfirmed`) for the notes to say so. A tour written without the check does
 not stand in for one asked to check; the other way round it does.
 
 The folder a check reads is `codeFolder` on the tour's options, not always the

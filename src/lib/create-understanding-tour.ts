@@ -21,7 +21,7 @@ import {
   compactSpine,
   renderFileTourContext,
 } from './understanding-prompt';
-import { verifiedOutdated, withVerifiedCitations } from './tour-citations';
+import { parseOutdatedClaims, verifiedOutdated, withVerifiedCitations } from './tour-citations';
 import {
   groundBranch,
   groundTour,
@@ -294,7 +294,9 @@ async function tourOf(
   );
   if (!checksCode(input)) return parsed;
   const against = { text: context, worktreePath: input.worktreePath };
-  return { ...parsed, outdated: await verifiedOutdated(text, against) };
+  const outdated = await verifiedOutdated(text, against);
+  // Counted, so a tour whose every finding was left out does not read as one that found nothing.
+  return { ...parsed, outdated, unconfirmed: parseOutdatedClaims(text).length - outdated.length };
 }
 
 export function createUnderstandingTour(options: UnderstandingTourOptions = {}) {

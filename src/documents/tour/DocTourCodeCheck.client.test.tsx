@@ -314,6 +314,23 @@ describe('the code check, on', () => {
     expect(balloon()?.textContent).toContain('Checked against the code: nothing out of date');
   });
 
+  // "Nothing found" would be wrong here: the guide found something, and the file did not bear it out.
+  it('says that a finding was left out, not that nothing was found', async () => {
+    const mounted = mount();
+    checkbox().input.click();
+    held = [null];
+    await play(mounted, tourJson([STALE_REPLAY]));
+    button('Notes for the doc: 0').click();
+    expect(balloon()?.textContent).not.toContain('nothing out of date');
+    expect(balloon()?.textContent).toContain('could not be confirmed, and so are not shown: 1');
+  });
+
+  it('says so beside the findings that did hold, too', async () => {
+    await playChecked();
+    button('Notes for the doc: 1').click();
+    expect(balloon()?.textContent).toContain('could not be confirmed, and so are not shown: 1');
+  });
+
   it('says of every note who raised it: the guide, your question, or you', async () => {
     await playChecked();
     button('Next').click();

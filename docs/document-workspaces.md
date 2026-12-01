@@ -255,7 +255,8 @@ the document.
     **Out of date**, with what the code says and the file and line. While it is on, an
     answer may also come from the code and names its file and line under the answer.
     Every file and line is looked up in the real file before it is shown: one that has
-    moved is shown where it is now, one that is not there is left out. It needs Claude
+    moved is shown where it is now, one that is not there is left out, and the notes
+    say how many findings were left out that way. It needs Claude
     Code or Codex under Settings → _Ask about code_. Ticking it has a tour that was
     written without the check written again; unticking it keeps the checked one.
     In a quick edit the code is read in the repository the original lies in, not in the

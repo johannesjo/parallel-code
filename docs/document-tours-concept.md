@@ -66,7 +66,8 @@ Built, for Markdown documents and whole HTML pages:
   the file and line it rests on, shown under the answer.
 - Every file and line is looked up in the real file before it is shown. A line that has moved is
   shown where it is now. One the file does not bear out is dropped, and an "out of date" note
-  with it.
+  with it; the notes say how many were dropped, so a check that could confirm nothing does not
+  read as one that found nothing.
 - Notes that last, in a document workspace: notes, unclear marks and ticks are saved beside the
   document's comments and offered again on the next tour of the same text, marked as coming from
   an earlier tour.

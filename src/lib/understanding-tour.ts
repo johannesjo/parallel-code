@@ -126,6 +126,8 @@ export interface UnderstandingTour {
    * verifiedOutdated(): each entry's file was found to hold the cited code.
    */
   outdated?: TourOutdated[];
+  /** How many more such findings the tour reported and the check left out: the document or the file did not bear them out. */
+  unconfirmed?: number;
 }
 
 export interface TourBranch {

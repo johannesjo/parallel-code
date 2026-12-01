@@ -434,6 +434,8 @@ export function createDocTour(options: DocTourOptions) {
     checksCode,
     /** Whether the tour on screen was checked against the code, whatever it found. */
     codeChecked: () => controller.tour()?.outdated !== undefined,
+    /** Findings of that check left out because the document or the file did not bear them out. */
+    unconfirmed: () => controller.tour()?.unconfirmed ?? 0,
     brief: () => buildBrief(tickedNotes()),
     tickedCount: () => tickedNotes().length,
   };
