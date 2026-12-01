@@ -586,7 +586,7 @@ export async function saveState(): Promise<void> {
     showPlans: store.showPlans,
     kanbanHideDetails: store.kanbanHideDetails || undefined,
     docTourCards: store.docTourCards || undefined,
-    changeTourFocus: store.changeTourFocus || undefined,
+    agentTourFocus: store.agentTourFocus || undefined,
     modelTaskNames: store.modelTaskNames,
     taskNameModel: store.taskNameModel,
     briefModel: store.briefModel,
@@ -820,7 +820,7 @@ interface LegacyPersistedState {
   showPlans?: unknown;
   kanbanHideDetails?: unknown;
   docTourCards?: unknown;
-  changeTourFocus?: unknown;
+  agentTourFocus?: unknown;
   modelTaskNames?: unknown;
   taskNameModel?: unknown;
   briefModel?: unknown;
@@ -1135,7 +1135,7 @@ export async function loadState(): Promise<void> {
       s.showPlans = typeof raw.showPlans === 'boolean' ? raw.showPlans : true;
       s.kanbanHideDetails = raw.kanbanHideDetails === true;
       s.docTourCards = raw.docTourCards === true;
-      s.changeTourFocus = raw.changeTourFocus === true;
+      s.agentTourFocus = raw.agentTourFocus === true;
       s.modelTaskNames = raw.modelTaskNames === true;
       s.taskNameModel = isTaskNameModelId(raw.taskNameModel)
         ? raw.taskNameModel

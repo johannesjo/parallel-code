@@ -2425,19 +2425,19 @@ describe('code Q&A model persistence', () => {
   });
 
   it('remembers which view each kind of tour was switched to', async () => {
-    mockInvoke.mockResolvedValueOnce(stateJson({ docTourCards: 'yes', changeTourFocus: 1 }));
+    mockInvoke.mockResolvedValueOnce(stateJson({ docTourCards: 'yes', agentTourFocus: 'on' }));
     await loadState();
-    // Unset or malformed, a plan plays on its text and a change beside its diff.
+    // Unset or malformed, a plan plays on its text and an agent's tour as cards.
     expect(store.docTourCards).toBe(false);
-    expect(store.changeTourFocus).toBe(false);
+    expect(store.agentTourFocus).toBe(false);
 
-    mockInvoke.mockResolvedValueOnce(stateJson({ docTourCards: true, changeTourFocus: true }));
+    mockInvoke.mockResolvedValueOnce(stateJson({ docTourCards: true, agentTourFocus: true }));
     await loadState();
     expect(store.docTourCards).toBe(true);
-    expect(store.changeTourFocus).toBe(true);
+    expect(store.agentTourFocus).toBe(true);
     const saved = await lastSaved();
     expect(saved.docTourCards).toBe(true);
-    expect(saved.changeTourFocus).toBe(true);
+    expect(saved.agentTourFocus).toBe(true);
   });
 
   it('keeps a chosen naming model and falls back to Haiku for an unknown one', async () => {

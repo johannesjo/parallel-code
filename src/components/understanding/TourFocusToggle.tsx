@@ -2,8 +2,9 @@ import { CollapseAltIcon } from '../icons';
 import { TourIconButton } from './TourIconButton';
 
 /**
- * Switches a tour between its cards and its focus view, where it plays over
- * what it explains with the rest dimmed. Pressed while the focus view is on.
+ * Switches a tour between its cards and its focus view, where it plays on
+ * what it explains: a plan on its text, an agent's beside the diff. Pressed
+ * while the focus view is on.
  */
 export function TourFocusToggle(props: {
   focus: boolean;

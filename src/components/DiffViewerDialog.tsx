@@ -6,6 +6,7 @@ import {
   createUniqueId,
   onCleanup,
   untrack,
+  type JSX,
 } from 'solid-js';
 import { Dialog } from './Dialog';
 import { errMessage } from '../lib/log';
@@ -40,10 +41,10 @@ import type { ReviewAnnotation } from './review-types';
 import type { CommitInfo } from '../ipc/types';
 import type { GitIsolationMode } from '../store/types';
 import { ChangeTour } from './ChangeTour';
-import { ChangeTourFocus, FOCUS_CARD_ROOM, type FocusLines } from './ChangeTourFocus';
 import { createChangeTour, type ChangeTourController } from '../lib/create-change-tour';
 import type { TourLocation } from '../lib/change-tour';
-import { setChangeTourFocus, store, updateTaskNotes } from '../store/store';
+import type { TourRef } from '../lib/understanding-tour';
+import { store, updateTaskNotes } from '../store/store';
 
 /** Pause after the last keystroke before the diff search re-highlights. */
 const SEARCH_DEBOUNCE_MS = 150;
@@ -83,6 +84,16 @@ interface DiffViewerDialogProps {
   gitIsolation?: GitIsolationMode;
   /** Optional structured-finding source. Providers capture their own repository context. */
   findingProvider?: QualityFindingProvider;
+  /**
+   * Another tour played beside the diff in the change tour's place, such as an
+   * agent's: its card, and the places the card on screen is about, of which
+   * the first the diff has is brought up.
+   */
+  focusTour?: {
+    refs: () => TourRef[];
+    /** `show` brings a place up in the diff; false when the diff lacks its file. */
+    card: (show: (ref: TourRef) => boolean) => JSX.Element;
+  };
 }
 
 /** Compile review annotations into a prompt string for the agent. */
@@ -160,6 +171,7 @@ export function DiffViewerDialog(props: DiffViewerDialogProps) {
             onCommitNavigate={props.onCommitNavigate}
             gitIsolation={props.gitIsolation}
             findingProvider={props.findingProvider}
+            focusTour={props.focusTour}
           />
         </Show>
       </Dialog>
@@ -190,12 +202,8 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
   onCleanup(() => clearTimeout(searchTimer));
   const [activeFilePath, setActiveFilePath] = createSignal<string | null>(null);
   const [tourOpen, setTourOpen] = createSignal(false);
-  // With no stop to light (a rework generating, cancelled or failed) the tour waits in
-  // the sidebar, where its progress, error and Retry sit beside the file list.
-  const tourFocus = () => tourOpen() && store.changeTourFocus && props.tour.stops().length > 0;
-  /** The lines the tour last brought up, which the focus view lights. */
-  const [focusLines, setFocusLines] = createSignal<FocusLines>();
-  const [diffPane, setDiffPane] = createSignal<HTMLDivElement>();
+  /** A tour's card sits above the file list: the change tour's, or one handed in. */
+  const tourBeside = () => tourOpen() || props.focusTour !== undefined;
   const [showAllChanges, setShowAllChanges] = createSignal(false);
   const stepFiles = createMemo(
     () =>
@@ -214,35 +222,29 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
     const { filePath } = location;
     setActiveFilePath(filePath);
     const file = parsedFiles().find((entry) => entry.path === filePath);
-    const side = file?.status === 'D' ? 'old' : 'new';
-    setFocusLines({ filePath, line: location.line, endLine: location.endLine, side });
     review.setScrollTarget({
       filePath,
       startLine: location.line,
       ...(location.endLine !== undefined && { endLine: location.endLine }),
-      side,
+      side: file?.status === 'D' ? 'old' : 'new',
     });
   }
 
-  const changeTour = () => (
-    <ChangeTour
-      tour={props.tour}
-      worktreePath={props.worktreePath}
-      onNavigate={navigateTour}
-      onFinish={() => {
-        props.tour.navigate(0);
-        props.onClose();
-      }}
-      focus={store.changeTourFocus}
-      onFocusChange={(focus) => {
-        setChangeTourFocus(focus);
-        // The card is rebuilt in its new place, so focus would drop with the old toggle.
-        containerRef
-          ?.querySelector<HTMLElement>('.change-tour button[aria-label="Focus view"]')
-          ?.focus();
-      }}
-    />
-  );
+  /** Brings a place another tour points at up in the diff; false when the diff lacks its file. */
+  function showRef(ref: TourRef): boolean {
+    if (!parsedFiles().some((file) => file.path === ref.filePath)) return false;
+    if (ref.line !== undefined) navigateTour({ ...ref, line: ref.line });
+    else setActiveFilePath(ref.filePath);
+    return true;
+  }
+
+  // The same places handed again, as when an answer lands under the card, keep the reader's pick.
+  const focusRefs = createMemo(() => props.focusTour?.refs(), undefined, { equals: sameRefs });
+  // Each card of the other tour brings up the first of its places the diff has.
+  createEffect(() => {
+    const refs = focusRefs();
+    if (refs && !loading()) untrack(() => refs.some(showRef));
+  });
 
   // Findings can point outside the current step. Reveal their file rather than
   // leaving the review sidebar's navigation aimed at a hidden diff.
@@ -551,11 +553,10 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
         <aside
           class="diff-viewer-sidebar"
           style={{
-            width: tourOpen() ? '380px' : '300px',
+            width: tourBeside() ? '380px' : '300px',
             'min-width': '240px',
-            'max-width': tourOpen() ? '40vw' : '34vw',
-            // Hidden, not removed, so the file list keeps its state for the way back.
-            display: tourFocus() ? 'none' : 'flex',
+            'max-width': tourBeside() ? '40vw' : '34vw',
+            display: 'flex',
             'flex-direction': 'column',
             background: theme.taskContainerBg,
             'overflow-y': 'auto',
@@ -563,7 +564,20 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
             'flex-shrink': '0',
           }}
         >
-          <Show when={tourOpen() && !tourFocus() && !loading() && !error()}>{changeTour()}</Show>
+          <Show when={tourOpen() && !loading() && !error()}>
+            <ChangeTour
+              tour={props.tour}
+              worktreePath={props.worktreePath}
+              onNavigate={navigateTour}
+              onFinish={() => {
+                props.tour.navigate(0);
+                props.onClose();
+              }}
+            />
+          </Show>
+          {/* Kept through reloads and a failed load: rebuilt, it would drop what the reader
+              was doing in it, and its way back to the cards would go with it. */}
+          <Show when={props.focusTour}>{(tour) => tour().card(showRef)}</Show>
           <div
             style={{
               padding: '8px 10px',
@@ -668,15 +682,7 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
           </Show>
         </aside>
 
-        <div
-          ref={setDiffPane}
-          style={{
-            flex: '1',
-            overflow: 'hidden',
-            // Room beside the lines for the tour's card, which floats over it.
-            'padding-right': tourFocus() ? `${FOCUS_CARD_ROOM}px` : undefined,
-          }}
-        >
+        <div style={{ flex: '1', overflow: 'hidden' }}>
           <Show when={loading()}>
             <div
               style={{
@@ -717,17 +723,21 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
               }}
             />
           </Show>
-          <Show when={tourFocus() && !loading() && !error() && diffPane()}>
-            {(pane) => (
-              <ChangeTourFocus pane={pane()} scroller={() => diffScrollRef} lines={focusLines()}>
-                {changeTour()}
-              </ChangeTourFocus>
-            )}
-          </Show>
         </div>
 
         <ReviewSidebarPanel />
       </div>
     </div>
+  );
+}
+
+function sameRefs(a: TourRef[] | undefined, b: TourRef[] | undefined): boolean {
+  if (!a || !b) return a === b;
+  return (
+    a.length === b.length &&
+    a.every(
+      (ref, i) =>
+        ref.filePath === b[i]?.filePath && ref.line === b[i]?.line && ref.endLine === b[i]?.endLine,
+    )
   );
 }

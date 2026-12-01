@@ -123,10 +123,11 @@ Not built:
 2. **One tour for documents.** A document or a plan is toured on its own text everywhere: in a
    document workspace on the page being worked on, in a task in a read-only view of it. A code
    change has its tour beside the diff already. Cards remain for what has no page to play on: a
-   code file's tour, an agent's, and a saved one. In a task the reader can still switch a plan or
-   document tour to cards and back: it is one tour in two views, so nothing is generated again,
-   and the choice is remembered. A code change's tour can likewise play over the diff, the rest
-   dimmed, in a focus view.
+   code file's tour, an agent's, and a saved one; an agent's can also play beside the task's
+   diff, in the change tour's place, bringing up the lines it names there. In a task the reader
+   can still switch a plan or document tour to cards and back: it is one tour in two views, so
+   nothing is generated again, and the choice is remembered. A code change's tour has one view:
+   a full-screen take over the diff added little to the card beside it, so it was dropped.
 3. **Notes are automatic.** A question the document could not answer becomes a note that is
    ticked for the rewrite and can be unticked. One the document answers elsewhere is listed
    unticked. The reader stays in charge at review time, where each change is kept or discarded.

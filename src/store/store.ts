@@ -175,7 +175,7 @@ export {
   setShowPlans,
   setKanbanHideDetails,
   setDocTourCards,
-  setChangeTourFocus,
+  setAgentTourFocus,
   setShowPromptInput,
   setModelTaskNames,
   setTaskNameModel,

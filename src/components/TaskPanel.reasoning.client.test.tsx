@@ -21,6 +21,7 @@ import {
   setActiveTask,
   referenceTourCard,
   setDocTourCards,
+  setAgentTourFocus,
 } from '../store/store';
 import { GIST_LABEL } from '../lib/understanding-tour';
 import type { Task } from '../store/types';
@@ -70,6 +71,7 @@ vi.mock('../store/store', () => {
     agentEnvFiles: {},
     showCards: true,
     docTourCards: false,
+    agentTourFocus: false,
     pendingAction: null as unknown,
   });
   pending.set = (action: unknown) => setStore('pendingAction', action);
@@ -109,6 +111,7 @@ vi.mock('../store/store', () => {
     toggleFocusMode: (on?: boolean) => setStore('focusMode', on ?? !store.focusMode),
     setShowCards: (on: boolean) => setStore('showCards', on),
     setDocTourCards: (on: boolean) => setStore('docTourCards', on),
+    setAgentTourFocus: (on: boolean) => setStore('agentTourFocus', on),
     // One card stands in for all of them, so cards follow the master switch.
     enabledCards: () => (store.showCards ? [{ id: 'notes', slots: [] }] : []),
     isTaskPromptInputShown: (task?: { promptInputRevealed?: boolean }) =>
@@ -199,6 +202,7 @@ vi.mock('./DiffViewerDialog', () => ({
       <button class="test-diff-close" onClick={() => props.onClose()}>
         Close
       </button>
+      {props.focusTour?.card(() => false)}
     </div>
   ),
 }));
@@ -256,9 +260,9 @@ vi.mock('./UnderstandingTourDialog', () => ({
       >
         file-0.ts:12
       </button>
-      <Show when={props.onFocusView}>
-        {(toFocus) => (
-          <button class="test-understanding-focus" onClick={() => toFocus()()}>
+      <Show when={props.focusView}>
+        {(view) => (
+          <button class="test-understanding-focus" onClick={() => view().open()}>
             Focus view
           </button>
         )}
@@ -358,6 +362,7 @@ afterEach(() => {
   dispose?.();
   toggleFocusMode(false);
   setDocTourCards(false);
+  setAgentTourFocus(false);
   setTaskFocusedPanel('task', 'prompt');
   document.body.replaceChildren();
   channels.length = 0;
@@ -831,6 +836,46 @@ it('opens a tour the agent published and keeps it reachable after closing', () =
   click('.test-agent-tour');
   expect(tourState().open).toBe('true');
   expect(tourState().gist).toBe('Retries hide the failure');
+});
+
+it('plays an agent tour beside the diff when switched there, and opens it there next time', () => {
+  const card = { label: 'KEY DECISION', title: 'One idea', body: 'Body text.' };
+  const payload = {
+    subject: 'the retry bug',
+    gist: { ...card, title: 'Retries hide the failure' },
+    cards: [card],
+  };
+  const { setTask, click, tourState, container } = mountPlanTask();
+  const diff = () => expectDefined(container.querySelector<HTMLElement>('.test-diff')).dataset;
+  const focusCard = () => container.querySelector('.test-diff [aria-label="Agent tour"]');
+
+  setTask('agentTour', { revision: 1, payload });
+  expect(tourState().open).toBe('true');
+  click('.test-understanding-focus');
+  // One tour, another view: the cards step aside for the whole diff, the card beside it.
+  expect(store.agentTourFocus).toBe(true);
+  expect(tourState().open).toBe('false');
+  expect(diff().open).toBe('true');
+  // All changes, no file picked: the empty target leaves no attribute behind.
+  expect(diff().file ?? '').toBe('');
+  expect(focusCard()?.querySelector('.understanding-card-title')?.textContent).toBe(
+    'Retries hide the failure',
+  );
+
+  click('.test-diff [aria-label="Focus view"]');
+  expect(store.agentTourFocus).toBe(false);
+  expect(tourState().open).toBe('true');
+  expect(diff().open).toBe('false');
+
+  // Closing the diff ends the tour; the next one opens beside the diff straight away.
+  click('.test-understanding-focus');
+  click('.test-diff-close');
+  expect(diff().open).toBe('false');
+  expect(tourState().open).toBe('false');
+  click('.test-agent-tour');
+  expect(diff().open).toBe('true');
+  expect(focusCard()).not.toBeNull();
+  expect(tourState().open).toBe('false');
 });
 
 it('opens a published tour reference to a changed file in the task diff at its line', () => {

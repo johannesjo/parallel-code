@@ -111,10 +111,8 @@
 /* ---- balloon ---- */
 
 /* The app's tour card, in the theme's colours. Its border and shadow lift it
-   off the dimmed document under it, whatever colours that page brings. The
-   change tour's card over a diff is lifted the same way. */
-.doc-tour-balloon,
-.change-tour-balloon {
+   off the dimmed document under it, whatever colours that page brings. */
+.doc-tour-balloon {
   position: fixed;
   top: 0;
   left: 0;
@@ -134,33 +132,17 @@
 }
 
 /* The corner the leader line leaves from is squared, like a speech balloon's tail. */
-:is(.doc-tour-balloon, .change-tour-balloon)[data-side='right'],
-:is(.doc-tour-balloon, .change-tour-balloon)[data-side='below'] {
+.doc-tour-balloon[data-side='right'],
+.doc-tour-balloon[data-side='below'] {
   border-top-left-radius: 4px;
 }
 
-:is(.doc-tour-balloon, .change-tour-balloon)[data-side='left'] {
+.doc-tour-balloon[data-side='left'] {
   border-top-right-radius: 4px;
 }
 
-:is(.doc-tour-balloon, .change-tour-balloon)[data-side='above'] {
+.doc-tour-balloon[data-side='above'] {
   border-bottom-left-radius: 4px;
-}
-
-/* The change tour keeps its own layout inside: its card scrolls, its
-   question bar and buttons stay in reach at the bottom. */
-.change-tour-balloon {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  padding: 0;
-}
-
-.change-tour-balloon > .change-tour {
-  flex-shrink: 1;
-  max-height: none;
-  border: none;
-  background: none;
 }
 
 .doc-tour-balloon button,

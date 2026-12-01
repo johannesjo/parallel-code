@@ -7,9 +7,10 @@ import { DiffViewerDialog } from './DiffViewerDialog';
 import { ChangeTourButton } from './ChangeTourButton';
 import { createChangeTour, type ChangeTourController } from '../lib/create-change-tour';
 import type { TourStop } from '../lib/change-tour';
+import type { TourRef } from '../lib/understanding-tour';
 import type { ChangedFile } from '../ipc/types';
 import { useReview } from './ReviewProvider';
-import { setChangeTourFocus, store, updateTaskNotes } from '../store/store';
+import { store, updateTaskNotes } from '../store/store';
 import type { Task } from '../store/types';
 
 const channels = vi.hoisted(
@@ -36,14 +37,12 @@ vi.mock('../store/store', async () => {
     askCodeProvider: 'claude',
     agentEnvFiles: {},
     tasks: {} as Record<string, Pick<Task, 'id' | 'notes'>>,
-    changeTourFocus: false,
   });
   return {
     store,
     updateTaskNotes: vi.fn((id: string, notes: string) => {
       setStore('tasks', id, { id, notes });
     }),
-    setChangeTourFocus: (focus: boolean) => setStore('changeTourFocus', focus),
   };
 });
 vi.mock('./Dialog', () => ({
@@ -86,7 +85,6 @@ vi.mock('./ScrollingDiffView', async (importOriginal) => {
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
-  setChangeTourFocus(false);
   document.body.replaceChildren();
   vi.clearAllMocks();
   vi.restoreAllMocks();
@@ -94,10 +92,6 @@ afterEach(() => {
 });
 
 const diff = 'diff --git a/first.ts b/first.ts\n@@ -1 +1 @@\n-old\n+new\n';
-function expectButton(button: HTMLButtonElement | null): HTMLButtonElement {
-  if (!button) throw new Error('Missing button');
-  return button;
-}
 function mount(background = false, rawDiff = diff) {
   vi.mocked(invoke).mockImplementation(async (channel) =>
     channel === IPC.GetAllFileDiffs
@@ -279,97 +273,112 @@ it('focuses both views on each step, can reveal all changes, and finishes withou
   await vi.waitFor(() => expect(displayedPaths()).toEqual(['first.ts', 'related.ts']));
   expect(channels).toHaveLength(1);
 });
-it('plays the tour over the diff in the focus view, and opens it there next time', async () => {
-  const { host, setTarget } = mount(true);
-  const tourPanel = () => host.querySelector('[aria-label="Guided change tour"]');
-  const focusToggle = () =>
-    expectButton(host.querySelector<HTMLButtonElement>('button[aria-label="Focus view"]'));
-  host.querySelector('button')?.click();
-  await vi.waitFor(() => expect(channels).toHaveLength(1));
-  complete();
-  host.querySelector('button')?.click();
-  await vi.waitFor(() => expect(tourPanel()).not.toBeNull());
-  expect(host.querySelector('aside')?.contains(tourPanel())).toBe(true);
-
-  focusToggle().click();
-  // The card leaves the sidebar, which steps out of the way, and floats over the diff.
-  expect(store.changeTourFocus).toBe(true);
-  expect(host.querySelector('aside')?.style.display).toBe('none');
-  expect(tourPanel()?.parentElement?.classList.contains('change-tour-balloon')).toBe(true);
-  expect(tourPanel()?.querySelector('h2')?.textContent).toBe('Behavior');
-  expect(focusToggle().getAttribute('aria-pressed')).toBe('true');
-  expect(channels).toHaveLength(1);
-
-  setTarget(null);
-  host.querySelector('button')?.click();
-  await vi.waitFor(() => expect(tourPanel()).not.toBeNull());
-  expect(tourPanel()?.parentElement?.classList.contains('change-tour-balloon')).toBe(true);
-
-  focusToggle().click();
-  expect(store.changeTourFocus).toBe(false);
-  expect(host.querySelector('aside')?.style.display).toBe('flex');
-  expect(host.querySelector('aside')?.contains(tourPanel())).toBe(true);
-  expect(host.querySelector('.change-tour-balloon')).toBeNull();
-});
-it('plays a tour without a stop in the sidebar, so a cancelled rework in the focus view is not a dead end', async () => {
-  const { host, tour } = mount(true);
-  const tourPanel = () => host.querySelector('[aria-label="Guided change tour"]');
-  host.querySelector('button')?.click();
-  await vi.waitFor(() => expect(channels).toHaveLength(1));
-  complete();
-  host.querySelector('button')?.click();
-  await vi.waitFor(() => expect(tourPanel()).not.toBeNull());
-  host.querySelector<HTMLButtonElement>('button[aria-label="Focus view"]')?.click();
-  expect(tourPanel()?.parentElement?.classList.contains('change-tour-balloon')).toBe(true);
-
-  tour.rework('Focus on error handling');
-  await vi.waitFor(() => expect(channels).toHaveLength(2));
-  // Regenerating: the card and the file list are back beside the diff, nothing lit.
-  expect(host.querySelector('aside')?.style.display).toBe('flex');
-  expect(host.querySelector('aside')?.contains(tourPanel())).toBe(true);
-  expect(host.querySelector('.change-tour-balloon')).toBeNull();
-
-  host.querySelector<HTMLButtonElement>('button[aria-label="Cancel generation"]')?.click();
-  expect(host.querySelector('aside')?.style.display).toBe('flex');
-  expect(store.changeTourFocus).toBe(true);
-
-  tour.retry();
-  await vi.waitFor(() => expect(channels).toHaveLength(3));
-  channels[2].onmessage?.({
-    type: 'chunk',
-    text: JSON.stringify({
-      stops: [
-        {
-          title: 'Reworked',
-          explanation: 'Again.',
-          locations: [{ filePath: 'first.ts', line: 1 }],
-        },
-      ],
-    }),
-  });
-  channels[2].onmessage?.({ type: 'done', exitCode: 0 });
-  // The reader's choice stands: the new tour plays in the focus view again.
-  await vi.waitFor(() =>
-    expect(tourPanel()?.parentElement?.classList.contains('change-tour-balloon')).toBe(true),
+it('plays another tour beside the diff in place of the change tour, bringing up only places the diff has', async () => {
+  const raw = diff + diff.replaceAll('first.ts', 'second.ts');
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.GetAllFileDiffs
+      ? raw
+      : channel === IPC.GetFileDiff
+        ? { newContent: '' }
+        : undefined,
   );
-  expect(tourPanel()?.querySelector('h2')?.textContent).toBe('Reworked');
-});
-it('keeps keyboard focus on the tour as it switches between the two views', async () => {
-  const { host } = mount(true);
-  const focusToggle = () =>
-    expectButton(host.querySelector<HTMLButtonElement>('button[aria-label="Focus view"]'));
-  host.querySelector('button')?.click();
-  await vi.waitFor(() => expect(channels).toHaveLength(1));
-  complete();
-  host.querySelector('button')?.click();
-  await vi.waitFor(() => expect(host.querySelector('.change-tour')).not.toBeNull());
+  const [refs, setRefs] = createSignal<TourRef[]>([
+    { filePath: 'notes.md' },
+    { filePath: 'first.ts', line: 1 },
+  ]);
+  let show!: (ref: TourRef) => boolean;
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <DiffViewerDialog
+        scrollToFile=""
+        worktreePath="/repo"
+        taskId="task"
+        onClose={vi.fn()}
+        focusTour={{
+          refs,
+          card: (showRef) => {
+            show = showRef;
+            return <article data-testid="agent-card">Agent card</article>;
+          },
+        }}
+      />
+    ),
+    host,
+  );
+  const card = () => host.querySelector('[data-testid="agent-card"]');
+  const navigation = () =>
+    JSON.parse(
+      host.querySelector<HTMLElement>('[data-testid="diff-target"]')?.dataset.navigation ?? 'null',
+    );
+  await vi.waitFor(() => expect(card()).not.toBeNull());
 
-  for (const pressed of ['true', 'false']) {
-    focusToggle().focus();
-    focusToggle().click();
-    expect(focusToggle().getAttribute('aria-pressed')).toBe(pressed);
-    expect(document.activeElement).toBe(focusToggle());
-  }
+  // The card takes the change tour's place, with the file list under it: every
+  // changed file, not one step's (the mock prints only a narrowed list).
+  const aside = host.querySelector('aside');
+  expect(aside?.contains(card())).toBe(true);
+  expect(aside?.style.display).toBe('flex');
+  expect(aside?.style.width).toBe('380px');
+  expect(aside?.querySelector('[data-testid="file-list"]')?.textContent).toBe('');
+  // The first place the diff has: notes.md is not among the changes.
+  await vi.waitFor(() =>
+    expect(navigation()).toMatchObject({ filePath: 'first.ts', startLine: 1, side: 'new' }),
+  );
+
+  setRefs([{ filePath: 'elsewhere.ts', line: 3 }]);
+  expect(show({ filePath: 'elsewhere.ts', line: 3 })).toBe(false);
+  expect(show({ filePath: 'second.ts', line: 1 })).toBe(true);
+  expect(navigation()).toMatchObject({ filePath: 'second.ts', startLine: 1 });
+
+  // The reader's pick stands while the card's places stay the same, as when an
+  // answer lands under the card and its refs are handed again.
+  const places = () => [
+    { filePath: 'first.ts', line: 1 },
+    { filePath: 'second.ts', line: 1 },
+  ];
+  setRefs(places());
+  await vi.waitFor(() => expect(navigation()).toMatchObject({ filePath: 'first.ts' }));
+  expect(show({ filePath: 'second.ts', line: 1 })).toBe(true);
+  setRefs(places());
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(navigation()).toMatchObject({ filePath: 'second.ts', startLine: 1 });
+});
+it("keeps the other tour's card through reloads and a diff that fails to load", async () => {
+  let fail = false;
+  vi.mocked(invoke).mockImplementation(async (channel) => {
+    if (channel !== IPC.GetAllFileDiffs)
+      return channel === IPC.GetFileDiff ? { newContent: '' } : undefined;
+    if (fail) throw new Error('git is unavailable');
+    return diff;
+  });
+  const [target, setTarget] = createSignal('');
+  const card = vi.fn(() => <article data-testid="agent-card">Agent card</article>);
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <DiffViewerDialog
+        scrollToFile={target()}
+        worktreePath="/repo"
+        taskId="task"
+        onClose={vi.fn()}
+        focusTour={{ refs: () => [], card }}
+      />
+    ),
+    host,
+  );
+  const shown = () => host.querySelector('aside [data-testid="agent-card"]');
+  await vi.waitFor(() => expect(host.querySelector('[data-testid="diff-target"]')).not.toBeNull());
+  expect(shown()).not.toBeNull();
+
+  // Rebuilt, the card would lose what the reader was doing in it.
+  fail = true;
+  setTarget('first.ts');
+  await vi.waitFor(() => expect(host.textContent).toContain('git is unavailable'));
+  // Its way back to the cards stays in reach.
+  expect(shown()).not.toBeNull();
+  expect(card).toHaveBeenCalledOnce();
 });
 it('does not show a duplicate tour control in the ordinary changes overlay', async () => {
   const { host } = mount();

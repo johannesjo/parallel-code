@@ -6,10 +6,8 @@ import { dismissPinnedBubbles, registerDocumentTour } from '../workspace-ui';
 import type { DocTour } from './create-doc-tour';
 import { EDGE, RAIL_WIDTH, createTourFrame } from './create-tour-frame';
 import { APP_PARTS } from './passage';
-import { px } from './placement';
 import { TourBalloon } from './TourBalloon';
 import { TourRail } from './TourRail';
-import { TourSpotlight } from './TourSpotlight';
 
 /** Matches `--motion-fast`: a balloon with something new in it fades in. */
 const FADE_MS = 120;
@@ -114,6 +112,7 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
     ),
   );
 
+  const px = (value: number) => `${value}px`;
   /** Room for the balloon in the pane, beside the route and clear of the edges; unknown until it is measured. */
   const room = () => {
     const pane = frame()?.pane;
@@ -126,7 +125,50 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
   return (
     <Portal mount={props.mount}>
       <div class="doc-tour">
-        <TourSpotlight frame={frame()} />
+        <Show when={frame()}>
+          {(f) => (
+            <div
+              class="doc-tour-scrim"
+              style={{
+                left: px(f().pane.left),
+                top: px(f().pane.top),
+                width: px(f().pane.right - f().pane.left),
+                height: px(f().pane.bottom - f().pane.top),
+              }}
+            >
+              <Show when={f().spot}>
+                {(spot) => (
+                  <div
+                    class="doc-tour-hole"
+                    style={{
+                      transform: `translate(${px(spot().left - f().pane.left)}, ${px(spot().top - f().pane.top)})`,
+                      width: px(spot().right - spot().left),
+                      height: px(spot().bottom - spot().top),
+                    }}
+                  />
+                )}
+              </Show>
+            </div>
+          )}
+        </Show>
+        <svg class="doc-tour-leader" aria-hidden="true">
+          {/* Hidden, not removed: showing it again replays the draw, a scroll does not. */}
+          <g style={{ display: frame()?.leader ? undefined : 'none' }}>
+            <path pathLength="1" d={frame()?.leader?.path ?? ''} />
+            <circle
+              class="doc-tour-ring"
+              r="5.5"
+              cx={frame()?.leader?.end.x}
+              cy={frame()?.leader?.end.y}
+            />
+            <circle
+              class="doc-tour-dot"
+              r="2"
+              cx={frame()?.leader?.end.x}
+              cy={frame()?.leader?.end.y}
+            />
+          </g>
+        </svg>
         <section
           ref={balloon}
           class="doc-tour-balloon"

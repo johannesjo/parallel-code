@@ -39,11 +39,11 @@ that the reader can dive in and out of, keep, and hand to the agent.
 
 ## Saving and reopening
 
-**Save tour** (save icon) writes the tour, with every answer, to
+**Save tour** (in the tour's **More tour actions** menu) writes the tour, with every answer, to
 `<subject>.tour.md` at the root of the task's worktree. A first save never
 overwrites: an existing file of that name moves the tour to `-2`, `-3` and so on.
-After that, each new answer updates the same file. In place of the icon, a quiet
-line says **Saving…**, **Saved · name** (press it to open the file on the
+After that, each new answer updates the same file, and a quiet line in the top
+row says **Saving…**, **Saved · name** (press it to open the file on the
 canvas) or, when an update failed, **Not saved · Retry**, which writes the
 answers the file is missing. The file is an ordinary
 untracked file: commit it to keep it with the branch, or it goes when the
@@ -110,7 +110,7 @@ to find, and the backend refuses one that does not.
 
 ## Referencing a card in the chat
 
-**Reference in chat** (@ icon) closes the tour and appends the card on screen to
+**Reference in chat** (in the same menu) closes the tour and appends the card on screen to
 the task's prompt draft: the tour, the titles above it, the question it answers,
 its content and, when saved, the file to read for the rest. Nothing is sent until
 the user sends it. Reopening the tour keeps the reader's place.
@@ -196,9 +196,10 @@ The concept behind it, and what of it is still open, is in
 ## Not done yet
 
 - Editing cards or the outline in the app; the saved file can be edited instead.
-- Saving, reworking or copying a tour played on a document or plan. Those live in
-  the dialog, which a task's plan or document no longer opens; a `.tour.md` saved
-  earlier still opens there.
+- Saving, reworking or copying a tour while it plays on a document or plan. Those
+  live in the card view: in a task, a plan or document tour switched to cards can
+  be saved and copied, but not reworked; a document workspace's tour has no card
+  view. A `.tour.md` saved earlier still opens as cards.
 - Carrying a document's saved notes over to a changed text. They are offered for the
   text they were raised on and replaced by the next note on the new one.
 - Showing the route before a tour after a restart or in a newly opened document view.

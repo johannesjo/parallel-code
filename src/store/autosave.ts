@@ -37,7 +37,7 @@ function structuralSnapshot(): string {
     showPlans: store.showPlans,
     kanbanHideDetails: store.kanbanHideDetails,
     docTourCards: store.docTourCards,
-    changeTourFocus: store.changeTourFocus,
+    agentTourFocus: store.agentTourFocus,
     preferUiMode: store.preferUiMode,
     disableClaudeUiMode: store.disableClaudeUiMode,
     defaultSkipPermissions: store.defaultSkipPermissions,

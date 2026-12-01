@@ -179,9 +179,9 @@ export function setDocTourCards(cards: boolean): void {
   setStore('docTourCards', cards);
 }
 
-/** Remembers whether the change tour plays over the diff or beside it. */
-export function setChangeTourFocus(focus: boolean): void {
-  setStore('changeTourFocus', focus);
+/** Remembers whether an agent's tour plays beside the diff or as cards. */
+export function setAgentTourFocus(focus: boolean): void {
+  setStore('agentTourFocus', focus);
 }
 
 export function setModelTaskNames(enabled: boolean): void {
