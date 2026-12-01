@@ -68,14 +68,14 @@ let cleanup = () => {};
 afterEach(() => cleanup());
 
 /** Runs the page as the frame does: its markup and styles in the document, then its script. */
-function openPage(data: unknown = SHOP, motion = false, width = 800) {
+function openPage(data: unknown = SHOP, motion = false, width = 800, height = 600) {
   document.head.innerHTML = parsed.head.innerHTML;
   document.body.innerHTML = parsed.body.innerHTML;
   saved = 0;
   // happy-dom lays nothing out; the village needs a size to fit itself into.
   Object.defineProperties(el('village'), {
     clientWidth: { get: () => width },
-    clientHeight: { get: () => 600 },
+    clientHeight: { get: () => height },
   });
   const frames: FrameRequestCallback[] = [];
   const flush = (time = performance.now()) =>
@@ -396,30 +396,90 @@ describe('the built-in Village page', () => {
     expect(shows('failed')).toEqual(['embers']);
   });
 
-  it('walks along a village wider than the window, and to a house picked by keyboard', () => {
+  it('lays the hamlets out in streets under each other when one street is not wide enough', () => {
+    const projects = Array.from({ length: 8 }, (_, p) => ({ id: `p${p}`, name: `P${p}` }));
+    const tasks = projects.map((project, p) => task(`T${p}`, { projectId: project.id }));
+    const data = { version: 1, projects, tasks };
+    const { update, flush } = openPage(data, false, 800, 900);
+    const outlineOf = (steps: number) => {
+      Array.from({ length: steps }, () => press('ArrowRight'));
+      translate.mockClear();
+      outlines.length = 0;
+      flush();
+      return pickedOutline();
+    };
+    press('ArrowRight'); // P0
+    const first = outlineOf(1);
+    expect(title()).toBe('T0');
+    const last = outlineOf(14);
+    expect(title()).toBe('T7');
+    // Further down the window, and both in it: the whole village shows at once.
+    expect(last.top).toBeGreaterThan(first.top + 100);
+    expect(last.top).toBeLessThan(900);
+    const still = ground(update, data);
+    el('village').dispatchEvent(new WheelEvent('wheel', { deltaY: 300, cancelable: true }));
+    flush();
+    expect(ground(update, data)).toEqual(still);
+  });
+
+  it('goes on with a long hamlet in the next street, under a sign of its own', () => {
+    const tasks = Array.from({ length: 12 }, (_, n) => task(`Long ${n}`, { id: `l${n}` }));
+    const data = { version: 1, projects: [{ id: 'p1', name: 'Shop' }], tasks };
+    const { update, flush } = openPage(data, false, 800, 900);
+    fillText.mockClear();
+    update(data);
+    const written = fillText.mock.calls.map(([text]) => String(text));
+    expect(written).toContain('Shop');
+    expect(written).toContain('Shop (continued)');
+    // One stop per hamlet: from the last house the arrow keys go round to its start.
+    press('ArrowLeft');
+    expect(title()).toBe('Long 11');
+    press('ArrowRight');
+    expect(title()).toBe('Shop');
+    // The houses after the break stand on a street further down.
+    const outlineOf = () => {
+      translate.mockClear();
+      outlines.length = 0;
+      flush();
+      return pickedOutline();
+    };
+    press('ArrowRight');
+    const first = outlineOf().top;
+    press('ArrowLeft');
+    press('ArrowLeft');
+    expect(title()).toBe('Long 11');
+    expect(outlineOf().top).toBeGreaterThan(first + 100);
+  });
+
+  it('walks down a village taller than the window, and to a house picked by keyboard', () => {
     const projects = Array.from({ length: 30 }, (_, p) => ({ id: `p${p}`, name: `P${p}` }));
     const tasks = projects.map((project, p) => task(`T${p}`, { projectId: project.id }));
     const data = { version: 1, projects, tasks };
     const { update, flush } = openPage(data);
-    const start = ground(update, data).x;
+    const start = ground(update, data);
     el('village').dispatchEvent(new WheelEvent('wheel', { deltaY: 300, cancelable: true }));
     flush();
-    const walked = ground(update, data).x;
-    expect(walked).toBeLessThan(start);
+    const walked = ground(update, data);
+    expect(walked.y).toBeLessThan(start.y);
+    expect(walked.x).toBe(start.x);
     // Back to the far end of the village: the last house comes into sight.
     press('ArrowLeft');
     expect(title()).toBe('T29');
+    translate.mockClear();
+    outlines.length = 0;
     flush();
-    const { x, y: street } = ground(update, data);
-    expect(x).toBeLessThan(walked);
-    const along = Array.from({ length: 800 }, (_, at) => at);
-    expect(along.some((at) => click(at, street - 2) === 'T29')).toBe(true);
+    expect(ground(update, data).y).toBeLessThan(walked.y);
+    const { left, top, right } = pickedOutline();
+    expect(top).toBeGreaterThan(0);
+    expect(top).toBeLessThan(600);
+    press('Escape');
+    expect(click((left + right) / 2, top + 10)).toBe('T29');
 
     // A village that fits stays where it is.
-    const small = ground(update, SHOP).x;
+    const small = ground(update, SHOP);
     el('village').dispatchEvent(new WheelEvent('wheel', { deltaY: 300, cancelable: true }));
     flush();
-    expect(ground(update, SHOP).x).toBe(small);
+    expect(ground(update, SHOP)).toEqual(small);
   });
 
   it('shows the details beside the picked house, and keeps them there as the village moves', () => {
@@ -437,14 +497,15 @@ describe('the built-in Village page', () => {
     const before = pickedOutline();
     expect(panelAt().left).toBeCloseTo(before.right + 8);
     expect(panelAt().top).toBeCloseTo(Math.max(12, before.top));
-    // Walking along moves the house; the details go with it.
+    // Walking down moves the house up; the details go with it.
     translate.mockClear();
     outlines.length = 0;
     el('village').dispatchEvent(new WheelEvent('wheel', { deltaY: 60, cancelable: true }));
     flush();
     const after = pickedOutline();
-    expect(after.left).toBeLessThan(before.left);
+    expect(after.top).toBeLessThan(before.top);
     expect(panelAt().left).toBeCloseTo(after.right + 8);
+    expect(panelAt().top).toBeCloseTo(Math.max(12, after.top));
     update(data);
   });
 
