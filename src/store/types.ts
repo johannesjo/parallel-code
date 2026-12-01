@@ -843,7 +843,7 @@ export interface AppStore {
   kanbanHideDetails: boolean;
   /** A task's plan and document tours show as cards, not on the text itself. */
   docTourCards: boolean;
-  /** An agent's tour plays beside the task's diff, not as cards. */
+  /** An agent's tour plays on a page of its own cards, not as cards. */
   agentTourFocus: boolean;
   /** Opt-in: ask a cheap model for a short title when a task is named from its prompt. */
   modelTaskNames: boolean;

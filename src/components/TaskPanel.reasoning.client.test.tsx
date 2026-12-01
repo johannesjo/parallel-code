@@ -202,7 +202,6 @@ vi.mock('./DiffViewerDialog', () => ({
       <button class="test-diff-close" onClick={() => props.onClose()}>
         Close
       </button>
-      {props.focusTour?.card(() => false)}
     </div>
   ),
 }));
@@ -279,8 +278,17 @@ vi.mock('../documents/tour/TaskTourDialog', () => ({
       data-subject={props.host.tour.controller.subject()}
       data-kind={props.host.tour.controller.kind() ?? ''}
     >
-      <button class="test-page-tour-improve" onClick={() => props.onImprove('Improve the plan.')}>
+      <button class="test-page-tour-improve" onClick={() => props.onImprove?.('Improve the plan.')}>
         Improve the document
+      </button>
+      <button class="test-page-tour-close" onClick={() => props.host.tour.stop()}>
+        Close
+      </button>
+      <button
+        class="test-page-tour-ref"
+        onClick={() => props.host.tour.played?.openRef({ filePath: 'file-0.ts', line: 12 })}
+      >
+        file-0.ts:12
       </button>
       <Show when={props.onCardView}>
         {(toCards) => (
@@ -838,7 +846,7 @@ it('opens a tour the agent published and keeps it reachable after closing', () =
   expect(tourState().gist).toBe('Retries hide the failure');
 });
 
-it('plays an agent tour beside the diff when switched there, and opens it there next time', () => {
+it('plays an agent tour on its own page when switched there, and opens it there next time', () => {
   const card = { label: 'KEY DECISION', title: 'One idea', body: 'Body text.' };
   const payload = {
     subject: 'the retry bug',
@@ -847,35 +855,43 @@ it('plays an agent tour beside the diff when switched there, and opens it there 
   };
   const { setTask, click, tourState, container } = mountPlanTask();
   const diff = () => expectDefined(container.querySelector<HTMLElement>('.test-diff')).dataset;
-  const focusCard = () => container.querySelector('.test-diff [aria-label="Agent tour"]');
+  const page = () => container.querySelector<HTMLElement>('.test-page-tour')?.dataset;
 
   setTask('agentTour', { revision: 1, payload });
   expect(tourState().open).toBe('true');
   click('.test-understanding-focus');
-  // One tour, another view: the cards step aside for the whole diff, the card beside it.
+  // One tour, another view: the cards make way for the tour's own page; the diff stays shut.
   expect(store.agentTourFocus).toBe(true);
   expect(tourState().open).toBe('false');
-  expect(diff().open).toBe('true');
-  // All changes, no file picked: the empty target leaves no attribute behind.
-  expect(diff().file ?? '').toBe('');
-  expect(focusCard()?.querySelector('.understanding-card-title')?.textContent).toBe(
-    'Retries hide the failure',
-  );
+  expect(page()).toMatchObject({ open: 'true', subject: 'the retry bug', kind: 'agent' });
+  expect(diff().open).toBe('false');
 
-  click('.test-diff [aria-label="Focus view"]');
+  click('.test-page-tour-cards');
   expect(store.agentTourFocus).toBe(false);
   expect(tourState().open).toBe('true');
-  expect(diff().open).toBe('false');
+  expect(page()).toBeUndefined();
 
-  // Closing the diff ends the tour; the next one opens beside the diff straight away.
+  // Closing the page ends the tour; the next one opens on its page straight away.
   click('.test-understanding-focus');
-  click('.test-diff-close');
-  expect(diff().open).toBe('false');
+  click('.test-page-tour-close');
+  expect(page()).toBeUndefined();
   expect(tourState().open).toBe('false');
   click('.test-agent-tour');
-  expect(diff().open).toBe('true');
-  expect(focusCard()).not.toBeNull();
+  expect(page()?.open).toBe('true');
   expect(tourState().open).toBe('false');
+});
+
+it("opens a reference on an agent tour's page in the task diff, and the page steps aside", () => {
+  const card = { label: 'KEY DECISION', title: 'One idea', body: 'Body text.' };
+  const { setTask, click, container } = mountPlanTask();
+  setTask('agentTour', { revision: 1, payload: { subject: 'the bug', gist: card, cards: [card] } });
+  fileInventory.report(1);
+  click('.test-understanding-focus');
+
+  click('.test-page-tour-ref');
+  expect(container.querySelector('.test-page-tour')).toBeNull();
+  const diff = expectDefined(container.querySelector<HTMLElement>('.test-diff')).dataset;
+  expect(diff).toMatchObject({ open: 'true', file: 'file-0.ts', line: '12' });
 });
 
 it('opens a published tour reference to a changed file in the task diff at its line', () => {

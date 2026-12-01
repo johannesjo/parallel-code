@@ -107,8 +107,9 @@ export function TourRail(props: RailProps): JSX.Element {
           </button>
         )}
       </Index>
-      {/* Its room at the foot stays, so no pin moves when the tour starts. */}
-      <Show when={!props.preview}>
+      {/* Its room at the foot stays, so no pin moves when the tour starts. A played
+          tour's page is made of its cards, so nothing on it can be noted for a rewrite. */}
+      <Show when={!props.preview && !props.tour.played}>
         <button
           type="button"
           class="doc-tour-notes-btn"

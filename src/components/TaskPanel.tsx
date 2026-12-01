@@ -97,11 +97,12 @@ import {
   tourInputSubject,
   type UnderstandingTourInput,
 } from '../lib/create-understanding-tour';
-import { parseAgentTour, type TourRef } from '../lib/understanding-tour';
+import { parseAgentTour } from '../lib/understanding-tour';
 import { isTourFilePath, parseTourFile } from '../lib/tour-file';
 import { UnderstandingTourDialog } from './UnderstandingTourDialog';
-import { TourFocusCard } from './understanding/TourFocusCard';
+import { openTourRef } from './understanding/open-ref';
 import { createTaskDocTour } from '../documents/tour/create-task-doc-tour';
+import { createAgentTourPage } from '../documents/tour/create-agent-tour-page';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
 import { createPrInOneClick, oneClickPrStep } from './one-click-pr';
 
@@ -215,8 +216,8 @@ export function TaskPanel(props: TaskPanelProps) {
   });
   const [understandingOpen, setUnderstandingOpen] = createSignal(false);
   // A plan or document is toured on its own page; the cards above keep the
-  // tours that have no page to play on: an agent's (which can also play over
-  // the diff), a code file's, a saved one.
+  // tours that have no page to play on: an agent's (which can also play on a
+  // page of its own cards), a code file's, a saved one.
   const docTour = createTaskDocTour({
     taskName: () => props.task.name,
     worktreePath: () => props.task.worktreePath,
@@ -485,30 +486,16 @@ export function TaskPanel(props: TaskPanelProps) {
           open: openChangedFile,
         };
   /**
-   * An agent's finished tour can also play beside the diff, its refs pointing
-   * into the task's changes; a saved tour stays a record, read as cards.
+   * An agent's finished tour can also play on a page of its own cards; a saved
+   * tour stays a record, read as cards.
    */
   const agentTourFocusable = () =>
-    !isGitUnavailable() &&
     understanding.kind() === 'agent' &&
     !understanding.fromFile() &&
     !understanding.loading() &&
     understanding.tour() !== null;
-  /** One tour in two views: open, it shows beside the diff while that was the reader's last choice. */
+  /** One tour in two views: open, it plays on its page while that was the reader's last choice. */
   const agentTourFocus = () => understandingOpen() && store.agentTourFocus && agentTourFocusable();
-  // Stable, so stepping through the tour updates its card rather than mounting a new one.
-  const agentFocusTour = {
-    refs: () => understanding.currentNode()?.card.refs ?? [],
-    card: (show: (ref: TourRef) => boolean) => (
-      <TourFocusCard
-        tour={understanding}
-        worktreePath={props.task.worktreePath}
-        show={show}
-        onCards={() => setAgentTourFocus(false)}
-        onClose={() => setUnderstandingOpen(false)}
-      />
-    ),
-  };
   /** The diff opens behind the tour, so the tour steps aside; reopening keeps the reader's place. */
   const tourChangesLink = (stepAside: () => void): ChangesLink | undefined => {
     const link = changesLink();
@@ -522,6 +509,16 @@ export function TaskPanel(props: TaskPanelProps) {
       }
     );
   };
+  const agentTourPage = createAgentTourPage({
+    controller: understanding,
+    shown: agentTourFocus,
+    onClose: () => setUnderstandingOpen(false),
+    openRef: (ref) =>
+      openTourRef(ref, {
+        changes: tourChangesLink(() => setUnderstandingOpen(false)),
+        worktreePath: props.task.worktreePath,
+      }),
+  });
   // Two-column layout kicks in once the main column is wide enough, whether
   // the task fills the window in focus mode or is a widened tile.
   // Hysteresis: enter at >=860, leave at <810. A single threshold flickers
@@ -1350,9 +1347,8 @@ export function TaskPanel(props: TaskPanelProps) {
       <Show when={props.task.gitIsolation !== 'none'}>
         <DiffViewerDialog
           tour={tour}
-          // The agent's tour takes the diff from the change tour while it plays there.
-          startTour={startTour() && !agentTourFocus()}
-          scrollToFile={diffScrollTarget() ?? (agentTourFocus() ? '' : null)}
+          startTour={startTour()}
+          scrollToFile={diffScrollTarget()}
           scrollToLine={diffScrollLine()}
           taskName={props.task.name}
           worktreePath={props.task.worktreePath}
@@ -1364,7 +1360,6 @@ export function TaskPanel(props: TaskPanelProps) {
             setDiffScrollTarget(null);
             setDiffScrollLine(undefined);
             setStartTour(false);
-            if (agentTourFocus()) setUnderstandingOpen(false);
           }}
           taskId={props.task.id}
           agentId={selectedAgentId()}
@@ -1376,7 +1371,6 @@ export function TaskPanel(props: TaskPanelProps) {
           }}
           gitIsolation={props.task.gitIsolation}
           findingProvider={devQualityFindingProvider ?? eslintQualityFindingProvider}
-          focusTour={agentTourFocus() ? agentFocusTour : undefined}
         />
       </Show>
       <EditProjectDialog
@@ -1417,11 +1411,18 @@ export function TaskPanel(props: TaskPanelProps) {
         changes={tourChangesLink(() => setUnderstandingOpen(false))}
         focusView={
           agentTourFocusable()
-            ? { stage: 'the diff', open: () => setAgentTourFocus(true) }
+            ? { stage: 'its own page', open: () => setAgentTourFocus(true) }
             : undefined
         }
         zIndex={1450}
       />
+      <Show when={agentTourPage.toured()}>
+        <TaskTourDialog
+          host={agentTourPage}
+          onCardView={() => setAgentTourFocus(false)}
+          zIndex={1450}
+        />
+      </Show>
       {/* One tour, two views: switching keeps its cards, answers and place. */}
       <Show when={docTour.toured()}>
         <Show

@@ -3,13 +3,13 @@ import { TourIconButton } from './TourIconButton';
 
 /**
  * Switches a tour between its cards and its focus view, where it plays on
- * what it explains: a plan on its text, an agent's beside the diff. Pressed
+ * what it explains: a plan on its text, an agent's on a page of its cards. Pressed
  * while the focus view is on.
  */
 export function TourFocusToggle(props: {
   focus: boolean;
   onToggle: () => void;
-  /** What the focus view plays on, as the tooltip names it: "the text", "the diff". */
+  /** What the focus view plays on, as the tooltip names it: "the text", "its own page". */
   stage: string;
 }) {
   return (

@@ -1,5 +1,6 @@
 import { For, Show, createSignal, onMount, type JSX } from 'solid-js';
 import { ChevronLeftIcon, ChevronRightIcon, SendIcon } from '../../components/icons';
+import { TourRefs } from '../../components/understanding/TourCard';
 import { renderInlineMarkdown } from '../../lib/inline-markdown';
 import { createHighlightedMarkdown } from '../../lib/marked-shiki';
 import { questionPoint, type TourNode } from '../../lib/tour-tree';
@@ -126,7 +127,8 @@ function Provenance(props: { tour: DocTour; node: TourNode }): JSX.Element {
         </Show>
       }
     >
-      <Show when={located() || !cited()}>
+      {/* A played tour's answers come from the code, so a page lacking them says nothing. */}
+      <Show when={!props.tour.played && (located() || !cited())}>
         <p class="doc-tour-origin" classList={{ 'is-unbacked': !located() }}>
           {located()
             ? `From the document${heading() ? `, under “${heading()}”` : ''}.`
@@ -209,7 +211,17 @@ export function TourStop(props: { tour: DocTour; node: TourNode }): JSX.Element 
           </For>
         </ol>
       </Show>
-      <StopCard node={props.node} />
+      {/* A played tour's page shows its stops; only their answers are the balloon's own. */}
+      <Show when={!props.tour.played || props.node.question !== undefined}>
+        <StopCard node={props.node} />
+      </Show>
+      <Show when={props.tour.played?.openRef}>
+        {(open) => (
+          <Show when={props.node.card.refs.length > 0}>
+            <TourRefs refs={props.node.card.refs} onOpen={open()} />
+          </Show>
+        )}
+      </Show>
       <Provenance tour={props.tour} node={props.node} />
       <Show when={answersUnder(props.node).length > 0}>
         <ul class="doc-tour-answers" aria-label="Answers on this card">
@@ -241,15 +253,17 @@ export function TourStop(props: { tour: DocTour; node: TourNode }): JSX.Element 
         >
           <ChevronLeftIcon size={14} />
         </button>
-        <button
-          type="button"
-          class="doc-tour-link"
-          aria-pressed={props.tour.isUnclear(props.node)}
-          title="Note that the document is unclear here"
-          onClick={() => props.tour.toggleUnclear(props.node)}
-        >
-          {props.tour.isUnclear(props.node) ? 'Marked unclear' : 'Unclear in the doc'}
-        </button>
+        <Show when={!props.tour.played}>
+          <button
+            type="button"
+            class="doc-tour-link"
+            aria-pressed={props.tour.isUnclear(props.node)}
+            title="Note that the document is unclear here"
+            onClick={() => props.tour.toggleUnclear(props.node)}
+          >
+            {props.tour.isUnclear(props.node) ? 'Marked unclear' : 'Unclear in the doc'}
+          </button>
+        </Show>
         <button
           type="button"
           class="doc-tour-next"

@@ -179,7 +179,7 @@ export function setDocTourCards(cards: boolean): void {
   setStore('docTourCards', cards);
 }
 
-/** Remembers whether an agent's tour plays beside the diff or as cards. */
+/** Remembers whether an agent's tour plays on its own page or as cards. */
 export function setAgentTourFocus(focus: boolean): void {
   setStore('agentTourFocus', focus);
 }

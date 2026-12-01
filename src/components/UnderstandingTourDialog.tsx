@@ -14,8 +14,7 @@ import { createHeightTransition } from './understanding/create-height-transition
 import { TourAskBar } from './understanding/TourAskBar';
 import { TourCard } from './understanding/TourCard';
 import { TourActionsMenu } from './understanding/TourActionsMenu';
-import { askPlaceholder } from './understanding/ask-placeholder';
-import { openRefInEditor } from './understanding/open-ref';
+import { openTourRef } from './understanding/open-ref';
 import { TourDeeper, questionLabel } from './understanding/TourDeeper';
 import { TourFocusToggle } from './understanding/TourFocusToggle';
 import { TourIconButton } from './understanding/TourIconButton';
@@ -30,7 +29,7 @@ import { altAction } from './thinking/ThinkingCard';
 import { ThinkingMap } from './thinking/ThinkingMap';
 import { ThinkingStep } from './thinking/ThinkingStep';
 import { cardReference, notesReference, serializeTour } from '../lib/tour-file';
-import { belowNodeId, questionPoint, rootIndexOf } from '../lib/tour-tree';
+import { belowNodeId, findNode, questionPoint, rootIndexOf } from '../lib/tour-tree';
 import type { TourNode } from '../lib/tour-tree';
 import type { UnderstandingTourController } from '../lib/create-understanding-tour';
 import type { TourRef } from '../lib/understanding-tour';
@@ -183,6 +182,26 @@ export function UnderstandingTourDialog(props: {
   }
 
   /**
+   * Why the ask field is closed: a question still being answered on another
+   * card, or a tour that can hold no deeper answer here. Undefined when open.
+   */
+  function askPlaceholder(): string | undefined {
+    const inFlight = props.tour.pending();
+    if (inFlight && inFlight.nodeId !== props.tour.currentId()) {
+      const asked = findNode(roots(), inFlight.nodeId);
+      return asked ? `Answering on “${asked.card.title}”…` : undefined;
+    }
+    const limit = props.tour.askLimit();
+    if (!limit) return undefined;
+    const reason = {
+      depth: 'Deepest level reached',
+      cards: 'This tour is full',
+      size: 'Another answer could exceed the tour file size limit',
+    }[limit];
+    return props.onReference ? `${reason} · continue in chat` : reason;
+  }
+
+  /**
    * Where the answer on screen sits among the answers to the same question,
    * e.g. "Answer 2 of 3", matching the question the line above it names.
    */
@@ -223,13 +242,8 @@ export function UnderstandingTourDialog(props: {
     if (!active || active === document.body) primaryRef?.focus();
   }
 
-  /** Refs to changed code open its raw diff, so the reader can check the claim; others open the editor. */
   function openRef(ref: TourRef): void {
-    if (props.changes?.has(ref.filePath)) {
-      props.changes.open(ref.filePath, ref.line);
-      return;
-    }
-    openRefInEditor(props.worktreePath, ref, 'understandingTour');
+    openTourRef(ref, { changes: props.changes, worktreePath: props.worktreePath });
   }
 
   /** Digs into one point, or opens the answer it already has. */
@@ -526,7 +540,7 @@ export function UnderstandingTourDialog(props: {
         onLeave={() => primaryRef?.focus()}
         disabled={props.tour.asking() || !props.tour.canAsk()}
         asking={props.tour.asking()}
-        placeholder={askPlaceholder(props.tour, props.onReference !== undefined)}
+        placeholder={askPlaceholder()}
         onContinueInChat={props.tour.askLimit() && props.onReference ? reference : undefined}
         onAsk={(question) => void controller().ask(question)}
         onGoDeeper={() => controller().goDeeper()}

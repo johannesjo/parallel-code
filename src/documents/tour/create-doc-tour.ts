@@ -2,10 +2,12 @@ import { batch, createEffect, createMemo, createSignal, on } from 'solid-js';
 import { TOUR_MIN_DOCUMENT_CHARS } from '../../../electron/shared/understanding-limits';
 import {
   createUnderstandingTour,
+  type UnderstandingTourController,
   type UnderstandingTourInput,
   type UnderstandingTourOptions,
 } from '../../lib/create-understanding-tour';
 import type { TourNode } from '../../lib/tour-tree';
+import type { TourRef } from '../../lib/understanding-tour';
 import { store } from '../../store/store';
 import { nearestHeading, type DocumentBlock } from '../markdown-blocks';
 import { createTourMarks } from './create-tour-marks';
@@ -27,6 +29,19 @@ import {
 export interface Passage {
   block: number;
   span: QuoteSpan | null;
+}
+
+/**
+ * A tour written elsewhere, such as an agent's, played on a page made of its
+ * own cards: it is never written here, its stops are the page's sections, and
+ * what it turns up is no note on a document.
+ */
+export interface PlayedTour {
+  controller: UnderstandingTourController;
+  /** The block that opens the section of the stop at `index`; -1 when the page has none. */
+  sectionAt: (index: number) => number;
+  /** Opens a place in the code that a card names. */
+  openRef: (ref: TourRef) => void;
 }
 
 /** A passage the reader clicked to ask about, outside the tour's own stops. */
@@ -63,6 +78,7 @@ export interface DocTourOptions {
    * that is not known yet. Left out, the project folder is read.
    */
   codeFolder?: () => string | null | undefined;
+  played?: PlayedTour;
 }
 
 /** Longest quote of a picked passage sent along with the reader's question. */
@@ -93,6 +109,9 @@ const LOOKING_FOR_CODE = 'Looking for the code beside this document…';
 
 const samePassage = (a: Passage | null, b: Passage | null): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
+
+const sectionPassage = (block: number): Passage | null =>
+  block < 0 ? null : { block, span: null };
 
 /** A page's text for the tour prompt: headings marked as such, one block per paragraph. */
 function pageText(blocks: readonly DocumentBlock[], texts: readonly string[]): string {
@@ -125,12 +144,15 @@ export function createDocTour(options: DocTourOptions) {
     return folder ? '' : NO_CODE_TO_READ;
   }
   const checksCode = (): boolean => codeCheck() && codeCheckUnavailable() === '';
-  const controller = createUnderstandingTour({
-    ...options.hooks,
-    answerRule: `${QUOTED_ANSWERS} ${PLAIN_CARDS}`,
-    // While the check is on, an answer may read the code as the tour did.
-    answersFromCode: checksCode,
-  });
+  const played = options.played;
+  const controller =
+    played?.controller ??
+    createUnderstandingTour({
+      ...options.hooks,
+      answerRule: `${QUOTED_ANSWERS} ${PLAIN_CARDS}`,
+      // While the check is on, an answer may read the code as the tour did.
+      answersFromCode: checksCode,
+    });
   const kind = () => options.kind?.() ?? 'document';
   const [active, setActive] = createSignal(false);
   const [pick, setPick] = createSignal<TourPick | null>(null);
@@ -175,6 +197,7 @@ export function createDocTour(options: DocTourOptions) {
   function placed(tree: readonly TourNode[]) {
     let reached = 0;
     return tree.map((node, index) => {
+      if (played) return { node, passage: sectionPassage(played.sectionAt(index)) };
       const quoted = locate()(node.card.source, reached);
       if (quoted) reached = quoted.block;
       const opening = index === 0 && options.blocks().length > 0 ? { block: 0, span: null } : null;
@@ -256,6 +279,8 @@ export function createDocTour(options: DocTourOptions) {
 
   /** What the tour on screen turned up, and what earlier tours of the same text did. */
   const notes = createMemo(() => {
+    // An answer the page lacks says nothing about the page: it is the tour's own.
+    if (played) return [];
     const raised = collectNotes(controller.tree(), {
       unclear: marks.unclear(),
       headingOf,
@@ -286,7 +311,7 @@ export function createDocTour(options: DocTourOptions) {
   /** Why no tour can start; empty when one can. */
   function unavailable(): string {
     if (options.source() === null) return 'There is no document to tour.';
-    if (kind() === 'document' && content().length < TOUR_MIN_DOCUMENT_CHARS)
+    if (!played && kind() === 'document' && content().length < TOUR_MIN_DOCUMENT_CHARS)
       return 'This document is too short for a tour.';
     if (options.blocked()) return 'Close the editor, composer or review first.';
     return '';
@@ -298,6 +323,7 @@ export function createDocTour(options: DocTourOptions) {
    */
   function prepare(): boolean {
     if (unavailable()) return false;
+    if (played) return controller.tour() !== null;
     const request = input();
     if (controller.open(request)) return true;
     void controller.generate(request);
@@ -324,7 +350,8 @@ export function createDocTour(options: DocTourOptions) {
   function stop(): void {
     if (!active()) return;
     // A tour or an answer nobody waits for is not worth its model run; a finished tour stays cached.
-    if (controller.loading() || controller.asking()) controller.cancel();
+    // A played tour's answer is still waited for wherever else the tour is shown.
+    if (!played && (controller.loading() || controller.asking())) controller.cancel();
     batch(() => {
       setActive(false);
       setPick(null);
@@ -387,7 +414,8 @@ export function createDocTour(options: DocTourOptions) {
   createEffect(on(options.documentPath, stop, { defer: true }));
   // The cards explain the words they were written from. Once those change, a
   // card may point at nothing and a note may say the document lacks what it has.
-  createEffect(on(content, stop, { defer: true }));
+  // A played tour's page is made of its cards, so the two change together.
+  if (!played) createEffect(on(content, stop, { defer: true }));
   // What earlier tours noted is read when a tour starts, or as soon after as it is
   // known where the code lies that those notes cite.
   createEffect(
@@ -400,6 +428,7 @@ export function createDocTour(options: DocTourOptions) {
 
   return {
     controller,
+    played,
     active,
     prepare,
     start,

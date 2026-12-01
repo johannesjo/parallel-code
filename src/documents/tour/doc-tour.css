@@ -369,6 +369,11 @@
   font-size: 12px;
 }
 
+/* A played tour's files sit as close under their card as its other lines. */
+.doc-tour-balloon .understanding-refs {
+  margin-top: 10px;
+}
+
 /* A remark about the document itself, in the reviewer's red pen. */
 .doc-tour-origin.is-unbacked,
 .doc-tour-kind,

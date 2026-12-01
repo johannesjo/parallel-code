@@ -1046,15 +1046,15 @@ describe('UnderstandingTourDialog', () => {
     expect(onFocusView).toHaveBeenCalledOnce();
   });
 
-  it('keeps rework beside the focus view for a tour that plays over the diff', async () => {
-    const tour = mountWithFocusView({ stage: 'the diff', open: vi.fn() }, false);
+  it('keeps rework beside the focus view for a tour that plays on its own page', async () => {
+    const tour = mountWithFocusView({ stage: 'its own page', open: vi.fn() }, false);
     void tour.generate(PLAN_INPUT);
     await flush();
     channels[0].onmessage?.({ type: 'chunk', text: TOUR_JSON });
     channels[0].onmessage?.({ type: 'done', exitCode: 0 });
     await flush();
 
-    expect(iconButton('Focus view').title).toBe('Focus view: play the tour on the diff');
+    expect(iconButton('Focus view').title).toBe('Focus view: play the tour on its own page');
     expect(menuItems().map((item) => item.textContent)).toContain('Rework tour');
   });
 

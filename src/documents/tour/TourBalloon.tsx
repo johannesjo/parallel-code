@@ -21,9 +21,11 @@ function headOf(tour: DocTour): { badge: string; label: string; count?: string }
   const node = c.currentNode();
   if (!node) return { badge: '·', label: 'Document tour' };
   const stop = rootIndexOf(c.tree(), node.id) + 1;
+  // An agent's page numbers its sections as the badge does, so its title alone says where.
+  const where = tour.played ? c.tree()[stop - 1]?.card.title : tour.headingOf(node);
   return {
     badge: node.question === undefined ? String(stop) : '↳',
-    label: tour.headingOf(node) ?? 'Document tour',
+    label: where ?? 'Document tour',
     count: `${stop} of ${c.tree().length}`,
   };
 }
