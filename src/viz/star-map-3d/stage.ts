@@ -24,7 +24,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { Size } from './camera';
-import type { Body } from './model';
+import { createBlasts } from './explosion';
+import type { Body, Planet } from './model';
 import { hash } from './model';
 import type { Frame, Kit, Node } from './kit';
 import { createKit } from './kit';
@@ -36,6 +37,10 @@ export interface Stage {
   /** Fits the drawing to the window, at the screen's own pixels. */
   resize(size: Size): void;
   draw(bodies: readonly Body[], frame: Frame): void;
+  /** Bursts the planet of a task that left the map, where it was last drawn. */
+  burst(planet: Planet): void;
+  /** Whether a burst is still going, so the map keeps drawing. */
+  bursting(): boolean;
 }
 
 /**
@@ -142,6 +147,7 @@ export function createStage(canvas: HTMLCanvasElement, camera: PerspectiveCamera
   scene.add(sky);
   const composer = createComposer(renderer, scene, camera);
   const nodes = new Map<string, Node>();
+  const blasts = createBlasts(scene, kit);
   const add = (body: Body) => {
     const node = makeNode(body, kit);
     scene.add(node.root);
@@ -162,8 +168,11 @@ export function createStage(canvas: HTMLCanvasElement, camera: PerspectiveCamera
     },
     draw(bodies, frame) {
       for (const { body, node } of syncNodes(nodes, bodies, add)) node.update(body, frame);
+      blasts.update(frame.time);
       sky.position.copy(camera.position);
       composer.render();
     },
+    burst: (planet) => blasts.add(planet),
+    bursting: () => blasts.busy(),
   };
 }

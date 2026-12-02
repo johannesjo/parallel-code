@@ -1,5 +1,7 @@
 import { Color, SRGBColorSpace } from 'three';
 import type { VizStatus } from '../types';
+import type { Planet } from './model';
+import { hash } from './model';
 
 /** The few colours that mean a state. Everything else on the map is its project's colour. */
 export const STATUS_COLOR: Record<VizStatus, string> = {
@@ -49,4 +51,11 @@ export function planetColor(project: Color, seed: number, status: VizStatus): Co
 export function moonColor(project: Color, status: VizStatus): Color {
   const rock = new Color('#9a9aa2').lerp(project, 0.16);
   return status === 'idle' ? rock.multiplyScalar(0.55) : rock;
+}
+
+/** The colour a task's ball is drawn in: a planet's or a moon's, as above. */
+export function ballColor(planet: Planet): Color {
+  const project = projectColor(planet.sun.item.color);
+  const { status } = planet.item;
+  return planet.moon ? moonColor(project, status) : planetColor(project, hash(planet.id), status);
 }
