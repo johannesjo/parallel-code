@@ -530,7 +530,8 @@ export function RunComposer(props: RunComposerProps) {
               : 'What should change in this document?'
             : mode() === 'question'
               ? 'What would you like to know?'
-              : 'Add a comment…'
+              : // Close, Esc, a click away and Ctrl/Cmd+Enter all keep it; say so once.
+                'Add a comment… saved when you click away'
         }
         value={instruction()}
         onInput={(e) => {

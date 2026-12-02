@@ -11,6 +11,7 @@ import {
   openDocumentFile,
   refreshDocumentSnapshot,
   setDocumentView,
+  setDocumentAnnotationResolved,
 } from './store';
 import { IPC } from '../../electron/ipc/channels';
 import * as ipc from '../lib/ipc';
@@ -1004,6 +1005,48 @@ describe('DocumentWorkspacePanel', () => {
 
     openMore(host);
     expect(host.querySelector('.docws-toggle[title^="Resolved bubbles"]')).toBeNull();
+  });
+
+  it('offers Show resolved in Comments only once a comment is resolved, with the count', async () => {
+    const note = (id: string, resolved: boolean) => ({
+      id,
+      kind: 'note',
+      anchor: {
+        path: 'notes.md',
+        baseSha: 'abc',
+        startLine: 1,
+        endLine: 1,
+        quote: 'First paragraph.',
+        prefix: '',
+        suffix: '',
+      },
+      text: `Comment ${id}`,
+      createdAt: '2026-10-15T00:00:00.000Z',
+      updatedAt: '2026-10-15T00:00:00.000Z',
+      resolved,
+    });
+    const notes = [note('a', false), note('b', false)];
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) => {
+      if (channel === IPC.ReadDocument)
+        return { content: 'First paragraph.\n', missing: false, dirty: false };
+      if (channel === IPC.ListDocumentAnnotations) return notes;
+      if (channel === IPC.SaveDocumentAnnotation) return args?.annotation;
+      return [];
+    });
+    const host = openWorkspace();
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Side panel"][aria-pressed="false"]')
+      ?.click();
+    button(host, 'Comments')?.click();
+    const list = () => host.querySelector('[aria-label="Document comments"]');
+    await vi.waitFor(() => expect(list()?.textContent).toContain('Comment a'));
+    // A filter with nothing to reveal is noise.
+    expect(list()?.textContent).not.toContain('Show resolved');
+
+    await setDocumentAnnotationResolved('b', true);
+    await vi.waitFor(() => expect(list()?.textContent).toContain('Show resolved (1)'));
   });
 
   it('switches a typed comment to Ask without first saving it as a comment', async () => {
