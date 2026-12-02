@@ -1,5 +1,6 @@
 import { batch } from 'solid-js';
 import { store, setStore } from './core';
+import { vizSidePanelOpen } from './visualizations';
 
 /** Whether a project page (GitHub issues) covers the task area. */
 export function projectPageOpen(): boolean {
@@ -19,9 +20,10 @@ export function boardSidePanelOpen(): boolean {
   return store.boardView && (store.boardPeek || store.showNewTaskPanel);
 }
 
-/** Whether the all-tasks board hides the task workspace: open, without its side panel. */
+/** Whether the all-tasks board hides the task workspace: open, without its side
+ *  panel, and with no task shown beside the Visualizations view over it. */
 export function boardCoversWorkspace(): boolean {
-  return store.boardView && !boardSidePanelOpen();
+  return store.boardView && !boardSidePanelOpen() && !vizSidePanelOpen();
 }
 
 /** Opens the board's side panel; the task to show is whichever becomes active. */

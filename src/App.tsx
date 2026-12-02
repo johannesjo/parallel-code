@@ -851,7 +851,6 @@ function App() {
           return;
         }
         if (store.showVisualizations) {
-          // The task beside its page closes first, as the board's side panel does.
           if (!closeVizSidePanel()) toggleVisualizations(false);
           return;
         }

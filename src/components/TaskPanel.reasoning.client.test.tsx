@@ -55,7 +55,8 @@ const channels = vi.hoisted(
     }[],
 );
 
-vi.mock('../store/store', () => {
+vi.mock('../store/store', async () => {
+  const core = await vi.importActual<typeof import('../store/core')>('../store/core');
   const [store, setStore] = createStore({
     activeTaskId: 'other-task',
     tasks: { parent: { id: 'parent', name: 'Parent task', collapsed: false } },
@@ -108,7 +109,12 @@ vi.mock('../store/store', () => {
     activateTaskFromPointer: (id: string) => setStore('activeTaskId', id),
     uncollapseTask: vi.fn(),
     clearPendingAction: () => setStore('pendingAction', null),
-    toggleFocusMode: (on?: boolean) => setStore('focusMode', on ?? !store.focusMode),
+    // Also in the app's store, where shared checks such as isSoloTaskColumn read it.
+    toggleFocusMode: (on?: boolean) => {
+      const next = on ?? !store.focusMode;
+      setStore('focusMode', next);
+      core.setStore('focusMode', next);
+    },
     setShowCards: (on: boolean) => setStore('showCards', on),
     setDocTourCards: (on: boolean) => setStore('docTourCards', on),
     setAgentTourFocus: (on: boolean) => setStore('agentTourFocus', on),

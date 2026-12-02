@@ -333,6 +333,21 @@ describe('task removal beside the board', () => {
     expect(state().boardPeek).toBe(true);
   });
 
+  it('closes the task beside the Visualizations view when that task goes, not another', () => {
+    Object.assign(state(), { showVisualizations: true, vizSidePanel: true });
+    forgetTask('other', []);
+    expect(state().vizSidePanel).toBe(true);
+    forgetTask('shown', []);
+    expect(state().vizSidePanel).toBe(false);
+  });
+
+  it('closes the task beside the Visualizations view when that task is archived', async () => {
+    Object.assign(state(), { showVisualizations: true, vizSidePanel: true });
+    await collapseTask('shown');
+    expect(state().activeTaskId).toBe('other');
+    expect(state().vizSidePanel).toBe(false);
+  });
+
   it('keeps suggestions the user never answered as board ideas', () => {
     const suggestion = { id: 'suggestion_ab12cd34', createdAt: 1, tldr: 'Why.' };
     Object.assign(mockTasks.shown, {

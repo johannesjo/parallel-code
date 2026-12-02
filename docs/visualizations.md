@@ -17,7 +17,7 @@ A **visualization** is one small web page that draws your agents' live work any 
 
 **Answer** on a card in a page's list of what needs you, or **Answer…** in a task's details on the built-in pages, shows the agent's question over the page, beside that card or that planet or building, and the view stays open. It is the Board's question popup, and a chat agent's request cards as in its chat. It does not take the keyboard by itself: click it, or `Tab` past the page's last control. Then a number key picks a choice, `Tab` moves to the next waiting question in the same place, `O` shows the task beside the page and `Esc` closes the popup before the view. It closes by itself once the question is answered, here or elsewhere.
 
-Click a task on a built-in page, or **Open** in its details, and the whole task shows beside the page as it does in the workspace: its agents' terminals or chat, its changes and its actions. The view stays open and the page makes room; click another task to switch. `Esc` in the page, or the tab on the edge between them, closes the task before the view, and **Close** leaves the view for that task. The task's side has a fixed width.
+Click a task on a built-in page, or **Open** in its details, and the whole task shows beside the page as it does in the workspace: its agents' terminals or chat, its changes and its actions. The view stays open and the page makes room; click another task to switch. `Esc` in the page, or the tab on the edge between them, closes the task before the view, and **Close** leaves the view for that task. Once that task closes or moves to Later, the page shows alone again. The task's side has a fixed width.
 
 You can keep up to 12 pages of up to 250 KB each. They are stored with the app's state, not in a project.
 

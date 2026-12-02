@@ -193,9 +193,11 @@ function removeTaskDraftEntries(
     s.activeTaskId = neighborId;
     const neighborTask = neighborId ? s.tasks[neighborId] : null;
     s.activeAgentId = neighborTask ? activeAgentForTask(neighborTask) : null;
-    // The board's side panel was opened for this task; with it gone, the panel
-    // would show an empty workspace or an unrelated neighbour.
+    // The board's side panel, or the Visualizations view's, was opened for this
+    // task; with it gone, the panel would show an empty workspace or an
+    // unrelated neighbour.
     s.boardPeek = false;
+    s.vizSidePanel = false;
   }
 
   for (const agentId of agentIds) {
@@ -1402,6 +1404,8 @@ export async function collapseTask(taskId: string): Promise<void> {
         s.activeTaskId = neighbor;
         const neighborTask = neighbor ? s.tasks[neighbor] : null;
         s.activeAgentId = neighborTask ? effectiveAgentId(neighborTask) : null;
+        // As on removal: the neighbour is not what the user put beside the page.
+        s.vizSidePanel = false;
       }
     }),
   );

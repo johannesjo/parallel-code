@@ -44,7 +44,8 @@ import { setAgentCanvasTools } from '../store/agents';
 import { clearTerminalInputPendingFromQuestion } from '../store/tasks';
 import { isLandedTaskState } from '../store/landing';
 import { taskPortEnv } from '../store/task-ports';
-import { boardCoversWorkspace, boardSidePanelOpen } from '../store/project-pages';
+import { isSoloTaskColumn } from '../store/focused-panel';
+import { boardCoversWorkspace } from '../store/project-pages';
 import { errMessage, warn as logWarn } from '../lib/log';
 import {
   registerTerminal,
@@ -1216,8 +1217,7 @@ export function TerminalView(props: TerminalViewProps) {
     // context — see terminalPaneVisibility.ts.
     const paneOnScreen = createMemo(() =>
       isTerminalPaneOnScreen({
-        // The board's side panel shows the active task alone, as focus mode does.
-        focusMode: store.focusMode || boardSidePanelOpen(),
+        focusMode: isSoloTaskColumn(),
         workspaceCovered: boardCoversWorkspace(),
         activeTaskId: store.activeTaskId,
         taskId,

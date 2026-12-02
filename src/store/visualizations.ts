@@ -4,11 +4,9 @@ import type { VizPage } from '../viz/types';
 import { setStore, store } from './core';
 
 export function toggleVisualizations(show?: boolean): void {
-  batch(() => {
-    setStore('showVisualizations', show ?? !store.showVisualizations);
-    // The next opening starts on the page alone.
-    if (!store.showVisualizations) setStore('vizSidePanel', false);
-  });
+  // The next opening starts on the page alone.
+  if (show ?? !store.showVisualizations) setStore('showVisualizations', true);
+  else setStore({ showVisualizations: false, vizSidePanel: false });
 }
 
 /**
@@ -27,9 +25,9 @@ export function openVizSidePanel(): void {
   setStore('vizSidePanel', true);
 }
 
-/** Closes the task beside the view's page, also once it went by itself (its task
- *  closed), so the next task to become active does not take its place unasked.
- *  Returns whether one was showing. */
+/** Closes the task beside the view's page, also once it went by itself (no task
+ *  is active), so a task that becomes active later does not take its place
+ *  unasked. Returns whether one was showing. */
 export function closeVizSidePanel(): boolean {
   const open = vizSidePanelOpen();
   setStore('vizSidePanel', false);
