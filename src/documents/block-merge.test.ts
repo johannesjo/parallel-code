@@ -15,6 +15,7 @@ import {
   hunkKind,
   hunkLabel,
   hunkLeadBlocks,
+  hunkScope,
   trackedBlocks,
   type BlockHunk,
 } from './block-merge';
@@ -295,5 +296,32 @@ describe('trackedBlocks', () => {
     expect(read[0]).toBe('same:Keep.');
     expect(read.at(-1)).toMatch(/:Added\.$/);
     expect(read.at(-1)).not.toMatch(/^(removed|same):/);
+  });
+});
+
+describe('hunkScope', () => {
+  // Base blocks 2 and 3 are the selected passage.
+  const range = { start: 2, end: 3 };
+  const hunk = (baseStart: number, baseEnd: number): BlockHunk => ({
+    id: 0,
+    baseStart,
+    baseEnd,
+    candStart: baseStart,
+    candEnd: baseStart + 1,
+  });
+
+  it('tells changes to the passage from changes elsewhere and changes across its edge', () => {
+    expect(hunkScope(hunk(2, 4), range)).toBe('inside');
+    expect(hunkScope(hunk(5, 6), range)).toBe('outside');
+    expect(hunkScope(hunk(0, 1), range)).toBe('outside');
+    expect(hunkScope(hunk(3, 5), range)).toBe('crossing');
+    expect(hunkScope(hunk(1, 3), range)).toBe('crossing');
+  });
+
+  it('counts a paragraph added at either edge of the passage as part of it', () => {
+    expect(hunkScope(hunk(2, 2), range)).toBe('inside');
+    expect(hunkScope(hunk(4, 4), range)).toBe('inside');
+    expect(hunkScope(hunk(1, 1), range)).toBe('outside');
+    expect(hunkScope(hunk(5, 5), range)).toBe('outside');
   });
 });

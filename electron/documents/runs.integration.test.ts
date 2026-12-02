@@ -11,6 +11,7 @@ import {
   revertDocumentCommit,
   getDocumentAtCommit,
   getDocumentDiff,
+  getDocumentCommitFiles,
   getDocumentHistory,
   listDocumentRuns,
   readDocumentSnapshot,
@@ -294,6 +295,7 @@ describe('document workspace lifecycle', () => {
     expect(whole).toHaveLength(3);
 
     // Reverting the acceptance restores the document but keeps the run record.
+    expect(await getDocumentCommitFiles(root, sha)).toEqual(['docs/spec.md']);
     const reverted = await revertDocumentCommit(root, sha);
     expect(reverted).toBe(git(root, 'rev-parse', 'HEAD').trim());
     expect(fs.readFileSync(path.join(root, 'docs', 'spec.md'), 'utf8')).toBe(DOC);
@@ -816,6 +818,7 @@ describe('accepting and reverting leave the rest of the checkout alone', () => {
     git(repo, 'mv', 'README.md', 'docs/readme.md');
     git(repo, 'commit', '-q', '-m', 'move readme', '--', 'README.md', 'docs/readme.md');
     const moved = git(repo, 'rev-parse', 'HEAD').trim();
+    expect(await getDocumentCommitFiles(repo, moved)).toEqual(['README.md', 'docs/readme.md']);
 
     await revertDocumentCommit(repo, moved);
     expect(fs.readFileSync(path.join(repo, 'README.md'), 'utf8')).toBe('# Readme\n');

@@ -29,6 +29,7 @@ import {
   composeVerifiedDocument,
   hunkLabel,
   hunkLeadBlocks,
+  hunkScope,
 } from './block-merge';
 import {
   acceptDocumentCandidate,
@@ -154,7 +155,12 @@ function ChangeNav(props: {
   );
 }
 
-function Rationale(props: { candidate: DocumentCandidateRecord; children: JSX.Element }) {
+function Rationale(props: {
+  candidate: DocumentCandidateRecord;
+  /** What the reader has to know about changes outside the selected passage. */
+  scopeWarning: string | null;
+  children: JSX.Element;
+}) {
   const r = () => props.candidate.rationale;
   const list = (label: string, items: string[] | undefined, cls?: string) => (
     <Show when={items && items.length > 0}>
@@ -186,11 +192,8 @@ function Rationale(props: { candidate: DocumentCandidateRecord; children: JSX.El
           {props.candidate.outOfScopeFiles?.join(', ')}
         </div>
       </Show>
-      <Show when={props.candidate.outOfScopeHunks}>
-        <div class="docws-warning">
-          {props.candidate.outOfScopeHunks} change{props.candidate.outOfScopeHunks === 1 ? '' : 's'}{' '}
-          outside the selected passage.
-        </div>
+      <Show when={props.scopeWarning}>
+        {(warning) => <div class="docws-warning">{warning()}</div>}
       </Show>
       <Show when={props.candidate.error}>
         <div class="docws-error">{props.candidate.error}</div>
@@ -270,6 +273,8 @@ function CandidateColumn(props: {
   candidate: DocumentCandidateRecord;
   baseBlocks: DocumentBlock[];
   baseSource: string;
+  /** The base blocks of the selected passage; null for a whole-document run. */
+  scope: BlockRange | null;
   /** False for HTML pages, whose blocks the composer cannot splice back together. */
   partialCapable: boolean;
   revealAgents: boolean;
@@ -313,18 +318,6 @@ function CandidateColumn(props: {
       onCleanup(() => cancelAnimationFrame(frame));
     }),
   );
-  const [diff] = createResource(
-    () =>
-      props.showSource && props.candidate.commitSha
-        ? {
-            projectRoot: projectRoot(),
-            from: props.run.baseSha,
-            to: props.candidate.commitSha,
-            documentPath: props.run.documentPath,
-          }
-        : null,
-    (args) => invoke<string>(IPC.GetDocumentDiff, args),
-  );
   // Partial acceptance: every change is kept until the reader declines it, so
   // the default is exactly the whole-candidate acceptance it replaces.
   const hunks = createMemo(() => blockHunks(blockDiff()));
@@ -343,7 +336,63 @@ function CandidateColumn(props: {
       .map((h) => `${h.baseStart}-${h.baseEnd}-${h.candStart}-${h.candEnd}`)
       .join('|'),
   );
-  createEffect(on(hunkShape, () => setDeclined(new Set<number>())));
+  // A proposal flagged for reaching outside the selected passage is sorted
+  // change by change. Changes wholly outside start unticked when the rest can
+  // stand without them; one straddling the passage's edge cannot be split, so
+  // the reader reads its source and accepts it whole, refines or rejects it.
+  // Until the original and the proposal have both loaded and rendered, one of
+  // them has no blocks and the whole document reads as a single change. A
+  // flagged run is scoped, so its original is never empty once rendered.
+  const sorting = () =>
+    !!props.candidate.outOfScopeHunks &&
+    (props.baseBlocks.length === 0 || content.state !== 'ready' || rendered.rendering());
+  const placement = createMemo(() => {
+    const range = props.scope;
+    const where = { outside: [] as number[], inside: false, crossing: false };
+    if (!props.candidate.outOfScopeHunks || !range || sorting()) return where;
+    for (const hunk of hunks()) {
+      const scope = hunkScope(hunk, range);
+      if (scope === 'outside') where.outside.push(hunk.id);
+      else if (scope === 'inside') where.inside = true;
+      else where.crossing = true;
+    }
+    return where;
+  });
+  const separable = () =>
+    partial() && placement().inside && !placement().crossing && placement().outside.length > 0;
+  const unseparable = () =>
+    placement().crossing || (placement().outside.length > 0 && !separable());
+  const leftOut = createMemo(() => (separable() ? placement().outside : []));
+  createEffect(
+    on([hunkShape, () => leftOut().join(',')], () => setDeclined(new Set<number>(leftOut()))),
+  );
+  const sourceView = () => props.showSource || unseparable();
+  const [diff] = createResource(
+    () =>
+      sourceView() && props.candidate.commitSha
+        ? {
+            projectRoot: projectRoot(),
+            from: props.run.baseSha,
+            to: props.candidate.commitSha,
+            documentPath: props.run.documentPath,
+          }
+        : null,
+    (args) => invoke<string>(IPC.GetDocumentDiff, args),
+  );
+  const scopeWarning = () => {
+    const flagged = props.candidate.outOfScopeHunks;
+    if (!flagged) return null;
+    if (unseparable())
+      return `${
+        placement().crossing
+          ? "A change runs past the selected passage and can't be split from it."
+          : "Changes outside the selected passage can't be left out here."
+      } Read the source below, then refine this candidate, reject it, or accept the entire change.`;
+    const count = leftOut().length;
+    if (count > 0)
+      return `${countLabel(count, 'change')} outside the selected passage starts unticked. Tick ${count === 1 ? 'it' : 'them'} to apply ${count === 1 ? 'it' : 'them'} too.`;
+    return `${countLabel(flagged, 'change')} outside the selected passage.`;
+  };
   const keptCount = () => hunks().length - declined().size;
   function toggleHunk(id: number) {
     if (accepting()) return;
@@ -381,6 +430,7 @@ function CandidateColumn(props: {
     !!props.candidate.commitSha &&
     props.run.status === 'finished' &&
     !accepting() &&
+    !sorting() &&
     (!partial() || keptCount() > 0) &&
     (declined().size === 0 || (!composed.loading && typeof composed() === 'string'));
   const title = () =>
@@ -467,7 +517,7 @@ function CandidateColumn(props: {
           <span class="docws-candidate-label">{props.candidate.label}</span>
           <span>{title()}</span>
           <span style={{ 'margin-left': 'auto' }}>
-            <Show when={!previewing() && !props.showSource}>
+            <Show when={!previewing() && !sourceView()}>
               <ChangeNav
                 body={() => bodyRef}
                 baseBody={props.baseBody}
@@ -478,7 +528,7 @@ function CandidateColumn(props: {
             </Show>
           </span>
         </div>
-        <Rationale candidate={props.candidate}>
+        <Rationale candidate={props.candidate} scopeWarning={scopeWarning()}>
           <textarea
             class="docws-note"
             placeholder="Your note on this candidate…"
@@ -501,7 +551,7 @@ function CandidateColumn(props: {
               fallback={<div class="docws-empty">No change proposed.</div>}
             >
               <Show
-                when={!props.showSource}
+                when={!sourceView()}
                 fallback={
                   <Show
                     when={!diff.loading}
@@ -580,18 +630,22 @@ function CandidateColumn(props: {
             title={
               props.run.status === 'stale'
                 ? 'The document moved since this run and the proposal no longer applies. Re-run it.'
-                : declined().size === 0
-                  ? 'Apply this proposal to your document'
-                  : 'Apply the selected changes to your document'
+                : unseparable()
+                  ? 'Apply the whole proposal, including what it changed outside the selected passage'
+                  : declined().size === 0
+                    ? 'Apply this proposal to your document'
+                    : 'Apply the selected changes to your document'
             }
             onClick={() => void accept()}
           >
             <CheckIcon size={12} />
             {accepting()
               ? 'Applying…'
-              : declined().size === 0
-                ? 'Apply proposal'
-                : `Apply ${keptCount()} of ${hunks().length} changes`}
+              : unseparable()
+                ? 'Accept entire change'
+                : declined().size === 0
+                  ? 'Apply proposal'
+                  : `Apply ${keptCount()} of ${hunks().length} changes`}
           </button>
         </div>
         <Show when={declined().size > 0 && !composed.loading && composed() === null}>
@@ -858,6 +912,7 @@ export function CompareView(props: { run: DocumentRunRecord; candidateId?: strin
                 tabId={!showAll() && candidates().length > 1 ? `${id}-tab-${i}` : undefined}
                 baseBlocks={base.blocks()}
                 baseSource={baseContent() ?? ''}
+                scope={scope()}
                 partialCapable={!base.page()}
                 revealAgents={revealAgents()}
                 showSource={showSource()}

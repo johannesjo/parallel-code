@@ -234,6 +234,7 @@
   "GetDocumentHistory": "get_document_history",
   "GetDocumentAtCommit": "get_document_at_commit",
   "GetDocumentDiff": "get_document_diff",
+  "GetDocumentCommitFiles": "get_document_commit_files",
   "RevertDocumentCommit": "revert_document_commit",
   "CommitDocumentEdits": "commit_document_edits",
   "DiscardDocumentEdits": "discard_document_edits",

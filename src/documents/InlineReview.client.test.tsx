@@ -247,3 +247,11 @@ it('says in the bar why Accept is off once the run is stale', async () => {
   );
   disposeStale();
 });
+
+it('sends a proposal that changed text outside the selection to the comparison', async () => {
+  const host = await openWith([{ ...candidate('a'), outOfScopeHunks: 1 }]);
+  openDocumentCompare('run-1');
+  expect(documentStore.compareRunId).toBe('run-1');
+  expect(documentStore.reviewRunId).toBeNull();
+  expect(host.querySelector('.docws-inline-review')).toBeNull();
+});

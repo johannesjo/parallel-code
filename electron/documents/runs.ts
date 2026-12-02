@@ -738,22 +738,26 @@ async function cleanupCandidate(
 
 // --- Scope enforcement ----------------------------------------------------
 
-/** Counts hunks of a `-U0` diff whose old-file range lies outside the scope. */
+/**
+ * Counts hunks of a `-U0` diff whose old-file range reaches outside the scope,
+ * wholly or by running on past one of its edges.
+ */
 export function countOutOfScopeHunks(diffU0: string, scope: DocumentScope): number {
   if (scope.wholeDocument) return 0;
   let count = 0;
   const re = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@/gm;
   let m: RegExpExecArray | null;
+  // One line of slack on either side: agents routinely re-wrap the
+  // neighbouring blank line or paragraph boundary.
+  const first = scope.startLine - 1;
+  const last = scope.endLine + 1;
   while ((m = re.exec(diffU0)) !== null) {
     const start = Number(m[1]);
     const len = m[2] === undefined ? 1 : Number(m[2]);
-    // A pure insertion reports the line *before* it with length 0; treat it
-    // as touching that line and the next.
-    const from = start;
-    const to = len === 0 ? start + 1 : start + len - 1;
-    // One line of slack on either side: agents routinely re-wrap the
-    // neighbouring blank line or paragraph boundary.
-    const inScope = to >= scope.startLine - 1 && from <= scope.endLine + 1;
+    // A pure insertion reports the line *before* it with length 0; it lands
+    // in scope when it touches that line or the next.
+    const inScope =
+      len === 0 ? start + 1 >= first && start <= last : start >= first && start + len - 1 <= last;
     if (!inScope) count++;
   }
   return count;
@@ -1655,6 +1659,26 @@ export async function getDocumentDiff(
   }
 }
 
+/** Every path a commit touched; both sides of a rename, as a revert undoes both. */
+async function touchedPaths(projectRoot: string, sha: string): Promise<string[]> {
+  const out = await git(projectRoot, [
+    'show',
+    '--format=',
+    '--name-only',
+    '--no-renames',
+    '-z',
+    sha,
+  ]);
+  return out.split('\0').filter(Boolean);
+}
+
+const isRunMetadata = (p: string) => p.startsWith('.parallel/');
+
+/** The files reverting a commit changes: what it touched, run records aside. */
+export async function getDocumentCommitFiles(projectRoot: string, sha: string): Promise<string[]> {
+  return (await touchedPaths(projectRoot, sha)).filter((p) => !isRunMetadata(p));
+}
+
 /**
  * Reverts a commit's content changes with a new commit. Run records under
  * `.parallel/` are kept as they are: they document what happened, and the
@@ -1665,13 +1689,9 @@ export async function revertDocumentCommit(projectRoot: string, sha: string): Pr
     await commitPendingEdits(projectRoot);
     const subject = (await git(projectRoot, ['log', '-1', '--format=%s', sha])).trim();
     // The paths the commit touched are the ones the revert may undo; run
-    // records are not among them. Both sides of a rename are undone.
-    const touched = (
-      await git(projectRoot, ['show', '--format=', '--name-only', '--no-renames', '-z', sha])
-    )
-      .split('\0')
-      .filter(Boolean);
-    const paths = touched.filter((p) => !p.startsWith('.parallel/'));
+    // records are not among them.
+    const touched = await touchedPaths(projectRoot, sha);
+    const paths = touched.filter((p) => !isRunMetadata(p));
     // A failure is undone back to this index, not to HEAD: what the user
     // staged by hand stays staged.
     const before = (await git(projectRoot, ['write-tree'])).trim();

@@ -73,9 +73,15 @@ import { FilesPopover } from './FilesPopover';
 import { QuickEditChip } from './QuickEditChip';
 import { CandidateOutputDialog } from './CandidateOutputDialog';
 import { BlockEditor } from './BlockEditor';
-import { blockEditIn, endBlockEdit, setBlockEditDraft, startBlockEdit } from './block-edit-state';
+import {
+  blockEditIn,
+  endBlockEdit,
+  restoreBlockEdit,
+  setBlockEditDraft,
+  startBlockEdit,
+} from './block-edit-state';
 import { MarkdownEditor } from './MarkdownEditor';
-import { afterSavingMarkdown, readMarkdownDraft } from './markdown-editing';
+import { afterSavingMarkdown, readMarkdownDraft, takeEditOnOpen } from './markdown-editing';
 import { ResizablePanel, type PanelChild } from '../components/ResizablePanel';
 import { createRenderedBlocks } from './use-blocks';
 import { ActionIcon } from './BlockActions';
@@ -378,10 +384,14 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
   const editorKey = createMemo(() => JSON.stringify([props.project.path, documentPath()]));
   createEffect(
     on(editorKey, () => {
+      restoreBlockEdit(props.project.path, documentPath());
       const hasDraft = !!readMarkdownDraft(props.project.path, documentPath());
-      setReveal(undefined);
-      setEditorOpened(hasDraft);
-      setMarkdownView(hasDraft ? 'edit' : 'preview');
+      // A document just created opens ready for typing: the editor clamps the
+      // line to the last one, below the starter heading.
+      const created = takeEditOnOpen(props.project.path, documentPath());
+      setReveal(created ? { line: Number.MAX_SAFE_INTEGER, seq: 1 } : undefined);
+      setEditorOpened(hasDraft || created);
+      setMarkdownView(hasDraft || created ? 'edit' : 'preview');
     }),
   );
 

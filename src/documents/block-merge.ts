@@ -2,6 +2,7 @@ import {
   normalizeSource,
   renderDocumentBlocks,
   type BlockChange,
+  type BlockRange,
   type DocumentBlock,
 } from './markdown-blocks';
 
@@ -89,6 +90,24 @@ export function hunkKind(hunk: BlockHunk): HunkKind {
   if (hunk.baseStart === hunk.baseEnd) return 'insertion';
   if (hunk.candStart === hunk.candEnd) return 'deletion';
   return 'rewrite';
+}
+
+export type HunkScope = 'inside' | 'outside' | 'crossing';
+
+/**
+ * Where a change sits against the passage a run was scoped to, given as the
+ * inclusive range of base blocks it covers. A change that rewrites selected
+ * and unselected blocks together is `crossing`: it cannot be kept or left out
+ * without taking the other part along. A block added at either edge of the
+ * passage counts as inside, because agents extend the passage they rewrite.
+ */
+export function hunkScope(hunk: BlockHunk, range: BlockRange): HunkScope {
+  if (hunk.baseStart === hunk.baseEnd)
+    return hunk.baseStart >= range.start && hunk.baseStart <= range.end + 1 ? 'inside' : 'outside';
+  const selected =
+    Math.min(hunk.baseEnd - 1, range.end) - Math.max(hunk.baseStart, range.start) + 1;
+  if (selected <= 0) return 'outside';
+  return selected === hunk.baseEnd - hunk.baseStart ? 'inside' : 'crossing';
 }
 
 /** Enough of a passage to recognise it, on one line. */

@@ -33,7 +33,7 @@ import { store, setStore } from '../store/core';
 import { addQuickEditProject, getProject, updateProject } from '../store/projects';
 import { showNotification } from '../store/notification';
 import type { DocumentModelChoice, Project } from '../store/types';
-import { afterSavingMarkdown, flushMarkdownEditor } from './markdown-editing';
+import { afterSavingMarkdown, editOnOpen, flushMarkdownEditor } from './markdown-editing';
 import { pushRecentPath } from './path-tree';
 import { closeProjectPages } from '../store/project-pages';
 
@@ -260,6 +260,7 @@ export async function openQuickEdit(
   const target = await invoke<QuickEditTarget>(IPC.OpenQuickEdit, { sourcePath, create });
   notifyConflict(target);
   if (!stillWanted()) return;
+  if (create) editOnOpen(target.projectRoot, target.documentPath);
   const existing = store.projects.find(
     (p) => p.quickEditSource === target.sourcePath && p.path === target.projectRoot,
   );
@@ -608,7 +609,9 @@ export function setDocumentSelection(selection: DocumentSelection | null): void 
 
 /**
  * Starts a review. One proposal is reviewed in the document itself; several
- * need the compare view, a modal over whatever tab is up.
+ * need the compare view, a modal over whatever tab is up. So does one that
+ * changed text outside the selected passage: only the compare view lets the
+ * reader leave those changes out.
  */
 export function openDocumentCompare(runId: string, candidateId?: string): void {
   const run = reviewableRuns().find((r) => r.id === runId);
@@ -622,6 +625,7 @@ export function openDocumentCompare(runId: string, candidateId?: string): void {
     !snapshot.dirty &&
     snapshot.headSha === run.baseSha &&
     proposals.length === 1 &&
+    !proposals[0].outOfScopeHunks &&
     (!candidateId || candidateId === proposals[0].id);
   if (inline) {
     afterSavingMarkdown(() =>

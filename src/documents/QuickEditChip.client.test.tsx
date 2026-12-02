@@ -7,6 +7,8 @@ import { addDocumentProject } from '../store/projects';
 import { removeProjectAndHiddenAgents } from '../components/RemoveProjectConfirm';
 import { openDocumentWorkspace } from './store';
 import { showNotification } from '../store/notification';
+import { registerMarkdownEditor } from './markdown-editing';
+import { clearBlockEdits, setBlockEditDraft, startBlockEdit } from './block-edit-state';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('../lib/dialog', () => ({ openDialog: vi.fn() }));
@@ -27,6 +29,7 @@ const quick = {
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
+  clearBlockEdits();
   document.body.replaceChildren();
   vi.resetAllMocks();
 });
@@ -97,5 +100,57 @@ it('reports a quick edit that could not be removed after the move', async () => 
   await moveTo('/notes/spec');
   await vi.waitFor(() =>
     expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('busy')),
+  );
+});
+
+it('saves the open editor before copying the document', async () => {
+  vi.mocked(invoke).mockResolvedValue({ documentPath: 'spec.md', actions: [] });
+  const save = vi.fn(async () => true);
+  const unregister = registerMarkdownEditor(save);
+  try {
+    await moveTo('/notes/spec');
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalled());
+    expect(save.mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(invoke).mock.invocationCallOrder[0],
+    );
+  } finally {
+    unregister();
+  }
+});
+
+it('does not move a document whose edits could not be saved', async () => {
+  const unregister = registerMarkdownEditor(async () => false);
+  try {
+    await moveTo('/notes/spec');
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="alert"]')?.textContent).toContain('not moved'),
+    );
+    expect(invoke).not.toHaveBeenCalled();
+  } finally {
+    unregister();
+  }
+});
+
+it('asks for a block edit in progress to be finished before moving', async () => {
+  const target = {
+    projectRoot: quick.path,
+    documentPath: quick.documentPath,
+    source: 'Draft.\n',
+    block: { index: 0, type: 'paragraph', startLine: 1, endLine: 1, raw: 'Draft.', html: '' },
+  };
+  startBlockEdit(target);
+  setBlockEditDraft(target, 'Changed.');
+  await moveTo('/notes/spec');
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+    'Save or cancel the block',
+  );
+  expect(invoke).not.toHaveBeenCalled();
+});
+
+it('moves to a Windows folder, named after its last part', async () => {
+  vi.mocked(invoke).mockResolvedValue({ documentPath: 'spec.md', actions: [] });
+  await moveTo('D:\\notes\\spec');
+  await vi.waitFor(() =>
+    expect(addDocumentProject).toHaveBeenCalledWith('spec', 'D:\\notes\\spec', 'spec.md'),
   );
 });

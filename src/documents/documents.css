@@ -2136,6 +2136,21 @@
   gap: 8px;
 }
 
+/* The files a commit changed; Revert undoes it in all of them. */
+.docws-history-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.docws-history-files .docws-tabs {
+  margin-left: 0;
+  flex-wrap: wrap;
+}
+
 .docws-history-body {
   white-space: pre-wrap;
   font-size: 13px;

@@ -21,6 +21,7 @@ import {
   getDocumentAtCommit,
   getDocumentDiff,
   getDocumentHistory,
+  getDocumentCommitFiles,
   listDocumentRuns,
   readDocumentSnapshot,
   rejectDocumentRun,
@@ -189,6 +190,10 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
       ? `${validateSha(args.from.slice(0, -1), 'from')}^`
       : validateSha(args.from, 'from');
     return getDocumentDiff(projectRoot, from, to, validateDocumentPath(args.documentPath));
+  });
+
+  ipcMain.handle(IPC.GetDocumentCommitFiles, (_e, args) => {
+    return getDocumentCommitFiles(projectRootArg(args), validateSha(args.sha));
   });
 
   ipcMain.handle(IPC.RevertDocumentCommit, (_e, args) => {

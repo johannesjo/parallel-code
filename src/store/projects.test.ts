@@ -39,7 +39,7 @@ import type { DocumentBlock } from '../documents/markdown-blocks';
 describe('pickAndAddProject', () => {
   afterEach(() => {
     setStore({ projects: [] });
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   it('opens one folder dialog however often it is asked while one is open', async () => {
@@ -54,6 +54,13 @@ describe('pickAndAddProject', () => {
     vi.mocked(openDialog).mockResolvedValueOnce(null);
     await pickAndAddProject();
     expect(openDialog).toHaveBeenCalledTimes(2);
+  });
+
+  it('names a Windows folder after its last part', async () => {
+    vi.mocked(openDialog).mockResolvedValueOnce('C:\\Users\\me\\weather-app');
+    vi.mocked(invoke).mockResolvedValue(true);
+    const id = await pickAndAddProject();
+    expect(store.projects.find((p) => p.id === id)?.name).toBe('weather-app');
   });
 });
 
@@ -465,6 +472,13 @@ describe('quick edit projects', () => {
       name: 'spec.md · docs',
       quickEditSource: '/work/app/docs/spec.md',
     });
+
+    const windows = addQuickEditProject({
+      projectRoot: 'C:\\data\\quick-edits\\def',
+      documentPath: 'plan.md',
+      sourcePath: 'C:\\work\\app\\notes\\plan.md',
+    });
+    expect(store.projects.find((p) => p.id === windows)?.name).toBe('plan.md · notes');
 
     removeProject(id);
     expect(invoke).toHaveBeenCalledWith(IPC.StopQuickEdit, {

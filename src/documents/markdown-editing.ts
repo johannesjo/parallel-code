@@ -1,4 +1,5 @@
 import type { CanvasDraft } from '../components/TaskCanvasEditor';
+import { isMarkdownPath } from '../lib/canvas-tabs';
 
 const draftKey = (root: string, path: string): string =>
   `document-markdown-draft:${JSON.stringify([root, path])}`;
@@ -21,6 +22,21 @@ export function writeMarkdownDraft(root: string, path: string, draft: CanvasDraf
   const key = draftKey(root, path);
   if (draft) localStorage.setItem(key, JSON.stringify(draft));
   else localStorage.removeItem(key);
+}
+
+// The document just created, until its workspace shows it: one at a time.
+let created: string | null = null;
+
+/** Has a Markdown document just created open in the editor, ready for typing. */
+export function editOnOpen(root: string, path: string): void {
+  created = isMarkdownPath(path) ? draftKey(root, path) : null;
+}
+
+/** True once, for the document `editOnOpen` named. */
+export function takeEditOnOpen(root: string, path: string): boolean {
+  if (created !== draftKey(root, path)) return false;
+  created = null;
+  return true;
 }
 
 let saveEditor: (() => Promise<boolean>) | undefined;
