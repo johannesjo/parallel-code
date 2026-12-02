@@ -729,9 +729,11 @@
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
-/* Adjacent blocks share one highlight, with rounded ends only at its boundaries. */
+/* The bar marks the passage an action will take; the tint stays at hover
+   strength so the text selection on top of it is the one highlight read.
+   Adjacent blocks share one highlight, with rounded ends only at its boundaries. */
 .docws-content:not(.docws-page) .doc-block.is-selected {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
   box-shadow: inset 3px 0 0 var(--accent);
 }
 
@@ -743,6 +745,10 @@
 .docws-content:not(.docws-page) .doc-block.is-selected:has(+ .doc-block.is-selected) {
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
+}
+
+.docws-content ::selection {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
 }
 
 .docws-content:not(.docws-page) .doc-block > div > :is(h1, h2) {
@@ -1054,6 +1060,13 @@
   max-width: 100%;
 }
 
+/* The shared prose style shouts table headers in capitals; a document keeps
+   the author's own case. */
+.docws-content.plan-markdown-dialog th {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
 .docws-content .mermaid-block {
   padding: 8px;
   background: var(--bg-input);
@@ -1358,7 +1371,6 @@
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-family: var(--font-mono);
 }
 
 .docws-composer textarea {
@@ -2406,7 +2418,6 @@
 }
 
 .docws-bubble-quote {
-  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--fg-subtle);
   border-left: 2px solid var(--border);
@@ -2458,9 +2469,12 @@
   text-align: left;
 }
 
+/* Inside the column's padding, with a little slack for rounding: any further
+   and it widens the page, which gains a horizontal scrollbar in a pane
+   narrower than the column. */
 .docws-content:not(.docws-page) .docws-marker {
   top: 0.1em;
-  right: -34px;
+  right: -28px;
 }
 
 /* On a page the marker sits inside the block, like the § button: the page's
@@ -2486,14 +2500,16 @@
   pointer-events: auto;
 }
 
+/* Filled, where the hover button that adds a comment is outlined, so the
+   margin shows at a glance which passages already have one. */
 .docws-marker-btn {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   padding: 3px 5px;
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   border-radius: var(--radius-xs);
-  background: var(--bg-elevated);
+  background: color-mix(in srgb, currentColor 16%, var(--bg-elevated));
   color: var(--review);
   line-height: 1;
   cursor: pointer;
@@ -2876,6 +2892,11 @@
 
 .docws-note-entry:hover {
   background: var(--bg-hover);
+}
+
+/* Shares the history's meta line, but names a kind, not a commit. */
+.docws-note-entry .docws-history-meta {
+  font-family: var(--font-ui);
 }
 
 .docws-note-entry-quote {

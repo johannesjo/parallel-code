@@ -208,10 +208,11 @@ the document.
 9. **Edit Markdown directly.** For `.md` and `.markdown` files, choose **Edit** in the
    document toolbar. With a passage selected, the cursor lands at the start of its first
    line. The live Markdown editor saves after a 1.5-second pause;
-   **Save** or Cmd/Ctrl+S saves immediately. Undo and redo remain available across
+   Cmd/Ctrl+S saves immediately. Undo and redo remain available across
    saves and switching between **Edit** and **Preview**. Preview keeps the rendered
    diagrams, annotations and passage actions. Switching to Preview, History or a
-   proposal comparison saves first; a failed save keeps the editor open.
+   proposal comparison saves first; a failed save keeps the editor open and offers
+   **Retry save**.
    Unsaved drafts are backed up in local app storage and restored when you reopen
    their document, including after switching files or closing the workspace. Reopening
    waits for an outstanding save so subsequent typing and undo remain recoverable. If an

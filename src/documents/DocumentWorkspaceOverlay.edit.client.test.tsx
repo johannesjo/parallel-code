@@ -283,6 +283,29 @@ it('keeps the editor visible if saving fails while revealing a note, and permits
   await vi.waitFor(() => expect(button('Edit')).toBeDefined());
 });
 
+it('offers a retry beside a failed save, and only then', async () => {
+  await mount();
+  edit();
+  // Autosave and Cmd/Ctrl+S do the saving; no button sits beside "Saved".
+  expect(button('Retry save')).toBeUndefined();
+  const original = vi.mocked(invoke).getMockImplementation();
+  if (!original) throw new Error('No IPC mock');
+  vi.mocked(invoke).mockImplementation(async (channel, args) => {
+    if (channel === IPC.WriteDocumentBlock) throw new Error('Save failed');
+    return original(channel, args);
+  });
+  button('Preview')?.click();
+  await vi.waitFor(() => expect(host.textContent).toContain('Save failed'));
+  vi.mocked(invoke).mockImplementation(original);
+
+  const retry = button('Retry save');
+  expect(retry).toBeDefined();
+  retry?.click();
+
+  await vi.waitFor(() => expect(files['notes.md']).toContain('My edit'));
+  await vi.waitFor(() => expect(button('Retry save')).toBeUndefined());
+});
+
 it('keeps Rewrite in its place, hidden and off, while the Markdown is edited', async () => {
   await mount();
   const rewrite = button('Rewrite');

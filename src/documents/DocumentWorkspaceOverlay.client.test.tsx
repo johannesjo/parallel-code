@@ -455,10 +455,8 @@ describe('DocumentWorkspacePanel', () => {
     // Nothing selected, nothing to act on: the keys stay ordinary keys.
     expect(key('c').defaultPrevented).toBe(false);
     selectText(host, 0);
-    // The selection's label names the keys, as no button shows E.
-    expect(document.querySelector('.docws-toolbar-label')?.getAttribute('title')).toContain(
-      'E edits its block',
-    );
+    // The selection shows in the prose, not as source line numbers in the bar.
+    expect(document.querySelector('.docws-toolbar-label')?.textContent).toBe('');
     expect(key('c', { ctrlKey: true }).defaultPrevented).toBe(false);
     expect(documentStore.composerDraft).toBeNull();
 

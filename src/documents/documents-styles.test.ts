@@ -59,6 +59,21 @@ describe('document width', () => {
     expect(rule('.docws-doc.is-full-width')).toMatch(/max-width:\s*none/);
     expect(rule('.docws-doc .docws-content')).toMatch(/max-width:\s*none/);
   });
+
+  it('keeps a comment marker inside the column padding, so it never widens the page', () => {
+    // A marker past the padding overflows any pane narrower than the column,
+    // and the whole document gains a horizontal scrollbar.
+    const px = (value: string | undefined) => Number(value?.replace('px', ''));
+    const padding = px(rule('.docws-doc').match(/padding:\s*\S+\s+(\S+)/)?.[1]);
+    const blockBleed = -px(
+      rule('.docws-content:not(.docws-page) .doc-block').match(/margin:\s*0\s+(\S+);/)?.[1],
+    );
+    const markerOffset = -px(
+      rule('.docws-content:not(.docws-page) .docws-marker').match(/right:\s*(\S+);/)?.[1],
+    );
+
+    expect(blockBleed + markerOffset).toBeLessThanOrEqual(padding);
+  });
 });
 
 describe('header drag region', () => {

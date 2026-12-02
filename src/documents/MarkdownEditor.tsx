@@ -120,7 +120,9 @@ function MarkdownEditorSession(
       if (mounted) setBackupError('');
     } catch {
       if (mounted)
-        setBackupError('Could not back up your draft. Save before closing or switching documents.');
+        setBackupError(
+          'Could not back up your draft. Press Cmd/Ctrl+S to save before closing or switching documents.',
+        );
     }
   }
 
@@ -191,7 +193,22 @@ function MarkdownEditorSession(
         >
           {notice()}
         </span>
-        <span role="status">{saving() ? 'Saving…' : dirty() ? 'Unsaved edits' : 'Saved'}</span>
+        {/* Autosave plus Cmd/Ctrl+S cover saving; a Save button beside "Saved"
+            was a second control for the same thing, disabled most of the time. */}
+        <span role="status" title="Autosaves when you pause; Cmd/Ctrl+S saves now">
+          {saving() ? 'Saving…' : dirty() ? 'Unsaved edits' : 'Saved'}
+        </span>
+        {/* Only a failed save needs a button: it says what to do next. */}
+        <Show when={error() && dirty()}>
+          <button
+            type="button"
+            class="docws-btn docws-btn-sm"
+            disabled={saving()}
+            onClick={() => void editor?.save()}
+          >
+            Retry save
+          </button>
+        </Show>
         <Show when={changedOnDisk()}>
           <button
             type="button"
@@ -203,15 +220,6 @@ function MarkdownEditorSession(
             {confirmReload() ? 'Discard my draft?' : 'Reload from disk'}
           </button>
         </Show>
-        <button
-          type="button"
-          class="docws-btn docws-btn-sm"
-          disabled={saving() || !dirty()}
-          onClick={() => void editor?.save()}
-          title="Save now (Cmd/Ctrl+S); autosaves when you pause"
-        >
-          Save
-        </button>
       </div>
       <TaskCanvasEditor
         documentPath={path}

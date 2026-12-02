@@ -533,20 +533,10 @@ function DocumentPane(props: {
     onCleanup(() => workspace.removeEventListener('keydown', onKey));
   });
 
-  const toolbarLabel = () => {
-    if (editingMarkdown()) return 'Edit Markdown directly · autosaves when you pause';
-    const s = selection();
-    if (!s || s.wholeDocument) return '';
-    return s.startLine === s.endLine
-      ? `Selected line ${s.startLine}`
-      : `Selected lines ${s.startLine}–${s.endLine}`;
-  };
-
-  // The label stays quiet; its tooltip names the keys, as no button shows E.
-  const toolbarTitle = () =>
-    range() && !editingMarkdown() && toolbarLabel()
-      ? `${toolbarLabel()} · C comments, A asks, E edits its block`
-      : toolbarLabel();
+  // A selection already shows in the prose and its floating actions; source
+  // line numbers mean nothing to a reader, so the bar names only the mode.
+  const toolbarLabel = () =>
+    editingMarkdown() ? 'Edit Markdown directly · autosaves when you pause' : '';
 
   return (
     <div class="docws-main docws-doc-main" ref={mainRef}>
@@ -616,7 +606,7 @@ function DocumentPane(props: {
             </div>
             {/* Comment and Ask live beside the passage, where a click or the
                 block toolbar opens them; the bar keeps to the whole document. */}
-            <span class="docws-toolbar-label" title={toolbarTitle()}>
+            <span class="docws-toolbar-label" title={toolbarLabel() || undefined}>
               {toolbarLabel()}
             </span>
             <Show when={documentStore.recentlyDeleted.at(-1)}>
