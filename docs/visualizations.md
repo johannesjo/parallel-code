@@ -1,6 +1,6 @@
 # Visualizations
 
-Status: first version built. The engine, the full-window view, four built-in pages (**Star map**, **Skyline**, **Garden** and **Village**), import of your own pages and agents offering a page from their task are in. History and per-task detail come later (see [Not yet](#not-yet)).
+Status: first version built. The engine, the full-window view, five built-in pages (**Star map**, **Star map 3D**, **Skyline**, **Garden** and **Village**), import of your own pages and agents offering a page from their task are in. History and per-task detail come later (see [Not yet](#not-yet)).
 
 A **visualization** is one small web page that draws your agents' live work any way you like: a star map, a farm, a control room. The app hands the page a snapshot of every open task across all projects and tells it again on every change. The page can also act: open a task, start one, message an agent, stop it, or show you an agent's question to answer without leaving the view. It can borrow the app's own parts too: the Board's task cards and the New Task panel.
 
@@ -31,6 +31,17 @@ The top left lists what the app's Needs you list has, as cards like the Board's,
 - Click a sun or a planet for its details and actions, which open beside it and move with the map. A task's details say why it waits on you and which agents it has; a sun's details count its tasks by state. A sun's **Start** starts a task at once; **More options…** opens the app's New Task panel with what you typed, to pick the agent and the rest first.
 - With the keyboard, once the map has focus: the arrow keys step through suns and planets, `Enter` opens the picked task or starts typing a new one in the picked project, `+` and `-` zoom, `0` fits everything.
 - `Esc` or the details' close button closes the details; `Esc` again closes the view.
+
+### The Star map 3D
+
+The same map as a lit scene you look into from above: suns that glow, planets with a day and a night side, and an orbit drawn for every planet. It lists what needs you, opens details and takes the mouse and the keys exactly as the Star map does; the arrow keys also step onto moons.
+
+- A sun and its planets wear their **project's colour**, so you can tell projects apart at a glance. A subtask is a small grey, cratered moon.
+- Because colour says which project, a task's state is told by shape and light, as the key in the bottom right repeats: a working planet draws a bright wake along its orbit, one that needs you stands in an amber beam and sends out rings, a finished one wears a green ring, a failed one is charred with glowing cracks, and an idle one is dim.
+- A planet travels only while its task is working; one waiting on you pulses where it stands. With nothing going on the picture rests and costs nothing; with **reduced motion** set on your system it never moves by itself.
+- **−**, **Fit** and **+** in the bottom right zoom, as scrolling and the `+`, `-` and `0` keys do.
+
+It needs a graphics card. On a computer where 3D would be drawn by the processor alone, the page says so and leaves the map dark rather than slow the whole app; its names, list and details still work, and the Star map shows the same in 2D.
 
 ### The Skyline
 
@@ -98,7 +109,7 @@ A page is a single self-contained HTML file: all CSS, JavaScript and images inli
 </script>
 ```
 
-`src/viz/star-map.html`, `src/viz/skyline.html`, `src/viz/garden.html` and `src/viz/village.html` are the built-in pages and longer examples: a detail panel and every action, with pan and zoom in the first and a scrolling scene with eased changes in the others.
+`src/viz/star-map.html`, `src/viz/skyline.html`, `src/viz/garden.html` and `src/viz/village.html` are the built-in pages and longer examples: a detail panel and every action, with pan and zoom in the first and a scrolling scene with eased changes in the others. The Star map 3D is not a single file to copy from: it is written as modules with a library and bundled into one page when the app is built (see [How it is built](#how-it-is-built)).
 
 ### `window.parallelCode`
 
@@ -218,6 +229,7 @@ A page is code, often written by an agent, so it runs locked down.
 - `electron/shared/viz-frame.ts`, `electron/viz-frame.ts`: the `pc-viz:` scheme serves one fixed, empty page with its own content policy and the bridge that defines `window.parallelCode`. A guard in the main process keeps embedded frames from navigating anywhere else.
 - `src/viz/VizFrame.tsx`, `frame-host.ts`, `messages.ts`: the renderer embeds that page in a sandboxed frame with no origin of its own, writes the visualization into it and talks to it by `postMessage`. Messages are read only from that frame's window, counted, and checked field by field.
 - `src/viz/snapshot.ts`, `live-snapshot.ts`: the data a page receives.
+- `src/viz/star-map-3d/`, `electron/vite.viz-page.ts`: the one built-in page written as TypeScript modules, drawn with three.js. Importing `page.html?viz-page` bundles `main.ts` and everything it imports into the page's one script, since a page may load nothing; the result is a page like any other and runs under the same lock. `model.ts` lays the map out, `stage.ts`, `nodes.ts`, `signals.ts` and `shaders.ts` draw it, `labels.ts` and `overlay.ts` write the names over it.
 - `electron/shared/viz-ui-kit.ts`, `src/viz/ui-kit.css`, `ui-kit.ts`: the cards and controls. The stylesheet copies the Board card's look by hand and is sent with the page, with the app's theme; `VizFrame.tsx` sends it again when the theme changes.
 - `electron/shared/visualization.ts`, `src/store/visualization-offers.ts`, `src/components/VisualizationOfferCard.tsx`: the `visualization_save` MCP tool, the offer waiting on its task, and the card that adds it.
 - `src/viz/VizAnswerPanel.tsx`, `answer-state.ts`: the popup that answers an agent over the page, built from the Board's question popup (`src/components/PromptPeek.tsx`) and the chat's request card. `place.ts` puts it beside what the page drew; `ui.place` in the kit repeats that rule inside the frame.

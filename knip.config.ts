@@ -6,6 +6,8 @@ const config: KnipConfig = {
     'electron/preload.cjs',
     'electron/mcp/server.ts',
     'src/investigation/demo/dev.tsx',
+    // Reached from page.html's script tag, which the `?viz-page` import bundles.
+    'src/viz/star-map-3d/main.ts',
   ],
   project: ['electron/**/*.ts', 'src/**/*.{ts,tsx}'],
   ignoreBinaries: [

@@ -87,7 +87,7 @@ describe('Visualizations view', () => {
     setStore('visualizations', [farm]);
     mount();
     const options = [...document.querySelectorAll('option')].map((o) => o.textContent);
-    expect(options).toEqual(['Star map', 'Skyline', 'Garden', 'Village', 'Farm']);
+    expect(options).toEqual(['Star map', 'Star map 3D', 'Skyline', 'Garden', 'Village', 'Farm']);
     expect(frame().title).toBe('Star map');
     expect(frame().contentWindow).not.toBeNull();
     expect(frame().getAttribute('sandbox')).toBe('allow-scripts allow-forms');
