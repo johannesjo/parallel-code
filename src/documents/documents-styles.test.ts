@@ -70,9 +70,11 @@ describe('header drag region', () => {
 });
 
 describe('rail and toolbar layout', () => {
-  it('keeps the view tabs at the left of the toolbar', () => {
-    expect(rule('.docws-tabs')).toMatch(/margin-left:\s*auto/);
-    expect(rule('.docws-toolbar .docws-tabs')).toMatch(/margin-left:\s*0/);
+  it('keeps document actions and window controls on one row', () => {
+    for (const selector of ['.docws-header', '.docws-toolbar', '.docws-header-actions']) {
+      expect(rule(selector)).toMatch(/display:\s*flex/);
+      expect(rule(selector)).not.toMatch(/flex-wrap:\s*wrap/);
+    }
   });
 
   it('hides the agent tab instead of unmounting it', () => {

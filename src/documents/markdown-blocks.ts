@@ -184,8 +184,14 @@ export function diffBlocks(
   base: readonly DocumentBlock[],
   candidate: readonly DocumentBlock[],
 ): { base: BlockChange[]; candidate: BlockChange[] } {
-  const a = base.map(blockKey);
-  const b = candidate.map(blockKey);
+  return diffSequence(base.map(blockKey), candidate.map(blockKey));
+}
+
+/** Match unchanged items in order. Review uses the same alignment for blocks and words. */
+export function diffSequence(
+  a: readonly string[],
+  b: readonly string[],
+): { base: BlockChange[]; candidate: BlockChange[] } {
   const n = a.length;
   const m = b.length;
   const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));

@@ -36,6 +36,7 @@ import type { DocumentModelChoice, Project } from '../store/types';
 import { afterSavingMarkdown, editOnOpen, flushMarkdownEditor } from './markdown-editing';
 import { pushRecentPath } from './path-tree';
 import { closeProjectPages } from '../store/project-pages';
+import { workspaceUi } from './workspace-ui';
 
 export type DocumentView = 'document' | 'history';
 
@@ -681,6 +682,19 @@ export function reviewableRuns(): DocumentRunRecord[] {
     );
 }
 
+/** A run on screen already has its decision controls in the review itself. */
+export function displayedReviewRunId(): string | null {
+  // inlineReview(), not reviewRunId: a stale id must not hide a run's Review prompts.
+  return (
+    docStore.compareRunId ??
+    (docStore.view === 'document' ? (inlineReview()?.run.id ?? null) : null)
+  );
+}
+
+export function runsAwaitingReview(): DocumentRunRecord[] {
+  return reviewableRuns().filter((run) => run.id !== displayedReviewRunId());
+}
+
 export function candidateLogKey(runId: string, candidateId: string): string {
   return `${runId}/${candidateId}`;
 }
@@ -912,11 +926,16 @@ export function applyDocumentRunEvent(event: DocumentRunEvent): void {
           }),
         );
         const proposals = event.run.candidates.filter((c) => c.commitSha).length;
-        showNotification(
-          proposals > 0
-            ? `${proposals} proposal${proposals === 1 ? '' : 's'} ready to compare`
-            : 'Run finished without changes',
-        );
+        const project = activeProject();
+        const readingRuns =
+          project &&
+          !docStore.compareRunId &&
+          store.activeTaskId === documentAgentTaskId(project.id) &&
+          project.documentPanelCollapsed === false &&
+          workspaceUi.railTab === 'runs';
+        if (!proposals) showNotification('Run finished without changes');
+        else if (!readingRuns && displayedReviewRunId() !== event.run.id)
+          showNotification(`${proposals} proposal${proposals === 1 ? '' : 's'} ready to compare`);
       }
       return;
     }

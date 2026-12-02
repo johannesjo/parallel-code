@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DocumentViewer, releasesSelection } from './DocumentViewer';
 import type { DocumentBlock } from './markdown-blocks';
 
@@ -11,6 +11,7 @@ const disposers: Array<() => void> = [];
 
 afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();
+  window.getSelection()?.removeAllRanges();
   document.body.replaceChildren();
   vi.clearAllMocks();
 });
@@ -186,88 +187,14 @@ describe('picking a passage', () => {
   });
 });
 
-describe('DocumentViewer click to comment', () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
-  function mountWithAction(
-    onAction: (kind: string, index: number, range?: unknown) => void,
-    opts: { composerOpen?: () => boolean; selection?: { start: number; end: number } } = {},
+describe('DocumentViewer passage controls', () => {
+  function mountReader(
+    page = false,
+    html = '<p class="doc-block" data-block-index="0">Authored text</p><h2 class="doc-block" data-block-index="1">End</h2>',
   ) {
-    const host = document.createElement('div');
-    document.body.append(host);
-    disposers.push(
-      render(
-        () => (
-          <DocumentViewer
-            blocks={blocks}
-            renderKey="t"
-            selectable
-            composerOpen={opts.composerOpen?.()}
-            selection={opts.selection}
-            onSelect={() => {}}
-            onAction={onAction}
-          />
-        ),
-        host,
-      ),
-    );
-    return host;
-  }
-
-  /** A press; the comment opens once the press's other handlers have run. */
-  function press(el: Element | null, detail: number) {
-    el?.dispatchEvent(
-      new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail, button: 0 }),
-    );
-  }
-
-  function clickTimes(el: Element | null, detail: number) {
-    press(el, detail);
-    vi.runOnlyPendingTimers();
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-  }
-
-  it('opens a comment on the pressed block without waiting for the release', () => {
     const onAction = vi.fn();
-    const host = mountWithAction(onAction);
-
-    press(host.querySelector('[data-block-index="1"] h2'), 1);
-    vi.runOnlyPendingTimers();
-
-    expect(onAction).toHaveBeenCalledWith('note', 1, undefined);
-    document.dispatchEvent(new MouseEvent('mouseup'));
-  });
-
-  it('leaves a Ctrl+click to the context menu it opens on macOS', () => {
-    const onAction = vi.fn();
-    const host = mountWithAction(onAction);
-
-    host
-      .querySelector('[data-block-index="1"] h2')
-      ?.dispatchEvent(
-        new MouseEvent('mousedown', { bubbles: true, detail: 1, button: 0, ctrlKey: true }),
-      );
-    vi.runOnlyPendingTimers();
-
-    expect(onAction).not.toHaveBeenCalled();
-  });
-
-  it('does not open another comment for the second click of a double-click', () => {
-    const onAction = vi.fn();
-    const host = mountWithAction(onAction);
-    const heading = host.querySelector('[data-block-index="1"] h2');
-
-    clickTimes(heading, 1);
-    clickTimes(heading, 2);
-
-    expect(onAction).toHaveBeenCalledOnce();
-  });
-
-  it('edits the double-clicked block in place, without selecting a word', () => {
     const onEditBlock = vi.fn();
-    const onDismissComment = vi.fn();
-    const [editing, setEditing] = createSignal<number | undefined>();
+    const [range, setRange] = createSignal<{ start: number; end: number } | null>(null);
     const host = document.createElement('div');
     document.body.append(host);
     disposers.push(
@@ -275,184 +202,161 @@ describe('DocumentViewer click to comment', () => {
         () => (
           <DocumentViewer
             blocks={blocks}
-            renderKey="t"
+            renderKey="reader"
             selectable
-            onSelect={() => {}}
-            onAction={() => {}}
-            onEditBlock={onEditBlock}
-            onDismissComment={onDismissComment}
-            editingBlock={editing()}
-            blockEditor={() => <textarea aria-label="Block source" />}
-          />
-        ),
-        host,
-      ),
-    );
-    const heading = host.querySelector('[data-block-index="1"] h2');
-
-    clickTimes(heading, 1);
-    const second = new MouseEvent('mousedown', {
-      bubbles: true,
-      cancelable: true,
-      detail: 2,
-      button: 0,
-    });
-    heading?.dispatchEvent(second);
-
-    expect(onEditBlock).toHaveBeenCalledWith(1);
-    // The empty comment the first click opened makes way for the editor.
-    expect(onDismissComment).toHaveBeenCalledOnce();
-    expect(second.defaultPrevented).toBe(true);
-    setEditing(1);
-    const block = host.querySelector('[data-block-index="1"]');
-    expect(block?.querySelector('textarea[aria-label="Block source"]')).not.toBeNull();
-    expect(block?.querySelector('h2')).toBeNull();
-    document.dispatchEvent(new MouseEvent('mouseup'));
-  });
-
-  it('leaves links and controls alone', () => {
-    const onAction = vi.fn();
-    const host = mountWithAction(onAction);
-
-    clickTimes(host.querySelector('a[href="#end"]'), 1);
-    clickTimes(host.querySelector('.docws-section-btn'), 1);
-
-    expect(onAction).not.toHaveBeenCalled();
-  });
-
-  it('leaves page widgets and editable regions alone', () => {
-    const onAction = vi.fn();
-    const host = mountWithAction(onAction);
-    const paragraph = host.querySelector('[data-block-index="0"] p');
-    const widget = document.createElement('span');
-    widget.setAttribute('role', 'button');
-    const editable = document.createElement('span');
-    editable.setAttribute('contenteditable', '');
-    paragraph?.append(widget, editable);
-
-    clickTimes(widget, 1);
-    clickTimes(editable, 1);
-
-    expect(onAction).not.toHaveBeenCalled();
-  });
-
-  it('does not comment when text is selected', () => {
-    const onAction = vi.fn();
-    const host = mountWithAction(onAction);
-    const paragraph = host.querySelector('[data-block-index="0"] p');
-    if (!paragraph) throw new Error('No paragraph');
-
-    const range = document.createRange();
-    range.selectNodeContents(paragraph);
-    window.getSelection()?.addRange(range);
-    clickTimes(paragraph, 1);
-
-    expect(onAction).not.toHaveBeenCalled();
-    window.getSelection()?.removeAllRanges();
-  });
-
-  it('comments on the whole picked passage when clicked inside it', () => {
-    const onAction = vi.fn();
-    const host = mountWithAction(onAction, { selection: { start: 0, end: 1 } });
-
-    clickTimes(host.querySelector('[data-block-index="0"] p'), 1);
-
-    expect(onAction).toHaveBeenCalledWith('note', 1, { start: 0, end: 1 });
-  });
-
-  it('does not move an open composer', () => {
-    const onAction = vi.fn();
-    const host = mountWithAction(onAction, { composerOpen: () => true });
-
-    clickTimes(host.querySelector('[data-block-index="1"] h2'), 1);
-
-    expect(onAction).not.toHaveBeenCalled();
-  });
-
-  it('opens the next comment with the same click that closes one', () => {
-    const onAction = vi.fn();
-    const [open, setOpen] = createSignal(true);
-    const host = mountWithAction(onAction, { composerOpen: open });
-    const heading = host.querySelector('[data-block-index="1"] h2');
-
-    // The open comment shuts on the same press, in a handler of its own.
-    press(heading, 1);
-    setOpen(false);
-    vi.runOnlyPendingTimers();
-
-    expect(onAction).toHaveBeenCalledWith('note', 1, undefined);
-  });
-
-  it('puts the comment away when the press turns into a drag', () => {
-    const onAction = vi.fn();
-    const onDismissComment = vi.fn();
-    const host = document.createElement('div');
-    document.body.append(host);
-    disposers.push(
-      render(
-        () => (
-          <DocumentViewer
-            blocks={blocks}
-            renderKey="t"
-            selectable
+            page={page ? { html, stylesheet: '' } : undefined}
+            selection={range()}
+            onSelect={(s) => setRange(s && { start: s.startBlock, end: s.endBlock })}
             onAction={onAction}
-            onDismissComment={onDismissComment}
+            onEditBlock={onEditBlock}
           />
         ),
         host,
       ),
     );
-    const heading = host.querySelector('[data-block-index="1"] h2');
+    return { host, onAction, onEditBlock };
+  }
 
-    press(heading, 1);
-    vi.runOnlyPendingTimers();
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 2, clientY: 0 }));
-    expect(onDismissComment).not.toHaveBeenCalled();
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 40, clientY: 0 }));
+  it.each([false, true])(
+    'leaves a plain prose click alone, then opens a comment from the margin (HTML %s)',
+    async (page) => {
+      const { host, onAction, onEditBlock } = mountReader(page);
+      const block = host.querySelector('[data-block-index="0"]');
+      for (const type of ['mouseover', 'mousedown', 'mouseup', 'click']) {
+        block?.dispatchEvent(new MouseEvent(type, { bubbles: true, detail: 1 }));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(onAction).not.toHaveBeenCalled();
+      expect(onEditBlock).not.toHaveBeenCalled();
+      expect(document.querySelector('.docws-block-actions.is-open.is-compact')).not.toBeNull();
+      document.querySelector<HTMLButtonElement>('.docws-block-action[data-kind="note"]')?.click();
+      expect(onAction).toHaveBeenCalledWith('note', 0, undefined);
+    },
+  );
 
-    expect(onAction).toHaveBeenCalledOnce();
-    expect(onDismissComment).toHaveBeenCalledOnce();
-  });
+  it.each([false, true])(
+    'opens the passage toolbar from the gutter and tabs into it (HTML %s)',
+    (page) => {
+      const { host, onAction } = mountReader(page);
+      const handle = host.querySelector<HTMLButtonElement>('.docws-passage-btn');
+      handle?.focus();
+      handle?.click();
+      expect(host.querySelector('[data-block-index="0"].is-selected')).not.toBeNull();
+      expect(
+        document.querySelector('.docws-block-actions.is-open:not(.is-compact)'),
+      ).not.toBeNull();
+      expect(onAction).not.toHaveBeenCalled();
+      handle?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+      expect(document.activeElement?.getAttribute('data-kind')).toBe('proposals');
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(document.activeElement).toBe(handle);
+      // Tab past the last action resumes from the handle, not the end of the window.
+      const last = [
+        ...document.querySelectorAll<HTMLButtonElement>('.docws-block-actions.is-open button'),
+      ].at(-1);
+      last?.focus();
+      const resumed = last?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+      );
+      expect(resumed).toBe(true);
+      expect(document.activeElement).toBe(handle);
+      document.querySelector<HTMLButtonElement>('[data-kind="question"]')?.click();
+      expect(onAction).toHaveBeenCalledWith('question', 0, { start: 0, end: 0 });
+    },
+  );
 
-  it('forgets a press whose release the window never saw', () => {
-    const onDismissComment = vi.fn();
-    const host = document.createElement('div');
-    document.body.append(host);
-    disposers.push(
-      render(
-        () => (
-          <DocumentViewer
-            blocks={blocks}
-            renderKey="t"
-            selectable
-            onAction={() => {}}
-            onDismissComment={onDismissComment}
-          />
-        ),
-        host,
-      ),
-    );
-    for (const end of [
-      () => window.dispatchEvent(new Event('blur')),
-      () => document.dispatchEvent(new Event('dragend', { bubbles: true })),
-    ]) {
-      press(host.querySelector('[data-block-index="1"] h2'), 1);
-      vi.runOnlyPendingTimers();
-      end();
-      // Later moves belong to whatever comes next, not to that press.
-      document.dispatchEvent(new MouseEvent('mousemove', { clientX: 40, clientY: 0 }));
+  it.each(['footer', 'nav', 'address'])(
+    'gives an HTML %s of inline content a margin handle like a paragraph',
+    (tag) => {
+      const { host } = mountReader(
+        true,
+        `<${tag} class="doc-block" data-block-index="0">Contact <a href="mailto:x@example.com">us</a></${tag}>`,
+      );
+      const block = host.querySelector<HTMLElement>('[data-block-index="0"]');
+      expect(block?.querySelector('.docws-passage-btn')).not.toBeNull();
+      expect(block?.hasAttribute('tabindex')).toBe(false);
+    },
+  );
+
+  it.each([
+    ['ul', '<li><a href="other.html">Other</a></li>'],
+    ['ol', '<li><button type="button">Action</button></li>'],
+    ['table', '<tbody><tr><td>Cell</td></tr></tbody>'],
+    ['dl', '<dt>Term</dt><dd>Definition</dd>'],
+    ['img', ''],
+  ])('opens and returns from passage actions on a standalone HTML %s', (tag, content) => {
+    const attrs = 'class="doc-block" data-block-index="0"';
+    const markup =
+      tag === 'img' ? `<img ${attrs} alt="Diagram">` : `<${tag} ${attrs}>${content}</${tag}>`;
+    const { host, onAction } = mountReader(true, markup);
+    const block = host.querySelector<HTMLElement>('[data-block-index="0"]');
+    expect(block?.tabIndex).toBe(0);
+    expect(block?.querySelector('.docws-passage-btn')).toBeNull();
+    const key = (el: Element | null | undefined, value: string, shiftKey = false) =>
+      el?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: value, shiftKey, bubbles: true, cancelable: true }),
+      );
+    const authoredControl = block?.querySelector('a, button');
+    if (authoredControl) {
+      expect(key(authoredControl, 'Enter')).toBe(true);
+      expect(block?.classList.contains('is-selected')).toBe(false);
     }
-    expect(onDismissComment).not.toHaveBeenCalled();
+    block?.focus();
+    key(block, 'Enter');
+    expect(block?.classList.contains('is-selected')).toBe(true);
+    key(block, 'Tab');
+    expect(document.activeElement?.getAttribute('data-kind')).toBe('proposals');
+    key(document.activeElement, 'Tab', true);
+    expect(document.activeElement).toBe(block);
+    document.querySelector<HTMLButtonElement>('[data-kind="question"]')?.click();
+    expect(onAction).toHaveBeenCalledWith('question', 0, { start: 0, end: 0 });
   });
 
-  it('does not open a comment for a drag that starts before it would', () => {
-    const onAction = vi.fn();
-    const host = mountWithAction(onAction);
+  it.each(['mouseup', 'keyup'])(
+    'anchors a backwards selection at its visible end on %s',
+    (type) => {
+      const { host, onAction } = mountReader();
+      const first = host.querySelector<HTMLElement>('[data-block-index="0"]');
+      const last = host.querySelector<HTMLElement>('[data-block-index="1"]');
+      const top = first?.querySelector('p')?.firstChild;
+      const bottom = last?.querySelector('h2')?.firstChild;
+      if (!first || !last || !top || !bottom) throw new Error('Missing document text');
+      vi.spyOn(first, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 120, 400, 40));
+      vi.spyOn(last, 'getBoundingClientRect').mockReturnValue(new DOMRect(8, 9000, 400, 40));
+      const native = window.getSelection();
+      native?.setBaseAndExtent(bottom, 1, top, 1);
+      first.dispatchEvent(
+        type === 'mouseup'
+          ? new MouseEvent('mouseup', { bubbles: true })
+          : new KeyboardEvent('keyup', { key: 'ArrowUp', shiftKey: true, bubbles: true }),
+      );
+      expect(
+        document.querySelector('.docws-block-actions.is-open:not(.is-compact)'),
+      ).not.toBeNull();
+      expect(native?.isCollapsed).toBe(false);
+      document.querySelector<HTMLButtonElement>('[data-kind="proposals"]')?.click();
+      expect(onAction).toHaveBeenCalledWith('proposals', 0, { start: 0, end: 1 });
+      native?.removeAllRanges();
+    },
+  );
 
-    press(host.querySelector('[data-block-index="1"] h2'), 1);
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 40, clientY: 0 }));
-    vi.runOnlyPendingTimers();
-
+  it('edits on the second press without selecting a word, and leaves interactive elements alone', () => {
+    const { host, onAction, onEditBlock } = mountReader();
+    for (const selector of ['a[href]', '.docws-section-btn', '.docws-passage-btn', 'h2']) {
+      const second = new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 2 });
+      host.querySelector(selector)?.dispatchEvent(second);
+      expect(second.defaultPrevented).toBe(selector === 'h2');
+    }
+    expect(onEditBlock).toHaveBeenCalledExactlyOnceWith(1);
     expect(onAction).not.toHaveBeenCalled();
   });
 });

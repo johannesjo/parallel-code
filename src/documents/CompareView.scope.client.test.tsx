@@ -9,6 +9,8 @@ const { invoke } = vi.hoisted(() => ({
   invoke: vi.fn<(channel: string, args?: unknown) => Promise<unknown>>(),
 }));
 vi.mock('../lib/ipc', () => ({ invoke }));
+// Keep the paragraph wrapper that DOMPurify preserves in Chromium and happy-dom drops.
+vi.mock('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
 vi.mock('./store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./store')>()),
   acceptDocumentCandidate: vi.fn(async () => {}),
@@ -103,10 +105,14 @@ it('leaves a change outside the selected passage out until the reader ticks it',
   const [inside, outside] = column.querySelectorAll<HTMLInputElement>('.docws-hunk-toggle input');
   expect(inside.checked).toBe(true);
   expect(outside.checked).toBe(false);
+  expect(outside.closest('label')?.textContent).toBe('Outside selected passage');
+  expect(outside.closest('.doc-block')?.querySelector('del')?.textContent).toBe('May');
+  expect(outside.closest('.doc-block')?.querySelector('ins')?.textContent).toBe('July');
+  expect(outside.getAttribute('aria-label')).toContain('Outside selected passage');
   expect(column.textContent).toContain('1 change outside the selected passage starts unticked');
 
-  await vi.waitFor(() => expect(button(column, 'Apply 1 of 2 changes').disabled).toBe(false));
-  button(column, 'Apply 1 of 2 changes').click();
+  await vi.waitFor(() => expect(button(column, 'Apply 1 change').disabled).toBe(false));
+  button(column, 'Apply 1 change').click();
   await vi.waitFor(() =>
     expect(acceptDocumentCandidate).toHaveBeenCalledWith('run-1', 'c1', {
       content:
@@ -165,7 +171,7 @@ it('sorts a flagged proposal only once it has loaded', async () => {
   expect(primaryButton(column).disabled).toBe(true);
 
   proposal.deliver(GOAL_PROPOSAL);
-  await vi.waitFor(() => expect(button(column, 'Apply 1 of 2 changes').disabled).toBe(false));
+  await vi.waitFor(() => expect(button(column, 'Apply 1 change').disabled).toBe(false));
   expect(column.textContent).not.toContain("can't be split");
 });
 
@@ -176,7 +182,7 @@ it('sorts a flagged proposal only once the original has loaded too', async () =>
   expect(primaryButton(column).disabled).toBe(true);
 
   base.deliver(GOAL_BASE);
-  await vi.waitFor(() => expect(button(column, 'Apply 1 of 2 changes').disabled).toBe(false));
+  await vi.waitFor(() => expect(button(column, 'Apply 1 change').disabled).toBe(false));
 });
 
 it('asks before applying a proposal that only changed text outside the passage', async () => {

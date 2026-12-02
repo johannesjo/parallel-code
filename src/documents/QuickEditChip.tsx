@@ -98,10 +98,12 @@ export function QuickEditChip(props: QuickEditChipProps) {
         type="button"
         class="docws-head-chip docws-quick-edit"
         aria-haspopup="dialog"
+        aria-label="Quick edit"
         title={`Quick edit of ${props.project.quickEditSource}. Click to move it to its own project.`}
         onClick={() => setOpen(true)}
       >
-        Quick edit
+        <FolderIcon size={12} />
+        <span class="docws-quick-edit-label">Quick edit</span>
       </button>
       <Dialog open={open()} onClose={close} width="480px" labelledBy="docws-move-title">
         <h2 id="docws-move-title" class="docws-dialog-title">

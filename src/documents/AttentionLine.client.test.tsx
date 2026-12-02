@@ -9,7 +9,7 @@ const { state, openDocumentCompare, setRailTab } = vi.hoisted(() => ({
 }));
 
 vi.mock('./store', () => ({
-  reviewableRuns: () => state.runs,
+  runsAwaitingReview: () => state.runs,
   openDocumentCompare,
   activeDocumentPath: () => 'doc.md',
 }));

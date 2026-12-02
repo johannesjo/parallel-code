@@ -223,6 +223,8 @@ it('leaves the route at the edge of the document after a tour, to start the next
 });
 
 const codeCheck = () => {
+  const options = host.querySelector<HTMLButtonElement>('[aria-label="Tour options"]');
+  if (options?.getAttribute('aria-expanded') === 'false') options.click();
   const label = [...host.querySelectorAll('label')].find((el) =>
     el.textContent?.includes('Check against the code'),
   );
@@ -238,6 +240,7 @@ const tourRequests = () =>
 
 it('starts a tour that leaves the code alone unless the check is switched on', async () => {
   await mount();
+  expect(host.querySelector('.docws-tour-check')).toBeNull();
   expect(codeCheck().input.checked).toBe(false);
 
   await startTour();
@@ -245,7 +248,7 @@ it('starts a tour that leaves the code alone unless the check is switched on', a
   expect(tourRequests()).toEqual(['understand']);
 });
 
-it('lets the tour read the code once the check beside the Tour button is on', async () => {
+it('lets the tour read the code once the check in Tour options is on', async () => {
   await mount();
   await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
 

@@ -1,4 +1,4 @@
-import { For, Index, Show, createEffect, createMemo, on, onCleanup, type JSX } from 'solid-js';
+import { For, Index, Show, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js';
 import { scopePageCss } from './html-blocks';
 import type { BlockChange, BlockRange, DocumentBlock } from './markdown-blocks';
 import { blockRangeText, nearestHeading, sectionRange } from './markdown-blocks';
@@ -34,7 +34,9 @@ interface DocumentViewerProps {
    * toggle in its margin. Declining one keeps the base's version of that
    * passage. A block carries more than one only when two removals meet on it.
    */
-  hunkLeads?: (index: number) => readonly { id: number; accepted: boolean; label: string }[];
+  hunkLeads?: (
+    index: number,
+  ) => readonly { id: number; accepted: boolean; label: string; outside?: boolean }[];
   onToggleHunk?: (id: number) => void;
   /** True for blocks of a declined change: shown, but not what will land. */
   declined?: (index: number) => boolean;
@@ -56,11 +58,6 @@ interface DocumentViewerProps {
   onNavigate?: (path: string, anchor?: string) => void;
   /** A block's hover toolbar was used: pick the block and open the composer on `action`. */
   onAction?: (action: BlockActionKind, index: number, range?: BlockRange) => void;
-  /**
-   * The press that opened a comment became a drag to select text, or a
-   * double-click to edit the block: put the comment away.
-   */
-  onDismissComment?: () => void;
   /** A block was double-clicked: edit its source. */
   onEditBlock?: (index: number) => void;
   /** The block being edited in place; `blockEditor` renders instead of it. */
@@ -120,38 +117,15 @@ export function releasesSelection(target: EventTarget | null): boolean {
 }
 
 function blockIndexOf(node: Node | null, container: HTMLElement): number | null {
-  let el: HTMLElement | null = node instanceof HTMLElement ? node : (node?.parentElement ?? null);
-  while (el && el !== container) {
-    const raw = el.dataset.blockIndex;
-    if (raw !== undefined) return Number(raw);
-    el = el.parentElement;
-  }
-  return null;
-}
-
-/** How far a press may move and still be a click rather than a drag. */
-const DRAG_PX = 4;
-
-/** Calls `dragged` once if the pointer moves away while pressed; returns a stop. */
-function onDrag(press: MouseEvent, dragged: () => void): () => void {
-  const move = (e: MouseEvent) => {
-    if (Math.hypot(e.clientX - press.clientX, e.clientY - press.clientY) < DRAG_PX) return;
-    stop();
-    dragged();
-  };
-  const listening = new AbortController();
-  const stop = () => listening.abort();
-  const { signal } = listening;
-  document.addEventListener('mousemove', move, { signal });
-  document.addEventListener('mouseup', stop, { signal });
-  // A press the window lost, or one a drag of text ended, has no release here.
-  window.addEventListener('blur', stop, { signal });
-  document.addEventListener('dragend', stop, { capture: true, signal });
-  return stop;
+  const el = node instanceof Element ? node : node?.parentElement;
+  const block = el?.closest<HTMLElement>('[data-block-index]');
+  return block && container.contains(block) ? Number(block.dataset.blockIndex) : null;
 }
 
 export function DocumentViewer(props: DocumentViewerProps) {
   let containerRef: HTMLDivElement | undefined;
+  let toolbarRef: HTMLSpanElement | undefined;
+  const [picked, setPicked] = createSignal<{ index: number; handle?: HTMLElement | SVGElement }>();
 
   const selected = createMemo(() => {
     const s = props.selection;
@@ -163,8 +137,14 @@ export function DocumentViewer(props: DocumentViewerProps) {
   const hovered = createHeldSignal<number>(TOOLBAR_HOLD_MS);
   // While a comment is open its passage stays picked, but the toolbar follows
   // the hover so other blocks keep their actions; using one closes the comment.
-  const toolbarIndex = () =>
-    props.composerOpen ? hovered.value() : (selected()?.end ?? hovered.value());
+  const toolbarIndex = () => {
+    const range = selected();
+    if (props.composerOpen || !range) return hovered.value();
+    // Keep actions at the initiating handle or the moving end of a native selection.
+    const index = picked()?.index;
+    if (index !== undefined && index >= range.start && index <= range.end) return index;
+    return range.end;
+  };
   /** The selected passage, when the toolbar is on one of its blocks. */
   const toolbarSelection = () => {
     const index = toolbarIndex();
@@ -225,8 +205,7 @@ export function DocumentViewer(props: DocumentViewerProps) {
     props.onSelect(selectionFromRange(props.blocks, range));
   }
 
-  // A text selection picks a passage and offers every action (as does the §
-  // handle, below); a plain click goes straight to commenting, in handleClick.
+  // A native text selection and the margin handle both scope the passage actions.
   function handleSelectionEnd(e: MouseEvent | KeyboardEvent) {
     if (!props.selectable || (props.composerOpen && props.selection) || !containerRef) return;
     if ((e.target as HTMLElement | null)?.closest(CONTROLS)) return;
@@ -238,65 +217,28 @@ export function DocumentViewer(props: DocumentViewerProps) {
     if (start === null && end === null) return;
     // Scope whole blocks consistently for both short and multi-block selections.
     // Leave the native range intact so copying still works.
+    const focus = blockIndexOf(native.focusNode, containerRef);
+    setPicked(focus === null ? undefined : { index: focus });
     emitRange({ start: start ?? end ?? 0, end: end ?? start ?? 0 });
   }
 
-  function selectSection(index: number, e: MouseEvent) {
+  function selectPassage(index: number, e: MouseEvent | KeyboardEvent) {
     e.stopPropagation();
     if (props.composerOpen && props.selection) return;
+    const handle = e.currentTarget;
+    if (handle instanceof HTMLElement || handle instanceof SVGElement) setPicked({ index, handle });
     const [start, end] = sectionRange(props.blocks, index);
     emitRange({ start, end });
   }
 
-  // Commenting is what a click on the prose is most often for, so it opens on
-  // the press rather than the release. A drag selects text instead and puts the
-  // still-empty comment away; a double-click's second press closes it before the
-  // word is selected, and edits the block in place of selecting the word.
-  // Links and controls keep their own clicks.
-  let pendingComment: ReturnType<typeof setTimeout> | undefined;
-  let stopDrag: (() => void) | undefined;
-  // Whether the last press opened a comment that is still empty.
-  let opened = false;
-  onCleanup(() => {
-    clearTimeout(pendingComment);
-    stopDrag?.();
-  });
-  function dismissOpened() {
-    if (opened) props.onDismissComment?.();
-  }
-  function commentOnPress(e: MouseEvent) {
-    if (!props.selectable || !props.onAction || !containerRef) return;
-    // Ctrl+click is the context menu on macOS.
-    if (e.button !== 0 || e.shiftKey || e.ctrlKey || e.detail > 2) return;
-    if ((e.target as HTMLElement | null)?.closest(CLICK_SKIP)) return;
+  function editOnSecondPress(e: MouseEvent) {
+    if (!props.selectable || !props.onEditBlock || !containerRef) return;
+    if (e.button !== 0 || e.detail !== 2 || e.shiftKey || e.ctrlKey) return;
+    if ((e.target as Element | null)?.closest(CLICK_SKIP)) return;
     const index = blockIndexOf(e.target as Node, containerRef);
     if (index === null) return;
-    if (e.detail === 2) {
-      if (!props.onEditBlock) return;
-      // Kept from selecting a word, the press also no longer reads as leaving
-      // the comment; the one its first click opened is put away here.
-      e.preventDefault();
-      dismissOpened();
-      props.onEditBlock(index);
-      return;
-    }
-    opened = false;
-    stopDrag?.();
-    // eslint-disable-next-line solid/reactivity -- runs from onDrag's mousemove listener, an event handler
-    stopDrag = onDrag(e, () => {
-      clearTimeout(pendingComment);
-      dismissOpened();
-    });
-    // After the press's other handlers, so an open comment it closes is gone first.
-    pendingComment = setTimeout(() => {
-      const native = window.getSelection();
-      if (props.composerOpen || (native && !native.isCollapsed)) return;
-      // A click inside the picked passage comments on all of it.
-      const range = selected();
-      const inRange = range && index >= range.start && index <= range.end;
-      opened = true;
-      props.onAction?.('note', inRange ? range.end : index, inRange ? range : undefined);
-    });
+    e.preventDefault();
+    props.onEditBlock(index);
   }
 
   // Links never navigate the app window: web links go to the browser, anchors
@@ -329,7 +271,26 @@ export function DocumentViewer(props: DocumentViewerProps) {
         'docws-selectable': props.selectable === true,
         'docws-hunk-gutter': hasHunkToggles(),
       }}
-      onMouseDown={commentOnPress}
+      onMouseDown={editOnSecondPress}
+      onKeyDown={(e) => {
+        // The toolbar is portalled, so tab from the picked handle into its first action.
+        if (e.key !== 'Tab' || !toolbarSelection()) return;
+        const handle = picked()?.handle;
+        const actions = toolbarRef?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+        const first = actions?.[0];
+        const last = actions?.[actions.length - 1];
+        if (!handle || !first) return;
+        if (!e.shiftKey && e.target === handle) {
+          e.preventDefault();
+          first.focus();
+        } else if (e.shiftKey && e.target === first) {
+          e.preventDefault();
+          handle.focus();
+        } else if (!e.shiftKey && e.target === last) {
+          // Not prevented: the browser's Tab then moves on from the handle.
+          handle.focus();
+        }
+      }}
       onMouseUp={handleSelectionEnd}
       onKeyUp={(e) => {
         if (SELECTION_KEYS.has(e.key)) handleSelectionEnd(e);
@@ -342,6 +303,8 @@ export function DocumentViewer(props: DocumentViewerProps) {
         <BlockActions
           floatingUiVisible={props.floatingUiVisible}
           anchor={toolbarBlock}
+          compact={!toolbarSelection()}
+          ref={(el) => (toolbarRef = el)}
           alignLeft={isPage()}
           onAction={(kind) => {
             const index = toolbarIndex();
@@ -366,7 +329,7 @@ export function DocumentViewer(props: DocumentViewerProps) {
               scope={props.scope}
               blockMarker={props.blockMarker}
               hasMarker={props.hasMarker}
-              onSelectSection={selectSection}
+              onSelectPassage={selectPassage}
             />
           </>
         )}
@@ -398,28 +361,42 @@ export function DocumentViewer(props: DocumentViewerProps) {
                   'is-scope': inScope() && change() === 'same',
                 }}
               >
-                <Show when={props.selectable && block.headingLevel !== undefined}>
+                <Show when={props.selectable && props.editingBlock !== i()}>
                   <button
                     type="button"
-                    class="docws-section-btn"
-                    title="Select this section"
-                    aria-label={`Select section ${block.headingText ?? ''}`}
-                    onClick={(e) => selectSection(i(), e)}
+                    class={block.headingLevel ? 'docws-section-btn' : 'docws-passage-btn'}
+                    title={block.headingLevel ? 'Select this section' : 'Select this passage'}
+                    aria-label={
+                      block.headingLevel
+                        ? `Select section ${block.headingText}`
+                        : `Select passage ${i() + 1}`
+                    }
+                    onClick={(e) => selectPassage(i(), e)}
                   >
-                    §
+                    {block.headingLevel ? '§' : ''}
                   </button>
                 </Show>
                 <Show when={props.hunkLeads?.(i())?.length}>
-                  <span class="docws-hunk-toggles">
+                  <span
+                    class="docws-hunk-toggles"
+                    classList={{ 'has-scope-note': props.hunkLeads?.(i())?.some((h) => h.outside) }}
+                  >
                     <Index each={props.hunkLeads?.(i())}>
                       {(hunk) => (
                         <label class="docws-hunk-toggle" title={hunk().label}>
                           <input
                             type="checkbox"
                             checked={hunk().accepted}
-                            aria-label={hunk().label}
+                            aria-label={
+                              hunk().outside
+                                ? `${hunk().label}. Outside selected passage`
+                                : hunk().label
+                            }
                             onChange={() => props.onToggleHunk?.(hunk().id)}
                           />
+                          <Show when={hunk().outside}>
+                            <span class="docws-hunk-scope">Outside selected passage</span>
+                          </Show>
                         </label>
                       )}
                     </Index>

@@ -3,7 +3,7 @@ import { frameOf, type Box } from './placement';
 
 /** What the app adds inside a rendered block; never part of the document's text. */
 export const APP_PARTS =
-  '.docws-section-btn, .docws-hunk-toggles, .docws-marker, .docws-marker-anchor, .docws-block-actions';
+  '.docws-section-btn, .docws-passage-btn, .docws-hunk-toggles, .docws-marker, .docws-marker-anchor, .docws-block-actions';
 
 const HIGHLIGHT = 'docws-tour-quote';
 

@@ -57,21 +57,20 @@ the document.
    ticked: it reads the repository the original lies in, and changes nothing there.
 3. The workspace opens as a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The side-panel icon in the header shows or hides it and remembers your choice per project; hiding keeps the agent session mounted. A manually resized width is remembered.
-   The workspace has one header bar: the project name, the **Document** / **History** tabs and
-   the file path come first, then the document's actions (Rewrite, Comment, Ask, zoom), then
-   the window controls. Below 1100px the project name and the labels beside icons give
-   way; at narrow widths the actions wrap to a second row. The Undo offer after a delete
-   floats below the bar, so it never reflows it.
+   The single-row toolbar starts with the filename, **Edit** and **Rewrite**. **Tour**
+   and **History** follow. **Tour options** contains **Check against the code**.
+   **More** contains zoom, Markdown reading width, external editor, file manager and project
+   settings. On smaller panels, secondary actions use icons. After a comment is deleted,
+   the Undo offer appears below the bar.
    **Minimize** (**−**) leaves the workspace; reopen it from the sidebar. Saved comments and
    unsaved comment drafts survive; an unsent Rewrite or Ask and the selection do not.
    Selecting another
    task leaves it open; the title-bar switcher and task navigation shortcuts include it.
    One document workspace can be open at a time; selecting another document project
    replaces the project in that panel. The header’s focus button shows the document at
-   full width; click it again to return to tiling. The header has two tabs,
-   **Document** and **History**; comparing
-   proposals happens in a modal over either.
-   The file path beside the view tabs, with a ▾, is the document switcher. It drops a filter
+   full width. Click it again to return to tiling. **History** shows the document’s
+   versions, and **Back to document** returns to the reader.
+   Click the filename to open the document switcher. It has a filter
    field (focused), your most recent files (up to five, remembered per project, the open
    one left out) and the tree of every file of the project. Type to narrow the list to
    paths containing the text, use Up/Down and Enter to open one, or click a file. Esc or
@@ -79,38 +78,26 @@ the document.
    macOS) opens it while the document agent's task is active. Click a relative link inside a
    document to follow it to the file (and heading) it points at. Web links open in the browser. The history, the composer and the runs
    follow the open document. Each project remembers its last successfully opened file,
-   including across app restarts. **−**, the percentage reset button, and **+** scale
+   including across app restarts. Under **More**, **−**, the percentage reset button, and **+** scale
    Markdown, inline HTML and the sandboxed page preview from 50% to 200%. The scale is
    remembered per project and leaves the app controls and terminal unchanged.
-4. Select text, or press **§** beside a heading (a button, so the keyboard reaches it), to
-   pick a passage. A plain click on a block opens **Comment** on it, or on the whole
-   passage when the click lands inside the picked one. The comment opens on the press; a
-   drag to select text puts the still-empty comment away again. A comment does not scroll
-   the passage it opens on. Double-click a block to edit its source in place (see item 8). Links, controls and an open composer keep their own behaviour. A click outside an open comment saves and closes it (an empty one just
-   closes); a plain click on a block also opens the next comment there. Selection keeps normal copying available, including within one
-   paragraph, and shows labeled **Rewrite**, **Comment** and **Ask** actions. With a passage selected and
-   no field focused, `C` comments on it, `A` asks about it and `E` edits its block. The actions apply to the selected
-   blocks; the composers show the passage as their scope. Selecting alone, with the
-   mouse or Shift+arrows, never opens
-   or focuses the composer. **Rewrite** in the toolbar works on the selected
-   passage, or on the whole document when nothing is selected.
-   The compact composer opens beside the passage only after choosing an action, without
-   repeating the action switcher. A comment shows only the text field, with save feedback
-   only when needed; a question shows the text field and an **Ask** button.
-   There are two verbs: **Edit** (you type, see item 9) and **Rewrite** (the AI does).
-   **Rewrite** is the composer's one primary action. Beside it sit two compact controls:
-   **Review first / Apply directly**, and, when reviewing first, an alternatives count of
-   1, 2 or 3. Review first (the default) drafts proposals; 1 is a single proposal, and 2 or
-   3 start a multi-candidate run spread over the main agent first and then the other
-   installed agents (never more than the per-run candidate limit). Apply directly sends the
-   instruction to the interactive agent and changes the checkout immediately; proposals
-   leave the document unchanged until accepted. **Options** keeps agent selection,
-   fine-tuning of the candidate agents, and model/session settings. Generating proposals opens Runs; sending
-   a direct instruction opens Agent. The **×** or Esc closes the composer. Draft text and
-   mode survive switching to History or temporarily editing the Markdown.
-   For Markdown, the toolbar's **Full width** icon lets the document use the whole pane instead
-   of a reading column; the choice is remembered. HTML pages always fill the pane. Mermaid diagrams, here and in every other Markdown
-   surface of the app, carry an enlarge button that opens them at the size of the window.
+4. Click and drag through the prose to select and copy text. To act on a passage,
+   select its text, activate its margin handle, or press **§** beside a heading to
+   select the section. In an HTML list, table or image, Tab to the element and press
+   Enter to select it. **Rewrite**, **Comment** and **Ask** appear beside the selection.
+   The margin comment button also opens a comment in one click. With the passage
+   selected and no field focused, `C` comments, `A` asks and `E` edits the block.
+   Double-click a block to edit its source in place (see item 8).
+   **Rewrite** in the toolbar uses the selected passage, or the whole document when
+   the selection is empty. The composer names its scope above the instruction field.
+   **Generate proposal** drafts a change for review. In **Options**, choose one,
+   two or three proposals, adjust agent, model and session settings, or choose
+   **Apply directly** to send the instruction to the interactive agent. In direct
+   mode the submit button also says **Apply directly**. Generating proposals opens
+   Runs. Sending a direct instruction opens Agent. **×** or Esc closes the composer.
+   Draft text and mode survive switching to History or temporarily editing Markdown.
+   For Markdown, **More** → **Full width** expands the reading column. HTML pages
+   fill the pane. Mermaid diagrams have an enlarge button.
 5. The side panel has Agent, Runs, and Comments tabs and a draggable seam. Below 800px panel width,
    it sits below the document; wider panels place it on the right with a default width
    of 360px. The stacked layout gives the document 60% of the space by default. Each
@@ -138,29 +125,32 @@ the document.
    What waits for you is also said in the document, as a compact line at the top of the
    reading column, since the panel starts collapsed: _n proposals ready · **Review**_ and
    _Agent is asking a question · **Show**_ (which opens the Agent tab). Runs that wait for a
-   decision also appear as a strip over the agent. **Review** of a run with one proposal
-   stays in the document: the page shows tracked changes (removed blocks struck through in
-   place, added and rewritten blocks marked) under a compact bar with the proposal's summary,
-   **Accept**, **Reject**, **Refine…** and **Open side by side**. Accept takes every change; a
-   proposal with several changes says "n changes" and picking among them happens in the
-   compare view. Escape leaves the inline review without deciding. **Review** or **Compare**
+   decision also appear as a strip over the agent. Opening a review clears that run’s
+   extra Review prompts. Other ready runs remain available.
+   A single proposal against the current clean document opens inline. Small prose
+   edits show removed and added words in context. Larger or formatted edits keep
+   their block-level marks. **Preview result** shows the proposed document.
+   **Apply 1 change** (or **Apply n changes**) accepts the proposal. **Reject**,
+   **Refine…** and **Open side by side** are also available. Escape returns
+   to the document. The proposal stays in Runs. **Review** or **Compare**
    of a run with several proposals opens the compare view over the whole window: the original
    on the left and one proposal on the right. Proposal tabs support arrow keys, Home and End,
    and preserve notes, selected changes and reading position when switching. **Show all proposals**
    restores the resizable multi-column layout. Each proposal starts with a one-line summary;
    **Reasoning and notes** expands the full rationale and your review note. Warnings remain
    visible. The original and proposal start at the same height, even with details expanded.
-   **Apply proposal** (or **Apply n of m changes**) stays below the scrolling document. Apply one,
+   The **Apply** button shows the number of selected changes and stays below the scrolling document. Apply one,
    reject all, or choose **Refine this candidate** and describe what should change. With
    two or more proposals, **Merge with agent** hands the comparing to an agent: pick the
    proposals and the agent, adjust the guidance, and it drafts one merged proposal from
    the diffs and your notes on each candidate, saying which parts came from where. The
    merged version lands in Runs like any other proposal and still needs acceptance.
-   A candidate with more than one change carries a checkbox beside each
-   of them: every change is kept until you clear its box, the passages you dropped recede
-   in place so you can still read what you turned down, and the button then says
-   **Accept n of m changes** and takes only those. **Preview result** shows the complete
-   document with the selected changes applied and declined passages restored from the base.
+   In Markdown, a candidate with multiple changes has a checkbox beside each.
+   A proposal flagged for editing outside the selected passage opens in Compare.
+   When those edits can be selected independently, **Outside selected passage**
+   labels them beside the affected text and they start unchecked. A change crossing
+   the boundary opens in source view with **Accept entire change**. **Preview result**
+   shows the complete document with the selected changes applied.
    **Back to changes** preserves your choices. Acceptance waits for the combination to be
    verified and is disabled if it cannot be combined cleanly. Refinement uses the same agent and model in a fresh isolated run,
    starts from that candidate's content, and leaves the original proposal available.
@@ -182,8 +172,8 @@ the document.
    behind; if that save fails, an error is shown and its text, with Retry, takes the
    place of the next comment; when that one has text of its own, the failed text waits
    for the comment after it (for this session). While "Saving…" or "Not saved" shows,
-   the field's text makes way for it. The block toolbar stays available on hover while a comment is open; over the
-   comment's own passage it switches the comment to Ask or Rewrite and keeps the text. The **Ask** composer is never autosaved: **Ask** or
+   the field's text makes way for it. Choosing Ask or Rewrite on the comment’s selected
+   passage carries its draft into that action. The **Ask** composer is never autosaved: **Ask** or
    Enter (Shift+Enter for a new line), like Rewrite, saves the question and asks the agent (a picker appears when more than
    one is installed). The **Comments**
    tab lists the current document's comments, with passage quotes and a Show resolved
@@ -211,8 +201,8 @@ the document.
    document directly. Surrounding content and line endings are preserved. If the file
    changed meanwhile, saving refuses to overwrite it and keeps your text available to copy.
    Edits made this way, or in an outside editor, are recorded as a version automatically
-   or with **Save version** in History, or discarded with **Restore last version…**. Next
-   to the editor button, a folder button opens the project in the file manager. To edit a
+   or with **Save version** in History, or discarded with **Restore last version…**. The file manager action under **More** opens
+   the project folder. To edit a
    whole Markdown document, see the next item.
 
 9. **Edit Markdown directly.** For `.md` and `.markdown` files, choose **Edit** in the
@@ -249,7 +239,7 @@ the document.
     **Take Tour** has it written in the background, and once it is ready opens the text
     in a read-only view for the tour. **Improve the document** there puts the notes into
     the task's prompt. A plan is toured whatever its length.
-    **Check against the code**, beside **Tour**, has the next tour read the project's
+    **Check against the code** in **Tour options** has the next tour read the project's
     files as well. It is off until you tick it, and a tour with it is a larger, costlier
     run. What the document says and the code contradicts is then listed in the notes as
     **Out of date**, with what the code says and the file and line. While it is on, an

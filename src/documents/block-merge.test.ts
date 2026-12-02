@@ -286,6 +286,38 @@ describe('hunkLabel', () => {
 });
 
 describe('trackedBlocks', () => {
+  it('marks individual words, including separate edits in a sentence, without duplicating context', async () => {
+    const { baseBlocks, candidateBlocks } = await pair(
+      'Ship May with two editors.',
+      'Ship June with three editors.',
+    );
+    const { blocks } = trackedBlocks(
+      baseBlocks,
+      candidateBlocks,
+      diffBlocks(baseBlocks, candidateBlocks),
+    );
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].html).toBe(
+      '<p>Ship <del class="docws-word-del">May</del><ins class="docws-word-ins">June</ins> with <del class="docws-word-del">two</del><ins class="docws-word-ins">three</ins> editors.</p>',
+    );
+  });
+
+  it('retains rich markup and keeps escaped characters in plain paragraphs encoded', async () => {
+    const { baseBlocks, candidateBlocks } = await pair(
+      'Read [the note](note.md).\n\n## Next\n\nShow &lt;b&gt; here.',
+      'Read [the draft](draft.md).\n\n## Next\n\nShow &lt;i&gt; here.',
+    );
+    const { blocks } = trackedBlocks(
+      baseBlocks,
+      candidateBlocks,
+      diffBlocks(baseBlocks, candidateBlocks),
+    );
+    expect(blocks.map((b) => b.html).join('')).toContain('<a href="draft.md">the draft</a>');
+    expect(blocks.at(-1)?.html).toContain(
+      '&lt;<del class="docws-word-del">b</del><ins class="docws-word-ins">i</ins>&gt;',
+    );
+  });
+
   it('keeps removed and rewritten base blocks in place before their replacement', async () => {
     const base = await renderDocumentBlocks('Keep.\n\nOld.\n\nDrop.\n\nEnd.\n');
     const candidate = await renderDocumentBlocks('Keep.\n\nNew.\n\nEnd.\n\nAdded.\n');

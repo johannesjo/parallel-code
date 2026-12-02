@@ -4,7 +4,7 @@ import {
   activeDocumentPath,
   documentStore,
   openDocumentCompare,
-  reviewableRuns,
+  runsAwaitingReview,
   setDocumentView,
   setShowResolvedAnnotations,
 } from './store';
@@ -22,7 +22,7 @@ interface RightPanelProps {
 
 /** Finished runs with proposals nobody has accepted or rejected yet. */
 function DecisionStrip() {
-  const pending = createMemo(() => reviewableRuns());
+  const pending = createMemo(() => runsAwaitingReview());
   return (
     <Show when={pending().length > 0}>
       <div class="docws-decisions" role="region" aria-label="Runs awaiting a decision">
@@ -62,7 +62,7 @@ export function RightPanel(props: RightPanelProps) {
     documentStore.annotations.filter(
       (a) => a.anchor.path === activeDocumentPath() && (!a.resolved || documentStore.showResolved),
     );
-  const decisions = () => reviewableRuns().length;
+  const decisions = () => runsAwaitingReview().length;
   const running = () =>
     documentStore.runOrder.filter((id) => documentStore.runs[id]?.status === 'running').length;
   // Claude says so through its hooks; for the rest the terminal output has to tell.
