@@ -1,5 +1,5 @@
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { TaskAITerminal } from './TaskAITerminal';
 import { store, setStore } from '../store/core';
 import { clearAgentActivity, markAgentSpawned, markAgentOutput } from '../store/taskStatus';
@@ -952,4 +952,57 @@ it('starts a second tab fresh, keeping its flags, when its session was never wri
   await vi.waitFor(() => expect(lastMount()?.args).not.toContain('--resume'));
   expect(lastMount()?.args).toEqual(expect.arrayContaining(['--session-id', '--chrome']));
   expect(store.agents.second.status).toBe('running');
+});
+
+it('opens the restart choices over the page, where the pane cannot clip them', () => {
+  const codex = store.agents.agent.def;
+  setStore('availableAgents', [codex, { ...codex, id: 'claude-code', name: 'Claude Code' }]);
+  onTestFinished(() => setStore('availableAgents', []));
+  setStore('agents', 'agent', 'status', 'exited');
+  mount();
+  host.querySelector<HTMLButtonElement>('[aria-label="More ways to restart"]')?.click();
+
+  const items = [...document.body.querySelectorAll('button')].filter((b) =>
+    b.textContent?.startsWith('Claude Code'),
+  );
+  expect(items).toHaveLength(1);
+  // The terminal pane clips its overflow, so a menu inside it was cut off at
+  // the pane's edge, under whatever sits beside it, such as the document.
+  expect(host.contains(items[0])).toBe(false);
+  // Pressing an item is not a press outside the menu: it must stay to be clicked.
+  items[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  expect(items[0].isConnected).toBe(true);
+});
+
+function openRestartChoices() {
+  const codex = store.agents.agent.def;
+  setStore('availableAgents', [codex, { ...codex, id: 'claude-code', name: 'Claude Code' }]);
+  onTestFinished(() => setStore('availableAgents', []));
+  setStore('agents', 'agent', 'status', 'exited');
+  mount();
+  const toggle = host.querySelector<HTMLButtonElement>('[aria-label="More ways to restart"]');
+  if (!toggle) throw new Error('No restart toggle');
+  toggle.click();
+  return toggle;
+}
+
+it('takes the keyboard into the floating restart choices and back out on Escape', async () => {
+  // Floating outside the pane, the menu no longer follows its toggle in tab order.
+  const toggle = openRestartChoices();
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'));
+  document.activeElement?.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+  );
+  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).toBe(toggle);
+});
+
+it('closes the restart choices when focus moves on, so they do not float over another pane', async () => {
+  openRestartChoices();
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'));
+  const elsewhere = document.createElement('button');
+  document.body.append(elsewhere);
+  elsewhere.focus();
+  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  elsewhere.remove();
 });

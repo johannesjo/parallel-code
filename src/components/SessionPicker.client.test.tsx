@@ -53,7 +53,9 @@ function button(label: string): HTMLButtonElement {
 /** A session row carries its title plus an age/branch line, so it is matched on
  *  containment rather than an exact label. */
 function sessionRow(title: string): HTMLButtonElement {
-  const found = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes(title));
+  const found = [...document.body.querySelectorAll('button')].find((b) =>
+    b.textContent?.includes(title),
+  );
   if (!found) throw new Error(`Missing session row: ${title}`);
   return found;
 }
@@ -87,20 +89,20 @@ describe('SessionPicker', () => {
     vi.mocked(listResumableSessions).mockResolvedValue([session({ title: 'Fix the parser' })]);
     mount();
     await openPicker();
-    expect(host.textContent).toContain('Fix the parser');
+    expect(document.body.textContent).toContain('Fix the parser');
   });
 
   it('falls back to a short id when a session has no title', async () => {
     vi.mocked(listResumableSessions).mockResolvedValue([session()]);
     mount();
     await openPicker();
-    expect(host.textContent).toContain('Session fb4f2bc6');
+    expect(document.body.textContent).toContain('Session fb4f2bc6');
   });
 
   it('says so when the worktree has no recorded sessions', async () => {
     mount();
     await openPicker();
-    expect(host.textContent).toContain('No recorded sessions for this worktree');
+    expect(document.body.textContent).toContain('No recorded sessions for this worktree');
   });
 
   it('shows the branch a session ran on', async () => {
@@ -109,7 +111,7 @@ describe('SessionPicker', () => {
     ]);
     mount();
     await openPicker();
-    expect(host.textContent).toContain('task/alpha');
+    expect(document.body.textContent).toContain('task/alpha');
   });
 
   it('resumes the session that was clicked', async () => {
@@ -126,7 +128,7 @@ describe('SessionPicker', () => {
     vi.mocked(listResumableSessions).mockResolvedValue([current]);
     mount({ currentSessionId: current.id });
     await openPicker();
-    expect(host.textContent).toContain('current');
+    expect(document.body.textContent).toContain('current');
   });
 
   it('closes after a pick', async () => {
@@ -135,17 +137,60 @@ describe('SessionPicker', () => {
     await openPicker();
     sessionRow('Pick me').click();
     await Promise.resolve();
-    expect(host.textContent).not.toContain('Pick me');
+    expect(document.body.textContent).not.toContain('Pick me');
   });
 
   it('closes on a click outside', async () => {
     vi.mocked(listResumableSessions).mockResolvedValue([session({ title: 'Pick me' })]);
     mount();
     await openPicker();
-    expect(host.textContent).toContain('Pick me');
+    expect(document.body.textContent).toContain('Pick me');
     document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     await Promise.resolve();
-    expect(host.textContent).not.toContain('Pick me');
+    expect(document.body.textContent).not.toContain('Pick me');
+  });
+
+  it('floats the list over the window, where the pane cannot clip it', async () => {
+    vi.mocked(listResumableSessions).mockResolvedValue([session({ title: 'Pick me' })]);
+    mount();
+    await openPicker();
+    const row = sessionRow('Pick me');
+    // The exit badge's pane clips its overflow; a list inside it was cut off
+    // at the pane's edge, under whatever sat beside it, such as a document.
+    expect(host.contains(row)).toBe(false);
+    // Pressing a row is not a press outside the list: it must stay to be clicked.
+    row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await Promise.resolve();
+    expect(row.isConnected).toBe(true);
+  });
+
+  // Floating outside the pane, the list no longer follows its toggle in tab order.
+  it('takes the keyboard into the floating list, down its rows and back out on Escape', async () => {
+    vi.mocked(listResumableSessions).mockResolvedValue([session({ title: 'Fix login' })]);
+    mount();
+    await openPicker();
+    const toggle = button('Resume a specific session');
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menu'));
+    const key = (name: string) =>
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: name, bubbles: true }),
+      );
+    key('ArrowDown');
+    expect(document.activeElement).toBe(sessionRow('Fix login'));
+    key('Escape');
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it('closes when focus moves on, so the list does not float over another pane', async () => {
+    mount();
+    await openPicker();
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menu'));
+    const elsewhere = document.createElement('button');
+    document.body.append(elsewhere);
+    elsewhere.focus();
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    elsewhere.remove();
   });
 });
 

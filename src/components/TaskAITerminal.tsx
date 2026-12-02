@@ -1,4 +1,7 @@
 import { Show, For, createSignal, createEffect, onMount, onCleanup, untrack } from 'solid-js';
+import { Portal } from 'solid-js/web';
+import { createAnchorEffect, placeBelow, type BelowAnchor } from '../lib/floating';
+import { focusFirstMenuItem, handleMenuKeyDown } from '../lib/menu-keys';
 import type { TranscriptMarks } from '../investigation/transcript';
 
 import {
@@ -1069,13 +1072,24 @@ function AgentTerminalPane(props: {
 /** Restart/switch-agent dropdown menu shown on the exit badge. */
 function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
   const [showAgentMenu, setShowAgentMenu] = createSignal(false);
+  const [place, setPlace] = createSignal<BelowAnchor>({ top: 0, right: 0, maxHeight: 320 });
   let menuRef: HTMLSpanElement | undefined;
+  let toggle: HTMLButtonElement | undefined;
+  let panel: HTMLDivElement | undefined;
 
   const handleClickOutside = (e: MouseEvent) => {
-    if (menuRef && !menuRef.contains(e.target as Node)) {
+    const target = e.target as Node;
+    if (menuRef && !menuRef.contains(target) && !panel?.contains(target)) {
       setShowAgentMenu(false);
     }
   };
+  // The exit badge sits in a pane that clips its overflow; beside a document
+  // the menu was cut off at the pane's edge, so it floats over the window.
+  createAnchorEffect(showAgentMenu, () => {
+    if (!toggle) return;
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    setPlace(placeBelow(toggle.getBoundingClientRect(), 160, viewport));
+  });
 
   onMount(() => document.addEventListener('mousedown', handleClickOutside));
   onCleanup(() => document.removeEventListener('mousedown', handleClickOutside));
@@ -1103,7 +1117,9 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
         Restart
       </button>
       <button
+        ref={toggle}
         aria-label="More ways to restart"
+        aria-haspopup="menu"
         aria-expanded={showAgentMenu()}
         onClick={(e) => {
           e.stopPropagation();
@@ -1122,72 +1138,98 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
         ▾
       </button>
       <Show when={showAgentMenu()}>
-        <div
-          style={{
-            position: 'absolute',
-            top: '100%',
-            right: '0',
-            'margin-top': '4px',
-            background: theme.bgElevated,
-            border: `1px solid ${theme.border}`,
-            'border-radius': 'var(--radius-sm)',
-            padding: '4px 0',
-            'z-index': '20',
-            'min-width': '160px',
-            'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
-          }}
-        >
+        <Portal>
+          {/* Floating outside the pane, it is no longer next in tab order after the
+              toggle, so focus moves in on open and returns on Escape. */}
           <div
+            ref={(el) => {
+              panel = el;
+              focusFirstMenuItem(el);
+            }}
+            role="menu"
+            aria-label="Restart with"
+            onKeyDown={(e) =>
+              handleMenuKeyDown(e, () => {
+                setShowAgentMenu(false);
+                toggle?.focus();
+              })
+            }
+            // A shortcut that moves on to another pane would leave it floating there.
+            onFocusOut={(e) => {
+              const next = e.relatedTarget as Node | null;
+              if (next && !panel?.contains(next) && !menuRef?.contains(next)) {
+                setShowAgentMenu(false);
+              }
+            }}
             style={{
-              padding: '4px 10px',
-              'font-size': sf(11),
-              color: theme.fgMuted,
+              position: 'fixed',
+              top: `${place().top}px`,
+              right: `${place().right}px`,
+              'max-height': `${place().maxHeight}px`,
+              'overflow-y': 'auto',
+              background: theme.bgElevated,
+              border: `1px solid ${theme.border}`,
+              'border-radius': 'var(--radius-sm)',
+              padding: '4px 0',
+              'z-index': 'var(--z-floating)',
+              'min-width': '160px',
+              'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
             }}
           >
-            Restart with…
+            <div
+              aria-hidden="true"
+              style={{
+                padding: '4px 10px',
+                'font-size': sf(11),
+                color: theme.fgMuted,
+              }}
+            >
+              Restart with…
+            </div>
+            <For each={store.availableAgents.filter((ag) => ag.available !== false)}>
+              {(agentDef) => (
+                <button
+                  role="menuitem"
+                  title={agentDef.description}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowAgentMenu(false);
+                    if (agentDef.id === props.agentDefId) {
+                      restartAgent(props.agentId, false);
+                    } else {
+                      switchAgent(props.agentId, agentDef);
+                    }
+                  }}
+                  style={{
+                    display: 'block',
+                    width: '100%',
+                    background: agentDef.id === props.agentDefId ? theme.bgSelected : 'transparent',
+                    border: 'none',
+                    color: theme.fg,
+                    padding: '5px 10px',
+                    cursor: 'pointer',
+                    'font-size': sf(11),
+                    'text-align': 'left',
+                  }}
+                  onMouseEnter={(e) => {
+                    if (agentDef.id !== props.agentDefId)
+                      e.currentTarget.style.background = theme.bgHover;
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background =
+                      agentDef.id === props.agentDefId ? theme.bgSelected : 'transparent';
+                  }}
+                >
+                  {agentDef.name}
+                  <Show when={agentDef.id === props.agentDefId}>
+                    {' '}
+                    <span style={{ opacity: 0.5 }}>(current)</span>
+                  </Show>
+                </button>
+              )}
+            </For>
           </div>
-          <For each={store.availableAgents.filter((ag) => ag.available !== false)}>
-            {(agentDef) => (
-              <button
-                title={agentDef.description}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setShowAgentMenu(false);
-                  if (agentDef.id === props.agentDefId) {
-                    restartAgent(props.agentId, false);
-                  } else {
-                    switchAgent(props.agentId, agentDef);
-                  }
-                }}
-                style={{
-                  display: 'block',
-                  width: '100%',
-                  background: agentDef.id === props.agentDefId ? theme.bgSelected : 'transparent',
-                  border: 'none',
-                  color: theme.fg,
-                  padding: '5px 10px',
-                  cursor: 'pointer',
-                  'font-size': sf(11),
-                  'text-align': 'left',
-                }}
-                onMouseEnter={(e) => {
-                  if (agentDef.id !== props.agentDefId)
-                    e.currentTarget.style.background = theme.bgHover;
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background =
-                    agentDef.id === props.agentDefId ? theme.bgSelected : 'transparent';
-                }}
-              >
-                {agentDef.name}
-                <Show when={agentDef.id === props.agentDefId}>
-                  {' '}
-                  <span style={{ opacity: 0.5 }}>(current)</span>
-                </Show>
-              </button>
-            )}
-          </For>
-        </div>
+        </Portal>
       </Show>
     </span>
   );
