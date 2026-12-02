@@ -59,7 +59,7 @@ vi.mock('../store/store', () => ({
   looksLikeQuestion: () => false,
   isAgentTrustQuestionAutoHandled: () => false,
   isAutoTrustSettling: () => false,
-  isAgentAskingQuestion: () => false,
+  isAgentBlockedOnInput: () => false,
   isAgentIdle: () => true,
   setTaskLastInputAt: vi.fn(),
   isPanelFocused: vi.fn(() => false),
@@ -72,11 +72,19 @@ vi.mock('../store/store', () => ({
   showNotification: vi.fn(),
 }));
 
-vi.mock('../store/tasks', () => ({
-  clearStagedNotification: vi.fn(),
-  setStagedNotificationUserEdited: vi.fn(),
-  setTaskTerminalInputPendingFromQuestion: vi.fn(),
-}));
+vi.mock('../store/tasks', async (importOriginal) => {
+  const { AgentInputBusyError, AgentInputWaitingError, AgentPromptPastedError } =
+    await importOriginal<typeof import('../store/tasks')>();
+  return {
+    AgentInputBusyError,
+    AgentInputWaitingError,
+    AgentPromptPastedError,
+    holdInterruptedPromptPaste: vi.fn(),
+    clearStagedNotification: vi.fn(),
+    setStagedNotificationUserEdited: vi.fn(),
+    setTaskTerminalInputPendingFromQuestion: vi.fn(),
+  };
+});
 
 const disposers: Array<() => void> = [];
 
@@ -439,7 +447,9 @@ describe('PromptInput initial prompt after an app restart', () => {
 
       await vi.advanceTimersByTimeAsync(10_000);
 
-      expect(sendPrompt).toHaveBeenCalledWith('task-1', 'agent-1', 'do it');
+      expect(sendPrompt).toHaveBeenCalledWith('task-1', 'agent-1', 'do it', {
+        stopOnQuestion: true,
+      });
       expect(concealTaskPromptInput).toHaveBeenCalledWith('task-1');
     } finally {
       vi.mocked(sendPrompt).mockImplementation(async () => undefined);
@@ -462,7 +472,9 @@ describe('PromptInput initial prompt after an app restart', () => {
       mountWithInitialPrompt();
 
       await vi.advanceTimersByTimeAsync(10_000);
-      expect(sendPrompt).toHaveBeenCalledWith('task-1', 'agent-1', 'do it');
+      expect(sendPrompt).toHaveBeenCalledWith('task-1', 'agent-1', 'do it', {
+        stopOnQuestion: true,
+      });
       disposers.pop()?.();
       finishSend();
       await vi.advanceTimersByTimeAsync(0);
@@ -520,7 +532,9 @@ describe('PromptInput initial prompt after an app restart', () => {
 
         resume();
         await vi.advanceTimersByTimeAsync(10_000);
-        expect(sendPrompt).toHaveBeenCalledWith('task-1', 'agent-1', 'do it');
+        expect(sendPrompt).toHaveBeenCalledWith('task-1', 'agent-1', 'do it', {
+          stopOnQuestion: true,
+        });
       } finally {
         vi.useRealTimers();
       }
@@ -685,6 +699,7 @@ it('automatically sends opted-in child updates for an ordinary task', async () =
     await vi.advanceTimersByTimeAsync(1_000);
     expect(sendPrompt).toHaveBeenCalledWith('ordinary', 'agent-1', 'Child complete', {
       signal: expect.any(AbortSignal),
+      stopOnQuestion: true,
     });
     expect(invoke).toHaveBeenCalledWith(IPC.MCP_CoordinatorNotificationAck, {
       coordinatorTaskId: 'ordinary',

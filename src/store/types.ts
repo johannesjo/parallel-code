@@ -433,6 +433,8 @@ export interface Task {
   promptInputRevealed?: boolean;
   terminalInputPending?: boolean;
   terminalInputPendingFromQuestion?: boolean;
+  /** A pasted prompt awaiting review in its original terminal launch. */
+  interruptedPromptPaste?: { agentId: string; generation: number };
   delegationParent?: boolean;
   delegationPaused?: boolean;
   integrationPolicy?: IntegrationPolicy;

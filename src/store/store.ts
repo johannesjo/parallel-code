@@ -229,6 +229,7 @@ export {
   isAgentTrustQuestionAutoHandled,
   isAutoTrustSettling,
   isAgentAskingQuestion,
+  isAgentBlockedOnInput,
   isAgentIdle,
   getBranchDivergence,
   refreshTaskStatus,

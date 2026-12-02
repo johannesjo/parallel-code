@@ -1228,12 +1228,81 @@ describe('PTY hook launch ownership', () => {
       at: Date.now(),
       event: 'PermissionRequest',
       state: 'waiting',
+      prompt: 'permission',
     });
     expect(() => writeToAgent(agentId, '\r', true)).toThrow('needs your input');
     const proc = mockPtySpawn.mock.results[0].value as ReturnType<typeof mockPtySpawn>;
     expect(proc.write).not.toHaveBeenCalledWith('\r');
+    const submitted = vi.fn();
+    const unsubscribe = onPtyEvent('prompt-submitted', submitted);
+    try {
+      writeToAgent(agentId, '\r');
+      expect(proc.write).toHaveBeenCalledWith('\r');
+      expect(submitted).not.toHaveBeenCalled();
+      writeToAgent(agentId, '\r', true);
+      expect(submitted).toHaveBeenCalledOnce();
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('accepts a guarded follow-up after a terminal approval and holds it for the next question', async () => {
+    const agentId = 'agent-hook-answer';
+    const taskId = 'hook-task';
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId, taskId, command: 'claude' }));
+    const launchId = getAgentActivityEvidence(agentId)?.launchId;
+    if (!launchId) throw new Error('Missing launch');
+    const wait = (prompt: 'permission' | 'question') =>
+      observeAgentHook({
+        agentId,
+        taskId,
+        launchId,
+        at: Date.now(),
+        state: 'waiting',
+        event: 'PermissionRequest',
+        prompt,
+      });
+    wait('permission');
+    const proc = mockPtySpawn.mock.results[0].value as ReturnType<typeof mockPtySpawn>;
+    proc.emitData('Allow this command?\r\n❯ 1. Yes\r\n  2. Always allow\r\n  3. No');
+    await vi.waitFor(() => expect(getAgentPromptSnapshot(agentId)?.text).toContain('3. No'));
+    writeToAgent(agentId, '\x1b[A');
+    writeToAgent(agentId, '9');
+    expect(() => writeToAgent(agentId, 'follow up', true)).toThrow('needs your input');
+    // The menu is still on screen while the mirror is parsing a colour change.
+    proc.emitData('\x1b[0m');
+    expect(getAgentPromptSnapshot(agentId)).toBeNull();
+    writeToAgent(agentId, '2');
+    await vi.waitFor(() => expect(getAgentActivityEvidence(agentId)?.activity).toBe('working'));
+    writeToAgent(agentId, 'follow up', true);
+    expect(getAgentActivityEvidence(agentId)).toMatchObject({
+      activity: 'working',
+      source: 'terminal',
+      event: 'PermissionAnswered',
+    });
+    wait('permission');
+    // A redraw received before the key can remove the choice. A later question can also replace it.
+    proc.emitData('\x1b[2J\x1b[H❯ 1. Yes');
+    writeToAgent(agentId, '2');
+    await vi.waitFor(() => expect(getAgentPromptSnapshot(agentId)?.text).toContain('1. Yes'));
+    expect(getAgentActivityEvidence(agentId)?.activity).toBe('waiting');
+    proc.emitData('\x1b[0m');
+    writeToAgent(agentId, '1');
+    wait('question');
+    await vi.waitFor(() => expect(getAgentPromptSnapshot(agentId)).not.toBeNull());
+    writeToAgent(agentId, '1');
+    expect(() => writeToAgent(agentId, '\r', true)).toThrow('needs your input');
+    observeAgentHook({
+      agentId,
+      taskId,
+      launchId,
+      at: Date.now(),
+      state: 'waiting',
+      event: 'ProgramStatus',
+      prompt: 'permission',
+    });
     writeToAgent(agentId, '\r');
-    expect(proc.write).toHaveBeenCalledWith('\r');
+    expect(() => writeToAgent(agentId, 'follow up', true)).toThrow('needs your input');
   });
 });
 

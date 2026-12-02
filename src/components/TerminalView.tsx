@@ -39,6 +39,7 @@ import {
   setTaskTerminalInputPending,
   noteAgentTerminalInput,
 } from '../store/store';
+import { getAgentHookStatus } from '../store/agentHookStatus';
 import { setAgentCanvasTools } from '../store/agents';
 import { clearTerminalInputPendingFromQuestion } from '../store/tasks';
 import { isLandedTaskState } from '../store/landing';
@@ -1095,10 +1096,12 @@ export function TerminalView(props: TerminalViewProps) {
       }
     }
 
-    function enqueueInput(data: string) {
+    function enqueueInput(data: string, dialogKey = false) {
       if (!canForwardInput()) return;
+      // The main process interprets each dialog key, including a navigation key followed by Enter.
+      if (dialogKey) flushPendingInput();
       pendingInput += data;
-      if (pendingInput.length >= 2048) {
+      if (dialogKey || pendingInput.length >= 2048) {
         flushPendingInput();
         return;
       }
@@ -1110,37 +1113,41 @@ export function TerminalView(props: TerminalViewProps) {
       }, 8);
     }
 
-    function noteUserTerminalInput(data: string) {
-      if (props.isShell || !store.tasks[props.taskId]) return;
+    function noteUserTerminalInput(data: string, inDialog: boolean) {
+      const task = store.tasks[taskId];
+      if (props.isShell || !task) return;
       const hadActivity = hasTerminalUserActivity(data);
+      if (hadActivity) markTaskUserActivity(taskId);
+      // The task composer targets the primary terminal, which owns this draft flag.
+      if (inDialog || task.agentIds[0] !== agentId) return;
       if (hadActivity) {
-        markTaskUserActivity(props.taskId);
         // Real typing overrides the synthetic question-handoff pending flag so
         // that a false-positive/self-resolving question doesn't clear pending
         // while the user still has unsubmitted input in the terminal.
-        clearTerminalInputPendingFromQuestion(props.taskId);
+        clearTerminalInputPendingFromQuestion(taskId);
       }
-      const pending = nextTerminalInputPending(
-        store.tasks[props.taskId]?.terminalInputPending === true,
-        data,
-      );
-      setTaskTerminalInputPending(props.taskId, pending);
+      const pending = nextTerminalInputPending(task.terminalInputPending === true, data);
+      setTaskTerminalInputPending(taskId, pending);
     }
 
-    /** A 1-based row of the program's screen, to tell what a mouse click hit. The
-     *  report counts rows of the pane, but the program reads them against its live
-     *  screen (`baseY`), even while the user has scrolled back. */
-    const screenLine = (row: number): string => {
+    /** The program interprets dialog choices on its live screen even when the user has scrolled back. */
+    const readScreen = (): string => {
       const buf = term?.buffer.active;
-      return buf?.getLine(buf.baseY + row - 1)?.translateToString(true) ?? '';
+      if (!buf || !term) return '';
+      return Array.from(
+        { length: term.rows },
+        (_, row) => buf.getLine(buf.baseY + row)?.translateToString(true) ?? '',
+      ).join('\n');
     };
 
     // eslint-disable-next-line solid/reactivity -- event handler reads current prop values intentionally
     term.onData((data) => {
       if (!canForwardInput()) return;
-      noteUserTerminalInput(data);
-      if (!props.isShell) noteAgentTerminalInput(agentId, data, screenLine);
-      if (props.onPromptDetected) {
+      // Input in a reported dialog leaves the underlying prompt draft alone.
+      const inDialog = !props.isShell && getAgentHookStatus(agentId)?.state === 'waiting';
+      noteUserTerminalInput(data, inDialog);
+      if (!props.isShell) noteAgentTerminalInput(agentId, data, readScreen);
+      if (!inDialog && props.onPromptDetected) {
         for (const ch of data) {
           if (ch === '\r') {
             const trimmed = inputBuffer.trim();
@@ -1158,7 +1165,7 @@ export function TerminalView(props: TerminalViewProps) {
           }
         }
       }
-      enqueueInput(data);
+      enqueueInput(data, inDialog);
     });
 
     let resizeFlushTimer: number | undefined;

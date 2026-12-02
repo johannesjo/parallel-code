@@ -5,7 +5,12 @@ import type { Terminal } from '@xterm/xterm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { TerminalView } from './TerminalView';
-import { setStore } from '../store/core';
+import {
+  applyAgentHookEvent,
+  clearAgentHookStatus,
+  getAgentHookStatus,
+} from '../store/agentHookStatus';
+import { setStore, store } from '../store/core';
 import type { Task } from '../store/types';
 
 const { terminals } = vi.hoisted(() => ({ terminals: [] as Terminal[] }));
@@ -251,6 +256,97 @@ describe('TerminalView', () => {
     await vi.waitFor(() =>
       expect(writesToAgent()).toEqual([expect.objectContaining({ data: 'hi' })]),
     );
+  });
+
+  it('forwards approval Enter while retaining the terminal draft until it is submitted', async () => {
+    const taskId = 'task-1';
+    const agentId = 'agent-1';
+    setStore('tasks', taskId, { id: taskId, agentIds: [agentId], shellAgentIds: [] });
+    try {
+      const onPromptDetected = vi.fn();
+      const term = mountTerminal(undefined, undefined, { isShell: false, onPromptDetected });
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(IPC.SpawnAgent, expect.anything()),
+      );
+      resolveSpawn();
+      term.input('draft');
+      await vi.waitFor(() => expect(writesToAgent()).toEqual([{ agentId, taskId, data: 'draft' }]));
+      expect(store.tasks[taskId].terminalInputPending).toBe(true);
+
+      applyAgentHookEvent({
+        agentId,
+        taskId,
+        state: 'waiting',
+        event: 'PermissionRequest',
+        prompt: 'permission',
+        at: Date.now(),
+      });
+      term.input('\x1b[B');
+      term.input('\r');
+      await vi.waitFor(() =>
+        expect(writesToAgent()).toEqual([
+          { agentId, taskId, data: 'draft' },
+          { agentId, taskId, data: '\x1b[B' },
+          { agentId, taskId, data: '\r' },
+        ]),
+      );
+      expect(getAgentHookStatus(agentId)?.state).toBe('working');
+      expect(store.tasks[taskId].terminalInputPending).toBe(true);
+      expect(onPromptDetected).not.toHaveBeenCalled();
+
+      term.input('\r');
+      expect(store.tasks[taskId].terminalInputPending).toBeUndefined();
+      expect(onPromptDetected).toHaveBeenCalledExactlyOnceWith('draft');
+    } finally {
+      clearAgentHookStatus(agentId);
+      setStore('tasks', taskId, undefined as unknown as Task);
+    }
+  });
+
+  it('keeps the primary terminal draft separate from sibling pane input', async () => {
+    const taskId = 'task-1';
+    const agentId = 'agent-1';
+    const siblingId = 'agent-2';
+    setStore('tasks', taskId, {
+      id: taskId,
+      agentIds: [agentId, siblingId],
+      shellAgentIds: [],
+    });
+    try {
+      const primary = mountTerminal(undefined, undefined, { isShell: false });
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(IPC.SpawnAgent, expect.objectContaining({ agentId })),
+      );
+      resolveSpawn();
+      const sibling = mountTerminal(undefined, undefined, { isShell: false, agentId: siblingId });
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          IPC.SpawnAgent,
+          expect.objectContaining({ agentId: siblingId }),
+        ),
+      );
+      resolveSpawn();
+
+      primary.input('primary draft');
+      expect(store.tasks[taskId].terminalInputPending).toBe(true);
+
+      setStore('tasks', taskId, 'userActivityHoldUntil', undefined);
+      sibling.input('\x15');
+      await vi.waitFor(() =>
+        expect(writesToAgent()).toContainEqual({ agentId: siblingId, taskId, data: '\x15' }),
+      );
+      expect(store.tasks[taskId].terminalInputPending).toBe(true);
+      expect(store.tasks[taskId].userActivityHoldUntil).toBeGreaterThan(Date.now());
+
+      primary.input('\x15');
+      sibling.input('sibling draft');
+      expect(store.tasks[taskId].terminalInputPending).toBeUndefined();
+      primary.input('new instruction');
+      primary.input('\x1b[13u');
+      expect(store.tasks[taskId].terminalInputPending).toBeUndefined();
+    } finally {
+      setStore('tasks', taskId, undefined as unknown as Task);
+    }
   });
 
   it('flushes output when animation frames never arrive', async () => {

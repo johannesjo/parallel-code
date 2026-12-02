@@ -17,6 +17,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { getSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
 import { taskSuggestionIdeaText } from '../../electron/shared/task-suggestion';
+import { AGENT_INPUT_WAITING_MESSAGE } from '../../electron/shared/terminal-input';
 import type { ChatImage } from '../../electron/shared/agent-chat-types';
 import { store, setStore, cleanupPanelEntries } from './core';
 import { assignFreshSessionId } from './session-ids';
@@ -280,6 +281,12 @@ interface TerminalWriteOptions {
 /** A guarded write yielded to a prompt already being delivered to this terminal. */
 export class AgentInputBusyError extends Error {}
 
+/** A guarded write was refused before reaching the terminal because the agent is waiting. */
+export class AgentInputWaitingError extends Error {}
+
+/** The paste reached the terminal, but its Enter did not complete successfully. */
+export class AgentPromptPastedError extends Error {}
+
 async function writeToAgentWhenReady(
   taskId: string,
   agentId: string,
@@ -302,6 +309,15 @@ async function writeToAgentWhenReady(
       if (written === false) throw new AgentInputBusyError('Another prompt is being delivered.');
       return;
     } catch (err) {
+      if (stopOnQuestion) {
+        const message = errMessage(err);
+        if (
+          message === AGENT_INPUT_WAITING_MESSAGE ||
+          message ===
+            `Error invoking remote method '${IPC.WriteToAgent}': Error: ${AGENT_INPUT_WAITING_MESSAGE}`
+        )
+          throw new AgentInputWaitingError(AGENT_INPUT_WAITING_MESSAGE, { cause: err });
+      }
       lastErr = err;
       if (!isAgentNotFoundError(err)) throw err;
       const agent = store.agents[agentId];
@@ -956,9 +972,10 @@ async function submitToAgent(
   } catch (err) {
     if (!options?.stopOnQuestion) throw err;
     // Retrying the whole prompt here could duplicate text already in the composer.
-    throw new Error(`The pasted prompt may still be in the terminal, unsent. ${errMessage(err)}`, {
-      cause: err,
-    });
+    throw new AgentPromptPastedError(
+      `The pasted prompt may still be in the terminal, unsent. ${errMessage(err)}`,
+      { cause: err },
+    );
   }
 }
 
@@ -1055,6 +1072,32 @@ export function toggleAITerminalLayout(taskId: string): void {
 
 export function clearInitialPrompt(taskId: string): void {
   setStore('tasks', taskId, 'initialPrompt', undefined);
+}
+
+export function holdInterruptedPromptPaste(
+  taskId: string,
+  agentId: string,
+  generation: number | undefined,
+  recovery: { initialText?: string; stagedText?: string },
+): boolean {
+  const task = store.tasks[taskId];
+  if (
+    !task ||
+    task.agentIds[0] !== agentId ||
+    generation === undefined ||
+    store.agents[agentId]?.generation !== generation
+  )
+    return false;
+  setStore('tasks', taskId, 'interruptedPromptPaste', { agentId, generation });
+  clearTerminalInputPendingFromQuestion(taskId);
+  setTaskTerminalInputPending(taskId, true);
+  // The terminal may already hold this copy. Keep the desktop draft editable for manual recovery.
+  if (recovery.initialText && task.initialPrompt?.trim() === recovery.initialText)
+    clearInitialPrompt(taskId);
+  if (recovery.stagedText && !task.promptDraft) setTaskPromptDraft(taskId, recovery.stagedText);
+  if (task.promptDraft?.trim()) setStore('tasks', taskId, 'promptInputRevealed', true);
+  void saveState();
+  return true;
 }
 
 // Re-arm the queued initial prompt after a failed auto-send echo-verification.
@@ -2102,7 +2145,10 @@ export function setTaskPromptDraftActive(taskId: string, active: boolean): void 
 export function setTaskTerminalInputPending(taskId: string, pending: boolean): void {
   if (!store.tasks[taskId]) return;
   setStore('tasks', taskId, 'terminalInputPending', pending || undefined);
-  if (!pending) setStore('tasks', taskId, 'terminalInputPendingFromQuestion', undefined);
+  if (!pending) {
+    setStore('tasks', taskId, 'terminalInputPendingFromQuestion', undefined);
+    setStore('tasks', taskId, 'interruptedPromptPaste', undefined);
+  }
   if (pending) markTaskUserActivity(taskId);
   else scheduleTaskAutomationRelease(taskId);
 }
