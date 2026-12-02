@@ -276,6 +276,10 @@ export function DocumentViewer(props: DocumentViewerProps) {
       // Kept from selecting a word, the press also no longer reads as leaving
       // the comment; the one its first click opened is put away here.
       e.preventDefault();
+      // A quick double-click can land before the first press's comment opens;
+      // opening it now would take the focus from the block editor.
+      clearTimeout(pendingComment);
+      stopDrag?.();
       dismissOpened();
       props.onEditBlock(index);
       return;

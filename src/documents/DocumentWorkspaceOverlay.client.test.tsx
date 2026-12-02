@@ -669,6 +669,36 @@ describe('DocumentWorkspacePanel', () => {
     expect(documentStore.composerDraft).toBeNull();
   });
 
+  it('opens no comment for a double-click whose presses come before the first opens it', async () => {
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
+      channel === IPC.ReadDocument
+        ? { content: 'First paragraph.\n\nSecond paragraph.\n', missing: false, dirty: false }
+        : [],
+    );
+    const host = openWorkspace();
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
+    // The blocks are editable once their render has settled.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const el = host.querySelector('[data-block-index="1"] > div');
+    // A fast or synthetic double-click delivers both presses before the first
+    // press's deferred comment has run.
+    for (const detail of [1, 2]) {
+      el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    }
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-block-index="1"] .cm-content')).not.toBeNull(),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(documentStore.composerDraft).toBeNull();
+    expect(document.activeElement?.closest('.docws-block-editor')).not.toBeNull();
+  });
+
   it('keeps a block edit in progress through a re-render and a double-click elsewhere', async () => {
     let content = 'First paragraph.\n\nSecond paragraph.\n';
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) =>
