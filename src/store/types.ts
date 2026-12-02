@@ -127,7 +127,8 @@ export interface Project {
   color: string;
   /** Optional glyph shown instead of the color square, tinted with `color`. */
   icon?: ProjectIconId;
-  branchPrefix?: string; // default "task" if unset
+  /** Plain prefix ("task") or full pattern with {name}, {date}, {id}; default "task". */
+  branchPrefix?: string;
   deleteBranchOnClose?: boolean; // default true if unset
   defaultGitIsolation?: GitIsolationMode;
   defaultBaseBranch?: string;

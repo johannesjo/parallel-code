@@ -63,12 +63,8 @@ import {
   codeProjects,
 } from '../store/store';
 import type { GitIsolationMode } from '../store/types';
-import {
-  toBranchName,
-  sanitizeBranchPrefix,
-  findBranchPrefixConflict,
-  branchPrefixConflictError,
-} from '../lib/branch-name';
+import { findBranchPrefixConflict, branchPrefixConflictError } from '../lib/branch-name';
+import { normalizeBranchPattern, renderBranchName } from '../../electron/shared/branch-name';
 import { SegmentedButtons } from './SegmentedButtons';
 import { autoTaskNameFromPrompt, nextDefaultTaskName } from '../lib/clean-task-name';
 import { isAgentInstalled, pickDefaultAgent } from '../lib/default-agent';
@@ -837,16 +833,16 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   /** A same-repo PR is checked out on its own head branch; forks get a prefixed branch. */
   const prUsesHeadBranch = () => !!githubPr() && !githubPr()?.isCrossRepository;
 
+  // The real id is random, so `…` stands in for it.
   const branchPreview = () => {
-    const prefix = sanitizeBranchPrefix(branchPrefix());
     const pr = githubPr();
-    if (pr) return `${prefix}/pr-${pr.number}-…`;
-    return `${prefix}/${toBranchName(resolvedName())}`;
+    const name = pr ? `pr-${pr.number}` : resolvedName();
+    return renderBranchName(branchPrefix(), { name, id: '…', date: new Date() });
   };
 
   const branchPrefixConflict = createMemo(() => {
     if (gitIsolation() !== 'worktree' || prUsesHeadBranch()) return null;
-    return findBranchPrefixConflict(branchPrefix(), branches());
+    return findBranchPrefixConflict(branchPreview(), branches());
   });
 
   const branchPrefixError = createMemo(() => {
@@ -991,7 +987,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
       if (branchesError()) return "Couldn't load branches";
       if (!baseBranch()) return 'Select a base branch';
     }
-    if (branchPrefixConflict()) return 'Fix the branch prefix';
+    if (branchPrefixConflict()) return 'Fix the branch name';
     return '';
   };
 
@@ -1028,7 +1024,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
       setError('Teleporting a web session needs Claude Code');
       return;
     }
-    const prefix = sanitizeBranchPrefix(branchPrefix());
+    const prefix = normalizeBranchPattern(branchPrefix());
     const prefixConflict = branchPrefixConflict();
     if (prefixConflict) {
       setError(branchPrefixConflictError(prefixConflict));
