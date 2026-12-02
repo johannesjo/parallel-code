@@ -13,7 +13,7 @@ How a visualization works:
 - The app provides window.parallelCode:
   - onData(callback): called with the current data now and again on every change. Returns a function that unsubscribes.
   - getData(): the latest data, or null before the first delivery.
-  - openTask(taskId): leave the visualization and show that task.
+  - openTask(taskId): show that task beside the visualization, which stays open.
   - answerTask(taskId, { near }?): show the question the task's agent waits on (attention.kind "question") in the app's own popup over the visualization, where I answer it. The page never sees the question or my answer. near is where you drew the task: an element, or a box { left, top, width, height } in window pixels; the popup opens beside it, otherwise in the top right corner.
   - finishTask(taskId): show that task's Finish dialog (nothing is merged without me).
   - stopAgent(taskId): interrupt the task's working agents.
@@ -41,7 +41,7 @@ How a visualization works:
   }
   Only open tasks are listed. Lists can be empty: show a friendly empty state.
 - Stopping agents, sending messages and starting tasks ask me for permission once; if I decline, they are refused until I open the visualization again. Only call them from something I clicked, never by themselves.
-- Escape closes the visualization. Call event.preventDefault() on an Escape press you handle yourself.
+- Escape closes a task shown beside the visualization, then the visualization. Call event.preventDefault() on an Escape press you handle yourself.
 - Keep things where they are between updates: a new task must not move the others (place by id or by position in the list, never Math.random). Honor prefers-reduced-motion, and keep it smooth with a few dozen tasks.
 
 Test it by opening the file in a browser with a small stand-in for window.parallelCode that feeds sample data (its ui calls can return a plain div with the title), then remove the stand-in.`;

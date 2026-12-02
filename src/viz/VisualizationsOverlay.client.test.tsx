@@ -24,7 +24,7 @@ vi.mock('../store/agent-chat', async (importOriginal) => ({
   isAgentChat: () => true,
 }));
 
-import { initShortcuts, registerShortcut } from '../lib/shortcuts';
+import { initShortcuts, matchesGlobalShortcut, registerShortcut } from '../lib/shortcuts';
 import { setStore, store } from '../store/core';
 import { openVisualizationsStopped, saveVisualization } from '../store/visualizations';
 import { openVizAnswer, vizAnswer } from './answer-state';
@@ -55,6 +55,19 @@ function importFile(name: string, text: string): void {
   input.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
+/** A task shown beside the page, and in it a terminal's input, as the app's workspace has. */
+function showTaskBeside(): HTMLTextAreaElement {
+  setStore({ tasks: { t1: { id: 't1' } } as never, activeTaskId: 't1', vizSidePanel: true });
+  const workspace = document.createElement('div');
+  workspace.className = 'task-workspace viz-side-panel';
+  const terminal = document.createElement('textarea');
+  workspace.append(terminal);
+  document.body.append(workspace);
+  return terminal;
+}
+
+const sideTab = () => document.querySelector<HTMLButtonElement>('[aria-label="Close side panel"]');
+
 /** Stands in for the page inside the frame saying something to the app. */
 function fromFrame(data: unknown): void {
   const event = new MessageEvent('message', { data });
@@ -73,7 +86,12 @@ beforeEach(() => {
   ) {
     return name === 'srcdoc' ? '' : getAttribute.call(this, name);
   });
-  setStore({ visualizations: [], activeVisualizationId: null, showVisualizations: true });
+  setStore({
+    visualizations: [],
+    activeVisualizationId: null,
+    showVisualizations: true,
+    vizSidePanel: false,
+  });
 });
 
 afterEach(() => {
@@ -335,6 +353,57 @@ describe('Visualizations view', () => {
     select.dispatchEvent(new Event('change', { bubbles: true }));
     expect(answerPanel()).toBeNull();
     expect(vizAnswer()).toBeNull();
+  });
+
+  it('closes the task beside the page before itself, on Escape in the page and from its tab', () => {
+    showTaskBeside();
+    mount();
+    const overlay = document.querySelector('.viz-overlay');
+    expect(overlay?.classList.contains('has-side-panel')).toBe(true);
+    // Not modal: the task beside it is for use.
+    expect(overlay?.getAttribute('aria-modal')).toBeNull();
+    fromFrame({ pcViz: 1, type: 'close' });
+    expect(store.vizSidePanel).toBe(false);
+    expect(sideTab()).toBeNull();
+    expect(overlay?.getAttribute('aria-modal')).toBe('true');
+    expect(onClose).not.toHaveBeenCalled();
+
+    setStore('vizSidePanel', true);
+    sideTab()?.click();
+    expect(store.vizSidePanel).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+    fromFrame({ pcViz: 1, type: 'close' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the task beside it keep focus and its keys, and takes focus back when it goes', () => {
+    const terminal = showTaskBeside();
+    const behind = vi.fn();
+    const off = [
+      initShortcuts(),
+      registerShortcut({ key: 'F9', modifiers: {}, global: true, handler: behind }),
+      registerShortcut({ key: 'Escape', modifiers: {}, dialogSafe: true, handler: vi.fn() }),
+    ];
+    const escape = () => new KeyboardEvent('keydown', { key: 'Escape' });
+    try {
+      mount();
+      terminal.focus();
+      expect(document.activeElement).toBe(terminal);
+      // As in the workspace: the app's shortcuts work, and Escape is the agent's.
+      terminal.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', bubbles: true }));
+      expect(behind).toHaveBeenCalledTimes(1);
+      expect(matchesGlobalShortcut(escape())).toBe(false);
+
+      // Its task closed: focus must not stay in a terminal the view now covers.
+      setStore('activeTaskId', null);
+      expect(document.activeElement).toBe(frame());
+      expect(matchesGlobalShortcut(escape())).toBe(true);
+      // Nor does the next task that becomes active dock unasked.
+      setStore('activeTaskId', 't1');
+      expect(document.querySelector('.viz-overlay.has-side-panel')).toBeNull();
+    } finally {
+      off.forEach((stop) => stop());
+    }
   });
 
   it('holds back app shortcuts that would act on the workspace behind it', () => {

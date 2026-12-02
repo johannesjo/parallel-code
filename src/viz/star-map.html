@@ -1044,6 +1044,17 @@
         kick();
       }
 
+      // A task clicked opens beside the map in full, which its details would only
+      // repeat. Should the app refuse, the details open to say why.
+      function pick(body) {
+        if (body?.kind !== 'task') return select(body);
+        select(null);
+        pc.openTask(body.id).catch((error) => {
+          select(body);
+          $('status').textContent = error.message;
+        });
+      }
+
       // Arrow keys walk the map in drawing order: a sun, its planets and their moons, the next sun.
       function step(direction) {
         if (!bodies.length) return;
@@ -1117,7 +1128,7 @@
         kick();
       });
       canvas.addEventListener('pointerup', (event) => {
-        if (drag && !drag.moved) select(bodyAt(event));
+        if (drag && !drag.moved) pick(bodyAt(event));
         drag = null;
       });
       // A press the system took over, as a touch can be: the map must not stay held.

@@ -182,3 +182,43 @@ select.viz-control {
     animation: none;
   }
 }
+
+/* A task shown beside the page: the view gives the window's right edge to the
+   app's own workspace, which stays mounted behind it so its terminals never
+   restart (App.tsx). Its main rises to just under the view: over the status bar
+   after it, and over notices that sit above the workspace, which the view hides
+   as it always does. Instant, as the board's panel is on a click.
+   shortcut: fixed width — reuse BoardSidePanelHandle's drag if users ask to resize. */
+:root {
+  --viz-side-width: clamp(420px, 40vw, 640px);
+}
+
+.viz-overlay.has-side-panel {
+  right: var(--viz-side-width);
+}
+
+.app-shell > main.viz-side-open {
+  z-index: calc(var(--z-overlay) - 1);
+}
+/* A canvas that task fills the window with fills it over the view too. */
+.app-shell > main.viz-side-open:has(.task-canvas-panel[data-fullscreen='true']) {
+  z-index: calc(var(--z-overlay) + 1);
+}
+
+.task-workspace.viz-side-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--viz-side-width);
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  /* Under the title bar's drag strip, which would take its clicks (see .viz-overlay). */
+  -webkit-app-region: no-drag;
+}
+
+/* The board's tab, on this view's right edge instead of the panel's left one. */
+.viz-overlay > .viz-side-panel-close {
+  left: auto;
+  right: -8px;
+}

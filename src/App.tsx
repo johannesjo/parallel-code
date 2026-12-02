@@ -135,7 +135,7 @@ import {
 import { switcherActions } from './lib/switcher-actions';
 import { openItemName } from './store/navigation';
 import { setupAutosave } from './store/autosave';
-import { toggleVisualizations } from './store/visualizations';
+import { closeVizSidePanel, toggleVisualizations, vizSidePanelOpen } from './store/visualizations';
 import { buildCustomThemeCss } from './lib/custom-theme';
 import { osIsDark } from './lib/os-appearance';
 import { applyAppearanceMode, markCustomThemesReady, loadCustomThemes } from './store/store';
@@ -281,6 +281,8 @@ function App() {
     });
   });
   const bare = () => !stateLoaded() || welcome();
+  // The Visualizations view borrows the workspace while it shows a task beside its page.
+  const besideBoard = () => boardSidePanelOpen() && !vizSidePanelOpen();
   let dragCounter = 0;
 
   function closeArena() {
@@ -849,7 +851,8 @@ function App() {
           return;
         }
         if (store.showVisualizations) {
-          toggleVisualizations(false);
+          // The task beside its page closes first, as the board's side panel does.
+          if (!closeVizSidePanel()) toggleVisualizations(false);
           return;
         }
         if (store.activeDocumentProjectId && isDocumentAgentTaskId(store.activeTaskId)) {
@@ -1115,7 +1118,10 @@ function App() {
         {/* Hidden rather than unmounted, so startup sees the workspace it always has. */}
         <main
           style={{ flex: '1', display: bare() ? 'none' : 'flex', overflow: 'hidden' }}
-          classList={{ 'board-panel-left': boardSidePanelOpen() && store.boardSidePanelLeft }}
+          classList={{
+            'board-panel-left': besideBoard() && store.boardSidePanelLeft,
+            'viz-side-open': vizSidePanelOpen(),
+          }}
         >
           <Show when={store.sidebarVisible}>
             <Sidebar />
@@ -1126,19 +1132,24 @@ function App() {
             </Show>
           </Show>
           {/* Keep terminals mounted while a page or the board occupies the
-              workspace; the board shows it as its side panel. */}
+              workspace; the board shows it as its side panel, and the
+              Visualizations view beside its page. */}
           <div
             class="task-workspace"
             classList={{
-              'board-side-panel': boardSidePanelOpen(),
-              'panel-left': boardSidePanelOpen() && store.boardSidePanelLeft,
+              'board-side-panel': besideBoard(),
+              'panel-left': besideBoard() && store.boardSidePanelLeft,
+              'viz-side-panel': vizSidePanelOpen(),
             }}
             style={{
-              display: projectPageOpen() || boardCoversWorkspace() ? 'none' : undefined,
-              'flex-basis': boardSidePanelOpen() ? boardSidePanelBasis() : undefined,
+              display:
+                !vizSidePanelOpen() && (projectPageOpen() || boardCoversWorkspace())
+                  ? 'none'
+                  : undefined,
+              'flex-basis': besideBoard() ? boardSidePanelBasis() : undefined,
             }}
           >
-            <Show when={boardSidePanelOpen()}>
+            <Show when={besideBoard()}>
               <BoardSidePanelHandle />
               <BoardSidePanelClose />
             </Show>

@@ -51,6 +51,7 @@ beforeEach(() => {
   closeVizAnswer();
   setStore({
     showVisualizations: true,
+    vizSidePanel: false,
     showNewTaskPanel: false,
     newTaskPrefillPrompt: null,
     defaultSkipPermissions: false,
@@ -70,10 +71,11 @@ beforeEach(() => {
 });
 
 describe('visualization actions', () => {
-  it('opens a task and leaves the visualization', async () => {
+  it('shows a task beside the visualization, which stays open', async () => {
     await performVizAction({ action: 'openTask', taskId: 't1' });
     expect(mocks.showTask).toHaveBeenCalledWith(store.tasks.t1);
-    expect(store.showVisualizations).toBe(false);
+    expect(store.showVisualizations).toBe(true);
+    expect(store.vizSidePanel).toBe(true);
   });
 
   it('refuses a task the page was never told about', async () => {

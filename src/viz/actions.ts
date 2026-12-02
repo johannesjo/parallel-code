@@ -12,7 +12,7 @@ import { DRAFT_OPEN_MESSAGE, openNewTaskDraft } from '../store/navigation';
 import { getTaskOpenQuestion, isAgentIdle } from '../store/taskStatus';
 import { createTask, sendPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
-import { toggleVisualizations } from '../store/visualizations';
+import { openVizSidePanel, toggleVisualizations } from '../store/visualizations';
 import { openVizAnswer } from './answer-state';
 import type { VizAction } from './types';
 
@@ -94,7 +94,8 @@ export async function performVizAction(action: VizAction): Promise<unknown> {
   const task = knownTask(action.taskId);
   switch (action.action) {
     case 'openTask':
-      toggleVisualizations(false);
+      // Beside the page, which stays: Close leaves the view for that task.
+      openVizSidePanel();
       return showTask(task);
     case 'answerTask':
       if (!getTaskOpenQuestion(task.id))

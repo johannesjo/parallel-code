@@ -1516,6 +1516,17 @@
         kick();
       }
 
+      // A task clicked opens beside the village in full, which its details would only
+      // repeat. Should the app refuse, the details open to say why.
+      function pick(body) {
+        if (body?.kind !== 'task') return select(body);
+        select(null);
+        pc.openTask(body.id).catch((error) => {
+          select(body);
+          $('status').textContent = error.message;
+        });
+      }
+
       // Arrow keys walk along in drawing order: a hamlet, its houses, the next hamlet. A
       // hamlet that goes on in the next street is one stop, at its start.
       function step(direction) {
@@ -1575,7 +1586,7 @@
         kick();
       });
       canvas.addEventListener('pointerup', (event) => {
-        if (drag && !drag.moved) select(bodyAt(event));
+        if (drag && !drag.moved) pick(bodyAt(event));
         drag = null;
       });
       // A press the system took over, as a touch can be: the village must not stay held.

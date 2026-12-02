@@ -31,6 +31,19 @@ export interface Controls {
 const at = (event: MouseEvent): Point => ({ x: event.clientX, y: event.clientY });
 const STEP = 1.3;
 
+/**
+ * A task clicked opens beside the map in full, which its details would only
+ * repeat. Should the app refuse, the details open to say why.
+ */
+function pick(select: Controls['select'], body: Body | null): void {
+  if (body?.kind !== 'task') return select(body);
+  select(null);
+  pc.openTask(body.id).catch((error: unknown) => {
+    select(body);
+    $('status').textContent = error instanceof Error ? error.message : String(error);
+  });
+}
+
 function wirePointer({ canvas, nav, kick, ...controls }: Controls): void {
   let drag: (Point & { moved: boolean }) | null = null;
   canvas.addEventListener('pointerdown', (event) => {
@@ -47,7 +60,7 @@ function wirePointer({ canvas, nav, kick, ...controls }: Controls): void {
     kick();
   });
   canvas.addEventListener('pointerup', (event) => {
-    if (drag && !drag.moved) controls.select(controls.bodyAt(at(event)));
+    if (drag && !drag.moved) pick(controls.select, controls.bodyAt(at(event)));
     drag = null;
   });
   // A press the system took over, as a touch can be: the map must not stay held.

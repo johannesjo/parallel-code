@@ -15,11 +15,13 @@ A **visualization** is one small web page that draws your agents' live work any 
 - **Remove** deletes one of your pages. The built-in pages stay.
 - **Shift-click Visualizations** to open the view without running the page. Use it to remove a page that closes the view or misbehaves as soon as it runs; **Run** starts it after all.
 
-**Answer** on a card in a page's list of what needs you, or **Answer…** in a task's details on the built-in pages, shows the agent's question over the page, beside that card or that planet or building, and the view stays open. It is the Board's question popup, and a chat agent's request cards as in its chat. It does not take the keyboard by itself: click it, or `Tab` past the page's last control. Then a number key picks a choice, `Tab` moves to the next waiting question in the same place, `O` opens the task and `Esc` closes the popup before the view. It closes by itself once the question is answered, here or elsewhere.
+**Answer** on a card in a page's list of what needs you, or **Answer…** in a task's details on the built-in pages, shows the agent's question over the page, beside that card or that planet or building, and the view stays open. It is the Board's question popup, and a chat agent's request cards as in its chat. It does not take the keyboard by itself: click it, or `Tab` past the page's last control. Then a number key picks a choice, `Tab` moves to the next waiting question in the same place, `O` shows the task beside the page and `Esc` closes the popup before the view. It closes by itself once the question is answered, here or elsewhere.
+
+Click a task on a built-in page, or **Open** in its details, and the whole task shows beside the page as it does in the workspace: its agents' terminals or chat, its changes and its actions. The view stays open and the page makes room; click another task to switch. `Esc` in the page, or the tab on the edge between them, closes the task before the view, and **Close** leaves the view for that task. The task's side has a fixed width.
 
 You can keep up to 12 pages of up to 250 KB each. They are stored with the app's state, not in a project.
 
-While the view is open, the app's other shortcuts wait, so nothing changes behind it. Zoom still works, and so do shortcuts that open on top of the view, such as Help and Settings. Once you click into the page itself, the page gets the keys: `Esc` still closes the view, and the app's other shortcuts work again after a click on the bar above the page.
+While the view is open, the app's other shortcuts wait, so nothing changes behind it. Zoom still works, and so do shortcuts that open on top of the view, such as Help and Settings. Once you click into the page itself, the page gets the keys: `Esc` still closes the view, and the app's other shortcuts work again after a click on the bar above the page. In the task beside the page, keys work as in the workspace: `Esc` there goes to its agent.
 
 ### The Star map
 
@@ -28,9 +30,9 @@ Each project is a sun, each task a planet on its own orbit, a subtask a moon, an
 The top left lists what the app's Needs you list has, as cards like the Board's, with their count: questions first, the newest first, then problems, reviews last. Pointing at a card, or tabbing to it, rings its planet on the map. The map fits itself beside the list rather than under it.
 
 - Drag to pan, scroll to zoom, double-click to fit everything again.
-- Click a sun or a planet for its details and actions, which open beside it and move with the map. A task's details say why it waits on you and which agents it has; a sun's details count its tasks by state. A sun's **Start** starts a task at once; **More options…** opens the app's New Task panel with what you typed, to pick the agent and the rest first.
+- Click a planet to show its task beside the map. Click a sun, or step onto a planet with the keys, for its details and actions, which open beside it and move with the map. A task's details say why it waits on you and which agents it has; a sun's details count its tasks by state. A sun's **Start** starts a task at once; **More options…** opens the app's New Task panel with what you typed, to pick the agent and the rest first.
 - With the keyboard, once the map has focus: the arrow keys step through suns and planets, `Enter` opens the picked task or starts typing a new one in the picked project, `+` and `-` zoom, `0` fits everything.
-- `Esc` or the details' close button closes the details; `Esc` again closes the view.
+- `Esc` or the details' close button closes the details; `Esc` again closes the task beside the map, then the view.
 
 ### The Star map 3D
 
@@ -50,9 +52,9 @@ Each project is a district along a street at night, each task a building, a subt
 
 A new task is built at the end of its district, and the districts after it slide along to make room. Names are written under the street; where they would run into each other, what needs you is named first.
 
-- Click a building or a district's band for its details and actions, the same as on the Star map.
+- Click a building to show its task beside the city, or a district's band for its details and actions, the same as on the Star map.
 - A city wider than the window scrolls: drag it, or use the scroll wheel. The arrow keys step through districts and buildings and bring the one picked into view.
-- `Esc` closes the details first, then the view.
+- `Esc` closes the details first, then the task beside the page, then the view.
 
 ### The Garden
 
@@ -60,9 +62,9 @@ A garden at sunset: each project is a raised bed, each task a plant, a subtask a
 
 A new task is planted at the end of its bed, and the beds after it slide along to make room. Names are written under the beds, as on the Skyline.
 
-- Click a plant or a bed's board for its details and actions, the same as on the Star map. For a plant in bloom, **Finish…** is the leading action: it is ready to harvest.
+- Click a plant to show its task beside the garden, or a bed's board for its details and actions, the same as on the Star map. Step onto a plant in bloom with the keys and **Finish…** leads its details: it is ready to harvest.
 - A garden wider than the window scrolls: drag it, or use the scroll wheel. The arrow keys step through beds and plants and bring the one picked into view.
-- `Esc` closes the details first, then the view.
+- `Esc` closes the details first, then the task beside the page, then the view.
 
 ### The Village
 
@@ -70,9 +72,9 @@ A village in pixel art, seen from above as in an old role-playing game: each pro
 
 A new house is built at the end of its hamlet, and the hamlets after it slide along to make room. Each hamlet has a sign under the road with the project's name, and the tasks are named under the signs, as on the Skyline.
 
-- Click a house or a hamlet's sign for its details and actions, the same as on the Star map. For a finished house, **Finish…** is the leading action.
+- Click a house to show its task beside the village, or a hamlet's sign for its details and actions, the same as on the Star map. Step onto a finished house with the keys and **Finish…** leads its details.
 - The hamlets line streets as wide as the window, one under the other; a hamlet too long for what is left of a street goes on in the next one, under its own sign. The village is drawn as large as the window allows, bigger while it is small, and shrinks to show every street at once; beyond the smallest size it scrolls up and down: drag it, or use the scroll wheel. The arrow keys step through hamlets and houses and bring the one picked into view.
-- `Esc` closes the details first, then the view.
+- `Esc` closes the details first, then the task beside the page, then the view.
 
 ## Writing one
 
@@ -118,7 +120,7 @@ A page is a single self-contained HTML file: all CSS, JavaScript and images inli
 | -------------------------------------- | ------------------------------------------------------------------------------------- |
 | `onData(callback)`                     | Calls back with the data now and on every change. Returns a function to unsubscribe.  |
 | `getData()`                            | The latest data, or `null` before the first delivery.                                 |
-| `openTask(taskId)`                     | Leaves the visualization and shows that task.                                         |
+| `openTask(taskId)`                     | Shows that task beside the visualization, which stays open.                           |
 | `answerTask(taskId, { near })`         | Shows the question the task's agent waits on over the visualization, to answer there. |
 | `finishTask(taskId)`                   | Shows that task's Finish dialog. Nothing is merged without you.                       |
 | `stopAgent(taskId)`                    | Interrupts the task's working agents, like pressing `Esc` in them.                    |
@@ -235,7 +237,7 @@ A page is code, often written by an agent, so it runs locked down.
 - `electron/shared/visualization.ts`, `src/store/visualization-offers.ts`, `src/components/VisualizationOfferCard.tsx`: the `visualization_save` MCP tool, the offer waiting on its task, and the card that adds it.
 - `src/viz/VizAnswerPanel.tsx`, `answer-state.ts`: the popup that answers an agent over the page, built from the Board's question popup (`src/components/PromptPeek.tsx`) and the chat's request card. `place.ts` puts it beside what the page drew; `ui.place` in the kit repeats that rule inside the frame.
 - `src/viz/action-gate.ts`, `actions.ts`: the permission (stored as a SHA-256 of the page's text), the action limits, and what each action does.
-- `src/store/visualizations.ts`: the saved pages and their limits. `src/viz/authoring-prompt.ts` is what **Build with an agent** hands the agent; keep it in step with this file.
+- `src/store/visualizations.ts`: the saved pages and their limits, and whether the active task shows beside the page. `src/App.tsx` moves the app's own workspace there rather than mounting the task a second time, so its terminals keep running; `visualizations.css` makes room for it. `src/viz/authoring-prompt.ts` is what **Build with an agent** hands the agent; keep it in step with this file.
 
 ## Not yet
 

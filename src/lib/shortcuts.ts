@@ -114,9 +114,15 @@ export function registerJumpToTaskShortcuts(handler: (index: number) => void): (
 }
 
 /** Whether a dialog overlay is currently mounted in the DOM. The Visualizations
- *  view counts as one: it covers the workspace, so nothing should act behind it. */
+ *  view counts as one: it covers the workspace, so nothing should act behind it.
+ *  Not while focus is in the task it shows beside its page: that is the workspace,
+ *  and its terminal must get Escape and the keys it always gets. */
 function isDialogOpen(): boolean {
-  return document.querySelector('.dialog-overlay, .viz-overlay') !== null;
+  if (document.querySelector('.dialog-overlay') !== null) return true;
+  return (
+    document.querySelector('.viz-overlay') !== null &&
+    !document.activeElement?.closest('.viz-side-panel')
+  );
 }
 
 /** Returns true if the event matches any shortcut that should bypass terminal input. */

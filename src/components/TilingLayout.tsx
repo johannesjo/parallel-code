@@ -31,6 +31,7 @@ import {
 import { documentAgentTaskId } from '../documents/task-id';
 import { scrollTaskIntoView } from '../store/focused-panel';
 import { boardSidePanelOpen } from '../store/project-pages';
+import { vizSidePanelOpen } from '../store/visualizations';
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { codeProjects } from '../store/projects';
 import { closeTask } from '../store/tasks';
@@ -97,8 +98,11 @@ export function TilingLayout() {
       (id) => matchesTaskProjectFilter(id) && isTaskBackgrounded(id),
     );
   // Focus mode and the board's side panel show one item, the draft while there is one.
-  const focusMode = () => boardSidePanelOpen() || (store.focusMode && hasPanels());
-  const shownId = () => (store.showNewTaskPanel ? '__new-task' : store.activeTaskId);
+  // The Visualizations view shows the task picked on its page, even over a draft.
+  const focusMode = () =>
+    vizSidePanelOpen() || boardSidePanelOpen() || (store.focusMode && hasPanels());
+  const shownId = () =>
+    store.showNewTaskPanel && !vizSidePanelOpen() ? '__new-task' : store.activeTaskId;
   let containerRef: HTMLDivElement | undefined;
   createProjectFilterTransition(taskProjectFilter, () => containerRef);
   let previousProjectFilter = taskProjectFilter();

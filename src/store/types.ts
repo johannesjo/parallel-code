@@ -917,6 +917,8 @@ export interface AppStore {
   showArena: boolean;
   /** The Visualizations view covers the window. */
   showVisualizations: boolean;
+  /** The Visualizations view shows the active task beside its page; never persisted. */
+  vizSidePanel: boolean;
   /** Visualizations the user added, oldest first; the built-in ones are not stored. */
   visualizations: VizPage[];
   /** The visualization last shown; null, or an id no longer known, means the built-in one. */

@@ -808,7 +808,7 @@ describe('the built-in Star map page', () => {
       { id: 't1', name: 'Parent', projectId: 'p1', status: 'idle', agents: [], lines: BIG },
       { id: 't2', name: 'Child', projectId: 'p1', parentId: 't1', status: 'idle', agents: [] },
     ];
-    const { flush } = openPage({ ...SHOP, tasks });
+    const { api, flush } = openPage({ ...SHOP, tasks });
     // Far enough out that a click on the planet reaches its moon as well.
     for (let presses = 0; presses < 6; presses++) press('-');
     flush();
@@ -816,7 +816,28 @@ describe('the built-in Star map page', () => {
     const [x, y] = arc.mock.calls.filter(([, , radius]) => radius === 14).at(-1) ?? [];
     mouse('pointerdown', shiftX + x * zoom(), shiftY + y * zoom());
     mouse('pointerup', shiftX + x * zoom(), shiftY + y * zoom());
-    expect(title()).toBe('Parent');
+    expect(api.openTask.mock.calls).toEqual([['t1']]);
+  });
+
+  it('opens a clicked planet beside the map, and its details only to say why the app refused', async () => {
+    const { api, flush } = openPage();
+    press('ArrowRight');
+    press('ArrowRight');
+    flush();
+    const planet = pickedRing();
+    press('Escape');
+    const click = () => {
+      mouse('pointerdown', planet.x, planet.y);
+      mouse('pointerup', planet.x, planet.y);
+    };
+    click();
+    expect(api.openTask.mock.calls).toEqual([['t1']]);
+    // The task beside the map shows all its details would.
+    expect(title()).toBeNull();
+    api.openTask.mockRejectedValueOnce(new Error('Task not found.'));
+    click();
+    await vi.waitFor(() => expect(title()).toBe('Fix login'));
+    expect(el('status').textContent).toBe('Task not found.');
   });
 
   it('lets go of the map when a press is cancelled', () => {

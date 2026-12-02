@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 import village from './village.html?raw';
 import { VIZ_UI_KIT } from '../../electron/shared/viz-ui-kit';
 
@@ -130,11 +130,15 @@ function mouse(type: string, x: number, y: number) {
   el('village').dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true }));
 }
 
-/** Clicks a point of the window and says what that picked. */
+/** Clicks a point of the window and says what that picked: the task it opened, else the details'
+ *  title. A task's name is its id here. */
 function click(x: number, y: number) {
+  const app = (window as unknown as { parallelCode: { openTask: Mock<(id: string) => unknown> } })
+    .parallelCode;
+  app.openTask.mockClear();
   mouse('pointerdown', x, y);
   mouse('pointerup', x, y);
-  return title();
+  return app.openTask.mock.lastCall?.[0] ?? title();
 }
 
 /** Where the houses stand and where the village starts, in the window, as last drawn. */

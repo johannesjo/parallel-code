@@ -4,7 +4,36 @@ import type { VizPage } from '../viz/types';
 import { setStore, store } from './core';
 
 export function toggleVisualizations(show?: boolean): void {
-  setStore('showVisualizations', show ?? !store.showVisualizations);
+  batch(() => {
+    setStore('showVisualizations', show ?? !store.showVisualizations);
+    // The next opening starts on the page alone.
+    if (!store.showVisualizations) setStore('vizSidePanel', false);
+  });
+}
+
+/**
+ * Whether the view shows a task beside its page: the active one, as the board's
+ * side panel does, so it follows when the active task changes or closes.
+ */
+export function vizSidePanelOpen(): boolean {
+  const id = store.activeTaskId;
+  return (
+    store.showVisualizations && store.vizSidePanel && id !== null && store.tasks[id] !== undefined
+  );
+}
+
+/** Shows the active task beside the view's page; the task to show is whichever becomes active. */
+export function openVizSidePanel(): void {
+  setStore('vizSidePanel', true);
+}
+
+/** Closes the task beside the view's page, also once it went by itself (its task
+ *  closed), so the next task to become active does not take its place unasked.
+ *  Returns whether one was showing. */
+export function closeVizSidePanel(): boolean {
+  const open = vizSidePanelOpen();
+  setStore('vizSidePanel', false);
+  return open;
 }
 
 /** Set for one opening of the view: its page is held back instead of run. */

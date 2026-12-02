@@ -805,6 +805,17 @@
         kick();
       }
 
+      // A task clicked opens beside the city in full, which its details would only
+      // repeat. Should the app refuse, the details open to say why.
+      function pick(body) {
+        if (body?.kind !== 'task') return select(body);
+        select(null);
+        pc.openTask(body.id).catch((error) => {
+          select(body);
+          $('status').textContent = error.message;
+        });
+      }
+
       // Arrow keys walk the street in drawing order: a district, its buildings, the next district.
       function step(direction) {
         if (!bodies.length) return;
@@ -862,7 +873,7 @@
         kick();
       });
       canvas.addEventListener('pointerup', (event) => {
-        if (drag && !drag.moved) select(bodyAt(event));
+        if (drag && !drag.moved) pick(bodyAt(event));
         drag = null;
       });
       // A press the system took over, as a touch can be: the street must not stay held.

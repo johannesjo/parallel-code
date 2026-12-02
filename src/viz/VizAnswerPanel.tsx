@@ -14,7 +14,7 @@ import { invoke } from '../lib/ipc';
 import { agentChatProvider, isAgentChat } from '../store/agent-chat';
 import { store } from '../store/core';
 import { getTaskOpenQuestion } from '../store/taskStatus';
-import { toggleVisualizations } from '../store/visualizations';
+import { openVizSidePanel } from '../store/visualizations';
 import { closeVizAnswer, openVizAnswer, vizAnswer } from './answer-state';
 import { placeBeside } from './place';
 
@@ -128,10 +128,13 @@ export function VizAnswerPanel(props: {
     closeVizAnswer();
     if (refocus && held) props.restoreFocus();
   };
-  const leaveForTask = (taskId: string) => {
+  // Beside the page, as a click on the task there shows it.
+  const showBeside = (taskId: string) => {
     const task = store.tasks[taskId];
-    toggleVisualizations(false);
-    if (task) openTask(task);
+    closeVizAnswer();
+    if (!task) return;
+    openVizSidePanel();
+    openTask(task);
   };
   // Escape closes the panel before the view, unless a dialog above both takes it.
   const onKeyDown = (event: KeyboardEvent) => {
@@ -183,7 +186,7 @@ export function VizAnswerPanel(props: {
                 target={t}
                 autoFocus={vizAnswer()?.focus}
                 onDone={close}
-                onOpenTask={() => leaveForTask(t.taskId)}
+                onOpenTask={() => showBeside(t.taskId)}
                 onNext={() => {
                   const next = nextWaitingTaskId(t.taskId);
                   // Where this one was: the page did not say where the next task is.

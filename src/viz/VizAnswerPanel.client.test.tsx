@@ -94,6 +94,7 @@ beforeEach(() => {
   chat.agentIds = [];
   setStore('tasks', reconcile({ a: task('a'), b: task('b') }));
   setStore('showVisualizations', true);
+  setStore('vizSidePanel', false);
   vi.mocked(invoke).mockImplementation(async (channel) => {
     if (channel === IPC.PeekAgentPrompt) return structuredClone({ menu: MENU, tail: [] });
     if (channel === IPC.AnswerAgentPrompt) return true;
@@ -205,11 +206,12 @@ it('ignores a request left over from a page that is gone', async () => {
   expect(vizAnswer()).toBeNull();
 });
 
-it('leaves for the task when the agent’s screen cannot be read', async () => {
+it('shows the task beside the page when the agent’s screen cannot be read', async () => {
   vi.mocked(invoke).mockImplementation(async () => null);
   openVizAnswer('a');
   await vi.waitFor(() => expect(openTask).toHaveBeenCalledWith(store.tasks.a));
-  expect(store.showVisualizations).toBe(false);
+  expect(store.showVisualizations).toBe(true);
+  expect(store.vizSidePanel).toBe(true);
   expect(vizAnswer()).toBeNull();
 });
 
@@ -272,12 +274,13 @@ it('closes from its close button, back on the page', async () => {
   expect(document.activeElement).toBe(page);
 });
 
-it('leaves the visualization for the task with O', async () => {
+it('shows the task beside the page with O', async () => {
   await openOn('a');
   choice('Yes')?.focus();
   document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', bubbles: true }));
   await vi.waitFor(() => expect(panel()).toBeNull());
-  expect(store.showVisualizations).toBe(false);
+  expect(store.showVisualizations).toBe(true);
+  expect(store.vizSidePanel).toBe(true);
   expect(openTask).toHaveBeenCalledWith(store.tasks.a);
 });
 

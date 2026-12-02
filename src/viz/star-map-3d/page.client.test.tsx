@@ -164,16 +164,22 @@ describe('the built-in Star map 3D page', () => {
     expect(shown('stop')).toBe(false);
   });
 
-  it('picks the planet that is clicked, and nothing on a click beside them all', () => {
-    const { flush } = openPage();
+  it('opens the planet that is clicked beside the map, and picks nothing on a click beside them all', async () => {
+    const { api, flush } = openPage();
     press('ArrowRight');
     press('ArrowRight');
     flush();
     const planet = ring();
     press('Escape');
-    expect(title()).toBeNull();
     click(planet.x, planet.y);
-    expect(title()).toBe('Fix login');
+    expect(api.openTask.mock.calls).toEqual([['t1']]);
+    // The task beside the map shows all its details would.
+    expect(title()).toBeNull();
+    // Should the app refuse, the details say why.
+    api.openTask.mockRejectedValueOnce(new Error('Task not found.'));
+    click(planet.x, planet.y);
+    await vi.waitFor(() => expect(title()).toBe('Fix login'));
+    expect(el('status').textContent).toBe('Task not found.');
     click(3, 3);
     expect(title()).toBeNull();
   });

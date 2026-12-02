@@ -5,12 +5,13 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  on,
   onCleanup,
   onMount,
   untrack,
 } from 'solid-js';
 import { ConfirmDialog } from '../components/ConfirmDialog';
-import { SparkleIcon } from '../components/icons';
+import { ChevronRightSmallIcon, SparkleIcon } from '../components/icons';
 import { topDialog } from '../lib/dialog-stack';
 import { VISUALIZATION_LIMITS } from '../../electron/shared/visualization';
 import { createFocusRestore } from '../lib/focus-restore';
@@ -21,11 +22,13 @@ import { store } from '../store/core';
 import { DRAFT_OPEN_MESSAGE, openNewTaskDraft } from '../store/navigation';
 import { showNotification } from '../store/notification';
 import {
+  closeVizSidePanel,
   removeVisualization,
   saveVisualization,
   setActiveVisualization,
   takeVisualizationsStopped,
   toggleVisualizations,
+  vizSidePanelOpen,
 } from '../store/visualizations';
 import { VIZ_AUTHORING_PROMPT } from './authoring-prompt';
 import { activeVizPage, allVizPages, isBuiltInName } from './built-in';
@@ -99,8 +102,28 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
   );
 
   // Full-window, so Tab must not wander into the app behind (see ArenaOverlay).
+  // A task shown beside the page is the workspace itself, outside this element:
+  // its terminal keeps Tab, and the focus guard below lets focus into it.
   createFocusRestore(() => true);
-  createFocusTrap(noDialog, () => overlayRef);
+  createFocusTrap(
+    () => noDialog() && !vizSidePanelOpen(),
+    () => overlayRef,
+  );
+  const focusPage = () =>
+    (stage?.querySelector<HTMLIFrameElement>('.viz-frame') ?? overlayRef)?.focus();
+  // However that task went, it stays closed. Focus left in it would type into it
+  // unseen once it is back behind the view.
+  createEffect(
+    on(
+      vizSidePanelOpen,
+      (open) => {
+        if (open) return;
+        closeVizSidePanel();
+        if (!overlayRef?.contains(document.activeElement)) focusPage();
+      },
+      { defer: true },
+    ),
+  );
 
   // An effect, not the list's `value`: it runs once the list has rendered, and a
   // value naming a page that is only now being added to it would select nothing.
@@ -116,8 +139,10 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
     // Tab inside the frame is the page's own: the trap above never sees it, and
     // past the page's last control focus would land in the app behind.
     const keepFocus = (event: FocusEvent) => {
-      if (noDialog() && event.target instanceof Node && !overlayRef?.contains(event.target))
-        overlayRef?.focus();
+      const target = event.target;
+      if (!noDialog() || !(target instanceof Node) || overlayRef?.contains(target)) return;
+      if (target instanceof Element && target.closest('.viz-side-panel')) return;
+      overlayRef?.focus();
     };
     document.addEventListener('focusin', keepFocus);
     onCleanup(() => document.removeEventListener('focusin', keepFocus));
@@ -127,8 +152,10 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
     <div
       ref={overlayRef}
       class="viz-overlay"
+      classList={{ 'has-side-panel': vizSidePanelOpen() }}
       role="dialog"
-      aria-modal="true"
+      // Not modal while the task beside it can be used.
+      aria-modal={vizSidePanelOpen() ? undefined : 'true'}
       aria-label="Visualizations"
       tabIndex={-1}
     >
@@ -206,19 +233,28 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
               <VizFrame
                 page={page()}
                 dialogLayer={DIALOG_LAYER}
-                // Escape in the page closes an open answer panel before the view.
-                onClose={() => closeVizAnswer() || props.onClose()}
+                // Escape in the page closes an open answer panel, then the task
+                // beside the page, before the view.
+                onClose={() => closeVizAnswer() || closeVizSidePanel() || props.onClose()}
                 onFlood={() => setStopped({ id, flooded: true })}
               />
               {/* Inside the page's own branch, so it closes with the page that opened it. */}
-              <VizAnswerPanel
-                restoreFocus={() =>
-                  (stage?.querySelector<HTMLIFrameElement>('.viz-frame') ?? overlayRef)?.focus()
-                }
-              />
+              <VizAnswerPanel restoreFocus={focusPage} />
             </div>
           </Show>
         )}
+      </Show>
+      {/* On the edge it shares with the task beside the page, as on the board. */}
+      <Show when={vizSidePanelOpen()}>
+        <button
+          type="button"
+          class="board-side-panel-close viz-side-panel-close"
+          title="Close side panel (Escape)"
+          aria-label="Close side panel"
+          onClick={() => closeVizSidePanel()}
+        >
+          <ChevronRightSmallIcon size={10} />
+        </button>
       </Show>
       <ConfirmDialog
         open={removing()}
