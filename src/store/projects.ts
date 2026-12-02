@@ -11,6 +11,7 @@ import { sanitizeProjectIcon } from '../lib/project-icon';
 import { projectHiddenAgentTaskIds } from '../documents/task-id';
 import { closeProjectPages } from './project-pages';
 import { forgetBlockEdits } from '../documents/block-edit-state';
+import { folderName } from '../documents/add-project-plan';
 import { forgetGitHubLists } from './github-list-storage';
 import { clearAgentActivity } from './taskStatus';
 import { assignFreshSessionId } from './session-ids';
@@ -78,7 +79,7 @@ export function addQuickEditProject(target: {
 }): string {
   return pushDocumentProject({
     // `spec.md · docs`: quick edits of same-named files stay apart in the sidebar.
-    name: `${target.documentPath} · ${target.sourcePath.split('/').slice(-2, -1)[0] || '/'}`,
+    name: `${target.documentPath} · ${target.sourcePath.split(/[\\/]/).slice(-2, -1)[0] || '/'}`,
     path: target.projectRoot,
     documentPath: target.documentPath,
     quickEditSource: target.sourcePath,
@@ -385,9 +386,7 @@ export async function pickAndAddProject(): Promise<string | null> {
 
     const isGitRepo = await invoke<boolean>(IPC.CheckIsGitRepo, { path });
 
-    const segments = path.split('/');
-    const name = segments[segments.length - 1] || path;
-    return addProject(name, path, isGitRepo);
+    return addProject(folderName(path), path, isGitRepo);
   } finally {
     picking = false;
   }

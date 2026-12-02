@@ -305,7 +305,8 @@ function splitGlobalAtRules(css: string): { hoisted: string; rest: string } {
  * The app's own elements inside a page (markers, bubbles, § buttons, the block
  * toolbar) stay out of its CSS.
  */
-export const PAGE_SCOPE_LIMIT = '.docws-marker-anchor, .docws-section-btn, .docws-block-actions';
+export const PAGE_SCOPE_LIMIT =
+  '.docws-marker-anchor, .docws-section-btn, .docws-passage-btn, .docws-block-actions';
 /**
  * The app resets every element's margin, padding, box model and scrollbars; a
  * page starts from the browser's defaults instead. The scope root stands in

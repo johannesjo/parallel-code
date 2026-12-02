@@ -241,6 +241,7 @@ const ALLOWED_CHANNELS = new Set([
   'get_document_history',
   'get_document_at_commit',
   'get_document_diff',
+  'get_document_commit_files',
   'revert_document_commit',
   'commit_document_edits',
   'discard_document_edits',
