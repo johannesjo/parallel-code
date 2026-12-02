@@ -23,6 +23,7 @@ import {
   handoffClaudeTerminal,
 } from './pty.js';
 import { resolveClipboardPaste } from './clipboard-paste.js';
+import { readImageDataUrl } from './image-file.js';
 import { loadEnvFile } from './env-file.js';
 import { registerAttentionHandlers } from './register-attention.js';
 import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
@@ -1762,6 +1763,13 @@ export function registerAllHandlers(win: BrowserWindow): void {
       throw new Error('File too large to preview (max 2 MB)');
     }
     return fs.promises.readFile(filePath, 'utf8');
+  });
+
+  ipcMain.handle(IPC.ReadImageFile, (_e, args) => {
+    assertString(args.filePath, 'filePath');
+    const filePath = expandHome(args.filePath);
+    validatePath(filePath, 'filePath');
+    return readImageDataUrl(filePath);
   });
 
   ipcMain.handle(IPC.ReadFileTourContext, (_e, args) => {

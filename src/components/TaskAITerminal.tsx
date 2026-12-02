@@ -35,6 +35,7 @@ import { fileLinkMenu, type ChangesLink, type FileLinkMenu } from './file-link-m
 import { findBareFile } from '../lib/find-bare-file';
 import { parseTeleportRepoMismatch } from '../lib/claude-session-url';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
+import { createImageViewer } from './ImageViewer';
 import { SessionPicker } from './SessionPicker';
 import { createResumeWithFlags } from './resume-with-flags';
 import { AgentChatView } from './AgentChatView';
@@ -122,6 +123,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
     onCleanup(() => unregisterAction(key, open));
   });
   const markdownViewer = createMarkdownViewer();
+  const imageViewer = createImageViewer();
   /** Markdown the caller doesn't take opens in the dialog. */
   const routeMarkdown = (filePath: string) => {
     if (!props.onFileLink?.(filePath)) markdownViewer.show(filePath);
@@ -546,6 +548,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                     openMarkdown: props.onFileLink ? routeMarkdown : undefined,
                     openInSidePanel: props.onOpenInSidePanel,
                     changes: props.changes,
+                    openImage: imageViewer.show,
                   })
                 }
                 findBareFile={(name) => findBareFile(name, props.task)}
@@ -578,6 +581,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
         </div>
       </div>
       {markdownViewer.view()}
+      {imageViewer.view()}
       <Show when={pendingSwitch()}>
         {(mode) => (
           // Re-read on every render: the CLI on the other side may have exited

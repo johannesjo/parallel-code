@@ -157,6 +157,7 @@ const ALLOWED_CHANNELS = new Set([
   'get_system_fonts',
   'open_path',
   'read_file_text',
+  'read_image_file',
   'read_file_tour_context',
   'verify_tour_citations',
   'save_tour_file',

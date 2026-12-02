@@ -25,8 +25,10 @@ import { openFileInEditor, revealItemInDir } from '../lib/shell';
 import { terminalLinkFilePath, terminalLinkLine } from '../lib/terminalLinks';
 import { openCanvasDocument } from '../store/canvas';
 import { isMarkdownPath } from '../lib/canvas-tabs';
+import { isImagePath } from '../../electron/shared/image-file';
 import { ChatView, type ChatActions, type ChatProps } from './chat/ChatView';
 import { SyncIcon } from './icons';
+import { createImageViewer } from './ImageViewer';
 import type { ChangedFile } from '../ipc/types';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
 import './AgentChatView.css';
@@ -202,6 +204,12 @@ export function AgentChatView(props: {
     return path.startsWith(prefix) ? path.slice(prefix.length) : path;
   }
   let fileOpenRequest = 0;
+  const imageViewer = createImageViewer();
+  /** Main expands ~/ and checks the path; the viewer shows why one is refused. */
+  const imageFilePath = (path: string, absolute: boolean) =>
+    absolute || path.startsWith('~/')
+      ? path
+      : `${props.task.worktreePath.replace(/[\\/]$/, '')}/${path}`;
   function reviewFile(path?: string) {
     props.onReview?.(path ? relativePath(path) : undefined);
   }
@@ -238,6 +246,10 @@ export function AgentChatView(props: {
         queueMicrotask(() => {
           if (!disposed && store.activeTaskId === taskId) setTaskFocusedPanel(taskId, 'canvas');
         });
+      }
+      // Showing an image runs nothing, so one outside the worktree may open too.
+      else if (isImagePath(relative)) {
+        imageViewer.show(imageFilePath(relative, absolute));
       }
       // Outside the worktree (a dropped download, say) the editor channel refuses the
       // path, and opening it with its default app would run whatever an agent cites.
@@ -403,6 +415,7 @@ export function AgentChatView(props: {
           </Show>
         </div>
       </Show>
+      {imageViewer.view()}
     </div>
   );
 }

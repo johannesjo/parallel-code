@@ -2643,6 +2643,13 @@ button {
   user-select: none;
 }
 
+/* The image viewer's stage while the file loads or after it failed. */
+.image-viewer-message {
+  margin: 0;
+  color: var(--fg-muted);
+  cursor: default;
+}
+
 .screen-viewer-hint {
   margin: 0;
   color: var(--fg-subtle);

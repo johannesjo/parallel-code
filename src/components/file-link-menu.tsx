@@ -1,6 +1,7 @@
 import { DocumentIcon } from './icons';
 import { IPC } from '../../electron/ipc/channels';
 import { isExecutablePath } from '../../electron/shared/executable-path';
+import { isImagePath } from '../../electron/shared/image-file';
 import { editAsDocument } from '../documents/store';
 
 import { isMarkdownPath } from '../lib/canvas-tabs';
@@ -43,18 +44,20 @@ export interface FileLinkContext {
   openInSidePanel?: (relativePath: string) => void;
   /** Present where the task has a changes dialog; a listed file opens there by default. */
   changes?: ChangesLink;
+  /** Present where the task has the in-app image viewer; images open there by default. */
+  openImage?: (filePath: string) => void;
 }
 
 /** Each kind of file decides which places a link can open it in. */
 export type FileLinkKind = 'folder' | 'markdown' | 'html' | 'binary' | 'executable' | 'text';
 
 // shortcut: known extensions only — unknown binaries count as text and go to the editor
-const BINARY_RE =
-  /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg|pdf|zip|tar|gz|tgz|7z|mp3|mp4|m4v|mov|avi|mkv|wav|webm|woff2?|ttf|otf|sqlite|db)$/i;
+const NON_IMAGE_BINARY_RE =
+  /\.(pdf|zip|tar|gz|tgz|7z|mp3|mp4|m4v|mov|avi|mkv|wav|webm|woff2?|ttf|otf|sqlite|db)$/i;
 
 /** True for media, archives, fonts and other files that can't be read as source. */
 export function isBinaryPath(filePath: string): boolean {
-  return BINARY_RE.test(filePath);
+  return isImagePath(filePath) || NON_IMAGE_BINARY_RE.test(filePath);
 }
 
 // shortcut: only a trailing slash marks a folder — a stat over IPC would catch the rest
@@ -90,6 +93,9 @@ export function openWithDefaultApp(filePath: string): void {
 
 /** Main expands ~/ for every channel; the renderer can't resolve other relative paths. */
 const isOpenablePath = (filePath: string) => /^~?\//.test(filePath);
+/** Windows terminals resolve links to drive paths, which the image channel accepts too. */
+const isViewablePath = (filePath: string) =>
+  isOpenablePath(filePath) || /^[a-z]:[\\/]/i.test(filePath);
 
 /** Only the line-jump channel knows the editor's line syntax, and it takes worktree files. */
 function openWithEditor(
@@ -197,8 +203,13 @@ export function fileLinkMenu(
       : kind === 'executable'
         ? undefined
         : defaultApp;
+  const openImage = ctx.openImage;
+  const viewer =
+    openImage && isViewablePath(filePath) && isImagePath(filePath)
+      ? () => openImage(filePath)
+      : undefined;
   const openChanges = kind === 'folder' ? undefined : changesOpener(filePath, ctx);
-  // Images, videos and other binaries open in their viewer even when changed: a diff can't show them.
+  // Images, videos and other binaries open in a viewer even when changed: a diff can't show them.
   const changesLeads = openChanges && kind !== 'binary';
   const open =
     (changesLeads ? openChanges : undefined) ??
@@ -206,7 +217,7 @@ export function fileLinkMenu(
       folder: defaultApp,
       markdown: () => (ctx.openMarkdown ?? ctx.openDialog)(filePath),
       html: defaultApp,
-      binary: defaultApp,
+      binary: viewer ?? defaultApp,
       executable: editor,
       text: editor,
     }[kind];
@@ -234,7 +245,12 @@ export function fileLinkMenu(
       ...editAsDocumentActions(filePath),
       ...(editor === defaultApp ? [] : editorItems),
     ],
-    binary: [defaultAppItem],
+    binary: [
+      ...(viewer
+        ? [{ label: 'Open in viewer', icon: () => <EyeIcon size={14} />, run: viewer }]
+        : []),
+      defaultAppItem,
+    ],
     executable: editorItems,
     text: editorItems,
   }[kind];
