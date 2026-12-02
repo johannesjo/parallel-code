@@ -76,6 +76,17 @@ describe('document width', () => {
   });
 });
 
+describe('block actions', () => {
+  it('shows the instant label tooltip only on the icon-only bar', () => {
+    // The labelled bar already reads its labels; a tooltip below it would
+    // cover the passage the user just selected.
+    expect(css).not.toMatch(/\n\.docws-block-action::after \{/);
+    expect(rule('.docws-block-actions.is-compact .docws-block-action::after')).toMatch(
+      /content:\s*attr\(aria-label\)/,
+    );
+  });
+});
+
 describe('header drag region', () => {
   // The document actions share the draggable header, so a click on the
   // "N resolved" label must toggle it rather than start a window drag.

@@ -97,7 +97,12 @@ function EntryDetail(props: {
         <div class="docws-history-meta">
           <span>{props.entry.shortSha}</span>
           <span>{props.entry.author}</span>
-          <span>{new Date(props.entry.timestamp * 1000).toLocaleString()}</span>
+          <span>
+            {new Date(props.entry.timestamp * 1000).toLocaleString(undefined, {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            })}
+          </span>
           <span class="docws-badge">
             {props.entry.manual ? 'manual' : props.entry.trailers.Agent}
           </span>
@@ -150,7 +155,7 @@ function EntryDetail(props: {
         <div class="docws-run-actions">
           <button
             type="button"
-            class="docws-btn docws-btn-sm docws-btn-danger"
+            class="docws-btn docws-btn-sm docws-btn-quiet-danger"
             // The confirmation names the files it changes, so it waits for the
             // list; a list that cannot be read leaves the plain question.
             disabled={files.loading}

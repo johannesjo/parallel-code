@@ -567,21 +567,26 @@ export function RunComposer(props: RunComposerProps) {
               </button>
             </span>
             <Show when={oneshot()}>
-              <span class="docws-tabs" role="group" aria-label="Alternatives">
-                <For each={[1, 2, 3]}>
-                  {(n) => (
-                    <button
-                      type="button"
-                      class="docws-tab"
-                      aria-pressed={alternatives() === n}
-                      aria-label={n === 1 ? '1 proposal' : `Compare ${n} alternatives`}
-                      title={n === 1 ? 'One proposal' : `Compare ${n} alternatives`}
-                      onClick={() => setAlternatives(n)}
-                    >
-                      {n}
-                    </button>
-                  )}
-                </For>
+              {/* Bare numbers beside "Review first" read as steps, not a count. */}
+              <span class="docws-option-group">
+                {/* The group below carries the same name for screen readers. */}
+                <span aria-hidden="true">Proposals</span>
+                <span class="docws-tabs" role="group" aria-label="Proposals">
+                  <For each={[1, 2, 3]}>
+                    {(n) => (
+                      <button
+                        type="button"
+                        class="docws-tab"
+                        aria-pressed={alternatives() === n}
+                        aria-label={n === 1 ? '1 proposal' : `Compare ${n} alternatives`}
+                        title={n === 1 ? 'One proposal' : `Compare ${n} alternatives`}
+                        onClick={() => setAlternatives(n)}
+                      >
+                        {n}
+                      </button>
+                    )}
+                  </For>
+                </span>
               </span>
             </Show>
           </div>

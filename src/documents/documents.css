@@ -311,6 +311,12 @@
   color: var(--fg);
 }
 
+/* Reverting history is routine and asks before it acts, so it stays neutral
+   and shows its weight only on hover. */
+.docws-btn.docws-btn-quiet-danger:hover:not(:disabled) {
+  color: var(--error);
+}
+
 .docws-icon-btn.docws-btn-danger {
   color: var(--fg-muted);
 }
@@ -988,10 +994,12 @@
   transform: translateY(1px);
 }
 
-/* The label as an instant tooltip: the native one takes a second, and the
-   glyphs alone do not tell task from note. Right-aligned so the long labels
-   grow into the column, never past its edge. */
-.docws-block-action::after {
+/* The label as an instant tooltip on the icon-only bar: the native one takes
+   a second, and the glyph alone does not say what it does. The labelled bar
+   already reads its labels, and a tooltip there would cover the selected
+   passage. Right-aligned so the long labels grow into the column, never past
+   its edge. */
+.docws-block-actions.is-compact .docws-block-action::after {
   content: attr(aria-label);
   position: absolute;
   right: 0;
@@ -1008,8 +1016,8 @@
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
-.docws-block-action:hover::after,
-.docws-block-action:focus-visible::after {
+.docws-block-actions.is-compact .docws-block-action:hover::after,
+.docws-block-actions.is-compact .docws-block-action:focus-visible::after {
   opacity: 1;
   transition-delay: 0.3s;
 }
@@ -1469,6 +1477,12 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 10px;
+}
+
+.docws-option-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .docws-composer-option-row .docws-tabs {
@@ -2129,7 +2143,9 @@
 }
 
 .docws-diff-hunk {
-  color: var(--info);
+  color: var(--fg-subtle);
+  font-family: var(--font-ui);
+  font-size: 11px;
   margin-top: 8px;
 }
 
@@ -2403,7 +2419,6 @@
   color: var(--fg-subtle);
 }
 .docws-bubble-time {
-  font-family: var(--font-mono);
   flex: 0 1 auto;
   min-width: 0;
   white-space: nowrap;

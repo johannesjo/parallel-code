@@ -145,7 +145,7 @@ describe('RunComposer', () => {
     expect(options?.open).toBe(false);
     expect(options?.querySelector('summary')?.textContent).toBe('Options');
     expect(options?.querySelector('[aria-label="After rewriting"]')).not.toBeNull();
-    expect(options?.querySelector('[aria-label="Alternatives"]')).not.toBeNull();
+    expect(options?.querySelector('[aria-label="Proposals"]')).not.toBeNull();
     expect(options?.querySelector('label select')).not.toBeNull();
     expect(options?.querySelector(':scope > details > summary')?.textContent).toBe(
       'Model and session',
@@ -159,7 +159,7 @@ describe('RunComposer', () => {
     directEditing(host);
     expect(primaryAction(host).textContent?.trim()).toBe('Apply directly');
     expect(host.textContent).toContain('Edits the document directly.');
-    expect(host.querySelector('[aria-label="Alternatives"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Proposals"]')).toBeNull();
     expect(options?.open).toBe(true);
 
     toggleOptions(host);
@@ -175,7 +175,7 @@ describe('RunComposer', () => {
     setStore('availableAgents', [agentDef('claude-code', 'Claude Code')]);
     const host = mount(passage);
     toggleOptions(host);
-    click(host, '2', 'Alternatives');
+    click(host, '2', 'Proposals');
     expect(host.querySelector('.docws-proposal-count')?.textContent).toBe('2 of 6 candidates');
   });
 
@@ -221,7 +221,7 @@ describe('RunComposer', () => {
     ]);
     const host = mount(passage);
     toggleOptions(host);
-    click(host, '2', 'Alternatives');
+    click(host, '2', 'Proposals');
     toggleOptions(host);
     type(host, 'Tighten this.');
     expect(primaryAction(host).textContent?.trim()).toBe('Generate proposals');
