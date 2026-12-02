@@ -14,7 +14,11 @@ import {
 } from './model';
 
 /** A fresh context per call: remembered turns must not leak from one test into the next. */
-const still = (): LayoutContext => ({ phase: new Map(), turns: new Map(), ease: (_key, to) => to });
+const still = (): LayoutContext => ({
+  travel: new Map(),
+  turns: new Map(),
+  ease: (_key, to) => to,
+});
 
 const task = (id: string, extra: Partial<VizTask> = {}): VizTask => ({
   id,
@@ -87,11 +91,11 @@ describe('layout', () => {
     expect(planets(bodies)).toEqual([]);
   });
 
-  it('turns a working task on its orbit as its phase grows', () => {
+  it('turns a working task on its orbit as it travels', () => {
     const data = snapshot([task('a', { status: 'working' })]);
-    const angleAt = (seconds: number) =>
-      planets(layout(data, { ...still(), phase: new Map([['a', seconds]]) }))[0].angle;
-    expect(angleAt(100)).toBeGreaterThan(angleAt(0));
+    const angleAt = (radians: number) =>
+      planets(layout(data, { ...still(), travel: new Map([['a', radians]]) }))[0].angle;
+    expect(angleAt(1) - angleAt(0)).toBeCloseTo(1);
   });
 
   it('keeps the other planets at their angle when a task leaves', () => {
@@ -102,6 +106,14 @@ describe('layout', () => {
     const after = angles([task('b'), task('c')]);
     expect(after.get('b')).toBe(before.get('b'));
     expect(after.get('c')).toBe(before.get('c'));
+  });
+
+  it('keeps a working planet at its angle when a task inside it leaves', () => {
+    const context = { ...still(), travel: new Map([['b', 1]]) };
+    const angleOfB = (tasks: VizTask[]) =>
+      planets(layout(snapshot(tasks), context)).find((p) => p.id === 'b')?.angle;
+    const before = angleOfB([task('a'), task('b', { status: 'working' })]);
+    expect(angleOfB([task('b', { status: 'working' })])).toBe(before);
   });
 
   it('keeps the other moons at their angle when a subtask leaves', () => {

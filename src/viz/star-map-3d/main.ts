@@ -3,7 +3,7 @@ import type { Rect, Spot } from './camera';
 import { createCamera, spotOf } from './camera';
 import { wire } from './input';
 import type { Body, Rest } from './model';
-import { layout, ringGap, waits, workOf } from './model';
+import { layout, orbitSpeed, ringGap, waits, workOf } from './model';
 import { createNavigation } from './navigation';
 import { createOverlay } from './overlay';
 import { renderAttention, renderLegend, renderPanel } from './panel';
@@ -66,6 +66,8 @@ let clock = 0;
 const phase = new Map<string, number>();
 // Task id → where it rests on its orbit, so a task that leaves does not shift the rest.
 const turns = new Map<string, Rest>();
+// Task id → radians travelled from its rest spot; see orbitSpeed.
+const travel = new Map<string, number>();
 
 const isSelected = (body: Body) => body.kind === selected?.kind && body.id === selected.id;
 const picked = () => bodies.find(isSelected);
@@ -125,9 +127,14 @@ function advance(elapsed: number): void {
   const body = picked();
   // What is picked holds still, so its details do not travel; so does a picked moon's planet.
   const held = body?.kind === 'task' ? [body.id, ...(body.moon ? [body.center.id] : [])] : [];
+  const orbits = new Map(bodies.flatMap((b) => (b.kind === 'task' ? [[b.id, b.orbit]] : [])));
   for (const task of data.tasks) {
     if (task.status !== 'working' || held.includes(task.id)) continue;
     phase.set(task.id, (phase.get(task.id) ?? 0) + elapsed);
+    // Not drawn yet: it starts travelling once it has an orbit.
+    const orbit = orbits.get(task.id);
+    if (orbit !== undefined)
+      travel.set(task.id, (travel.get(task.id) ?? 0) + elapsed * orbitSpeed(orbit));
   }
 }
 
@@ -146,7 +153,7 @@ function draw(time: number): void {
   // No more than a tenth of a second at once: after a pause the map goes on, it does not leap.
   advance(Math.min(time - last, 100) / 1000);
   last = time;
-  bodies = layout(data, { phase, turns, ease: tweens.ease });
+  bodies = layout(data, { travel, turns, ease: tweens.ease });
   tweens.sweep();
   nav.frame(time, bodies, snap);
   snap = false;
@@ -229,7 +236,7 @@ setInterval(() => {
 
 pc.onData((next) => {
   data = next;
-  for (const map of [phase, turns])
+  for (const map of [phase, turns, travel])
     for (const id of map.keys()) if (!next.tasks.some((task) => task.id === id)) map.delete(id);
   // A card that goes takes no pointer or focus event with it: its ring goes here.
   if (!next.tasks.some((task) => task.id === pointed && waits(task))) pointed = null;

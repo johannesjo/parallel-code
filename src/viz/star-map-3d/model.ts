@@ -38,8 +38,8 @@ export type Body = Sun | Planet;
 
 /** What the layout needs besides the data: how far each task has travelled, and eased values. */
 export interface LayoutContext {
-  /** Task id → seconds it has spent working while the page was open. */
-  phase: ReadonlyMap<string, number>;
+  /** Task id → radians it has travelled from its rest spot while working, at `orbitSpeed`. */
+  travel: ReadonlyMap<string, number>;
   /** Task id → where it rests on its orbit, filled in on its first layout and kept after. */
   turns: Map<string, Rest>;
   /** A number on its way to `to`; starts at `from` when it is new. */
@@ -192,11 +192,15 @@ interface Path {
   moon: boolean;
 }
 
+/**
+ * Radians a working task travels per second on an orbit this wide: slower further out, as
+ * planets are. Summed frame by frame, so an orbit that shrinks changes the pace, not the place.
+ */
+export const orbitSpeed = (orbit: number) => 0.11 / Math.sqrt(Math.max(orbit, 0.5));
+
 function place(task: VizTask, path: Path, context: LayoutContext): Planet {
   const { center, sun, orbit, r, moon } = path;
-  // Slower further out, as planets are.
-  const travelled = ((context.phase.get(task.id) ?? 0) * 0.11) / Math.sqrt(Math.max(orbit, 0.5));
-  const angle = path.turn * Math.PI * 2 + travelled;
+  const angle = path.turn * Math.PI * 2 + (context.travel.get(task.id) ?? 0);
   const x = center.x + Math.cos(angle) * orbit;
   const z = center.z + Math.sin(angle) * orbit;
   return { kind: 'task', id: task.id, item: task, x, z, r, orbit, angle, center, sun, moon };
