@@ -159,34 +159,74 @@ export function annotationThread(
 
 // --- File -----------------------------------------------------------------
 
-export function readAnnotations(projectRoot: string): DocumentAnnotation[] {
+interface StoredAnnotations {
+  annotations: DocumentAnnotation[];
+  /** Entries this version cannot read, written back as they were so a save never drops them. */
+  unreadable: unknown[];
+}
+
+/** Questions this app run marked pending; any other pending one lost its agent to a quit or crash. */
+const liveAskIds = new Set<string>();
+
+function markInterrupted(a: DocumentAnnotation): DocumentAnnotation {
+  if (a.answerStatus !== 'pending' || liveAskIds.has(a.id)) return a;
+  return {
+    ...a,
+    answerStatus: 'failed',
+    answerError: 'Interrupted before the agent answered. Ask again.',
+  };
+}
+
+function readEntry(entry: unknown): DocumentAnnotation | null {
   try {
-    const raw = JSON.parse(fs.readFileSync(annotationsPath(projectRoot), 'utf-8')) as unknown;
-    if (!raw || typeof raw !== 'object') return [];
-    const file = raw as Partial<DocumentAnnotationsFile>;
-    if (file.version !== 1 || !Array.isArray(file.annotations)) return [];
-    const out: DocumentAnnotation[] = [];
-    for (const entry of file.annotations) {
-      try {
-        const valid = validateAnnotationInput(entry);
-        // Keep the stored timestamp; validation stamps "now" for edits only.
-        valid.updatedAt =
-          typeof (entry as DocumentAnnotation).updatedAt === 'string'
-            ? (entry as DocumentAnnotation).updatedAt
-            : valid.updatedAt;
-        out.push(valid);
-      } catch {
-        // A malformed entry (hand-edited or from another tool) is skipped, not fatal.
-      }
-    }
-    return out;
+    const valid = validateAnnotationInput(entry);
+    // Keep the stored timestamp; validation stamps "now" for edits only.
+    const stored = (entry as DocumentAnnotation).updatedAt;
+    if (typeof stored === 'string') valid.updatedAt = stored;
+    return markInterrupted(valid);
   } catch {
-    return [];
+    // A malformed entry (hand-edited or from another tool) is set aside, not fatal.
+    return null;
   }
 }
 
-function writeAnnotations(projectRoot: string, annotations: DocumentAnnotation[]): void {
-  const file: DocumentAnnotationsFile = { version: 1, annotations };
+function unreadableFile(reason: string): Error {
+  return new Error(
+    `Comments are not saved while ${ANNOTATIONS_REL_PATH} cannot be read (${reason}). Fix or remove that file.`,
+  );
+}
+
+/**
+ * Throws, rather than reading as empty, when the file exists but cannot be
+ * read: every save rewrites the whole file, so an empty read would wipe it.
+ */
+function loadAnnotations(projectRoot: string): StoredAnnotations {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(annotationsPath(projectRoot), 'utf-8'));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT')
+      return { annotations: [], unreadable: [] };
+    throw unreadableFile(errMessage(err));
+  }
+  const file = raw as Partial<DocumentAnnotationsFile> | null;
+  if (!file || typeof file !== 'object' || file.version !== 1 || !Array.isArray(file.annotations))
+    throw unreadableFile('unknown format');
+  const stored: StoredAnnotations = { annotations: [], unreadable: [] };
+  for (const entry of file.annotations) {
+    const valid = readEntry(entry);
+    if (valid) stored.annotations.push(valid);
+    else stored.unreadable.push(entry);
+  }
+  return stored;
+}
+
+export function readAnnotations(projectRoot: string): DocumentAnnotation[] {
+  return loadAnnotations(projectRoot).annotations;
+}
+
+function writeAnnotations(projectRoot: string, stored: StoredAnnotations): void {
+  const file = { version: 1, annotations: [...stored.annotations, ...stored.unreadable] };
   fs.mkdirSync(path.dirname(annotationsPath(projectRoot)), { recursive: true });
   atomicWriteFileSync(annotationsPath(projectRoot), JSON.stringify(file, null, 2) + '\n');
 }
@@ -210,7 +250,8 @@ function withFileLock<T>(projectRoot: string, fn: () => T | Promise<T>): Promise
 export function saveAnnotation(projectRoot: string, input: unknown): Promise<DocumentAnnotation> {
   const annotation = validateAnnotationInput(input);
   return withFileLock(projectRoot, () => {
-    const all = readAnnotations(projectRoot);
+    const stored = loadAnnotations(projectRoot);
+    const all = stored.annotations;
     const idx = all.findIndex((a) => a.id === annotation.id);
     if (idx >= 0) {
       // A pending answer belongs to the running ask, not to the edit.
@@ -225,7 +266,7 @@ export function saveAnnotation(projectRoot: string, input: unknown): Promise<Doc
       if (all.length >= MAX_ANNOTATIONS) throw new Error('Too many annotations in this project.');
       all.push(annotation);
     }
-    writeAnnotations(projectRoot, all);
+    writeAnnotations(projectRoot, stored);
     return annotation;
   });
 }
@@ -234,11 +275,9 @@ export function deleteAnnotation(projectRoot: string, idRaw: unknown): Promise<v
   const id = validateAnnotationId(idRaw);
   cancelAsk(id);
   return withFileLock(projectRoot, () => {
-    const all = readAnnotations(projectRoot);
-    writeAnnotations(
-      projectRoot,
-      all.filter((a) => a.id !== id),
-    );
+    const stored = loadAnnotations(projectRoot);
+    stored.annotations = stored.annotations.filter((a) => a.id !== id);
+    writeAnnotations(projectRoot, stored);
   });
 }
 
@@ -248,12 +287,12 @@ function updateAnnotation(
   mutate: (a: DocumentAnnotation) => void,
 ): Promise<DocumentAnnotation | null> {
   return withFileLock(projectRoot, () => {
-    const all = readAnnotations(projectRoot);
-    const target = all.find((a) => a.id === id);
+    const stored = loadAnnotations(projectRoot);
+    const target = stored.annotations.find((a) => a.id === id);
     if (!target) return null;
     mutate(target);
     target.updatedAt = nowIso();
-    writeAnnotations(projectRoot, all);
+    writeAnnotations(projectRoot, stored);
     return target;
   });
 }
@@ -378,29 +417,50 @@ export async function askAnnotation(
   validateCommand(command);
 
   cancelAsk(annotationId);
+  // Claimed before "pending" is written, so no read in between takes it for an interrupted ask.
+  liveAskIds.add(annotationId);
   const annotation = await updateAnnotation(projectRoot, annotationId, (a) => {
     a.kind = 'question';
     a.answerStatus = 'pending';
     a.answerError = undefined;
+  }).catch((err: unknown) => {
+    liveAskIds.delete(annotationId);
+    throw err;
   });
-  if (!annotation) throw new Error('Annotation not found');
+  if (!annotation) {
+    liveAskIds.delete(annotationId);
+    throw new Error('Annotation not found');
+  }
 
-  const earlier = annotationThread(readAnnotations(projectRoot), annotation);
-  const launch = buildHeadlessLaunch({
-    agentId,
-    command,
-    prompt: buildAnnotationPrompt(annotation, earlier),
-    newSessionId: randomUUID(),
-    readOnly: true,
-  });
-  const env = buildPtySpawnEnv({}, envFile?.trim() ? loadEnvFile(envFile) : {});
+  let proc: ChildProcess;
+  try {
+    const earlier = annotationThread(readAnnotations(projectRoot), annotation);
+    const launch = buildHeadlessLaunch({
+      agentId,
+      command,
+      prompt: buildAnnotationPrompt(annotation, earlier),
+      newSessionId: randomUUID(),
+      readOnly: true,
+    });
+    const env = buildPtySpawnEnv({}, envFile?.trim() ? loadEnvFile(envFile) : {});
+    proc = spawn(launch.command, launch.args, {
+      cwd: projectRoot,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+    });
+  } catch (err) {
+    // No process will settle this question, so it must not read as waiting.
+    liveAskIds.delete(annotationId);
+    await updateAnnotation(projectRoot, annotationId, (a) => {
+      a.answerStatus = 'failed';
+      a.answerError = errMessage(err);
+    }).catch((storeErr: unknown) =>
+      console.warn('[documents] could not store a failed question:', storeErr),
+    );
+    throw err;
+  }
   const parser = createHeadlessParser(agentId);
-  const proc = spawn(launch.command, launch.args, {
-    cwd: projectRoot,
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    detached: true,
-  });
   proc.stdout?.setEncoding('utf8');
   proc.stderr?.setEncoding('utf8');
   let stderrTail = '';
@@ -459,6 +519,8 @@ export async function askAnnotation(
       console.warn('[annotations] failed to store answer:', errMessage(err));
       return null;
     });
+    // Released after the answer is stored; a failed store then reads as interrupted, not waiting.
+    if (wasActive) liveAskIds.delete(annotationId);
     if (updated && wasActive) emit(updated);
   };
   proc.on('close', (code) => void settle(code));

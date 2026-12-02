@@ -49,6 +49,25 @@ describe('writeDocumentBlock', () => {
     expect(fs.readFileSync(file, 'utf8')).toBe('Newer content');
   });
 
+  it('refuses to save a document that is not UTF-8 rather than garble it', async () => {
+    const root = folder();
+    const file = path.join(root, 'plan.md');
+    // "Café menu" in Latin-1: é is the single byte 0xE9.
+    const latin1 = Buffer.from([0x43, 0x61, 0x66, 0xe9, 0x20, 0x6d, 0x65, 0x6e, 0x75]);
+    fs.writeFileSync(file, latin1);
+    const { content } = await readDocumentSnapshot(root, 'plan.md');
+    await expect(
+      writeDocumentBlock(root, {
+        documentPath: 'plan.md',
+        expectedContent: content,
+        startOffset: content.length - 4,
+        endOffset: content.length,
+        replacement: 'list',
+      }),
+    ).rejects.toThrow(/UTF-8/);
+    expect(fs.readFileSync(file).equals(latin1)).toBe(true);
+  });
+
   it('rejects invalid ranges, traversal, metadata paths, and symbolic links', async () => {
     const root = folder();
     const outside = folder();

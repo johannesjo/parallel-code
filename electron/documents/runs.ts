@@ -6,6 +6,7 @@
  * change the canonical document only on acceptance; block edits are manual saves.
  */
 import { spawn, type ChildProcess } from 'child_process';
+import { isUtf8 } from 'buffer';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
@@ -254,6 +255,19 @@ export async function readDocumentSnapshot(
   return { content, ...state, missing };
 }
 
+/**
+ * Reads a document the app is about to rewrite. Other encodings decode lossily,
+ * so writing the text back would garble every character outside ASCII.
+ */
+function readRewritableText(file: string): string {
+  const bytes = fs.readFileSync(file);
+  if (!isUtf8(bytes))
+    throw new Error(
+      'This document is not saved as UTF-8 text, and changing it here would garble its special characters. Convert it to UTF-8 first.',
+    );
+  return bytes.toString('utf8');
+}
+
 /** Manual block edits share the project lock with acceptance and dispatch. */
 export async function writeDocumentBlock(
   projectRoot: string,
@@ -277,7 +291,7 @@ export async function writeDocumentBlock(
     throw new Error('Invalid block range.');
   return withProjectLock(projectRoot, async () => {
     const target = documentFilePath(projectRoot, documentPath);
-    if (fs.readFileSync(target, 'utf8') !== expectedContent)
+    if (readRewritableText(target) !== expectedContent)
       throw new Error(
         'The document changed while you were editing. Copy your edit, then reopen the block.',
       );
@@ -602,6 +616,48 @@ async function commitPaths(projectRoot: string, message: string, paths: string[]
 }
 
 /**
+ * Puts `paths` back as `tree` has them, in the index and on disk, and touches
+ * nothing else: `reset --hard` would also delete a new file the user staged by
+ * hand (kept out of the app's commits on purpose) and wipe edits made meanwhile
+ * to other files. A path the tree lacks is removed, so callers pass only paths
+ * the failed step wrote; git never writes over an untracked file to get there.
+ */
+async function restorePaths(
+  projectRoot: string,
+  tree: string,
+  paths: readonly string[],
+): Promise<void> {
+  for (const p of paths) {
+    const ok = (await gitOk(projectRoot, ['cat-file', '-e', `${tree}:${p}`]))
+      ? await gitOk(projectRoot, ['checkout', '-q', tree, '--', p])
+      : await gitOk(projectRoot, ['rm', '-q', '-f', '--ignore-unmatch', '--', p]);
+    if (!ok) console.warn('[documents] could not restore after a failed integration:', p);
+  }
+}
+
+/** The `paths` whose index entry differs from `tree`, merge conflicts included. */
+async function changedSince(
+  projectRoot: string,
+  tree: string,
+  paths: readonly string[],
+): Promise<string[]> {
+  const changed: string[] = [];
+  for (const p of paths) {
+    if (!(await gitOk(projectRoot, ['diff', '--cached', '--quiet', tree, '--', p])))
+      changed.push(p);
+  }
+  return changed;
+}
+
+/** Unstages `paths` and leaves their files as they are. */
+async function unstage(projectRoot: string, paths: readonly string[]): Promise<void> {
+  for (const p of paths) {
+    if (!(await gitOk(projectRoot, ['reset', '-q', '--', p])))
+      console.warn('[documents] could not unstage after a failed integration:', p);
+  }
+}
+
+/**
  * Annotations are committed alongside content and metadata, never on their
  * own. Returns true when the file exists and differs from HEAD.
  */
@@ -841,7 +897,7 @@ async function finalizeCandidate(
     if (changed.some((p) => p !== docPath)) {
       // Keep the document edit, drop everything else.
       const docAbs = path.join(worktreePath, docPath);
-      const keep = fs.existsSync(docAbs) ? fs.readFileSync(docAbs, 'utf-8') : null;
+      const keep = fs.existsSync(docAbs) ? fs.readFileSync(docAbs) : null;
       await git(worktreePath, ['checkout', '-q', '--', '.']);
       await git(worktreePath, ['clean', '-fdq']);
       if (keep !== null) fs.writeFileSync(docAbs, keep);
@@ -1387,13 +1443,21 @@ export async function acceptDocumentCandidate(
         !isMixOf(partial.content, baseText, candidateText)
       )
         throw new Error('The composed document does not match the proposal it came from.');
-      atomicWriteFileSync(documentFilePath(projectRoot, run.documentPath), partial.content);
+      const target = documentFilePath(projectRoot, run.documentPath);
+      readRewritableText(target);
+      atomicWriteFileSync(target, partial.content);
     } else if (head !== run.baseSha) {
       // The base moved: a three-way squash merge either applies cleanly or
       // the proposal is stale. Never leave a half-merged tree behind.
       const ok = await gitOk(projectRoot, ['merge', '--squash', '-q', candidate.commitSha]);
       if (!ok) {
-        await gitOk(projectRoot, ['reset', '--hard', '-q', 'HEAD']);
+        // A merge that refused to start touched nothing, so an edit landing
+        // meanwhile stays; a conflicting one left the document half-merged.
+        await restorePaths(
+          projectRoot,
+          'HEAD',
+          await changedSince(projectRoot, 'HEAD', [run.documentPath]),
+        );
         run.status = 'stale';
         writeRunRecord(projectRoot, run);
         throw new Error(
@@ -1420,7 +1484,8 @@ export async function acceptDocumentCandidate(
       if (await stageAnnotations(projectRoot)) paths.push(ANNOTATIONS_FILE);
       await commitPaths(projectRoot, integrationMessage(run, candidate), paths);
     } catch (err) {
-      await gitOk(projectRoot, ['reset', '--hard', '-q', 'HEAD']);
+      await unstage(projectRoot, [runRecordRelPath(runId), ANNOTATIONS_FILE]);
+      await restorePaths(projectRoot, 'HEAD', [run.documentPath]);
       run.status = 'finished';
       run.acceptedCandidateId = undefined;
       run.partialAcceptance = undefined;
@@ -1600,10 +1665,16 @@ export async function revertDocumentCommit(projectRoot: string, sha: string): Pr
     await commitPendingEdits(projectRoot);
     const subject = (await git(projectRoot, ['log', '-1', '--format=%s', sha])).trim();
     // The paths the commit touched are the ones the revert may undo; run
-    // records are not among them.
-    const paths = (await git(projectRoot, ['show', '--format=', '--name-only', '-z', sha]))
+    // records are not among them. Both sides of a rename are undone.
+    const touched = (
+      await git(projectRoot, ['show', '--format=', '--name-only', '--no-renames', '-z', sha])
+    )
       .split('\0')
-      .filter((p) => p && !p.startsWith('.parallel/'));
+      .filter(Boolean);
+    const paths = touched.filter((p) => !p.startsWith('.parallel/'));
+    // A failure is undone back to this index, not to HEAD: what the user
+    // staged by hand stays staged.
+    const before = (await git(projectRoot, ['write-tree'])).trim();
     try {
       await git(projectRoot, ['revert', '--no-commit', sha]);
       // Restore run records the reverted commit may have added or changed.
@@ -1612,8 +1683,15 @@ export async function revertDocumentCommit(projectRoot: string, sha: string): Pr
       if (paths.length === 0) throw new Error('Nothing to revert outside run metadata.');
       await commitPaths(projectRoot, `Revert "${subject}"\n\nParallel-Revert: ${sha}`, paths);
     } catch (err) {
-      await gitOk(projectRoot, ['reset', '--hard', '-q', 'HEAD']);
-      await gitOk(projectRoot, ['clean', '-fdq', '--', '.parallel']);
+      // Only what the revert changed: when git refused to start over a local
+      // edit, that edit stays. Untracked files under .parallel (open proposals'
+      // records, comments not yet committed) are never the revert's to remove.
+      await restorePaths(projectRoot, before, await changedSince(projectRoot, before, touched));
+      // A path-wise restore does not end the revert the way a reset does, and
+      // the user's next commit would open with the revert's prepared message.
+      await gitOk(projectRoot, ['update-ref', '-d', 'REVERT_HEAD']);
+      const message = (await git(projectRoot, ['rev-parse', '--git-path', 'MERGE_MSG'])).trim();
+      fs.rmSync(path.resolve(projectRoot, message), { force: true });
       throw new Error(`Revert failed: ${errMessage(err)}`);
     }
     return (await git(projectRoot, ['rev-parse', 'HEAD'])).trim();
