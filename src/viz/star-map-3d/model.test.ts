@@ -13,7 +13,8 @@ import {
   type Sun,
 } from './model';
 
-const still: LayoutContext = { phase: new Map(), ease: (_key, to) => to };
+/** A fresh context per call: remembered turns must not leak from one test into the next. */
+const still = (): LayoutContext => ({ phase: new Map(), turns: new Map(), ease: (_key, to) => to });
 
 const task = (id: string, extra: Partial<VizTask> = {}): VizTask => ({
   id,
@@ -36,7 +37,7 @@ const planets = (bodies: ReturnType<typeof layout>) =>
 describe('layout', () => {
   it('makes a sun per project, a planet per task and a moon per subtask', () => {
     const data = snapshot([task('a'), task('b'), task('c', { parentId: 'a' })], ['p1', 'p2']);
-    const bodies = layout(data, still);
+    const bodies = layout(data, still());
     expect(bodies.filter((b) => b.kind === 'project').map((b) => b.id)).toEqual(['p1', 'p2']);
     expect(planets(bodies).map((p) => [p.id, p.moon])).toEqual([
       ['a', false],
@@ -46,20 +47,20 @@ describe('layout', () => {
   });
 
   it('puts the first sun in the middle', () => {
-    const [sun] = layout(snapshot([]), still);
+    const [sun] = layout(snapshot([]), still());
     expect([sun.x, sun.z]).toEqual([0, 0]);
   });
 
   it('keeps every planet on its orbit round its centre', () => {
     const data = snapshot([task('a'), task('b'), task('c', { parentId: 'a' })]);
-    for (const p of planets(layout(data, still))) {
+    for (const p of planets(layout(data, still()))) {
       expect(Math.hypot(p.x - p.center.x, p.z - p.center.z)).toBeCloseTo(p.orbit, 9);
     }
   });
 
   it('circles a moon round its planet and a planet round its sun', () => {
     const data = snapshot([task('a'), task('c', { parentId: 'a' })]);
-    const [sun, a, c] = layout(data, still) as [Sun, Planet, Planet];
+    const [sun, a, c] = layout(data, still()) as [Sun, Planet, Planet];
     expect(a.center).toBe(sun);
     expect(c.center).toBe(a);
     expect(c.sun).toBe(sun);
@@ -67,27 +68,72 @@ describe('layout', () => {
 
   it('lets a system reach beyond its outermost planet', () => {
     const data = snapshot([task('a'), task('b'), task('c')]);
-    const bodies = layout(data, still);
+    const bodies = layout(data, still());
     const sun = bodies[0] as Sun;
     for (const p of planets(bodies)) expect(sun.reach).toBeGreaterThan(p.orbit + p.r);
   });
 
   it('gives a task whose parent is unknown a planet of its own', () => {
-    const [, orphan] = layout(snapshot([task('x', { parentId: 'gone' })]), still) as [Sun, Planet];
+    const [, orphan] = layout(snapshot([task('x', { parentId: 'gone' })]), still()) as [
+      Sun,
+      Planet,
+    ];
     expect(orphan.moon).toBe(false);
     expect(orphan.center.kind).toBe('project');
   });
 
   it('leaves out tasks of a project that does not exist', () => {
-    const bodies = layout(snapshot([task('x', { projectId: 'nope' })]), still);
+    const bodies = layout(snapshot([task('x', { projectId: 'nope' })]), still());
     expect(planets(bodies)).toEqual([]);
   });
 
   it('turns a working task on its orbit as its phase grows', () => {
     const data = snapshot([task('a', { status: 'working' })]);
     const angleAt = (seconds: number) =>
-      planets(layout(data, { ...still, phase: new Map([['a', seconds]]) }))[0].angle;
+      planets(layout(data, { ...still(), phase: new Map([['a', seconds]]) }))[0].angle;
     expect(angleAt(100)).toBeGreaterThan(angleAt(0));
+  });
+
+  it('keeps the other planets at their angle when a task leaves', () => {
+    const context = still();
+    const angles = (tasks: VizTask[]) =>
+      new Map(planets(layout(snapshot(tasks), context)).map((p) => [p.id, p.angle]));
+    const before = angles([task('a'), task('b'), task('c')]);
+    const after = angles([task('b'), task('c')]);
+    expect(after.get('b')).toBe(before.get('b'));
+    expect(after.get('c')).toBe(before.get('c'));
+  });
+
+  it('keeps the other moons at their angle when a subtask leaves', () => {
+    const context = still();
+    const angles = (ids: string[]) =>
+      new Map(
+        planets(
+          layout(snapshot([task('a'), ...ids.map((id) => task(id, { parentId: 'a' }))]), context),
+        ).map((p) => [p.id, p.angle]),
+      );
+    const before = angles(['m1', 'm2', 'm3']);
+    const after = angles(['m2', 'm3']);
+    expect(after.get('m2')).toBe(before.get('m2'));
+    expect(after.get('m3')).toBe(before.get('m3'));
+  });
+
+  it('gives a moon that becomes a planet a spot no other planet holds', () => {
+    const context = still();
+    const angles = (tasks: VizTask[]) =>
+      planets(layout(snapshot(tasks), context)).map((p) => p.angle);
+    const moons = [task('m1', { parentId: 'a' }), task('m2', { parentId: 'a' })];
+    angles([task('a'), task('b'), ...moons]);
+    expect(new Set(angles([task('b'), ...moons])).size).toBe(3);
+  });
+
+  it('gives a new task a spot no other planet holds', () => {
+    const context = still();
+    const angles = (tasks: VizTask[]) =>
+      planets(layout(snapshot(tasks), context)).map((p) => p.angle);
+    angles([task('a'), task('b'), task('c')]);
+    const [b, c, d] = angles([task('b'), task('c'), task('d')]);
+    expect(new Set([b, c, d]).size).toBe(3);
   });
 
   it('gives bigger planets to tasks with more changed lines', () => {
@@ -95,14 +141,14 @@ describe('layout', () => {
       task('small', { lines: { added: 1, removed: 0 } }),
       task('big', { lines: { added: 2000, removed: 500 } }),
     ]);
-    const [small, big] = planets(layout(data, still));
+    const [small, big] = planets(layout(data, still()));
     expect(big.r).toBeGreaterThan(small.r);
   });
 
   it('reads sizes and orbits through the ease function', () => {
     const seen: string[] = [];
     layout(snapshot([task('a')]), {
-      phase: new Map(),
+      ...still(),
       ease: (key, to) => (seen.push(key), to),
     });
     expect(seen).toEqual(expect.arrayContaining(['sun:p1:x', 'task:a:orbit', 'task:a:r']));

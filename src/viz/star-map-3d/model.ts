@@ -40,6 +40,8 @@ export type Body = Sun | Planet;
 export interface LayoutContext {
   /** Task id → seconds it has spent working while the page was open. */
   phase: ReadonlyMap<string, number>;
+  /** Task id → where it rests on its orbit, filled in on its first layout and kept after. */
+  turns: Map<string, Rest>;
   /** A number on its way to `to`; starts at `from` when it is new. */
   ease: (key: string, to: number, from?: number) => number;
 }
@@ -200,11 +202,42 @@ function place(task: VizTask, path: Path, context: LayoutContext): Planet {
   return { kind: 'task', id: task.id, item: task, x, z, r, orbit, angle, center, sun, moon };
 }
 
+/** A task's golden-angle step round what it circles: a sun, or for a moon its planet. */
+export interface Rest {
+  center: string;
+  step: number;
+}
+
+/**
+ * Where a task rests on its orbit. Kept from its first layout, so a sibling that comes or
+ * goes does not move it. A new task, or one that now circles something else, takes the
+ * first step no sibling holds; after removals, neighbours may sit closer than one step.
+ */
+function stepOf(
+  id: string,
+  group: { center: string; siblings: readonly VizTask[] },
+  turns: Map<string, Rest>,
+): number {
+  const kept = turns.get(id);
+  if (kept?.center === group.center) return kept.step;
+  const taken = new Set(
+    group.siblings.flatMap((task) => {
+      const rest = turns.get(task.id);
+      return rest?.center === group.center ? [rest.step] : [];
+    }),
+  );
+  let step = 0;
+  while (taken.has(step)) step++;
+  turns.set(id, { center: group.center, step });
+  return step;
+}
+
 function placeSystem(system: System & { radii: number[] }, sun: Sun, context: LayoutContext) {
-  const { ease } = context;
+  const { ease, turns } = context;
   const spin = hash(sun.id);
   // Golden-angle steps: planets on neighbouring orbits, and their names, stay apart.
-  const spot = (index: number) => spin + index * 0.382;
+  const turn = (id: string, center: string, siblings: readonly VizTask[]) =>
+    spin + stepOf(id, { center, siblings }, turns) * 0.382;
   return system.planets.flatMap((task, index) => {
     const planet = place(
       task,
@@ -213,7 +246,7 @@ function placeSystem(system: System & { radii: number[] }, sun: Sun, context: La
         sun,
         orbit: ease(`task:${task.id}:orbit`, system.radii[index]),
         r: ease(`task:${task.id}:r`, planetSize(task), 0),
-        turn: spot(index),
+        turn: turn(task.id, `project:${sun.id}`, system.planets),
         moon: false,
       },
       context,
@@ -228,9 +261,10 @@ function placeSystem(system: System & { radii: number[] }, sun: Sun, context: La
             center: planet,
             sun,
             // Clear of the planet, its ships and work moons, however big it is.
-            orbit: moonOrbit(planet.r, task, moon),
+            // The slot eases, so a moon that leaves lets the outer ones glide inward.
+            orbit: moonOrbit(planet.r, task, ease(`task:${child.id}:slot`, moon)),
             r: ease(`task:${child.id}:r`, moonSize(child), 0),
-            turn: spot(moon),
+            turn: turn(child.id, task.id, moons),
             moon: true,
           },
           context,

@@ -2,7 +2,7 @@ import type { VizRect, VizSnapshot } from '../types';
 import type { Rect, Spot } from './camera';
 import { createCamera, spotOf } from './camera';
 import { wire } from './input';
-import type { Body } from './model';
+import type { Body, Rest } from './model';
 import { layout, ringGap, waits, workOf } from './model';
 import { createNavigation } from './navigation';
 import { createOverlay } from './overlay';
@@ -64,6 +64,8 @@ let last = 0;
 let clock = 0;
 // Task id → seconds spent working while this page was open: how far round it has travelled.
 const phase = new Map<string, number>();
+// Task id → where it rests on its orbit, so a task that leaves does not shift the rest.
+const turns = new Map<string, Rest>();
 
 const isSelected = (body: Body) => body.kind === selected?.kind && body.id === selected.id;
 const picked = () => bodies.find(isSelected);
@@ -144,7 +146,7 @@ function draw(time: number): void {
   // No more than a tenth of a second at once: after a pause the map goes on, it does not leap.
   advance(Math.min(time - last, 100) / 1000);
   last = time;
-  bodies = layout(data, { phase, ease: tweens.ease });
+  bodies = layout(data, { phase, turns, ease: tweens.ease });
   tweens.sweep();
   nav.frame(time, bodies, snap);
   snap = false;
@@ -227,7 +229,8 @@ setInterval(() => {
 
 pc.onData((next) => {
   data = next;
-  for (const id of phase.keys()) if (!next.tasks.some((task) => task.id === id)) phase.delete(id);
+  for (const map of [phase, turns])
+    for (const id of map.keys()) if (!next.tasks.some((task) => task.id === id)) map.delete(id);
   // A card that goes takes no pointer or focus event with it: its ring goes here.
   if (!next.tasks.some((task) => task.id === pointed && waits(task))) pointed = null;
   $('empty').hidden = next.projects.length > 0;
