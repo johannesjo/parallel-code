@@ -252,12 +252,20 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
     // GitHub link drop from reading a browser image's URL.
     e.preventDefault();
     e.stopPropagation();
-    void insertDroppedPaths(dt);
+    void insertDroppedPaths(dt, 'dropped');
   }
-  async function insertDroppedPaths(dt: DataTransfer): Promise<void> {
+  // Pasted screenshots take the same route as dropped images.
+  function handlePromptPaste(e: ClipboardEvent): void {
+    const cd = e.clipboardData;
+    // Office apps put a picture of copied text beside the text; the text is what was meant.
+    if (!cd?.files.length || cd.getData('text/plain')) return;
+    e.preventDefault();
+    void insertDroppedPaths(cd, 'pasted');
+  }
+  async function insertDroppedPaths(dt: DataTransfer, how: 'dropped' | 'pasted'): Promise<void> {
     const paths = await dataTransferToShellArgs(dt);
     if (!paths) {
-      setError('Could not attach the dropped files.');
+      setError(`Could not attach the ${how} files.`);
       return;
     }
     // Read the caret after resolving: saving a browser image takes a moment to type through.
@@ -1434,6 +1442,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
               class="input-field"
               value={prompt()}
               onInput={(e) => handlePromptInput(e.currentTarget.value)}
+              onPaste={handlePromptPaste}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
@@ -1441,7 +1450,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                   if (canSubmit()) handleSubmit(e);
                 }
               }}
-              placeholder="What should the agent work on? Drop files or images to add their paths."
+              placeholder="What should the agent work on? Drop or paste files and screenshots to add their paths."
               rows={6}
               style={{
                 background: theme.bgInput,
