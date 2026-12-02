@@ -72,7 +72,7 @@ export function createKit(): Kit {
 export const LIGHT = { blending: AdditiveBlending, transparent: true, depthWrite: false } as const;
 export const FLAT = -Math.PI / 2; // lays a shape drawn upright down on the plane of the orbits
 
-export function glow(kit: Kit, color: Color | string, opacity: number): Sprite {
+export function glow(kit: Pick<Kit, 'glow'>, color: Color | string, opacity: number): Sprite {
   return new Sprite(new SpriteMaterial({ map: kit.glow, color, opacity, ...LIGHT }));
 }
 

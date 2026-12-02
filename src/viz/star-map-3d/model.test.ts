@@ -5,6 +5,7 @@ import {
   byUrgency,
   layout,
   ringGap,
+  vanished,
   waits,
   workOf,
   workSize,
@@ -164,6 +165,22 @@ describe('layout', () => {
       ease: (key, to) => (seen.push(key), to),
     });
     expect(seen).toEqual(expect.arrayContaining(['sun:p1:x', 'task:a:orbit', 'task:a:r']));
+  });
+});
+
+describe('vanished', () => {
+  it('names the planets and moons of tasks the next data no longer lists', () => {
+    const before = layout(snapshot([task('a'), task('b'), task('c', { parentId: 'a' })]), still());
+    const gone = vanished(before, snapshot([task('b')]));
+    expect(gone.map((p) => [p.id, p.moon])).toEqual([
+      ['a', false],
+      ['c', true],
+    ]);
+  });
+
+  it('names nothing while every task is still listed, nor a project that went', () => {
+    const before = layout(snapshot([task('a')], ['p1', 'p2']), still());
+    expect(vanished(before, snapshot([task('a')]))).toEqual([]);
   });
 });
 

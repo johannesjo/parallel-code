@@ -1,5 +1,5 @@
 import { Color, DoubleSide, Group, Mesh, ShaderMaterial, Sprite, Vector3 } from 'three';
-import { moonColor, planetColor, projectColor, sunColor } from './colors';
+import { ballColor, projectColor, sunColor } from './colors';
 import type { Kit, Node, Part } from './kit';
 import { LIGHT, FLAT, glow } from './kit';
 import type { Body, Planet, Sun } from './model';
@@ -84,11 +84,8 @@ function ballOf(at: Group, kit: Kit, context: { planet: Planet; sun: Vector3 }):
   const { planet, sun } = context;
   const { status } = planet.item;
   const seed = hash(planet.id);
-  const project = projectColor(planet.sun.item.color);
   const uniforms = {
-    uColor: {
-      value: planet.moon ? moonColor(project, status) : planetColor(project, seed, status),
-    },
+    uColor: { value: ballColor(planet) },
     uSun: { value: sun },
     uSeed: { value: seed },
     uGlow: { value: GLOW[status] },

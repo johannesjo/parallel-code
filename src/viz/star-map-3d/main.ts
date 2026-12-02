@@ -3,7 +3,7 @@ import type { Rect, Spot } from './camera';
 import { createCamera, spotOf } from './camera';
 import { wire } from './input';
 import type { Body, Rest } from './model';
-import { layout, orbitSpeed, ringGap, waits, workOf } from './model';
+import { layout, orbitSpeed, ringGap, vanished, waits, workOf } from './model';
 import { createNavigation } from './navigation';
 import { createOverlay } from './overlay';
 import { renderAttention, renderLegend, renderPanel } from './panel';
@@ -119,7 +119,7 @@ function kick(): void {
 /** Whether the map keeps moving by itself: only while something is being worked on or waits. */
 const ambient = () =>
   motion && data.tasks.some((task) => task.status === 'working' || task.status === 'needs-you');
-const settling = () => nav.moving() || tweens.easing();
+const settling = () => nav.moving() || tweens.easing() || Boolean(stage?.bursting());
 
 function advance(elapsed: number): void {
   if (!motion) return;
@@ -235,6 +235,9 @@ setInterval(() => {
 }, 15000);
 
 pc.onData((next) => {
+  // The planets as last drawn: the closed tasks' burst where they were. With reduced
+  // motion they just go, as anything else on the map does.
+  if (motion) for (const planet of vanished(bodies, next)) stage?.burst(planet);
   data = next;
   for (const map of [phase, turns, travel])
     for (const id of map.keys()) if (!next.tasks.some((task) => task.id === id)) map.delete(id);

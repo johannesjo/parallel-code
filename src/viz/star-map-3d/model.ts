@@ -298,6 +298,16 @@ export function layout(data: VizSnapshot, context: LayoutContext): Body[] {
   });
 }
 
+/**
+ * The planets and moons drawn now whose tasks `next` no longer lists. The data holds open
+ * tasks only, so these were finished, closed or put away (minimized, or archived by
+ * their coordinating agent); the page cannot tell which.
+ */
+export function vanished(bodies: readonly Body[], next: VizSnapshot): Planet[] {
+  const open = new Set(next.tasks.map((task) => task.id));
+  return bodies.filter((body): body is Planet => body.kind === 'task' && !open.has(body.id));
+}
+
 /** What the app lists under Needs you: a question, a problem or a review waiting on you. */
 export const waits = (task: VizTask) => Boolean(task.attention) || task.status === 'needs-you';
 
