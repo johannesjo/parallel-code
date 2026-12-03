@@ -81,7 +81,7 @@ export interface UnderstandingTourOptions {
   onReady?: (subject: string) => void;
   onError?: (message: string) => void;
   /** A rule every answer to a question keeps, for a surface that shows less of a card than the tour dialog. */
-  answerRule?: string;
+  answerRule?: () => string;
   /**
    * Whether an answer to a question may read the repository and cite it, a
    * larger, costlier request. Asked at each question, so a switch can turn it.
@@ -1195,7 +1195,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
         question,
         context,
         earlier: answersUnder(asked),
-        rule: options.answerRule,
+        rule: options.answerRule?.(),
         readsCode,
       });
       const text = await run({ prompt, request: 'follow-up', active, nodeId, readsCode });

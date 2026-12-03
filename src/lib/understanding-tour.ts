@@ -71,6 +71,8 @@ export interface TourCard {
   points?: string[];
   /** Slide cards: the speaker notes, Markdown the reader opens on demand. */
   notes?: string;
+  /** Narrated tours: plain sentences the voice reads aloud for this card. */
+  say?: string;
   whyItMatters?: string;
   tone: TourTone;
   /** Layout; parsing drops it when the card lacks the evidence the form needs. */
@@ -263,6 +265,21 @@ function parseSource(value: unknown): string | undefined {
   return text;
 }
 
+/**
+ * A narration script. A missing or broken one never fails the tour: the card
+ * is narrated from its title and points instead. One that runs long is cut at
+ * a sentence end, since a model that overshoots still wrote usable speech.
+ */
+function parseSay(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value.replace(/\s+/g, ' ').trim();
+  const cap = toleratedCap(TOUR_CARD_LIMITS.say);
+  if (text.length <= cap) return text || undefined;
+  const cut = text.slice(0, cap);
+  const sentenceEnd = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+  return sentenceEnd > 0 ? cut.slice(0, sentenceEnd + 1) : `${cut.slice(0, cut.lastIndexOf(' '))}.`;
+}
+
 /** Raw omitted headings; groundTour() keeps only those the outline contains. */
 function parseOmitted(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -332,6 +349,7 @@ function parseCard(value: unknown, where: string): TourCard {
   );
   const questions = parseTourQuestions(record.questions);
   const source = parseSource(record.source);
+  const say = parseSay(record.say);
   return {
     ...base,
     ...(points && { points }),
@@ -342,6 +360,7 @@ function parseCard(value: unknown, where: string): TourCard {
     ...(whyItMatters && { whyItMatters }),
     ...(questions && { questions }),
     ...(source && { source }),
+    ...(say && { say }),
   };
 }
 

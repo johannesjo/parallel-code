@@ -71,6 +71,8 @@ function structuralSnapshot(): string {
     mcpOrchestrationEnabled: store.mcpOrchestrationEnabled,
     allowCrossProjectReads: store.allowCrossProjectReads,
     documentWorkspacesEnabled: store.documentWorkspacesEnabled,
+    voiceToursEnabled: store.voiceToursEnabled,
+    voiceSpeed: store.voiceSpeed,
     coordinatorControlHintDismissed: store.coordinatorControlHintDismissed,
     featureHintsEnabled: store.featureHintsEnabled,
     seenFeatureHints: store.seenFeatureHints,

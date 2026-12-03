@@ -721,6 +721,8 @@ export interface PersistedState {
   mcpOrchestrationEnabled?: boolean;
   allowCrossProjectReads?: boolean;
   documentWorkspacesEnabled?: boolean;
+  voiceToursEnabled?: boolean;
+  voiceSpeed?: number;
   documentFullWidth?: boolean;
   coordinatorNotificationDelayMs?: number;
   maxIndependentTasksPerCreator?: number;
@@ -963,6 +965,10 @@ export interface AppStore {
   /** Opt-in: top-level agents may read (never prompt) tasks in other projects, confirmed per session. */
   allowCrossProjectReads: boolean;
   documentWorkspacesEnabled: boolean;
+  /** Experimental: on-page tours can be narrated aloud and asked by voice. */
+  voiceToursEnabled: boolean;
+  /** Narration speed, one of VOICE_SPEEDS; 1 is the voice's natural pace. */
+  voiceSpeed: number;
   /** Let the rendered document take the whole column instead of a reading width. */
   documentFullWidth: boolean;
   /** Project whose document workspace is open in the task area. */

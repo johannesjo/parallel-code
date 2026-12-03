@@ -27,14 +27,22 @@ vi.mock('../../lib/ipc', () => ({
     }
   },
 }));
+const voiceSetting = vi.hoisted(() => ({ enabled: false }));
 vi.mock('../../store/store', async () => {
   const { createStore } = await import('solid-js/store');
-  const [store] = createStore({ askCodeProvider: 'minimax', agentEnvFiles: {} });
+  const [store] = createStore({
+    askCodeProvider: 'minimax',
+    agentEnvFiles: {},
+    get voiceToursEnabled() {
+      return voiceSetting.enabled;
+    },
+  });
   return { store };
 });
 
 const disposers: (() => void)[] = [];
 afterEach(() => {
+  voiceSetting.enabled = false;
   disposers.splice(0).forEach((dispose) => dispose());
   document.body.replaceChildren();
   channels.length = 0;
@@ -417,6 +425,28 @@ describe('a tour on the document', () => {
     expect(prompts()[1]).toContain(
       'Use plain slide cards only: no diagram, comparison or flow forms.',
     );
+  });
+
+  it('asks a narrated tour and its answers for what the voice says', async () => {
+    voiceSetting.enabled = true;
+    await startTour();
+    button('Next').click();
+    ask('Why not whole files?');
+    await flush();
+
+    // The tour's request is quoted into its prompt; the answer rule is not.
+    expect(prompts()[0]).toMatch(/Give every card a \\?"say\\?"/);
+    expect(prompts()[1]).toMatch(/Give every card a \\?"say\\?"/);
+  });
+
+  it('asks for no spoken script while voice tours are off', async () => {
+    await startTour();
+    button('Next').click();
+    ask('Why not whole files?');
+    await flush();
+
+    expect(prompts()[0]).not.toMatch(/a \\?"say/);
+    expect(prompts()[1]).not.toMatch(/a \\?"say/);
   });
 
   it('asks an answer for the passage that backs it, so one without says the document is silent', async () => {

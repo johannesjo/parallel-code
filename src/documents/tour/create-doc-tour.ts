@@ -1,5 +1,8 @@
 import { batch, createEffect, createMemo, createSignal, on } from 'solid-js';
-import { TOUR_MIN_DOCUMENT_CHARS } from '../../../electron/shared/understanding-limits';
+import {
+  TOUR_CARD_LIMITS,
+  TOUR_MIN_DOCUMENT_CHARS,
+} from '../../../electron/shared/understanding-limits';
 import {
   createUnderstandingTour,
   type UnderstandingTourController,
@@ -100,12 +103,22 @@ const QUOTED_ANSWERS =
 // reader's rework request ever has to combine with them.
 const ON_PAGE_REQUEST = `This tour is shown on top of the document itself, one small speech balloon per card pointing at the passage the card explains. Give every card except the gist a "source": one sentence or phrase copied character for character from the document, at the place the card is about. Order the cards the way the document reads, top to bottom. ${PLAIN_CARDS}`;
 
+/**
+ * Asked of a narrated tour and its answers, which the voice reads aloud. The
+ * voice speaks English only, so the script is English even when cards are not.
+ */
+const SAY_RULE = `Give every card a "say": two to four short sentences a presenter would say aloud for this card, at most ${TOUR_CARD_LIMITS.say} characters, always in English even when the cards are not. Write it for the ear: no Markdown, file paths or code, abbreviations as people say them. Do not just read out the title.`;
+
 /** Shown on the switch when the code check cannot run. */
 const NEEDS_READING_PROVIDER =
   'Checking against the code needs Claude Code or Codex as the tour model. Pick one under Model above.';
 /** A check with nothing to read would find nothing wrong, and say the document is up to date. */
 const NO_CODE_TO_READ = 'No code was found beside this document to check it against.';
 const LOOKING_FOR_CODE = 'Looking for the code beside this document…';
+
+/** Narration costs output, so only a reader who turned voice tours on pays for it. */
+const withSayRule = (rule: string): string =>
+  store.voiceToursEnabled ? `${rule} ${SAY_RULE}` : rule;
 
 const samePassage = (a: Passage | null, b: Passage | null): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
@@ -149,7 +162,7 @@ export function createDocTour(options: DocTourOptions) {
     played?.controller ??
     createUnderstandingTour({
       ...options.hooks,
-      answerRule: `${QUOTED_ANSWERS} ${PLAIN_CARDS}`,
+      answerRule: () => withSayRule(`${QUOTED_ANSWERS} ${PLAIN_CARDS}`),
       // While the check is on, an answer may read the code as the tour did.
       answersFromCode: checksCode,
     });
@@ -300,7 +313,7 @@ export function createDocTour(options: DocTourOptions) {
       // A plain tour runs where it always did; only one that reads the code goes to it.
       worktreePath: (checksCode() && codeFolder()) || options.projectPath(),
       subject: options.documentPath(),
-      instructions: ON_PAGE_REQUEST,
+      instructions: withSayRule(ON_PAGE_REQUEST),
       ...(checksCode() && { codeCheck: true }),
     };
     return kind() === 'plan'

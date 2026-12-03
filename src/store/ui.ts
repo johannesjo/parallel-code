@@ -355,6 +355,14 @@ export function setShareDockerAgentAuth(enabled: boolean): void {
   setStore('shareDockerAgentAuth', enabled);
 }
 
+export function setVoiceToursEnabled(enabled: boolean): void {
+  setStore('voiceToursEnabled', enabled);
+}
+
+export function setVoiceSpeed(speed: number): void {
+  setStore('voiceSpeed', speed);
+}
+
 export function setDocumentWorkspacesEnabled(enabled: boolean): void {
   setStore('documentWorkspacesEnabled', enabled);
   if (!enabled) setStore('activeDocumentProjectId', null);

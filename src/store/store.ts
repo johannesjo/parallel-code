@@ -155,6 +155,8 @@ export {
   toggleArena,
   openThinkingSpace,
   setDocumentWorkspacesEnabled,
+  setVoiceToursEnabled,
+  setVoiceSpeed,
   toggleFocusMode,
   toggleTaskFocusMode,
   workspaceView,

@@ -68,6 +68,8 @@ export const TOUR_CARD_LIMITS = {
   point: 100,
   /** Slide cards: the speaker notes, read only on demand. */
   notes: 1000,
+  /** What a narrated tour's voice says for the card: two to four spoken sentences. */
+  say: 450,
   whyItMatters: 300,
   textDiagram: 1200,
   mermaidDiagram: 1500,
@@ -115,6 +117,7 @@ export const UNDERSTANDING_MAX_OUTPUT_CHARS =
       toleratedCap(TOUR_CARD_LIMITS.body) +
       (TOUR_CARD_LIMITS.points + 1) * (toleratedCap(TOUR_CARD_LIMITS.point) + 3) +
       toleratedCap(TOUR_CARD_LIMITS.notes) +
+      toleratedCap(TOUR_CARD_LIMITS.say) +
       toleratedCap(TOUR_CARD_LIMITS.whyItMatters) +
       toleratedCap(TOUR_CARD_LIMITS.mermaidDiagram) +
       2 *

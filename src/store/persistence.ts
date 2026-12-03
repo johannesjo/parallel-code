@@ -18,6 +18,7 @@ import type { PrBabysit } from '../lib/pr-babysit';
 import { parseProjectChecks } from '../../electron/shared/check-settings';
 import { delegationRequest, taskAuthorityInput } from './delegation';
 import { restoreCanvasTaskLinks } from '../lib/canvas-task-links';
+import { parseVoiceSpeed } from '../../electron/shared/voice';
 import { restoreMindMap } from '../graph/model';
 import { produce } from 'solid-js/store';
 import { invoke } from '../lib/ipc';
@@ -647,6 +648,8 @@ export async function saveState(): Promise<void> {
     mcpOrchestrationEnabled: store.mcpOrchestrationEnabled,
     allowCrossProjectReads: store.allowCrossProjectReads || undefined,
     documentWorkspacesEnabled: store.documentWorkspacesEnabled || undefined,
+    voiceToursEnabled: store.voiceToursEnabled || undefined,
+    voiceSpeed: store.voiceSpeed === 1 ? undefined : store.voiceSpeed,
     documentFullWidth: store.documentFullWidth || undefined,
     coordinatorControlHintDismissed: store.coordinatorControlHintDismissed || undefined,
     preferUiMode: store.preferUiMode || undefined,
@@ -868,6 +871,8 @@ interface LegacyPersistedState {
   mcpOrchestrationEnabled?: unknown;
   allowCrossProjectReads?: unknown;
   documentWorkspacesEnabled?: unknown;
+  voiceToursEnabled?: unknown;
+  voiceSpeed?: unknown;
   taskContext?: unknown;
   documentFullWidth?: unknown;
   coordinatorControlHintDismissed?: unknown;
@@ -1254,6 +1259,8 @@ export async function loadState(): Promise<void> {
       s.mcpOrchestrationEnabled = raw.mcpOrchestrationEnabled !== false;
       s.allowCrossProjectReads = raw.allowCrossProjectReads === true;
       s.documentWorkspacesEnabled = raw.documentWorkspacesEnabled === true;
+      s.voiceToursEnabled = raw.voiceToursEnabled === true;
+      s.voiceSpeed = parseVoiceSpeed(raw.voiceSpeed);
       s.documentFullWidth = raw.documentFullWidth === true;
 
       s.coordinatorControlHintDismissed = raw.coordinatorControlHintDismissed === true;

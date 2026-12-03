@@ -140,6 +140,8 @@ export const [store, setStore] = createStore<AppStore>({
   mcpOrchestrationEnabled: true,
   allowCrossProjectReads: false,
   documentWorkspacesEnabled: false,
+  voiceToursEnabled: false,
+  voiceSpeed: 1,
   documentFullWidth: false,
   activeDocumentProjectId: null,
   coordinatorNotificationDelayMs: 60_000,
