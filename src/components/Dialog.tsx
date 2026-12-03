@@ -47,9 +47,13 @@ export function Dialog(props: DialogProps) {
   const hidden = useContext(DialogsHiddenContext);
   const shown = () => props.open && !hidden();
 
-  // Not tied to shown: hiding must not send focus back into the task being
-  // left. A dialog closed in the background restores focus once its task returns.
-  const restoreArmed = createMemo<boolean>((was) => props.open || (was && hidden()), false);
+  // Armed once shown, so focus saved and restored is this task's. Hiding must
+  // not send focus back into the task being left; a dialog closed in the
+  // background restores focus once its task returns.
+  const restoreArmed = createMemo<boolean>(
+    (was) => shown() || (was && (props.open || hidden())),
+    false,
+  );
   createFocusRestore(() => restoreArmed());
   // Only the topmost dialog traps Tab. Two live traps fight over every press:
   // the lower one moves focus into its own panel, then the upper one sees focus

@@ -2,6 +2,7 @@ import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmDialog } from './ConfirmDialog';
+import { DialogsHiddenContext } from './Dialog';
 
 const disposers: (() => void)[] = [];
 afterEach(() => {
@@ -76,5 +77,38 @@ describe('ConfirmDialog', () => {
     expect(confirmButton()?.getAttribute('aria-disabled')).toBe('false');
     confirmButton()?.click();
     expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves focus in the task on screen when it opens in a background task's panel", async () => {
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    field.focus();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const [backgrounded, setBackgrounded] = createSignal(true);
+    disposers.push(
+      render(
+        () => (
+          <DialogsHiddenContext.Provider value={backgrounded}>
+            <ConfirmDialog
+              open={true}
+              title="Close task"
+              message="Close it?"
+              cancelLabel="Keep"
+              onConfirm={vi.fn()}
+              onCancel={vi.fn()}
+            />
+          </DialogsHiddenContext.Provider>
+        ),
+        host,
+      ),
+    );
+    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    await nextFrame();
+    expect(document.activeElement).toBe(field);
+
+    setBackgrounded(false);
+    await nextFrame();
+    expect(document.activeElement?.textContent).toBe('Keep');
   });
 });

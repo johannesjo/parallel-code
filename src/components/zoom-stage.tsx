@@ -1,4 +1,4 @@
-import { createEffect, createSignal, onCleanup } from 'solid-js';
+import { createEffect, createSignal, onCleanup, useContext } from 'solid-js';
 import {
   FIT_VIEW,
   clampView,
@@ -8,14 +8,17 @@ import {
   type ZoomView,
 } from '../lib/zoom-pan';
 import { IconButton } from './IconButton';
+import { DialogsHiddenContext } from './Dialog';
 
 const WHEEL_STEP = 1.1;
 const KEY_STEP = 1.25;
 
 /** Runs a handler for plain key presses while the viewer is open; modified keys stay app shortcuts. */
 export function createViewerKeys(open: () => boolean, keys: Record<string, () => void>) {
+  // A viewer left open in a background task must not take the keys of the one on screen.
+  const hidden = useContext(DialogsHiddenContext);
   createEffect(() => {
-    if (!open()) return;
+    if (!open() || hidden()) return;
     const handler = (e: KeyboardEvent) => {
       const run = keys[e.key];
       if (!run || e.metaKey || e.ctrlKey || e.altKey) return;
