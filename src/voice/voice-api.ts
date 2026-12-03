@@ -42,3 +42,13 @@ export function pcmBase64(samples: Float32Array): string {
 export function transcribeClip(samples: Float32Array): Promise<string> {
   return invoke<string>(IPC.VoiceTranscribe, { pcm: pcmBase64(samples) });
 }
+
+/** Stops a running voice download; it removes its partial file before this resolves. */
+export function cancelVoiceDownload(): Promise<void> {
+  return invoke(IPC.VoiceCancelDownload);
+}
+
+/** Deletes the voice models from this machine; Play offers the download again. */
+export function removeVoice(): Promise<void> {
+  return invoke(IPC.VoiceRemove);
+}

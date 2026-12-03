@@ -1,6 +1,6 @@
 # Plan: Voice tours
 
-**Status: spike done on Linux; building.** Builds on [document-tours-concept.md](document-tours-concept.md)
+**Status: steps 1–5 built and tested on Linux (behind Settings › Experimental › Voice tours); step 6 and the packaged macOS/Windows checks are open.** Builds on [document-tours-concept.md](document-tours-concept.md)
 and [tour-outline.md](tour-outline.md). Goal: a document or plan tour plays like a narrated
 presentation, and the reader can ask the guide a question out loud and hear the answer.
 
@@ -63,7 +63,7 @@ Taken while planning (each easy to change):
 
 **First Play.** Voice tours are on in Settings. The tour balloon shows a Play button (neutral, no
 accent). The first press, before the models are there, shows a line in the balloon: "Voice needs
-a one-time download (115 MB)", with **Download** and **Not now**. Progress replaces the line while
+a one-time download (114 MB)", with **Download** and **Not now**. Progress replaces the line while
 it downloads; the tour stays usable silently in the meantime. When the download finishes,
 narration starts at the current stop.
 
@@ -73,7 +73,9 @@ the tour moves to the next, so it plays like a presentation. ← and → still m
 narration jumps with them and goes on playing. Picking a passage, opening the notes or typing in the
 Ask field pauses. At the last stop the voice stops; the tour stays open. Closing the tour, switching
 task or opening a dialog stops the sound at once. A played agent tour (one replayed from a card)
-shows no Play button for now.
+shows no Play button for now. P toggles Play from the keyboard. Play and Pause sit in the balloon's
+head; the line below the stop is reserved once it has been shown, so later lines never move the
+balloon.
 
 **Asking.** The reader holds V or the mic button beside the Ask field. Narration stops instantly,
 and "Listening…" shows in the line reserved for it. On release, the words are sent through the
@@ -83,7 +85,7 @@ me check that"), and the balloon shows the existing working state. When the answ
 its spoken script is read aloud, but only if the reader is still on the card they asked from (the
 same rule that moves them to the answer today). The guide then waits: hold V again for a follow-up,
 or press → to go on to the next stop. Screen-reader and keyboard users can click the mic button
-once to start and again (or Escape) to stop.
+once to start and again to send; Escape drops the question.
 
 **When something goes wrong** (all shown in the balloon's reserved line, never as a modal):
 
@@ -92,6 +94,8 @@ once to start and again (or Escape) to stop.
 - nothing heard, or a press shorter than 0.4 s: "Didn't catch that". Nothing is sent.
 - download failed or the check failed: "Download failed", with **Retry**. Nothing half-downloaded
   is kept.
+- the voice is not downloaded yet when V is pressed: the download offer shows and the microphone
+  never turns on, so nobody talks into a voice that cannot listen.
 - the engine crashed: "Voice stopped". The next Play restarts the engine. The tour itself is never
   affected.
 
@@ -112,9 +116,11 @@ once to start and again (or Escape) to stop.
   objects, so the question clip goes as base64 16-bit PCM (as dropped images already do). Speech
   comes back by structured clone, which keeps the `Float32Array`. The voice channels go into
   `NEVER_SAFE` in `electron/ipc/trace.ts`, so no clip or text is traced.
-- `speakable.ts` rewrites text before it is spoken: short all-caps acronyms are spelled out
-  ("IPC" → "I P C"), camelCase and joined words are split into dictionary words ("worktrees" →
-  "work trees"). It is a pure function given the dictionary's word list, so it is unit-tested.
+- `pronounce.ts` turns text into the voice's phonemes itself (`phonemeCodepoints`), because the
+  voice's own dictionary lookup silently skips unknown words: dictionary words first, then word
+  endings, joined words ("worktrees" → "work trees") and acronyms ("IPC" → "I P C"), and finally a
+  rough sound-it-out, so no word is dropped. It is a pure function given the dictionary, so it is
+  unit-tested.
 - Packaging: add `**/sherpa-onnx*/**` to `asarUnpack`. The Mac release job installs both darwin
   packages (npm only installs the host's), and `x64ArchFiles` lists the x64 one, as for node-pty.
   The engine entry goes into knip's entries and the dependency-cruiser orphan exceptions.
@@ -127,12 +133,13 @@ once to start and again (or Escape) to stop.
   deleted. On start, leftover `.partial` files are removed.
 - After the dictionary arrives, a merged copy with the extra developer words is written next to
   it (the engine accepts only one dictionary file).
-- **Remove** in Settings deletes the folder. Status is one of `missing`, `downloading`, `ready` or
-  `failed`.
+- **Remove** in Settings deletes the folder. Status is one of `missing`, `downloading` or `ready`;
+  a failed download is reported to the caller that started it, which shows **Retry**.
 
 ### Narration scripts
 
-- `createDocTour` gains a `narrated` option. When set, it appends a `say` rule to the on-page tour
+- Narration is decided by reading `store.voiceToursEnabled` where the on-page tour builds its
+  requests (no `narrated` option is threaded through). When on, it appends a `say` rule to the on-page tour
   request and to the answer rule: "two to four short sentences a presenter would say aloud for this
   card, always in English even when the cards are not; written for the ear: no Markdown, file paths
   or code, abbreviations as people say them; do not just read out the title". The shared prompt
@@ -154,10 +161,13 @@ once to start and again (or Escape) to stop.
   (`navigate(step + 1)`; from an answer this goes to the next stop, not to a sibling answer) and
   `ask(text)` (about the pick when there is one).
 - It splits a script into sentences and synthesizes them one at a time: the next sentence while the
-  current one plays. It plays through WebAudio.
+  current one plays. It plays through WebAudio. There is no speech queue: a run token makes every
+  newer change win.
 - A newer change always wins: navigating, asking or closing cancels pending synthesis and stops the
-  sound. Nothing queues up. Auto-advance pauses from the moment V is pressed until the answer
-  arrives or the question fails.
+  sound. Pause remembers the sentence and Play resumes there. Pressing V pauses; the answer is
+  read once and the guide then waits on it (Play stays on, so → narrates the next stop).
+- The answer is the card the question added: the tour's tree is captured before asking, and only a
+  shown card that was not in it is read. A reader who moved elsewhere meanwhile is not read to.
 - Speed is the engine's speed parameter (no pitch shift) and applies from the next sentence.
 
 ### Asking by voice (`src/voice/create-push-to-talk.ts`)
@@ -169,21 +179,27 @@ once to start and again (or Escape) to stop.
 - V starts on the balloon; the release is caught on `window`, and losing window focus also stops
   recording, so the microphone never stays on. Key repeats are ignored. A clip stops at 30 s.
 - "Listening…" has `role="status"`.
-- The "Let me check that" lines (three variants) are synthesized once the engine loads and played
-  from memory, so they start immediately.
+- Before the microphone turns on, the voice's status is checked; when it is not ready, the press
+  shows why (the download offer) and records nothing.
+- The "Let me check that" lines (three variants) are synthesized on the press, while the reader is
+  still talking, cached, and played from memory once the question is sent, so they start at once.
+- The mic button: hold to talk, or a short click starts and the next click sends (keyboard
+  activation toggles too). Escape drops a question being recorded or worked out.
 - The microphone permission is already granted for audio only (`electron/main.ts`). The macOS
-  `NSMicrophoneUsageDescription` text gains "and voice questions in tours".
+  `NSMicrophoneUsageDescription` text already names spoken questions in tours.
 
 ### Settings
 
 A **Voice tours** row in the Experimental tab, saved like `documentWorkspacesEnabled`: an on/off
-toggle, the model status with size, progress and **Remove**, and speed (0.8×, 1×, 1.2×, 1.5×).
+toggle, the model status with size, **Download** with progress (or **Cancel**), **Remove**, and
+speed (0.8×, 1×, 1.2×, 1.5×). With voice tours off, a downloaded voice stays listed so it can be
+removed. A download started from a tour's Play shows in Settings as well (polled every second).
 
 ### Privacy
 
 The microphone is on only while the key or button is held. Audio never leaves the machine; only
 the typed-out question goes to the code Q&A provider, as a typed question does today. Transcripts
-and narration text stay out of logs and IPC traces. Timings are logged.
+and narration text stay out of logs and IPC traces. Step 6 adds timing logs (durations only).
 
 ## 4. Steps
 
@@ -196,8 +212,8 @@ Each step lands on its own; each check must pass before the next step starts.
    the speakable-text rewrite. → verify: unit tests (wrong hash leaves nothing behind, a cancelled
    download leaves nothing, a crashed engine reports `failed` and restarts on the next request,
    speakable rewrites); `electron/preload-allowlist.test.ts`; `npm run check:static`.
-2. **Narration scripts.** `narrated` option, `say` in prompt, parser and limits, the fallback. →
-   verify: prompt tests (`say` only when narrated), parse tests (missing or oversized `say`).
+2. **Narration scripts.** `say` in the prompt when voice tours are on, parser and limits, the fallback. →
+   verify: prompt tests (`say` only when voice tours are on), parse tests (missing or oversized `say`).
 3. **Player and Play button** on both tour surfaces. → verify: client tests with a fake engine and
    audio output (moves on after each stop, navigating cancels and continues at the new stop, pause
    and resume, a pick pauses, closing stops the sound); a screenshot of the architecture doc tour
