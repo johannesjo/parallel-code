@@ -7,6 +7,8 @@
 // lines. These helpers rebuild the text around a row across both kinds of break
 // and keep each character's buffer position, so a match maps back to cells.
 
+import type { PrintWidths } from './terminalPrintWidths';
+
 /** Minimal structural view of the xterm buffer API these helpers need. */
 export interface TerminalBufferCell {
   getChars(): string;
@@ -54,6 +56,8 @@ interface Piece {
 
 // Cap how far we scan across joined rows, matching xterm's own guard.
 const MAX_JOIN_SCAN = 2048;
+// Cap how many rows one soft-wrapped line may span when reading it whole.
+const MAX_WRAPPED_ROWS = 64;
 // An agent that breaks a token fills the row to its wrap width, this many cells
 // short of the edge: Claude Code's replies none, Codex one, Claude Code's tool
 // output five (its gutter). A row ending anywhere else was word-wrapped whole.
@@ -83,19 +87,82 @@ function readRow(buffer: TerminalBuffer, row: number, from = 0): RowChars | unde
 }
 
 /**
+ * Rows `first`..`last` read as one soft-wrapped line. Cells count from the start
+ * of row `first`, as if xterm had not wrapped it, so they match the width the
+ * line was printed at.
+ */
+function readLogicalLine(
+  buffer: TerminalBuffer,
+  first: number,
+  last: number,
+): Pick<RowChars, 'text' | 'cells'> {
+  const result: Pick<RowChars, 'text' | 'cells'> = { text: '', cells: [] };
+  let offset = 0;
+  for (let row = first; row <= last; row++) {
+    const chars = readRow(buffer, row);
+    if (!chars) break;
+    // Like joinedLineAt: a soft wrap drops the blank a wide character skips at the edge.
+    const length = row < last ? chars.contentLength : chars.text.length;
+    const base = offset;
+    result.text += chars.text.slice(0, length);
+    for (const cell of chars.cells.slice(0, length)) {
+      result.cells.push({ row, start: cell.start + base, end: cell.end + base });
+    }
+    offset += buffer.getLine(row)?.length ?? 0;
+  }
+  return result;
+}
+
+/** The first row of the soft-wrapped line holding `row`. */
+function logicalStart(buffer: TerminalBuffer, row: number): number {
+  let first = row;
+  while (first > 0 && buffer.getLine(first)?.isWrapped && row - first < MAX_WRAPPED_ROWS) first--;
+  return first;
+}
+
+/** The last row of the soft-wrapped line starting at `row`. */
+function logicalEnd(buffer: TerminalBuffer, row: number): number {
+  let last = row;
+  while (buffer.getLine(last + 1)?.isWrapped && last - row < MAX_WRAPPED_ROWS) last++;
+  return last;
+}
+
+/**
+ * Whether the soft-wrapped line ending at `row` ends at an agent's wrap width for
+ * a width it may have been printed at. Reads one row: it runs for every row the
+ * join walk visits.
+ */
+function endsAtWrapWidth(buffer: TerminalBuffer, row: number, widths: PrintWidths): boolean {
+  const chars = readRow(buffer, row);
+  const cols = buffer.getLine(row)?.length ?? 0;
+  const rowEnd = chars?.cells[chars.text.trimEnd().length - 1]?.end;
+  if (rowEnd === undefined) return false;
+  const lineEnd = (row - logicalStart(buffer, row)) * cols + rowEnd;
+  // The row's own end counts at the current width too: narrowing to an exact
+  // fraction of the printed width leaves the reflowed row at the edge.
+  const margins = [cols - rowEnd, ...widths.widthsAt(row).map((width) => width - lineEnd)];
+  return margins.some((margin) => AGENT_WRAP_MARGINS.includes(margin));
+}
+
+/**
  * The column where row `row + 1` carries on a token an agent broke at the end of
  * row `row`. Agents indent the rest of a broken token, so the next row must be
- * indented, and the upper row must end at an agent's wrap width.
+ * indented, and the upper line must end at an agent's wrap width for a width it
+ * was printed at. A resize since may have reflowed either line over several rows,
+ * so both are read whole.
  */
-function hardBreakColumn(buffer: TerminalBuffer, row: number): number | undefined {
-  const cols = buffer.getLine(row)?.length ?? 0;
-  const upper = readRow(buffer, row);
-  const lower = readRow(buffer, row + 1);
-  if (!upper || !lower) return undefined;
-  const upperText = upper.text.trimEnd();
-  const upperEnd = upper.cells[upperText.length - 1]?.end ?? 0;
+function hardBreakColumn(
+  buffer: TerminalBuffer,
+  row: number,
+  widths: PrintWidths,
+): number | undefined {
+  if (row < 0 || buffer.getLine(row + 1)?.isWrapped !== false) return undefined;
+  if (!endsAtWrapWidth(buffer, row, widths)) return undefined;
+  const lower = readLogicalLine(buffer, row + 1, logicalEnd(buffer, row + 1));
   const indent = lower.text.search(/\S/);
-  if (!AGENT_WRAP_MARGINS.includes(cols - upperEnd) || indent < 1) return undefined;
+  if (indent < 1) return undefined;
+  const upper = readLogicalLine(buffer, logicalStart(buffer, row), row);
+  const upperText = upper.text.trimEnd();
   const trail = /\S+$/.exec(upperText)?.[0] ?? '';
   const lead = /^\S+/.exec(lower.text.slice(indent))?.[0] ?? '';
   // Separate URLs printed one under the other stay separate.
@@ -109,15 +176,18 @@ function hardBreakColumn(buffer: TerminalBuffer, row: number): number | undefine
   return leadEnd > trailStart ? lower.cells[indent].start : undefined;
 }
 
+/** Agent breaks are joined only given the widths rows were printed at. */
+type HardBreaks = PrintWidths | false;
+
 /** Row `row` with how it continues the row above; `hardBreaks` allows agent breaks. */
-function pieceAt(buffer: TerminalBuffer, row: number, hardBreaks: boolean): Piece | undefined {
+function pieceAt(buffer: TerminalBuffer, row: number, hardBreaks: HardBreaks): Piece | undefined {
   const line = buffer.getLine(row);
   if (!line) return undefined;
   if (line.isWrapped) {
     const chars = readRow(buffer, row);
     return chars && { row, joint: 'soft', chars };
   }
-  const from = hardBreaks ? hardBreakColumn(buffer, row - 1) : undefined;
+  const from = hardBreaks ? hardBreakColumn(buffer, row - 1, hardBreaks) : undefined;
   const chars = readRow(buffer, row, from ?? 0);
   return chars && { row, joint: from === undefined ? undefined : 'hard', chars };
 }
@@ -131,7 +201,7 @@ function hasGap(piece: Piece): boolean {
  * The rows joined to `row`. Like xterm's WebLinksAddon, the walk stops at a row
  * with a gap: no token reaches past it.
  */
-function piecesAround(buffer: TerminalBuffer, row: number, hardBreaks: boolean): Piece[] {
+function piecesAround(buffer: TerminalBuffer, row: number, hardBreaks: HardBreaks): Piece[] {
   const piece = pieceAt(buffer, row, hardBreaks);
   if (!piece) return [];
   const pieces = [piece];
@@ -159,9 +229,14 @@ function piecesAround(buffer: TerminalBuffer, row: number, hardBreaks: boolean):
 
 /**
  * The text around buffer row `row` (0-based) with its soft-wrapped rows joined,
- * and, when `hardBreaks` is set, the rows an agent broke a long token across.
+ * and, when given the widths rows were printed at, the rows an agent broke a long
+ * token across.
  */
-export function joinedLineAt(buffer: TerminalBuffer, row: number, hardBreaks: boolean): JoinedLine {
+export function joinedLineAt(
+  buffer: TerminalBuffer,
+  row: number,
+  hardBreaks: HardBreaks,
+): JoinedLine {
   const pieces = piecesAround(buffer, row, hardBreaks);
   const line: JoinedLine = { text: '', cells: [], hardBreaks: [] };
   pieces.forEach((piece, i) => {

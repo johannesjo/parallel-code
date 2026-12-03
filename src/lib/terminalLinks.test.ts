@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  computeTerminalLinks,
+  computeTerminalLinks as computeLinks,
   createTerminalHttpLinkHandler,
   lookUpTerminalLink,
   type TerminalLink,
@@ -11,6 +11,10 @@ import {
   terminalLinkLine,
 } from './terminalLinks';
 import type { TerminalBuffer, TerminalBufferCell } from './terminalLinkRows';
+
+/** Links around a row of a buffer that was never resized: rows have their printed width. */
+const computeTerminalLinks = (buffer: TerminalBuffer, row: number) =>
+  computeLinks(buffer, row, { widthsAt: (r) => [buffer.getLine(r)?.length ?? 0] });
 
 /**
  * Build a fake xterm buffer from ASCII row specs. Each row is padded to `cols`
@@ -413,6 +417,50 @@ describe('computeTerminalLinks', () => {
         },
       ]);
     }
+  });
+
+  // Rows an agent broke at 19 columns, read back at another width.
+  const printedAt19 = { widthsAt: (row: number) => [row < 4 ? 19 : 0] };
+  const fullPath = '/home/u/screenshots/2026/a.png';
+
+  it('joins an agent break printed at a width the pane was widened from', () => {
+    const buffer = makeBuffer(
+      [{ text: '  see /home/u/scree' }, { text: '  nshots/2026/a.png' }],
+      30,
+    );
+    for (const row of [0, 1]) {
+      expect(computeLinks(buffer, row, printedAt19)).toMatchObject([
+        { text: fullPath, range: { start: { x: 7, y: 1 }, end: { x: 19, y: 2 } } },
+      ]);
+    }
+  });
+
+  it('joins an agent break the pane reflowed when it was narrowed', () => {
+    // Explicit cells: the blank cells after a reflowed fragment hold nothing.
+    const buffer = cellBuffer(
+      [
+        { cells: asCells('  see /home/u/s') },
+        { cells: asCells('cree'), wrapped: true },
+        { cells: asCells('  nshots/2026/a') },
+        { cells: asCells('.png'), wrapped: true },
+      ],
+      15,
+    );
+    for (const row of [0, 1, 2, 3]) {
+      expect(computeLinks(buffer, row, printedAt19), `row ${row}`).toMatchObject([
+        { text: fullPath, range: { start: { x: 7, y: 1 }, end: { x: 4, y: 4 } } },
+      ]);
+    }
+  });
+
+  it('keeps indented rows apart when they end short of the width they were printed at', () => {
+    const buffer = makeBuffer(
+      [{ text: '  see src/a/b.ts' }, { text: '  src/lib/terminal.ts' }],
+      30,
+    );
+    expect(computeLinks(buffer, 0, printedAt19)).toEqual([
+      { text: 'src/a/b.ts', kind: 'path', range: { start: { x: 7, y: 1 }, end: { x: 16, y: 1 } } },
+    ]);
   });
 
   it("offers each row's own links in case a joined path was two paths", () => {

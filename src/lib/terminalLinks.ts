@@ -1,4 +1,5 @@
 import { joinedLineAt, type JoinedLine, type TerminalBuffer } from './terminalLinkRows';
+import type { PrintWidths } from './terminalPrintWidths';
 
 export interface TerminalLinkMouseEvent {
   ctrlKey: boolean;
@@ -167,10 +168,15 @@ function overlaps(a: TerminalLinkRange, b: TerminalLinkRange): boolean {
 /**
  * Clickable URLs and file paths around buffer row `row` (0-based). A link may
  * span rows, whether xterm wrapped them or an agent broke the token itself, so
- * it is clickable across every row it occupies.
+ * it is clickable across every row it occupies. `widths` tells where an agent
+ * broke rows, which may have been at a width from before a resize.
  */
-export function computeTerminalLinks(buffer: TerminalBuffer, row: number): TerminalLink[] {
-  const found = linksIn(joinedLineAt(buffer, row, true));
+export function computeTerminalLinks(
+  buffer: TerminalBuffer,
+  row: number,
+  widths: PrintWidths,
+): TerminalLink[] {
+  const found = linksIn(joinedLineAt(buffer, row, widths));
   // A URL can't be checked, so a joined one links as is.
   // shortcut: a URL that exactly fills an agent's wrap width still joins the
   // first word of an indented row below it; knowing which agent runs would

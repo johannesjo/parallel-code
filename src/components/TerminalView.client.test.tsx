@@ -417,6 +417,116 @@ it('opens a file link menu on a plain click and its open action on a modified on
   expect(opens()).toEqual([[IPC.OpenPath, { filePath: '/tmp/src/a.ts' }]]);
 });
 
+it('links a file path soft-wrapped across rows as the whole path from any row', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(256);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(16);
+  const fileLinkMenu = vi.fn(
+    (): FileLinkMenu => ({ actions: [{ label: 'Copy path', run: vi.fn() }] }),
+  );
+  const term = mountTerminal(undefined, undefined, { fileLinkMenu });
+  term.resize(20, 5);
+  // 48 characters: xterm wraps them over three 20-column rows.
+  const path = '/home/user/screenshots/2026/a-very-long-name.png';
+  await new Promise<void>((resolve) => term.write(`${path}\r\n`, resolve));
+  expect(term.buffer.active.getLine(2)?.isWrapped).toBe(true);
+  const screen = term.element?.querySelector<HTMLElement>('.xterm-screen');
+  if (!screen) throw new Error('Missing terminal screen');
+  screen.style.padding = '0px';
+  const click = (clientY: number) => {
+    for (const type of ['mousemove', 'mousedown', 'mouseup'])
+      screen.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: 4,
+          clientY,
+          buttons: type === 'mousedown' ? 1 : 0,
+        }),
+      );
+  };
+
+  for (const clientY of [8, 24, 40]) {
+    fileLinkMenu.mockClear();
+    click(clientY);
+    expect(fileLinkMenu).toHaveBeenLastCalledWith(path, undefined);
+    // A second press right away selects the link's range: it spans all three rows.
+    document
+      .querySelector('.terminal-selection-backdrop')
+      ?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    expect(term.getSelection()).toBe(path);
+    term.clearSelection();
+  }
+});
+
+// An agent breaks a long path itself at its wrap width and indents the rest. A
+// later resize must not split it: narrowing reflows each row into soft-wrapped
+// fragments, widening leaves the rows short of the new edge.
+it.each([
+  // [cols after the resize, [row, column] of a cell on the path in each row]
+  [
+    15,
+    [
+      [0, 7],
+      [1, 1],
+      [2, 7],
+      [3, 1],
+    ],
+  ],
+  [
+    30,
+    [
+      [0, 7],
+      [1, 7],
+    ],
+  ],
+] as const)('joins an agent-broken path after a resize to %i columns', async (cols, cells) => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(256);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(16);
+  const path = '/home/u/screenshots/2026/a.png';
+  invoke.mockImplementation((cmd: string, args?: { path?: string }) =>
+    Promise.resolve(cmd === IPC.CheckPathExists ? args?.path === path : undefined),
+  );
+  const fileLinkMenu = vi.fn(
+    (): FileLinkMenu => ({ actions: [{ label: 'Copy path', run: vi.fn() }] }),
+  );
+  const term = mountTerminal(undefined, undefined, { fileLinkMenu });
+  term.resize(19, 6);
+  await new Promise<void>((resolve) =>
+    term.write('  see /home/u/scree\r\n  nshots/2026/a.png\r\n', resolve),
+  );
+  term.resize(cols, 6);
+  const screen = term.element?.querySelector<HTMLElement>('.xterm-screen');
+  if (!screen) throw new Error('Missing terminal screen');
+  screen.style.padding = '0px';
+  const fire = (type: string, [row, col]: readonly [number, number]) =>
+    screen.dispatchEvent(
+      new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: col * 8 + 4,
+        clientY: row * 16 + 8,
+        buttons: type === 'mousedown' ? 1 : 0,
+      }),
+    );
+
+  for (const cell of cells) {
+    fileLinkMenu.mockClear();
+    fire('mousemove', cell);
+    // The provider answers once the file check settles.
+    await new Promise((resolve) => setTimeout(resolve));
+    fire('mousedown', cell);
+    fire('mouseup', cell);
+    expect(fileLinkMenu, `row ${cell[0]}`).toHaveBeenLastCalledWith(path, undefined);
+    // A second press right away selects the link's range: from the path's first
+    // cell on the top row to its last cell on the bottom row.
+    document
+      .querySelector('.terminal-selection-backdrop')
+      ?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    expect(term.getSelection()).toMatch(/^\/home\/u\/s[\s\S]*a\.png$/);
+    term.clearSelection();
+  }
+});
+
 it('links a bare file name only once the terminal finds the file', async () => {
   vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(256);
   vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(16);

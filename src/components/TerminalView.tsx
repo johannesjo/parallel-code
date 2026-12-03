@@ -69,6 +69,7 @@ import {
   type TerminalLinkTarget,
   terminalLinkLine,
 } from '../lib/terminalLinks';
+import { trackPrintWidths } from '../lib/terminalPrintWidths';
 import { recordSharedWebglContextLoss, WEBGL_REATTACH_DELAY_MS } from '../lib/webglContextLoss';
 import { isTerminalPaneOnScreen, WEBGL_DETACH_DELAY_MS } from '../lib/terminalPaneVisibility';
 import type { PtyOutput } from '../ipc/types';
@@ -555,6 +556,8 @@ export function TerminalView(props: TerminalViewProps) {
       },
     });
     leaveCursorQueriesToMain(term);
+    // Before any resize, so links an agent broke keep the width they were printed at.
+    const printWidths = trackPrintWidths(term);
     // Only right after the user clicks or types in this pane: reattaching replays
     // raw scrollback, which would otherwise re-copy every earlier selection.
     const recentGesture = trackRecentGesture(containerRef);
@@ -632,7 +635,7 @@ export function TerminalView(props: TerminalViewProps) {
           callback(undefined);
           return;
         }
-        const links = computeTerminalLinks(term.buffer.active, y - 1);
+        const links = computeTerminalLinks(term.buffer.active, y - 1, printWidths);
         const known = knownTerminalLinkTargets(links, resolveLinkPath);
         if (known) {
           callback(known.map(toXtermLink));
