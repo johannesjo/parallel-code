@@ -200,16 +200,10 @@ function TaskPanelBody(props: TaskPanelProps) {
   const canFinish = () => props.task.gitIsolation === 'worktree' && !isLandedTask();
   // A running push is what the reopened dialog should show, whatever opened it.
   const [finishCloses, setFinishCloses] = createSignal(false);
-  // Title-bar and tour buttons stop the click that would activate the column,
-  // and a background task's dialogs stay hidden: openers bring the task forward.
-  const bringForward = () => {
-    if (!props.isActive) setActiveTask(props.task.id);
-  };
   const openFinish = (action: FinishAction, closeAfter = false) => {
     // Already open: a new seed would reset what the user set in it, e.g. via a review notice.
     if (!canFinish() || finishAction() !== null) return;
     batch(() => {
-      bringForward();
       setFinishCloses(closeAfter);
       setFinishAction(pushing() ? 'push' : action);
     });
@@ -280,7 +274,9 @@ function TaskPanelBody(props: TaskPanelProps) {
   const openOrGenerateTour = () => {
     markFeatureHintSeen('change-tour');
     if (tour.stops().length === 0) return generateTour();
-    bringForward();
+    // Also opened from the card popover, outside the column's click capture;
+    // a background task's dialogs stay hidden.
+    if (!props.isActive) setActiveTask(props.task.id);
     setFinishAction(null);
     setStartTour(true);
     setDiffScrollTarget('__tour__');
@@ -585,6 +581,25 @@ function TaskPanelBody(props: TaskPanelProps) {
     return id ? (getProject(id) ?? null) : null;
   };
 
+  // Capture, so a button that keeps its click to itself (Detach, Finish) or a
+  // context menu still brings its task forward before it opens a dialog a
+  // background task would hide. The card line and pins opt out: the switch's
+  // focus effects would pull focus off the card they open. So do links to
+  // another task, which would mark this one read on the way.
+  const activateOnClick = (event: MouseEvent) => {
+    if (event.target instanceof Element && event.target.closest('[data-keeps-task-in-background]'))
+      return;
+    activateTaskFromPointer(props.task.id);
+  };
+  onMount(() => {
+    panelRef.addEventListener('click', activateOnClick, true);
+    panelRef.addEventListener('contextmenu', activateOnClick, true);
+    onCleanup(() => {
+      panelRef.removeEventListener('click', activateOnClick, true);
+      panelRef.removeEventListener('contextmenu', activateOnClick, true);
+    });
+  });
+
   // Focus registration for this task's panels
   onMount(() => {
     const id = props.task.id;
@@ -620,7 +635,14 @@ function TaskPanelBody(props: TaskPanelProps) {
       if (autoFocusTimer !== undefined) clearTimeout(autoFocusTimer);
       autoFocusTimer = setTimeout(() => {
         autoFocusTimer = undefined;
-        if (!store.focusedPanel[id] && !panelRef.contains(document.activeElement)) {
+        // A click on a link to another task activates this one on its way there,
+        // and one on a menu button activates it as the menu takes focus.
+        if (
+          props.isActive &&
+          !store.focusedPanel[id] &&
+          !panelRef.contains(document.activeElement) &&
+          !document.activeElement?.closest('[role="menu"]')
+        ) {
           if (isTaskPromptInputShown(props.task) && !isAgentChat(props.task, firstAgentId())) {
             promptRef?.focus();
           } else {
@@ -1129,10 +1151,7 @@ function TaskPanelBody(props: TaskPanelProps) {
           <TaskTitleBar
             task={props.task}
             isActive={isTaskColumnHighlighted(props.task.id)}
-            onClose={() => {
-              bringForward();
-              setShowCloseConfirm(true);
-            }}
+            onClose={() => setShowCloseConfirm(true)}
             onFinish={() => openFinish('merge')}
             onCreatePr={createPr}
             pushing={pushing()}
@@ -1206,6 +1225,7 @@ function TaskPanelBody(props: TaskPanelProps) {
                 <span style={{ display: 'flex', gap: '6px', 'min-width': '0' }}>
                   <button
                     class="delegation-button delegation-parent-link"
+                    data-keeps-task-in-background
                     title={`${parent().collapsed ? 'Resume and open parent' : 'Parent task'}: ${parent().name}`}
                     onClick={(event) => {
                       event.stopPropagation();

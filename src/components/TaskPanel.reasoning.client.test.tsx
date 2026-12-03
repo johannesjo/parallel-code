@@ -1,5 +1,14 @@
 import { expectDefined } from '../store/test-helpers';
-import { For, Show, createEffect, createSignal, onCleanup, type ComponentProps } from 'solid-js';
+import {
+  For,
+  Show,
+  createComputed,
+  createEffect,
+  createRoot,
+  createSignal,
+  onCleanup,
+  type ComponentProps,
+} from 'solid-js';
 import { render } from 'solid-js/web';
 import { createStore } from 'solid-js/store';
 import { afterEach, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
@@ -46,6 +55,7 @@ const pending = vi.hoisted(() => ({ set: (_action: unknown) => {} }));
 const terminalDialog = vi.hoisted(() => ({ open: () => {} }));
 const projectStub = vi.hoisted(() => ({ value: undefined as unknown }));
 const viewport = vi.hoisted(() => ({ set: (_taskId: string, _visibility: string) => {} }));
+const focusedPanel = vi.hoisted(() => ({ set: (_panel: string | undefined) => {} }));
 // How long the canvas document says it is; the canvas offers a tour of a long one only.
 const canvasDoc = vi.hoisted(() => ({ chars: 0 }));
 
@@ -82,6 +92,7 @@ vi.mock('../store/store', async () => {
     setStore('tasks', 'parent', 'collapsed', value);
   viewport.set = (taskId: string, visibility: string) =>
     setStore('taskViewportVisibility', taskId, visibility);
+  focusedPanel.set = (panel) => setStore('focusedPanel', { task: panel });
   return {
     store,
     getProject: () => projectStub.value,
@@ -141,6 +152,7 @@ vi.mock('../lib/ipc', () => ({
 // The terminal builds before the panel's JSX, as its confirms and viewers do.
 vi.mock('./TaskAITerminal', async () => {
   const { Dialog } = await import('./Dialog');
+  const { activateTaskFromPointer } = await import('../store/store');
   return {
     TaskAITerminal: (props: {
       onReview?: (path?: string, line?: number) => void;
@@ -157,6 +169,40 @@ vi.mock('./TaskAITerminal', async () => {
           >
             <button class="test-terminal-confirm" />
           </Dialog>
+          {/* Like the card line, which opens a card without switching tasks. */}
+          <button
+            class="test-keeps-background"
+            data-keeps-task-in-background
+            onClick={(event) => event.stopPropagation()}
+          />
+          {/* Like Later or a right-click menu: a menu that takes focus as it opens. */}
+          <button
+            class="test-open-menu"
+            onClick={(event) => {
+              event.stopPropagation();
+              const menu = document.createElement('div');
+              menu.setAttribute('role', 'menu');
+              menu.tabIndex = -1;
+              document.body.append(menu);
+              menu.focus();
+            }}
+          />
+          {/* Like a link to another task that doesn't opt out. */}
+          <button
+            class="test-open-other"
+            onClick={(event) => {
+              event.stopPropagation();
+              activateTaskFromPointer('parent');
+            }}
+          />
+          {/* Like Detach or the chat view switch: the button keeps its click to itself. */}
+          <button
+            class="test-terminal-restart"
+            onClick={(event) => {
+              event.stopPropagation();
+              setConfirming(true);
+            }}
+          />
           <button
             class="test-side-panel"
             onClick={() => props.onOpenInSidePanel?.('docs/plan.md')}
@@ -182,7 +228,9 @@ vi.mock('./cards/CardLine', () => ({
 }));
 vi.mock('./cards/CardsPane', () => ({ CardsPane: () => <div class="test-cards-pane" /> }));
 vi.mock('./PromptInput', () => ({
-  PromptInput: () => <textarea class="test-prompt" value="Draft" />,
+  PromptInput: (props: { ref?: (el: HTMLTextAreaElement) => void }) => (
+    <textarea class="test-prompt" value="Draft" ref={(el) => props.ref?.(el)} />
+  ),
 }));
 // A real Dialog with state of its own: a typed note and work it has started.
 vi.mock('./CloseTaskDialog', async () => {
@@ -1377,6 +1425,89 @@ it.each([
   expect(container.querySelector('.test-evidence-review')).toBeNull();
 });
 
+it('leaves focus with the task a background column links to', async () => {
+  parentNavigation.setCollapsed(false);
+  // Nothing focused in this task yet: becoming active would focus its prompt.
+  focusedPanel.set(undefined);
+  onTestFinished(() => {
+    focusedPanel.set('prompt');
+    setActiveTask('other-task');
+  });
+  const parentPrompt = document.createElement('textarea');
+  document.body.append(parentPrompt);
+  onTestFinished(() => parentPrompt.remove());
+  const task: Task = {
+    id: 'task',
+    name: 'Child',
+    projectId: 'project',
+    agentIds: [],
+    shellAgentIds: [],
+    notes: '',
+    gitIsolation: 'worktree',
+    branchName: 'child',
+    worktreePath: '/tmp/child',
+    lastPrompt: '',
+    coordinatedBy: 'parent',
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  dispose = render(
+    () => <TaskPanel task={task} isActive={store.activeTaskId === 'task'} />,
+    container,
+  );
+  // The column's click capture activates this task on the way to the other one.
+  expectDefined(container.querySelector<HTMLButtonElement>('.test-open-other')).click();
+  expect(store.activeTaskId).toBe('parent');
+  parentPrompt.focus();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.activeElement).toBe(parentPrompt);
+});
+
+it('goes straight to the parent from a background column', () => {
+  parentNavigation.setCollapsed(false);
+  onTestFinished(() => setActiveTask('other-task'));
+  const task: Task = {
+    id: 'task',
+    name: 'Child',
+    projectId: 'project',
+    agentIds: [],
+    shellAgentIds: [],
+    notes: '',
+    gitIsolation: 'worktree',
+    branchName: 'child',
+    worktreePath: '/tmp/child',
+    lastPrompt: '',
+    coordinatedBy: 'parent',
+  };
+  const container = document.createElement('div');
+  document.body.append(container);
+  dispose = render(
+    () => <TaskPanel task={task} isActive={store.activeTaskId === 'task'} />,
+    container,
+  );
+  const visited: (string | null)[] = [];
+  const stop = createRoot((disposeRoot) => {
+    createComputed(() => visited.push(store.activeTaskId));
+    return disposeRoot;
+  });
+  onTestFinished(stop);
+  const link = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent === 'Parent task: Parent task',
+  );
+  expectDefined(link).click();
+  // Never the child on the way: that would mark it read and seen.
+  expect(visited).toEqual(['other-task', 'parent']);
+});
+
+it('brings a background task forward on a right-click in its column', () => {
+  renderDialogTask();
+  // Such as Edit settings on the project badge's menu, which opens a dialog.
+  expectDefined(document.querySelector('.test-terminal')).dispatchEvent(
+    new MouseEvent('contextmenu', { bubbles: true }),
+  );
+  expect(store.activeTaskId).toBe('task');
+});
+
 it.each([false, true])('labels parent navigation explicitly when collapsed=%s', (collapsed) => {
   parentNavigation.setCollapsed(collapsed);
   vi.mocked(uncollapseTask).mockClear();
@@ -1507,6 +1638,66 @@ it("hides a dialog the task's terminal opened while another task is active", () 
 
   setActiveTask('other-task');
   expect(dialogOverlay().hidden).toBe(true);
+});
+
+it('shows a dialog opened in a background column by a button that keeps its click', async () => {
+  renderDialogTask();
+  const opener = expectDefined(document.querySelector<HTMLButtonElement>('.test-terminal-restart'));
+  opener.focus();
+  opener.click();
+  expect(store.activeTaskId).toBe('task');
+  expect(dialogOverlay().hidden).toBe(false);
+  await nextFrame();
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await nextFrame();
+  // Focus goes back to where it was as the dialog opened. A real click lets the
+  // task's own focus land first, so there it is the task's terminal or prompt.
+  expect(document.activeElement).toBe(opener);
+});
+
+it('leaves focus on a menu opened in a background column', async () => {
+  // Nothing focused in this task yet: becoming active would focus its prompt.
+  focusedPanel.set(undefined);
+  onTestFinished(() => {
+    focusedPanel.set('prompt');
+    document.querySelectorAll('[role="menu"]').forEach((menu) => menu.remove());
+  });
+  renderDialogTask();
+  expectDefined(document.querySelector<HTMLButtonElement>('.test-open-menu')).click();
+  expect(store.activeTaskId).toBe('task');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.activeElement?.getAttribute('role')).toBe('menu');
+});
+
+it('leaves a background task in the background for a control that opts out', () => {
+  renderDialogTask();
+  expectDefined(document.querySelector<HTMLButtonElement>('.test-keeps-background')).click();
+  expect(store.activeTaskId).toBe('other-task');
+});
+
+it('leaves the task switch to whoever asks for Finish on a background task', () => {
+  const task: Task = {
+    id: 'task',
+    name: 'Task',
+    projectId: 'project',
+    agentIds: ['agent'],
+    shellAgentIds: [],
+    notes: '',
+    gitIsolation: 'worktree',
+    branchName: 'task/x',
+    worktreePath: '/tmp/task',
+    lastPrompt: '',
+  };
+  onTestFinished(() => setActiveTask('other-task'));
+  const container = document.createElement('div');
+  document.body.append(container);
+  dispose = render(
+    () => <TaskPanel task={task} isActive={store.activeTaskId === 'task'} />,
+    container,
+  );
+  // Such as Merge on a board card: the board switches inside its own view transition.
+  pending.set({ type: 'finish', taskId: 'task' });
+  expect(store.activeTaskId).toBe('other-task');
 });
 
 it('keeps focus out of the task left behind when a dialog that opened in the background closes', async () => {
