@@ -3,11 +3,10 @@ import { ModelMenu } from './ModelMenu';
 import {
   ASK_CODE_CLAUDE_MODELS,
   ASK_CODE_MODELS,
-  askCodeEfforts,
   type AskCodeProvider,
 } from '../../electron/shared/ask-code-models';
 import { reasoningEffortLabel } from '../../electron/shared/chat-messages';
-import { effortToRun, modelToRun } from '../lib/ask-code-model';
+import { chosenEffort, effortChoices, modelToRun } from '../lib/ask-code-model';
 import { codexModels, loadCodexModels } from '../lib/codex-models';
 import { store } from '../store/core';
 import { setAskCodeEffort, setAskCodeModel, setAskCodeProvider } from '../store/store';
@@ -63,30 +62,6 @@ export function modelGroups(): ModelGroup[] {
       choices: [{ provider: 'minimax', label: ASK_CODE_MODELS.minimax }],
     },
   ];
-}
-
-/**
- * Reasoning levels for a provider's model. Codex models differ, so Codex offers
- * only what its cache lists: the picked model's levels, or for the CLI's default
- * model the levels every listed model takes. Without that list it offers none.
- */
-export function effortChoices(provider: AskCodeProvider, model: string): readonly string[] {
-  const known = askCodeEfforts(provider);
-  if (provider !== 'codex') return known;
-  const listed = codexModels().filter((choice) => !model || choice.slug === model);
-  if (listed.length === 0) return [];
-  return known.filter((effort) => listed.every((choice) => choice.efforts?.includes(effort)));
-}
-
-/**
- * The level a provider's model runs at: the remembered one if the model takes
- * it, else the one the launch sets itself, else the one requests then name. A
- * level the model does not take stays remembered for the next model that does.
- */
-export function chosenEffort(provider: AskCodeProvider, model: string, configured = ''): string {
-  const effort = store.askCodeEffort[provider] ?? '';
-  const remembered = effortChoices(provider, model).includes(effort) ? effort : '';
-  return effortToRun(provider, model, remembered || configured);
 }
 
 /** Identifies a choice across providers, whose model names can collide. */

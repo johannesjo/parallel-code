@@ -109,6 +109,7 @@ afterEach(() => {
     askCodeProvider: 'claude',
     askCodeModel: 'sonnet',
   });
+  setStore('askCodeEffort', 'claude', undefined);
   vi.clearAllMocks();
 });
 
@@ -323,4 +324,49 @@ it('names a Codex model it has no row for instead of showing another one', async
   await mount();
 
   expect(shown(modelSelect())).toBe('Codex · gpt-retired');
+});
+
+const effortSelect = () => {
+  codeCheck();
+  const select = host.querySelector<HTMLSelectElement>('select[aria-label="Tour reasoning"]');
+  if (!select) throw new Error('No tour reasoning in Tour options');
+  return select;
+};
+const tourEfforts = () =>
+  vi
+    .mocked(invoke)
+    .mock.calls.filter(([channel]) => channel === IPC.AskAboutCode)
+    .map(([, args]) => (args as { effort?: string }).effort);
+
+it('picks how hard the tour model reasons in Tour options, and the tour runs at it', async () => {
+  await mount();
+
+  const select = effortSelect();
+  expect([...select.options].map((option) => option.textContent)).toEqual([
+    'Low',
+    'Medium',
+    'High',
+    'Xhigh',
+    'Max',
+  ]);
+  // Claude Code's own level until one is picked.
+  expect(shown(select)).toBe('Medium');
+
+  choose(select, 'high');
+  expect(store.askCodeEffort.claude).toBe('high');
+  await startTour();
+
+  expect(tourEfforts()).toEqual(['high']);
+});
+
+it('offers and sends no reasoning level for a model that has none', async () => {
+  setStore('askCodeProvider', 'minimax');
+  setStore('askCodeEffort', 'claude', 'high');
+  await mount();
+
+  const select = effortSelect();
+  expect([select.disabled, shown(select)]).toEqual([true, 'Default']);
+  await startTour();
+
+  expect(tourEfforts()).toEqual([undefined]);
 });

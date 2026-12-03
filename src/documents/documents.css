@@ -2010,8 +2010,14 @@
   cursor: default;
 }
 
+/* One label column across the rows, so Model and Reasoning line up and share a width. */
 .docws-tour-model {
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: 5.5em 1fr;
+}
+
+.docws-tour-model > select {
+  width: 100%;
 }
 
 .docws-columns {

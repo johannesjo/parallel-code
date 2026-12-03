@@ -14,6 +14,7 @@ import {
   UNDERSTANDING_TIMEOUT_MS,
 } from '../../electron/shared/understanding-limits';
 import { store } from '../store/store';
+import { effortToSend } from './ask-code-model';
 import { projectIdForPath } from '../store/project-path';
 import { Channel, invoke } from './ipc';
 import { errMessage, info as logInfo, warn as logWarn } from './log';
@@ -165,6 +166,7 @@ export function startUnderstandingRequest(options: {
     onOutput: channel,
     provider,
     model,
+    effort: effortToSend(provider, model ?? ''),
     envFile,
     projectId: projectIdForPath(options.cwd),
   }).catch((error) => {

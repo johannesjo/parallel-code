@@ -58,7 +58,7 @@ the document.
 3. The workspace opens as a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The side-panel icon in the header shows or hides it and remembers your choice per project; hiding keeps the agent session mounted. A manually resized width is remembered.
    The single-row toolbar starts with the filename, **Edit** and **Rewrite**. **Tour**
-   and **History** follow. **Tour options** contains the tour **Model** and **Check against the code**.
+   and **History** follow. **Tour options** contains the tour **Model**, its **Reasoning** level and **Check against the code**.
    **More** contains zoom, Markdown reading width, external editor, file manager and project
    settings. On smaller panels, secondary actions use icons. After a comment is deleted,
    the Undo offer appears below the bar.
@@ -241,7 +241,9 @@ the document.
     in a read-only view for the tour. **Improve the document** there puts the notes into
     the task's prompt. A plan is toured whatever its length.
     **Model** in **Tour options** picks what tours run on; it is the same choice as the
-    tour model menus elsewhere and Settings → _Ask about code_.
+    tour model menus elsewhere and Settings → _Ask about code_. **Reasoning** below it sets
+    how hard that model thinks. It is remembered per provider, applies wherever the model
+    does, and is greyed out for a model without levels, such as MiniMax.
     **Check against the code** in **Tour options** has the next tour read the project's
     files as well. It is off until you tick it, and a tour with it is a larger, costlier
     run. What the document says and the code contradicts is then listed in the notes as

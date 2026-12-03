@@ -67,7 +67,7 @@ import { createDocTour } from './tour/create-doc-tour';
 import { DocTourLayer } from './tour/DocTourLayer';
 import { TourRoute } from './tour/TourRoute';
 import { TourCodeCheck } from './tour/TourCodeCheck';
-import { TourModelSelect } from './tour/TourModelSelect';
+import { TourEffortSelect, TourModelSelect } from './tour/TourModelSelect';
 import { AttentionLine } from './AttentionLine';
 import { InlineReview } from './InlineReview';
 import { ToolbarPopover } from './ToolbarPopover';
@@ -605,6 +605,7 @@ function DocumentPane(props: {
                 {() => (
                   <>
                     <TourModelSelect />
+                    <TourEffortSelect />
                     <TourCodeCheck tour={tour} />
                   </>
                 )}
