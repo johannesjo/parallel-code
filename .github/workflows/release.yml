@@ -84,6 +84,13 @@ jobs:
 
       - run: npm ci
 
+      # npm installs only the runner's own voice engine binary; the universal
+      # app needs the Intel one too.
+      - name: Add both Mac voice engine binaries
+        run: |
+          v=$(node -p "require('./package.json').dependencies['sherpa-onnx-node']")
+          npm install --no-save --force --ignore-scripts "sherpa-onnx-darwin-x64@$v" "sherpa-onnx-darwin-arm64@$v"
+
       - name: Build, sign, and publish
         env:
           NODE_OPTIONS: '--max-old-space-size=4096'

@@ -280,6 +280,12 @@ const ALLOWED_CHANNELS = new Set([
   'super_productivity_plan_for_today',
   'super_productivity_consume_pending_open',
   'super_productivity_open_task_requested',
+  'voice_status',
+  'voice_download',
+  'voice_cancel_download',
+  'voice_remove',
+  'voice_speak',
+  'voice_transcribe',
 ]);
 
 function isAllowedChannel(channel) {

@@ -18,6 +18,7 @@ import { stopAllTaskScreens } from './ipc/task-screens.js';
 import { removeAllCanvasConfigs } from './mcp/canvas-config.js';
 import { stopAllPlanWatchers } from './ipc/plans.js';
 import { stopAllDocumentWork } from './documents/register.js';
+import { stopVoice } from './voice/register.js';
 import { verificationRunner } from './ipc/verify.js';
 import { IPC } from './ipc/channels.js';
 import { gateIpcHandlersOn, resolveLoginShellEnv } from './login-env.js';
@@ -357,6 +358,7 @@ app.on('will-quit', () => {
   stopAgentHookRuntime();
   stopAllPlanWatchers();
   stopAllDocumentWork();
+  stopVoice();
 });
 
 // "Keep them alive in the background" hides the window; without this the dock

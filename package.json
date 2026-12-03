@@ -80,6 +80,7 @@
     "node-pty": "^1.1.0",
     "parse5": "^7.3.0",
     "qrcode": "^1.5.4",
+    "sherpa-onnx-node": "2.0.3",
     "shiki": "^4.0.2",
     "solid-js": "^1.9.18",
     "three": "^0.187.0",
@@ -154,6 +155,7 @@
     ],
     "asarUnpack": [
       "**/node-pty/**",
+      "**/sherpa-onnx-*/**",
       "dist-electron/mcp-server.cjs"
     ],
     "extraResources": [
@@ -201,11 +203,11 @@
       "category": "public.app-category.developer-tools",
       "hardenedRuntime": true,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Parallel Code needs microphone access for voice input in terminal sessions."
+        "NSMicrophoneUsageDescription": "Parallel Code needs microphone access for voice input in terminal sessions and spoken questions in tours."
       },
       "gatekeeperAssess": false,
       "notarize": true,
-      "x64ArchFiles": "Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/**",
+      "x64ArchFiles": "Contents/Resources/app.asar.unpacked/node_modules/{node-pty/prebuilds,sherpa-onnx-darwin-*}/**",
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist"
     }

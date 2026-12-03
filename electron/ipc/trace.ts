@@ -50,6 +50,9 @@ const NEVER_SAFE: ReadonlySet<string> = new Set<string>([
   IPC.CheckPathExists,
   IPC.ResolveProjectDockerfile,
   IPC.BuildDockerImage,
+  // Narration text and recordings of the user's voice.
+  IPC.VoiceSpeak,
+  IPC.VoiceTranscribe,
 ]);
 
 for (const ch of NEVER_SAFE) {
