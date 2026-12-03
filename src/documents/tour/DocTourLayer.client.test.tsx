@@ -37,6 +37,10 @@ const microphone = vi.hoisted(() => ({
 vi.mock('../../voice/microphone', () => ({ createMicrophone: () => microphone }));
 vi.mock('../../store/store', async () => {
   const { createStore } = await import('solid-js/store');
+  const { createSignal } = await import('solid-js');
+  // A signal behind the flag, so a test can switch voice tours off mid-tour.
+  const [enabled, setEnabled] = createSignal(false);
+  Object.defineProperty(voiceSetting, 'enabled', { get: enabled, set: setEnabled });
   const [store] = createStore({
     askCodeProvider: 'minimax',
     agentEnvFiles: {},
@@ -503,6 +507,64 @@ describe('a tour on the document', () => {
     await answer(card({ title: 'Files would clash', say: 'Whole files overwrite each other.' }));
     expect(title()).toBe('Files would clash');
     await vi.waitFor(() => expect(spoken()).toContain('Whole files overwrite each other.'));
+  });
+
+  it('falls silent and turns the microphone off when voice tours are switched off mid-tour', async () => {
+    voiceSetting.enabled = true;
+    vi.mocked(invoke).mockImplementation((channel) =>
+      channel === IPC.VoiceSpeak
+        ? // Speech still being voiced, so the guide stays mid-narration.
+          new Promise(() => undefined)
+        : Promise.resolve(
+            channel === IPC.VoiceStatus
+              ? { state: 'ready', downloadedBytes: 0, totalBytes: 115_000_000 }
+              : undefined,
+          ),
+    );
+    disposers.push(() => vi.mocked(invoke).mockImplementation(() => Promise.resolve()));
+    await startTour();
+    button('Play narration').click();
+    await vi.waitFor(() => button('Pause narration'));
+    voiceSetting.enabled = false;
+    voiceSetting.enabled = true;
+    expect(button('Play narration')).toBeTruthy();
+
+    press('v');
+    await vi.waitFor(() => expect(microphone.start).toHaveBeenCalled());
+    voiceSetting.enabled = false;
+    expect(microphone.cancel).toHaveBeenCalled();
+  });
+
+  it('drops a spoken question when the reader moved to another stop before it was heard', async () => {
+    voiceSetting.enabled = true;
+    let hear: (text: string) => void = () => undefined;
+    vi.mocked(invoke).mockImplementation((channel) =>
+      channel === IPC.VoiceTranscribe
+        ? new Promise((resolve) => (hear = resolve))
+        : Promise.resolve(
+            {
+              [IPC.VoiceStatus]: { state: 'ready', downloadedBytes: 0, totalBytes: 115_000_000 },
+              [IPC.VoiceSpeak]: { samples: new Float32Array(), sampleRate: 22_050 },
+            }[channel as string],
+          ),
+    );
+    disposers.push(() => vi.mocked(invoke).mockImplementation(() => Promise.resolve()));
+    await startTour();
+    const asked = prompts().length;
+    press('v');
+    await vi.waitFor(() => expect(microphone.start).toHaveBeenCalled());
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1_000);
+    disposers.push(() => clock.mockRestore());
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'v' }));
+    await vi.waitFor(() => expect(microphone.stop).toHaveBeenCalled());
+    const first = title();
+    press('ArrowRight');
+    expect(title()).not.toBe(first);
+
+    hear('Why not whole files?');
+    await flush();
+    expect(prompts()).toHaveLength(asked);
+    expect(balloon().textContent).toContain("You moved on, so the question wasn't sent.");
   });
 
   it('offers the one-time download when Play finds no voice on this machine', async () => {

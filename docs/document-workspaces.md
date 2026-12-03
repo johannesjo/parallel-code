@@ -280,7 +280,7 @@ the document.
     Hold V or the mic button beside the Ask field to ask out loud; the question goes
     about the picked passage when there is one, as a typed question does, and its
     answer is read aloud before the guide waits. Picking a passage, typing, opening
-    the notes, a dialog or leaving the document stops the voice. Speech and listening
+    the notes, leaving the document or switching voice tours off stops the voice. Speech and listening
     run on this computer after a one-time download; see [features.md](features.md).
 
 ### How it works

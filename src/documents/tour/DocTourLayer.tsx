@@ -56,6 +56,18 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
   const { player: voice, talk } = tourVoice;
   // An agent's played tour has no spoken script yet, so it has no voice for now.
   const voiced = () => store.voiceToursEnabled && !props.tour.played;
+  // Switched off in Settings mid-tour: the voice and the microphone stop with their controls.
+  createEffect(
+    on(
+      voiced,
+      (isOn) => {
+        if (isOn) return;
+        voice.pause();
+        talk.cancel();
+      },
+      { defer: true },
+    ),
+  );
 
   /** A click on a passage puts it, or the words selected in it, up for a question. */
   function onDocumentClick(event: MouseEvent): void {

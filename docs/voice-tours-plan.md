@@ -71,8 +71,9 @@ narration starts at the current stop.
 button turns into Pause in the same space, so nothing moves. A short pause follows each stop before
 the tour moves to the next, so it plays like a presentation. ← and → still move along the stops;
 narration jumps with them and goes on playing. Picking a passage, opening the notes or typing in the
-Ask field pauses. At the last stop the voice stops; the tour stays open. Closing the tour, switching
-task or opening a dialog stops the sound at once. A played agent tour (one replayed from a card)
+Ask field pauses. At the last stop the voice stops; the tour stays open. Closing the tour, leaving
+the document or switching voice tours off stops the sound at once; a dialog such as Settings does
+not. A played agent tour (one replayed from a card)
 shows no Play button for now. P toggles Play from the keyboard. Play and Pause sit in the balloon's
 head; the line below the stop is reserved once it has been shown, so later lines never move the
 balloon.
@@ -155,7 +156,8 @@ once to start and again to send; Escape drops the question.
 ### Player (`src/voice/create-voice-player.ts`)
 
 - It is created inside `DocTourLayer`, which exists only while the tour is on screen, so leaving
-  the page or opening a dialog disposes it and stops the sound.
+  the page disposes it and stops the sound. Switching voice tours off pauses it and turns the
+  microphone off.
 - It talks to the tour through a small adapter, not the shared controller directly, because the
   on-page tour has its own state: `shownNode`, `isOnStop` (no pick, notes closed), `advance`
   (`navigate(step + 1)`; from an answer this goes to the next stop, not to a sibling answer) and
@@ -184,7 +186,8 @@ once to start and again to send; Escape drops the question.
 - The "Let me check that" lines (three variants) are synthesized on the press, while the reader is
   still talking, cached, and played from memory once the question is sent, so they start at once.
 - The mic button: hold to talk, or a short click starts and the next click sends (keyboard
-  activation toggles too). Escape drops a question being recorded or worked out.
+  activation toggles too). Escape drops a question being recorded or worked out; so does moving
+  to another stop before the words are worked out, since the question was about the stop left.
 - The microphone permission is already granted for audio only (`electron/main.ts`). The macOS
   `NSMicrophoneUsageDescription` text already names spoken questions in tours.
 
@@ -283,4 +286,9 @@ The later runs (Joe onwards) ran while the machine was busy, so their load times
   entries works; a second dictionary file is not accepted.
 - **Licences**: sherpa-onnx v2 no longer uses espeak-ng (GPL), and the chosen files contain none.
   The Joe voice and its base model are CC0; Moonshine's English models are MIT.
-- **Not yet measured**: macOS and Windows, packaged builds, microphone start-up time.
+- **Built app (Linux, unpackaged, headless Electron)**: with the models in `userData/voice`, the
+  first `voice_speak` of a 3.6 s sentence returns in 1.4–1.6 s including engine start; a voiced
+  question resampled to 16 kHz comes back from `voice_transcribe` as "Why does every task get its
+  own work tree?" in 0.5–0.7 s. The provider's answer time, still unmeasured (step 6), dominates.
+- **Not yet measured**: macOS and Windows, packaged builds, microphone start-up time, a real
+  microphone.

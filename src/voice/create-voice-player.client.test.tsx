@@ -85,6 +85,7 @@ function setup(options: Options = {}) {
     setIndex,
     setOnStop,
     out,
+    engine,
     spoken,
     played,
     finishClip,
@@ -195,6 +196,14 @@ describe('createVoicePlayer', () => {
     await done;
     expect(t.player.line()).toEqual({ kind: 'failed', totalBytes: 115e6 });
     expect(t.played).toEqual([]);
+    t.dispose();
+  });
+
+  it('says the voice is still downloading when a download started elsewhere is running', async () => {
+    const t = setup({ state: 'downloading' });
+    t.engine.download.mockRejectedValueOnce(new Error('The voice is already downloading.'));
+    await t.player.download(115e6);
+    expect(t.player.line()).toEqual({ kind: 'message', text: 'The voice is still downloading.' });
     t.dispose();
   });
 

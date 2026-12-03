@@ -167,7 +167,10 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
       await options.engine.download((bytes) => setLine({ kind: 'downloading', bytes, totalBytes }));
     } catch (err) {
       warn('voice', `Voice download failed: ${errMessage(err)}`);
-      setLine({ kind: 'failed', totalBytes });
+      // One started from Settings may still be running or already done: only a missing voice failed.
+      const problem = await voiceProblem();
+      if (!problem) return play();
+      setLine(problem.kind === 'offer' ? { kind: 'failed', totalBytes } : problem);
       return;
     }
     setLine(null);

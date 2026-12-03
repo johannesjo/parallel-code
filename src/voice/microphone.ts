@@ -42,13 +42,23 @@ export function createMicrophone(): Recorder {
 
   return {
     start: async () => {
-      stream = await navigator.mediaDevices.getUserMedia({
+      const live = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
       });
-      chunks = [];
-      recorder = new MediaRecorder(stream);
-      recorder.ondataavailable = (event) => chunks.push(event.data);
-      recorder.start();
+      stream = live;
+      try {
+        // Each recording fills its own list: a dropped one's late data cannot reach the next.
+        const clip: Blob[] = [];
+        const next = new MediaRecorder(live);
+        next.ondataavailable = (event) => clip.push(event.data);
+        next.start();
+        recorder = next;
+        chunks = clip;
+      } catch (err) {
+        // Access was granted but recording could not begin: the microphone must not stay on.
+        release();
+        throw err;
+      }
     },
     stop: async () => {
       const active = recorder;

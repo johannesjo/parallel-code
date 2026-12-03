@@ -2,13 +2,18 @@ import { findNode } from '../../lib/tour-tree';
 import { store } from '../../store/store';
 import { createAudioOut } from '../../voice/audio-out';
 import { createPushToTalk, type PushToTalk } from '../../voice/create-push-to-talk';
-import { createVoicePlayer, type VoicePlayer } from '../../voice/create-voice-player';
+import {
+  createVoicePlayer,
+  type VoiceLine,
+  type VoicePlayer,
+} from '../../voice/create-voice-player';
 import { createMicrophone } from '../../voice/microphone';
 import { downloadVoice, speakText, transcribeClip, voiceStatus } from '../../voice/voice-api';
 import type { DocTour } from './create-doc-tour';
 
 /** The key held to ask by voice. */
 export const TALK_KEY = 'v';
+const MOVED_ON: VoiceLine = { kind: 'message', text: "You moved on, so the question wasn't sent." };
 
 /** The tour's voice: the narrator and the reader's way to ask it something out loud. */
 export interface TourVoice {
@@ -53,18 +58,27 @@ export function createTourVoice(tour: () => DocTour): TourVoice {
     if (shown && !findNode(before, shown.id)) player.readAnswer();
   }
 
+  const canTalk = () =>
+    Boolean(c().currentNode()) && tour().view() === 'stops' && c().canAsk() && !c().asking();
+  // The card a spoken question is about: the one on screen when the key went down.
+  let askedOn: string | undefined;
+
   const talk = createPushToTalk({
     recorder: createMicrophone(),
     transcribe: transcribeClip,
-    canTalk: () =>
-      Boolean(c().currentNode()) && tour().view() === 'stops' && c().canAsk() && !c().asking(),
+    canTalk,
     onPress: async () => {
+      askedOn = c().currentNode()?.id;
       player.pause();
       if (!(await player.readyToListen())) return false;
       player.prepareAck();
       return true;
     },
-    onHeard: (question) => void askAloud(question),
+    onHeard: (question) => {
+      // Moved on while the words were worked out: the question was about the card left behind.
+      if (c().currentNode()?.id !== askedOn || !canTalk()) return player.show(MOVED_ON);
+      void askAloud(question);
+    },
     show: player.show,
     key: TALK_KEY,
   });
