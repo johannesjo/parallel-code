@@ -724,14 +724,16 @@ function mountPlanTask() {
   });
   const container = document.createElement('div');
   document.body.append(container);
-  dispose = render(() => <TaskPanel task={task} isActive />, container);
+  const [active, setActive] = createSignal(true);
+  dispose = render(() => <TaskPanel task={task} isActive={active()} />, container);
   return {
     setTask,
+    setActive,
     container,
     // Collapsing a task unmounts its panel; expanding it mounts a fresh one.
     remount: () => {
       dispose?.();
-      dispose = render(() => <TaskPanel task={task} isActive />, container);
+      dispose = render(() => <TaskPanel task={task} isActive={active()} />, container);
     },
     click: (selector: string) =>
       expectDefined(container.querySelector<HTMLButtonElement>(selector)).click(),
@@ -811,6 +813,35 @@ it('switches a plan tour between the page and cards, and remembers the choice', 
   expect(channels).toHaveLength(1);
 });
 
+// A clicked notification switches tasks under an open tour, which must not then cover the next task.
+it("hides a task's tour while another task is on screen and brings it back on return", async () => {
+  const { click, pageTour, setActive, container } = mountPlanTask();
+  const cards = () =>
+    container.querySelector<HTMLElement>('.test-understanding-focus')?.parentElement?.dataset;
+
+  click('.test-plan-tour');
+  await pageTour();
+  await flush();
+  finishTourStream();
+  await flush();
+  click('.test-plan-tour');
+  expect((await pageTour()).open).toBe('true');
+
+  setActive(false);
+  expect(container.querySelector('.test-page-tour')).toBeNull();
+  setActive(true);
+  expect((await pageTour()).open).toBe('true');
+
+  // The same tour shown as cards follows its task too.
+  click('.test-page-tour-cards');
+  expect(cards()?.open).toBe('true');
+  setActive(false);
+  // Closed, not gone: the cards keep the reader's notes for the way back.
+  expect(cards()?.open).toBe('false');
+  setActive(true);
+  expect(cards()?.open).toBe('true');
+});
+
 it('reports a failed tour without opening it', async () => {
   const { click, tourState, pageTour } = mountPlanTask();
 
@@ -850,6 +881,29 @@ it('opens a tour the agent published and keeps it reachable after closing', () =
   click('.test-agent-tour');
   expect(tourState().open).toBe('true');
   expect(tourState().gist).toBe('Retries hide the failure');
+});
+
+it('keeps a tour the agent published while its task is off screen until the task is back', () => {
+  const card = { label: 'KEY DECISION', title: 'One idea', body: 'Body text.' };
+  const payload = { subject: 'the retry bug', gist: card, cards: [card] };
+  const { setTask, setActive, tourState, click, container } = mountPlanTask();
+  const page = () => container.querySelector<HTMLElement>('.test-page-tour')?.dataset;
+
+  setActive(false);
+  setTask('agentTour', { revision: 1, payload });
+  // The reader is on another task: a tour over it would belong to the wrong one.
+  expect(tourState().open).toBe('false');
+  setActive(true);
+  expect(tourState().open).toBe('true');
+  expect(tourState().subject).toBe('the retry bug');
+
+  // Played on its own page, it follows its task the same way.
+  click('.test-understanding-focus');
+  expect(page()?.open).toBe('true');
+  setActive(false);
+  expect(page()).toBeUndefined();
+  setActive(true);
+  expect(page()?.open).toBe('true');
 });
 
 it('plays an agent tour on its own page when switched there, and opens it there next time', () => {

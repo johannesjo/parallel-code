@@ -1389,10 +1389,12 @@ export function TaskPanel(props: TaskPanelProps) {
         worktreePath={props.task.worktreePath}
         onTakeTour={openPlanTour}
       />
-      {/* Above the plan viewer and a fullscreen canvas, so a tour started from either stacks on top. */}
+      {/* Above the plan viewer and a fullscreen canvas, so a tour started from either stacks on top.
+          A clicked notification or an agent's tour can change the task under a tour, and a tour
+          covers the whole window, so it shows only while its task is active and keeps its place. */}
       <UnderstandingTourDialog
         tour={understanding}
-        open={understandingOpen() && !agentTourFocus()}
+        open={understandingOpen() && !agentTourFocus() && props.isActive}
         onClose={() => setUnderstandingOpen(false)}
         worktreePath={props.task.worktreePath}
         onReference={(reference) => {
@@ -1414,7 +1416,7 @@ export function TaskPanel(props: TaskPanelProps) {
         }
         zIndex={1450}
       />
-      <Show when={agentTourPage.toured()}>
+      <Show when={agentTourPage.toured() && props.isActive}>
         <TaskTourDialog
           host={agentTourPage}
           onCardView={() => setAgentTourFocus(false)}
@@ -1426,21 +1428,24 @@ export function TaskPanel(props: TaskPanelProps) {
         <Show
           when={store.docTourCards}
           fallback={
-            <TaskTourDialog
-              host={docTour}
-              onImprove={(request) => {
-                // The prompt lies behind the plan viewer too, when the tour was started in it.
-                setPlanFullscreen(false);
-                referenceTourCard(props.task.id, request);
-              }}
-              onCardView={() => setDocTourCards(true)}
-              zIndex={1450}
-            />
+            <Show when={props.isActive}>
+              <TaskTourDialog
+                host={docTour}
+                onImprove={(request) => {
+                  // The prompt lies behind the plan viewer too, when the tour was started in it.
+                  setPlanFullscreen(false);
+                  referenceTourCard(props.task.id, request);
+                }}
+                onCardView={() => setDocTourCards(true)}
+                zIndex={1450}
+              />
+            </Show>
           }
         >
+          {/* Closed, not unmounted, while away: the cards keep the reader's notes. */}
           <UnderstandingTourDialog
             tour={docTour.tour.controller}
-            open={docTour.tour.active()}
+            open={docTour.tour.active() && props.isActive}
             onClose={() => docTour.tour.stop()}
             worktreePath={props.task.worktreePath}
             onReference={(reference) => {
