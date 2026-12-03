@@ -17,6 +17,7 @@ import {
   store,
   retryCloseTask,
   activateTaskFromPointer,
+  setActiveTask,
   uncollapseTask,
   setActiveAgent,
   clearInitialPrompt,
@@ -52,6 +53,7 @@ import { DiffViewerDialog } from './DiffViewerDialog';
 import type { ChangesLink } from './file-link-menu';
 import { PlanViewerDialog } from './PlanViewerDialog';
 import { EditProjectDialog } from './EditProjectDialog';
+import { DialogsHiddenContext } from './Dialog';
 import { TaskTitleBar } from './TaskTitleBar';
 import { TaskBranchInfoBar } from './TaskBranchInfoBar';
 import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
@@ -1057,7 +1059,8 @@ export function TaskPanel(props: TaskPanelProps) {
     content: () => canvasEl,
   };
 
-  return (
+  // A thunk, so the column is built inside the provider below and its dialogs see it.
+  const column = () => (
     <div
       ref={panelRef}
       class="task-column"
@@ -1461,5 +1464,14 @@ export function TaskPanel(props: TaskPanelProps) {
         </Show>
       </Show>
     </div>
+  );
+
+  // A notification or review can switch tasks under an open dialog; this
+  // task's dialogs then hide, keeping their state, until it is active again.
+  const revealTask = () => setActiveTask(props.task.id);
+  return (
+    <DialogsHiddenContext.Provider value={{ hidden: () => !props.isActive, reveal: revealTask }}>
+      {column()}
+    </DialogsHiddenContext.Provider>
   );
 }

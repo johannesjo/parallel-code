@@ -7,6 +7,7 @@ import { TaskPanel } from './TaskPanel';
 import { IPC } from '../../electron/ipc/channels';
 import type { ChangedFile, CommitInfo } from '../ipc/types';
 import { invoke } from '../lib/ipc';
+import { topDialog } from '../lib/dialog-stack';
 import {
   store,
   uncollapseTask,
@@ -164,7 +165,23 @@ vi.mock('./cards/CardsPane', () => ({ CardsPane: () => <div class="test-cards-pa
 vi.mock('./PromptInput', () => ({
   PromptInput: () => <textarea class="test-prompt" value="Draft" />,
 }));
-vi.mock('./CloseTaskDialog', () => ({ CloseTaskDialog: () => null }));
+// A real Dialog with state of its own: a typed note and work it has started.
+vi.mock('./CloseTaskDialog', async () => {
+  const { Dialog } = await import('./Dialog');
+  return {
+    CloseTaskDialog: (props: { open: boolean; onDone: () => void }) => {
+      const [running, setRunning] = createSignal(false);
+      return (
+        <Dialog open={props.open} onClose={() => props.onDone()} ariaLabel="Close task">
+          <textarea class="test-close-note" />
+          <button class="test-close-start" onClick={() => setRunning(true)}>
+            {running() ? 'Running' : 'Start'}
+          </button>
+        </Dialog>
+      );
+    },
+  };
+});
 vi.mock('./FinishDialog', () => ({
   FinishDialog: (props: ComponentProps<typeof FinishDialog>) => (
     <Show when={props.open}>
@@ -1378,4 +1395,69 @@ it('keeps an open Finish as it is when Finish is asked for again', () => {
   // Such as "Open review" on a review notice: the dialog keeps what the user set in it.
   pending.set({ type: 'finish', taskId: 'task' });
   expect(cleanup()).toBe('true');
+});
+
+function renderDialogTask() {
+  const task: Task = {
+    id: 'task',
+    name: 'Task',
+    projectId: 'project',
+    agentIds: ['agent'],
+    shellAgentIds: [],
+    notes: '',
+    gitIsolation: 'none',
+    branchName: '',
+    worktreePath: '/tmp/task',
+    lastPrompt: '',
+  };
+  onTestFinished(() => setActiveTask('other-task'));
+  const container = document.createElement('div');
+  document.body.append(container);
+  dispose = render(
+    () => <TaskPanel task={task} isActive={store.activeTaskId === 'task'} />,
+    container,
+  );
+}
+const dialogOverlay = () => expectDefined(document.querySelector<HTMLElement>('.dialog-overlay'));
+const closeNote = () =>
+  expectDefined(document.querySelector<HTMLTextAreaElement>('.test-close-note'));
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+it("hides a task's open dialog while another task is active and restores it on return", async () => {
+  setActiveTask('task');
+  renderDialogTask();
+  pending.set({ type: 'close', taskId: 'task' });
+  const start = () => expectDefined(document.querySelector<HTMLButtonElement>('.test-close-start'));
+  closeNote().value = 'Typed before the switch';
+  start().click();
+  closeNote().focus();
+
+  // Such as a notification click: another task becomes active under the dialog.
+  setActiveTask('other-task');
+  expect(dialogOverlay().hidden).toBe(true);
+  expect(dialogOverlay().style.display).toBe('none');
+  expect(topDialog()).toBeNull();
+  // Escape belongs to the task now shown, not to the hidden dialog.
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await nextFrame();
+  expect(document.querySelector('.test-close-note')).not.toBeNull();
+
+  setActiveTask('task');
+  expect(dialogOverlay().hidden).toBe(false);
+  expect(dialogOverlay().style.display).toBe('flex');
+  expect(topDialog()).not.toBeNull();
+  expect(closeNote().value).toBe('Typed before the switch');
+  expect(start().textContent).toBe('Running');
+  // Focus left with the hidden dialog; returning gives it back to the note.
+  (document.activeElement as HTMLElement | null)?.blur();
+  await nextFrame();
+  expect(document.activeElement).toBe(closeNote());
+});
+
+it('brings a background task forward when one of its dialogs opens', () => {
+  renderDialogTask();
+  // Such as Finish in a column beside the active one, whose click never activates it.
+  pending.set({ type: 'close', taskId: 'task' });
+  expect(store.activeTaskId).toBe('task');
+  expect(dialogOverlay().hidden).toBe(false);
 });

@@ -113,12 +113,13 @@ export function registerJumpToTaskShortcuts(handler: (index: number) => void): (
   return () => cleanups.forEach((cleanup) => cleanup());
 }
 
-/** Whether a dialog overlay is currently mounted in the DOM. The Visualizations
+/** Whether a dialog overlay is currently shown. The Visualizations
  *  view counts as one: it covers the workspace, so nothing should act behind it.
  *  Not while focus is in the task it shows beside its page: that is the workspace,
  *  and its terminal must get Escape and the keys it always gets. */
 function isDialogOpen(): boolean {
-  if (document.querySelector('.dialog-overlay') !== null) return true;
+  // A background task's dialogs stay mounted but hidden; they must not block keys.
+  if (document.querySelector('.dialog-overlay:not([hidden])') !== null) return true;
   return (
     document.querySelector('.viz-overlay') !== null &&
     !document.activeElement?.closest('.viz-side-panel')

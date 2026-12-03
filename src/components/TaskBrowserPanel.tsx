@@ -43,7 +43,8 @@ function viewportBounds(el: HTMLElement): BrowserBounds | null {
     return null;
   if (
     document.body.classList.contains('dragging-task') ||
-    document.querySelector('[role="dialog"], [role="menu"]')
+    // A background task's dialog stays mounted under a hidden overlay.
+    document.querySelector(':not([hidden]) > [role="dialog"], [role="menu"]')
   )
     return null;
   const points = [
