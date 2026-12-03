@@ -744,6 +744,29 @@ describe('ChangedFilesList row context menu', () => {
     expect(labels).not.toContain('Open with default app');
   });
 
+  it('offers editing a Markdown or HTML file as a document when document workspaces are on', () => {
+    const labels = (path: string, status?: string) =>
+      changedFileMenuItems({ worktreePath: '/task', path, isDir: false, onDisk: true, status });
+    expect(labels('docs/spec.md').map((i) => i.label)).not.toContain('Edit as document');
+    setStore('documentWorkspacesEnabled', true);
+    try {
+      expect(labels('src/a.ts').map((i) => i.label)).not.toContain('Edit as document');
+      expect(labels('page.HTML').map((i) => i.label)).toContain('Edit as document');
+      const gone = labels('old.md', 'D').find((i) => i.label === 'Edit as document');
+      expect(gone?.disabled).toBe(true);
+      vi.mocked(invoke).mockReturnValue(new Promise(() => {}));
+      labels('docs/spec.md')
+        .find((i) => i.label === 'Edit as document')
+        ?.run?.();
+      expect(invoke).toHaveBeenCalledWith(IPC.OpenQuickEdit, {
+        sourcePath: '/task/docs/spec.md',
+        create: false,
+      });
+    } finally {
+      setStore('documentWorkspacesEnabled', false);
+    }
+  });
+
   it('copies a Windows path with backslashes', async () => {
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });

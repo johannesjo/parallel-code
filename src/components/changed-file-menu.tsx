@@ -1,9 +1,17 @@
 import { isExecutablePath } from '../../electron/shared/executable-path';
+import { editAsDocument } from '../documents/store';
 import { openFileInEditor, revealItemInDir } from '../lib/shell';
 import { store } from '../store/store';
 import type { MoreMenuItem } from './chat/MoreMenu';
-import { copyPath, notifyOnFailure, openWithDefaultApp } from './file-link-menu';
-import { CopyIcon, DiffIcon, ExternalLinkIcon, FolderIcon, PencilIcon } from './icons';
+import { copyPath, fileLinkKind, notifyOnFailure, openWithDefaultApp } from './file-link-menu';
+import {
+  CopyIcon,
+  DiffIcon,
+  DocumentIcon,
+  ExternalLinkIcon,
+  FolderIcon,
+  PencilIcon,
+} from './icons';
 
 export interface ChangedFileMenuOptions {
   worktreePath: string;
@@ -73,6 +81,7 @@ function diskItems(opts: ChangedFileMenuOptions): MoreMenuItem[] {
       ];
   return [
     ...openItems,
+    ...documentItems(opts, absolute, gone),
     {
       label: 'Show in folder',
       icon: <FolderIcon size={14} />,
@@ -81,4 +90,18 @@ function diskItems(opts: ChangedFileMenuOptions): MoreMenuItem[] {
     },
     { label: 'Copy path', icon: <CopyIcon size={14} />, run: () => copyPath(absolute) },
   ];
+}
+
+function documentItems(opts: ChangedFileMenuOptions, absolute: string, gone: boolean) {
+  const kind = fileLinkKind(opts.path);
+  if (opts.isDir || !store.documentWorkspacesEnabled || (kind !== 'markdown' && kind !== 'html')) {
+    return [];
+  }
+  const item: MoreMenuItem = {
+    label: 'Edit as document',
+    icon: <DocumentIcon size={14} />,
+    disabled: gone,
+    run: () => editAsDocument(absolute),
+  };
+  return [item];
 }
