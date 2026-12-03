@@ -106,7 +106,7 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
     const c = props.tour.controller;
     if (event.key === 'ArrowRight' && c.hasNext()) c.next();
     else if (event.key === 'ArrowLeft' && c.hasPrevious()) c.previous();
-    else if (event.key === 'p' && voiced()) voice.toggle();
+    else if (event.key.toLowerCase() === 'p' && voiced()) voice.toggle();
     else return;
     event.preventDefault();
   }

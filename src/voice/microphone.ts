@@ -63,9 +63,12 @@ export function createMicrophone(): Recorder {
     stop: async () => {
       const active = recorder;
       if (!active) return new Float32Array();
-      const stopped = new Promise((resolve) => (active.onstop = resolve));
-      active.stop();
-      await stopped;
+      // A recorder whose input went away has stopped already and reports no second stop.
+      if (active.state !== 'inactive') {
+        const stopped = new Promise((resolve) => (active.onstop = resolve));
+        active.stop();
+        await stopped;
+      }
       release();
       const clip = new Blob(chunks, { type: active.mimeType });
       return toListeningRate(await clip.arrayBuffer());

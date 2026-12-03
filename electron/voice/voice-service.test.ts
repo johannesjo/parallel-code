@@ -110,4 +110,20 @@ describe('createVoiceService', () => {
     await expect(spoken).rejects.toThrow('Voice stopped');
     expect(engines[0].killed).toBe(true);
   });
+
+  it('finishes stopping only once the engine has exited, so its open files can be removed', async () => {
+    const voice = service();
+    voice.speak('Hello.', 1).catch(() => undefined);
+    let stopped = false;
+    const done = voice.stop().then(() => (stopped = true));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stopped).toBe(false);
+    engines[0].crash();
+    await done;
+    expect(stopped).toBe(true);
+  });
+
+  it('finishes stopping at once when no engine is running', async () => {
+    await expect(service().stop()).resolves.toBeUndefined();
+  });
 });

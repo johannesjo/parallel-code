@@ -379,7 +379,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 24px;
+  /* Two lines: the download offer wraps beside its buttons, and what replaces it must not pull the card up. */
+  min-height: 2lh;
   margin-bottom: 10px;
   color: var(--fg-muted);
   font-size: 12.5px;

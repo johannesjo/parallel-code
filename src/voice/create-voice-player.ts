@@ -103,7 +103,8 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
       await options.out.play(speech);
       if (token !== run) return;
     }
-    position = null;
+    // An answer is read once; anything else resumes past its end, so Play in the breath goes on.
+    position = holdAfter === node.id ? null : { id: node.id, sentence: sentences.length };
     if (holdAfter === node.id) return;
     await new Promise((resolve) => setTimeout(resolve, options.pauseMs ?? STOP_PAUSE_MS));
     if (token === run && !options.advance()) stopPlaying();

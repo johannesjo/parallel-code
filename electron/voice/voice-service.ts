@@ -24,8 +24,8 @@ export interface VoiceServiceOptions {
 export interface VoiceService {
   speak(text: string, speed: number): Promise<VoiceSpeech>;
   transcribe(samples: Float32Array): Promise<string>;
-  /** Stops the engine now, failing anything still pending. */
-  stop(): void;
+  /** Stops the engine now, failing anything still pending; resolves once it has exited. */
+  stop(): Promise<void>;
 }
 
 interface Pending {
@@ -35,6 +35,8 @@ interface Pending {
 
 export function createVoiceService(options: VoiceServiceOptions): VoiceService {
   let engine: EngineProcess | null = null;
+  // Resolves when the running engine has exited and let go of its model files.
+  let engineExited: Promise<void> = Promise.resolve();
   let nextId = 1;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   const pending = new Map<number, Pending>();
@@ -47,12 +49,15 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
   function running(): EngineProcess {
     if (engine) return engine;
     const started = options.start();
+    let markExited: () => void = () => undefined;
+    engineExited = new Promise((resolve) => (markExited = resolve));
     started.onMessage((reply) => {
       const p = pending.get(reply.id);
       pending.delete(reply.id);
       p?.resolve(reply);
     });
     started.onExit(() => {
+      markExited();
       // A stale exit (from an engine already replaced) must not fail the new one's work.
       if (engine !== started) return;
       engine = null;
@@ -65,7 +70,7 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
   function armIdleStop(): void {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
-      if (pending.size === 0) stop();
+      if (pending.size === 0) void stop();
     }, options.idleMs);
   }
 
@@ -87,12 +92,14 @@ export function createVoiceService(options: VoiceServiceOptions): VoiceService {
     return result;
   }
 
-  function stop(): void {
+  function stop(): Promise<void> {
     clearTimeout(idleTimer);
     const current = engine;
     engine = null;
     failAll();
-    current?.kill();
+    if (!current) return Promise.resolve();
+    current.kill();
+    return engineExited;
   }
 
   return {

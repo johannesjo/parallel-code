@@ -466,6 +466,13 @@ describe('a tour on the document', () => {
     expect(button('Play narration').disabled).toBe(false);
   });
 
+  it('starts narration from the keyboard with Caps Lock on, too', async () => {
+    voiceSetting.enabled = true;
+    await startTour();
+    press('P');
+    await vi.waitFor(() => button('Pause narration'));
+  });
+
   it('offers no Play and no asking by voice while voice tours are off', async () => {
     await startTour();
     expect(() => button('Play narration')).toThrow();

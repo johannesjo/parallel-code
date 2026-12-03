@@ -105,10 +105,11 @@ once to start and again to send; Escape drops the question.
 ### Engine process (`electron/voice/`)
 
 - `voice-engine.ts` runs in a `utilityProcess`, straight from the compiled `dist-electron` output
-  (no bundling). It loads sherpa-onnx lazily and answers `load`, `speak(text, speed)` returning
-  `{samples: Float32Array, sampleRate}`, `transcribe(pcm)` returning text, and `unload`. It works on
-  one job at a time; a transcription goes ahead of queued speech, so a question never waits behind
-  narration.
+  (no bundling). It loads each model on first use and answers `speak(text, speed)` returning
+  `{samples: Float32Array, sampleRate}` and `transcribe(samples)` returning text. Jobs run as they
+  arrive rather than in a queue, so a question never waits behind narration. Speech for a stop the
+  reader already left still finishes, because sherpa-onnx cannot cancel a job in progress; measured,
+  it costs the stop on screen little (§7).
 - `voice-service.ts` in the main process starts the engine on the first request, restarts it after
   a crash on the next request, and stops it after 2 minutes idle to free its memory.
 - IPC (manifest, preload allowlist, `src/lib/ipc.ts`): `voice_status`, `voice_download`
@@ -132,8 +133,7 @@ once to start and again to send; Escape drops the question.
   `userData/voice/<name>.partial` through Electron's `net.fetch` (which honours the system proxy)
   and is hashed while streaming. Only a matching hash is renamed into place; anything else is
   deleted. On start, leftover `.partial` files are removed.
-- After the dictionary arrives, a merged copy with the extra developer words is written next to
-  it (the engine accepts only one dictionary file).
+- The dictionary is used as downloaded; `pronounce.ts` covers the words it lacks.
 - **Remove** in Settings deletes the folder. Status is one of `missing`, `downloading` or `ready`;
   a failed download is reported to the caller that started it, which shows **Retry**.
 
@@ -165,8 +165,8 @@ once to start and again to send; Escape drops the question.
 - It splits a script into sentences and synthesizes them one at a time: the next sentence while the
   current one plays. It plays through WebAudio. There is no speech queue: a run token makes every
   newer change win.
-- A newer change always wins: navigating, asking or closing cancels pending synthesis and stops the
-  sound. Pause remembers the sentence and Play resumes there. Pressing V pauses; the answer is
+- A newer change always wins: navigating, asking or closing stops the sound, and speech still being
+  voiced for an earlier stop is dropped when it arrives. Pause remembers the sentence and Play resumes there. Pressing V pauses; the answer is
   read once and the guide then waits on it (Play stays on, so → narrates the next stop).
 - The answer is the card the question added: the tour's tree is captured before asking, and only a
   shown card that was not in it is read. A reader who moved elsewhere meanwhile is not read to.
@@ -234,9 +234,10 @@ Each step lands on its own; each check must pass before the next step starts.
    of 10 questions written into §7. If the median is over 8 s, try a faster model for spoken
    answers before calling the feature done.
 
-An opt-in suite (`VOICE_E2E=1`, skipped by default like the PTY suites) runs the real engine
-against the downloaded models: it speaks a sentence, transcribes the result, and expects the words
-back.
+The real engine was checked by hand against the downloaded models, in the built app and in the
+packaged Linux build (§7): it speaks a sentence, transcribes the result and gets the words back. An
+opt-in suite (`VOICE_E2E=1`, skipped by default like the PTY suites) that repeats this is a
+follow-up.
 
 ## 5. Risks
 
@@ -290,5 +291,10 @@ The later runs (Joe onwards) ran while the machine was busy, so their load times
   first `voice_speak` of a 3.6 s sentence returns in 1.4–1.6 s including engine start; a voiced
   question resampled to 16 kHz comes back from `voice_transcribe` as "Why does every task get its
   own work tree?" in 0.5–0.7 s. The provider's answer time, still unmeasured (step 6), dominates.
-- **Not yet measured**: macOS and Windows, packaged builds, microphone start-up time, a real
+- **Overlapping speech (built app)**: a stop's sentence took 0.10 s alone and 0.27 s while four
+  stale sentences were still being voiced; all five transcribed back intact.
+- **Packaged Linux build**: the engine starts from inside `app.asar` with its native files
+  unpacked, voices a 2.6 s sentence in 0.94 s including start-up, and the transcription returns
+  the words.
+- **Not yet measured**: macOS and Windows packaged builds, microphone start-up time, a real
   microphone.

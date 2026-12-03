@@ -126,7 +126,8 @@ export function registerVoiceHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.VoiceCancelDownload, () => cancelDownload());
   ipcMain.handle(IPC.VoiceRemove, async () => {
     await cancelDownload();
-    voice.stop();
+    // After the exit: Windows refuses to delete model files the engine still has open.
+    await voice.stop();
     await removeVoiceModels(voiceDir());
   });
   ipcMain.handle(IPC.VoiceSpeak, (_e, args) => {
@@ -141,5 +142,5 @@ export function registerVoiceHandlers(win: BrowserWindow): void {
 /** Stops the engine process; called when the app quits. */
 export function stopVoice(): void {
   download?.controller.abort();
-  voice.stop();
+  void voice.stop();
 }

@@ -16,6 +16,7 @@ interface Options {
   state?: VoiceModelState;
   speakFails?: boolean;
   downloadFails?: boolean;
+  pauseMs?: number;
 }
 
 /** A player over a fake tour, engine and speaker; clips play until the test ends them. */
@@ -68,7 +69,7 @@ function setup(options: Options = {}) {
       engine,
       out,
       speed: () => 1,
-      pauseMs: 0,
+      pauseMs: options.pauseMs ?? 0,
     }),
   }));
   /** Lets the clip on show finish, as if it had played to its end. */
@@ -139,6 +140,22 @@ describe('createVoicePlayer', () => {
     expect(t.out.stop).toHaveBeenCalled();
     t.player.toggle();
     await vi.waitFor(() => expect(t.played).toEqual(['Stop 0 one.', 'Stop 0 two.', 'Stop 0 two.']));
+    t.dispose();
+  });
+
+  it('plays on at the next stop when paused in the breath after a stop was read', async () => {
+    const t = setup({ pauseMs: 50 });
+    t.player.toggle();
+    await vi.waitFor(() => expect(t.played).toEqual(['Stop 0 one.']));
+    t.finishClip();
+    await vi.waitFor(() => expect(t.played).toEqual(['Stop 0 one.', 'Stop 0 two.']));
+    t.finishClip();
+    // Past the last sentence, inside the breath before the tour moves on.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    t.player.toggle();
+    t.player.toggle();
+    await vi.waitFor(() => expect(t.played).toHaveLength(3));
+    expect(t.played.at(-1)).toBe('Stop 1 one.');
     t.dispose();
   });
 

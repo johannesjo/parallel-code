@@ -17,6 +17,12 @@ class FakeRecorder {
     this.state = 'recording';
   }
   stop(): void {
+    // As the browser does: stopping a recorder that already stopped does nothing.
+    if (this.state === 'inactive') return;
+    this.end();
+  }
+  /** Stops recording and reports it, as the browser does when the input goes away. */
+  end(): void {
     this.state = 'inactive';
     queueMicrotask(() => this.onstop?.());
   }
@@ -79,4 +85,18 @@ it('keeps what a dropped question picked up out of the next question', async () 
   asked?.say('new');
   await microphone.stop();
   expect(decoded).toBe('new');
+});
+
+it('hands over what it heard when the recording already ended on its own', async () => {
+  stubAudio(FakeRecorder);
+  const microphone = createMicrophone();
+  await microphone.start();
+  const [recorder] = FakeRecorder.made;
+  recorder?.say('half a question');
+  // The microphone was unplugged before the reader let go.
+  recorder?.end();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await microphone.stop();
+  expect(decoded).toBe('half a question');
+  expect(track.stop).toHaveBeenCalled();
 });
