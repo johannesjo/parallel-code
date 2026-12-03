@@ -6,6 +6,7 @@ import { AGENT_HOOK_STALE_MS, getAgentHookStatus, type AgentHookStatus } from '.
 import { scrollTaskIntoView } from './focused-panel';
 import { setActiveTask } from './navigation';
 import { collapseTask, uncollapseTask } from './tasks';
+import { closeVizSidePanel } from './visualizations';
 import { getPrChecks } from './pr-checks-state';
 import { getCoordinatorChildren, sortByProjectGroup } from './sidebar-order';
 import { getTaskOpenQuestions, isAgentIdle, type TaskOpenQuestion } from './taskStatus';
@@ -223,6 +224,8 @@ function moveTaskToBack(
     setStore('tasks', taskId, 'snoozedUntilCi', snapshot.untilCi);
     setStore('taskOrder', [...remaining, ...block]);
     if (store.activeTaskId && block.includes(store.activeTaskId)) {
+      // As on close: the neighbour is not what the user put beside the page.
+      closeVizSidePanel();
       if (neighbor) setActiveTask(neighbor);
       else {
         setStore('activeTaskId', null);

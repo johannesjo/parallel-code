@@ -121,6 +121,19 @@ it('hands selection to the neighbor, not the first task', () => {
   expect(store.activeTaskId).toBe('two');
 });
 
+it('closes the task beside the Visualizations view when that task goes to the back', () => {
+  setStore({ showVisualizations: true, vizSidePanel: true });
+  try {
+    sendTaskToBack('three');
+    expect(store.vizSidePanel).toBe(true);
+    sendTaskToBack('one');
+    expect(store.activeTaskId).toBe('two');
+    expect(store.vizSidePanel).toBe(false);
+  } finally {
+    setStore({ showVisualizations: false, vizSidePanel: false });
+  }
+});
+
 it.each([
   ['waiting', 'PermissionRequest'],
   ['done', 'Stop'],
