@@ -4,7 +4,6 @@ import {
   createEffect,
   createMemo,
   createUniqueId,
-  on,
   onCleanup,
   useContext,
   type JSX,
@@ -34,39 +33,19 @@ interface DialogProps {
   children: JSX.Element;
 }
 
-interface DialogsHidden {
-  /** True while the dialogs below belong to a task in the background. */
-  hidden: () => boolean;
-  /** Brings their task forward. */
-  reveal: () => void;
-}
-
 /**
- * A task can be switched away from under its open dialog (a notification click,
- * for instance); its dialogs then hide instead of covering the task now shown,
- * and stay mounted so typed text, review state or a running merge survive.
+ * True while the dialogs below belong to a task in the background. A task can
+ * be switched away from under its open dialog (a notification click, for
+ * instance); its dialogs then hide instead of covering the task now shown, and
+ * stay mounted so typed text, review state or a running merge survive.
  */
-export const DialogsHiddenContext = createContext<DialogsHidden>({
-  hidden: () => false,
-  reveal: () => {},
-});
+export const DialogsHiddenContext = createContext<() => boolean>(() => false);
 
 export function Dialog(props: DialogProps) {
   let panelRef: HTMLDivElement | undefined;
   const dialogId = createUniqueId();
-  const { hidden, reveal } = useContext(DialogsHiddenContext);
+  const hidden = useContext(DialogsHiddenContext);
   const shown = () => props.open && !hidden();
-
-  // Opened for a background task, such as from a column beside the active one
-  // whose button stops the click that would activate it: show it, not hide it.
-  createEffect(
-    on(
-      () => props.open,
-      (open) => {
-        if (open && hidden()) reveal();
-      },
-    ),
-  );
 
   // Not tied to shown: hiding must not send focus back into the task being
   // left. A dialog closed in the background restores focus once its task returns.

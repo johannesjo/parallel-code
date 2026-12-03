@@ -236,7 +236,14 @@ vi.mock('./PlanViewerDialog', () => ({
 vi.mock('./EditProjectDialog', () => ({ EditProjectDialog: () => null }));
 vi.mock('./TaskTitleBar', () => ({
   TaskTitleBar: (props: { onFinish: () => void }) => (
-    <button class="test-finish-open" onClick={() => props.onFinish()}>
+    // Like the real button, which keeps the click from activating the column.
+    <button
+      class="test-finish-open"
+      onClick={(e) => {
+        e.stopPropagation();
+        props.onFinish();
+      }}
+    >
       Finish
     </button>
   ),
@@ -1454,10 +1461,36 @@ it("hides a task's open dialog while another task is active and restores it on r
   expect(document.activeElement).toBe(closeNote());
 });
 
-it('brings a background task forward when one of its dialogs opens', () => {
+it("keeps a background task's dialog hidden when it opens without a click there", () => {
   renderDialogTask();
-  // Such as Finish in a column beside the active one, whose click never activates it.
+  // Such as Close offered once a merge lands while the user works elsewhere.
   pending.set({ type: 'close', taskId: 'task' });
+  expect(store.activeTaskId).toBe('other-task');
+  expect(dialogOverlay().hidden).toBe(true);
+});
+
+it('brings its task forward when Finish is clicked in a background column', () => {
+  const task: Task = {
+    id: 'task',
+    name: 'Task',
+    projectId: 'project',
+    agentIds: ['agent'],
+    shellAgentIds: [],
+    notes: '',
+    gitIsolation: 'worktree',
+    branchName: 'task/x',
+    worktreePath: '/tmp/task',
+    lastPrompt: '',
+  };
+  onTestFinished(() => setActiveTask('other-task'));
+  const container = document.createElement('div');
+  document.body.append(container);
+  dispose = render(
+    () => <TaskPanel task={task} isActive={store.activeTaskId === 'task'} />,
+    container,
+  );
+  // The real button stops the click before the column would activate the task.
+  expectDefined(container.querySelector<HTMLButtonElement>('.test-finish-open')).click();
   expect(store.activeTaskId).toBe('task');
-  expect(dialogOverlay().hidden).toBe(false);
+  expect(container.querySelector('.test-finish-cleanup')).not.toBeNull();
 });

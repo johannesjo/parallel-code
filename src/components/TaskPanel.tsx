@@ -190,6 +190,9 @@ export function TaskPanel(props: TaskPanelProps) {
     // Already open: a new seed would reset what the user set in it, e.g. via a review notice.
     if (!canFinish() || finishAction() !== null) return;
     batch(() => {
+      // Finish beside the active column stops the click that would activate its
+      // task, and a background task's dialogs stay hidden.
+      if (!props.isActive) setActiveTask(props.task.id);
       setFinishCloses(closeAfter);
       setFinishAction(pushing() ? 'push' : action);
     });
@@ -1309,7 +1312,8 @@ export function TaskPanel(props: TaskPanelProps) {
             clearTimeout(pushSuccessTimer);
           }}
           onPushDone={(success, keepOpen) => {
-            const wasHidden = finishAction() === null;
+            // A background task's open dialog is hidden too.
+            const wasHidden = finishAction() === null || !props.isActive;
             setPushing(false);
             if (success) {
               setPushSuccess(true);
@@ -1468,10 +1472,8 @@ export function TaskPanel(props: TaskPanelProps) {
 
   // A notification or review can switch tasks under an open dialog; this
   // task's dialogs then hide, keeping their state, until it is active again.
-  const revealTask = () => setActiveTask(props.task.id);
+  const dialogsHidden = () => !props.isActive;
   return (
-    <DialogsHiddenContext.Provider value={{ hidden: () => !props.isActive, reveal: revealTask }}>
-      {column()}
-    </DialogsHiddenContext.Provider>
+    <DialogsHiddenContext.Provider value={dialogsHidden}>{column()}</DialogsHiddenContext.Provider>
   );
 }
