@@ -1,6 +1,6 @@
 # Plan: Voice tours
 
-**Status: planned, not started.** Builds on [document-tours-concept.md](document-tours-concept.md)
+**Status: spike done on Linux; building.** Builds on [document-tours-concept.md](document-tours-concept.md)
 and [tour-outline.md](tour-outline.md). Goal: a document or plan tour plays like a narrated
 presentation, and the reader can ask the guide a question out loud and hear the answer.
 
@@ -20,59 +20,70 @@ Taken with the user (2026-12-03):
 
 Taken while planning (each easy to change):
 
-- **Engine: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** (`sherpa-onnx-node`,
-  Apache-2.0, actively maintained). One library speaks (Kokoro) and listens (Moonshine or Whisper).
-  It uses N-API, so it needs no rebuild per Electron version. It ships prebuilt for macOS, Windows
-  and Linux on x64 and arm64, at 23–35 MB per platform. Its docs name Electron explicitly: buffers
-  must be JavaScript-owned (`enableExternalBuffer: false`).
+- **Engine: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)** (`sherpa-onnx-node` 2.0.3,
+  Apache-2.0, actively maintained). One library speaks (Piper voices) and listens (Moonshine). It
+  uses N-API, so it needs no rebuild per Electron version. It ships one prebuilt package per
+  platform (macOS, Windows and Linux on x64 and arm64), 23–35 MB each. In Electron, buffers must be
+  JavaScript-owned (`enableExternalBuffer: false`).
   - Rejected: `kokoro-js` with transformers.js in the renderer. It needs no native module, but it
     was last released in May 2025, is pinned to transformers v3, has no speech recognition, and its
     single-threaded WASM runs slower.
-- **Models**: Kokoro English int8 (98 MB) for the voice and Moonshine tiny English (28 MB) for
-  listening, about 130 MB in total, fetched in **one download** on the first Play. Fallbacks if the
-  spike rules one out: Kitten nano int8 (29 MB) or Piper (20 MB) for the voice, Whisper tiny.en
-  (112 MB) for listening.
+- **Models** (spike, §7): the Piper voice **"Joe"** (63 MB, CC0) for speaking, plus a 6 MB
+  pronunciation dictionary, and **Moonshine tiny** (44 MB, MIT) for listening: **about 115 MB in one
+  download** on the first Play.
+  - Rejected: Kokoro and Kitten sound better but took one to two and a half times as long to speak
+    a sentence as to play it, on a fast desktop. Piper's best-known voices (Lessac, Ryan, HFC) are
+    licensed for research or non-commercial use only.
 - **The engine runs in its own background process** (Electron `utilityProcess`). Inference never
   blocks the main process, so terminals and IPC stay responsive, and an engine crash cannot take
   the app down.
-- **Model files are hosted on a Parallel Code GitHub release** (tag `voice-models-1`) as `.tar.gz`
-  archives. Their SHA-256 hashes are pinned in code, so only known files are ever loaded. Upstream
-  ships `.tar.bz2`, which Node cannot unpack without another dependency, and upstream links can
-  move.
+- **Model files are downloaded one by one from their public homes** (Hugging Face at a pinned
+  revision; the dictionary from the sherpa-onnx release page). Every file's SHA-256 is pinned in
+  code, so only known files are ever loaded. There are no archives to unpack and no release of our
+  own to maintain. If a link moves, the download fails safely; mirroring the files is the fallback.
 - **The engine is in the installer; the models are downloaded.** The installer grows by about
-  25–35 MB on every platform. Downloading native code at runtime would avoid that, but it raises
-  signing and supply-chain problems.
-- **Off by default**, behind an "Experimental" setting.
+  25–35 MB on Windows and Linux, and about twice that for the universal macOS build, which needs
+  both Mac packages. Downloading native code at runtime would avoid that, but it raises signing and
+  supply-chain problems.
+- **Off by default**, in the Experimental settings tab.
 - **Narration scripts are written with the tour**, and only while voice tours are on, so tours
   cost the same as before for everyone else.
 - **Narration is always in English**, even for a German document, so Play always works. The
   balloon keeps the document's language.
-- **After answering a question, the guide waits.** It does not carry on by itself: Space or →
-  continues. That leaves room for a follow-up and needs no timer.
-- **Keys**: Space plays and pauses, holding V talks. Neither works while the focus is in a text
-  field or on a button.
+- **Words the voice doesn't know are rewritten before speaking.** The dictionary silently skips
+  unknown words ("renderer", "IPC", "worktrees" in the spike). The engine spells out short
+  acronyms, splits joined and camelCase words, and adds a small list of developer words to the
+  dictionary. The prompt also asks for scripts written for the ear.
+- **After answering a question, the guide waits.** It does not carry on by itself: → continues
+  to the next stop. That leaves room for a follow-up and needs no timer.
+- **Keys**: P plays and pauses; holding V talks. Both work while the tour balloon has the focus,
+  not in a text field. Space is left alone: it presses the focused button (Next, after a click).
 
 ## 2. What the reader sees
 
 **First Play.** Voice tours are on in Settings. The tour balloon shows a Play button (neutral, no
 accent). The first press, before the models are there, shows a line in the balloon: "Voice needs
-a one-time download (130 MB)", with **Download** and **Not now**. A progress bar replaces the line
-while it downloads; the tour stays usable silently in the meantime. When the download finishes,
+a one-time download (115 MB)", with **Download** and **Not now**. Progress replaces the line while
+it downloads; the tour stays usable silently in the meantime. When the download finishes,
 narration starts at the current stop.
 
-**Playing.** The voice reads the stop's script while the spotlight sits on its passage. A small
-speaking indicator stands where the Play button was; the button turns into Pause, and its space
-is reserved so nothing moves. A short pause follows each stop before the tour moves to the next,
-so it plays like a presentation. ← and → still move along the stops; narration jumps with them
-and goes on playing. Typing in the Ask field pauses. Closing the tour stops the sound at once.
+**Playing.** The voice reads the stop's script while the spotlight sits on its passage. The Play
+button turns into Pause in the same space, so nothing moves. A short pause follows each stop before
+the tour moves to the next, so it plays like a presentation. ← and → still move along the stops;
+narration jumps with them and goes on playing. Picking a passage, opening the notes or typing in the
+Ask field pauses. At the last stop the voice stops; the tour stays open. Closing the tour, switching
+task or opening a dialog stops the sound at once. A played agent tour (one replayed from a card)
+shows no Play button for now.
 
 **Asking.** The reader holds V or the mic button beside the Ask field. Narration stops instantly,
-and "Listening…" shows in the space reserved for it. On release, the words appear in the Ask field
-and are sent through the existing Ask. The guide immediately says a short pre-made line ("Let me
-check that"), and the balloon shows the existing working state. When the answer card arrives, its
-spoken script is read aloud and the full answer is on screen. The guide then waits: hold V again
-for a follow-up (asked on the answer card, as nested answers work today), or press Space or → to
-go on with the tour.
+and "Listening…" shows in the line reserved for it. On release, the words are sent through the
+existing Ask, and the asked-question label shows them. When a passage is picked, the question is
+about that passage, as a typed one would be. The guide immediately says a short pre-made line ("Let
+me check that"), and the balloon shows the existing working state. When the answer card arrives,
+its spoken script is read aloud, but only if the reader is still on the card they asked from (the
+same rule that moves them to the answer today). The guide then waits: hold V again for a follow-up,
+or press → to go on to the next stop. Screen-reader and keyboard users can click the mic button
+once to start and again (or Escape) to stop.
 
 **When something goes wrong** (all shown in the balloon's reserved line, never as a modal):
 
@@ -88,61 +99,76 @@ go on with the tour.
 
 ### Engine process (`electron/voice/`)
 
-- `voice-engine.ts` runs in a `utilityProcess`, bundled like `mcp-server.cjs` (esbuild, CJS). It
-  loads sherpa-onnx lazily and answers four messages: `load`, `speak(text, speed)` returning
-  `{samples: Float32Array, sampleRate}`, `transcribe(samples16k)` returning text, and `unload`.
+- `voice-engine.ts` runs in a `utilityProcess`, straight from the compiled `dist-electron` output
+  (no bundling). It loads sherpa-onnx lazily and answers `load`, `speak(text, speed)` returning
+  `{samples: Float32Array, sampleRate}`, `transcribe(pcm)` returning text, and `unload`. It works on
+  one job at a time; a transcription goes ahead of queued speech, so a question never waits behind
+  narration.
 - `voice-service.ts` in the main process starts the engine on the first request, restarts it after
   a crash on the next request, and stops it after 2 minutes idle to free its memory.
 - IPC (manifest, preload allowlist, `src/lib/ipc.ts`): `voice_status`, `voice_download`
   (progress over a `Channel<T>`), `voice_cancel_download`, `voice_remove`, `voice_speak` and
-  `voice_transcribe`. A 10-second clip at 24 kHz is about 1 MB of floats, small enough for
-  ordinary IPC.
-- Packaging: add `**/sherpa-onnx-*/**` to `asarUnpack`. Check that the macOS build (signed,
-  notarized) gets the right arch package; `x64ArchFiles` already handles node-pty the same way.
+  `voice_transcribe`. `invoke()` sends arguments through JSON, which turns typed arrays into plain
+  objects, so the question clip goes as base64 16-bit PCM (as dropped images already do). Speech
+  comes back by structured clone, which keeps the `Float32Array`. The voice channels go into
+  `NEVER_SAFE` in `electron/ipc/trace.ts`, so no clip or text is traced.
+- `speakable.ts` rewrites text before it is spoken: short all-caps acronyms are spelled out
+  ("IPC" → "I P C"), camelCase and joined words are split into dictionary words ("worktrees" →
+  "work trees"). It is a pure function given the dictionary's word list, so it is unit-tested.
+- Packaging: add `**/sherpa-onnx*/**` to `asarUnpack`. The Mac release job installs both darwin
+  packages (npm only installs the host's), and `x64ArchFiles` lists the x64 one, as for node-pty.
+  The engine entry goes into knip's entries and the dependency-cruiser orphan exceptions.
 
 ### Models and download (`electron/voice/models.ts`)
 
-- A fixed list of name, URL, SHA-256 and size. Downloads stream to `userData/voice/<name>.partial`
-  and are hashed while streaming. Only a matching hash is unpacked, into a temp folder that is then
-  renamed into place. Anything else is deleted. Use the atomic-write helpers where they fit.
-- Unpacking `.tar.gz` uses `tar` (already in the dependency tree; it becomes a direct dependency).
-  Unpacking must reject absolute paths, `..` and links (`.semgrep/filesystem-safety.yml`).
+- A fixed list of file name, URL (pinned revision), SHA-256 and size. Each file streams to
+  `userData/voice/<name>.partial` through Electron's `net.fetch` (which honours the system proxy)
+  and is hashed while streaming. Only a matching hash is renamed into place; anything else is
+  deleted. On start, leftover `.partial` files are removed.
+- After the dictionary arrives, a merged copy with the extra developer words is written next to
+  it (the engine accepts only one dictionary file).
 - **Remove** in Settings deletes the folder. Status is one of `missing`, `downloading`, `ready` or
   `failed`.
 
 ### Narration scripts
 
-- The slide card rules in `src/lib/understanding-prompt.ts` gain `"say"` while voice tours are on:
-  "two to four short sentences a presenter would say aloud for this card, in English; written for
-  the ear: no Markdown, no file paths or code, abbreviations as people say them; do not just read
-  out the title". The limit goes in `TOUR_CARD_LIMITS.say` (about 450 characters).
-- Answer cards use the same rules, so every answer has a `say` too.
+- `createDocTour` gains a `narrated` option. When set, it appends a `say` rule to the on-page tour
+  request and to the answer rule: "two to four short sentences a presenter would say aloud for this
+  card, always in English even when the cards are not; written for the ear: no Markdown, file paths
+  or code, abbreviations as people say them; do not just read out the title". The shared prompt
+  builders stay unchanged for other tours.
+- The limit goes in `TOUR_CARD_LIMITS.say` (about 450 characters), and `UNDERSTANDING_MAX_OUTPUT_CHARS`
+  grows to make room, so replies with scripts are not cut off.
 - `TourCard.say` is optional and parsed in `src/lib/understanding-tour.ts`; text over the limit is
-  shortened, not rejected. It is kept in the tour tree and saved in `.tour.md` (`src/lib/tour-file.ts`)
-  as an optional field, so older files still load.
-- A card without `say` (a tour made before voice was on, a saved older tour) is narrated from its
-  title and points, joined as sentences.
+  shortened, not rejected. On-page tours are never saved to `.tour.md`, so the tour file is
+  unchanged.
+- A card without `say` (a tour made before voice was on) is narrated from its title and points,
+  joined as sentences.
 
 ### Player (`src/voice/create-voice-player.ts`)
 
-- It watches the tour controller (`currentNode`, `asking`, `next`, `ask`), which every tour shares
-  (`src/lib/create-understanding-tour.ts`), so card tours can use it later without changes.
-- It splits a script into sentences and synthesizes them one at a time: the next sentence while
-  the current one plays, and the next stop's first sentence ahead of time. It plays through
-  WebAudio.
+- It is created inside `DocTourLayer`, which exists only while the tour is on screen, so leaving
+  the page or opening a dialog disposes it and stops the sound.
+- It talks to the tour through a small adapter, not the shared controller directly, because the
+  on-page tour has its own state: `shownNode`, `isOnStop` (no pick, notes closed), `advance`
+  (`navigate(step + 1)`; from an answer this goes to the next stop, not to a sibling answer) and
+  `ask(text)` (about the pick when there is one).
+- It splits a script into sentences and synthesizes them one at a time: the next sentence while the
+  current one plays. It plays through WebAudio.
 - A newer change always wins: navigating, asking or closing cancels pending synthesis and stops the
-  sound. Nothing queues up.
-- Only one player exists app-wide, so a second tour stops the first. Disposing the tour releases
-  audio and the microphone.
+  sound. Nothing queues up. Auto-advance pauses from the moment V is pressed until the answer
+  arrives or the question fails.
 - Speed is the engine's speed parameter (no pitch shift) and applies from the next sentence.
 
 ### Asking by voice (`src/voice/create-push-to-talk.ts`)
 
-- On press: `getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}})`. Capture
-  runs through an AudioWorklet into 16 kHz mono floats; "Listening…" shows once the stream is
-  live. On release, the stream stops (the system microphone light goes off) and the clip goes to
-  `voice_transcribe`. The transcript fills the Ask field and goes to `controller.ask` (or to the
-  pick's question when a passage is picked).
+- On press: `getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}})` and a
+  `MediaRecorder`. On release, the stream stops (the system microphone light goes off), and the clip
+  is decoded and resampled to 16 kHz mono with an `OfflineAudioContext`. No AudioWorklet is needed,
+  so the packaged CSP stays as it is.
+- V starts on the balloon; the release is caught on `window`, and losing window focus also stops
+  recording, so the microphone never stays on. Key repeats are ignored. A clip stops at 30 s.
+- "Listening…" has `role="status"`.
 - The "Let me check that" lines (three variants) are synthesized once the engine loads and played
   from memory, so they start immediately.
 - The microphone permission is already granted for audio only (`electron/main.ts`). The macOS
@@ -150,47 +176,37 @@ go on with the tour.
 
 ### Settings
 
-A **Voice tours** section in the AI assist settings: an on/off toggle labelled Experimental,
-the model status with size, progress and **Remove**, and speed (0.8×, 1×, 1.2×, 1.5×). Saved like
-the other settings in the store.
+A **Voice tours** row in the Experimental tab, saved like `documentWorkspacesEnabled`: an on/off
+toggle, the model status with size, progress and **Remove**, and speed (0.8×, 1×, 1.2×, 1.5×).
 
 ### Privacy
 
 The microphone is on only while the key or button is held. Audio never leaves the machine; only
 the typed-out question goes to the code Q&A provider, as a typed question does today. Transcripts
-and narration text stay out of logs. Timings are logged.
+and narration text stay out of logs and IPC traces. Timings are logged.
 
 ## 4. Steps
 
 Each step lands on its own; each check must pass before the next step starts.
 
-0. **Spike (thrown away).** Run sherpa-onnx in a `utilityProcess` in a packaged build on macOS,
-   Windows and Linux, using release CI for the builds. → verify: the targets below, measured on a
-   mid-range laptop per OS and written into §7, plus the licence check. Stop and rethink if
-   packaging fails on any OS.
-   - First sound after Play with the model loaded: ≤ 1 s. Including the model load: ≤ 3 s.
-   - Speech generated at least twice as fast as it plays (real-time factor ≤ 0.5).
-   - A 5-second question transcribed in ≤ 1.5 s.
-   - Microphone live within 300 ms of the press.
-   - Engine memory ≤ 600 MB while active. Installer growth ≤ 40 MB.
-   - Licences allow redistribution, of the models in particular. Older sherpa-onnx builds linked
-     espeak-ng (GPL-3.0); the current build files no longer list it. Confirm that nothing GPL is in
-     the engine or the model archives.
-1. **Engine and download.** Engine process, service, IPC, model download with checks, packaging.
-   → verify: unit tests (wrong hash leaves nothing behind, a cancelled download leaves nothing, an
-   archive with `..` or a link is refused, a crashed engine reports `failed` and restarts on the
-   next request); `electron/preload-allowlist.test.ts`; `npm run check:static`.
-2. **Narration scripts.** `say` in prompt, parser, limits, `.tour.md` and the fallback. → verify:
-   prompt tests (`say` only while voice tours are on), parse tests (missing or oversized `say`),
-   tour-file round trip, an older file without `say` loads.
+0. **Spike (thrown away).** Done on Linux, results in §7. Still open: a packaged, signed build on
+   macOS (universal) and Windows. Release CI publishes on every `v*` tag, so this needs a manual
+   build with `--publish never` on a Mac and a Windows machine.
+1. **Engine and download.** Engine process, service, IPC, model download with checks, packaging,
+   the speakable-text rewrite. → verify: unit tests (wrong hash leaves nothing behind, a cancelled
+   download leaves nothing, a crashed engine reports `failed` and restarts on the next request,
+   speakable rewrites); `electron/preload-allowlist.test.ts`; `npm run check:static`.
+2. **Narration scripts.** `narrated` option, `say` in prompt, parser and limits, the fallback. →
+   verify: prompt tests (`say` only when narrated), parse tests (missing or oversized `say`).
 3. **Player and Play button** on both tour surfaces. → verify: client tests with a fake engine and
    audio output (moves on after each stop, navigating cancels and continues at the new stop, pause
-   and resume, closing stops the sound, a second tour stops the first, Space ignored in text fields
-   and on buttons); a screenshot of the architecture doc tour playing in the running app.
+   and resume, a pick pauses, closing stops the sound); a screenshot of the architecture doc tour
+   playing in the running app.
 4. **Asking by voice.** Push to talk, the "Let me check that" lines, the answer read aloud, waiting
    after the answer. → verify: client tests with a fake recorder (a short press sends nothing, the
    transcript reaches `ask`, narration stops on press, the guide waits after answering, microphone
-   denied shows the message); a manual test of the macOS permission prompt.
+   denied shows the message, a lost keyup still stops recording); a manual test of the macOS
+   permission prompt.
 5. **Settings and docs.** Toggle, model status, Remove, speed. Update `docs/features.md`
    (Understanding tours), `docs/document-workspaces.md` (Take a tour) and the status at the top of
    this plan. → verify: `npm run check`, `npm run test:changed`, Prettier on the docs.
@@ -205,17 +221,18 @@ back.
 
 ## 5. Risks
 
-1. **The native engine fails to package on one OS** (signed macOS build, Windows, Linux
-   AppImage). Medium likelihood; the cost is delay, not user harm. The spike comes before any
-   product code for this reason.
+1. **The native engine fails to package on macOS or Windows.** Medium likelihood; the cost is
+   delay, not user harm. Linux works in a utilityProcess; a manual packaged build per OS comes
+   before release.
 2. **Answers feel slow in conversation.** The code Q&A provider takes seconds to a minute.
    Medium likelihood. The instant "Let me check that" line, answers from the document by default
    and step 6's measurement keep it visible; a faster model for spoken answers is the fallback.
-3. **Slow computers stutter.** Low to medium. Synthesizing ahead helps, and the smaller voice
-   models are the fallback.
+3. **The voice sounds plainer than people expect.** Piper is clear but less natural than Kokoro,
+   which is too slow on CPU today. Likely, mild. The voice is one entry in the model list, so a
+   better voice is a small change once one is fast enough.
 
-Plus 3 minor: licence check (step 0), keeping the model release online, about 30 MB more
-installer for every user.
+Plus 3 minor: an upstream link moving (the download fails safely), slow computers stuttering (RTF
+0.2–0.4 leaves headroom), about 30–60 MB more installer for every user.
 
 ## 6. Out of scope
 
@@ -224,4 +241,30 @@ languages, cloud voices, a voice picker, word-by-word highlighting, the phone UI
 
 ## 7. Spike results
 
-_To be filled in by step 0._
+Linux, Intel Core Ultra 9 275HX, 2 engine threads, sherpa-onnx-node 2.0.3 (2026-12-03). RTF is
+the time to synthesize divided by the length of the speech; under 0.5 is the target. "Heard" is
+Moonshine tiny transcribing the synthesized speech, a rough check of clarity.
+
+| Voice (size, licence)               | Load  | RTF       | Heard back                    |
+| ----------------------------------- | ----- | --------- | ----------------------------- |
+| Kokoro int8 (98 MB, Apache-2.0)     | 2.9 s | 1.6–2.5   | exact                         |
+| Kokoro fp32 (304 MB)                | 3.3 s | 1.0–1.8   | –                             |
+| Kitten mini v0.8 (64 MB)            | 2.2 s | 1.2       | close                         |
+| Piper Lessac (63 MB, research only) | 2.9 s | 0.16–0.21 | exact                         |
+| Piper Joe (63 MB, CC0)              | 5.6 s | 0.20–0.39 | exact                         |
+| Piper LibriTTS-R (79 MB, CC BY 4.0) | 4.9 s | 0.33–0.47 | close                         |
+| Piper Kristin, Norman (PD)          | 4–5 s | 0.19–0.30 | words wrong ("test" for task) |
+| Piper Cori (en_GB, CC BY 4.0)       | 10 s  | 0.26–0.63 | words wrong                   |
+
+The later runs (Joe onwards) ran while the machine was busy, so their load times are high.
+
+- **Listening**: Moonshine tiny loads in 0.6–1 s and transcribes a 5-second clip in 0.13–0.66 s.
+- **Memory**: about 300 MB for the engine with a Piper voice in a utilityProcess, about 540 MB with
+  Moonshine loaded too.
+- **Electron**: sherpa-onnx loads and synthesizes in a `utilityProcess` under Electron 45 (load
+  3.9 s, one sentence in 0.42 s); the `Float32Array` reaches the main process intact.
+- **Unknown words**: the dictionary skips them without a sound. A merged dictionary with extra
+  entries works; a second dictionary file is not accepted.
+- **Licences**: sherpa-onnx v2 no longer uses espeak-ng (GPL), and the chosen files contain none.
+  The Joe voice and its base model are CC0; Moonshine's English models are MIT.
+- **Not yet measured**: macOS and Windows, packaged builds, microphone start-up time.
