@@ -1,6 +1,7 @@
 import { Show, createEffect, createRoot, createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IPC } from '../../../electron/ipc/channels';
 import { invoke } from '../../lib/ipc';
 import { GIST_LABEL } from '../../lib/understanding-tour';
 import { store as appStore } from '../../store/core';
@@ -447,6 +448,37 @@ describe('a tour on the document', () => {
 
     expect(prompts()[0]).not.toMatch(/a \\?"say/);
     expect(prompts()[1]).not.toMatch(/a \\?"say/);
+  });
+
+  it('offers Play while voice tours are on', async () => {
+    voiceSetting.enabled = true;
+    await startTour();
+    expect(button('Play narration').disabled).toBe(false);
+  });
+
+  it('offers no Play while voice tours are off', async () => {
+    await startTour();
+    expect(() => button('Play narration')).toThrow();
+  });
+
+  it('offers the one-time download when Play finds no voice on this machine', async () => {
+    voiceSetting.enabled = true;
+    vi.mocked(invoke).mockImplementation((channel) =>
+      Promise.resolve(
+        channel === IPC.VoiceStatus
+          ? { state: 'missing', downloadedBytes: 0, totalBytes: 115_000_000 }
+          : undefined,
+      ),
+    );
+    disposers.push(() => vi.mocked(invoke).mockImplementation(() => Promise.resolve()));
+    await startTour();
+    button('Play narration').click();
+    await flush();
+
+    expect(balloon().textContent).toContain('Voice needs a one-time download (115 MB).');
+    expect(button('Play narration')).toBeTruthy();
+    button('Not now').click();
+    expect(balloon().textContent).not.toContain('one-time download');
   });
 
   it('asks an answer for the passage that backs it, so one without says the document is silent', async () => {

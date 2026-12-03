@@ -374,6 +374,23 @@
   margin-top: 10px;
 }
 
+/* The voice's line under the head: an offer, progress or a problem, never a dialog. */
+.doc-tour-voice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+  margin-bottom: 10px;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-tour-voice > span {
+  flex: 1;
+  min-width: 0;
+}
+
 /* A remark about the document itself, in the reviewer's red pen. */
 .doc-tour-origin.is-unbacked,
 .doc-tour-kind,

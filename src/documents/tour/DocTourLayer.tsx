@@ -2,8 +2,10 @@ import './doc-tour.css';
 import { Show, createEffect, on, onCleanup, onMount, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { EASE_OUT, prefersMotion } from '../../lib/reducedMotion';
+import { store } from '../../store/store';
 import { dismissPinnedBubbles, registerDocumentTour } from '../workspace-ui';
 import type { DocTour } from './create-doc-tour';
+import { createTourVoice } from './create-tour-voice';
 import { EDGE, RAIL_WIDTH, createTourFrame } from './create-tour-frame';
 import { APP_PARTS } from './passage';
 import { TourBalloon } from './TourBalloon';
@@ -50,6 +52,9 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
     balloon: () => balloon,
     blockElement: (index) => props.blockElement(index),
   });
+  const voice = createTourVoice(() => props.tour);
+  // An agent's played tour has no spoken script yet, so it has no voice for now.
+  const voiced = () => store.voiceToursEnabled && !props.tour.played;
 
   /** A click on a passage puts it, or the words selected in it, up for a question. */
   function onDocumentClick(event: MouseEvent): void {
@@ -79,8 +84,14 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
     const c = props.tour.controller;
     if (event.key === 'ArrowRight' && c.hasNext()) c.next();
     else if (event.key === 'ArrowLeft' && c.hasPrevious()) c.previous();
+    else if (event.key === 'p' && voiced()) voice.toggle();
     else return;
     event.preventDefault();
+  }
+
+  /** Typing a question pauses the voice, so it does not talk over the reader's thoughts. */
+  function onFocusIn(event: FocusEvent): void {
+    if (event.target instanceof Element && event.target.matches('input, textarea')) voice.pause();
   }
 
   onMount(() => {
@@ -186,8 +197,14 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
             'max-height': room()?.height,
           }}
           on:keydown={onKeyDown}
+          on:focusin={onFocusIn}
         >
-          <TourBalloon tour={props.tour} onShowPassage={travel} onImprove={props.onImprove} />
+          <TourBalloon
+            tour={props.tour}
+            onShowPassage={travel}
+            onImprove={props.onImprove}
+            voice={voiced() ? voice : undefined}
+          />
         </section>
         <Show when={frame()}>
           {(f) => (

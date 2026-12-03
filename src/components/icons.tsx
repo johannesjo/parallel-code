@@ -475,6 +475,14 @@ export function PlayIcon(props: IconProps): JSX.Element {
   );
 }
 
+export function PauseIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0ZM6.25 5a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0v-4.5A.75.75 0 0 1 6.25 5Zm3.5 0a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0v-4.5A.75.75 0 0 1 9.75 5Z" />
+    </SvgIcon>
+  );
+}
+
 export function StopIcon(props: IconProps): JSX.Element {
   return (
     <SvgIcon {...props}>

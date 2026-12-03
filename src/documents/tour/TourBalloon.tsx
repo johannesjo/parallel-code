@@ -2,14 +2,18 @@ import { Match, Show, Switch, type JSX } from 'solid-js';
 import { CloseIcon } from '../../components/icons';
 import { rootIndexOf } from '../../lib/tour-tree';
 import type { DocTour } from './create-doc-tour';
+import type { VoicePlayer } from '../../voice/create-voice-player';
 import { TourNotes } from './TourNotes';
 import { AskField, TourStop } from './TourStop';
+import { PlayButton, VoiceLineView } from './TourVoice';
 
 interface BalloonProps {
   tour: DocTour;
   /** Brings the passage on show back into view. */
   onShowPassage: () => void;
   onImprove: (brief: string) => void;
+  /** The narrating voice; absent while voice tours are off and on a played agent tour. */
+  voice?: VoicePlayer;
 }
 
 /** What the balloon is about, said in its head: where in the document, or which view. */
@@ -47,6 +51,7 @@ function Head(props: BalloonProps): JSX.Element {
         {head().label}
       </button>
       <span class="doc-tour-count">{head().count}</span>
+      <Show when={props.voice}>{(voice) => <PlayButton voice={voice()} />}</Show>
       <button
         type="button"
         class="doc-tour-round is-quiet"
@@ -136,6 +141,7 @@ export function TourBalloon(props: BalloonProps): JSX.Element {
   return (
     <>
       <Head {...props} />
+      <Show when={props.voice}>{(voice) => <VoiceLineView voice={voice()} />}</Show>
       <Switch fallback={<Waiting tour={props.tour} />}>
         <Match when={props.tour.view() === 'notes'}>
           <TourNotes tour={props.tour} onImprove={props.onImprove} />
