@@ -2,6 +2,7 @@ import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScreenViewer, viewerImages } from './ScreenViewer';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 
 const image = (name: string) => ({
   path: `/out/${name}`,
@@ -89,4 +90,32 @@ describe('ScreenViewer', () => {
     document.querySelector<HTMLButtonElement>('[title="Open in the system viewer"]')?.click();
     expect(onOpenExternal).toHaveBeenCalledWith(shots[0].after);
   });
+});
+
+it("leaves keys to the task on screen while the viewer's task is in the background", () => {
+  const [backgrounded, setBackgrounded] = createSignal(true);
+  const onIndex = vi.fn();
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(
+    () => (
+      <DialogsHiddenContext.Provider value={backgrounded}>
+        <ScreenViewer
+          images={viewerImages(shots)}
+          index={0}
+          onIndex={onIndex}
+          onOpenExternal={vi.fn()}
+        />
+      </DialogsHiddenContext.Provider>
+    ),
+    host,
+  );
+  const arrow = new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true });
+  document.dispatchEvent(arrow);
+  expect(arrow.defaultPrevented).toBe(false);
+  expect(onIndex).not.toHaveBeenCalled();
+
+  setBackgrounded(false);
+  press('ArrowRight');
+  expect(onIndex).toHaveBeenCalledWith(1);
 });

@@ -70,6 +70,7 @@ export function PinGroups(props: {
                 <button
                   type="button"
                   class="pin-group"
+                  data-keeps-task-in-background
                   title={`${group.card.name}: open the card`}
                   onClick={(event) => {
                     // As the card line does: activating the task would run its focus effects and pull focus off the card.

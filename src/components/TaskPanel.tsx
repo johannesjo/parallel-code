@@ -17,6 +17,7 @@ import {
   store,
   retryCloseTask,
   activateTaskFromPointer,
+  setActiveTask,
   uncollapseTask,
   setActiveAgent,
   clearInitialPrompt,
@@ -52,6 +53,7 @@ import { DiffViewerDialog } from './DiffViewerDialog';
 import type { ChangesLink } from './file-link-menu';
 import { PlanViewerDialog } from './PlanViewerDialog';
 import { EditProjectDialog } from './EditProjectDialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { TaskTitleBar } from './TaskTitleBar';
 import { TaskBranchInfoBar } from './TaskBranchInfoBar';
 import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
@@ -138,7 +140,21 @@ const CARDS_PANEL_AUTO_MAX_WITH_SHELLS = 'min(25%, 300px)';
 // remounts its panel, which must not reopen a tour the user already dismissed.
 const shownAgentTourRevisions = new WeakMap<Task, number>();
 
+/**
+ * One task's column. A notification or review can switch tasks under an open
+ * dialog; every dialog the panel builds (its own, the terminal's, the canvas's)
+ * then hides, keeping its state, until the task is active again.
+ */
 export function TaskPanel(props: TaskPanelProps) {
+  const dialogsHidden = () => !props.isActive;
+  return (
+    <DialogsHiddenContext.Provider value={dialogsHidden}>
+      <TaskPanelBody {...props} />
+    </DialogsHiddenContext.Provider>
+  );
+}
+
+function TaskPanelBody(props: TaskPanelProps) {
   const autoSendChildUpdates = () => props.task.autoSendChildUpdates ?? props.task.coordinatorMode;
   const eslintQualityFindingProvider = createEslintQualityFindingProvider(
     () => props.task.worktreePath,
@@ -259,6 +275,9 @@ export function TaskPanel(props: TaskPanelProps) {
   const openOrGenerateTour = () => {
     markFeatureHintSeen('change-tour');
     if (tour.stops().length === 0) return generateTour();
+    // Also opened from the card popover, outside the column's click capture;
+    // a background task's dialogs stay hidden.
+    if (!props.isActive) setActiveTask(props.task.id);
     setFinishAction(null);
     setStartTour(true);
     setDiffScrollTarget('__tour__');
@@ -563,6 +582,25 @@ export function TaskPanel(props: TaskPanelProps) {
     return id ? (getProject(id) ?? null) : null;
   };
 
+  // Capture, so a button that keeps its click to itself (Detach, Finish) or a
+  // context menu still brings its task forward before it opens a dialog a
+  // background task would hide. The card line and pins opt out: the switch's
+  // focus effects would pull focus off the card they open. So do links to
+  // another task, which would mark this one read on the way.
+  const activateOnClick = (event: MouseEvent) => {
+    if (event.target instanceof Element && event.target.closest('[data-keeps-task-in-background]'))
+      return;
+    activateTaskFromPointer(props.task.id);
+  };
+  onMount(() => {
+    panelRef.addEventListener('click', activateOnClick, true);
+    panelRef.addEventListener('contextmenu', activateOnClick, true);
+    onCleanup(() => {
+      panelRef.removeEventListener('click', activateOnClick, true);
+      panelRef.removeEventListener('contextmenu', activateOnClick, true);
+    });
+  });
+
   // Focus registration for this task's panels
   onMount(() => {
     const id = props.task.id;
@@ -598,7 +636,14 @@ export function TaskPanel(props: TaskPanelProps) {
       if (autoFocusTimer !== undefined) clearTimeout(autoFocusTimer);
       autoFocusTimer = setTimeout(() => {
         autoFocusTimer = undefined;
-        if (!store.focusedPanel[id] && !panelRef.contains(document.activeElement)) {
+        // A click on a link to another task activates this one on its way there,
+        // and one on a menu button activates it as the menu takes focus.
+        if (
+          props.isActive &&
+          !store.focusedPanel[id] &&
+          !panelRef.contains(document.activeElement) &&
+          !document.activeElement?.closest('[role="menu"]')
+        ) {
           if (isTaskPromptInputShown(props.task) && !isAgentChat(props.task, firstAgentId())) {
             promptRef?.focus();
           } else {
@@ -1182,6 +1227,7 @@ export function TaskPanel(props: TaskPanelProps) {
                 <span style={{ display: 'flex', gap: '6px', 'min-width': '0' }}>
                   <button
                     class="delegation-button delegation-parent-link"
+                    data-keeps-task-in-background
                     title={`${parent().collapsed ? 'Resume and open parent' : 'Parent task'}: ${parent().name}`}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -1308,7 +1354,8 @@ export function TaskPanel(props: TaskPanelProps) {
             clearTimeout(pushSuccessTimer);
           }}
           onPushDone={(success, keepOpen) => {
-            const wasHidden = finishAction() === null;
+            // A background task's open dialog is hidden too.
+            const wasHidden = finishAction() === null || !props.isActive;
             setPushing(false);
             if (success) {
               setPushSuccess(true);
