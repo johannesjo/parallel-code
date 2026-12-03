@@ -1126,15 +1126,23 @@
   padding-inline: 2px;
 }
 
+/* Each popover finds only its own trigger. */
 .docws-popover-anchor {
-  position: relative;
+  anchor-scope: --docws-popover;
 }
 
+.docws-popover-trigger {
+  anchor-name: --docws-popover;
+}
+
+/* Opens in the top layer and is held under its trigger from there. */
 .docws-options {
-  position: absolute;
-  z-index: 1;
-  top: calc(100% + 4px);
-  right: 0;
+  position: fixed;
+  position-anchor: --docws-popover;
+  inset: auto;
+  top: calc(anchor(bottom) + 4px);
+  right: anchor(right);
+  margin: 0;
   display: grid;
   gap: 2px;
   width: max-content;

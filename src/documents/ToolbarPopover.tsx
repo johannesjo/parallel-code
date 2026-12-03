@@ -1,4 +1,4 @@
-import { Show, createUniqueId, type JSX } from 'solid-js';
+import { Show, createEffect, createUniqueId, type JSX } from 'solid-js';
 import { createPopover } from '../components/create-popover';
 
 /** A disclosure with ordinary Tab navigation for the workspace's mixed buttons and settings. */
@@ -14,6 +14,13 @@ export function ToolbarPopover(props: {
     () => trigger,
     () => panel,
   );
+  // The document's own overlays (block toolbar, open notes, tour route) float
+  // over the window, above the whole tile, so a panel layered in the header
+  // slid under them. The top layer clears them, while the panel keeps its
+  // place in the tab order and still hides with its tile.
+  createEffect(() => {
+    if (popover.open()) panel?.showPopover();
+  });
   function close() {
     popover.setShown(false);
     trigger?.focus({ preventScroll: true });
@@ -43,7 +50,14 @@ export function ToolbarPopover(props: {
         {props.icon}
       </button>
       <Show when={popover.open()}>
-        <div ref={panel} id={id} role="dialog" aria-label={props.label} class="docws-options">
+        <div
+          ref={panel}
+          id={id}
+          role="dialog"
+          aria-label={props.label}
+          class="docws-options"
+          popover="manual"
+        >
           {props.children(close)}
         </div>
       </Show>
