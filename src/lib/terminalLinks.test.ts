@@ -1,3 +1,4 @@
+import headless from '@xterm/headless';
 import { describe, expect, it, vi } from 'vitest';
 import {
   computeTerminalLinks as computeLinks,
@@ -11,6 +12,7 @@ import {
   terminalLinkLine,
 } from './terminalLinks';
 import type { TerminalBuffer, TerminalBufferCell } from './terminalLinkRows';
+import { trackPrintWidths } from './terminalPrintWidths';
 
 /** Links around a row of a buffer that was never resized: rows have their printed width. */
 const computeTerminalLinks = (buffer: TerminalBuffer, row: number) =>
@@ -451,6 +453,23 @@ describe('computeTerminalLinks', () => {
         { text: fullPath, range: { start: { x: 7, y: 1 }, end: { x: 4, y: 4 } } },
       ]);
     }
+  });
+
+  it('joins an agent break after narrowing pushed a wide character to the next row', async () => {
+    const term = new headless.Terminal({ cols: 19, rows: 6, allowProposedApi: true });
+    const widths = trackPrintWidths(term);
+    await new Promise<void>((resolve) =>
+      term.write('aaaaaaaaaaaaa写 /bb\r\n  cccccccccc/x.png\r\n', resolve),
+    );
+    // At 14 columns 写 no longer fits after the 13 a's: xterm leaves the cell blank.
+    term.resize(14, 6);
+    // Rows 1-3 hold the link; row 0 holds the a's.
+    for (const row of [1, 2, 3]) {
+      expect(computeLinks(term.buffer.active, row, widths), `row ${row}`).toMatchObject([
+        { text: '/bbcccccccccc/x.png', range: { start: { x: 4, y: 2 }, end: { x: 4, y: 4 } } },
+      ]);
+    }
+    term.dispose();
   });
 
   it('keeps indented rows apart when they end short of the width they were printed at', () => {

@@ -43,6 +43,8 @@ export function trackPrintWidths(term: TrackedTerminal): PrintWidths {
     added.marker.onDispose(() => marks.splice(marks.indexOf(added), 1));
   };
   term.onResize(({ cols }) => {
+    // A height change, like each step of a drag in a long pane, reflows nothing.
+    if (cols === lastCols) return;
     if (term.buffer.active.type === 'normal') mark(lastCols);
     else hiddenSince ??= lastCols;
     lastCols = cols;

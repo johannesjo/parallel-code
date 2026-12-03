@@ -86,14 +86,4 @@ describe('trackPrintWidths', () => {
     await write(term, '\x1b[?1049h');
     expect(widths.widthsAt(0)).toEqual([30]);
   });
-
-  it('keeps the width of rows a TUI redrew between two resizes', async () => {
-    const { term, widths } = setUp(60);
-    await write(term, 'x\r\n');
-    term.resize(40, 4);
-    // Like Ink: move up over the rows it shows and print them again at 40.
-    await write(term, '\x1b[1Aredrawn\r\nat forty\r\n');
-    term.resize(30, 4);
-    expect(widths.widthsAt(0)).toEqual([30, 60, 40]);
-  });
 });

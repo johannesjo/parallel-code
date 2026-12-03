@@ -86,6 +86,11 @@ function readRow(buffer: TerminalBuffer, row: number, from = 0): RowChars | unde
   return result;
 }
 
+/** The cells a soft-wrapped row filled: a wide character that didn't fit leaves the last one blank. */
+function filledEnd(chars: RowChars, cols: number): number {
+  return chars.cells[chars.contentLength - 1]?.end ?? cols;
+}
+
 /**
  * Rows `first`..`last` read as one soft-wrapped line. Cells count from the start
  * of row `first`, as if xterm had not wrapped it, so they match the width the
@@ -108,7 +113,7 @@ function readLogicalLine(
     for (const cell of chars.cells.slice(0, length)) {
       result.cells.push({ row, start: cell.start + base, end: cell.end + base });
     }
-    offset += buffer.getLine(row)?.length ?? 0;
+    offset += filledEnd(chars, buffer.getLine(row)?.length ?? 0);
   }
   return result;
 }
@@ -129,15 +134,19 @@ function logicalEnd(buffer: TerminalBuffer, row: number): number {
 
 /**
  * Whether the soft-wrapped line ending at `row` ends at an agent's wrap width for
- * a width it may have been printed at. Reads one row: it runs for every row the
- * join walk visits.
+ * a width it may have been printed at. Reads rows above only when a resize
+ * reflowed it: it runs for every row the join walk visits.
  */
 function endsAtWrapWidth(buffer: TerminalBuffer, row: number, widths: PrintWidths): boolean {
   const chars = readRow(buffer, row);
   const cols = buffer.getLine(row)?.length ?? 0;
   const rowEnd = chars?.cells[chars.text.trimEnd().length - 1]?.end;
   if (rowEnd === undefined) return false;
-  const lineEnd = (row - logicalStart(buffer, row)) * cols + rowEnd;
+  let lineEnd = rowEnd;
+  for (let above = logicalStart(buffer, row); above < row; above++) {
+    const filled = readRow(buffer, above);
+    lineEnd += filled ? filledEnd(filled, cols) : cols;
+  }
   // The row's own end counts at the current width too: narrowing to an exact
   // fraction of the printed width leaves the reflowed row at the edge.
   const margins = [cols - rowEnd, ...widths.widthsAt(row).map((width) => width - lineEnd)];
