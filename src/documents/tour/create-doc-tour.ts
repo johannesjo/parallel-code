@@ -102,7 +102,7 @@ const ON_PAGE_REQUEST = `This tour is shown on top of the document itself, one s
 
 /** Shown on the switch when the code check cannot run. */
 const NEEDS_READING_PROVIDER =
-  'Checking against the code needs Claude Code or Codex as the code Q&A provider. Change it in Settings.';
+  'Checking against the code needs Claude Code or Codex as the tour model. Pick one under Model above.';
 /** A check with nothing to read would find nothing wrong, and say the document is up to date. */
 const NO_CODE_TO_READ = 'No code was found beside this document to check it against.';
 const LOOKING_FOR_CODE = 'Looking for the code beside this document…';

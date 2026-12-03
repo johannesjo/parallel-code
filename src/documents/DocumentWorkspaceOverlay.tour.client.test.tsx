@@ -106,6 +106,8 @@ afterEach(() => {
     agents: {},
     activeTaskId: null,
     activeAgentId: null,
+    askCodeProvider: 'claude',
+    askCodeModel: 'sonnet',
   });
   vi.clearAllMocks();
 });
@@ -274,4 +276,51 @@ it('offers no code check from a provider that cannot read the repository', async
   expect(codeCheck().input.disabled).toBe(true);
   expect(codeCheck().label.title).toContain('needs Claude Code or Codex');
   setStore('askCodeProvider', 'claude');
+});
+
+const modelSelect = () => {
+  codeCheck();
+  const select = host.querySelector<HTMLSelectElement>('select[aria-label="Tour model"]');
+  if (!select) throw new Error('No tour model in Tour options');
+  return select;
+};
+/** The row the select shows; happy-dom's `selectedOptions` goes stale after a change. */
+const shown = (select: HTMLSelectElement) => select.options[select.selectedIndex]?.textContent;
+const choose = (select: HTMLSelectElement, value: string) => {
+  select.value = value;
+  select.dispatchEvent(new Event('change', { bubbles: true }));
+};
+
+it('picks the model tours run on in Tour options, shared with the tour menus elsewhere', async () => {
+  setStore('askCodeModel', 'haiku');
+  await mount();
+
+  const select = modelSelect();
+  expect([...select.querySelectorAll('optgroup')].map((group) => group.label)).toEqual([
+    'Claude Code',
+    'Codex',
+    'MiniMax',
+  ]);
+  expect(shown(select)).toBe('haiku');
+  // This backend lists no Codex models; the group says so rather than standing empty.
+  const codex = select.querySelector<HTMLOptionElement>('optgroup[label="Codex"] option');
+  expect([codex?.textContent, codex?.disabled]).toEqual(['No Codex models found', true]);
+
+  choose(select, 'claude:opus');
+  expect([store.askCodeProvider, store.askCodeModel]).toEqual(['claude', 'opus']);
+  // A pick in a Tour model menu elsewhere shows here too.
+  setStore('askCodeModel', 'fable');
+  expect(shown(select)).toBe('fable');
+
+  // MiniMax cannot read the repository, so the check beside it turns off.
+  choose(select, 'minimax:');
+  expect(store.askCodeProvider).toBe('minimax');
+  expect(codeCheck().input.disabled).toBe(true);
+});
+
+it('names a Codex model it has no row for instead of showing another one', async () => {
+  setStore({ askCodeProvider: 'codex', askCodeModel: 'gpt-retired' });
+  await mount();
+
+  expect(shown(modelSelect())).toBe('Codex · gpt-retired');
 });

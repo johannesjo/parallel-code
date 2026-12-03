@@ -67,6 +67,7 @@ import { createDocTour } from './tour/create-doc-tour';
 import { DocTourLayer } from './tour/DocTourLayer';
 import { TourRoute } from './tour/TourRoute';
 import { TourCodeCheck } from './tour/TourCodeCheck';
+import { TourModelSelect } from './tour/TourModelSelect';
 import { AttentionLine } from './AttentionLine';
 import { InlineReview } from './InlineReview';
 import { ToolbarPopover } from './ToolbarPopover';
@@ -601,7 +602,12 @@ function DocumentPane(props: {
                 <span class="docws-secondary-label">Tour</span>
               </button>
               <ToolbarPopover label="Tour options" icon={<DisclosureChevronIcon size={11} />}>
-                {() => <TourCodeCheck tour={tour} />}
+                {() => (
+                  <>
+                    <TourModelSelect />
+                    <TourCodeCheck tour={tour} />
+                  </>
+                )}
               </ToolbarPopover>
             </div>
             {/* Comment and Ask live beside the passage, where a click or the

@@ -35,7 +35,7 @@ interface ModelGroup {
  * The providers in one flat list, so arrow keys walk them in the order shown.
  * Codex models come from its CLI cache, so that group can be empty.
  */
-function groups(): ModelGroup[] {
+export function modelGroups(): ModelGroup[] {
   return [
     {
       provider: 'claude',
@@ -89,9 +89,20 @@ export function chosenEffort(provider: AskCodeProvider, model: string, configure
   return effortToRun(provider, model, remembered || configured);
 }
 
-function pick(choice: ModelChoice): void {
+/** Identifies a choice across providers, whose model names can collide. */
+export function modelKey(choice: ModelChoice): string {
+  return `${choice.provider}:${choice.model ?? ''}`;
+}
+
+/** Makes the choice under `key` the shared preference; undefined when none matches. */
+export function pickModel(key: string): ModelChoice | undefined {
+  const choice = modelGroups()
+    .flatMap((group) => group.choices)
+    .find((candidate) => modelKey(candidate) === key);
+  if (!choice) return undefined;
   setAskCodeProvider(choice.provider);
   if (choice.model) setAskCodeModel(choice.model);
+  return choice;
 }
 
 /** Shared model choices and preference for tours, code questions, and new reviewers. */
@@ -112,7 +123,7 @@ export function AgentModelMenu(props: {
 }) {
   const availableGroups = () =>
     // By provider, so Codex keeps its group while its models are still loading.
-    groups().filter((group) => !props.providers || props.providers.includes(group.provider));
+    modelGroups().filter((group) => !props.providers || props.providers.includes(group.provider));
   const choices = () => availableGroups().flatMap((group) => group.choices);
   const provider = () => props.provider ?? store.askCodeProvider;
   const model = () =>
@@ -123,7 +134,6 @@ export function AgentModelMenu(props: {
         : defaultAskCodeModel(provider())) ||
         (props.configured?.model ?? ''),
     );
-  const key = (choice: ModelChoice) => `${choice.provider}:${choice.model ?? ''}`;
   const modelText = () =>
     choices().find((choice) => choice.provider === provider() && choice.model === model())?.label ||
     model() ||
@@ -141,7 +151,7 @@ export function AgentModelMenu(props: {
       value={`${provider()}:${provider() === 'minimax' ? '' : model()}`}
       groups={availableGroups().map((group) => ({
         ...group,
-        choices: group.choices.map((choice) => ({ ...choice, value: key(choice) })),
+        choices: group.choices.map((choice) => ({ ...choice, value: modelKey(choice) })),
       }))}
       section={
         efforts().length > 0
@@ -155,11 +165,8 @@ export function AgentModelMenu(props: {
       }
       onOpen={loadCodexModels}
       onSelect={(value) => {
-        const choice = choices().find((choice) => key(choice) === value);
-        if (choice) {
-          pick(choice);
-          props.onSelect?.(choice.provider);
-        }
+        const choice = pickModel(value);
+        if (choice) props.onSelect?.(choice.provider);
       }}
     />
   );

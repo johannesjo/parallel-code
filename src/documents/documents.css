@@ -2010,6 +2010,10 @@
   cursor: default;
 }
 
+.docws-tour-model {
+  justify-content: space-between;
+}
+
 .docws-columns {
   flex: 1;
   min-height: 0;

@@ -58,7 +58,7 @@ the document.
 3. The workspace opens as a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The side-panel icon in the header shows or hides it and remembers your choice per project; hiding keeps the agent session mounted. A manually resized width is remembered.
    The single-row toolbar starts with the filename, **Edit** and **Rewrite**. **Tour**
-   and **History** follow. **Tour options** contains **Check against the code**.
+   and **History** follow. **Tour options** contains the tour **Model** and **Check against the code**.
    **More** contains zoom, Markdown reading width, external editor, file manager and project
    settings. On smaller panels, secondary actions use icons. After a comment is deleted,
    the Undo offer appears below the bar.
@@ -240,6 +240,8 @@ the document.
     **Take Tour** has it written in the background, and once it is ready opens the text
     in a read-only view for the tour. **Improve the document** there puts the notes into
     the task's prompt. A plan is toured whatever its length.
+    **Model** in **Tour options** picks what tours run on; it is the same choice as the
+    tour model menus elsewhere and Settings → _Ask about code_.
     **Check against the code** in **Tour options** has the next tour read the project's
     files as well. It is off until you tick it, and a tour with it is a larger, costlier
     run. What the document says and the code contradicts is then listed in the notes as
@@ -247,8 +249,8 @@ the document.
     answer may also come from the code and names its file and line under the answer.
     Every file and line is looked up in the real file before it is shown: one that has
     moved is shown where it is now, one that is not there is left out, and the notes
-    say how many findings were left out that way. It needs Claude
-    Code or Codex under Settings → _Ask about code_. Ticking it has a tour that was
+    say how many findings were left out that way. It needs a Claude Code or Codex
+    model. Ticking it has a tour that was
     written without the check written again; unticking it keeps the checked one.
     In a quick edit the code is read in the repository the original lies in, not in the
     private copy. Where no code lies beside the document (a folder of writing, or a
