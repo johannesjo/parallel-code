@@ -4,7 +4,15 @@
 // A hidden dialog (its task is in the background) keeps its place, so it
 // regains its rank on return, but nothing counts it while hidden.
 
-import { createSignal } from 'solid-js';
+import { createContext, createSignal } from 'solid-js';
+
+/**
+ * True while the dialogs below belong to a task in the background. A task can
+ * be switched away from under its open dialog (a notification click, for
+ * instance); its dialogs then hide instead of covering the task now shown, and
+ * stay mounted so typed text, review state or a running merge survive.
+ */
+export const DialogsHiddenContext = createContext<() => boolean>(() => false);
 
 interface StackEntry {
   id: string;

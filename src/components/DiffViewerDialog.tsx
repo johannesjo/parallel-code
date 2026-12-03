@@ -6,6 +6,7 @@ import {
   createUniqueId,
   onCleanup,
   untrack,
+  useContext,
 } from 'solid-js';
 import { Dialog } from './Dialog';
 import { errMessage } from '../lib/log';
@@ -14,6 +15,7 @@ import { revealCitedContext } from '../lib/diff-context-gaps';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { createDialogScroll } from '../lib/dialog-scroll';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import {
   createDiffIdentity,
   createRequestGenerationGuard,
@@ -234,9 +236,10 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
     () => props.scrollToFile !== null,
   );
 
-  // Ctrl+F / Cmd+F handler to focus the search input
+  // Ctrl+F / Cmd+F handler to focus the search input, unless hidden with a background task
+  const hidden = useContext(DialogsHiddenContext);
   createEffect(() => {
-    if (props.scrollToFile === null) return;
+    if (props.scrollToFile === null || hidden()) return;
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'f') {
         e.preventDefault();

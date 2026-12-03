@@ -1,16 +1,19 @@
-import { createEffect, onCleanup } from 'solid-js';
+import { createEffect, onCleanup, useContext } from 'solid-js';
+import { DialogsHiddenContext } from './dialog-stack';
 
 /**
  * Reactive primitive that binds Arrow / Page / Home / End keys to scroll
  * a container element while a dialog is open.  Skips events originating
- * from input elements so typing isn't affected.
+ * from input elements so typing isn't affected. A dialog hidden with its
+ * background task leaves the keys to the task shown.
  */
 export function createDialogScroll(
   getScrollEl: () => HTMLElement | undefined,
   isActive: () => boolean,
 ): void {
+  const hidden = useContext(DialogsHiddenContext);
   createEffect(() => {
-    if (!isActive()) return;
+    if (!isActive() || hidden()) return;
     const handler = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;

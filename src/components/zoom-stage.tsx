@@ -8,7 +8,7 @@ import {
   type ZoomView,
 } from '../lib/zoom-pan';
 import { IconButton } from './IconButton';
-import { DialogsHiddenContext } from './Dialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 
 const WHEEL_STEP = 1.1;
 const KEY_STEP = 1.25;

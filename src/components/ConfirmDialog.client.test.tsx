@@ -2,7 +2,7 @@ import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmDialog } from './ConfirmDialog';
-import { DialogsHiddenContext } from './Dialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 
 const disposers: (() => void)[] = [];
 afterEach(() => {

@@ -53,7 +53,7 @@ import { DiffViewerDialog } from './DiffViewerDialog';
 import type { ChangesLink } from './file-link-menu';
 import { PlanViewerDialog } from './PlanViewerDialog';
 import { EditProjectDialog } from './EditProjectDialog';
-import { DialogsHiddenContext } from './Dialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { TaskTitleBar } from './TaskTitleBar';
 import { TaskBranchInfoBar } from './TaskBranchInfoBar';
 import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
@@ -139,7 +139,21 @@ const CARDS_PANEL_AUTO_MAX_WITH_SHELLS = 'min(25%, 300px)';
 // remounts its panel, which must not reopen a tour the user already dismissed.
 const shownAgentTourRevisions = new WeakMap<Task, number>();
 
+/**
+ * One task's column. A notification or review can switch tasks under an open
+ * dialog; every dialog the panel builds (its own, the terminal's, the canvas's)
+ * then hides, keeping its state, until the task is active again.
+ */
 export function TaskPanel(props: TaskPanelProps) {
+  const dialogsHidden = () => !props.isActive;
+  return (
+    <DialogsHiddenContext.Provider value={dialogsHidden}>
+      <TaskPanelBody {...props} />
+    </DialogsHiddenContext.Provider>
+  );
+}
+
+function TaskPanelBody(props: TaskPanelProps) {
   const autoSendChildUpdates = () => props.task.autoSendChildUpdates ?? props.task.coordinatorMode;
   const eslintQualityFindingProvider = createEslintQualityFindingProvider(
     () => props.task.worktreePath,
@@ -186,13 +200,16 @@ export function TaskPanel(props: TaskPanelProps) {
   const canFinish = () => props.task.gitIsolation === 'worktree' && !isLandedTask();
   // A running push is what the reopened dialog should show, whatever opened it.
   const [finishCloses, setFinishCloses] = createSignal(false);
+  // Title-bar and tour buttons stop the click that would activate the column,
+  // and a background task's dialogs stay hidden: openers bring the task forward.
+  const bringForward = () => {
+    if (!props.isActive) setActiveTask(props.task.id);
+  };
   const openFinish = (action: FinishAction, closeAfter = false) => {
     // Already open: a new seed would reset what the user set in it, e.g. via a review notice.
     if (!canFinish() || finishAction() !== null) return;
     batch(() => {
-      // Finish beside the active column stops the click that would activate its
-      // task, and a background task's dialogs stay hidden.
-      if (!props.isActive) setActiveTask(props.task.id);
+      bringForward();
       setFinishCloses(closeAfter);
       setFinishAction(pushing() ? 'push' : action);
     });
@@ -263,6 +280,7 @@ export function TaskPanel(props: TaskPanelProps) {
   const openOrGenerateTour = () => {
     markFeatureHintSeen('change-tour');
     if (tour.stops().length === 0) return generateTour();
+    bringForward();
     setFinishAction(null);
     setStartTour(true);
     setDiffScrollTarget('__tour__');
@@ -1062,8 +1080,7 @@ export function TaskPanel(props: TaskPanelProps) {
     content: () => canvasEl,
   };
 
-  // A thunk, so the column is built inside the provider below and its dialogs see it.
-  const column = () => (
+  return (
     <div
       ref={panelRef}
       class="task-column"
@@ -1112,7 +1129,10 @@ export function TaskPanel(props: TaskPanelProps) {
           <TaskTitleBar
             task={props.task}
             isActive={isTaskColumnHighlighted(props.task.id)}
-            onClose={() => setShowCloseConfirm(true)}
+            onClose={() => {
+              bringForward();
+              setShowCloseConfirm(true);
+            }}
             onFinish={() => openFinish('merge')}
             onCreatePr={createPr}
             pushing={pushing()}
@@ -1468,12 +1488,5 @@ export function TaskPanel(props: TaskPanelProps) {
         </Show>
       </Show>
     </div>
-  );
-
-  // A notification or review can switch tasks under an open dialog; this
-  // task's dialogs then hide, keeping their state, until it is active again.
-  const dialogsHidden = () => !props.isActive;
-  return (
-    <DialogsHiddenContext.Provider value={dialogsHidden}>{column()}</DialogsHiddenContext.Provider>
   );
 }

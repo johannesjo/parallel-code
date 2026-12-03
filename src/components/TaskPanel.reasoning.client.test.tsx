@@ -43,6 +43,7 @@ const fileInventory = vi.hoisted(() => ({
 
 const parentNavigation = vi.hoisted(() => ({ setCollapsed: (_value: boolean) => {} }));
 const pending = vi.hoisted(() => ({ set: (_action: unknown) => {} }));
+const terminalDialog = vi.hoisted(() => ({ open: () => {} }));
 const projectStub = vi.hoisted(() => ({ value: undefined as unknown }));
 const viewport = vi.hoisted(() => ({ set: (_taskId: string, _visibility: string) => {} }));
 // How long the canvas document says it is; the canvas offers a tour of a long one only.
@@ -137,27 +138,45 @@ vi.mock('../lib/ipc', () => ({
     }
   },
 }));
-vi.mock('./TaskAITerminal', () => ({
-  TaskAITerminal: (props: {
-    onReview?: (path?: string, line?: number) => void;
-    onOpenInSidePanel?: (path: string) => void;
-  }) => (
-    <div class="test-terminal">
-      <button class="test-side-panel" onClick={() => props.onOpenInSidePanel?.('docs/plan.md')} />
-      Scrollback
-      <button
-        class="test-chat-review"
-        disabled={!props.onReview}
-        onClick={() => props.onReview?.()}
-      >
-        Review
-      </button>
-      <button class="test-chat-review-file" onClick={() => props.onReview?.('src/app.ts', 20)}>
-        Review file
-      </button>
-    </div>
-  ),
-}));
+// The terminal builds before the panel's JSX, as its confirms and viewers do.
+vi.mock('./TaskAITerminal', async () => {
+  const { Dialog } = await import('./Dialog');
+  return {
+    TaskAITerminal: (props: {
+      onReview?: (path?: string, line?: number) => void;
+      onOpenInSidePanel?: (path: string) => void;
+    }) => {
+      const [confirming, setConfirming] = createSignal(false);
+      terminalDialog.open = () => setConfirming(true);
+      return (
+        <div class="test-terminal">
+          <Dialog
+            open={confirming()}
+            onClose={() => setConfirming(false)}
+            ariaLabel="Restart agent"
+          >
+            <button class="test-terminal-confirm" />
+          </Dialog>
+          <button
+            class="test-side-panel"
+            onClick={() => props.onOpenInSidePanel?.('docs/plan.md')}
+          />
+          Scrollback
+          <button
+            class="test-chat-review"
+            disabled={!props.onReview}
+            onClick={() => props.onReview?.()}
+          >
+            Review
+          </button>
+          <button class="test-chat-review-file" onClick={() => props.onReview?.('src/app.ts', 20)}>
+            Review file
+          </button>
+        </div>
+      );
+    },
+  };
+});
 vi.mock('./cards/CardLine', () => ({
   CardLine: () => <div class="test-card-line" />,
 }));
@@ -235,17 +254,28 @@ vi.mock('./PlanViewerDialog', () => ({
 }));
 vi.mock('./EditProjectDialog', () => ({ EditProjectDialog: () => null }));
 vi.mock('./TaskTitleBar', () => ({
-  TaskTitleBar: (props: { onFinish: () => void }) => (
-    // Like the real button, which keeps the click from activating the column.
-    <button
-      class="test-finish-open"
-      onClick={(e) => {
-        e.stopPropagation();
-        props.onFinish();
-      }}
-    >
-      Finish
-    </button>
+  TaskTitleBar: (props: { onFinish: () => void; onClose: () => void }) => (
+    // Like the real buttons, which keep the click from activating the column.
+    <>
+      <button
+        class="test-finish-open"
+        onClick={(e) => {
+          e.stopPropagation();
+          props.onFinish();
+        }}
+      >
+        Finish
+      </button>
+      <button
+        class="test-close-open"
+        onClick={(e) => {
+          e.stopPropagation();
+          props.onClose();
+        }}
+      >
+        Close task
+      </button>
+    </>
   ),
 }));
 vi.mock('./TaskBranchInfoBar', () => ({ TaskBranchInfoBar: () => null }));
@@ -1469,7 +1499,36 @@ it("keeps a background task's dialog hidden when it opens without a click there"
   expect(dialogOverlay().hidden).toBe(true);
 });
 
-it('brings its task forward when Finish is clicked in a background column', () => {
+it("hides a dialog the task's terminal opened while another task is active", () => {
+  setActiveTask('task');
+  renderDialogTask();
+  terminalDialog.open();
+  expect(dialogOverlay().hidden).toBe(false);
+
+  setActiveTask('other-task');
+  expect(dialogOverlay().hidden).toBe(true);
+});
+
+it('keeps focus out of the task left behind when a dialog that opened in the background closes', async () => {
+  const otherTaskPrompt = document.createElement('textarea');
+  document.body.append(otherTaskPrompt);
+  onTestFinished(() => otherTaskPrompt.remove());
+  renderDialogTask();
+  pending.set({ type: 'close', taskId: 'task' });
+  otherTaskPrompt.focus();
+
+  setActiveTask('task');
+  await nextFrame();
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  expect(document.querySelector('.test-close-note')).toBeNull();
+  await nextFrame();
+  expect(document.activeElement).not.toBe(otherTaskPrompt);
+});
+
+it.each([
+  ['Finish', '.test-finish-open', '.test-finish-cleanup'],
+  ['Close', '.test-close-open', '.test-close-note'],
+])('brings its task forward when %s is clicked in a background column', (_, opener, field) => {
   const task: Task = {
     id: 'task',
     name: 'Task',
@@ -1490,7 +1549,9 @@ it('brings its task forward when Finish is clicked in a background column', () =
     container,
   );
   // The real button stops the click before the column would activate the task.
-  expectDefined(container.querySelector<HTMLButtonElement>('.test-finish-open')).click();
+  expectDefined(container.querySelector<HTMLButtonElement>(opener)).click();
   expect(store.activeTaskId).toBe('task');
-  expect(container.querySelector('.test-finish-cleanup')).not.toBeNull();
+  const shown = document.querySelector(field);
+  expect(shown).not.toBeNull();
+  expect(shown?.closest('[hidden]')).toBeNull();
 });

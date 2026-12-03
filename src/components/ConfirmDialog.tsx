@@ -1,5 +1,6 @@
 import { Show, createEffect, createUniqueId, useContext, type JSX } from 'solid-js';
-import { Dialog, DialogsHiddenContext } from './Dialog';
+import { Dialog } from './Dialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { DialogFooter } from './DialogFooter';
 import { theme } from '../lib/theme';
 

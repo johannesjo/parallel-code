@@ -1,6 +1,5 @@
 import {
   Show,
-  createContext,
   createEffect,
   createMemo,
   createUniqueId,
@@ -11,7 +10,7 @@ import {
 import { Portal } from 'solid-js/web';
 import { createFocusRestore } from '../lib/focus-restore';
 import { createFocusTrap } from '../lib/focus-trap';
-import { isTopmost, popDialog, pushDialog } from '../lib/dialog-stack';
+import { DialogsHiddenContext, isTopmost, popDialog, pushDialog } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 
 interface DialogProps {
@@ -33,28 +32,22 @@ interface DialogProps {
   children: JSX.Element;
 }
 
-/**
- * True while the dialogs below belong to a task in the background. A task can
- * be switched away from under its open dialog (a notification click, for
- * instance); its dialogs then hide instead of covering the task now shown, and
- * stay mounted so typed text, review state or a running merge survive.
- */
-export const DialogsHiddenContext = createContext<() => boolean>(() => false);
-
 export function Dialog(props: DialogProps) {
   let panelRef: HTMLDivElement | undefined;
   const dialogId = createUniqueId();
   const hidden = useContext(DialogsHiddenContext);
   const shown = () => props.open && !hidden();
 
-  // Armed once shown, so focus saved and restored is this task's. Hiding must
-  // not send focus back into the task being left; a dialog closed in the
-  // background restores focus once its task returns.
-  const restoreArmed = createMemo<boolean>(
-    (was) => shown() || (was && (props.open || hidden())),
-    false,
-  );
-  createFocusRestore(() => restoreArmed());
+  // Armed by a dialog opened in view, so focus saved and restored is this
+  // task's. Hiding must not send focus back into the task being left; a dialog
+  // closed in the background restores focus once its task returns. One opened
+  // in the background skips it: on return, focus is still the other task's.
+  const restore = createMemo<'off' | 'armed' | 'skip'>((was) => {
+    if (!props.open) return was === 'armed' && hidden() ? 'armed' : 'off';
+    if (was !== 'off') return was;
+    return hidden() ? 'skip' : 'armed';
+  }, 'off');
+  createFocusRestore(() => restore() === 'armed');
   // Only the topmost dialog traps Tab. Two live traps fight over every press:
   // the lower one moves focus into its own panel, then the upper one sees focus
   // outside itself and resets to its first control, so Tab never advances.
