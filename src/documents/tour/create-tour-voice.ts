@@ -43,8 +43,11 @@ function createPlayer(tour: () => DocTour): VoicePlayer {
   });
 }
 
-/** The voice for a tour on screen; it stops the sound and the microphone when the tour's owner goes. */
-export function createTourVoice(tour: () => DocTour): TourVoice {
+/**
+ * The voice for a tour on screen; it stops the sound and the microphone when the tour's owner goes.
+ * `voiced` says whether the tour has a voice now, as its Play and microphone controls do.
+ */
+export function createTourVoice(tour: () => DocTour, voiced: () => boolean): TourVoice {
   const c = () => tour().controller;
   const player = createPlayer(tour);
 
@@ -54,8 +57,9 @@ export function createTourVoice(tour: () => DocTour): TourVoice {
     player.acknowledge();
     await (tour().pick() ? tour().askAboutPick(question) : c().ask(question));
     // Only a card the question added is its answer: a reader who moved on stays where they went.
+    // Voice switched off while the answer was coming: its card shows, unread.
     const shown = c().currentNode();
-    if (shown && !findNode(before, shown.id)) player.readAnswer();
+    if (shown && !findNode(before, shown.id) && voiced()) player.readAnswer();
   }
 
   const canTalk = () =>

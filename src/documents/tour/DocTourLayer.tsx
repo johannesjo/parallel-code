@@ -52,10 +52,10 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
     balloon: () => balloon,
     blockElement: (index) => props.blockElement(index),
   });
-  const tourVoice = createTourVoice(() => props.tour);
-  const { player: voice, talk } = tourVoice;
   // An agent's played tour has no spoken script yet, so it has no voice for now.
   const voiced = () => store.voiceToursEnabled && !props.tour.played;
+  const tourVoice = createTourVoice(() => props.tour, voiced);
+  const { player: voice, talk } = tourVoice;
   // Switched off in Settings mid-tour: the voice and the microphone stop with their controls.
   createEffect(
     on(

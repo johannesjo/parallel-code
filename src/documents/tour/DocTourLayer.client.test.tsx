@@ -516,6 +516,40 @@ describe('a tour on the document', () => {
     await vi.waitFor(() => expect(spoken()).toContain('Whole files overwrite each other.'));
   });
 
+  it('keeps an answer silent when voice tours were switched off while its question was out', async () => {
+    voiceSetting.enabled = true;
+    vi.mocked(invoke).mockImplementation((channel) =>
+      Promise.resolve(
+        {
+          [IPC.VoiceStatus]: { state: 'ready', downloadedBytes: 0, totalBytes: 115_000_000 },
+          [IPC.VoiceTranscribe]: 'Why not whole files?',
+          [IPC.VoiceSpeak]: { samples: new Float32Array(), sampleRate: 22_050 },
+        }[channel as string],
+      ),
+    );
+    disposers.push(() => vi.mocked(invoke).mockImplementation(() => Promise.resolve()));
+    const spoken = () =>
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([channel]) => channel === IPC.VoiceSpeak)
+        .map(([, args]) => (args as { text: string }).text);
+    await startTour();
+    press('v');
+    await vi.waitFor(() => expect(microphone.start).toHaveBeenCalled());
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1_000);
+    disposers.push(() => clock.mockRestore());
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'v' }));
+    await vi.waitFor(() =>
+      expect(balloon().querySelector('.doc-tour-asked')?.textContent).toBe('Why not whole files?'),
+    );
+
+    voiceSetting.enabled = false;
+    await answer(card({ title: 'Files would clash', say: 'Whole files overwrite each other.' }));
+    expect(title()).toBe('Files would clash');
+    await flush();
+    expect(spoken()).not.toContain('Whole files overwrite each other.');
+  });
+
   it('falls silent and turns the microphone off when voice tours are switched off mid-tour', async () => {
     voiceSetting.enabled = true;
     vi.mocked(invoke).mockImplementation((channel) =>
