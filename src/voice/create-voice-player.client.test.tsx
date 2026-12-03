@@ -207,4 +207,39 @@ describe('createVoicePlayer', () => {
     expect(t.player.playing()).toBe(false);
     t.dispose();
   });
+
+  it('reads the answer to a spoken question once, then waits for the reader', async () => {
+    const t = setup();
+    t.player.readAnswer();
+    await vi.waitFor(() => expect(t.played).toEqual(['Stop 0 one.']));
+    t.finishClip();
+    await vi.waitFor(() => expect(t.played).toEqual(['Stop 0 one.', 'Stop 0 two.']));
+    t.finishClip();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(t.index()).toBe(0);
+    expect(t.played).toHaveLength(2);
+    // → goes on to the next stop and reads it, as a presenter would after a question.
+    t.setIndex(1);
+    await vi.waitFor(() => expect(t.played.at(-1)).toBe('Stop 1 one.'));
+    t.dispose();
+  });
+
+  it('says a short line while a spoken question goes out, voiced ahead and varied', async () => {
+    const t = setup();
+    t.player.prepareAck();
+    t.player.acknowledge();
+    await vi.waitFor(() => expect(t.played).toEqual(['Let me check that.']));
+    expect(t.spoken.filter((text) => text === 'Let me check that.')).toHaveLength(1);
+    t.finishClip();
+    t.player.acknowledge();
+    await vi.waitFor(() => expect(t.played.at(-1)).toBe('Good question. One moment.'));
+    t.dispose();
+  });
+
+  it('offers the download before listening when the voice is not on this machine', async () => {
+    const t = setup({ state: 'missing' });
+    expect(await t.player.readyToListen()).toBe(false);
+    expect(t.player.line()).toEqual({ kind: 'offer', totalBytes: 115e6 });
+    t.dispose();
+  });
 });

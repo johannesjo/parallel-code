@@ -5,7 +5,7 @@ import { EASE_OUT, prefersMotion } from '../../lib/reducedMotion';
 import { store } from '../../store/store';
 import { dismissPinnedBubbles, registerDocumentTour } from '../workspace-ui';
 import type { DocTour } from './create-doc-tour';
-import { createTourVoice } from './create-tour-voice';
+import { TALK_KEY, createTourVoice } from './create-tour-voice';
 import { EDGE, RAIL_WIDTH, createTourFrame } from './create-tour-frame';
 import { APP_PARTS } from './passage';
 import { TourBalloon } from './TourBalloon';
@@ -52,7 +52,8 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
     balloon: () => balloon,
     blockElement: (index) => props.blockElement(index),
   });
-  const voice = createTourVoice(() => props.tour);
+  const tourVoice = createTourVoice(() => props.tour);
+  const { player: voice, talk } = tourVoice;
   // An agent's played tour has no spoken script yet, so it has no voice for now.
   const voiced = () => store.voiceToursEnabled && !props.tour.played;
 
@@ -74,13 +75,22 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
   function onKeyDown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       event.stopPropagation();
+      // Listening goes first: Escape drops the question, not the step.
+      if (talk.listening()) talk.cancel();
       // A pinned note lies on top of the tour and goes first, as it does for the window.
-      if (!dismissPinnedBubbles()) stepBack();
+      else if (!dismissPinnedBubbles()) stepBack();
       return;
     }
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const typing = event.target instanceof Element && event.target.matches('input, summary');
-    if (typing || props.tour.view() !== 'stops' || props.tour.pick()) return;
+    if (typing) return;
+    // Before the pick check: a picked passage is asked about by voice as by typing.
+    if (event.key.toLowerCase() === TALK_KEY && voiced()) {
+      event.preventDefault();
+      if (!event.repeat) void talk.press();
+      return;
+    }
+    if (props.tour.view() !== 'stops' || props.tour.pick()) return;
     const c = props.tour.controller;
     if (event.key === 'ArrowRight' && c.hasNext()) c.next();
     else if (event.key === 'ArrowLeft' && c.hasPrevious()) c.previous();
@@ -203,7 +213,7 @@ export function DocTourLayer(props: LayerProps): JSX.Element {
             tour={props.tour}
             onShowPassage={travel}
             onImprove={props.onImprove}
-            voice={voiced() ? voice : undefined}
+            voice={voiced() ? tourVoice : undefined}
           />
         </section>
         <Show when={frame()}>

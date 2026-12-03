@@ -7,6 +7,8 @@ import { narrationOf, sentencesOf } from './narration';
 
 /** A short breath after each stop before the tour moves on, as a presenter would take. */
 const STOP_PAUSE_MS = 1_000;
+/** Said the moment a spoken question is sent, so the wait for the answer is not silent. */
+const ACK_LINES = ['Let me check that.', 'Good question. One moment.', 'Let me look into that.'];
 
 /** The on-device voice, as the player needs it. */
 export interface VoiceEngine {
@@ -55,6 +57,10 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
   let disposed = false;
   let position: Place | null = null;
   let resumeAt: Place | null = null;
+  // The answer to a spoken question: read once, then the guide waits for the reader.
+  let holdAfter: string | null = null;
+  let ackIndex = 0;
+  const acks = new Map<string, Promise<VoiceSpeech>>();
 
   function halt(): void {
     run++;
@@ -75,6 +81,17 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
     return speech;
   }
 
+  /** The next acknowledgement, voiced once and then kept, so it can start at once. */
+  function nextAck(): Promise<VoiceSpeech> {
+    const text = ACK_LINES[ackIndex % ACK_LINES.length];
+    const kept = acks.get(text);
+    if (kept) return kept;
+    const speech = options.engine.speak(text, options.speed());
+    acks.set(text, speech);
+    speech.catch(() => acks.delete(text));
+    return speech;
+  }
+
   async function narrate(token: number, node: TourNode, from: number): Promise<void> {
     const sentences = sentencesOf(narrationOf(node.card));
     let next = voiced(sentences[from]);
@@ -87,6 +104,7 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
       if (token !== run) return;
     }
     position = null;
+    if (holdAfter === node.id) return;
     await new Promise((resolve) => setTimeout(resolve, options.pauseMs ?? STOP_PAUSE_MS));
     if (token === run && !options.advance()) stopPlaying();
   }
@@ -105,22 +123,36 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
     });
   }
 
+  /** What stands between the reader and the voice, or null when it is ready. */
+  async function voiceProblem(): Promise<VoiceLine | null> {
+    const status = await options.engine.status().catch((err: unknown) => {
+      warn('voice', `Could not check the voice: ${errMessage(err)}`);
+      return null;
+    });
+    if (status?.state === 'ready') return null;
+    if (!status) return { kind: 'message', text: 'Voice stopped' };
+    if (status.state === 'downloading')
+      return { kind: 'message', text: 'The voice is still downloading.' };
+    return { kind: 'offer', totalBytes: status.totalBytes };
+  }
+
   async function play(): Promise<void> {
     if (disposed || !options.isOnStop()) return;
     const token = ++run;
     setPlaying(true);
     setLine(null);
-    const status = await options.engine.status().catch((err: unknown) => {
-      warn('voice', `Could not check the voice: ${errMessage(err)}`);
-      return null;
-    });
+    const problem = await voiceProblem();
     if (token !== run) return;
-    if (status?.state === 'ready') return narrateShown();
+    if (!problem) return narrateShown();
     setPlaying(false);
-    if (!status) setLine({ kind: 'message', text: 'Voice stopped' });
-    else if (status.state === 'downloading')
-      setLine({ kind: 'message', text: 'The voice is still downloading.' });
-    else setLine({ kind: 'offer', totalBytes: status.totalBytes });
+    setLine(problem);
+  }
+
+  /** Whether the voice can listen; if not, its line says why and offers the download. */
+  async function readyToListen(): Promise<boolean> {
+    const problem = await voiceProblem();
+    if (problem) setLine(problem);
+    return !problem;
   }
 
   function pause(): void {
@@ -142,10 +174,31 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
     void play();
   }
 
+  /** Says a short "let me check" while a spoken question goes out. */
+  function acknowledge(): void {
+    const speech = nextAck();
+    ackIndex++;
+    speech
+      // eslint-disable-next-line solid/reactivity -- read once when the clip is ready; narration that started meanwhile wins
+      .then((ready) => (disposed || playing() ? undefined : options.out.play(ready)))
+      .catch((err: unknown) => warn('voice', `Could not voice the reply: ${errMessage(err)}`));
+  }
+
+  /** Reads the answer to a spoken question once, then waits on it: → goes on to the next stop. */
+  function readAnswer(): void {
+    const node = options.shown();
+    if (disposed || !node) return;
+    holdAfter = node.id;
+    setPlaying(true);
+    setLine(null);
+    narrateShown();
+  }
+
   createEffect(
     on(
       () => options.shown()?.id,
-      () => {
+      (id) => {
+        if (id !== holdAfter) holdAfter = null;
         resumeAt = null;
         if (playing()) narrateShown();
       },
@@ -178,7 +231,12 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
     },
     pause,
     download,
-    dismiss: () => setLine(null),
+    show: setLine,
+    /** Voices the next acknowledgement ahead of need, while the reader is still talking. */
+    prepareAck: () => void nextAck(),
+    acknowledge,
+    readAnswer,
+    readyToListen,
   };
 }
 

@@ -511,6 +511,12 @@
   color: var(--fg);
 }
 
+/* The microphone is on: a pressed toggle, which the reader must be able to see. */
+.doc-tour-ask button[aria-pressed='true'] {
+  background: var(--bg-hover);
+  color: var(--accent);
+}
+
 .doc-tour-working {
   display: flex;
   align-items: center;

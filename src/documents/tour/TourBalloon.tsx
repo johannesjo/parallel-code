@@ -2,7 +2,7 @@ import { Match, Show, Switch, type JSX } from 'solid-js';
 import { CloseIcon } from '../../components/icons';
 import { rootIndexOf } from '../../lib/tour-tree';
 import type { DocTour } from './create-doc-tour';
-import type { VoicePlayer } from '../../voice/create-voice-player';
+import type { TourVoice } from './create-tour-voice';
 import { TourNotes } from './TourNotes';
 import { AskField, TourStop } from './TourStop';
 import { PlayButton, VoiceLineView } from './TourVoice';
@@ -12,8 +12,8 @@ interface BalloonProps {
   /** Brings the passage on show back into view. */
   onShowPassage: () => void;
   onImprove: (brief: string) => void;
-  /** The narrating voice; absent while voice tours are off and on a played agent tour. */
-  voice?: VoicePlayer;
+  /** The narrating voice and asking by voice; absent while voice tours are off and on a played agent tour. */
+  voice?: TourVoice;
 }
 
 /** What the balloon is about, said in its head: where in the document, or which view. */
@@ -51,7 +51,7 @@ function Head(props: BalloonProps): JSX.Element {
         {head().label}
       </button>
       <span class="doc-tour-count">{head().count}</span>
-      <Show when={props.voice}>{(voice) => <PlayButton voice={voice()} />}</Show>
+      <Show when={props.voice}>{(voice) => <PlayButton voice={voice().player} />}</Show>
       <button
         type="button"
         class="doc-tour-round is-quiet"
@@ -66,7 +66,7 @@ function Head(props: BalloonProps): JSX.Element {
 }
 
 /** The reader's own passage, up for a question the tour did not plan for. */
-function PickCard(props: { tour: DocTour }): JSX.Element {
+function PickCard(props: { tour: DocTour; voice?: TourVoice }): JSX.Element {
   const c = () => props.tour.controller;
   return (
     <>
@@ -84,7 +84,8 @@ function PickCard(props: { tour: DocTour }): JSX.Element {
         <AskField
           autofocus
           placeholder="Ask about this passage…"
-          onAsk={(question) => props.tour.askAboutPick(question)}
+          talk={props.voice?.talk}
+          onAsk={(question) => void props.tour.askAboutPick(question)}
         />
       </Show>
       <footer class="doc-tour-foot">
@@ -141,16 +142,16 @@ export function TourBalloon(props: BalloonProps): JSX.Element {
   return (
     <>
       <Head {...props} />
-      <Show when={props.voice}>{(voice) => <VoiceLineView voice={voice()} />}</Show>
+      <Show when={props.voice}>{(voice) => <VoiceLineView voice={voice().player} />}</Show>
       <Switch fallback={<Waiting tour={props.tour} />}>
         <Match when={props.tour.view() === 'notes'}>
           <TourNotes tour={props.tour} onImprove={props.onImprove} />
         </Match>
         <Match when={props.tour.pick()}>
-          <PickCard tour={props.tour} />
+          <PickCard tour={props.tour} voice={props.voice} />
         </Match>
         <Match when={props.tour.controller.currentNode()}>
-          {(node) => <TourStop tour={props.tour} node={node()} />}
+          {(node) => <TourStop tour={props.tour} node={node()} talk={props.voice?.talk} />}
         </Match>
       </Switch>
     </>

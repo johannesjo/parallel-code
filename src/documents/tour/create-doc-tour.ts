@@ -393,16 +393,16 @@ export function createDocTour(options: DocTourOptions) {
   }
 
   /** Asks about the picked passage; the answer lands under the card on screen. */
-  function askAboutPick(question: string): void {
+  function askAboutPick(question: string): Promise<void> {
     const picked = pick();
-    if (!picked || !question.trim() || !controller.canAsk()) return;
+    if (!picked || !question.trim() || !controller.canAsk()) return Promise.resolve();
     const heading = nearestHeading(options.blocks(), picked.passage.block);
     const asked = askAbout(question, { quote: picked.quote, heading });
     askedOn.set(asked, picked.passage);
     // In one step, so the page never sees the stop's own passage in between and scrolls there.
-    batch(() => {
+    return batch(() => {
       setPick(null);
-      void controller.ask(asked);
+      return controller.ask(asked);
     });
   }
 

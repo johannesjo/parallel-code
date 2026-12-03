@@ -29,6 +29,12 @@ vi.mock('../../lib/ipc', () => ({
   },
 }));
 const voiceSetting = vi.hoisted(() => ({ enabled: false }));
+const microphone = vi.hoisted(() => ({
+  start: vi.fn(async () => undefined),
+  stop: vi.fn(async () => new Float32Array(16_000)),
+  cancel: vi.fn(),
+}));
+vi.mock('../../voice/microphone', () => ({ createMicrophone: () => microphone }));
 vi.mock('../../store/store', async () => {
   const { createStore } = await import('solid-js/store');
   const [store] = createStore({
@@ -456,9 +462,47 @@ describe('a tour on the document', () => {
     expect(button('Play narration').disabled).toBe(false);
   });
 
-  it('offers no Play while voice tours are off', async () => {
+  it('offers no Play and no asking by voice while voice tours are off', async () => {
     await startTour();
     expect(() => button('Play narration')).toThrow();
+    expect(() => button('Ask by voice')).toThrow();
+  });
+
+  it('asks the question said out loud, and reads its answer aloud', async () => {
+    voiceSetting.enabled = true;
+    vi.mocked(invoke).mockImplementation((channel) =>
+      Promise.resolve(
+        {
+          [IPC.VoiceStatus]: { state: 'ready', downloadedBytes: 0, totalBytes: 115_000_000 },
+          [IPC.VoiceTranscribe]: 'Why not whole files?',
+          [IPC.VoiceSpeak]: { samples: new Float32Array(), sampleRate: 22_050 },
+        }[channel as string],
+      ),
+    );
+    disposers.push(() => vi.mocked(invoke).mockImplementation(() => Promise.resolve()));
+    const spoken = () =>
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([channel]) => channel === IPC.VoiceSpeak)
+        .map(([, args]) => (args as { text: string }).text);
+    await startTour();
+    expect(button('Ask by voice').disabled).toBe(false);
+
+    press('v');
+    await vi.waitFor(() => expect(microphone.start).toHaveBeenCalled());
+    expect(balloon().textContent).toContain('Listening…');
+    // Held long enough to be a question, then let go.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1_000);
+    disposers.push(() => clock.mockRestore());
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'v' }));
+
+    await vi.waitFor(() =>
+      expect(balloon().querySelector('.doc-tour-asked')?.textContent).toBe('Why not whole files?'),
+    );
+    expect(spoken()).toContain('Let me check that.');
+    await answer(card({ title: 'Files would clash', say: 'Whole files overwrite each other.' }));
+    expect(title()).toBe('Files would clash');
+    await vi.waitFor(() => expect(spoken()).toContain('Whole files overwrite each other.'));
   });
 
   it('offers the one-time download when Play finds no voice on this machine', async () => {

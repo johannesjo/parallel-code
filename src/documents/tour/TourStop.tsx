@@ -5,7 +5,9 @@ import { renderInlineMarkdown } from '../../lib/inline-markdown';
 import { createHighlightedMarkdown } from '../../lib/marked-shiki';
 import { questionPoint, type TourNode } from '../../lib/tour-tree';
 import { GO_DEEPER_QUESTION } from '../../lib/understanding-prompt';
+import type { PushToTalk } from '../../voice/create-push-to-talk';
 import type { DocTour } from './create-doc-tour';
+import { MicButton } from './TourVoice';
 import { answerGroups, partsOfQuestion } from './tour-notes';
 
 const ASK_LIMITS = {
@@ -30,6 +32,8 @@ export function AskField(props: {
   onAsk: (question: string) => void;
   /** Takes the focus as it appears, where asking is all its card is for. */
   autofocus?: boolean;
+  /** Asking by voice, beside Send; absent while voice tours are off. */
+  talk?: PushToTalk;
 }): JSX.Element {
   const [text, setText] = createSignal('');
   let field: HTMLInputElement | undefined;
@@ -52,6 +56,7 @@ export function AskField(props: {
         aria-label={props.placeholder}
         onInput={(event) => setText(event.currentTarget.value)}
       />
+      <Show when={props.talk}>{(talk) => <MicButton talk={talk()} />}</Show>
       <button type="submit" aria-label="Send question" title="Send" disabled={!text().trim()}>
         <SendIcon size={13} />
       </button>
@@ -149,7 +154,7 @@ function Provenance(props: { tour: DocTour; node: TourNode }): JSX.Element {
   );
 }
 
-function Asking(props: { tour: DocTour; node: TourNode }): JSX.Element {
+function Asking(props: { tour: DocTour; node: TourNode; talk?: PushToTalk }): JSX.Element {
   const c = () => props.tour.controller;
   return (
     <Show
@@ -171,7 +176,11 @@ function Asking(props: { tour: DocTour; node: TourNode }): JSX.Element {
               Go deeper
             </button>
           </div>
-          <AskField placeholder="Ask about this…" onAsk={(question) => void c().ask(question)} />
+          <AskField
+            placeholder="Ask about this…"
+            talk={props.talk}
+            onAsk={(question) => void c().ask(question)}
+          />
         </Show>
       }
     >
@@ -192,7 +201,7 @@ function Asking(props: { tour: DocTour; node: TourNode }): JSX.Element {
 }
 
 /** The card on screen: its claim, what was asked on it, and the way on. */
-export function TourStop(props: { tour: DocTour; node: TourNode }): JSX.Element {
+export function TourStop(props: { tour: DocTour; node: TourNode; talk?: PushToTalk }): JSX.Element {
   const c = () => props.tour.controller;
   const earlier = () => c().trail().slice(0, -1);
   const finish = () => (props.tour.notes().length > 0 ? props.tour.showNotes() : props.tour.stop());
@@ -236,7 +245,7 @@ export function TourStop(props: { tour: DocTour; node: TourNode }): JSX.Element 
           </For>
         </ul>
       </Show>
-      <Asking tour={props.tour} node={props.node} />
+      <Asking tour={props.tour} node={props.node} talk={props.talk} />
       <Show when={c().error()}>
         <p class="doc-tour-error" role="alert">
           {c().error()}
