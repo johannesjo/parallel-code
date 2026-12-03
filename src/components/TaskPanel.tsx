@@ -59,6 +59,7 @@ import { TaskBranchAdoptionBanner } from './TaskBranchAdoptionBanner';
 import { TaskSuperProductivityBanner } from './TaskSuperProductivityBanner';
 import { TaskSuggestionCards } from './TaskSuggestionCards';
 import { VisualizationOfferCard } from './VisualizationOfferCard';
+import { MergeRequestCard } from './MergeRequestCard';
 import { TaskNotesBody, notesMinHeight } from './TaskNotesBody';
 import { TaskChangedFilesSection } from './TaskChangedFilesSection';
 import { isCommitHashSelection, type CommitSelection } from './CommitNavBar';
@@ -730,6 +731,7 @@ export function TaskPanel(props: TaskPanelProps) {
       </div>
       <TaskSuggestionCards task={props.task} />
       <VisualizationOfferCard task={props.task} />
+      <MergeRequestCard task={props.task} />
     </div>
   );
   const shellSectionEl = (

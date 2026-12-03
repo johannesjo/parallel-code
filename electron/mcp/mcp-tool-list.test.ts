@@ -21,6 +21,8 @@ import {
   GITHUB_LIST_TOOLS,
   TASK_SUGGESTION_TOOLS,
   VISUALIZATION_TOOLS,
+  MERGE_REQUEST_TOOLS,
+  MERGE_REQUEST_INSTRUCTIONS,
   TASK_SUGGESTION_INSTRUCTIONS,
   hasCanvasTools,
   APP_TASK_INSTRUCTIONS,
@@ -181,6 +183,7 @@ it('ordinary canvas sessions advertise only map tools', () => {
     ...FINISH_ITEMS_TOOLS,
     ...TASK_SUGGESTION_TOOLS,
     ...VISUALIZATION_TOOLS,
+    ...MERGE_REQUEST_TOOLS,
   ]);
 });
 
@@ -198,6 +201,56 @@ it('offers task suggestions only to sessions with a task panel to show them on',
   expect(
     serverInstructions({ taskId: 'gh-agent-p1', coordinatorId: '', canvasOnly: true }),
   ).not.toContain(TASK_SUGGESTION_INSTRUCTIONS);
+});
+
+describe('request_merge', () => {
+  const names = (...args: Parameters<typeof selectTools>) =>
+    selectTools(...args).map((tool) => tool.name);
+  const caps = (profile: 'ordinary' | 'child-review' | 'child-automatic' | 'page') => ({
+    profile,
+    canCreate: true,
+    peers: true,
+  });
+
+  it('is offered to top-level task sessions, with orchestration on or off', () => {
+    expect(names('task', '', false, caps('ordinary'))).toContain('request_merge');
+    // Orchestration off: a top-level task launches canvas-only, without capabilities.
+    expect(names('normal-task', '', true)).toContain('request_merge');
+  });
+
+  it('is not offered to sub-tasks, coordinators, page or app agents', () => {
+    expect(names('task', '', false, caps('child-review'))).not.toContain('request_merge');
+    expect(names('task', '', false, caps('child-automatic'))).not.toContain('request_merge');
+    expect(names('project-page', '', false, caps('page'))).not.toContain('request_merge');
+    // A legacy sub-task launch: task id without capabilities or canvas-only.
+    expect(names('task-abc', '')).not.toContain('request_merge');
+    expect(names('', 'coordinator-xyz')).not.toContain('request_merge');
+    for (const appAgent of ['gh-agent-p1', 'kanban-agent-p1', 'doc-agent-p1'])
+      expect(names(appAgent, '', true)).not.toContain('request_merge');
+  });
+
+  it('takes no branch, project or task argument', () => {
+    expect(MERGE_REQUEST_TOOLS.map((tool) => tool.inputSchema)).toEqual([
+      { type: 'object', properties: {} },
+    ]);
+  });
+
+  it('tells the agent to ask the app only when it has the tool', () => {
+    expect(
+      serverInstructions({ taskId: 'normal-task', coordinatorId: '', canvasOnly: true }),
+    ).toContain(MERGE_REQUEST_INSTRUCTIONS);
+    expect(
+      serverInstructions({
+        taskId: 'task',
+        coordinatorId: '',
+        canvasOnly: false,
+        sessionCapabilities: caps('child-review'),
+      }),
+    ).not.toContain(MERGE_REQUEST_INSTRUCTIONS);
+    expect(
+      serverInstructions({ taskId: 'doc-agent-p1', coordinatorId: '', canvasOnly: true }),
+    ).not.toContain(MERGE_REQUEST_INSTRUCTIONS);
+  });
 });
 
 it('steers noticed work to suggest_task instead of an independent task', () => {
@@ -338,6 +391,8 @@ describe('session capability tool sets', () => {
   const finish = ['finish_items_publish'];
   // Both wait on the task panel for the user.
   const suggestions = ['suggest_task', 'withdraw_task_suggestion', 'visualization_save'];
+  // A top-level task asks the app to merge it; children integrate through their parent.
+  const merge = ['request_merge'];
   const supervision = [
     'list_tasks',
     'get_task_status',
@@ -356,11 +411,18 @@ describe('session capability tool sets', () => {
   ) => selectTools('task', '', false, { profile, canCreate, peers }).map((tool) => tool.name);
 
   it('exposes exact ordinary rights separately from agent creation consent', () => {
-    expect(names('ordinary')).toEqual([...canvas, ...finish, ...suggestions, ...supervision]);
+    expect(names('ordinary')).toEqual([
+      ...canvas,
+      ...finish,
+      ...suggestions,
+      ...merge,
+      ...supervision,
+    ]);
     expect(names('ordinary', true)).toEqual([
       ...canvas,
       ...finish,
       ...suggestions,
+      ...merge,
       'create_task',
       ...supervision,
       'import_worktree',

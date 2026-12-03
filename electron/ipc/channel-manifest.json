@@ -111,6 +111,7 @@
   "MCP_PublishGitHubListRequest": "mcp_publish_github_list_request",
   "MCP_TaskSuggestionRequest": "mcp_task_suggestion_request",
   "MCP_VisualizationOfferRequest": "mcp_visualization_offer_request",
+  "MCP_MergeRequest": "mcp_merge_request",
   "MCP_CreateIndependentTaskRequest": "mcp_create_independent_task_request",
   "MCP_ImportWorktreeRequest": "mcp_import_worktree_request",
   "Remote_GetNotesRequest": "remote_get_notes_request",

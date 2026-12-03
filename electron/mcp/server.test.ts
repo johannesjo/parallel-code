@@ -905,6 +905,44 @@ describe('mind map tools', () => {
     expect(client.offerVisualization).toHaveBeenCalledTimes(1);
   });
 
+  it('requests a merge of the session task only, and refuses any argument', async () => {
+    const client = {
+      requestMerge: vi
+        .fn()
+        .mockResolvedValue({ status: 'waiting', message: 'Nothing is merged yet.' }),
+    } as unknown as MCPClient;
+    const ordinary = { profile: 'ordinary' as const, canCreate: false, peers: false };
+    const context = {
+      client,
+      taskId: 'own-task',
+      coordinatorId: '',
+      sessionCapabilities: ordinary,
+    };
+    expect(await handleMCPToolCall(context, 'request_merge', {})).toMatchObject({
+      content: [{ text: expect.stringContaining('"status": "waiting"') }],
+    });
+    expect(client.requestMerge).toHaveBeenCalledWith('own-task');
+    const canvasOnly = { client, taskId: 'own-task', coordinatorId: '', canvasOnly: true };
+    expect(await handleMCPToolCall(canvasOnly, 'request_merge', undefined)).not.toHaveProperty(
+      'isError',
+    );
+    for (const params of [{ taskId: 'other' }, { branch: 'main' }, { projectId: 'p' }, []])
+      expect(await handleMCPToolCall(context, 'request_merge', params)).toMatchObject({
+        isError: true,
+        content: [{ text: expect.stringContaining('takes no arguments') }],
+      });
+    const child = {
+      ...context,
+      sessionCapabilities: { profile: 'child-automatic' as const, canCreate: false, peers: false },
+    };
+    expect(await handleMCPToolCall(child, 'request_merge', {})).toMatchObject({ isError: true });
+    const legacyChild = { client, taskId: 'child', coordinatorId: '' };
+    expect(await handleMCPToolCall(legacyChild, 'request_merge', {})).toMatchObject({
+      isError: true,
+    });
+    expect(client.requestMerge).toHaveBeenCalledTimes(2);
+  });
+
   it('publishes a GitHub list for the session task and rejects a malformed one before transport', async () => {
     const client = {
       publishGitHubList: vi.fn().mockResolvedValue({ ok: true, name: 'This week' }),

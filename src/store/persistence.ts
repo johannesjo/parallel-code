@@ -958,6 +958,7 @@ export async function loadState(): Promise<void> {
     delete (p as unknown as Record<string, unknown>).evidenceAutoBuild;
     delete (p as unknown as Record<string, unknown>).evidenceModel;
     p.verifyAutoRun = p.verifyAutoRun === false ? false : undefined;
+    p.autoMergeOnVerify = p.autoMergeOnVerify === true ? true : undefined;
     p.reviewChecks = restoreReviewChecks(p.reviewChecks);
     p.superProductivityProjectId = isValidSpId(p.superProductivityProjectId)
       ? p.superProductivityProjectId

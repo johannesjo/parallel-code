@@ -31,6 +31,7 @@ export function createProjectSettingsForm() {
   const [verifyCommand, setVerifyCommand] = createSignal('');
   const [evidenceChecks, setEvidenceChecks] = createSignal<CheckDraft[]>([]);
   const [verifyAutoRun, setVerifyAutoRun] = createSignal(true);
+  const [autoMergeOnVerify, setAutoMergeOnVerify] = createSignal(false);
   const [bookmarks, setBookmarks] = createSignal<TerminalBookmark[]>([]);
   const [runCommands, setRunCommands] = createSignal<RunCommand[]>([]);
   const [agentEnv, setAgentEnv] = createSignal<EnvDraft[]>([]);
@@ -58,6 +59,7 @@ export function createProjectSettingsForm() {
     setVerifyCommand(p.verifyCommand ?? '');
     setEvidenceChecks(p.evidenceChecks ? [...p.evidenceChecks] : []);
     setVerifyAutoRun(p.verifyAutoRun !== false);
+    setAutoMergeOnVerify(p.autoMergeOnVerify === true);
     setBookmarks(p.terminalBookmarks ? [...p.terminalBookmarks] : []);
     setRunCommands(p.runCommands ? [...p.runCommands] : []);
     setAgentEnv(envDraftsFrom(p.agentEnv));
@@ -85,6 +87,7 @@ export function createProjectSettingsForm() {
       verifyCommand: verifyCommand().trim() || undefined,
       evidenceChecks: finalizeChecks(evidenceChecks()),
       verifyAutoRun: verifyAutoRun(),
+      autoMergeOnVerify: autoMergeOnVerify(),
       terminalBookmarks: bookmarks(),
       runCommands: runCommands().length > 0 ? runCommands() : undefined,
       agentEnv: finalizeEnvDrafts(agentEnv()),
@@ -123,6 +126,8 @@ export function createProjectSettingsForm() {
     setEvidenceChecks,
     verifyAutoRun,
     setVerifyAutoRun,
+    autoMergeOnVerify,
+    setAutoMergeOnVerify,
     bookmarks,
     setBookmarks,
     runCommands,

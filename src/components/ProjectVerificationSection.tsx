@@ -70,6 +70,20 @@ export function ProjectVerificationSection(props: ProjectVerificationSectionProp
         checked={form().verifyAutoRun()}
         onChange={(checked) => form().setVerifyAutoRun(checked)}
       />
+      <ProjectCheckbox
+        label="Merge agents' tasks automatically when the verify command passes"
+        description={
+          <>
+            When a top-level task's agent asks to merge its task (<code>request_merge</code>), the
+            app runs the verify command on the requested commit and merges if it passes. Otherwise
+            the request waits on the task for your click and says why: verify failed, the change
+            touches how checks run (such as <code>package.json</code>), it is a Docker task, or the
+            main checkout has uncommitted changes.
+          </>
+        }
+        checked={form().autoMergeOnVerify()}
+        onChange={(checked) => form().setAutoMergeOnVerify(checked)}
+      />
       <ProjectChecksFields
         checks={form().evidenceChecks()}
         onChecksChange={(checks) => form().setEvidenceChecks(checks)}

@@ -54,6 +54,10 @@ export const CONFIDENCE_INSTRUCTIONS =
 export const TASK_SUGGESTION_INSTRUCTIONS =
   'When you notice work outside your current task that deserves its own task (a bug, stale docs, a missing test), queue it with suggest_task: the user sees a preview card and decides whether to start it. Do not start such work yourself.';
 
+/** Without this, an agent asked to merge tries git in the main checkout, which its sandbox may refuse. */
+export const MERGE_REQUEST_INSTRUCTIONS =
+  'To merge this task into its base branch, do not run git in the main checkout: commit your work, then call request_merge and Parallel Code merges it for you.';
+
 /**
  * Without this, "list them in Parallel Code" matches the canvas guidance and the
  * agent fills the Mind map instead of the page the user is looking at.
@@ -496,6 +500,34 @@ export function hasTaskSuggestionTools(taskId: string): boolean {
   );
 }
 
+export const MERGE_REQUEST_TOOLS: ToolDef[] = [
+  {
+    name: 'request_merge',
+    description:
+      "Ask Parallel Code to merge this task's committed branch into its base branch. Use it when your work is finished and the user wants it merged, for example when they ask you to merge, land or ship it. You cannot write to the main checkout; the app merges for you. " +
+      "It takes no arguments: it always merges this task's own branch. Commit first: a worktree with uncommitted or untracked changes is refused. If the base branch has moved on and conflicts, merge it into your branch in this worktree, resolve, commit and call again. " +
+      'The call returns at once. Usually the user sees a merge card on this task and merges with one click or dismisses it; a project can instead merge automatically once its verify command passes, and shows the card with the reason when it fails. ' +
+      'You are not told the outcome. A merge that cleans up closes this task and ends your session; otherwise check with git merge-base --is-ancestor HEAD <base branch>. Calling again replaces the request that waits.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+];
+
+/**
+ * Children land through land_self or their parent, and page, document and coordinator
+ * agents have no branch of their own. Without capabilities only a plain task's canvas
+ * session is known to be top-level; the renderer checks the task again.
+ */
+function hasMergeRequestTool(
+  taskId: string,
+  canvasOnly: boolean,
+  capabilities: SessionCapabilities | undefined,
+): boolean {
+  return (
+    hasTaskSuggestionTools(taskId) &&
+    (capabilities ? capabilities.profile === 'ordinary' : canvasOnly)
+  );
+}
+
 export const SUBTASK_TOOLS: ToolDef[] = [
   {
     name: 'land_self',
@@ -921,6 +953,9 @@ export function serverInstructions(options: {
       ? [CONFIDENCE_INSTRUCTIONS, CANVAS_INSTRUCTIONS]
       : []),
     ...(hasTaskSuggestionTools(taskId) ? [TASK_SUGGESTION_INSTRUCTIONS] : []),
+    ...(hasMergeRequestTool(taskId, canvasOnly, sessionCapabilities)
+      ? [MERGE_REQUEST_INSTRUCTIONS]
+      : []),
   ].join('\n\n');
 }
 
@@ -958,6 +993,9 @@ export function selectTools(
     ...(hasTaskSuggestionTools(taskId) ? TASK_SUGGESTION_TOOLS : []),
     // The offer waits on the task panel, as a suggestion card does.
     ...(hasTaskSuggestionTools(taskId) ? VISUALIZATION_TOOLS : []),
+    // The request waits on the task panel too; it reaches the app by canvas token, so it
+    // works with orchestration off.
+    ...(hasMergeRequestTool(taskId, canvasOnly, capabilities) ? MERGE_REQUEST_TOOLS : []),
   ];
   if (capabilities) {
     const taskTools =

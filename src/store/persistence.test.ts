@@ -585,6 +585,21 @@ describe('background verify persistence', () => {
     expect(store.projects[0].verifyAutoRun).toBe(loaded);
   });
 
+  it.each([
+    [true, true],
+    [false, undefined],
+    ['yes', undefined],
+  ])('keeps autoMergeOnVerify only when it is on: %j', async (stored, loaded) => {
+    mockInvoke.mockResolvedValueOnce(stateWith({ autoMergeOnVerify: stored }, {}));
+    await loadState();
+    expect(store.projects[0].autoMergeOnVerify).toBe(loaded);
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).projects[0].autoMergeOnVerify).toBe(loaded);
+  });
+
   it('loads a package saved with the removed claim, review and flag fields, then drops them', async () => {
     const def = agentDef();
     const run = {

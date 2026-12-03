@@ -92,6 +92,10 @@ const offerVisualization = vi.fn(async (_taskId: string, offer: VisualizationOff
   name: offer.name,
   message: 'Nothing was added yet.',
 }));
+const requestMerge = vi.fn(async (_taskId: string) => ({
+  status: 'waiting' as const,
+  message: 'Nothing is merged yet.',
+}));
 const read = vi.fn(async (_taskId: string) => structuredClone(map));
 const update = vi.fn(
   async (
@@ -137,6 +141,7 @@ beforeEach(async () => {
     changeTaskSuggestions,
     publishGitHubList,
     offerVisualization,
+    requestMerge,
   });
   token = server.registerCanvasAgent('task-1', 'agent-1');
   client = new MCPClient(`http://127.0.0.1:${server.port}`, token);
@@ -365,6 +370,37 @@ it('offers a visualization for the owning task only and validates it', async () 
   expect(offerVisualization).toHaveBeenCalledTimes(1);
 });
 
+it('requests a merge only for the calling top-level task, without arguments', async () => {
+  await expect(client.requestMerge('task-1')).resolves.toMatchObject({ status: 'waiting' });
+  expect(requestMerge).toHaveBeenCalledWith('task-1');
+  await expect(client.requestMerge('task-2')).rejects.toThrow('403');
+  const endpoint = `http://127.0.0.1:${server.port}/api/merge-requests/task-1`;
+  const withBranch = await fetch(endpoint, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ branch: 'main' }),
+  });
+  expect(withBranch.status).toBe(400);
+  const get = await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } });
+  expect(get.status).toBe(405);
+  // A child session reaches its own canvas, but integrates through its parent.
+  const childToken = server.registerCanvasAgent('task-1', 'child-agent', undefined, {
+    sessionInstanceId: 'child-session',
+    capabilities: { profile: 'child-automatic', canCreate: false, peers: false },
+  });
+  const url = `http://127.0.0.1:${server.port}`;
+  await expect(new MCPClient(url, childToken).requestMerge('task-1')).rejects.toThrow('403');
+  coordinator = {
+    isRegisteredCoordinator: (id: string) => id === 'coordinator-1',
+    getTaskDoneToken: (id: string) => (id === 'child-1' ? 'child-secret' : undefined),
+  } as unknown as Coordinator;
+  const parent = new MCPClient(url, server.token, 'coordinator-1');
+  await expect(parent.requestMerge('coordinator-1')).rejects.toThrow('403');
+  const child = new MCPClient(url, server.subtaskToken, undefined, 'child-secret');
+  await expect(child.requestMerge('child-1')).rejects.toThrow('403');
+  expect(requestMerge).toHaveBeenCalledTimes(1);
+});
+
 it('publishes a tour for the owning task only and validates the payload', async () => {
   const card = { label: 'KEY DECISION', title: 'One idea', body: 'Body text.' };
   const tour = { subject: 'the retry bug', gist: card, cards: [card], context: 'The facts.' };
@@ -512,6 +548,7 @@ it('serves discoverable tools over real MCP stdio and reflects subsequent manual
       'suggest_task',
       'withdraw_task_suggestion',
       'visualization_save',
+      'request_merge',
     ]);
     const opened = await mcp.callTool({ name: 'canvas_open', arguments: { view: 'mindmap' } });
     expect(opened.isError).not.toBe(true);

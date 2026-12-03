@@ -118,6 +118,7 @@ const ALLOWED_CHANNELS = new Set([
   'mcp_publish_github_list_request',
   'mcp_task_suggestion_request',
   'mcp_visualization_offer_request',
+  'mcp_merge_request',
   'mcp_create_independent_task_request',
   'mcp_import_worktree_request',
   'remote_get_notes_request',

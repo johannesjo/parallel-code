@@ -131,6 +131,7 @@ import type { PrDraft } from '../shared/pr-draft.js';
 import type { GitHubCustomList } from '../shared/github-list.js';
 import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
 import type { VisualizationOffer, VisualizationOfferResult } from '../shared/visualization.js';
+import type { MergeRequestResult } from '../shared/merge-request.js';
 import {
   buildMcpLaunchArgs,
   isAntigravityCommand,
@@ -2087,6 +2088,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
       callRenderer<TaskSuggestionResult>(IPC.MCP_TaskSuggestionRequest, { taskId, request }),
     offerVisualization: (taskId: string, offer: VisualizationOffer) =>
       callRenderer<VisualizationOfferResult>(IPC.MCP_VisualizationOfferRequest, { taskId, offer }),
+    requestMerge: (taskId: string) =>
+      callRenderer<MergeRequestResult>(IPC.MCP_MergeRequest, { taskId }),
     publishGitHubList: (taskId: string, list: GitHubCustomList) =>
       callRenderer<{ ok: boolean }>(IPC.MCP_PublishGitHubListRequest, { taskId, list }),
     getProjects: () => callRenderer<RemoteProject[]>(IPC.Remote_GetProjectsRequest, {}),

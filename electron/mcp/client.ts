@@ -11,6 +11,7 @@ import type { PrDraft } from '../shared/pr-draft.js';
 import type { GitHubCustomList } from '../shared/github-list.js';
 import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
 import type { VisualizationOffer, VisualizationOfferResult } from '../shared/visualization.js';
+import type { MergeRequestResult } from '../shared/merge-request.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
 import { randomUUID } from 'crypto';
@@ -273,6 +274,10 @@ export class MCPClient {
       `/api/visualizations/${encodeURIComponent(taskId)}`,
       offer,
     );
+  }
+
+  async requestMerge(taskId: string): Promise<MergeRequestResult> {
+    return this.taskOwnerRequest('POST', `/api/merge-requests/${encodeURIComponent(taskId)}`, {});
   }
 
   async publishGitHubList(
