@@ -137,7 +137,7 @@ function resultMessage(
     `Nothing is merged yet. The user sees a Finish card for commit ${commit} and ${route}.`,
     pr.verifying ? 'Verify is running on this commit; Merge waits for it to pass.' : '',
     request.userApproved
-      ? 'As the user approved, the app merges by itself once checks pass, unless the user cancels.'
+      ? 'As the user approved, the app merges by itself once checks pass, unless the user cancels; a pull request without CI checks still waits for their click.'
       : 'The user clicks Merge or dismisses the card; you are not told which.',
     'A new commit makes the request stale: call request_finish again after any later commit.',
   ]

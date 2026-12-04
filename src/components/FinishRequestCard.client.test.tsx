@@ -1,6 +1,7 @@
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
+import { setPrChecks } from '../store/pr-checks-state';
 import type { Task } from '../store/types';
 import { FinishRequestCard } from './FinishRequestCard';
 
@@ -97,4 +98,27 @@ it('lets the user take back a chat approval, and dismiss without merging', () =>
   button('Dismiss')?.click();
   expect(document.body.textContent).toBe('');
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+});
+
+it('says an approved PR without CI checks still waits for the click', () => {
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  setPrChecks('t1', {
+    overall: 'none',
+    merged: false,
+    isDraft: false,
+    reviewDecision: null,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    passing: 0,
+    pending: 0,
+    failing: 0,
+    checks: [],
+    headSha: SHA,
+    headRefName: 'task/t1',
+    checkedAt: '2026-12-04T10:00:00.000Z',
+  });
+  ask({ userApproved: true });
+  const text = document.body.textContent;
+  expect(text).toContain('PR #7: no CI checks · no CI to wait for, so Merge needs your click');
+  expect(text).not.toContain('merges by itself');
 });

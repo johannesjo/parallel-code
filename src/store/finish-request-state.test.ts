@@ -96,7 +96,7 @@ describe('describeFinish with a pull request', () => {
     });
   });
 
-  it('treats a PR without CI as having none only after two minutes', () => {
+  it('treats a PR without CI as having none only after two minutes, then needs a click', () => {
     const noCi = checks({ overall: 'none', passing: 0 });
     expect(viaPr(noCi, { now: REQUESTED_AT + 60_000 })).toEqual({
       kind: 'waiting',
@@ -106,6 +106,8 @@ describe('describeFinish with a pull request', () => {
     expect(viaPr(noCi, { now: REQUESTED_AT + 2 * 60_000 })).toEqual({
       kind: 'ready',
       text: 'PR #7: no CI checks',
+      // CI that starts late could still come; a chat approval does not cover that.
+      needsClick: true,
     });
   });
 

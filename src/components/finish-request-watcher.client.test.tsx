@@ -2,6 +2,7 @@ import { createRoot } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setStore } from '../store/core';
 import { finishRequest } from '../store/finish-request-state';
+import { setPrChecks, type PrChecksState } from '../store/pr-checks-state';
 import { startFinishRequestWatcher } from './finish-request-watcher';
 
 const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn(), showNotification: vi.fn() }));
@@ -21,7 +22,7 @@ const verifyRun = (status: 'running' | 'passed') =>
 
 let dispose: (() => void) | undefined;
 
-function start(userApproved: boolean, verify: 'running' | 'passed'): void {
+function start(userApproved: boolean, verify: 'running' | 'passed', prUrl?: string): void {
   setStore({
     projects: [{ id: 'p1', name: 'App', path: '/repo', color: 'red', verifyCommand: 'npm test' }],
     taskOrder: ['t1'],
@@ -37,6 +38,7 @@ function start(userApproved: boolean, verify: 'running' | 'passed'): void {
         worktreePath: '/repo/.worktrees/task/t1',
         gitIsolation: 'worktree',
         agentIds: [],
+        prUrl,
         verificationRun: verifyRun(verify),
         finishRequest: { closes: [], followUps: [], userApproved, headSha: SHA, requestedAt: 1 },
       },
@@ -102,4 +104,27 @@ it('merges by itself once ready only when the user approved in the chat', () => 
   setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
   expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1', true);
   expect(finishRequest('t1')?.userApproved).toBe(true);
+});
+
+it('leaves a pull request without CI checks to the user’s click, even when approved', () => {
+  const prChecks = (overall: 'pending' | 'none'): PrChecksState => ({
+    overall,
+    merged: false,
+    isDraft: false,
+    reviewDecision: null,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    passing: 0,
+    pending: overall === 'pending' ? 1 : 0,
+    failing: 0,
+    checks: [],
+    headSha: SHA,
+    headRefName: 'task/t1',
+    checkedAt: '2026-12-04T10:00:00.000Z',
+  });
+  setPrChecks('t1', prChecks('pending'));
+  start(true, 'passed', 'https://github.com/o/r/pull/7');
+  setPrChecks('t1', prChecks('none'));
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+  expect(mocks.showNotification).toHaveBeenCalledWith('Thing can be merged now');
 });

@@ -33,7 +33,7 @@ function notifyReady(taskId: string, windowFocused: boolean): void {
 /**
  * Follows every task's finish request: drops it once its PR merged elsewhere,
  * tells the user when Merge unlocks, and merges by itself only when the user
- * approved in the chat. Requests known at startup do not notify.
+ * approved in the chat and the view allows it. Requests known at startup do not notify.
  */
 export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () => void {
   const previous = new Map<string, FinishView['kind']>();
@@ -66,7 +66,7 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
     if (view.kind === 'merged') return clearFinishRequest(taskId);
     if (view.kind !== 'ready') return;
     const request = finishRequest(taskId);
-    if (request?.userApproved) return void mergeFinishRequest(taskId, true);
+    if (request?.userApproved && !view.needsClick) return void mergeFinishRequest(taskId, true);
     // An arrival ready at once or an unlock notifies; a failed merge does not.
     if (before === 'ready' || before === 'merging' || !request) return;
     if (notifiedFor.get(taskId) === request.requestedAt) return;

@@ -44,7 +44,15 @@ export function FinishRequestCard(props: { task: Task }) {
             </p>
             <p class="task-suggestion-tldr" role="status">
               {view()?.text}
-              <Show when={req().userApproved}> · merges by itself once ready, as you asked</Show>
+              <Show when={req().userApproved}>
+                <Show
+                  when={view()?.needsClick}
+                  fallback={<> · merges by itself once ready, as you asked</>}
+                >
+                  {' '}
+                  · no CI to wait for, so Merge needs your click
+                </Show>
+              </Show>
               <Show when={runtime().note}>{(note) => <> · {note()}</>}</Show>
             </p>
             <Show when={req().closes.length || req().followUps.length}>

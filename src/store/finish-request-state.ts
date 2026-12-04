@@ -54,6 +54,8 @@ export interface FinishView {
   refresh?: boolean;
   /** The pull request it merges through; absent merges locally. */
   prNumber?: number;
+  /** Ready for the user's click only: a chat approval does not merge it. */
+  needsClick?: boolean;
 }
 
 function describePr(facts: FinishFacts, pr: NonNullable<FinishFacts['pr']>): FinishView {
@@ -77,8 +79,10 @@ function describePr(facts: FinishFacts, pr: NonNullable<FinishFacts['pr']>): Fin
   if (c.overall === 'none' && !noCi)
     return { kind: 'waiting', text: `${name}: waiting for CI to start`, refresh: true };
   const status = prBoardStatus(noCi ? { ...c, overall: 'success' } : c);
-  if (status?.kind === 'ready')
-    return { kind: 'ready', text: `${name}: ${noCi ? 'no CI checks' : 'all checks passed'}` };
+  // CI that registers late could still come, so only the user decides there is none.
+  if (status?.kind === 'ready' && noCi)
+    return { kind: 'ready', text: `${name}: no CI checks`, needsClick: true };
+  if (status?.kind === 'ready') return { kind: 'ready', text: `${name}: all checks passed` };
   if (status?.kind === 'failed') return { kind: 'failed', text: `${name}: CI failed` };
   if (status?.kind === 'running') return { kind: 'waiting', text: `${name}: CI running` };
   if (mergeStateUnknown(c))
