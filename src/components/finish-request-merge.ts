@@ -9,7 +9,7 @@ import type { PullRequestDetails } from '../ipc/types';
 import { errMessage } from '../lib/log';
 import { store } from '../store/core';
 import { finishRequest, finishRuntime, setFinishRuntime } from '../store/finish-request-state';
-import { cancelFinishAutoMerge, clearFinishRequest, scanCommitted } from '../store/finish-requests';
+import { clearFinishRequest, scanCommitted, setFinishAutoMerge } from '../store/finish-requests';
 import { setPendingAction } from '../store/focus';
 import { getPullRequestDetails, mergePullRequestForTask } from '../store/github';
 import { advanceKanbanCard } from '../store/kanban';
@@ -109,8 +109,8 @@ async function mergeRequested(
 }
 
 /**
- * The card's Merge, and the watcher's once the user approved in the chat
- * (`unattended`). A failure or a queued merge stays on the card as a note and
+ * The card's Merge, and the watcher's once the user approved in the chat or
+ * on the card (`unattended`). A failure or a queued merge stays on the card as a note and
  * takes back the approval, so nothing retries unseen.
  */
 export async function mergeFinishRequest(taskId: string, unattended = false): Promise<void> {
@@ -128,6 +128,6 @@ export async function mergeFinishRequest(taskId: string, unattended = false): Pr
   }
   // Approval first: ending `merging` re-runs the watcher at once, and with the
   // approval still standing it would start the merge again.
-  if (unattended) cancelFinishAutoMerge(taskId);
+  if (unattended) setFinishAutoMerge(taskId, false);
   setFinishRuntime(taskId, { note });
 }

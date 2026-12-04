@@ -1,13 +1,24 @@
 import { createRoot } from 'solid-js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setStore } from '../store/core';
-import { finishRequest } from '../store/finish-request-state';
+import { finishRequest, setFinishRuntime } from '../store/finish-request-state';
 import { setPrChecks, type PrChecksState } from '../store/pr-checks-state';
 import { startFinishRequestWatcher } from './finish-request-watcher';
 
-const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn(), showNotification: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  mergeFinishRequest: vi.fn(),
+  showNotification: vi.fn(),
+  fireAndForget: vi.fn(),
+}));
 vi.mock('./finish-request-merge', () => ({ mergeFinishRequest: mocks.mergeFinishRequest }));
-vi.mock('../store/notification', () => ({ showNotification: mocks.showNotification }));
+vi.mock('../store/notification', () => ({
+  NOTIFICATION_ERROR_MS: 10_000,
+  showNotification: mocks.showNotification,
+}));
+vi.mock('../lib/ipc', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/ipc')>()),
+  fireAndForget: mocks.fireAndForget,
+}));
 
 const SHA = 'abc1234def5678';
 const verifyRun = (status: 'running' | 'passed') =>
@@ -21,6 +32,7 @@ const verifyRun = (status: 'running' | 'passed') =>
   }) as never;
 
 let dispose: (() => void) | undefined;
+let focused = true;
 
 function start(userApproved: boolean, verify: 'running' | 'passed', prUrl?: string): void {
   setStore({
@@ -46,11 +58,14 @@ function start(userApproved: boolean, verify: 'running' | 'passed', prUrl?: stri
   } as never);
   createRoot((d) => {
     dispose = d;
-    startFinishRequestWatcher(() => true);
+    startFinishRequestWatcher(() => focused);
   });
 }
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  focused = true;
+});
 afterEach(() => dispose?.());
 
 it('never merges without the user’s approval, and tells the user when Merge unlocks', () => {
@@ -127,4 +142,36 @@ it('leaves a pull request without CI checks to the user’s click, even when app
   setPrChecks('t1', prChecks('none'));
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
   expect(mocks.showNotification).toHaveBeenCalledWith('Thing can be merged now');
+});
+
+it('tells the user, who may have walked away, when an automatic merge stops', async () => {
+  mocks.mergeFinishRequest.mockImplementationOnce(async (taskId: string) =>
+    setFinishRuntime(taskId, { note: 'Automatic merge stopped: Merge conflict' }),
+  );
+  start(true, 'running');
+  setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
+  await vi.waitFor(() =>
+    expect(mocks.showNotification).toHaveBeenCalledWith(
+      'Thing — Automatic merge stopped: Merge conflict',
+      { durationMs: 10_000 },
+    ),
+  );
+});
+
+it('tells a user away from the window that the automatic merge went through', async () => {
+  mocks.mergeFinishRequest.mockImplementationOnce(async () =>
+    setStore('tasks', 't1', 'finishRequest', undefined),
+  );
+  focused = false;
+  start(true, 'running');
+  setStore('desktopNotificationsEnabled', true);
+  setStore('tasks', 't1', 'verificationRun', verifyRun('passed'));
+  await vi.waitFor(() =>
+    expect(mocks.fireAndForget).toHaveBeenCalledWith('show_notification', {
+      title: 'Automatic merge',
+      body: 'Merged Thing',
+      taskIds: ['t1'],
+    }),
+  );
+  expect(mocks.showNotification).not.toHaveBeenCalled();
 });

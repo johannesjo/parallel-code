@@ -1158,7 +1158,7 @@ export function startRemoteServer(opts: {
     offer: VisualizationOffer,
   ) => Promise<VisualizationOfferResult>;
   /** Ask to finish the agent's own top-level task; the user merges from its card unless
-   *  they approved merging in the chat (renderer-backed). */
+   *  they approved merging, in the chat or on the card (renderer-backed). */
   requestFinish?: (taskId: string, input: FinishRequestInput) => Promise<FinishRequestResult>;
   /** Show an issue list the agent ordered and grouped on its project's GitHub page. */
   publishGitHubList?: (taskId: string, list: GitHubCustomList) => Promise<unknown>;

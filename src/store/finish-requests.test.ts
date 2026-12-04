@@ -16,7 +16,7 @@ vi.mock('./verification', () => ({ runTaskVerification: mocks.runTaskVerificatio
 
 const { setStore, store } = await import('./core');
 const { finishRequest } = await import('./finish-request-state');
-const { cancelFinishAutoMerge, dismissFinishRequest, requestFinish } =
+const { dismissFinishRequest, requestFinish, setFinishAutoMerge } =
   await import('./finish-requests');
 
 const SHA = 'abc1234def5678';
@@ -89,7 +89,7 @@ describe('requestFinish without a pull request', () => {
   it('keeps the user’s chat approval until the user takes it back', async () => {
     await requestFinish('t1', { userApproved: true });
     expect(finishRequest('t1')?.userApproved).toBe(true);
-    cancelFinishAutoMerge('t1');
+    setFinishAutoMerge('t1', false);
     expect(finishRequest('t1')?.userApproved).toBe(false);
     dismissFinishRequest('t1');
     expect(finishRequest('t1')).toBeUndefined();

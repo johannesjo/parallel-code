@@ -54,7 +54,7 @@ export interface FinishView {
   refresh?: boolean;
   /** The pull request it merges through; absent merges locally. */
   prNumber?: number;
-  /** Ready for the user's click only: a chat approval does not merge it. */
+  /** Ready for the user's click only: an approval given earlier does not merge it. */
   needsClick?: boolean;
 }
 

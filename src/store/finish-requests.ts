@@ -2,8 +2,8 @@
  * The renderer side of `request_finish`: a top-level task's agent declares its
  * committed work ready to finish. The request is saved on the task and shown as
  * a Finish card, which merges locally or through the task's pull request once
- * its checks pass, on the user's click or, if the user approved in the chat, by
- * itself. Merging lives in `components/finish-request-merge.ts`.
+ * its checks pass, on the user's click or, if the user approved in the chat or
+ * with "Merge when ready", by itself. Merging lives in `components/finish-request-merge.ts`.
  */
 
 import { produce } from 'solid-js/store';
@@ -177,8 +177,9 @@ export function dismissFinishRequest(taskId: string): void {
   if (!finishRuntime(taskId).merging) clearFinishRequest(taskId);
 }
 
-/** Takes back the chat approval, so the card waits for a click again. */
-export function cancelFinishAutoMerge(taskId: string): void {
+/** Gives or takes back the approval to merge once ready, from the chat or the card. */
+export function setFinishAutoMerge(taskId: string, approved: boolean): void {
   const request = finishRequest(taskId);
-  if (request?.userApproved) setRequest(taskId, { ...request, userApproved: false });
+  if (request && request.userApproved !== approved)
+    setRequest(taskId, { ...request, userApproved: approved });
 }

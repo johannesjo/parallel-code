@@ -2,7 +2,7 @@ import './TaskSuggestionCards.css';
 import { Show } from 'solid-js';
 import { store } from '../store/core';
 import { finishRequest, finishRuntime, finishView } from '../store/finish-request-state';
-import { cancelFinishAutoMerge, dismissFinishRequest } from '../store/finish-requests';
+import { dismissFinishRequest, setFinishAutoMerge } from '../store/finish-requests';
 import { setPendingAction } from '../store/focus';
 import type { Task } from '../store/types';
 import { mergeFinishRequest } from './finish-request-merge';
@@ -10,8 +10,9 @@ import { mergeFinishRequest } from './finish-request-merge';
 const issues = (numbers: readonly number[]) => numbers.map((n) => `#${n}`).join(', ');
 
 /**
- * The agent's `request_finish` for this task: Merge once its checks pass, or
- * the Finish dialog when something needs a decision. Dismiss merges nothing.
+ * The agent's `request_finish` for this task: Merge once its checks pass,
+ * "Merge when ready" while they run, or the Finish dialog when something needs
+ * a decision. Dismiss merges nothing.
  */
 export function FinishRequestCard(props: { task: Task }) {
   const request = () => finishRequest(props.task.id);
@@ -27,8 +28,18 @@ export function FinishRequestCard(props: { task: Task }) {
       : `into ${props.task.baseBranch ?? 'the base branch'}`;
   // Blocked, stale and failed requests need the dialog; the button keeps its place.
   const needsDialog = () => ['blocked', 'stale', 'failed'].includes(view()?.kind ?? '');
+  // While checks run, the click approves merging once they pass, as GitHub's auto-merge does.
+  const waiting = () => view()?.kind === 'waiting';
+  const enabled = () =>
+    needsDialog() || view()?.kind === 'ready' || (waiting() && !request()?.userApproved);
+  const label = () => {
+    if (view()?.kind === 'merging') return 'Merging…';
+    if (needsDialog()) return 'Open Finish';
+    return waiting() ? 'Merge when ready' : 'Merge';
+  };
   const primary = () => {
     if (needsDialog()) setPendingAction({ type: 'finish', taskId: props.task.id });
+    else if (waiting()) setFinishAutoMerge(props.task.id, true);
     else void mergeFinishRequest(props.task.id);
   };
 
@@ -68,11 +79,11 @@ export function FinishRequestCard(props: { task: Task }) {
             <div class="task-suggestion-actions">
               <button
                 type="button"
-                class="task-suggestion-start"
-                disabled={!needsDialog() && view()?.kind !== 'ready'}
+                class="task-suggestion-start finish-request-primary"
+                disabled={!enabled()}
                 onClick={primary}
               >
-                {view()?.kind === 'merging' ? 'Merging…' : needsDialog() ? 'Open Finish' : 'Merge'}
+                {label()}
               </button>
               <button
                 type="button"
@@ -84,7 +95,7 @@ export function FinishRequestCard(props: { task: Task }) {
               </button>
               {/* Last, so the buttons before it stay put when it goes. */}
               <Show when={req().userApproved}>
-                <button type="button" onClick={() => cancelFinishAutoMerge(props.task.id)}>
+                <button type="button" onClick={() => setFinishAutoMerge(props.task.id, false)}>
                   Cancel auto-merge
                 </button>
               </Show>

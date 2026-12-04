@@ -16,7 +16,7 @@ export interface FinishRequestInput {
   closes: number[];
   /** Follow-up issues the agent opened, by number. */
   followUps: number[];
-  /** The user told the agent in this task's chat to merge once checks pass. */
+  /** The user approved merging once checks pass: in this task's chat, or with "Merge when ready". */
   userApproved: boolean;
 }
 
