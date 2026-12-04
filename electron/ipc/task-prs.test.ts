@@ -150,12 +150,16 @@ describe('detectTaskPrs', () => {
     // `git push origin HEAD:2026-12-02-fix-login` from the task worktree.
     let remoteRefsAtTip: string[];
     let refsHoldingTip: string[];
+    // `git reflog show --format=%H%x00%gs refs/heads/task/x`, newest first.
+    let reflog: string[];
 
     beforeEach(() => {
       remoteRefsAtTip = ['origin/2026-12-02-fix-login'];
       refsHoldingTip = ['refs/heads/task/x', 'refs/remotes/origin/2026-12-02-fix-login'];
+      reflog = [`${tip}\0commit: fix login`, 'a1b2c3\0branch: Created from main'];
       mockExec.mockImplementation((_cmd: string, args: string[]) => {
         const lines = (refs: string[]) => Promise.resolve({ stdout: refs.join('\n') + '\n' });
+        if (args[0] === 'reflog') return lines(args.includes('refs/heads/task/x') ? reflog : []);
         if (args.includes('--points-at'))
           return lines(remoteRefsAtTip.map((r) => `refs/remotes/${r}`));
         if (args.includes('--contains')) return lines(refsHoldingTip);
@@ -308,6 +312,45 @@ describe('detectTaskPrs', () => {
       expect(mockListOpenPrUrls).toHaveBeenCalledTimes(1);
     });
 
+    // `git worktree add -b task/x <path> origin/develop` without a local develop and
+    // with the base unknown: only copies hold the tip, yet the task made none of it.
+    it.each([
+      ['created there', [`${tip}\0branch: Created from origin/develop`]],
+      [
+        'fast-forwarded there by a pull',
+        [`${tip}\0pull: Fast-forward`, 'a1b2c3\0commit: wip', 'f00d\0branch: Created from main'],
+      ],
+      ['reset there', [`${tip}\0reset: moving to origin/develop`]],
+      [
+        'rebased there without commits of its own',
+        [`${tip}\0rebase (finish): refs/heads/task/x onto ${tip}`],
+      ],
+      ['moved there by a local push', [`${tip}\0push`]],
+      ['moved there by a local fetch', [`${tip}\0fetch . origin/develop:task/x: storing ref`]],
+      ['left without reflog', []],
+    ])('ignores the shared branch a task without commits was %s', async (_, entries) => {
+      remoteRefsAtTip = ['origin/develop'];
+      refsHoldingTip = ['refs/heads/task/x', 'refs/remotes/origin/develop'];
+      reflog = entries;
+      prsByRepo.set('/wt@develop', ['https://github.com/a/b/pull/66']);
+
+      await expect(detectTaskPrs('/wt', 'task/x')).resolves.toEqual({ url: null, extras: [] });
+      expect(mockListOpenPrUrls).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['an amend', `${tip}\0commit (amend): fix login`],
+      ['a merge it made', `${tip}\0merge origin/main: Merge made by the 'ort' strategy.`],
+      ['a rebase of its own commits', `${tip}\0rebase (finish): refs/heads/task/x onto 0ddba11`],
+    ])('finds the PR of a pushed name whose tip the task made by %s', async (_, entry) => {
+      reflog = [entry];
+      prsByRepo.set('/wt@2026-12-02-fix-login', ['https://github.com/a/b/pull/3']);
+
+      await expect(detectTaskPrs('/wt', 'task/x')).resolves.toMatchObject({
+        url: 'https://github.com/a/b/pull/3',
+      });
+    });
+
     it('ignores the base branch on another remote than the one it was given with', async () => {
       remoteRefsAtTip = ['origin/release', 'upstream/release'];
       refsHoldingTip = [
@@ -377,12 +420,49 @@ describe('detectTaskPrs', () => {
     // Refs `git for-each-ref --contains <head>` lists in the task worktree.
     let refsWithHead: string[];
 
+    // `git reflog show --format=%H%x00%gs refs/heads/task/x`, newest first.
+    let reflog: string[];
+
     beforeEach(() => {
       mockFetchPrHead.mockResolvedValue({ state: 'OPEN', headRefOid: head, headRefName: 'fix/x' });
       refsWithHead = ['refs/heads/task/x', 'refs/remotes/origin/fix/x'];
+      reflog = [`${head}\0commit: fix x`];
+      mockExec.mockImplementation((_cmd: string, args: string[]) => {
+        const lines = (refs: string[]) => Promise.resolve({ stdout: refs.join('\n') + '\n' });
+        if (args[0] === 'reflog') return lines(args.includes('refs/heads/task/x') ? reflog : []);
+        return lines(args.includes(head) ? refsWithHead : []);
+      });
+    });
+
+    // Created from `origin/develop` without a local develop, base unknown, and the
+    // agent printed develop's own PR.
+    it('ignores the shared branch PR a task without commits printed', async () => {
+      mockFetchPrHead.mockResolvedValue({
+        state: 'OPEN',
+        headRefOid: head,
+        headRefName: 'develop',
+      });
+      refsWithHead = ['refs/heads/task/x', 'refs/remotes/origin/develop'];
+      reflog = [`${head}\0branch: Created from origin/develop`];
+
+      await expect(detectTaskPrs('/wt', 'task/x', { printedPrUrl: printed })).resolves.toEqual({
+        url: null,
+        extras: [],
+      });
+    });
+
+    it('retries when the task branch reflog cannot be read', async () => {
       mockExec.mockImplementation((_cmd: string, args: string[]) =>
-        Promise.resolve({ stdout: args.includes(head) ? refsWithHead.join('\n') + '\n' : '' }),
+        args[0] === 'reflog'
+          ? Promise.reject(new Error('fatal: bad ref'))
+          : Promise.resolve({ stdout: refsWithHead.join('\n') + '\n' }),
       );
+
+      await expect(detectTaskPrs('/wt', 'task/x', { printedPrUrl: printed })).resolves.toEqual({
+        url: null,
+        extras: [],
+        failedRepos: ['.'],
+      });
     });
 
     it('adopts it when its head is the task branch pushed under another name', async () => {

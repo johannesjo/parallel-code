@@ -105,7 +105,16 @@ async function printedPrOfTask(
     ref.startsWith('refs/heads/')
       ? names.has(ref.slice('refs/heads/'.length))
       : names.has(ref.split('/').slice(3).join('/'));
-  if (refs.includes(`refs/heads/${branchName}`) && refs.every(isCopy)) return [prUrl];
+  if (refs.includes(`refs/heads/${branchName}`) && refs.every(isCopy)) {
+    try {
+      if (await madeByBranch(worktreePath, `refs/heads/${branchName}`, pr.headRefOid))
+        return [prUrl];
+    } catch (err) {
+      console.warn('[pr-checks] could not read the task branch reflog:', err);
+      return null;
+    }
+    return notOwn('the task branch did not make its head', { prUrl, branchName });
+  }
   return notOwn('other branches hold its head', {
     prUrl,
     branchName,
@@ -204,7 +213,38 @@ async function pushedNames(
     ref === ownRef ||
     (ref.startsWith('refs/remotes/') &&
       (names.has(remoteBranchName(ref)) || remoteBranchName(ref) === branchName));
-  return holders.every(isCopy) ? [...names] : [];
+  if (!holders.every(isCopy)) return [];
+  return (await madeByBranch(worktreePath, ownRef, tip)) ? [...names] : [];
+}
+
+/**
+ * Whether the branch made `sha` itself, as its reflog shows: by a commit, an
+ * amend, a merge it made or a rebase of its own commits. Not by its creation,
+ * a reset, a fast-forward or a local push or fetch, which leave a task without
+ * commits of its own on a shared branch that only copies may hold when no local
+ * branch of that name exists.
+ * shortcut: fails closed when the branch's reflog lacks the entry – expired (90 days
+ * by default), reflogs off, or the branch re-created from its pushed copy; a
+ * merge-base check against the remote branches would not depend on the reflog.
+ */
+async function madeByBranch(worktreePath: string, ownRef: string, sha: string): Promise<boolean> {
+  const entries = await gitLines(worktreePath, ['reflog', 'show', '--format=%H%x00%gs', ownRef]);
+  return entries.some((entry) => {
+    const [entrySha, subject = ''] = entry.split('\0');
+    return entrySha === sha && makesCommit(subject, sha);
+  });
+}
+
+/** Whether a reflog entry moving a branch to `sha` made that commit. */
+function makesCommit(subject: string, sha: string): boolean {
+  // `branch: Created from …`, `branch: Reset to …`, `reset: moving to …`.
+  if (!subject || /^branch:/i.test(subject) || subject.startsWith('reset:')) return false;
+  // `push` for `git push . origin/develop:task/x`, `fetch . …: storing ref`.
+  if (/^(push|fetch)\b/.test(subject)) return false;
+  // `pull: Fast-forward`, `merge origin/develop: Fast-forward`, `cherry-pick: fast-forward`.
+  if (/: fast-forward$/i.test(subject)) return false;
+  // A rebase with no commits of its own lands on the commit it rebased onto.
+  return /\bonto ([0-9a-f]+)$/.exec(subject)?.[1] !== sha;
 }
 
 /** `name` of `refs/remotes/<remote>/<name>`. */
