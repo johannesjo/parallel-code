@@ -87,7 +87,7 @@ export function AgentSettings() {
           label="Babysit new pull requests automatically"
           checked={store.autoBabysit}
           onChange={setAutoBabysit}
-          description="Turns on Babysit for each new pull request you open from a task, so failing checks and merge conflicts go to its agent until CI passes. Turning Babysit off on a task keeps it off for that pull request."
+          description="Turns on Babysit for each pull request you open from a task from now on, so failing checks and merge conflicts go to its agent until CI passes. Turning Babysit off on a task keeps it off for that pull request."
         />
       </SettingsSection>
       <SettingsSection title="Orchestration">

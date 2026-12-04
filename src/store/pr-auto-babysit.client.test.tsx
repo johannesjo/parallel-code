@@ -225,3 +225,18 @@ it('leaves landed tasks alone', async () => {
   await tick();
   expect(getPullRequestDetails).not.toHaveBeenCalled();
 });
+
+it('drops a task that closed while gh was asked', async () => {
+  let answer: (details: PullRequestDetails) => void = () => {};
+  vi.mocked(getPullRequestDetails).mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  setPrChecks('task-1', pending);
+  stop = startAutoBabysitWatcher();
+  setStore('tasks', reconcile({}));
+  answer({ authoredByViewer: true } as PullRequestDetails);
+  await tick();
+  expect(store.tasks['task-1']).toBeUndefined();
+});

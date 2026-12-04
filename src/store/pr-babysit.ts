@@ -25,6 +25,7 @@ import { taskPrsKnown } from './pr-checks';
 import { taskPrs, taskPrsChecks } from './task-prs';
 import { isAgentIdle, isAgentSettled } from './taskStatus';
 import { AgentInputBusyError, sendPrompt } from './tasks';
+import type { Task } from './types';
 
 // shortcut: polling store reads is cheap and CI moves in minutes; an effect
 // plus timers for typing holds would only matter if latency did.
@@ -48,6 +49,13 @@ function babysitChecks(taskId: string): BabysitChecks | undefined {
   const checks = combinedBabysitChecks(taskPrsChecks(task));
   // A merge only ends Babysit once no other PR of the task can still be open.
   return checks?.merged && !taskPrsKnown(task) ? undefined : checks;
+}
+
+/** URLs of the task's PRs not known to be merged: the ones Babysit covers. */
+export function openTaskPrUrls(task: Task): string[] {
+  return taskPrs(task)
+    .filter((pr) => getPrChecks(pr.watchId)?.merged !== true)
+    .map((pr) => pr.url);
 }
 
 /** Whether the task has an open PR for Babysit to watch. */
@@ -79,25 +87,17 @@ async function babysitRefusal(taskId: string, prUrl: string): Promise<string | n
  * Turns babysitting on for the task's open PRs. Only PRs the signed-in GitHub
  * user opened qualify: their CI logs come from the user's own code, which is
  * what makes sending them unreviewed acceptable. PRs found later are checked
- * before their failures are sent. `quiet` skips the refusal notice, for
- * auto-babysit. Returns whether it was turned on.
+ * before their failures are sent. Returns whether it was turned on.
  */
-export async function startPrBabysit(
-  taskId: string,
-  opts: { quiet?: boolean } = {},
-): Promise<boolean> {
+export async function startPrBabysit(taskId: string): Promise<boolean> {
   const task = store.tasks[taskId];
-  const urls = task
-    ? taskPrs(task)
-        .filter((pr) => getPrChecks(pr.watchId)?.merged !== true)
-        .map((pr) => pr.url)
-    : [];
+  const urls = task ? openTaskPrUrls(task) : [];
   if (urls.length === 0) return false;
   confirmedPrsByTask.delete(taskId);
   const refusals = await Promise.all(urls.map((url) => babysitRefusal(taskId, url)));
   const refusal = refusals.find((r) => r !== null);
   if (refusal) {
-    if (!opts.quiet) showNotification(refusal);
+    showNotification(refusal);
     return false;
   }
   if (!store.tasks[taskId]) return false;
