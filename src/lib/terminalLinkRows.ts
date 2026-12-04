@@ -133,15 +133,15 @@ function logicalEnd(buffer: TerminalBuffer, row: number): number {
 }
 
 /**
- * Whether the soft-wrapped line ending at `row` ends at an agent's wrap width for
- * a width it may have been printed at. Reads rows above only when a resize
- * reflowed it: it runs for every row the join walk visits.
+ * The cells left free after the soft-wrapped line ending at `row`, at each width
+ * it may have been printed at. Reads rows above only when a resize reflowed it:
+ * it runs for every row the join walk visits.
  */
-function endsAtWrapWidth(buffer: TerminalBuffer, row: number, widths: PrintWidths): boolean {
+function spaceLeft(buffer: TerminalBuffer, row: number, widths: PrintWidths): number[] {
   const chars = readRow(buffer, row);
   const cols = buffer.getLine(row)?.length ?? 0;
   const rowEnd = chars?.cells[chars.text.trimEnd().length - 1]?.end;
-  if (rowEnd === undefined) return false;
+  if (rowEnd === undefined) return [];
   let lineEnd = rowEnd;
   for (let above = logicalStart(buffer, row); above < row; above++) {
     const filled = readRow(buffer, above);
@@ -149,16 +149,17 @@ function endsAtWrapWidth(buffer: TerminalBuffer, row: number, widths: PrintWidth
   }
   // The row's own end counts at the current width too: narrowing to an exact
   // fraction of the printed width leaves the reflowed row at the edge.
-  const margins = [cols - rowEnd, ...widths.widthsAt(row).map((width) => width - lineEnd)];
-  return margins.some((margin) => AGENT_WRAP_MARGINS.includes(margin));
+  return [cols - rowEnd, ...widths.widthsAt(row).map((width) => width - lineEnd)];
 }
 
 /**
  * The column where row `row + 1` carries on a token an agent broke at the end of
- * row `row`. Agents indent the rest of a broken token, so the next row must be
- * indented, and the upper line must end at an agent's wrap width for a width it
- * was printed at. A resize since may have reflowed either line over several rows,
- * so both are read whole.
+ * row `row`, in one of two ways. An agent breaks a token too long for a row at
+ * its wrap width and indents the rest. Codex also word-wraps prose after a "/" or
+ * "-" inside a path, so its row stops short of the edge and the rest starts at the
+ * line's own indent; that break is joined only when the next piece would not
+ * have fitted on the row. A resize since may have reflowed either line over
+ * several rows, so both are read whole.
  */
 function hardBreakColumn(
   buffer: TerminalBuffer,
@@ -166,23 +167,36 @@ function hardBreakColumn(
   widths: PrintWidths,
 ): number | undefined {
   if (row < 0 || buffer.getLine(row + 1)?.isWrapped !== false) return undefined;
-  if (!endsAtWrapWidth(buffer, row, widths)) return undefined;
+  const brokeAtSeparator = /[/-]$/.test(readRow(buffer, row)?.text.trimEnd() ?? '');
+  const free = spaceLeft(buffer, row, widths);
+  const atWrapWidth = free.some((margin) => AGENT_WRAP_MARGINS.includes(margin));
+  if (!atWrapWidth && !brokeAtSeparator) return undefined;
   const lower = readLogicalLine(buffer, row + 1, logicalEnd(buffer, row + 1));
   const indent = lower.text.search(/\S/);
-  if (indent < 1) return undefined;
+  if (indent < 0) return undefined;
   const upper = readLogicalLine(buffer, logicalStart(buffer, row), row);
   const upperText = upper.text.trimEnd();
   const trail = /\S+$/.exec(upperText)?.[0] ?? '';
   const lead = /^\S+/.exec(lower.text.slice(indent))?.[0] ?? '';
   // Separate URLs printed one under the other stay separate.
   if (URL_START.test(lead)) return undefined;
+  const leadStart = lower.cells[indent].start;
   // A wrapper moves a whole token down only when it fits on the fresh row. The
   // upper row's last token plus the next row's first one would not have fit
   // there exactly when the next row's token reaches past the column where the
   // upper token starts, so it was one token the agent broke.
   const trailStart = upper.cells[upperText.length - trail.length].start;
   const leadEnd = lower.cells[indent + lead.length - 1].end;
-  return leadEnd > trailStart ? lower.cells[indent].start : undefined;
+  if (atWrapWidth && indent > 0) return leadEnd > trailStart ? leadStart : undefined;
+  // Codex keeps URLs whole, so a URL ending in a separator ended there; a lone
+  // "-" or "/" is a word of its own.
+  if (!/[^/-][/-]$/.test(trail) || trail.includes('://')) return undefined;
+  // Up to the next place a word wrapper may break: had it fitted in the space
+  // left (less Codex's one-cell margin), the wrapper would have kept it up there.
+  const piece = /^[^/-]*[/-]?/.exec(lead)?.[0] ?? lead;
+  const pieceWidth = lower.cells[indent + piece.length - 1].end - leadStart;
+  // A width the line overflows (one the terminal soft-wrapped it at) says nothing.
+  return free.some((margin) => margin >= 0 && pieceWidth >= margin) ? leadStart : undefined;
 }
 
 /** Agent breaks are joined only given the widths rows were printed at. */

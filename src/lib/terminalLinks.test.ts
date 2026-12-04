@@ -323,6 +323,41 @@ describe('computeTerminalLinks', () => {
     ]);
   });
 
+  it.each([
+    [
+      'a slash',
+      '(/home/johannes/',
+      'tmp/lances-down-frozen-lake-948b61/dark-ice/before-and-after.jpg)',
+    ],
+    [
+      'a hyphen',
+      '(/home/johannes/tmp/lances-down-frozen-',
+      'lake-948b61/dark-ice/before-and-after.jpg)',
+    ],
+  ])('joins a path Codex word-wrapped after %s onto an unindented row', (_, head, tail) => {
+    // Codex wraps prose at word breaks, which include a path's "/" and "-", so
+    // the row stops short of the edge and the rest starts flush left.
+    const upper = `white cracks stand out before the ice breaks. Before and after ${head}`;
+    const buffer = makeBuffer(
+      [{ text: upper }, { text: `${tail} · Ice breaking` }],
+      upper.length + 3,
+    );
+    for (const row of [0, 1]) {
+      expect(computeTerminalLinks(buffer, row)).toMatchObject([
+        {
+          text: '/home/johannes/tmp/lances-down-frozen-lake-948b61/dark-ice/before-and-after.jpg',
+          kind: 'path',
+          range: { start: { x: upper.indexOf('/') + 1, y: 1 }, end: { x: tail.length - 1, y: 2 } },
+        },
+      ]);
+    }
+  });
+
+  it('keeps a row ending in a slash apart from a next word that would have fitted after it', () => {
+    const buffer = makeBuffer([{ text: 'saved to out/' }, { text: 'logs.txt and more' }], 40);
+    expect(computeTerminalLinks(buffer, 1).map((l) => l.text)).toEqual(['logs.txt']);
+  });
+
   it('keeps word-wrapped text apart when a path just happens to end at the edge', () => {
     // "and" would have fitted on the first row with the path, so no tool broke a
     // token here: the wrapper moved the next word down.
@@ -331,6 +366,37 @@ describe('computeTerminalLinks', () => {
       26,
     );
     expect(computeTerminalLinks(buffer, 0).map((l) => l.text)).toEqual(['src/store/x.ts']);
+  });
+
+  it('keeps a folder at the edge apart from an indented word that would have fitted', () => {
+    // Filled to the wrap width and ending in "/", but "logs.txt" would have fit
+    // where "out/" starts, so the wrapper moved it down whole.
+    const buffer = makeBuffer([{ text: '  saved to out/' }, { text: '  logs.txt and more' }], 15);
+    expect(computeTerminalLinks(buffer, 1).map((l) => l.text)).toEqual(['logs.txt']);
+  });
+
+  it('keeps a soft-wrapped row ending in a slash apart from a word that would have fitted', () => {
+    const buffer = makeBuffer(
+      [{ text: 'a'.repeat(20) }, { text: 'bb out/', wrapped: true }, { text: 'notes.md here' }],
+      20,
+    );
+    expect(computeTerminalLinks(buffer, 2).map((l) => l.text)).toEqual(['notes.md']);
+  });
+
+  it('keeps a URL ending in a slash apart from the next row', () => {
+    const buffer = makeBuffer(
+      [{ text: 'docs at https://example.com/' }, { text: 'guide/intro.md is next' }],
+      30,
+    );
+    expect(computeTerminalLinks(buffer, 0).map((l) => l.text)).toEqual(['https://example.com/']);
+  });
+
+  it('keeps a lone dash at the end of a row apart from the next word', () => {
+    const buffer = makeBuffer(
+      [{ text: 'compare old and new -' }, { text: 'notes.md shows it' }],
+      23,
+    );
+    expect(computeTerminalLinks(buffer, 1).map((l) => l.text)).toEqual(['notes.md']);
   });
 
   it('does not join a row that stops well short of the edge', () => {
