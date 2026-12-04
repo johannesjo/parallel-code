@@ -85,7 +85,7 @@
     "solid-js": "^1.9.18",
     "three": "^0.187.0",
     "web-push": "^3.6.7",
-    "ws": "^8.21.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.3",
