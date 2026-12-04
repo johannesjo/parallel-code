@@ -1327,8 +1327,14 @@ describe('PR URL persistence', () => {
           'task-1': {
             ...persistedTask(def),
             prBabysit: { attempts: 2, lastSentSha: 'abc', stalled: true },
+            autoBabysatPrs: ['https://github.com/a/b/pull/1', 7, ''],
           },
-          'task-2': { ...persistedTask(def), id: 'task-2', prBabysit: { attempts: 'x' } },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            prBabysit: { attempts: 'x' },
+            autoBabysatPrs: 'nope',
+          },
           'task-3': { ...persistedTask(def), id: 'task-3' },
         },
         activeTaskId: 'task-1',
@@ -1345,6 +1351,8 @@ describe('PR URL persistence', () => {
     });
     expect(store.tasks['task-2'].prBabysit).toEqual({ attempts: 0 });
     expect(store.tasks['task-3'].prBabysit).toBeUndefined();
+    expect(store.tasks['task-1'].autoBabysatPrs).toEqual(['https://github.com/a/b/pull/1']);
+    expect(store.tasks['task-2'].autoBabysatPrs).toBeUndefined();
   });
 });
 
@@ -2426,6 +2434,17 @@ describe('code Q&A model persistence', () => {
     await loadState();
     expect(store.modelTaskNames).toBe(true);
     expect((await lastSaved()).modelTaskNames).toBe(true);
+  });
+
+  it('keeps auto-babysit off unless it was explicitly enabled', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({ autoBabysit: 'yes' }));
+    await loadState();
+    expect(store.autoBabysit).toBe(false);
+
+    mockInvoke.mockResolvedValueOnce(stateJson({ autoBabysit: true }));
+    await loadState();
+    expect(store.autoBabysit).toBe(true);
+    expect((await lastSaved()).autoBabysit).toBe(true);
   });
 
   it('remembers hidden plan card details and shows them otherwise', async () => {

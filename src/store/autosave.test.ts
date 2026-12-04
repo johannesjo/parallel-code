@@ -75,6 +75,14 @@ describe('autosave snapshot includes new-task-default fields', () => {
     setStore('modelTaskNames', false);
   });
 
+  it('autoBabysit changes the snapshot', () => {
+    setStore('autoBabysit', false);
+    const before = persistedSnapshot();
+    setStore('autoBabysit', true);
+    expect(persistedSnapshot()).not.toBe(before);
+    setStore('autoBabysit', false);
+  });
+
   it('defaultPropagateSkipPermissions changes the snapshot', () => {
     setStore('defaultPropagateSkipPermissions', false);
     const before = persistedSnapshot();

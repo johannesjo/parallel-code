@@ -19,6 +19,7 @@ export {
   PROJECT_COLORS,
 } from './projects';
 export { removeProjectWithTasks } from './project-cleanup';
+export { setAutoBabysit } from './pr-auto-babysit';
 export {
   loadAgents,
   addAgentToTask,

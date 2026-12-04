@@ -79,6 +79,7 @@ export const [store, setStore] = createStore<AppStore>({
   docTourCards: false,
   agentTourFocus: false,
   modelTaskNames: false,
+  autoBabysit: false,
   taskNameModel: DEFAULT_TASK_NAME_MODEL,
   briefModel: DEFAULT_BRIEF_MODEL,
   showCards: true,

@@ -404,6 +404,12 @@ function restoredPrBabysit(value: unknown): PrBabysit | undefined {
   };
 }
 
+function restoredStringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const list = value.filter((item): item is string => typeof item === 'string' && item !== '');
+  return list.length > 0 ? list : undefined;
+}
+
 function isTaskIdea(value: unknown): value is TaskIdea {
   if (typeof value !== 'object' || value === null) return false;
   const v = value as Record<string, unknown>;
@@ -491,6 +497,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     snoozedUntil: task.snoozedUntil,
     snoozedUntilCi: task.snoozedUntilCi,
     prBabysit: task.prBabysit,
+    autoBabysatPrs: task.autoBabysatPrs,
     ...(collapsed ? { collapsed: true } : {}),
     delegationParent: task.delegationParent,
     delegationPaused: task.delegationPaused,
@@ -589,6 +596,7 @@ export async function saveState(): Promise<void> {
     docTourCards: store.docTourCards || undefined,
     agentTourFocus: store.agentTourFocus || undefined,
     modelTaskNames: store.modelTaskNames,
+    autoBabysit: store.autoBabysit || undefined,
     taskNameModel: store.taskNameModel,
     briefModel: store.briefModel,
     showCards: store.showCards ? undefined : false,
@@ -825,6 +833,7 @@ interface LegacyPersistedState {
   docTourCards?: unknown;
   agentTourFocus?: unknown;
   modelTaskNames?: unknown;
+  autoBabysit?: unknown;
   taskNameModel?: unknown;
   briefModel?: unknown;
   showCards?: unknown;
@@ -1143,6 +1152,7 @@ export async function loadState(): Promise<void> {
       s.docTourCards = raw.docTourCards === true;
       s.agentTourFocus = raw.agentTourFocus === true;
       s.modelTaskNames = raw.modelTaskNames === true;
+      s.autoBabysit = raw.autoBabysit === true;
       s.taskNameModel = isTaskNameModelId(raw.taskNameModel)
         ? raw.taskNameModel
         : DEFAULT_TASK_NAME_MODEL;
@@ -1384,6 +1394,7 @@ export async function loadState(): Promise<void> {
           snoozedUntil: restoredSnoozedUntil(pt.snoozedUntil),
           snoozedUntilCi: pt.snoozedUntilCi === true ? true : undefined,
           prBabysit: restoredPrBabysit(pt.prBabysit),
+          autoBabysatPrs: restoredStringList(pt.autoBabysatPrs),
           notes: pt.notes,
           ...revealingDraft(
             restoredQueuedPrompt({

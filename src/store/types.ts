@@ -376,6 +376,8 @@ export interface Task {
   snoozedUntilCi?: boolean;
   /** Auto-sends the PR's CI failures and merge conflicts to the agent while set. */
   prBabysit?: PrBabysit;
+  /** PR URLs auto-babysit already turned Babysit on for (or tried to), so each gets one try. */
+  autoBabysatPrs?: string[];
   collapsed?: boolean;
   savedAgentDef?: AgentDef;
   savedAgentDefs?: AgentDef[];
@@ -555,6 +557,8 @@ export interface PersistedTask {
   snoozedUntilCi?: boolean;
   /** Auto-sends the PR's CI failures and merge conflicts to the agent while set. */
   prBabysit?: PrBabysit;
+  /** PR URLs auto-babysit already turned Babysit on for (or tried to), so each gets one try. */
+  autoBabysatPrs?: string[];
   collapsed?: boolean;
   savedAgentSessionIds?: (string | null)[];
   savedSelectedAgentIndex?: number;
@@ -684,6 +688,7 @@ export interface PersistedState {
   docTourCards?: boolean;
   agentTourFocus?: boolean;
   modelTaskNames?: boolean;
+  autoBabysit?: boolean;
   taskNameModel?: TaskNameModelId;
   briefModel?: BriefModelId;
   showCards?: boolean;
@@ -856,6 +861,8 @@ export interface AppStore {
   agentTourFocus: boolean;
   /** Opt-in: ask a cheap model for a short title when a task is named from its prompt. */
   modelTaskNames: boolean;
+  /** Opt-in: turn Babysit on by itself once for each new PR of a task. */
+  autoBabysit: boolean;
   taskNameModel: TaskNameModelId;
   /** The default AI model: AI cards set to "default", and PR drafts. */
   briefModel: BriefModelId;

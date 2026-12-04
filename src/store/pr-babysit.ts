@@ -79,9 +79,13 @@ async function babysitRefusal(taskId: string, prUrl: string): Promise<string | n
  * Turns babysitting on for the task's open PRs. Only PRs the signed-in GitHub
  * user opened qualify: their CI logs come from the user's own code, which is
  * what makes sending them unreviewed acceptable. PRs found later are checked
- * before their failures are sent. Returns whether it was turned on.
+ * before their failures are sent. `quiet` skips the refusal notice, for
+ * auto-babysit. Returns whether it was turned on.
  */
-export async function startPrBabysit(taskId: string): Promise<boolean> {
+export async function startPrBabysit(
+  taskId: string,
+  opts: { quiet?: boolean } = {},
+): Promise<boolean> {
   const task = store.tasks[taskId];
   const urls = task
     ? taskPrs(task)
@@ -93,7 +97,7 @@ export async function startPrBabysit(taskId: string): Promise<boolean> {
   const refusals = await Promise.all(urls.map((url) => babysitRefusal(taskId, url)));
   const refusal = refusals.find((r) => r !== null);
   if (refusal) {
-    showNotification(refusal);
+    if (!opts.quiet) showNotification(refusal);
     return false;
   }
   if (!store.tasks[taskId]) return false;
