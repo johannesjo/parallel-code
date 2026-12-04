@@ -839,6 +839,9 @@ export async function mergeTask(
       setStore('tasks', taskId, 'closingStatus', undefined);
     throw err;
   });
+  // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
+  // and a saved one would keep offering Merge on a task that stays open.
+  if (store.tasks[taskId]?.finishRequest) setStore('tasks', taskId, 'finishRequest', undefined);
   const merged = `Merged “${task.name}” into ${mergeResult.main_branch} · +${mergeResult.lines_added} −${mergeResult.lines_removed}`;
   if (mergeResult.warning)
     showNotification(`${merged}. ${mergeResult.warning}`, { durationMs: NOTIFICATION_ERROR_MS });

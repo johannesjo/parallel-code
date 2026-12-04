@@ -2777,6 +2777,19 @@ describe('Super Productivity completion wiring', () => {
     expect(fireSpCompletion).not.toHaveBeenCalled();
   });
 
+  it('drops the agent’s finish request once a merge that keeps the task lands', async () => {
+    const finishRequest = {
+      closes: [],
+      followUps: [],
+      userApproved: true,
+      headSha: 'abc1234def5678',
+      requestedAt: 1,
+    };
+    mockTasks['task-1'] = { ...worktreeTask(), finishRequest };
+    await mergeTask('task-1', { cleanup: false });
+    expect(mockTasks['task-1'].finishRequest).toBeUndefined();
+  });
+
   it('closeTask fires on removal but never arms by itself (project removal relies on this)', async () => {
     mockTasks['task-1'] = worktreeTask();
     await closeTask('task-1');

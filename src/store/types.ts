@@ -34,6 +34,7 @@ import type { PlanStep } from '../../electron/shared/agent-plan';
 import type { CloseSuggestion } from '../../electron/shared/close-suggestion';
 import type { TaskVisit } from '../lib/task-visit';
 import type { TaskFinishItems } from '../lib/finish-items';
+import type { TaskFinishRequest } from '../../electron/shared/finish-request';
 import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
 import type { ReviewDismissal } from '../lib/review-summary';
 import type { ReviewModelSettings } from '../lib/task-review';
@@ -155,10 +156,6 @@ export interface Project {
   /** Run the verify command in the background after an agent turn that added
    *  commits. Only `false` is stored; unset means on. */
   verifyAutoRun?: boolean;
-  /** Merge a top-level task its agent asks to merge (`request_merge`) without the
-   *  user's click once the verify command passes on the requested commit. Only
-   *  `true` is stored; unset means the request waits for a click. */
-  autoMergeOnVerify?: boolean;
   /** Ids of the checks a review runs besides the reviewer. Unset until the
    *  user first picks; empty means the reviewer alone. */
   reviewChecks?: string[];
@@ -486,6 +483,8 @@ export interface Task {
   lastVisit?: TaskVisit;
   /** Loose ends the agent recorded through `finish_items_publish`, shown in the Finish dialog. */
   finishItems?: TaskFinishItems;
+  /** The agent's `request_finish`: the commit it declared ready, shown as a Finish card. */
+  finishRequest?: TaskFinishRequest;
   /** Separate tasks the agent suggested through `suggest_task`, previewed before anything starts. */
   taskSuggestions?: TaskSuggestion[];
   /** Runtime-only: a review is running, or the last one failed. */
@@ -619,6 +618,8 @@ export interface PersistedTask {
   lastVisit?: unknown;
   /** Validated on load. */
   finishItems?: unknown;
+  /** Validated on load. */
+  finishRequest?: unknown;
   /** Validated on load. */
   taskSuggestions?: unknown;
   /** Validated on load. */

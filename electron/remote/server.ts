@@ -77,7 +77,12 @@ import {
   type VisualizationOffer,
   type VisualizationOfferResult,
 } from '../shared/visualization.js';
-import { parseMergeRequest, type MergeRequestResult } from '../shared/merge-request.js';
+import {
+  FINISH_REQUEST_LIMITS,
+  parseFinishRequest,
+  type FinishRequestInput,
+  type FinishRequestResult,
+} from '../shared/finish-request.js';
 import type {
   SessionCaller,
   SessionCapabilities,
@@ -463,7 +468,7 @@ type CanvasOps = Pick<
   | 'publishGitHubList'
   | 'changeTaskSuggestions'
   | 'offerVisualization'
-  | 'requestMerge'
+  | 'requestFinish'
 >;
 type CanvasRoute =
   | 'mindmaps'
@@ -478,7 +483,7 @@ type CanvasRoute =
   | 'github-lists'
   | 'task-suggestions'
   | 'visualizations'
-  | 'merge-requests';
+  | 'finish-requests';
 /** A published tour inlines its own context; the shared parser caps it again. */
 const TOUR_MAX_BODY_BYTES = 256 * 1024;
 /** 100 items with full-length titles and reasons, plus JSON overhead. */
@@ -583,11 +588,11 @@ async function canvasRequest(
     );
     return ops.offerVisualization(taskId, offer);
   }
-  if (route === 'merge-requests') {
+  if (route === 'finish-requests') {
     if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
-    if (!ops.requestMerge) throw httpError(503, 'Merge requests unavailable');
-    parseMergeRequest(await readJsonBody(req, 1024));
-    return ops.requestMerge(taskId);
+    if (!ops.requestFinish) throw httpError(503, 'Finish requests unavailable');
+    const input = parseFinishRequest(await readJsonBody(req, FINISH_REQUEST_LIMITS.payloadBytes));
+    return ops.requestFinish(taskId, input);
   }
   if (route === 'github-lists') {
     if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
@@ -1152,9 +1157,9 @@ export function startRemoteServer(opts: {
     taskId: string,
     offer: VisualizationOffer,
   ) => Promise<VisualizationOfferResult>;
-  /** Ask to merge the agent's own top-level task; the user approves unless the project
-   *  merges on a passing verify (renderer-backed). */
-  requestMerge?: (taskId: string) => Promise<MergeRequestResult>;
+  /** Ask to finish the agent's own top-level task; the user merges from its card unless
+   *  they approved merging in the chat (renderer-backed). */
+  requestFinish?: (taskId: string, input: FinishRequestInput) => Promise<FinishRequestResult>;
   /** Show an issue list the agent ordered and grouped on its project's GitHub page. */
   publishGitHubList?: (taskId: string, list: GitHubCustomList) => Promise<unknown>;
   /** Read a task's notes (renderer-backed). */
@@ -1462,7 +1467,7 @@ export function startRemoteServer(opts: {
       };
 
       const mapMatch = url.pathname.match(
-        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|merge-requests)\/([^/]+)$/,
+        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests)\/([^/]+)$/,
       );
       if (mapMatch) {
         const route = mapMatch[1] as CanvasRoute;
@@ -1489,11 +1494,11 @@ export function startRemoteServer(opts: {
         // through land_self or its parent: only a top-level task's own agent asks.
         const profile = canvas?.[1].session?.capabilities.profile;
         if (
-          route === 'merge-requests' &&
+          route === 'finish-requests' &&
           (tokenClass !== 'canvas' || (profile !== undefined && profile !== 'ordinary'))
         )
           return jsonEnd(403, {
-            error: 'Only a top-level task’s own agent can request its merge.',
+            error: 'Only a top-level task’s own agent can request its finish.',
           });
         if (req.method !== 'GET' && req.method !== 'POST')
           return jsonEnd(405, { error: 'Method not allowed' });

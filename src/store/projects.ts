@@ -184,7 +184,6 @@ export function updateProject(
       | 'agentEnv'
       | 'evidenceChecks'
       | 'verifyAutoRun'
-      | 'autoMergeOnVerify'
       | 'reviewChecks'
       | 'terminalBookmarks'
       | 'runCommands'
@@ -237,9 +236,6 @@ export function updateProject(
       // Stored only when off, matching how persistence normalizes it.
       if (updates.verifyAutoRun !== undefined)
         s.projects[idx].verifyAutoRun = updates.verifyAutoRun ? undefined : false;
-      // Stored only when on, matching how persistence normalizes it.
-      if (updates.autoMergeOnVerify !== undefined)
-        s.projects[idx].autoMergeOnVerify = updates.autoMergeOnVerify || undefined;
       if (updates.reviewChecks !== undefined)
         s.projects[idx].reviewChecks = [...updates.reviewChecks];
       if (updates.terminalBookmarks !== undefined)

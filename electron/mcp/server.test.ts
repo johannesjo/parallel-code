@@ -905,9 +905,9 @@ describe('mind map tools', () => {
     expect(client.offerVisualization).toHaveBeenCalledTimes(1);
   });
 
-  it('requests a merge of the session task only, and refuses any argument', async () => {
+  it('requests the finish of the session task only, and refuses other arguments', async () => {
     const client = {
-      requestMerge: vi
+      requestFinish: vi
         .fn()
         .mockResolvedValue({ status: 'waiting', message: 'Nothing is merged yet.' }),
     } as unknown as MCPClient;
@@ -918,29 +918,38 @@ describe('mind map tools', () => {
       coordinatorId: '',
       sessionCapabilities: ordinary,
     };
-    expect(await handleMCPToolCall(context, 'request_merge', {})).toMatchObject({
+    const input = { closes: [12], followUps: [34], userApproved: true };
+    expect(await handleMCPToolCall(context, 'request_finish', input)).toMatchObject({
       content: [{ text: expect.stringContaining('"status": "waiting"') }],
     });
-    expect(client.requestMerge).toHaveBeenCalledWith('own-task');
+    expect(client.requestFinish).toHaveBeenCalledWith('own-task', input);
     const canvasOnly = { client, taskId: 'own-task', coordinatorId: '', canvasOnly: true };
-    expect(await handleMCPToolCall(canvasOnly, 'request_merge', undefined)).not.toHaveProperty(
+    expect(await handleMCPToolCall(canvasOnly, 'request_finish', undefined)).not.toHaveProperty(
       'isError',
     );
+    expect(client.requestFinish).toHaveBeenLastCalledWith('own-task', {
+      closes: [],
+      followUps: [],
+      userApproved: false,
+    });
     for (const params of [{ taskId: 'other' }, { branch: 'main' }, { projectId: 'p' }, []])
-      expect(await handleMCPToolCall(context, 'request_merge', params)).toMatchObject({
+      expect(await handleMCPToolCall(context, 'request_finish', params)).toMatchObject({
         isError: true,
-        content: [{ text: expect.stringContaining('takes no arguments') }],
+        content: [{ text: expect.stringContaining('request_finish takes') }],
       });
+    expect(
+      await handleMCPToolCall(context, 'request_finish', { userApproved: 'yes' }),
+    ).toMatchObject({ isError: true });
     const child = {
       ...context,
       sessionCapabilities: { profile: 'child-automatic' as const, canCreate: false, peers: false },
     };
-    expect(await handleMCPToolCall(child, 'request_merge', {})).toMatchObject({ isError: true });
+    expect(await handleMCPToolCall(child, 'request_finish', {})).toMatchObject({ isError: true });
     const legacyChild = { client, taskId: 'child', coordinatorId: '' };
-    expect(await handleMCPToolCall(legacyChild, 'request_merge', {})).toMatchObject({
+    expect(await handleMCPToolCall(legacyChild, 'request_finish', {})).toMatchObject({
       isError: true,
     });
-    expect(client.requestMerge).toHaveBeenCalledTimes(2);
+    expect(client.requestFinish).toHaveBeenCalledTimes(2);
   });
 
   it('publishes a GitHub list for the session task and rejects a malformed one before transport', async () => {

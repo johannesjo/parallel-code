@@ -1,7 +1,7 @@
 import { Show, createEffect, createSignal, on } from 'solid-js';
 import type { ChangeTourController } from '../lib/create-change-tour';
 import type { Task } from '../store/types';
-import type { ChangedFile, WorktreeStatus } from '../ipc/types';
+import type { ChangedFile } from '../ipc/types';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { ChangeTourButton } from './ChangeTourButton';
@@ -15,7 +15,7 @@ import { MergeReadinessPanel } from './MergeReadinessPanel';
 import { CreatePrEntry } from './CreatePrEntry';
 import { FinishPrSection, PrMergeRoute, PrSearchFailed } from './FinishPrSection';
 import { CleanupOption, MergeBlockers, MergeChanges, MergeOptions } from './MergeSection';
-import { closeTaskNow } from './CloseTaskDialog';
+import { closeIfMergedClean } from './close-after-pr-merge';
 import { PushSection } from './PushSection';
 import { ReadinessSection } from './ReadinessSection';
 import { FinishItems } from './FinishItems';
@@ -309,24 +309,8 @@ export function FinishDialog(props: FinishDialogProps) {
     if (!asIs && !merge.requiresSeparateClose() && closeAfterPrMerge()) {
       const { id, worktreePath, branchName, baseBranch } = props.task;
       props.onClose();
-      // Fetched now, not on open: a running agent may have written files since.
-      const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
-        worktreePath,
-        baseBranch,
-        forTaskClose: true,
-      }).catch((err: unknown) => {
-        console.error('Worktree status before closing failed:', err);
-        return undefined;
-      });
-      // Only the clean checkout of the exact commit merged on GitHub can close silently.
-      if (
-        mergedHead &&
-        status?.current_branch === branchName &&
-        status.head_sha === mergedHead &&
-        status.has_uncommitted_changes === false
-      )
-        closeTaskNow(id, 'merged');
-      else props.onCloseTask();
+      if (!(await closeIfMergedClean({ id, worktreePath, branchName, baseBranch }, mergedHead)))
+        props.onCloseTask();
       return;
     }
     // Stay open: the refetched PR flips the footer to Close task.

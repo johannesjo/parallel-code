@@ -21,8 +21,8 @@ import {
   GITHUB_LIST_TOOLS,
   TASK_SUGGESTION_TOOLS,
   VISUALIZATION_TOOLS,
-  MERGE_REQUEST_TOOLS,
-  MERGE_REQUEST_INSTRUCTIONS,
+  FINISH_REQUEST_TOOLS,
+  FINISH_REQUEST_INSTRUCTIONS,
   TASK_SUGGESTION_INSTRUCTIONS,
   hasCanvasTools,
   APP_TASK_INSTRUCTIONS,
@@ -183,7 +183,7 @@ it('ordinary canvas sessions advertise only map tools', () => {
     ...FINISH_ITEMS_TOOLS,
     ...TASK_SUGGESTION_TOOLS,
     ...VISUALIZATION_TOOLS,
-    ...MERGE_REQUEST_TOOLS,
+    ...FINISH_REQUEST_TOOLS,
   ]);
 });
 
@@ -203,7 +203,7 @@ it('offers task suggestions only to sessions with a task panel to show them on',
   ).not.toContain(TASK_SUGGESTION_INSTRUCTIONS);
 });
 
-describe('request_merge', () => {
+describe('request_finish', () => {
   const names = (...args: Parameters<typeof selectTools>) =>
     selectTools(...args).map((tool) => tool.name);
   const caps = (profile: 'ordinary' | 'child-review' | 'child-automatic' | 'page') => ({
@@ -213,32 +213,32 @@ describe('request_merge', () => {
   });
 
   it('is offered to top-level task sessions, with orchestration on or off', () => {
-    expect(names('task', '', false, caps('ordinary'))).toContain('request_merge');
+    expect(names('task', '', false, caps('ordinary'))).toContain('request_finish');
     // Orchestration off: a top-level task launches canvas-only, without capabilities.
-    expect(names('normal-task', '', true)).toContain('request_merge');
+    expect(names('normal-task', '', true)).toContain('request_finish');
   });
 
   it('is not offered to sub-tasks, coordinators, page or app agents', () => {
-    expect(names('task', '', false, caps('child-review'))).not.toContain('request_merge');
-    expect(names('task', '', false, caps('child-automatic'))).not.toContain('request_merge');
-    expect(names('project-page', '', false, caps('page'))).not.toContain('request_merge');
+    expect(names('task', '', false, caps('child-review'))).not.toContain('request_finish');
+    expect(names('task', '', false, caps('child-automatic'))).not.toContain('request_finish');
+    expect(names('project-page', '', false, caps('page'))).not.toContain('request_finish');
     // A legacy sub-task launch: task id without capabilities or canvas-only.
-    expect(names('task-abc', '')).not.toContain('request_merge');
-    expect(names('', 'coordinator-xyz')).not.toContain('request_merge');
+    expect(names('task-abc', '')).not.toContain('request_finish');
+    expect(names('', 'coordinator-xyz')).not.toContain('request_finish');
     for (const appAgent of ['gh-agent-p1', 'kanban-agent-p1', 'doc-agent-p1'])
-      expect(names(appAgent, '', true)).not.toContain('request_merge');
+      expect(names(appAgent, '', true)).not.toContain('request_finish');
   });
 
   it('takes no branch, project or task argument', () => {
-    expect(MERGE_REQUEST_TOOLS.map((tool) => tool.inputSchema)).toEqual([
-      { type: 'object', properties: {} },
+    expect(FINISH_REQUEST_TOOLS.map((tool) => Object.keys(tool.inputSchema.properties))).toEqual([
+      ['closes', 'followUps', 'userApproved'],
     ]);
   });
 
   it('tells the agent to ask the app only when it has the tool', () => {
     expect(
       serverInstructions({ taskId: 'normal-task', coordinatorId: '', canvasOnly: true }),
-    ).toContain(MERGE_REQUEST_INSTRUCTIONS);
+    ).toContain(FINISH_REQUEST_INSTRUCTIONS);
     expect(
       serverInstructions({
         taskId: 'task',
@@ -246,10 +246,10 @@ describe('request_merge', () => {
         canvasOnly: false,
         sessionCapabilities: caps('child-review'),
       }),
-    ).not.toContain(MERGE_REQUEST_INSTRUCTIONS);
+    ).not.toContain(FINISH_REQUEST_INSTRUCTIONS);
     expect(
       serverInstructions({ taskId: 'doc-agent-p1', coordinatorId: '', canvasOnly: true }),
-    ).not.toContain(MERGE_REQUEST_INSTRUCTIONS);
+    ).not.toContain(FINISH_REQUEST_INSTRUCTIONS);
   });
 });
 
@@ -391,8 +391,8 @@ describe('session capability tool sets', () => {
   const finish = ['finish_items_publish'];
   // Both wait on the task panel for the user.
   const suggestions = ['suggest_task', 'withdraw_task_suggestion', 'visualization_save'];
-  // A top-level task asks the app to merge it; children integrate through their parent.
-  const merge = ['request_merge'];
+  // A top-level task asks the app to finish it; children integrate through their parent.
+  const merge = ['request_finish'];
   const supervision = [
     'list_tasks',
     'get_task_status',

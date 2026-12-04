@@ -143,6 +143,7 @@ function structuralSnapshot(): string {
             agentPlan: t.agentPlan,
             lastVisit: t.lastVisit,
             finishItems: t.finishItems,
+            finishRequest: t.finishRequest,
             taskSuggestions: t.taskSuggestions,
             reviewDismissed: t.reviewDismissed,
             reviewModel: t.reviewModel,

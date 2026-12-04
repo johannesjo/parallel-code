@@ -11,6 +11,7 @@ import { MCPClient } from '../mcp/client.js';
 import { getAgentMeta } from '../ipc/pty.js';
 import { startRemoteServer } from './server.js';
 import type { AgentTourPayload } from '../shared/agent-tour.js';
+import type { FinishRequestInput } from '../shared/finish-request.js';
 import { appendReasoningUpdate, readReasoningFeed } from '../ipc/reasoning.js';
 import { parseReasoningFeed } from '../shared/reasoning-feed.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
@@ -92,7 +93,7 @@ const offerVisualization = vi.fn(async (_taskId: string, offer: VisualizationOff
   name: offer.name,
   message: 'Nothing was added yet.',
 }));
-const requestMerge = vi.fn(async (_taskId: string) => ({
+const requestFinish = vi.fn(async (_taskId: string, _input: FinishRequestInput) => ({
   status: 'waiting' as const,
   message: 'Nothing is merged yet.',
 }));
@@ -141,7 +142,7 @@ beforeEach(async () => {
     changeTaskSuggestions,
     publishGitHubList,
     offerVisualization,
-    requestMerge,
+    requestFinish,
   });
   token = server.registerCanvasAgent('task-1', 'agent-1');
   client = new MCPClient(`http://127.0.0.1:${server.port}`, token);
@@ -370,11 +371,14 @@ it('offers a visualization for the owning task only and validates it', async () 
   expect(offerVisualization).toHaveBeenCalledTimes(1);
 });
 
-it('requests a merge only for the calling top-level task, without arguments', async () => {
-  await expect(client.requestMerge('task-1')).resolves.toMatchObject({ status: 'waiting' });
-  expect(requestMerge).toHaveBeenCalledWith('task-1');
-  await expect(client.requestMerge('task-2')).rejects.toThrow('403');
-  const endpoint = `http://127.0.0.1:${server.port}/api/merge-requests/task-1`;
+it('requests a finish only for the calling top-level task, without a target', async () => {
+  const input = { closes: [12], followUps: [], userApproved: false };
+  await expect(client.requestFinish('task-1', input)).resolves.toMatchObject({
+    status: 'waiting',
+  });
+  expect(requestFinish).toHaveBeenCalledWith('task-1', input);
+  await expect(client.requestFinish('task-2', input)).rejects.toThrow('403');
+  const endpoint = `http://127.0.0.1:${server.port}/api/finish-requests/task-1`;
   const withBranch = await fetch(endpoint, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -389,16 +393,18 @@ it('requests a merge only for the calling top-level task, without arguments', as
     capabilities: { profile: 'child-automatic', canCreate: false, peers: false },
   });
   const url = `http://127.0.0.1:${server.port}`;
-  await expect(new MCPClient(url, childToken).requestMerge('task-1')).rejects.toThrow('403');
+  await expect(new MCPClient(url, childToken).requestFinish('task-1', input)).rejects.toThrow(
+    '403',
+  );
   coordinator = {
     isRegisteredCoordinator: (id: string) => id === 'coordinator-1',
     getTaskDoneToken: (id: string) => (id === 'child-1' ? 'child-secret' : undefined),
   } as unknown as Coordinator;
   const parent = new MCPClient(url, server.token, 'coordinator-1');
-  await expect(parent.requestMerge('coordinator-1')).rejects.toThrow('403');
+  await expect(parent.requestFinish('coordinator-1', input)).rejects.toThrow('403');
   const child = new MCPClient(url, server.subtaskToken, undefined, 'child-secret');
-  await expect(child.requestMerge('child-1')).rejects.toThrow('403');
-  expect(requestMerge).toHaveBeenCalledTimes(1);
+  await expect(child.requestFinish('child-1', input)).rejects.toThrow('403');
+  expect(requestFinish).toHaveBeenCalledTimes(1);
 });
 
 it('publishes a tour for the owning task only and validates the payload', async () => {
@@ -548,7 +554,7 @@ it('serves discoverable tools over real MCP stdio and reflects subsequent manual
       'suggest_task',
       'withdraw_task_suggestion',
       'visualization_save',
-      'request_merge',
+      'request_finish',
     ]);
     const opened = await mcp.callTool({ name: 'canvas_open', arguments: { view: 'mindmap' } });
     expect(opened.isError).not.toBe(true);

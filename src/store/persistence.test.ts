@@ -575,6 +575,40 @@ describe('background verify persistence', () => {
     expect(JSON.parse(lastCall[1].json).tasks['task-1'].finishItems).toEqual(finishItems);
   });
 
+  it("keeps the agent's finish request across a restart and drops a malformed one", async () => {
+    const def = agentDef();
+    const finishRequest = {
+      closes: [12],
+      followUps: [],
+      userApproved: true,
+      headSha: 'abc1234def',
+      requestedAt: 5,
+    };
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        {},
+        {
+          'task-1': { ...persistedTask(def), finishRequest },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            branchName: 'task/task-2',
+            worktreePath: '/repo/.worktrees/task-2',
+            finishRequest: { ...finishRequest, headSha: 'not a sha' },
+          },
+        },
+      ),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].finishRequest).toEqual(finishRequest);
+    expect(store.tasks['task-2'].finishRequest).toBeUndefined();
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).tasks['task-1'].finishRequest).toEqual(finishRequest);
+  });
+
   it.each([
     [false, false],
     [true, undefined],
@@ -585,19 +619,15 @@ describe('background verify persistence', () => {
     expect(store.projects[0].verifyAutoRun).toBe(loaded);
   });
 
-  it.each([
-    [true, true],
-    [false, undefined],
-    ['yes', undefined],
-  ])('keeps autoMergeOnVerify only when it is on: %j', async (stored, loaded) => {
-    mockInvoke.mockResolvedValueOnce(stateWith({ autoMergeOnVerify: stored }, {}));
+  it('drops the removed autoMergeOnVerify setting on load', async () => {
+    mockInvoke.mockResolvedValueOnce(stateWith({ autoMergeOnVerify: true }, {}));
     await loadState();
-    expect(store.projects[0].autoMergeOnVerify).toBe(loaded);
+    expect(store.projects[0]).not.toHaveProperty('autoMergeOnVerify');
 
     mockInvoke.mockResolvedValueOnce(undefined);
     await saveState();
     const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
-    expect(JSON.parse(lastCall[1].json).projects[0].autoMergeOnVerify).toBe(loaded);
+    expect(JSON.parse(lastCall[1].json).projects[0]).not.toHaveProperty('autoMergeOnVerify');
   });
 
   it('loads a package saved with the removed claim, review and flag fields, then drops them', async () => {

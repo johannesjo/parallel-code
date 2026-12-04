@@ -13,6 +13,7 @@ import { restoreRatedTaskCards } from '../lib/confidence-card';
 import { restoreTaskVisit } from '../lib/task-visit';
 import { restoreTaskFinishItems } from '../lib/finish-items';
 import { restoreTaskSuggestions } from '../../electron/shared/task-suggestion';
+import { restoreFinishRequest } from '../../electron/shared/finish-request';
 import { restoreReviewDismissed } from '../lib/review-summary';
 import type { PrBabysit } from '../lib/pr-babysit';
 import { parseProjectChecks } from '../../electron/shared/check-settings';
@@ -526,6 +527,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     planHandoff: task.planHandoff,
     lastVisit: task.lastVisit,
     finishItems: task.finishItems,
+    finishRequest: task.finishRequest,
     taskSuggestions: task.taskSuggestions,
     reviewDismissed: task.reviewDismissed,
     reviewModel: task.reviewModel,
@@ -967,7 +969,8 @@ export async function loadState(): Promise<void> {
     delete (p as unknown as Record<string, unknown>).evidenceAutoBuild;
     delete (p as unknown as Record<string, unknown>).evidenceModel;
     p.verifyAutoRun = p.verifyAutoRun === false ? false : undefined;
-    p.autoMergeOnVerify = p.autoMergeOnVerify === true ? true : undefined;
+    // Removed: merging without a click now needs the user's approval in the chat.
+    delete (p as unknown as Record<string, unknown>).autoMergeOnVerify;
     p.reviewChecks = restoreReviewChecks(p.reviewChecks);
     p.superProductivityProjectId = isValidSpId(p.superProductivityProjectId)
       ? p.superProductivityProjectId
@@ -1475,6 +1478,7 @@ export async function loadState(): Promise<void> {
           agentPlan: restoreTaskAgentPlan(pt.agentPlan),
           planHandoff: restorePlanHandoff(pt.planHandoff),
           finishItems: restoreTaskFinishItems(pt.finishItems),
+          finishRequest: restoreFinishRequest(pt.finishRequest),
           taskSuggestions: restoreTaskSuggestions(pt.taskSuggestions),
           reviewDismissed: restoreReviewDismissed(pt.reviewDismissed),
           reviewModel:
@@ -1650,6 +1654,7 @@ export async function loadState(): Promise<void> {
           agentPlan: restoreTaskAgentPlan(pt.agentPlan),
           planHandoff: restorePlanHandoff(pt.planHandoff),
           finishItems: restoreTaskFinishItems(pt.finishItems),
+          finishRequest: restoreFinishRequest(pt.finishRequest),
           taskSuggestions: restoreTaskSuggestions(pt.taskSuggestions),
           reviewDismissed: restoreReviewDismissed(pt.reviewDismissed),
           reviewModel:

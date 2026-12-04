@@ -161,6 +161,7 @@ import {
 } from './documents/workspace-ui';
 import { resetForNewMatch } from './arena/store';
 import { startDesktopNotificationWatcher } from './store/desktopNotifications';
+import { startFinishRequestWatcher } from './components/finish-request-watcher';
 import { startSuperProductivitySync, startSpOpenListener } from './store/store';
 import { isTaskBackgrounded, startBackgroundTaskWatcher } from './store/background-tasks';
 import { startTurnWatcher } from './store/turn-watcher';
@@ -670,6 +671,7 @@ function App() {
     startUsagePolling();
 
     const stopNotificationWatcher = startDesktopNotificationWatcher(windowFocused);
+    const stopFinishRequestWatcher = startFinishRequestWatcher(windowFocused);
     const stopSuperProductivitySync = startSuperProductivitySync(
       windowFocused,
       (taskId) => !!store.tasks[taskId]?.collapsed || isTaskBackgrounded(taskId),
@@ -943,6 +945,7 @@ function App() {
       stopUsagePolling();
       stopMCPListeners();
       stopNotificationWatcher();
+      stopFinishRequestWatcher();
       stopSuperProductivitySync();
       stopSpOpenListener();
       stopBackgroundTaskWatcher();

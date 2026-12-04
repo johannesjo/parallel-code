@@ -8,7 +8,8 @@ import { setStore, store } from './core';
 import { startRemoteTaskHandlers } from './remoteTaskHandler';
 import { sendPrompt } from './tasks';
 import type { Task } from './types';
-import { dismissMergeRequest, mergeRequest } from './merge-requests';
+import { finishRequest } from './finish-request-state';
+import { dismissFinishRequest } from './finish-requests';
 import { visualizationOffer } from './visualization-offers';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
@@ -86,7 +87,7 @@ const canvasChannels = [
     channel: IPC.MCP_VisualizationOfferRequest,
     payload: { offer: { name: 'Rain radar', html: '<p>rain</p>' } },
   },
-  { channel: IPC.MCP_MergeRequest, payload: {} },
+  { channel: IPC.MCP_FinishRequest, payload: { input: {} } },
 ];
 
 it.each(canvasChannels)(
@@ -158,28 +159,28 @@ it('holds an agent’s visualization for the user instead of adding it', async (
   expect(store.visualizations.map((page) => page.name)).not.toContain('Rain radar');
 });
 
-it('holds an agent’s merge request for the user’s click, or says why it is refused', async () => {
+it('holds an agent’s finish request for the user’s click, or says why it is refused', async () => {
   const scan = { headSha: 'abc1234def', dirty: false, files: [{ path: 'a.ts' }], flags: [] };
   vi.mocked(invoke).mockImplementation(async (channel) =>
     channel === IPC.GetChangeScan ? scan : undefined,
   );
   const replyTo = async (taskId: string) => {
     vi.mocked(invoke).mockClear();
-    listeners.get(IPC.MCP_MergeRequest)?.({ reqId: 'req', taskId });
+    listeners.get(IPC.MCP_FinishRequest)?.({ reqId: 'req', taskId, input: { closes: [12] } });
     await vi.waitFor(() =>
       expect(vi.mocked(invoke).mock.calls.some(([c]) => c === IPC.Remote_RendererReply)).toBe(true),
     );
     return vi.mocked(invoke).mock.calls.find(([c]) => c === IPC.Remote_RendererReply)?.[1];
   };
-  expect(await replyTo('task')).toMatchObject({ ok: true, data: { status: 'waiting' } });
-  expect(mergeRequest('task')).toMatchObject({ headSha: 'abc1234def', phase: 'waiting' });
-  dismissMergeRequest('task');
+  expect(await replyTo('task')).toMatchObject({ ok: true, data: { status: 'ready' } });
+  expect(finishRequest('task')).toMatchObject({ headSha: 'abc1234def', closes: [12] });
+  dismissFinishRequest('task');
   scan.dirty = true;
   expect(await replyTo('task')).toMatchObject({
     ok: false,
     error: expect.stringMatching(/^The worktree has uncommitted or untracked changes/),
   });
-  expect(mergeRequest('task')).toBeUndefined();
+  expect(finishRequest('task')).toBeUndefined();
 });
 
 it('opens a canvas view for a known task only', async () => {

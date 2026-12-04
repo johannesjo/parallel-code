@@ -280,15 +280,6 @@ describe('updateProject', () => {
     expect(store.projects[0]?.coverageReportPath).toBeUndefined();
   });
 
-  it('stores automatic merging only while it is on', () => {
-    setStore('projects', [{ id: 'p1', name: 'Project', path: '/repo', color: 'hsl(0, 70%, 75%)' }]);
-
-    updateProject('p1', { autoMergeOnVerify: true });
-    expect(store.projects[0]?.autoMergeOnVerify).toBe(true);
-    updateProject('p1', { autoMergeOnVerify: false });
-    expect(store.projects[0]?.autoMergeOnVerify).toBeUndefined();
-  });
-
   it('clears the default base branch when undefined is provided', () => {
     setStore('projects', [
       {

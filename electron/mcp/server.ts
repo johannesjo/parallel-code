@@ -18,7 +18,7 @@ import { parsePrDraft } from '../shared/pr-draft.js';
 import { parseFinishItems } from '../shared/finish-items.js';
 import { parseTaskSuggestionRequest } from '../shared/task-suggestion.js';
 import { parseVisualizationOffer } from '../shared/visualization.js';
-import { parseMergeRequest } from '../shared/merge-request.js';
+import { parseFinishRequest } from '../shared/finish-request.js';
 import { isGitHubAgentTaskId, parseGitHubList } from '../shared/github-list.js';
 import {
   LEGACY_WAIT_DEFAULT_MS,
@@ -126,7 +126,7 @@ export async function handleMCPToolCall(
     'suggest_task',
     'withdraw_task_suggestion',
     'visualization_save',
-    'request_merge',
+    'request_finish',
   ].includes(name);
   if (
     sessionCapabilities &&
@@ -267,10 +267,9 @@ export async function handleMCPToolCall(
         const result = await client.offerVisualization(taskId, parseVisualizationOffer(p));
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       }
-      case 'request_merge': {
+      case 'request_finish': {
         if (!taskId) throw new Error('A task-scoped MCP session is required.');
-        parseMergeRequest(params);
-        const result = await client.requestMerge(taskId);
+        const result = await client.requestFinish(taskId, parseFinishRequest(params));
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       }
       case 'mindmap_read':

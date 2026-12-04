@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+import { describeFinish, type FinishFacts } from './finish-request-state';
+import type { PrChecksState } from './pr-checks-state';
+
+const SHA = 'abc1234def5678';
+const REQUESTED_AT = 1_000_000;
+
+const facts = (over: Partial<FinishFacts> = {}): FinishFacts => ({
+  request: {
+    closes: [],
+    followUps: [],
+    userApproved: false,
+    headSha: SHA,
+    requestedAt: REQUESTED_AT,
+  },
+  now: REQUESTED_AT + 1_000,
+  merging: false,
+  otherOpenPrs: 0,
+  verify: 'none',
+  ...over,
+});
+
+const checks = (over: Partial<PrChecksState> = {}): PrChecksState => ({
+  overall: 'success',
+  merged: false,
+  isDraft: false,
+  reviewDecision: null,
+  mergeable: 'MERGEABLE',
+  mergeStateStatus: 'CLEAN',
+  passing: 3,
+  pending: 0,
+  failing: 0,
+  checks: [],
+  headSha: SHA,
+  headRefName: 'task/t1',
+  checkedAt: '2026-12-04T10:00:00.000Z',
+  ...over,
+});
+
+const viaPr = (c: PrChecksState | undefined, over: Partial<FinishFacts> = {}) =>
+  describeFinish(facts({ pr: { number: 7, checks: c, onOtherBranch: false }, ...over }));
+
+describe('describeFinish without a pull request', () => {
+  it('offers Merge once verify passed, or right away without a verify command', () => {
+    expect(describeFinish(facts({ verify: 'passed' })).kind).toBe('ready');
+    expect(describeFinish(facts({ verify: 'none' }))).toEqual({
+      kind: 'ready',
+      text: 'Merges locally; this project has no verify command',
+    });
+  });
+
+  it('waits while verify runs, and needs the dialog when it failed or did not run', () => {
+    expect(describeFinish(facts({ verify: 'running' })).kind).toBe('waiting');
+    expect(describeFinish(facts({ verify: 'failed' })).kind).toBe('blocked');
+    expect(describeFinish(facts({ verify: 'not-run' })).kind).toBe('blocked');
+  });
+
+  it('goes stale on a new commit, and blocks with another open pull request', () => {
+    expect(describeFinish(facts({ headSha: 'fff9999eee8888' })).kind).toBe('stale');
+    expect(describeFinish(facts({ headSha: SHA })).kind).toBe('ready');
+    expect(describeFinish(facts({ otherOpenPrs: 1 })).kind).toBe('blocked');
+  });
+
+  it('says Merging while a merge runs, whatever else holds', () => {
+    expect(describeFinish(facts({ merging: true, headSha: 'fff9999eee8888' })).kind).toBe(
+      'merging',
+    );
+  });
+});
+
+describe('describeFinish with a pull request', () => {
+  it('unlocks Merge only once every check passed on the requested commit', () => {
+    expect(viaPr(checks())).toEqual({ kind: 'ready', text: 'PR #7: all checks passed' });
+    expect(viaPr(checks({ overall: 'pending' })).kind).toBe('waiting');
+    expect(viaPr(checks({ overall: 'failure', failing: 1 }))).toEqual({
+      kind: 'failed',
+      text: 'PR #7: CI failed',
+    });
+  });
+
+  it('waits for GitHub to report the pushed commit, polling meanwhile', () => {
+    expect(viaPr(undefined)).toMatchObject({ kind: 'waiting', refresh: true });
+    // Green checks of the previous push, read before the request, say nothing about it.
+    const before = new Date(REQUESTED_AT - 1_000).toISOString();
+    expect(viaPr(checks({ headSha: 'oldoldold0000', checkedAt: before }))).toMatchObject({
+      kind: 'waiting',
+      refresh: true,
+    });
+  });
+
+  it('goes stale when GitHub reports a newer head after the request, e.g. "Update branch"', () => {
+    const after = new Date(REQUESTED_AT + 5_000).toISOString();
+    expect(viaPr(checks({ headSha: 'updated0000000', checkedAt: after }))).toEqual({
+      kind: 'stale',
+      text: 'PR #7 has new commits since the agent asked',
+    });
+  });
+
+  it('treats a PR without CI as having none only after two minutes', () => {
+    const noCi = checks({ overall: 'none', passing: 0 });
+    expect(viaPr(noCi, { now: REQUESTED_AT + 60_000 })).toEqual({
+      kind: 'waiting',
+      text: 'PR #7: waiting for CI to start',
+      refresh: true,
+    });
+    expect(viaPr(noCi, { now: REQUESTED_AT + 2 * 60_000 })).toEqual({
+      kind: 'ready',
+      text: 'PR #7: no CI checks',
+    });
+  });
+
+  it('names what GitHub still holds a green PR back for', () => {
+    expect(viaPr(checks({ isDraft: true }))).toEqual({ kind: 'blocked', text: 'PR #7: Draft' });
+    expect(viaPr(checks({ reviewDecision: 'REVIEW_REQUIRED' }))).toEqual({
+      kind: 'blocked',
+      text: 'PR #7: Review needed',
+    });
+    expect(viaPr(checks({ mergeable: 'UNKNOWN' })).kind).toBe('waiting');
+  });
+
+  it('reports a PR merged on GitHub, and blocks a PR on another branch', () => {
+    expect(viaPr(checks({ merged: true })).kind).toBe('merged');
+    expect(viaPr(checks({ merged: true, headSha: 'updated0000000' })).kind).toBe('merged');
+    expect(
+      describeFinish(facts({ pr: { number: 7, checks: checks(), onOtherBranch: true } })).kind,
+    ).toBe('blocked');
+  });
+});
