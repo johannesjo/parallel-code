@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { IPC } from '../ipc/channels.js';
 
@@ -98,6 +99,6 @@ it('deletes the voice only once the engine has exited, so no model file is still
 
   engine?.emit('exit', 0);
   await removed;
-  expect(models.removeVoiceModels).toHaveBeenCalledWith('/user-data/voice');
+  expect(models.removeVoiceModels).toHaveBeenCalledWith(path.join('/user-data', 'voice'));
   await stopped;
 });
