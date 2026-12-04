@@ -111,6 +111,40 @@ describe('describeFinish with a pull request', () => {
     });
   });
 
+  it('holds an approved green PR until a report a minute after the first green one confirms it', () => {
+    const approved = { ...facts().request, userApproved: true };
+    const firstAt = Date.parse('2026-12-04T10:00:00.000Z');
+    const pass = (names: string[]) => names.map((name) => ({ name, bucket: 'pass' as const }));
+    const green = (names: string[], checkedAt: string) =>
+      checks({ passing: names.length, checks: pass(names), checkedAt });
+    const first = green(['lint', 'unit'], '2026-12-04T10:00:00.000Z');
+    const firstGreen = { at: firstAt, checks: 2 };
+    const held = { kind: 'ready', text: 'PR #7: all checks passed', confirming: true };
+
+    // Without the approval nothing merges unattended, so nothing needs confirming.
+    expect(viaPr(first)).toEqual({ kind: 'ready', text: 'PR #7: all checks passed' });
+    expect(viaPr(first, { request: approved })).toEqual(held);
+    // Not yet a minute old: no point asking GitHub again.
+    expect(
+      viaPr(first, { request: approved, firstGreen, now: Date.parse('2026-12-04T10:00:59.000Z') }),
+    ).toEqual(held);
+    expect(
+      viaPr(first, { request: approved, firstGreen, now: Date.parse('2026-12-04T10:01:00.000Z') }),
+    ).toEqual({ ...held, refresh: true });
+    // A later look missing a check the first one had does not confirm it.
+    const later = '2026-12-04T10:01:05.000Z';
+    expect(viaPr(green(['lint'], later), { request: approved, firstGreen })).toMatchObject({
+      confirming: true,
+    });
+    expect(viaPr(green(['lint', 'unit'], later), { request: approved, firstGreen })).toEqual({
+      kind: 'ready',
+      text: 'PR #7: all checks passed',
+    });
+    expect(viaPr(green(['lint', 'unit', 'e2e'], later), { request: approved, firstGreen })).toEqual(
+      { kind: 'ready', text: 'PR #7: all checks passed' },
+    );
+  });
+
   it('names what GitHub still holds a green PR back for', () => {
     expect(viaPr(checks({ isDraft: true }))).toEqual({ kind: 'blocked', text: 'PR #7: Draft' });
     expect(viaPr(checks({ reviewDecision: 'REVIEW_REQUIRED' }))).toEqual({

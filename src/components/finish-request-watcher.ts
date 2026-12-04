@@ -6,6 +6,7 @@ import {
   finishRequest,
   finishRuntime,
   finishView,
+  noteFirstGreen,
   tickFinishClock,
   type FinishView,
 } from '../store/finish-request-state';
@@ -43,7 +44,8 @@ function notify(taskId: string, message: Message, focused: boolean): void {
  * Follows every task's finish request: drops it once its PR merged elsewhere,
  * tells the user when Merge unlocks, and merges by itself only when the user
  * approved (in the chat or with "Merge when ready") and the view allows it,
- * then says how it ended. Requests known at startup do not notify.
+ * a PR once a later report confirms its green checks, then says how it ended.
+ * Requests known at startup do not notify.
  */
 export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () => void {
   const previous = new Map<string, FinishView['kind']>();
@@ -76,7 +78,11 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
     if (view.kind === 'merged') return clearFinishRequest(taskId);
     if (view.kind !== 'ready') return;
     const request = finishRequest(taskId);
-    if (request?.userApproved && !view.needsClick) return void mergeUnattended(taskId);
+    if (request?.userApproved && !view.needsClick) {
+      // The tick asks GitHub again once this green report is old enough to confirm.
+      if (view.confirming) return noteFirstGreen(taskId);
+      return void mergeUnattended(taskId);
+    }
     // An arrival ready at once or an unlock notifies; a failed merge does not.
     if (before === 'ready' || before === 'merging' || !request) return;
     if (notifiedFor.get(taskId) === request.requestedAt) return;

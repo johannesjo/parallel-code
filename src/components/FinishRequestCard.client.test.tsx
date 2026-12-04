@@ -156,3 +156,28 @@ it('lets the user approve merging once ready while checks still run', () => {
   expect(finishRequest('t1')?.userApproved).toBe(false);
   expect(button('Merge when ready')?.disabled).toBe(false);
 });
+
+it('says an approved PR with green checks is confirming them, while Merge still works now', () => {
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  setPrChecks('t1', {
+    overall: 'success',
+    merged: false,
+    isDraft: false,
+    reviewDecision: null,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    passing: 1,
+    pending: 0,
+    failing: 0,
+    checks: [{ name: 'build', bucket: 'pass' }],
+    headSha: SHA,
+    headRefName: 'task/t1',
+    checkedAt: '2026-12-04T10:00:00.000Z',
+  });
+  ask({ userApproved: true });
+  const text = document.body.textContent;
+  expect(text).toContain('PR #7: all checks passed · confirming before merging, as you asked');
+  expect(text).not.toContain('merges by itself');
+  button('Merge')?.click();
+  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1');
+});

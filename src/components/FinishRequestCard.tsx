@@ -37,6 +37,12 @@ export function FinishRequestCard(props: { task: Task }) {
     if (needsDialog()) return 'Open Finish';
     return waiting() ? 'Merge when ready' : 'Merge';
   };
+  // Close in length to each other, so the status line keeps its height as they swap.
+  const approvalNote = () => {
+    if (view()?.needsClick) return ' · no CI to wait for, so Merge needs your click';
+    if (view()?.confirming) return ' · confirming before merging, as you asked';
+    return ' · merges by itself once ready, as you asked';
+  };
   const primary = () => {
     if (needsDialog()) setPendingAction({ type: 'finish', taskId: props.task.id });
     else if (waiting()) setFinishAutoMerge(props.task.id, true);
@@ -55,15 +61,7 @@ export function FinishRequestCard(props: { task: Task }) {
             </p>
             <p class="task-suggestion-tldr" role="status">
               {view()?.text}
-              <Show when={req().userApproved}>
-                <Show
-                  when={view()?.needsClick}
-                  fallback={<> · merges by itself once ready, as you asked</>}
-                >
-                  {' '}
-                  · no CI to wait for, so Merge needs your click
-                </Show>
-              </Show>
+              <Show when={req().userApproved}>{approvalNote()}</Show>
               <Show when={runtime().note}>{(note) => <> · {note()}</>}</Show>
             </p>
             <Show when={req().closes.length || req().followUps.length}>

@@ -26,6 +26,17 @@ import type { Task } from './types';
 
 /** A PR whose checks GitHub has not reported this long after the request has no CI. */
 export const NO_CI_GRACE_MS = 2 * 60_000;
+/**
+ * An approved PR merges only on a report fetched this long after its first
+ * green one: a slower workflow or app check may register after fast checks passed.
+ */
+export const CONFIRM_GREEN_MS = 60_000;
+
+/** An approved PR's first all-green report: when it was fetched, and how many checks it had. */
+export interface FirstGreen {
+  at: number;
+  checks: number;
+}
 
 export type FinishVerify = 'none' | 'passed' | 'running' | 'failed' | 'not-run';
 
@@ -39,6 +50,7 @@ export interface FinishFacts {
   otherOpenPrs: number;
   /** The task's own open pull request; absent merges locally. */
   pr?: { number: number; checks?: PrChecksState; onOtherBranch: boolean };
+  firstGreen?: FirstGreen;
   verify: FinishVerify;
 }
 
@@ -56,6 +68,25 @@ export interface FinishView {
   prNumber?: number;
   /** Ready for the user's click only: an approval given earlier does not merge it. */
   needsClick?: boolean;
+  /** Ready for a click, but an approved merge waits for a later report to confirm it. */
+  confirming?: boolean;
+}
+
+/** Whether `c` is a later look than the first green one that still has all its checks. */
+function greenHeld(c: PrChecksState, first: FirstGreen | undefined): boolean {
+  return (
+    !!first &&
+    Date.parse(c.checkedAt) >= first.at + CONFIRM_GREEN_MS &&
+    c.checks.length >= first.checks
+  );
+}
+
+/** Holds an approved merge on its first green report; asks GitHub again once that one is old enough. */
+function confirmGreen(facts: FinishFacts, c: PrChecksState, view: FinishView): FinishView {
+  const first = facts.firstGreen;
+  if (!facts.request.userApproved || greenHeld(c, first)) return view;
+  const held = { ...view, confirming: true };
+  return first && facts.now >= first.at + CONFIRM_GREEN_MS ? { ...held, refresh: true } : held;
 }
 
 function describePr(facts: FinishFacts, pr: NonNullable<FinishFacts['pr']>): FinishView {
@@ -82,7 +113,8 @@ function describePr(facts: FinishFacts, pr: NonNullable<FinishFacts['pr']>): Fin
   // CI that registers late could still come, so only the user decides there is none.
   if (status?.kind === 'ready' && noCi)
     return { kind: 'ready', text: `${name}: no CI checks`, needsClick: true };
-  if (status?.kind === 'ready') return { kind: 'ready', text: `${name}: all checks passed` };
+  if (status?.kind === 'ready')
+    return confirmGreen(facts, c, { kind: 'ready', text: `${name}: all checks passed` });
   if (status?.kind === 'failed') return { kind: 'failed', text: `${name}: CI failed` };
   if (status?.kind === 'running') return { kind: 'waiting', text: `${name}: CI running` };
   if (mergeStateUnknown(c))
@@ -109,10 +141,16 @@ export function describeFinish(facts: FinishFacts): FinishView {
   return facts.pr ? describePr(facts, facts.pr) : LOCAL[facts.verify];
 }
 
-/** Runtime-only state of a task's request: a merge under way, or why the last one stopped. */
+/**
+ * Runtime-only state of a task's request: a merge under way, why the last one
+ * stopped, or the first green report an approved merge waits to see confirmed.
+ */
 export interface FinishRuntime {
   merging?: boolean;
   note?: string;
+  // Kept while CI runs again on the same commit: a later green report with as
+  // many checks is still the second look, e.g. after a slow check registered.
+  firstGreen?: FirstGreen;
 }
 
 const [runtime, setRuntime] = createStore<Record<string, FinishRuntime>>({});
@@ -131,7 +169,18 @@ export function setFinishRuntime(taskId: string, value: FinishRuntime): void {
   );
 }
 
-/** Advances the clock the no-CI grace is measured on; the watcher calls it. */
+/** Remembers the task's current PR report as the first green one, unless one is already kept. */
+export function noteFirstGreen(taskId: string): void {
+  const c = getPrChecks(taskId);
+  const current = finishRuntime(taskId);
+  if (!c || current.firstGreen) return;
+  setFinishRuntime(taskId, {
+    ...current,
+    firstGreen: { at: Date.parse(c.checkedAt), checks: c.checks.length },
+  });
+}
+
+/** Advances the clock the no-CI grace and the green confirmation are measured on; the watcher calls it. */
 export function tickFinishClock(): void {
   setNow(Date.now());
 }
@@ -172,6 +221,7 @@ export function finishView(taskId: string): FinishView | undefined {
     headSha:
       (git && !git.error && git.refreshedAt > request.requestedAt && git.head_sha) || undefined,
     merging: finishRuntime(taskId).merging === true,
+    firstGreen: finishRuntime(taskId).firstGreen,
     otherOpenPrs: getTaskExtraPrs(taskId).filter(
       (pr) => !getPrChecks(extraPrWatchId(taskId, pr.url))?.merged,
     ).length,
