@@ -256,6 +256,11 @@ describe('Super Productivity sync', () => {
     await focus('a');
     expect(sp.creates).toHaveLength(0);
     expect(sp.current).toBeNull();
+
+    // Coming back to the window doesn't make that focus the user's.
+    setWindowFocused(true);
+    await settle(10_000);
+    expect(sp.creates).toHaveLength(0);
   });
 
   it('counts a click that reaches the renderer before the window focus event', async () => {
@@ -311,6 +316,16 @@ describe('Super Productivity sync', () => {
       expect(sp.creates).toHaveLength(0);
       await settle(1);
       expect(sp.creates.map((c) => c.title)).toEqual(['Task a']);
+    });
+
+    it('leaves a task that got focus in the background alone after you come back', async () => {
+      addTask('a');
+      setWindowFocused(false);
+      setStore('activeTaskId', 'a');
+      await settle(60_000);
+      setWindowFocused(true);
+      await settle(600_000);
+      expect(sp.creates).toHaveLength(0);
     });
 
     it('switches to a task already in Super Productivity as soon as focus settles', async () => {

@@ -738,16 +738,25 @@ export function startSuperProductivitySync(
   const needsMoreFocus = (taskId: string): boolean =>
     !store.tasks[taskId]?.superProductivity &&
     focusClock.spentMs(taskId) < store.superProductivityMinFocusMs;
+  /** Whether coming back to the window resumes the count: only for a task the
+   *  user picked here — focused, or clicked just before the window's focus
+   *  event — not one that got focus in the background. */
+  const resumesCount = (taskId: string): boolean =>
+    needsMoreFocus(taskId) && (settleTimer !== undefined || focusClock.spentMs(taskId) > 0);
   /** Evaluate the active task once focus settled on it and it had the minimum
    *  focus time; only time with the window focused counts. */
   const armSettle = (taskId: string): void => {
     if (settleTimer) clearTimeout(settleTimer);
     focusClock.prune((id) => !!store.tasks[id] && !store.tasks[id].superProductivity);
-    if (untrack(windowFocused)) focusClock.start(taskId);
+    const focused = untrack(windowFocused);
+    if (focused) focusClock.start(taskId);
     else focusClock.stop();
-    const remaining = needsMoreFocus(taskId)
-      ? store.superProductivityMinFocusMs - focusClock.spentMs(taskId)
-      : 0;
+    // Unfocused, nothing counts: the short wait only catches a click that
+    // reaches the renderer before the window's focus event.
+    const remaining =
+      focused && needsMoreFocus(taskId)
+        ? store.superProductivityMinFocusMs - focusClock.spentMs(taskId)
+        : 0;
     settleTimer = setTimeout(
       () => {
         settleTimer = undefined;
@@ -802,14 +811,14 @@ export function startSuperProductivitySync(
           // Re-check a showing banner: if the conflict was resolved over there
           // (the other task stopped, the break ended), the focused task gets
           // tracked like any focused task. Likewise retry a focus that found
-          // Super Productivity unreachable. A task that hasn't had the minimum
-          // focus time yet picks up its count again. Otherwise, coming back to
-          // the window changes nothing.
+          // Super Productivity unreachable. A task picked here that hasn't had
+          // the minimum focus time yet picks up its count again. Otherwise,
+          // coming back to the window changes nothing.
           const active = store.activeTaskId;
           const bannerTask = untrack(spBanner)?.taskId;
           if (active && (bannerTask === active || retryTaskId === active)) {
             void evaluateFocus(active);
-          } else if (active && isTrackableTask(active) && needsMoreFocus(active)) {
+          } else if (active && isTrackableTask(active) && resumesCount(active)) {
             armSettle(active);
           }
         },
