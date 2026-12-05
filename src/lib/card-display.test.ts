@@ -276,6 +276,12 @@ describe('showsSlotLabel', () => {
     expect(only({ id: 'q', type: 'score', label: 'Quality' })).toBe(true);
     expect(only({ id: 'f', type: 'stat', label: 'Files' })).toBe(true);
   });
+
+  it('drops the label of a lone slot named like its card, whatever its type', () => {
+    const goal = { id: 'goal', type: 'line', label: 'Goal' } as const;
+    expect(showsSlotLabel({ ...CARD, name: 'Goal', slots: [goal] }, goal)).toBe(false);
+    expect(showsSlotLabel({ ...CARD, name: ' goal ', slots: [goal] }, goal)).toBe(false);
+  });
 });
 
 describe('shownCards', () => {

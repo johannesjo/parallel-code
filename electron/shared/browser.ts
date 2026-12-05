@@ -33,21 +33,61 @@ export type BrowserAction =
   | 'pick'
   | 'close';
 
+const WINDOWS_PATH = /^[a-z]:[\\/]/i;
+
+/** A path names a file exactly, so # ? and % in it are characters, not URL syntax.
+ * Backslashes stay separators so a share written as /\\host is still recognised. */
+function encodePath(path: string): string {
+  return encodeURI(path).replace(/[?#]/g, encodeURIComponent).replace(/%5C/g, '\\');
+}
+
+/** A pasted path becomes a file address, so a file printed in a terminal opens as is. */
+function withFileScheme(input: string): string {
+  if (input.startsWith('/') && !input.startsWith('//')) return `file://${encodePath(input)}`;
+  if (WINDOWS_PATH.test(input)) return `file:///${encodePath(input.replace(/\\/g, '/'))}`;
+  return input;
+}
+
 export function normalizeBrowserUrl(value: unknown): string {
   if (typeof value !== 'string' || !value.trim() || value.length > 8192)
-    throw new Error('Enter a web address.');
-  const input = value.trim();
+    throw new Error('Enter a web address or a file path.');
+  const input = withFileScheme(value.trim());
   const local = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])(?=[:/]|$)/i.test(input);
   let url: URL;
   try {
     url = new URL(local ? `http://${input}` : input);
   } catch {
-    throw new Error('Enter an http:// or https:// address.');
+    throw new Error('Enter an http:// or https:// address, or a file path.');
+  }
+  if (url.protocol === 'file:') {
+    // Opening a network share would hand the user's Windows credentials to its host.
+    if (isNetworkFileUrl(url.href))
+      throw new Error('Open a file on this computer, not on a network share.');
+    return url.href;
   }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
     throw new Error('Use an HTTP or HTTPS address without embedded credentials.');
   }
   return url.href;
+}
+
+/** A file on another machine: opening it would hand the user's Windows credentials to that host. */
+export function isNetworkFileUrl(href: string): boolean {
+  try {
+    const url = new URL(href);
+    return url.protocol === 'file:' && (!!url.hostname || url.pathname.startsWith('//'));
+  } catch {
+    return href.startsWith('file:');
+  }
+}
+
+/** Whether an address opens a local file, which the user must confirm first. */
+export function isLocalFileAddress(value: unknown): boolean {
+  try {
+    return normalizeBrowserUrl(value).startsWith('file:');
+  } catch {
+    return false;
+  }
 }
 
 export function parseBrowserBounds(value: unknown): BrowserBounds | null {

@@ -61,6 +61,7 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.LogFromRenderer,
   // Main → renderer only.
   IPC.AgentHookEvent,
+  IPC.AgentBackgroundWork,
   IPC.ClaudeUsageChanged,
   IPC.BrowserState,
   IPC.DelegationChanged,
@@ -82,6 +83,8 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.MCP_PublishPrDraftRequest,
   IPC.MCP_PublishFinishItemsRequest,
   IPC.MCP_TaskSuggestionRequest,
+  IPC.MCP_VisualizationOfferRequest,
+  IPC.MCP_FinishRequest,
   IPC.MCP_CreateIndependentTaskRequest,
   IPC.MCP_ImportWorktreeRequest,
   IPC.MCP_ReadMindMapRequest,

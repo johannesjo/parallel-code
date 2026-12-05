@@ -9,7 +9,11 @@
  */
 
 import { emitAgentHookEvent } from './events.js';
-import { isCurrentAgentLaunch, observeAgentHook } from './observations.js';
+import {
+  isCurrentAgentLaunch,
+  observeAgentHook,
+  reconcileCodexPermissionReport,
+} from './observations.js';
 import type { AgentHookPrompt, AgentHookStatusUpdate } from './status.js';
 
 export const PROGRAM_STATUS_OSC = 7501;
@@ -26,6 +30,7 @@ export interface ProgramStatusReport {
   /** Record path such as `build/test`; empty for the root record. */
   id: string;
   kind?: ProgramKind;
+  app?: string;
   msg?: string;
 }
 
@@ -113,6 +118,7 @@ export function parseProgramStatus(payload: string): ProgramStatusReport | 'quer
   return {
     state: state as ProgramStatusReport['state'],
     id,
+    ...(pairs.has('app') ? { app: pairs.get('app') } : {}),
     ...(state === 'blocked' && kind && KINDS.has(kind) ? { kind: kind as ProgramKind } : {}),
     ...(msg ? { msg } : {}),
   };
@@ -196,15 +202,25 @@ export function createProgramStatusRecords(): {
 }
 
 /** Feeds one launch's reports into the hook-status pipeline, like a hook event. */
-export function createProgramStatusReporter(launch: {
-  agentId: string;
-  taskId: string;
-  launchId: string;
-}): (report: ProgramStatusReport) => void {
+export function createProgramStatusReporter(
+  launch: {
+    agentId: string;
+    taskId: string;
+    launchId: string;
+  },
+  codexWithHooks = false,
+): (report: ProgramStatusReport) => void {
   const records = createProgramStatusRecords();
   return (report) => {
-    const update = records.apply(report);
-    if (!update || !isCurrentAgentLaunch(launch.agentId, launch.taskId, launch.launchId)) return;
+    if (!isCurrentAgentLaunch(launch.agentId, launch.taskId, launch.launchId)) return;
+    const terminalReset = report.state === 'clear' && report.app === undefined;
+    if (codexWithHooks && (report.id !== '' || (report.app !== 'codex' && !terminalReset))) return;
+    const status = records.apply(report);
+    if (!status) return;
+    // Clearing the approval UI releases the wait. The turn still has its own Stop hook.
+    if (codexWithHooks && report.state === 'clear') status.state = 'working';
+    const update = codexWithHooks ? reconcileCodexPermissionReport(launch.agentId, status) : status;
+    if (!update) return;
     const event = { ...update, ...launch, at: Date.now() };
     observeAgentHook(event);
     emitAgentHookEvent(event);

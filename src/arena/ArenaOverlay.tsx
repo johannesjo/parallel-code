@@ -16,6 +16,7 @@ import { HistoryScreen } from './HistoryScreen';
 import { createFocusRestore } from '../lib/focus-restore';
 import { createFocusTrap } from '../lib/focus-trap';
 import { topDialog } from '../lib/dialog-stack';
+import { isMac } from '../lib/platform';
 
 interface ArenaOverlayProps {
   onClose: () => void;
@@ -53,7 +54,7 @@ export function ArenaOverlay(props: ArenaOverlayProps) {
       aria-label="AI Arena"
       tabIndex={-1}
     >
-      <div class="arena-header">
+      <div class="arena-header" classList={{ 'is-mac': isMac }}>
         <div class="arena-title">
           <ScrambleIcon size={20} />
           AI Arena

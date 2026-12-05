@@ -1,7 +1,7 @@
 import { Show, createEffect, createSignal, on } from 'solid-js';
 import type { ChangeTourController } from '../lib/create-change-tour';
 import type { Task } from '../store/types';
-import type { ChangedFile, WorktreeStatus } from '../ipc/types';
+import type { ChangedFile } from '../ipc/types';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { ChangeTourButton } from './ChangeTourButton';
@@ -15,16 +15,16 @@ import { MergeReadinessPanel } from './MergeReadinessPanel';
 import { CreatePrEntry } from './CreatePrEntry';
 import { FinishPrSection, PrMergeRoute, PrSearchFailed } from './FinishPrSection';
 import { CleanupOption, MergeBlockers, MergeChanges, MergeOptions } from './MergeSection';
-import { closeTaskNow } from './CloseTaskDialog';
+import { closeIfMergedClean } from './close-after-pr-merge';
 import { PushSection } from './PushSection';
 import { ReadinessSection } from './ReadinessSection';
 import { FinishItems } from './FinishItems';
-import { FinishBottomLine, FinishCards } from './cards/FinishCards';
+import { FinishCards, FinishLeadCards } from './cards/FinishCards';
 import { FollowUps } from './FollowUps';
 import { ReviewSection } from './ReviewSection';
 import { RetroButton } from './RetroButton';
 import { ScreensFollowUp } from './ScreensSection';
-import { createMergeState } from './merge-state';
+import { createMergeState, EMPTY_TITLE_NOTE } from './merge-state';
 import { PR_MERGE_ACTIONS, createFinishPr, taskPrUrl } from './pr-actions';
 import { createPushRun } from './push-run';
 import { backgroundVerifyEnabled, getProject, getTaskChecks } from '../store/store';
@@ -67,6 +67,8 @@ interface FinishDialogProps {
 }
 
 const SHOWN_ELSEWHERE = new Set(['Merge safety', 'Verify command', 'PR checks']);
+/** Says what merging a draft PR also does; nothing to fix first. */
+const DRAFT_NOTE = 'Marks the draft ready for review first.';
 
 /**
  * One place to wrap up a task. Reads top to bottom: what blocks the merge,
@@ -148,15 +150,17 @@ export function FinishDialog(props: FinishDialogProps) {
   // task is all that is left.
   const landed = () => pr.mode() === 'merged' || (pr.mode() === 'local' && nothingLeft());
   // A PR merges on GitHub, so a base that moved on locally matters only where
-  // it conflicts or GitHub asks for the branch to be updated.
+  // GitHub reports a conflict or asks for the branch to be updated. Local
+  // conflicts count only until GitHub has decided: the local base may hold
+  // commits GitHub never saw.
   const showBaseSync = () => {
     const mode = pr.mode();
     if (mode !== 'pr') return mode === 'local';
     const details = pr.pr();
     return (
-      merge.hasConflicts() ||
       details?.mergeStateStatus === 'BEHIND' ||
-      details?.mergeable === 'CONFLICTING'
+      details?.mergeable === 'CONFLICTING' ||
+      (details?.mergeable === 'UNKNOWN' && merge.hasConflicts())
     );
   };
   // Only a failure on the current commit counts; an older run is said in readiness below.
@@ -185,11 +189,16 @@ export function FinishDialog(props: FinishDialogProps) {
 
   // Reading an errored resource throws; an unknown remote offers no push.
   const remote = () => (merge.mergeStatus.error ? undefined : merge.mergeStatus()?.remote);
-  // Merging a PR is pinned to its head, so local commits must be pushed first.
-  const pushFirst = () => pr.mode() === 'pr' && pr.headDiffers();
-  // A local merge uses local commits, so pushing is only on offer, never required.
+  // Merging a PR is pinned to its head, so it leaves out local commits not in it.
+  const prMissesCommits = () => pr.mode() === 'pr' && pr.headDiffers();
+  // Push updates only the task's branch, so it cannot fix another branch's PR.
+  const pushFirst = () => prMissesCommits() && !pr.otherBranch();
+  // A local merge uses local commits, so pushing is only on offer, never required;
+  // so is pushing beside another branch's PR, which the push leaves as it is.
   const offerPush = () =>
-    pr.mode() === 'local' && !nothingLeft() && (remote() === 'unpushed' || remote() === 'differs');
+    (pr.mode() === 'local' || (pr.mode() === 'pr' && pr.otherBranch())) &&
+    !nothingLeft() &&
+    (remote() === 'unpushed' || remote() === 'differs');
   // Undefined while loading; a loaded status without a remote means there is no origin.
   const createPrRemote = () =>
     merge.mergeStatus.loading || merge.mergeStatus.error || !merge.mergeStatus()
@@ -243,9 +252,18 @@ export function FinishDialog(props: FinishDialogProps) {
     if (merge.merging() || prMerging() || landed()) return undefined;
     if (pushFirst()) return pushBlocker() ?? 'The PR is missing your latest commits. Push first.';
     if (pr.mode() !== 'pr') return merge.mergeBlocker() ?? pr.localBlocker();
-    return (
-      pr.blocker() ?? (pr.pr()?.isDraft ? 'Marks the draft ready for review first.' : undefined)
-    );
+    return pr.blocker() ?? (pr.pr()?.isDraft ? DRAFT_NOTE : undefined);
+  };
+  /**
+   * Every footer note but the draft one says why the main button is disabled;
+   * it names something to fix unless a check is still running or the user is
+   * typing the title it asks for.
+   */
+  const footerNoteBlocks = () => {
+    const note = footerNote();
+    // shortcut: waits are told apart by their trailing ellipsis; have each
+    // blocker return its kind if a wait ever reads otherwise.
+    return Boolean(note && note !== DRAFT_NOTE && note !== EMPTY_TITLE_NOTE && !note.endsWith('…'));
   };
   const pushDisabled = () => push.pushing() || creatingPr() || merge.merging() || prMerging();
   /** Why Push does nothing right now; it stays in the footer so the Tab order never shifts. */
@@ -291,24 +309,8 @@ export function FinishDialog(props: FinishDialogProps) {
     if (!asIs && !merge.requiresSeparateClose() && closeAfterPrMerge()) {
       const { id, worktreePath, branchName, baseBranch } = props.task;
       props.onClose();
-      // Fetched now, not on open: a running agent may have written files since.
-      const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
-        worktreePath,
-        baseBranch,
-        forTaskClose: true,
-      }).catch((err: unknown) => {
-        console.error('Worktree status before closing failed:', err);
-        return undefined;
-      });
-      // Only the clean checkout of the exact commit merged on GitHub can close silently.
-      if (
-        mergedHead &&
-        status?.current_branch === branchName &&
-        status.head_sha === mergedHead &&
-        status.has_uncommitted_changes === false
-      )
-        closeTaskNow(id, 'merged');
-      else props.onCloseTask();
+      if (!(await closeIfMergedClean({ id, worktreePath, branchName, baseBranch }, mergedHead)))
+        props.onCloseTask();
       return;
     }
     // Stay open: the refetched PR flips the footer to Close task.
@@ -404,7 +406,7 @@ export function FinishDialog(props: FinishDialogProps) {
         autoFocusCancel
         message={
           <div>
-            <FinishBottomLine task={props.task} />
+            <FinishLeadCards task={props.task} />
             <MergeBlockers
               task={props.task}
               state={merge}
@@ -510,7 +512,7 @@ export function FinishDialog(props: FinishDialogProps) {
                 {/* Merging now would leave work out of the PR, so this warns rather than hints.
                     Merge as is is rare and leaves local commits behind, so it sits apart from
                     the footer's Merge. */}
-                <Show when={pushFirst()}>
+                <Show when={prMissesCommits()}>
                   <p
                     style={{
                       ...bannerStyle(theme.warning),
@@ -519,8 +521,10 @@ export function FinishDialog(props: FinishDialogProps) {
                     }}
                   >
                     <AlertIcon size={13} style={{ 'vertical-align': '-2px' }} />{' '}
-                    <strong>PR #{pr.number()} is missing your latest commits.</strong> Push them
-                    before merging, or merge without them; the task stays open for them.{' '}
+                    <strong>PR #{pr.number()} is missing your latest commits.</strong>{' '}
+                    {pushFirst()
+                      ? 'Push them before merging, or merge without them; the task stays open for them.'
+                      : "Push updates only this task's branch, not the PR's. Merge without them, and the task stays open for them, or merge locally instead."}{' '}
                     <button
                       type="button"
                       style={linkButtonStyle}
@@ -574,6 +578,7 @@ export function FinishDialog(props: FinishDialogProps) {
         confirmDisabled={confirmDisabled()}
         confirmFocusable
         footerNote={footerNote()}
+        footerNoteBlocks={footerNoteBlocks()}
         confirmLoading={merge.merging() || prMerging()}
         confirmLabel={confirmLabel()}
         confirmIcon={landed() ? undefined : <GitMergeIcon size={14} />}

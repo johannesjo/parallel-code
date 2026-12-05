@@ -1,0 +1,1672 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Village</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #5f8f44;
+        color: #efe6d6;
+        font:
+          13px/1.4 ui-rounded,
+          system-ui,
+          sans-serif;
+      }
+      /* `hidden` loses to any `display` set below, so it is given the last word. */
+      [hidden] {
+        display: none !important;
+      }
+      #village {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+      }
+      #village:focus-visible {
+        outline: 2px solid #e0b06a;
+        outline-offset: -2px;
+      }
+      nav,
+      aside {
+        position: fixed;
+        top: 12px;
+        width: 240px;
+        padding: 10px 12px;
+        background: #1f2030eb;
+        border: 1px solid #46465e;
+        border-radius: 10px;
+        box-shadow: 0 8px 24px #0000004d;
+        overflow-wrap: anywhere;
+      }
+      nav {
+        left: 12px;
+        /* Room for a card's project, agent and age on one line. */
+        width: 280px;
+      }
+      /* An empty list keeps its box, unseen: the village leaves room for it either way. */
+      nav[hidden] {
+        display: block !important;
+        visibility: hidden;
+      }
+      aside {
+        right: 12px;
+      }
+      h2 {
+        margin: 0 0 6px;
+        font-size: 13px;
+      }
+      p,
+      ul {
+        margin: 0 0 8px;
+        padding: 0;
+        list-style: none;
+        color: #c4bcae;
+      }
+      ul {
+        max-height: 40vh;
+        overflow-y: auto;
+      }
+      form {
+        display: flex;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+      }
+      footer {
+        position: fixed;
+        right: 12px;
+        bottom: 10px;
+        left: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 2px 16px;
+        color: #f4ecdc;
+        text-shadow: 0 1px 2px #000000d9;
+        /* Written over the meadow: a drag that starts on it still moves the village. */
+        pointer-events: none;
+      }
+      /* The app's cards and controls (pc.ui), in the dark of the panels they sit in. */
+      :root {
+        --pc-fg: #efe6d6;
+        --pc-fg-muted: #c4bcae;
+        --pc-focus: #e0b06a;
+        --pc-input-bg: #2a2b3d;
+        --pc-border: #46465e;
+        --pc-hover: #33344a;
+        --pc-working: #7cc8ef;
+        --pc-needs-you: #ffb347;
+        --pc-idle: #a8a296;
+        --pc-done: #93d68a;
+        --pc-failed: #ef7a6a;
+      }
+      /* The 1px leaves room for a focused card's ring, which the scrolling list would cut. */
+      #attention-list {
+        display: grid;
+        /* Lets a card narrow below its one-line meta, which then ends in an ellipsis. */
+        grid-template-columns: minmax(0, 1fr);
+        gap: 6px;
+        padding: 1px;
+      }
+      #draft {
+        margin-top: 6px;
+      }
+      /* A narrow window keeps the key on one line, clear of the names under the signs. */
+      @media (max-width: 760px) {
+        #hint {
+          display: none;
+        }
+      }
+      #legend {
+        display: inline-flex;
+        align-items: center;
+        /* On the right also when the hint is hidden in a narrow window. */
+        margin-left: auto;
+      }
+      #legend canvas {
+        width: 18px;
+        height: 18px;
+        margin: 0 3px 0 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas
+      id="village"
+      tabindex="0"
+      role="application"
+      aria-label="Village: projects are hamlets, tasks are houses, agents are villagers. Arrow keys step through them."
+    ></canvas>
+    <nav id="attention" aria-label="Tasks that need you" hidden>
+      <h2>Needs you</h2>
+      <ul id="attention-list"></ul>
+    </nav>
+    <aside id="panel" hidden>
+      <div aria-live="polite">
+        <h2 id="title"></h2>
+        <p id="facts"></p>
+      </div>
+      <div id="task-actions">
+        <button id="open" class="pc-button pc-button-primary" type="button">Open task</button>
+        <button id="stop" class="pc-button" type="button">Stop agent</button>
+        <button id="finish" class="pc-button" type="button">Finish…</button>
+        <form id="message">
+          <input
+            class="pc-input"
+            name="text"
+            aria-label="Message the agent"
+            placeholder="Message the agent"
+            required
+          />
+          <button class="pc-button">Send</button>
+        </form>
+      </div>
+      <form id="new-task">
+        <input
+          class="pc-input"
+          name="prompt"
+          aria-label="New task"
+          placeholder="New task in this project"
+          required
+        />
+        <button class="pc-button pc-button-primary">Start</button>
+      </form>
+      <button id="draft" class="pc-button" type="button">More options…</button>
+      <p id="status" role="status"></p>
+    </aside>
+    <footer>
+      <span id="hint">Click or use the arrow keys to pick · drag or scroll to walk through</span>
+      <span id="legend"></span>
+    </footer>
+    <script>
+      // The app injects `window.parallelCode` before this script runs. It is the
+      // whole API: onData() for live data, and a handful of actions.
+      const pc = window.parallelCode;
+      const $ = (id) => document.getElementById(id);
+      const canvas = $('village');
+      // Not const: the key's pictures and the land's tiles borrow the village's drawing code.
+      let ctx = canvas.getContext('2d');
+      const STATES = ['idle', 'working', 'needs-you', 'done', 'failed'];
+      const URGENT = '#ffb347'; // the one loud colour: what needs you, as on the app's cards
+      const EMBER = '#ef7a6a'; // what still glows in a house that burnt down
+      const LAMP = '#ffd27e'; // a lit window
+      const SIGN = '#c9a46a'; // a sign's rim and a stall's awning where the project has no colour
+      const INK = '#2e2418'; // the dark line round everything, as in a game's pixel art
+      const WOOD = '#8a5f3a';
+      const LIT = new Set(['working', 'needs-you', 'done']); // someone is home
+      const words = (status) => status.replace('-', ' ');
+      const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // The village seen from above, in world units: one to a pixel of its art. The houses
+      // stand in streets, as many as the window's width needs, one under the other. The
+      // first street's fronts are on y 0; the river and the farmland lie behind it, in
+      // negative y. Each street's signs and names lie in front of it, then the next street.
+      const SMALL = 0.65; // a subtask's house, beside its parent's
+      const LANE = 4; // between a house and its subtask's
+      const GAP = 10; // between neighbours in a hamlet
+      const EDGE = 10; // at either end of a hamlet: room for the lane to its square
+      const FALLOW = 44; // a hamlet with nothing open: its square and well
+      const PATH = 32; // between hamlets: room for a tree
+      const STACK = 10; // what a haystack beside a house adds to its plot
+      const FOOT = 10; // in front of a house, where its villagers stand: still the house
+      const ROAD = [FOOT + 1, FOOT + 9]; // the road in front of the houses, from and to
+      const CROWN = 16; // over a roof: its smoke, and room to pick it
+      const TALLEST = 29 + CROWN; // the town house: the view always makes room for it
+      const FOOTER = 30; // screen pixels at the bottom for the hint and the key
+      const LABELS = 130; // screen pixels under a street's road taken by its signs and names
+      const ZOOM = [2, 8]; // screen pixels to a pixel of the art: never a speck, and a few houses fill the window
+      // Behind the houses, from near to far: each hamlet's square, the river, then fields,
+      // pastures and woods in plots, as far as the window shows.
+      const SQUARE = [-60, -40];
+      const RIVER = [-80, -66];
+      const FARM = -100;
+      const PLOT = { w: 56, h: 40 };
+
+      // Each building in pixels: its width, its front wall's height and how far its roof
+      // reaches back, which together are how far it rises from the street.
+      const HOUSES = {
+        tent: { w: 14, wall: 0, roof: 12 },
+        hut: { w: 18, wall: 6, roof: 10 },
+        cottage: { w: 26, wall: 8, roof: 13 },
+        croft: { w: 24, wall: 8, roof: 13 },
+        farmhouse: { w: 36, wall: 9, roof: 15 },
+        townhouse: { w: 24, wall: 16, roof: 13 },
+        ruin: { w: 22, wall: 4, roof: 8 },
+      };
+      const THATCH = { base: '#cfa45c', dark: '#a8803f', light: '#e6c47e' };
+      const TILES = { base: '#b65b3e', dark: '#8c412c', light: '#d47b59' };
+      const TURF = { base: '#7f9752', dark: '#62773d', light: '#9bb36a' };
+      const SLATE = { base: '#6c7480', dark: '#525965', light: '#8a929c' };
+      const PLASTER = { base: '#ece2c9', shade: '#cdbf9f', timber: '#6b4a2f' };
+      const WATTLE = { base: '#c7ac80', shade: '#a68c62', timber: '#6b4a2f' };
+      const STONE = { base: '#a39d90', shade: '#837d72', stones: true };
+      const LOOKS = {
+        hut: { roof: THATCH, walls: WATTLE, chimney: true },
+        cottage: { roof: THATCH, walls: PLASTER, chimney: true },
+        croft: { roof: TURF, walls: STONE, chimney: true },
+        farmhouse: { roof: THATCH, walls: PLASTER, chimney: true },
+        townhouse: { roof: TILES, walls: PLASTER, chimney: true },
+        mill: { roof: THATCH, walls: PLASTER },
+        chapel: { roof: SLATE, walls: STONE },
+      };
+      // Villagers, one per agent: what each wears is theirs on every update.
+      const TUNICS = [
+        ['#9c5b3f', '#7a4530'],
+        ['#5d7a4c', '#475f39'],
+        ['#56688f', '#424f6e'],
+        ['#a4823e', '#80652f'],
+        ['#7a5476', '#5d405a'],
+        ['#4f7f7a', '#3c625e'],
+      ];
+      const HAIR = ['#3b2a1e', '#6b4226', '#c9a25a', '#8d8a84', '#a5462e'];
+      const SKIN = ['#f1c9a0', '#dba67c', '#b07a50', '#7c5034'];
+      // Small pictures as rows of letters, one letter a pixel; `.` is clear. A villager
+      // facing us, one walking to the right (left is the same, mirrored) with its two steps,
+      // and the speech bubble of one who waits for an answer.
+      const FRONT = [
+        '.hhhh.',
+        'hhhhhh',
+        'hesseh',
+        '.ssss.',
+        'dttttd',
+        'stttts',
+        '.tbbt.',
+        '.tttt.',
+        '.l..l.',
+        '.f..f.',
+      ];
+      const SIDE = ['.hhhh.', 'hhhhhh', 'hhhses', '.hsss.', '.dttt.', '.tdts.', '.tbbt.', '.tttt.'];
+      const STEPS = [
+        ['.l..l.', 'ff..ff'],
+        ['..ll..', '..fff.'],
+      ];
+      const ASK = [
+        '.kkkkk.',
+        'kwaaawk',
+        'kwwwawk',
+        'kwwaawk',
+        'kwwawwk',
+        'kwwwwwk',
+        'kwwawwk',
+        '.kkkkk.',
+        '..k....',
+      ];
+      const ASKING = { k: INK, w: URGENT, a: INK };
+      const SHADOW = Object.fromEntries([...'hestdblf'].map((key) => [key, INK])); // a villager's outline
+
+      let data = { projects: [], tasks: [] };
+      let bodies = []; // hamlets and houses as last drawn, for hit testing
+      let cam = { zoom: 1, x: 0, ground: 0, fits: true, max: 0, view: 0 }; // how the village sits in the window
+      let scroll = 0; // how far down the village has been walked, in world units, for one taller than the window
+      let glide = null; // { from, to, start }: the village on its way to a house picked by keyboard
+      let selected = null; // { kind: 'project' | 'task', id }
+      let hovered = null;
+      let pointer = null; // where the mouse is over the village
+      let easing = false; // something is still being built or sliding into place
+      let ease = 1; // how much of the way there this frame takes it
+      let running = false;
+      let lastTime = null; // none after a rest, so the frame that wakes a quiet village is a normal one
+      const shown = new Map(); // kind:id → { x, w, h } as last drawn
+
+      // Stable 32-bit number from an id, so a house and its villagers are the same on every update.
+      function hash(text) {
+        let h = 2166136261;
+        for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+        return h >>> 0;
+      }
+
+      // 0..1 from a seed and a number: where a tuft, a sheep or a chimney goes.
+      function noise(seed, n) {
+        let h = Math.imul(seed ^ Math.imul(n + 1, 0x9e3779b1), 0x85ebca6b);
+        h ^= h >>> 13;
+        h = Math.imul(h, 0xc2b2ae35);
+        h ^= h >>> 16;
+        return (h >>> 0) / 4294967296;
+      }
+
+      // A page's data is documented for anyone to send: odd numbers count as none.
+      const lineCount = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
+
+      // What a task's house is, by the lines its branch's commits changed: a tent while
+      // nothing is committed, then a hut, a cottage, a farmhouse, and a town house from
+      // 3000 lines. A task that failed is a burnt-out shell, whatever it was.
+      function build(task) {
+        if (task.status === 'failed') return 'ruin';
+        const lines = lineCount(task.lines?.added) + lineCount(task.lines?.removed);
+        if (!lines) return 'tent';
+        if (lines < 50) return 'hut';
+        if (lines < 500) return hash(task.id) % 2 ? 'cottage' : 'croft';
+        return lines < 3000 ? 'farmhouse' : 'townhouse';
+      }
+
+      // A building's size: a subtask's is smaller, in whole pixels.
+      function plan(house, small) {
+        const full = HOUSES[house];
+        if (!small) return full;
+        const size = (n) => Math.round(n * SMALL);
+        return { w: size(full.w), wall: size(full.wall), roof: size(full.roof) };
+      }
+
+      // How much of the street a task's house takes: the house, and its haystack once done.
+      const plot = (task, small = false) =>
+        plan(build(task), small).w + (task.status === 'done' ? STACK : 0);
+
+      // Hamlets left to right in the projects' order, each house in its task's place in the
+      // list: a new task is built at the end of its hamlet, never between others. A street
+      // ends where the window does: a hamlet that no longer fits starts the next street,
+      // and one too long for what is left goes on there, as a further part with its own sign.
+      function layout(room) {
+        const out = [];
+        let x = 0;
+        let row = 0;
+        const next = () => ([x, row] = [0, row + 1]);
+        for (const project of data.projects) {
+          const tasks = data.tasks.filter((task) => task.projectId === project.id);
+          const ids = new Set(tasks.map((task) => task.id));
+          if (x > 0 && x + (tasks.length ? 2 * EDGE : FALLOW) > room) next();
+          const open = (part) => ({ kind: 'project', id: project.id, item: project, part, x, row });
+          let hamlet = open(0);
+          out.push(hamlet);
+          let at = x + EDGE;
+          let built = false;
+          const raise = (task, small) => {
+            const house = build(task);
+            const { wall, roof } = plan(house, small);
+            const w = plot(task, small);
+            out.push({
+              kind: 'task',
+              id: task.id,
+              item: task,
+              project,
+              x: at,
+              row,
+              w,
+              h: wall + roof,
+              house,
+              small,
+            });
+            at += w;
+          };
+          // Subtasks are one level deep in Parallel Code: each is a smaller house beside its
+          // parent's, on the same street.
+          for (const task of tasks.filter((task) => !ids.has(task.parentId))) {
+            const children = tasks.filter((other) => other.parentId === task.id);
+            const width = children.reduce(
+              (sum, child) => sum + LANE + plot(child, true),
+              plot(task),
+            );
+            // shortcut: a family wider than a whole street runs off its end; split it if that ever matters
+            if (at + width + EDGE > room && (built || hamlet.x > 0)) {
+              if (built) hamlet.w = at - GAP + EDGE - hamlet.x;
+              next();
+              if (built) out.push((hamlet = open(hamlet.part + 1)));
+              else Object.assign(hamlet, { x, row });
+              at = EDGE;
+            }
+            raise(task, false);
+            for (const child of children) {
+              at += LANE;
+              raise(child, true);
+            }
+            built = true;
+            at += GAP;
+          }
+          hamlet.w = built ? at - GAP + EDGE - hamlet.x : FALLOW;
+          x = hamlet.x + hamlet.w + PATH;
+        }
+        return out;
+      }
+
+      // Part of the way from `from` to `to`, easing out: there in about 200ms.
+      function toward(from, to) {
+        const value = from + (to - from) * ease;
+        if (Math.abs(to - value) < 0.3) return to;
+        easing = true;
+        return value;
+      }
+
+      // Moves each body part of the way to where it belongs: a house that grew rises, one a
+      // new neighbour pushed along slides over, or on to the next street, and a new one goes
+      // up from the ground, all in about 200ms. The first delivery and reduced motion place
+      // everything at once.
+      function settle(targets) {
+        const first = shown.size === 0;
+        const keyOf = (body) => `${body.kind}:${body.id}:${body.part ?? ''}`;
+        const next = targets.map((body) => {
+          const was = shown.get(keyOf(body)) ?? (first ? body : { ...body, h: 0 });
+          if (!motion) return body;
+          // A hamlet's part is drawn with its street: moved to another street, it is there at once.
+          if (body.kind === 'project' && was.row !== body.row) return body;
+          const at = { ...body, x: toward(was.x, body.x), w: toward(was.w, body.w) };
+          if (body.kind === 'task')
+            Object.assign(at, { y: toward(was.y, body.y), h: toward(was.h, body.h) });
+          return at;
+        });
+        shown.clear();
+        for (const body of next) shown.set(keyOf(body), body);
+        return next;
+      }
+
+      const isTask = (body) => body.kind === 'task';
+      const isSelected = (body) => selected?.kind === body.kind && selected.id === body.id;
+      // The picked body itself: of a hamlet on several streets, the part that was clicked,
+      // or its first part once that one is gone.
+      const picked = () =>
+        selected &&
+        (bodies.find((body) => isSelected(body) && (body.part ?? 0) === selected.part) ??
+          bodies.find(isSelected));
+
+      // From one street's front to the next's, in world units at `zoom`: the road, the signs
+      // and names under it, and the next hamlets' squares behind their houses.
+      const pitch = (zoom) => Math.ceil(ROAD[1] + LABELS / zoom - SQUARE[0] + 4);
+
+      // How the village sits in the window, and where everything in it stands: streets as
+      // wide as the window, as large as still shows them all, and never so small that a
+      // house is a speck. A village taller than that is walked through, street by street.
+      function arrange({ width, height, dpr }) {
+        // The list of what needs you lies over the fields on the left. The village keeps
+        // clear of it whether or not anything is listed, so it stays put when the list comes
+        // or goes; a narrow window spares the list at most a third of its width.
+        const list = $('attention').getBoundingClientRect();
+        const margin = Math.max(40, Math.min(list.right + 24, width / 3));
+        const span = Math.max(width - margin - 40, 100);
+        let pick = null;
+        // Whole screen pixels to a pixel of the art: the art stays sharp. Largest first.
+        for (let k = Math.floor(ZOOM[1] * dpr); k >= Math.ceil(ZOOM[0] * dpr); k--) {
+          const zoom = k / dpr;
+          const bodies = layout(span / zoom);
+          const streets = Math.max(0, ...bodies.map((body) => body.row)) + 1;
+          const top = TALLEST * zoom; // the first street's front, at the highest
+          // The last street's front, at the lowest: under it its road, signs and names, then the key.
+          const last = height - FOOTER - LABELS - ROAD[1] * zoom;
+          pick = { zoom, bodies, streets, top, last, step: pitch(zoom) };
+          // A task too wide for a whole street runs past its end: only fine at the smallest zoom.
+          const fitsAcross = bodies.every((body) => body.x + body.w <= span / zoom);
+          if (fitsAcross && top + (streets - 1) * pick.step * zoom <= last) break;
+        }
+        const { zoom, bodies, streets, top, last, step } = pick;
+        for (const body of bodies) body.y = body.row * step;
+        const deep = (streets - 1) * step; // the last street's front, in world units
+        const view = (last - top) / zoom; // how far the first street's front can move down
+        const fits = deep <= view + 0.5;
+        const max = Math.max(0, deep - view);
+        scroll = Math.min(Math.max(scroll, 0), max);
+        const ground = fits ? last - deep * zoom : top - scroll * zoom;
+        const wide = Math.max(0, ...bodies.filter((body) => !isTask(body)).map((b) => b.x + b.w));
+        const x = margin + Math.max(0, (span - wide * zoom) / 2);
+        const at = (n) => Math.round(n * dpr) / dpr;
+        return { cam: { zoom, x: at(x), ground: at(ground), fits, max, view }, targets: bodies };
+      }
+
+      // Where a street's front is, and where its signs hang under its road, in screen pixels.
+      const front = (body) => cam.ground + body.y * cam.zoom;
+      const signTop = (body) => front(body) + ROAD[1] * cam.zoom + 6;
+
+      // Brings a house picked by keyboard into sight when its street is off up or down.
+      function reveal(body) {
+        if (cam.fits) return;
+        const from = glide?.to ?? scroll;
+        const y = body.row * pitch(cam.zoom); // where it is going, not where it slides from
+        if (y >= from && y <= from + cam.view) return;
+        const to = Math.min(Math.max(y - cam.view / 2, 0), cam.max);
+        glide = motion ? { from: scroll, to, start: performance.now() } : null;
+        if (!glide) scroll = to;
+        kick();
+      }
+
+      // 180ms, easing out: the app's pace for something that moves into place.
+      function walk(time) {
+        if (!glide) return;
+        const t = Math.min(Math.max((time - glide.start) / 180, 0), 1);
+        scroll = t === 1 ? glide.to : glide.from + (glide.to - glide.from) * (1 - (1 - t) ** 3);
+        if (t === 1) glide = null;
+      }
+
+      function px(x, y, w, h, color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, w, h);
+      }
+
+      // A round patch of pixels, as a crown of leaves, a well or a haystack is from above.
+      function blob(cx, cy, r, color) {
+        ctx.fillStyle = color;
+        for (let dy = -r; dy < r; dy++) {
+          const half = Math.round(Math.sqrt(r * r - (dy + 0.5) ** 2));
+          ctx.fillRect(cx - half, cy + dy, half * 2, 1);
+        }
+      }
+
+      // One of the small pictures in letters, with a colour for each letter; `flip`
+      // mirrors it. A run of one colour is one rectangle.
+      function sprite(rows, x, y, colors, flip = false) {
+        rows.forEach((row, dy) => {
+          const at = (i) => row[flip ? row.length - 1 - i : i];
+          for (let i = 0; i < row.length; ) {
+            let j = i + 1;
+            while (j < row.length && at(j) === at(i)) j++;
+            if (at(i) !== '.') px(x + i, y + dy, j - i, 1, colors[at(i)]);
+            i = j;
+          }
+        });
+      }
+
+      // A villager, with the dark line round them that everything in the village has.
+      // shortcut: villagers and houses are painted rect by rect each frame, some thousands
+      // for a busy village in view — paint each look once to a canvas of its own, as the
+      // trees are, if large villages stutter.
+      function figure(rows, x, y, look, flip = false) {
+        const ink = SHADOW;
+        for (const [dx, dy] of [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+        ])
+          sprite(rows, x + dx, y + dy, ink, flip);
+        sprite(rows, x, y, look, flip);
+      }
+
+      // A small picture painted once, to be laid down whole wherever it is needed.
+      function picture(w, h, paint) {
+        const art = document.createElement('canvas');
+        art.width = w;
+        art.height = h;
+        const page = ctx;
+        ctx = art.getContext('2d');
+        try {
+          paint(w, h);
+        } finally {
+          ctx = page;
+        }
+        return art;
+      }
+
+      // The same as a tile that repeats, like a floor's, from the world's corner.
+      const tile = (w, h, paint) => ctx.createPattern(picture(w, h, paint), 'repeat');
+
+      function fill(pattern, x, y, w, h) {
+        ctx.fillStyle = pattern;
+        ctx.fillRect(x, y, w, h);
+      }
+
+      // A band of tiles that starts at `y`: the river's ripples run along its middle.
+      function band(pattern, x, y, w, h) {
+        ctx.save();
+        ctx.translate(0, y);
+        fill(pattern, x, 0, w, h);
+        ctx.restore();
+      }
+
+      // A crown of leaves from above, lit from the upper left, its shadow to the lower right.
+      function crown(x, y, r) {
+        blob(x + 1, y + 2, r, '#24452a');
+        blob(x, y, r, INK);
+        blob(x, y, r - 1, '#3c7640');
+        blob(x - 1, y - 1, r - 3, '#4a8a47');
+        blob(x - 3, y - 3, 2, '#68a85c');
+      }
+
+      const GRASS = tile(40, 32, (w, h) => {
+        px(0, 0, w, h, '#6a9c4a');
+        for (let i = 0; i < 22; i++) {
+          const x = 1 + Math.floor(noise(11, i) * (w - 4));
+          const y = 1 + Math.floor(noise(12, i) * (h - 3));
+          const color = i % 4 ? '#5a8a3e' : '#82b35d';
+          px(x, y, 1, 1, color);
+          px(x + 2, y, 1, 1, color);
+          px(x + 1, y + 1, 1, 1, color);
+        }
+      });
+      const DIRT = tile(16, 8, () => {
+        px(0, 0, 16, 8, '#bc955f');
+        for (const [x, y, color] of [
+          [3, 2, '#9c784b'],
+          [10, 5, '#9c784b'],
+          [13, 1, '#d2ad7a'],
+          [6, 6, '#d2ad7a'],
+        ])
+          px(x, y, 2, 1, color);
+      });
+      const COBBLE = tile(8, 6, () => {
+        px(0, 0, 8, 6, '#77716a');
+        for (const [x, y, w] of [
+          [0, 0, 3],
+          [4, 0, 3],
+          [2, 3, 3],
+          [6, 3, 2],
+          [0, 3, 1],
+        ]) {
+          px(x, y, w, 2, '#a7a195');
+          px(x, y, w, 1, '#bdb7aa');
+        }
+      });
+      const WATER = tile(32, 14, (w, h) => {
+        px(0, 0, w, h, '#4a8bc0');
+        px(0, 0, w, 2, '#3c74a3');
+        px(0, h - 2, w, 2, '#3c74a3');
+        for (const [x, y] of [
+          [3, 4],
+          [19, 3],
+          [11, 7],
+          [26, 9],
+          [6, 10],
+        ])
+          px(x, y, 4, 1, '#7fb6df');
+      });
+      const CROPS = {
+        wheat: tile(6, 4, () => {
+          px(0, 0, 6, 4, '#c79f4c');
+          px(0, 3, 6, 1, '#9e7c39');
+          px(1, 0, 1, 2, '#e5c578');
+          px(4, 1, 1, 2, '#e5c578');
+        }),
+        cabbage: tile(6, 5, () => {
+          px(0, 0, 6, 5, '#7a5638');
+          px(1, 1, 3, 2, '#5f9441');
+          px(2, 1, 1, 1, '#8cc366');
+          px(0, 4, 6, 1, '#664629');
+        }),
+        furrow: tile(4, 3, () => {
+          px(0, 0, 4, 3, '#8c6440');
+          px(0, 2, 4, 1, '#6f4e30');
+        }),
+      };
+
+      // A tree, laid down whole: its trunk's foot is 9 from its left and 18 from its top.
+      const TREE = picture(18, 21, () => {
+        ctx.globalAlpha = 0.3;
+        blob(11, 18, 6, '#0d1f0a');
+        ctx.globalAlpha = 1;
+        px(8, 12, 3, 7, INK);
+        px(9, 12, 1, 6, '#6b4a2f');
+        crown(9, 8, 8);
+      });
+
+      // The land behind the village in plots of one kind each: fields of three crops,
+      // pastures with sheep, a hen run, woods, and now and then a chapel with its churchyard.
+      const PLOTS = {
+        wheat: picture(PLOT.w, PLOT.h, () => field(CROPS.wheat, '#9e7c39')),
+        cabbage: picture(PLOT.w, PLOT.h, () => field(CROPS.cabbage, '#5e4129')),
+        furrow: picture(PLOT.w, PLOT.h, () => field(CROPS.furrow, '#6f4e30')),
+        pasture: picture(PLOT.w, PLOT.h, () => fence('#78aa55')),
+        coop: picture(PLOT.w, PLOT.h, () => {
+          fence('#8fa35a');
+          ctx.save();
+          ctx.translate(8, 20);
+          building('hut', 0, { w: 12, wall: 4, roof: 6 }, 1, false);
+          ctx.restore();
+        }),
+        copse: picture(PLOT.w, PLOT.h, () => {
+          const trees = [
+            [9, 9],
+            [23, 7],
+            [37, 9],
+            [48, 8],
+            [15, 19],
+            [30, 18],
+            [44, 20],
+            [8, 30],
+            [22, 31],
+            [36, 30],
+            [48, 31],
+          ];
+          for (const [x, y] of trees) crown(x, y, 7);
+        }),
+        chapel: picture(PLOT.w, PLOT.h, chapel),
+      };
+
+      function field(crop, edge) {
+        px(2, 2, PLOT.w - 4, PLOT.h - 4, edge);
+        fill(crop, 3, 3, PLOT.w - 6, PLOT.h - 6);
+      }
+
+      function fence(grass) {
+        px(2, 2, PLOT.w - 4, PLOT.h - 4, '#a3784c');
+        px(3, 3, PLOT.w - 6, PLOT.h - 6, grass);
+        for (let x = 2; x < PLOT.w - 2; x += 6) {
+          px(x, 1, 1, 3, '#5e4129');
+          px(x, PLOT.h - 3, 1, 3, '#5e4129');
+        }
+      }
+
+      function chapel() {
+        px(2, 2, PLOT.w - 4, PLOT.h - 4, '#8a8478');
+        px(3, 3, PLOT.w - 6, PLOT.h - 6, '#74a552');
+        // The churchyard's stones, in two rows.
+        for (let i = 0; i < 4; i++)
+          for (let j = 0; j < 2; j++) {
+            px(6 + i * 5, 23 + j * 7, 3, 4, INK);
+            px(7 + i * 5, 23 + j * 7, 1, 3, '#c4beb2');
+          }
+        ctx.save();
+        ctx.translate(27, 35);
+        building('chapel', 0, { w: 20, wall: 8, roof: 14 }, 5, false);
+        ctx.restore();
+        // Its bell tower, square, with a slate spire and a cross.
+        px(44, 9, 9, 26, INK);
+        px(45, 18, 7, 16, STONE.base);
+        px(45, 18, 7, 1, STONE.shade);
+        px(47, 22, 3, 4, INK);
+        px(45, 10, 7, 8, SLATE.dark);
+        px(45, 10, 3, 8, SLATE.base);
+        px(48, 4, 1, 6, '#d8d0c0');
+        px(47, 6, 3, 1, '#d8d0c0');
+      }
+
+      // A gabled roof from above and the south: the far slope in shade, the ridge, the near
+      // slope in courses, and eaves that overhang the walls by a pixel.
+      function drawRoof(x, top, { w, roof }, colors, seed) {
+        px(x - 1, top, w + 2, roof, INK);
+        const back = Math.max(2, Math.round(roof * 0.35));
+        px(x, top + 1, w, back - 1, colors.dark);
+        px(x, top + back, w, 1, colors.light);
+        px(x, top + back + 1, w, roof - back - 2, colors.base);
+        for (let y = top + back + 3; y < top + roof - 2; y += 3) px(x, y, w, 1, colors.dark);
+        for (let i = 0; i < w; i += 2) {
+          const y = top + back + 1 + Math.floor(noise(seed, i + 99) * (roof - back - 2));
+          if (noise(seed, i) < 0.5) px(x + i, y, 1, 1, colors.light);
+        }
+        for (let i = 0; i < w; i += 2) px(x + i, top + roof - 1, 1, 1, colors.dark); // the eaves' fringe
+      }
+
+      function drawWalls(x, { w, wall }, walls) {
+        px(x, -wall, w, wall, INK);
+        px(x + 1, -wall, w - 2, wall - 1, walls.base);
+        px(x + 1, -wall, w - 2, 1, walls.shade); // in the eaves' shadow
+        if (walls.stones) {
+          for (let y = -wall + 2, row = 0; y < -1; y += 2, row++) {
+            px(x + 1, y, w - 2, 1, walls.shade);
+            for (let i = x + 2 + (row % 2) * 2; i < x + w - 2; i += 4)
+              px(i, y - 1, 1, 1, walls.shade);
+          }
+          return;
+        }
+        for (let i = x + 5; i < x + w - 3; i += 5) px(i, -wall + 1, 1, wall - 2, walls.timber);
+        if (wall >= 12) px(x + 1, -(wall >> 1) - 1, w - 2, 1, walls.timber); // between two storeys
+      }
+
+      // Where a house's door is from its left: a tent's in the middle, a house's a little
+      // off it, as each house likes.
+      function doorAt(house, w, seed) {
+        return house === 'tent' ? (w >> 1) - 1 : Math.round(w * (0.3 + 0.35 * noise(seed, 7)));
+      }
+
+      function chimneyAt(w, seed) {
+        return 2 + Math.floor(noise(seed, 3) * (w - 8));
+      }
+
+      // The door and the windows, lit while someone is home; a town house has a row upstairs.
+      function drawFront(house, x, p, seed, lit) {
+        const small = p.wall < 7;
+        const dw = small ? 3 : 4;
+        const dh = Math.min(p.wall - 1, small ? 4 : 6);
+        const door = x + doorAt(house, p.w, seed);
+        px(door - 1, -dh - 1, dw + 2, dh + 1, INK);
+        px(door, -dh, dw, dh, '#7a4f2e');
+        px(door + (dw >> 1), -dh, 1, dh, '#5e3b22');
+        const size = small ? 2 : 3;
+        const rows = p.wall >= 12 ? [-p.wall + 2, -6] : [-p.wall + 2];
+        for (const y of rows)
+          for (let wx = x + 3; wx + size <= x + p.w - 3; wx += size + 4) {
+            if (y > -dh - 2 && wx + size >= door - 1 && wx <= door + dw) continue;
+            px(wx - 1, y - 1, size + 2, size + 2, INK);
+            px(wx, y, size, size, lit ? LAMP : '#3f5468');
+            if (!lit) px(wx, y, 1, 1, '#7d96ab');
+          }
+      }
+
+      // A building with its front on y 0 and its left at `x`.
+      function building(house, x, p, seed, lit) {
+        if (house === 'tent') return drawTent(x, p, lit);
+        if (house === 'ruin') return drawRuin(x, p, seed);
+        const look = LOOKS[house];
+        const top = -p.wall - p.roof;
+        ctx.globalAlpha = 0.22;
+        px(x + p.w + 1, top + 3, 2, p.wall + p.roof - 3, '#10200a');
+        ctx.globalAlpha = 1;
+        drawWalls(x, p, look.walls);
+        drawRoof(x, top, p, look.roof, seed);
+        if (look.chimney) {
+          const at = x + chimneyAt(p.w, seed);
+          px(at, top - 2, 4, 5, INK);
+          px(at + 1, top - 1, 2, 3, '#958d80');
+          px(at + 1, top - 1, 2, 1, '#3a302a');
+        }
+        drawFront(house, x, p, seed, lit);
+      }
+
+      // A canvas tent: its two slopes running back from the ridge, and in front the gable
+      // with its opening, glowing while someone is in.
+      function drawTent(x, { w, roof }, lit) {
+        const mid = x + (w >> 1);
+        const front = Math.ceil(roof * 0.6);
+        px(x - 1, -roof - 1, w + 2, roof + 1, INK);
+        px(x, -roof, mid - x, roof, '#ece2c8');
+        px(mid, -roof, x + w - mid, roof, '#c4b48d');
+        px(mid, -roof, 1, roof - front, '#8a7650');
+        for (let k = 0; k < front; k++) {
+          const half = Math.round(((k + 1) * w) / 2 / front);
+          px(mid - half, -front + k, half * 2, 1, INK);
+          if (half > 1) px(mid - half + 1, -front + k, half * 2 - 2, 1, '#ddd0ae');
+        }
+        const door = Math.max(2, front >> 1);
+        for (let k = 0; k < door; k++)
+          px(mid - k - 1, -door + k, 2 * k + 2, 1, lit ? '#f2c46b' : '#3e3226');
+      }
+
+      // What is left after a fire: ash where the floor was, stumps of wall, charred beams
+      // across, and embers still glowing.
+      function drawRuin(x, { w, wall, roof }, seed) {
+        const top = -wall - roof;
+        px(x, top, w, wall + roof, '#3d3532');
+        for (let i = 0; i < w; i += 2) if (noise(seed, i) < 0.6) px(x + i, top, 2, 2, '#6e675e');
+        px(x, top, 1, wall + roof, '#6e675e');
+        px(x + w - 1, top + 2, 1, wall + roof - 2, '#6e675e');
+        px(x + 2, top + 3, w - 6, 1, '#1a1513');
+        px(x + 4, top + 2, 1, roof, '#1a1513');
+        for (let i = 0; i < w; i += 3) {
+          const left = Math.round(noise(seed, 50 + i) * wall);
+          if (!left) continue;
+          px(x + i, -left, 3, left, '#8a8378');
+          px(x + i, -left, 3, 1, '#a39d90');
+        }
+        for (let k = 0; k < 5; k++) {
+          const ex = x + 2 + Math.floor(noise(seed, 80 + k) * (w - 4));
+          const ey = top + 2 + Math.floor(noise(seed, 90 + k) * (roof - 2));
+          px(ex, ey, 1, 1, k % 2 ? EMBER : '#a3493b');
+        }
+      }
+
+      function haystack(cx, cy, r) {
+        blob(cx, cy, r + 1, INK);
+        blob(cx, cy, r, '#d3a851');
+        blob(cx - 1, cy - 1, r - 2, '#e8c46f');
+        px(cx - r + 1, cy + 1, 2 * r - 2, 1, '#b08734');
+      }
+
+      // A tent's campfire, beside it: a ring of stones, burning while the work goes on.
+      function campfire(x, y, burning, time) {
+        px(x, y + 2, 5, 2, '#6e675e');
+        px(x + 1, y + 2, 3, 1, '#2e2724');
+        if (!burning) return;
+        const flicker = Math.floor(time / 120) % 2;
+        px(x + 1, y - 1 + flicker, 3, 3 - flicker, EMBER);
+        px(x + 2, y - 2 + flicker, 1, 2, LAMP);
+      }
+
+      // Smoke from a chimney or a campfire: puffs that rise, drift and thin out.
+      function smoke(x, y, seed, time) {
+        for (let i = 0; i < 3; i++) {
+          const t = (time / 2400 + i / 3 + noise(seed, 5)) % 1;
+          const size = t < 0.5 ? 3 : 2;
+          ctx.globalAlpha = 0.85 * (1 - t);
+          px(
+            x + Math.round(t * 5 + Math.sin(t * 6 + i) * 1.5),
+            y - Math.round(t * 14) - size,
+            size,
+            size,
+            '#efebe3',
+          );
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      function well(cx, cy) {
+        blob(cx, cy, 6, INK);
+        blob(cx, cy, 5, '#9a9488');
+        blob(cx, cy, 3, '#2f5f86');
+        px(cx - 6, cy - 1, 12, 2, '#6b4a2f');
+        px(cx - 1, cy - 3, 2, 3, WOOD);
+      }
+
+      // A market stall, its awning striped in the project's colour.
+      function stall(x, y, color) {
+        px(x, y, 16, 11, INK);
+        for (let i = 0; i < 7; i++) px(x + 1 + i * 2, y + 1, 2, 5, i % 2 ? '#f3ead6' : color);
+        px(x + 1, y + 6, 14, 4, WOOD);
+        px(x + 2, y + 7, 2, 2, '#c8462f');
+        px(x + 6, y + 7, 2, 2, '#77a843');
+        px(x + 10, y + 7, 2, 2, '#e1b84f');
+      }
+
+      function bridge(mid) {
+        const [top, bottom] = RIVER;
+        px(mid - 5, top - 3, 10, bottom - top + 6, INK);
+        px(mid - 4, top - 3, 8, bottom - top + 6, '#a97a4b');
+        for (let y = top - 2; y < bottom + 3; y += 2) px(mid - 4, y, 8, 1, '#80593a');
+      }
+
+      // A watermill on the far bank, its wheel turning in the river beside it.
+      function mill(x, time) {
+        ctx.save();
+        ctx.translate(x, RIVER[0] - 2);
+        building('mill', 0, { w: 16, wall: 7, roof: 9 }, 101, false);
+        ctx.restore();
+        const top = RIVER[0] - 1;
+        px(x + 16, top, 5, 13, INK);
+        const turn = Math.floor(time / 200) % 3;
+        for (let y = top + 1 + turn; y < top + 12; y += 3) px(x + 17, y, 3, 1, '#b5895a');
+        px(x + 18, top + 1, 1, 11, '#6b4a2f');
+      }
+
+      // Which kind a plot is: woods grow thicker the farther from the village.
+      function plotKind(col, row) {
+        if (noise(Math.imul(row + 3, 7919), col) < 0.1 + 0.15 * row) return 'copse';
+        const n = noise(Math.imul(row + 9, 104729), col);
+        if (n < 0.06) return 'chapel';
+        return ['wheat', 'wheat', 'cabbage', 'furrow', 'pasture', 'pasture', 'coop'][
+          Math.floor(n * 7)
+        ];
+      }
+
+      // Sheep graze, wandering a little while the village is busy.
+      function flock(left, top, col, time) {
+        for (let k = 0; k < 3; k++) {
+          const seed = Math.imul(col, 31) + k;
+          const drift = Math.sin(time / 1700 + seed);
+          const x = left + 8 + Math.floor(noise(seed, 1) * 36) + Math.round(drift * 3);
+          const y = top + 7 + Math.floor(noise(seed, 2) * 22);
+          px(x, y, 6, 4, INK);
+          px(x + 1, y, 4, 3, '#f1ece0');
+          px(x + 1, y, 2, 1, '#fffdf7');
+          px(Math.cos(time / 1700 + seed) < 0 ? x - 1 : x + 5, y + 1, 2, 2, '#3a302a');
+        }
+      }
+
+      // Hens peck round their run.
+      function hens(left, top, col, time) {
+        for (let k = 0; k < 4; k++) {
+          const seed = Math.imul(col, 17) + k;
+          const x = left + 24 + Math.floor(noise(seed, 1) * 24);
+          const peck = Math.floor(time / 300 + k * 2) % 3 === 0 ? 1 : 0;
+          const y = top + 8 + Math.floor(noise(seed, 2) * 24) + peck;
+          px(x, y, 3, 2, '#f4efe3');
+          px(x + (k % 2 ? -1 : 3), y, 1, 1, '#d2452f');
+        }
+      }
+
+      function drawFarms({ x0, x1, y0 }, time) {
+        for (let row = 0; FARM - row * PLOT.h > y0; row++) {
+          const top = FARM - (row + 1) * PLOT.h;
+          for (let col = Math.floor(x0 / PLOT.w); col * PLOT.w < x1; col++) {
+            const kind = plotKind(col, row);
+            ctx.drawImage(PLOTS[kind], col * PLOT.w, top);
+            if (kind === 'pasture') flock(col * PLOT.w, top, col, time);
+            if (kind === 'coop') hens(col * PLOT.w, top, col, time);
+          }
+        }
+      }
+
+      function drawRiver({ x0, x1 }, time) {
+        const [top, bottom] = RIVER;
+        px(x0, top - 2, x1 - x0, bottom - top + 4, '#7d6a48');
+        band(WATER, x0, top, x1 - x0, bottom - top);
+        // Glints drifting downstream.
+        for (let c = Math.floor(x0 / 24); c * 24 < x1; c++) {
+          const x = c * 24 + Math.floor((time / 90 + noise(31, c) * 24) % 24);
+          px(x, top + 2 + Math.floor(noise(32, c) * 9), 2, 1, '#d2ecfa');
+        }
+      }
+
+      // A hamlet's square behind its houses, with a well and, given room, market stalls, and
+      // a lane to it from the street. On the first street, behind which the river runs, also a
+      // bridge over it, and every third hamlet with room a mill.
+      function drawHamlet(hamlet, index, time) {
+        const x = Math.round(hamlet.x);
+        const w = Math.round(hamlet.w);
+        const mid = x + (w >> 1);
+        const [back, front] = SQUARE;
+        const width = Math.min(w - 4, 100);
+        const left = mid - (width >> 1);
+        fill(DIRT, x + 2, front - 4, 5, ROAD[0] - front + 4);
+        fill(DIRT, x + 2, front - 4, left - x - 2, 4);
+        px(left - 1, back - 1, width + 2, front - back + 2, '#6f695e');
+        fill(COBBLE, left, back, width, front - back);
+        well(mid, back + 10);
+        const color = hamlet.item.color || SIGN;
+        if (width >= 64) stall(left + 4, back + 4, color);
+        if (width >= 96) stall(left + width - 20, back + 4, color);
+        if (hamlet.row) return;
+        fill(DIRT, mid - 3, RIVER[1], 6, back - RIVER[1]);
+        fill(DIRT, mid - 3, FARM, 6, RIVER[0] - FARM);
+        bridge(mid);
+        if (index % 3 === 0 && w >= 64) mill(mid + 9, time); // where the mill and its wheel fit
+      }
+
+      function drawRoad({ x0, x1 }, hamlets) {
+        const [top, bottom] = ROAD;
+        px(x0, top - 1, x1 - x0, bottom - top + 2, '#8f6d44');
+        fill(DIRT, x0, top, x1 - x0, bottom - top);
+        for (const hamlet of hamlets) {
+          const x = Math.round(hamlet.x);
+          const w = Math.round(hamlet.w);
+          px(x, top - 1, w, bottom - top + 2, '#6f695e');
+          fill(COBBLE, x, top, w, bottom - top);
+        }
+      }
+
+      // Trees between the hamlets of a street, and an orchard either side of it as far as the
+      // window shows; the back row only on the first street, whose back is open land.
+      function drawTrees({ x0, x1 }, hamlets) {
+        const last = hamlets.at(-1);
+        const end = Math.round(last.x + last.w);
+        const spots = hamlets.slice(1).map((hamlet) => Math.round(hamlet.x) - PATH / 2);
+        for (let x = -PATH / 2; x > x0 - 20; x -= 26) spots.push(x);
+        for (let x = end + PATH / 2; x < x1 + 20; x += 26) spots.push(x);
+        for (const x of spots.filter((at) => at > x0 - 20 && at < x1 + 20)) {
+          const seed = hash(`${last.row}:${x}`); // each street its own trees
+          const tree = (dx, y) => ctx.drawImage(TREE, x + dx - 9, y - 18);
+          tree(0, -10 - Math.floor(noise(seed, 1) * 4));
+          tree(Math.floor(noise(seed, 2) * 6) - 3, -48);
+          if (!last.row && noise(seed, 3) < 0.6) tree(Math.floor(noise(seed, 4) * 10) - 5, -86);
+        }
+      }
+
+      // Whether a hamlet or a house is in the window, give or take what stands beside it:
+      // a villager, a campfire, a tree, the square behind it, the road before it.
+      const inView = (body, { x0, x1, y0, y1 }) =>
+        body.x + body.w + 24 >= x0 &&
+        body.x - 24 <= x1 &&
+        body.y + ROAD[1] + 2 >= y0 &&
+        body.y + SQUARE[0] - 24 <= y1;
+
+      // Draws with y 0 at the body's street front, as the drawing code for one street expects.
+      function onStreet(body, draw) {
+        ctx.save();
+        ctx.translate(0, Math.round(body.y));
+        draw();
+        ctx.restore();
+      }
+
+      function drawLand(view, hamlets, time) {
+        fill(GRASS, view.x0, view.y0, view.x1 - view.x0, view.y1 - view.y0);
+        drawFarms(view, time);
+        drawRiver(view, time);
+        // Hamlets keep to their street: a street's parts all have its front.
+        const streets = Map.groupBy(hamlets, (hamlet) => hamlet.row);
+        for (const parts of streets.values()) {
+          const y = Math.round(parts[0].y);
+          if (y + ROAD[1] + 2 < view.y0 || y - 110 > view.y1) continue; // the back trees reach -104
+          const local = { ...view, y0: view.y0 - y, y1: view.y1 - y };
+          onStreet(parts[0], () => {
+            for (const part of parts)
+              if (inView(part, view)) drawHamlet(part, hamlets.indexOf(part), time);
+            drawRoad(local, parts);
+            drawTrees(local, parts);
+          });
+        }
+      }
+
+      // A house, going up from the ground while it is built, with the path from its door
+      // to the road, and its haystack once the work is in.
+      function drawHouse(house, time) {
+        const x = Math.round(house.x);
+        const p = plan(house.house, house.small);
+        const seed = hash(house.id);
+        const { status } = house.item;
+        const door = x + doorAt(house.house, p.w, seed);
+        fill(DIRT, door, 0, p.wall < 7 ? 3 : 4, ROAD[0]);
+        const rising = house.h < p.wall + p.roof - 0.5;
+        if (rising) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x - 8, -house.h, p.w + STACK + 16, house.h + FOOT);
+          ctx.clip();
+        }
+        building(house.house, x, p, seed, LIT.has(status));
+        if (house.house === 'tent') campfire(x - 7, -5, status === 'working', time);
+        if (status === 'done') haystack(x + p.w + STACK / 2, -5, 4);
+        if (rising) ctx.restore();
+      }
+
+      function drawSmoke(house, time) {
+        const x = Math.round(house.x);
+        const p = plan(house.house, house.small);
+        const seed = hash(house.id);
+        if (house.house === 'tent') smoke(x - 6, -6, seed, time);
+        else if (LOOKS[house.house]?.chimney)
+          smoke(x + chimneyAt(p.w, seed) + 1, -Math.round(house.h) - 2, seed, time);
+      }
+
+      function looks(id) {
+        const seed = hash(id);
+        const [t, d] = TUNICS[seed % TUNICS.length];
+        const h = HAIR[(seed >>> 4) % HAIR.length];
+        const s = SKIN[(seed >>> 8) % SKIN.length];
+        return { h, s, t, d, e: INK, b: '#3a2a1c', l: '#4b3d32', f: '#2b211a' };
+      }
+
+      // Where a working villager is: walking along the front to one end, hammering there,
+      // back to the other end, hammering again; each on their own beat.
+      function pace(left, right, seed, time) {
+        const t = ((time + (seed % 6000)) % 6000) / 6000;
+        const hammer = Math.floor(time / 200) % 2;
+        const step = Math.floor(time / 150) % 2;
+        const along = (from, to, f) => ({
+          x: Math.round(from + (to - from) * f),
+          flip: to < from,
+          step,
+        });
+        if (right - left < 3) return { x: left, hammer };
+        if (t < 0.35) return along(left, right, t / 0.35);
+        if (t < 0.5) return { x: right, hammer };
+        if (t < 0.85) return along(right, left, (t - 0.5) / 0.35);
+        return { x: left, hammer };
+      }
+
+      function walker(at, look) {
+        if (at.hammer === undefined)
+          return figure([...SIDE, ...STEPS[at.step]], at.x, 0, look, at.flip);
+        figure(FRONT, at.x, 0, look);
+        if (at.hammer) {
+          px(at.x + 5, 5, 1, 3, WOOD);
+          px(at.x + 4, 8, 3, 2, '#8d8a84');
+        } else {
+          px(at.x + 6, 1, 1, 4, WOOD);
+          px(at.x + 5, 0, 3, 2, '#8d8a84');
+        }
+      }
+
+      // A villager whose agent has finished: sitting on a bench against the wall.
+      function seated(x, look) {
+        figure(FRONT.slice(0, 7), x, 1, look);
+        px(x - 2, 7, 10, 2, WOOD);
+        px(x - 2, 9, 1, 1, INK);
+        px(x + 7, 9, 1, 1, INK);
+        sprite(['.f..f.'], x, 9, look);
+      }
+
+      // The villagers before a house, one per agent: one at work walks and hammers, one that
+      // finished sits on a bench, and the others stand at the door. A house that needs you
+      // gets a speech bubble over the first of them standing, or over its door: `asks`
+      // collects those, to be drawn over everything.
+      function drawFolk(house, time, asks) {
+        const x = Math.round(house.x);
+        const p = plan(house.house, house.small);
+        const door = x + doorAt(house.house, p.w, hash(house.id)) + 2;
+        const asking = house.item.status === 'needs-you';
+        // Before the house, where a click on them picks it; on a small house they crowd.
+        const within = (at) => Math.min(Math.max(at, x), x + p.w - 6);
+        const spots = [door - 3, door - 10, door + 4, door - 17, door + 11].map(within);
+        let standing = 0;
+        let sitting = 0;
+        for (const agent of house.item.agents || []) {
+          const look = looks(agent.id);
+          if (agent.status === 'exited')
+            seated(Math.max(x + 2, x + p.w - 8 - sitting++ * 10), look);
+          else if (agent.status === 'working' && !asking)
+            walker(pace(x, x + p.w - 6, hash(agent.id), time), look);
+          else figure(FRONT, spots[standing++ % spots.length], 0, look);
+        }
+        if (asking) asks.push({ x: spots[0], y: Math.round(house.y) - Math.round(house.h) });
+      }
+
+      // Over the roof, above the one who asks, like a game's marker for whoever has something to say.
+      function bubble({ x, y }, time) {
+        const bob = time ? Math.round((Math.sin(time / 260) + 1) / 2) : 0;
+        sprite(ASK, x, y - ASK.length - 3 - bob, ASKING);
+      }
+
+      // Shows what is picked, and what a click would pick, round `box`; `pixel` is one screen
+      // pixel where it is drawn, so the line is as thin among the houses as on the signs.
+      function outline(body, { x, y, w, h }, pixel) {
+        const alpha = isSelected(body) ? 0.9 : body === hovered ? 0.35 : 0;
+        if (!alpha) return;
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = '#fff3dc';
+        ctx.lineWidth = 1.5 * pixel;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 4 * pixel);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // `text`, cut short with an ellipsis to fit `room` pixels; nothing when even that does not.
+      function fitText(text, room) {
+        for (let n = text.length; n > 0; n--) {
+          const cut = n === text.length ? text : text.slice(0, n) + '…';
+          if (ctx.measureText(cut).width <= room) return cut;
+        }
+        return '';
+      }
+
+      // A hamlet's wooden sign under the road, its top painted in the project's colour, with
+      // the project's name; on a further street, marked as going on from the one above.
+      function drawSign(hamlet) {
+        const left = Math.round(cam.x + hamlet.x * cam.zoom);
+        const width = Math.round(hamlet.w * cam.zoom);
+        const top = Math.round(signTop(hamlet));
+        px(left, top, width, 22, INK);
+        px(left + 2, top + 2, width - 4, 18, WOOD);
+        px(left + 2, top + 11, width - 4, 1, '#6e4a2c');
+        px(left + 2, top + 2, width - 4, 3, hamlet.item.color || SIGN);
+        outline(hamlet, { x: left, y: top, w: width, h: 22 }, 1);
+        ctx.font = '600 12px ui-rounded, system-ui, sans-serif';
+        ctx.fillStyle = '#fbf0dc';
+        const name = hamlet.part ? `${hamlet.item.name} (continued)` : hamlet.item.name;
+        ctx.fillText(fitText(name, width - 16), left + 8, top + 13);
+      }
+
+      // How much a name matters: the lower, the earlier it claims its place.
+      function rank(body) {
+        if (isSelected(body) || body === hovered) return 0;
+        return { 'needs-you': 1, working: 2 }[body.item.status] ?? 3;
+      }
+
+      // Names go under the signs, slanted so that neighbours fit, outlined to stand out on
+      // the grass. The ones that matter most are written first; one that would run into a
+      // name already written on its street is left out.
+      function drawLabels({ width, height }) {
+        ctx.font = '12px ui-rounded, system-ui, sans-serif';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#1f2a14';
+        const written = [];
+        for (const house of bodies.filter(isTask).sort((a, b) => rank(a) - rank(b))) {
+          const x = cam.x + (house.x + house.w / 2) * cam.zoom;
+          const y = signTop(house) + 32;
+          if (x < -20 || x > width || y < -LABELS || y > height) continue;
+          // Slanted at 45°, two names are their distance along the road × 0.7 apart:
+          // 14 pixels clear a line of text.
+          const near = (other) =>
+            other.row === house.row && Math.abs(other.x - x) * Math.SQRT1_2 < 14;
+          if (written.some(near)) continue;
+          written.push({ x, row: house.row });
+          const name = house.item.name;
+          const text = name.length > 22 ? name.slice(0, 21) + '…' : name;
+          ctx.save();
+          ctx.translate(x - 3, y);
+          ctx.rotate(Math.PI / 4);
+          ctx.strokeText(text, 0, 0);
+          ctx.fillStyle = rank(house) === 0 ? '#fff6e6' : '#e6dcc6';
+          ctx.fillText(text, 0, 0);
+          ctx.restore();
+        }
+      }
+
+      // Sized to the screen's own pixels, so nothing is drawn blurred, and the art's pixels
+      // stay square when scaled up. All are set here because resizing a canvas resets them.
+      function clear() {
+        const dpr = devicePixelRatio || 1;
+        const size = { width: canvas.clientWidth, height: canvas.clientHeight, dpr };
+        if (canvas.width !== Math.round(size.width * dpr))
+          canvas.width = Math.round(size.width * dpr);
+        if (canvas.height !== Math.round(size.height * dpr))
+          canvas.height = Math.round(size.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, size.width, size.height);
+        ctx.imageSmoothingEnabled = false;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        return size;
+      }
+
+      // Back to front: the land, the river and the squares, the road and the trees; then
+      // the houses, their villagers, smoke and speech bubbles; then the signs and names
+      // under the road. Reduced motion draws every moving thing at rest.
+      function draw(size, time) {
+        const now = motion ? time : 0;
+        if (!bodies.length) {
+          px(0, 0, size.width, size.height, '#6a9c4a');
+          ctx.font = '14px ui-rounded, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = '#1f2a14';
+          const empty =
+            'No projects yet. Add one in Parallel Code and it appears here as a hamlet.';
+          ctx.strokeText(empty, size.width / 2, size.height / 2);
+          ctx.fillStyle = '#fbf0dc';
+          ctx.fillText(empty, size.width / 2, size.height / 2);
+          return;
+        }
+        ctx.translate(cam.x, cam.ground);
+        ctx.scale(cam.zoom, cam.zoom);
+        const view = {
+          x0: Math.floor(-cam.x / cam.zoom) - 1,
+          x1: Math.ceil((size.width - cam.x) / cam.zoom) + 1,
+          y0: Math.floor(-cam.ground / cam.zoom) - 1,
+          y1: Math.ceil((size.height - cam.ground) / cam.zoom) + 1,
+        };
+        const hamlets = bodies.filter((body) => !isTask(body));
+        const houses = bodies.filter((body) => isTask(body) && inView(body, view));
+        drawLand(view, hamlets, now);
+        for (const house of houses) onStreet(house, () => drawHouse(house, now));
+        const asks = [];
+        for (const house of houses) onStreet(house, () => drawFolk(house, now, asks));
+        for (const house of houses)
+          if (house.item.status === 'working') onStreet(house, () => drawSmoke(house, now));
+        for (const ask of asks) bubble(ask, now);
+        for (const house of houses) {
+          const pad = 2 / cam.zoom;
+          const top = house.h + 4 + pad;
+          const box = { x: house.x - pad, y: house.y - top, w: house.w + pad * 2, h: top + FOOT };
+          outline(house, box, 1 / cam.zoom);
+        }
+        ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+        // A sign hangs below its street, so it is still in sight after the street front is not.
+        const signed = (hamlet) => {
+          const top = signTop(hamlet);
+          return (
+            top + 22 >= 0 &&
+            top <= size.height &&
+            hamlet.x <= view.x1 &&
+            hamlet.x + hamlet.w >= view.x0
+          );
+        };
+        hamlets.filter(signed).forEach(drawSign);
+        drawLabels(size);
+      }
+
+      // Redraw only while something moves; a quiet village costs nothing.
+      const busy = () =>
+        motion &&
+        (glide !== null ||
+          easing ||
+          data.tasks.some((task) => task.status === 'working' || task.status === 'needs-you'));
+
+      function frame(time) {
+        const elapsed = lastTime === null ? 16 : Math.max(0, Math.min(time - lastTime, 100));
+        lastTime = time;
+        try {
+          const size = clear();
+          ease = 1 - Math.exp(-elapsed / 28);
+          easing = false;
+          walk(time);
+          const arranged = arrange(size);
+          cam = arranged.cam;
+          bodies = settle(arranged.targets);
+          // Asked again each frame: houses grow and slide, and the mouse may rest while they do.
+          hovered = pointer && bodyAt(pointer);
+          canvas.style.cursor = hovered ? 'pointer' : cam.fits ? 'default' : 'grab';
+          draw(size, time);
+          placePanel();
+        } finally {
+          // Also after a frame that failed, or the village would wait for a next one for good.
+          running = false;
+        }
+        if (busy()) kick();
+        else lastTime = null;
+      }
+
+      function kick() {
+        if (running) return;
+        running = true;
+        requestAnimationFrame(frame);
+      }
+
+      // A house with the air over its roof, where its smoke is, and the ground before it,
+      // where its villagers are; or a hamlet by its sign. Of two houses within reach, the nearer.
+      function bodyAt(event) {
+        const x = (event.clientX - cam.x) / cam.zoom;
+        const y = (event.clientY - cam.ground) / cam.zoom;
+        const off = (body) => Math.max(body.x - x, x - body.x - body.w, 0);
+        const reach = 4 / cam.zoom;
+        let best = null;
+        for (const body of bodies) {
+          const above = y - body.y; // over the body's own street front
+          const sign = event.clientY - signTop(body);
+          if (isTask(body) ? above > FOOT || above < -body.h - CROWN : sign < 0 || sign > 22)
+            continue;
+          if (off(body) <= reach && (!best || off(body) < off(best))) best = body;
+        }
+        return best;
+      }
+
+      // Written only when it changes, so a screen reader hears a new pick once.
+      function write(id, text) {
+        if ($(id).textContent !== text) $(id).textContent = text;
+      }
+
+      function renderPanel() {
+        const body = picked();
+        $('panel').hidden = !body;
+        if (!body) return;
+        const task = isTask(body);
+        write('title', body.item.name);
+        $('task-actions').hidden = !task;
+        $('new-task').hidden = task;
+        $('draft').hidden = task;
+        if (task) {
+          const agents = (body.item.agents || []).map((agent) => `${agent.name}: ${agent.status}`);
+          const { lines } = body.item;
+          // Nothing yet says nothing, as on the task board; odd numbers from a page count as 0.
+          const changed =
+            lineCount(lines?.added) || lineCount(lines?.removed)
+              ? [`+${lineCount(lines.added)} −${lineCount(lines.removed)} lines`]
+              : [];
+          write('facts', [words(body.item.status), ...changed, ...agents].join(' · '));
+          $('stop').hidden = body.item.status !== 'working';
+          // A house whose harvest is in: Finish is the step to take, so it leads.
+          const done = body.item.status === 'done';
+          $('finish').classList.toggle('pc-button-primary', done);
+          $('open').classList.toggle('pc-button-primary', !done);
+        } else {
+          const count = data.tasks.filter((task) => task.projectId === body.id).length;
+          write('facts', count === 1 ? '1 open task' : `${count || 'No'} open tasks`);
+        }
+        placePanel();
+      }
+
+      // Where a house or sign is in the window, with the outline drawn round it when picked.
+      function boxOf(body) {
+        const left = cam.x + body.x * cam.zoom;
+        if (!isTask(body))
+          return { left, top: Math.round(signTop(body)), width: body.w * cam.zoom, height: 22 };
+        const rise = (body.h + 4) * cam.zoom + 2;
+        return {
+          left: left - 2,
+          top: front(body) - rise,
+          width: body.w * cam.zoom + 4,
+          height: rise + FOOT * cam.zoom,
+        };
+      }
+
+      // The details beside what is picked, following it as the village moves.
+      function placePanel() {
+        const body = picked();
+        if (body && !$('panel').hidden) pc.ui.place($('panel'), boxOf(body));
+      }
+
+      // The app's own task cards: they open the task and say there if they cannot.
+      function renderAttention() {
+        const tasks = data.tasks.filter((task) => task.status === 'needs-you');
+        // By what the cards show, not their text: the age on a card counts up by itself.
+        const key = JSON.stringify([tasks, data.projects]);
+        if ($('attention').dataset.key === key) return; // keep focus on an unchanged list
+        $('attention').dataset.key = key;
+        $('attention').hidden = tasks.length === 0;
+        $('attention-list').replaceChildren(
+          ...tasks.map((task) => {
+            const item = document.createElement('li');
+            item.append(pc.ui.taskCard(task));
+            return item;
+          }),
+        );
+      }
+
+      // Every action returns a promise; it rejects when the user said no or the task is gone.
+      function run(promise, done, input) {
+        $('status').textContent = '';
+        promise.then(
+          () => {
+            $('status').textContent = done;
+            // Only now: what the app refused stays in the field, to send again.
+            if (input) input.value = '';
+          },
+          (error) => ($('status').textContent = error.message),
+        );
+      }
+
+      function select(body) {
+        // What was typed for one task or project must not be sent to the next one picked.
+        if (body?.id !== selected?.id)
+          for (const field of document.querySelectorAll('input')) field.value = '';
+        selected = body && { kind: body.kind, id: body.id, part: body.part ?? 0 };
+        $('status').textContent = '';
+        renderPanel();
+        kick();
+      }
+
+      // A task clicked opens beside the village in full, which its details would only
+      // repeat. Should the app refuse, the details open to say why.
+      function pick(body) {
+        if (body?.kind !== 'task') return select(body);
+        select(null);
+        pc.openTask(body.id).catch((error) => {
+          select(body);
+          $('status').textContent = error.message;
+        });
+      }
+
+      // Arrow keys walk along in drawing order: a hamlet, its houses, the next hamlet. A
+      // hamlet that goes on in the next street is one stop, at its start.
+      function step(direction) {
+        const stops = bodies.filter((body) => !body.part);
+        if (!stops.length) return;
+        const at = stops.findIndex(isSelected);
+        const from = at < 0 && direction > 0 ? -1 : Math.max(at, 0); // nothing picked: start at an end
+        const next = stops[(from + direction + stops.length) % stops.length];
+        select(next);
+        reveal(next);
+      }
+
+      const KEYS = {
+        ArrowRight: () => step(1),
+        ArrowDown: () => step(1),
+        ArrowLeft: () => step(-1),
+        ArrowUp: () => step(-1),
+      };
+      // Anywhere in the page (tabbing into it leaves focus on none of its parts), short
+      // of a field of the details: there these keys move the caret.
+      addEventListener('keydown', (event) => {
+        const typing = event.target instanceof HTMLInputElement;
+        const held = event.ctrlKey || event.metaKey || event.altKey;
+        if (typing || held || !Object.hasOwn(KEYS, event.key)) return;
+        event.preventDefault();
+        KEYS[event.key]();
+      });
+      addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || $('panel').hidden) return;
+        // Kept: the app closes the view on an Escape press the page did not keep.
+        event.preventDefault();
+        select(null);
+        canvas.focus();
+      });
+
+      // Walks down the streets by a number of screen pixels. The camera keeps the streets in
+      // view, so a village that fits the window stays put.
+      function walkBy(pixels) {
+        glide = null;
+        scroll += pixels / cam.zoom;
+        kick();
+      }
+
+      let drag = null;
+      canvas.addEventListener('pointerdown', (event) => {
+        drag = { x: event.clientX, y: event.clientY, moved: false };
+        canvas.setPointerCapture(event.pointerId);
+      });
+      canvas.addEventListener('pointermove', (event) => {
+        pointer = { clientX: event.clientX, clientY: event.clientY };
+        if (drag) {
+          const dy = event.clientY - drag.y;
+          if (!drag.moved && Math.hypot(event.clientX - drag.x, dy) < 4) return;
+          drag = { x: event.clientX, y: event.clientY, moved: true };
+          walkBy(-dy);
+        }
+        kick();
+      });
+      canvas.addEventListener('pointerup', (event) => {
+        if (drag && !drag.moved) pick(bodyAt(event));
+        drag = null;
+      });
+      // A press the system took over, as a touch can be: the village must not stay held.
+      canvas.addEventListener('pointercancel', () => (drag = null));
+      canvas.addEventListener('pointerleave', () => {
+        pointer = null;
+        kick();
+      });
+      // The wheel walks down the streets; a sideways swipe has nowhere to go.
+      canvas.addEventListener(
+        'wheel',
+        (event) => {
+          event.preventDefault();
+          walkBy(event.deltaY);
+        },
+        { passive: false },
+      );
+      addEventListener('resize', kick);
+      // Kept inside the window as a line is added to or taken from the details.
+      new ResizeObserver(placePanel).observe($('panel'));
+
+      $('open').onclick = () => run(pc.openTask(selected.id), '');
+      $('stop').onclick = () => run(pc.stopAgent(selected.id), 'Stopped.');
+      $('finish').onclick = () => run(pc.finishTask(selected.id), '');
+      $('message').onsubmit = (event) => {
+        event.preventDefault();
+        const input = event.target.elements.text;
+        run(pc.sendMessage(selected.id, input.value), 'Sent.', input);
+      };
+      $('new-task').onsubmit = (event) => {
+        event.preventDefault();
+        const input = event.target.elements.prompt;
+        run(pc.newTask({ projectId: selected.id, prompt: input.value }), 'Task started.', input);
+      };
+      // The app's New Task panel, for an agent, a branch or anything else to pick first.
+      $('draft').onclick = () => {
+        const input = $('new-task').elements.prompt;
+        run(pc.openNewTask({ projectId: selected.id, prompt: input.value }), '', input);
+      };
+
+      // The key: each state as the village draws it, in a small still picture of its own.
+      function drawKey(status) {
+        ctx.save();
+        ctx.translate(0, 17);
+        if (status === 'failed') drawRuin(2, { w: 14, wall: 4, roof: 7 }, 7);
+        else building('hut', 2, { w: 12, wall: 5, roof: 6 }, 3, LIT.has(status));
+        if (status === 'working') {
+          const at = 3 + chimneyAt(12, 3);
+          ctx.globalAlpha = 0.85;
+          px(at, -15, 2, 2, '#efebe3');
+          px(at + 1, -17, 2, 1, '#efebe3');
+          ctx.globalAlpha = 1;
+        }
+        if (status === 'done') haystack(15, -3, 2);
+        if (status === 'needs-you') sprite(ASK, 10, -17, ASKING);
+        ctx.restore();
+      }
+
+      const page = ctx;
+      for (const status of STATES) {
+        const picture = document.createElement('canvas');
+        const dpr = devicePixelRatio || 1;
+        picture.width = 18 * dpr;
+        picture.height = 18 * dpr;
+        picture.setAttribute('aria-hidden', 'true');
+        ctx = picture.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.imageSmoothingEnabled = false;
+        drawKey(status);
+        $('legend').append(picture, words(status));
+      }
+      ctx = page;
+
+      pc.onData((next) => {
+        data = next;
+        renderAttention();
+        kick();
+        // The panel reads positions from `bodies`, which the next frame rebuilds.
+        requestAnimationFrame(renderPanel);
+      });
+    </script>
+  </body>
+</html>

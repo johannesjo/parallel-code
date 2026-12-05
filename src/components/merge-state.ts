@@ -31,6 +31,9 @@ interface MergeStateProps {
 
 export type BaseSync = 'rebase' | 'merge';
 
+/** Asked for while the user edits the title, so it stays quiet rather than moving the buttons. */
+export const EMPTY_TITLE_NOTE = 'Add a commit title.';
+
 /** Git facts and form state behind the merge option of the finish dialog. */
 export function createMergeState(props: MergeStateProps) {
   const [mergeError, setMergeError] = createSignal('');
@@ -226,7 +229,7 @@ export function createMergeState(props: MergeStateProps) {
     if (hasConflicts()) return `Resolve the conflicts with ${baseBranchName()} first.`;
     if (targetUncommitted()?.overlap.length)
       return `Commit or stash the changes in ${baseBranchName()} that this merge touches.`;
-    if (squash() && !squashTitle().trim()) return 'Add a commit title.';
+    if (squash() && !squashTitle().trim()) return EMPTY_TITLE_NOTE;
     return undefined;
   };
   const canMerge = () => !merging() && !mergeBlocker();

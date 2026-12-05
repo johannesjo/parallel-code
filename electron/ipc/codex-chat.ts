@@ -733,6 +733,7 @@ export class CodexChat {
       void this.loadSkills();
       return;
     } else if (method === 'error') {
+      if (params.willRetry === true) return;
       this.state.error = string(record(params.error).message) || 'Codex encountered an error.';
     } else return;
     this.publish();

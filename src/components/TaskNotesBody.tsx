@@ -26,7 +26,10 @@ interface TaskNotesBodyProps {
   task: Task;
   agentId: string;
   onPlanFullscreen: () => void;
+  /** The card tours: what the Agent Tour button reports on. */
   understanding: UnderstandingTourController;
+  /** The plan's tour, which plays on the plan itself: what Take Tour reports on. */
+  planTour: UnderstandingTourController;
   onPlanTour: () => void;
   /** Opens the tour the agent published for this task, if there is one. */
   onAgentTour?: () => void;
@@ -210,7 +213,7 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
               </HoverHint>
               <UnderstandButton
                 label="Take Tour"
-                tour={props.understanding}
+                tour={props.planTour}
                 kind="plan"
                 subject={planTourSubject(props.task)}
                 onClick={() => props.onPlanTour()}

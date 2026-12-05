@@ -17,6 +17,7 @@ import {
   store,
   retryCloseTask,
   activateTaskFromPointer,
+  setActiveTask,
   uncollapseTask,
   setActiveAgent,
   clearInitialPrompt,
@@ -30,6 +31,8 @@ import {
   referenceTourCard,
   openCanvasDocument,
   enabledCards,
+  setDocTourCards,
+  setAgentTourFocus,
   isTaskPromptInputShown,
 } from '../store/store';
 import { markFeatureHintSeen } from '../store/onboarding';
@@ -50,12 +53,15 @@ import { DiffViewerDialog } from './DiffViewerDialog';
 import type { ChangesLink } from './file-link-menu';
 import { PlanViewerDialog } from './PlanViewerDialog';
 import { EditProjectDialog } from './EditProjectDialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { TaskTitleBar } from './TaskTitleBar';
 import { TaskBranchInfoBar } from './TaskBranchInfoBar';
 import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
 import { TaskBranchAdoptionBanner } from './TaskBranchAdoptionBanner';
 import { TaskSuperProductivityBanner } from './TaskSuperProductivityBanner';
 import { TaskSuggestionCards } from './TaskSuggestionCards';
+import { VisualizationOfferCard } from './VisualizationOfferCard';
+import { FinishRequestCard } from './FinishRequestCard';
 import { TaskNotesBody, notesMinHeight } from './TaskNotesBody';
 import { TaskChangedFilesSection } from './TaskChangedFilesSection';
 import { isCommitHashSelection, type CommitSelection } from './CommitNavBar';
@@ -81,7 +87,6 @@ import type { Task } from '../store/types';
 import type { ChangedFile, CommitInfo } from '../ipc/types';
 import type { TranscriptMarks } from '../investigation/transcript';
 import { isLandedTaskState } from '../store/landing';
-import { boardSidePanelOpen } from '../store/project-pages';
 import { shouldPollTaskCommits } from './task-commit-polling';
 import { ACTIVE_TASK_SETTLE_MS, createSettledFlag } from '../lib/settled-flag';
 import { devQualityFindingProvider } from './dev-quality-finding-fixture';
@@ -97,9 +102,16 @@ import {
 import { parseAgentTour } from '../lib/understanding-tour';
 import { isTourFilePath, parseTourFile } from '../lib/tour-file';
 import { UnderstandingTourDialog } from './UnderstandingTourDialog';
+import { openTourRef } from './understanding/open-ref';
+import { createTaskDocTour } from '../documents/tour/create-task-doc-tour';
+import { createAgentTourPage } from '../documents/tour/create-agent-tour-page';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
 import { createPrInOneClick, oneClickPrStep } from './one-click-pr';
 
+// Lazy: the document viewer and its styles only load once a task asks for a document tour.
+const TaskTourDialog = lazy(() =>
+  import('../documents/tour/TaskTourDialog').then((m) => ({ default: m.TaskTourDialog })),
+);
 // Lazy: d3 and the graph editors only load once a task opens one of these tabs.
 const TaskMindMap = lazy(() => import('./TaskMindMap').then((m) => ({ default: m.TaskMindMap })));
 const TaskReasoningGraphHost = lazy(() =>
@@ -128,7 +140,21 @@ const CARDS_PANEL_AUTO_MAX_WITH_SHELLS = 'min(25%, 300px)';
 // remounts its panel, which must not reopen a tour the user already dismissed.
 const shownAgentTourRevisions = new WeakMap<Task, number>();
 
+/**
+ * One task's column. A notification or review can switch tasks under an open
+ * dialog; every dialog the panel builds (its own, the terminal's, the canvas's)
+ * then hides, keeping its state, until the task is active again.
+ */
 export function TaskPanel(props: TaskPanelProps) {
+  const dialogsHidden = () => !props.isActive;
+  return (
+    <DialogsHiddenContext.Provider value={dialogsHidden}>
+      <TaskPanelBody {...props} />
+    </DialogsHiddenContext.Provider>
+  );
+}
+
+function TaskPanelBody(props: TaskPanelProps) {
   const autoSendChildUpdates = () => props.task.autoSendChildUpdates ?? props.task.coordinatorMode;
   const eslintQualityFindingProvider = createEslintQualityFindingProvider(
     () => props.task.worktreePath,
@@ -137,8 +163,7 @@ export function TaskPanel(props: TaskPanelProps) {
   const isSettledActive = createSettledFlag(() => props.isActive, ACTIVE_TASK_SETTLE_MS);
   // Alt+Arrow also scrolls tiles past; only one that stays in view polls commits.
   const shouldPollCommits = createSettledFlag(() => {
-    // The board's side panel shows the active task alone, as focus mode does.
-    const single = store.focusMode || boardSidePanelOpen();
+    const single = isSoloTaskColumn();
     return shouldPollTaskCommits(
       single,
       props.isActive,
@@ -205,6 +230,14 @@ export function TaskPanel(props: TaskPanelProps) {
     onError: (message) => showNotification(`Tour failed: ${message}`),
   });
   const [understandingOpen, setUnderstandingOpen] = createSignal(false);
+  // A plan or document is toured on its own page; the cards above keep the
+  // tours that have no page to play on: an agent's (which can also play on a
+  // page of its own cards), a code file's, a saved one.
+  const docTour = createTaskDocTour({
+    taskName: () => props.task.name,
+    worktreePath: () => props.task.worktreePath,
+    notify: showNotification,
+  });
   const tourBranchName = () =>
     store.taskGitStatus[props.task.id]?.current_branch ?? props.task.branchName;
   const diffBaseBranch = () =>
@@ -242,6 +275,9 @@ export function TaskPanel(props: TaskPanelProps) {
   const openOrGenerateTour = () => {
     markFeatureHintSeen('change-tour');
     if (tour.stops().length === 0) return generateTour();
+    // Also opened from the card popover, outside the column's click capture;
+    // a background task's dialogs stay hidden.
+    if (!props.isActive) setActiveTask(props.task.id);
     setFinishAction(null);
     setStartTour(true);
     setDiffScrollTarget('__tour__');
@@ -267,11 +303,14 @@ export function TaskPanel(props: TaskPanelProps) {
   const understandingIdentity = createMemo(() =>
     JSON.stringify([props.task.id, props.task.projectId, props.task.worktreePath]),
   );
-  createEffect(() => {
-    void understandingIdentity();
-    understanding.reset();
-    setUnderstandingOpen(false);
-  });
+  // `on`, so that only a change of identity resets: resetting reads the tours' own state.
+  createEffect(
+    on(understandingIdentity, () => {
+      understanding.reset();
+      setUnderstandingOpen(false);
+      docTour.reset();
+    }),
+  );
   /**
    * Shows the tour the agent published through the tour_publish MCP tool. Card
    * validation lives in the renderer, so a malformed publish is reported here
@@ -349,12 +388,10 @@ export function TaskPanel(props: TaskPanelProps) {
     ),
   );
   const openPlanTour = () =>
-    startOrOpenTour({
+    docTour.request({
       kind: 'plan',
-      taskName: props.task.name,
-      worktreePath: props.task.worktreePath,
-      planContent: props.task.planContent ?? '',
       subject: planTourSubject(props.task),
+      content: props.task.planContent ?? '',
     });
   const openFileTour = (filePath: string) =>
     startOrOpenTour({
@@ -407,19 +444,16 @@ export function TaskPanel(props: TaskPanelProps) {
       openPlanTour();
       return;
     }
-    const { worktreePath, name: taskName } = props.task;
+    const taskId = props.task.id;
     void invoke<DocumentSnapshot>(IPC.ReadDocument, {
-      projectRoot: worktreePath,
+      projectRoot: props.task.worktreePath,
       documentPath: path,
     })
       .then((snapshot) => {
         if (snapshot.missing) throw new Error('the file is not in the worktree');
-        const content = snapshot.content;
-        startOrOpenTour(
-          kind === 'plan'
-            ? { kind, taskName, worktreePath, planContent: content, subject: path }
-            : { kind, taskName, worktreePath, content, subject: path },
-        );
+        // The panel may show another task by now, whose tour this file is not.
+        if (untrack(() => props.task.id) !== taskId) return;
+        docTour.request({ kind, subject: path, content: snapshot.content });
       })
       .catch((error: unknown) => showNotification(`Could not read ${path}: ${errMessage(error)}`));
   };
@@ -469,19 +503,40 @@ export function TaskPanel(props: TaskPanelProps) {
           has: (path) => changedFiles().some((file) => file.path === path),
           open: openChangedFile,
         };
+  /**
+   * An agent's finished tour can also play on a page of its own cards; a saved
+   * tour stays a record, read as cards.
+   */
+  const agentTourFocusable = () =>
+    understanding.kind() === 'agent' &&
+    !understanding.fromFile() &&
+    !understanding.loading() &&
+    understanding.tour() !== null;
+  /** One tour in two views: open, it plays on its page while that was the reader's last choice. */
+  const agentTourFocus = () => understandingOpen() && store.agentTourFocus && agentTourFocusable();
   /** The diff opens behind the tour, so the tour steps aside; reopening keeps the reader's place. */
-  const tourChangesLink = (): ChangesLink | undefined => {
+  const tourChangesLink = (stepAside: () => void): ChangesLink | undefined => {
     const link = changesLink();
     return (
       link && {
         has: link.has,
         open: (path, line) => {
-          setUnderstandingOpen(false);
+          stepAside();
           link.open(path, line);
         },
       }
     );
   };
+  const agentTourPage = createAgentTourPage({
+    controller: understanding,
+    shown: agentTourFocus,
+    onClose: () => setUnderstandingOpen(false),
+    openRef: (ref) =>
+      openTourRef(ref, {
+        changes: tourChangesLink(() => setUnderstandingOpen(false)),
+        worktreePath: props.task.worktreePath,
+      }),
+  });
   // Two-column layout kicks in once the main column is wide enough, whether
   // the task fills the window in focus mode or is a widened tile.
   // Hysteresis: enter at >=860, leave at <810. A single threshold flickers
@@ -527,6 +582,25 @@ export function TaskPanel(props: TaskPanelProps) {
     return id ? (getProject(id) ?? null) : null;
   };
 
+  // Capture, so a button that keeps its click to itself (Detach, Finish) or a
+  // context menu still brings its task forward before it opens a dialog a
+  // background task would hide. The card line and pins opt out: the switch's
+  // focus effects would pull focus off the card they open. So do links to
+  // another task, which would mark this one read on the way.
+  const activateOnClick = (event: MouseEvent) => {
+    if (event.target instanceof Element && event.target.closest('[data-keeps-task-in-background]'))
+      return;
+    activateTaskFromPointer(props.task.id);
+  };
+  onMount(() => {
+    panelRef.addEventListener('click', activateOnClick, true);
+    panelRef.addEventListener('contextmenu', activateOnClick, true);
+    onCleanup(() => {
+      panelRef.removeEventListener('click', activateOnClick, true);
+      panelRef.removeEventListener('contextmenu', activateOnClick, true);
+    });
+  });
+
   // Focus registration for this task's panels
   onMount(() => {
     const id = props.task.id;
@@ -562,7 +636,14 @@ export function TaskPanel(props: TaskPanelProps) {
       if (autoFocusTimer !== undefined) clearTimeout(autoFocusTimer);
       autoFocusTimer = setTimeout(() => {
         autoFocusTimer = undefined;
-        if (!store.focusedPanel[id] && !panelRef.contains(document.activeElement)) {
+        // A click on a link to another task activates this one on its way there,
+        // and one on a menu button activates it as the menu takes focus.
+        if (
+          props.isActive &&
+          !store.focusedPanel[id] &&
+          !panelRef.contains(document.activeElement) &&
+          !document.activeElement?.closest('[role="menu"]')
+        ) {
           if (isTaskPromptInputShown(props.task) && !isAgentChat(props.task, firstAgentId())) {
             promptRef?.focus();
           } else {
@@ -694,6 +775,8 @@ export function TaskPanel(props: TaskPanelProps) {
         />
       </div>
       <TaskSuggestionCards task={props.task} />
+      <VisualizationOfferCard task={props.task} />
+      <FinishRequestCard task={props.task} />
     </div>
   );
   const shellSectionEl = (
@@ -756,7 +839,7 @@ export function TaskPanel(props: TaskPanelProps) {
       isActive={props.isActive}
       reasoning={reasoningGraphEl()}
       mindmap={mindMapEl()}
-      understanding={understanding}
+      understanding={docTour.tour.controller}
       onTakeTour={openDocumentTour}
     />
   );
@@ -766,6 +849,7 @@ export function TaskPanel(props: TaskPanelProps) {
       agentId={firstAgentId()}
       onPlanFullscreen={() => setPlanFullscreen(true)}
       understanding={understanding}
+      planTour={docTour.tour.controller}
       onPlanTour={openPlanTour}
       onAgentTour={openAgentTour}
     />
@@ -1143,6 +1227,7 @@ export function TaskPanel(props: TaskPanelProps) {
                 <span style={{ display: 'flex', gap: '6px', 'min-width': '0' }}>
                   <button
                     class="delegation-button delegation-parent-link"
+                    data-keeps-task-in-background
                     title={`${parent().collapsed ? 'Resume and open parent' : 'Parent task'}: ${parent().name}`}
                     onClick={(event) => {
                       event.stopPropagation();
@@ -1269,7 +1354,8 @@ export function TaskPanel(props: TaskPanelProps) {
             clearTimeout(pushSuccessTimer);
           }}
           onPushDone={(success, keepOpen) => {
-            const wasHidden = finishAction() === null;
+            // A background task's open dialog is hidden too.
+            const wasHidden = finishAction() === null || !props.isActive;
             setPushing(false);
             if (success) {
               setPushSuccess(true);
@@ -1352,10 +1438,12 @@ export function TaskPanel(props: TaskPanelProps) {
         worktreePath={props.task.worktreePath}
         onTakeTour={openPlanTour}
       />
-      {/* Above the plan viewer and a fullscreen canvas, so a tour started from either stacks on top. */}
+      {/* Above the plan viewer and a fullscreen canvas, so a tour started from either stacks on top.
+          A clicked notification or an agent's tour can change the task under a tour, and a tour
+          covers the whole window, so it shows only while its task is active and keeps its place. */}
       <UnderstandingTourDialog
         tour={understanding}
-        open={understandingOpen()}
+        open={understandingOpen() && !agentTourFocus() && props.isActive}
         onClose={() => setUnderstandingOpen(false)}
         worktreePath={props.task.worktreePath}
         onReference={(reference) => {
@@ -1369,9 +1457,63 @@ export function TaskPanel(props: TaskPanelProps) {
           setUnderstandingOpen(false);
           openCanvasDocument(props.task.id, path);
         }}
-        changes={tourChangesLink()}
+        changes={tourChangesLink(() => setUnderstandingOpen(false))}
+        focusView={
+          agentTourFocusable()
+            ? { stage: 'its own page', open: () => setAgentTourFocus(true) }
+            : undefined
+        }
         zIndex={1450}
       />
+      <Show when={agentTourPage.toured() && props.isActive}>
+        <TaskTourDialog
+          host={agentTourPage}
+          onCardView={() => setAgentTourFocus(false)}
+          zIndex={1450}
+        />
+      </Show>
+      {/* One tour, two views: switching keeps its cards, answers and place. */}
+      <Show when={docTour.toured()}>
+        <Show
+          when={store.docTourCards}
+          fallback={
+            <Show when={props.isActive}>
+              <TaskTourDialog
+                host={docTour}
+                onImprove={(request) => {
+                  // The prompt lies behind the plan viewer too, when the tour was started in it.
+                  setPlanFullscreen(false);
+                  referenceTourCard(props.task.id, request);
+                }}
+                onCardView={() => setDocTourCards(true)}
+                zIndex={1450}
+              />
+            </Show>
+          }
+        >
+          {/* Closed, not unmounted, while away: the cards keep the reader's notes. */}
+          <UnderstandingTourDialog
+            tour={docTour.tour.controller}
+            open={docTour.tour.active() && props.isActive}
+            onClose={() => docTour.tour.stop()}
+            worktreePath={props.task.worktreePath}
+            onReference={(reference) => {
+              docTour.tour.stop();
+              setPlanFullscreen(false);
+              referenceTourCard(props.task.id, reference);
+            }}
+            onOpenFile={(path) => {
+              docTour.tour.stop();
+              setPlanFullscreen(false);
+              openCanvasDocument(props.task.id, path);
+            }}
+            changes={tourChangesLink(() => docTour.tour.stop())}
+            focusView={{ stage: 'the text', open: () => setDocTourCards(false) }}
+            noRework
+            zIndex={1450}
+          />
+        </Show>
+      </Show>
     </div>
   );
 }

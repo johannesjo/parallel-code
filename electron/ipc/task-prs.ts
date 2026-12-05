@@ -19,13 +19,13 @@ const OWN_REPO = '.';
  * and the PRs of its nested repositories' checked-out branches are extras.
  * A missing or logged-out `gh` propagates so callers can disable detection;
  * any other failure only loses that repository's PRs and lists it in `failedRepos`.
- * `printed.url`, a PR link the task's agent printed, stands in for a branch
- * without PRs when it belongs to the task.
+ * A branch without PRs falls back to the PRs of the names it was pushed under,
+ * then to `task.printedPrUrl`, a PR link the task's agent printed, if it belongs to the task.
  */
 export async function detectTaskPrs(
   worktreePath: string,
   branchName: string,
-  printed?: PrintedPr,
+  { printedPrUrl, baseBranch }: TaskPrHints = {},
 ): Promise<Omit<BranchPrDetectionResult, 'unavailable'>> {
   const [own, nested] = await Promise.all([
     listOpenPrUrlsForBranch(worktreePath, branchName).catch((err: unknown) => {
@@ -37,8 +37,16 @@ export async function detectTaskPrs(
       Promise.all(repos.map((repo) => nestedRepoPrs(worktreePath, repo))),
     ),
   ]);
-  const ownUrls =
-    own?.length === 0 && printed ? await printedPrOfTask(worktreePath, branchName, printed) : own;
+  let ownUrls =
+    own?.length === 0 ? await prsUnderPushedNames(worktreePath, branchName, baseBranch) : own;
+  // Also after a failed pushed-name lookup: the printed link may still prove the PR.
+  if (own?.length === 0 && !ownUrls?.length && printedPrUrl) {
+    const printedUrls = await printedPrOfTask(worktreePath, branchName, {
+      url: printedPrUrl,
+      baseBranch,
+    });
+    ownUrls = printedUrls?.length ? printedUrls : ownUrls && printedUrls;
+  }
   const [url = null, ...otherUrls] = ownUrls ?? [];
   const extras: TaskExtraPr[] = [
     ...otherUrls.map((extraUrl) => ({ url: extraUrl })),
@@ -51,8 +59,16 @@ export async function detectTaskPrs(
   return failedRepos.length > 0 ? { url, extras, failedRepos } : { url, extras };
 }
 
+/** What the app knows of the task beyond its branch. */
+export interface TaskPrHints {
+  /** A PR link the task's agent printed. */
+  printedPrUrl?: string;
+  /** The branch the task is based on. */
+  baseBranch?: string;
+}
+
 /** A PR link the task's agent printed, and the branch the task is based on. */
-export interface PrintedPr {
+interface PrintedPr {
   url: string;
   baseBranch?: string;
 }
@@ -89,13 +105,156 @@ async function printedPrOfTask(
     ref.startsWith('refs/heads/')
       ? names.has(ref.slice('refs/heads/'.length))
       : names.has(ref.split('/').slice(3).join('/'));
-  if (refs.includes(`refs/heads/${branchName}`) && refs.every(isCopy)) return [prUrl];
+  if (refs.includes(`refs/heads/${branchName}`) && refs.every(isCopy)) {
+    try {
+      if (await madeByBranch(worktreePath, `refs/heads/${branchName}`, pr.headRefOid))
+        return [prUrl];
+    } catch (err) {
+      console.warn('[pr-checks] could not read the task branch reflog:', err);
+      return null;
+    }
+    return notOwn('the task branch did not make its head', { prUrl, branchName });
+  }
   return notOwn('other branches hold its head', {
     prUrl,
     branchName,
     headRefName: pr.headRefName,
     refs,
   });
+}
+
+/**
+ * Open PRs of the task branch pushed under another name, as in
+ * `git push origin HEAD:2026-12-02-fix-login` for repositories that dictate branch names.
+ * Found locally from the remote branches at the task's tip, so it costs GitHub
+ * nothing when there are none. Null when they could not be listed, so it is retried.
+ */
+async function prsUnderPushedNames(
+  worktreePath: string,
+  branchName: string,
+  baseBranch: string | undefined,
+): Promise<string[] | null> {
+  let names: string[];
+  try {
+    names = await pushedNames(worktreePath, branchName, baseBranch);
+  } catch (err) {
+    console.warn('[pr-checks] could not list the names the task branch was pushed under:', err);
+    return null;
+  }
+  const listed = await Promise.all(
+    // Fork owners and the head name are still checked per name.
+    names.map((name) =>
+      listOpenPrUrlsForBranch(worktreePath, name).catch((err: unknown) => {
+        if (isGhUnavailable(err)) throw err;
+        console.warn('[pr-checks] PR lookup of a pushed name failed:', name, err);
+        return null;
+      }),
+    ),
+  );
+  if (listed.includes(null)) return null;
+  return [...new Set(listed.flatMap((urls) => urls ?? []))];
+}
+
+/**
+ * Names of remote branches at the task's tip other than its own, base and main.
+ * None unless only copies of the task branch hold the tip: a task without
+ * commits of its own shares it with its base and must not take another branch's PR.
+ * shortcut: sub-task branches built on the tip block it too, so such a task's PR
+ * is missed — telling them apart needs the base's tip compared with the task's.
+ */
+async function pushedNames(
+  worktreePath: string,
+  branchName: string,
+  baseBranch: string | undefined,
+): Promise<string[]> {
+  const ownRef = `refs/heads/${branchName}`;
+  // No line, not an error, when the task branch is gone. The pattern also
+  // matches refs below it, hence the exact name.
+  const tip = (
+    await gitLines(worktreePath, ['for-each-ref', '--format=%(refname) %(objectname)', ownRef])
+  )
+    .find((line) => line.startsWith(`${ownRef} `))
+    ?.slice(ownRef.length + 1);
+  if (!tip) return [];
+  const remoteRefs = await gitLines(worktreePath, [
+    'for-each-ref',
+    '--points-at',
+    tip,
+    '--format=%(refname)',
+    'refs/remotes',
+  ]);
+  const others = (skip: (string | undefined)[]) =>
+    new Set(remoteRefs.map(remoteBranchName).filter((name) => !skip.includes(name)));
+  if (others([branchName, 'HEAD']).size === 0) return [];
+  // A base given as a remote branch such as `origin/release` is `release` on every remote.
+  const remotes = new Set(remoteRefs.map((ref) => ref.split('/')[2]));
+  const baseRemote = baseBranch?.split('/')[0];
+  const baseName =
+    baseRemote && remotes.has(baseRemote) ? baseBranch?.slice(baseRemote.length + 1) : undefined;
+  const names = others([
+    branchName,
+    'HEAD',
+    baseBranch,
+    baseName,
+    await getMainBranch(worktreePath),
+  ]);
+  if (names.size === 0) return [];
+  const holders = await gitLines(worktreePath, [
+    'for-each-ref',
+    '--contains',
+    tip,
+    '--format=%(refname)',
+    'refs/heads',
+    'refs/remotes',
+  ]);
+  // Other local branches never count: a coordinator's branch would pass as a copy
+  // of a child without commits whenever the child's base is unknown.
+  const isCopy = (ref: string) =>
+    ref === ownRef ||
+    (ref.startsWith('refs/remotes/') &&
+      (names.has(remoteBranchName(ref)) || remoteBranchName(ref) === branchName));
+  if (!holders.every(isCopy)) return [];
+  return (await madeByBranch(worktreePath, ownRef, tip)) ? [...names] : [];
+}
+
+/**
+ * Whether the branch made `sha` itself, as its reflog shows: by a commit, an
+ * amend, a merge it made or a rebase of its own commits. Not by its creation,
+ * a reset, a fast-forward or a local push or fetch, which leave a task without
+ * commits of its own on a shared branch that only copies may hold when no local
+ * branch of that name exists.
+ * shortcut: fails closed when the branch's reflog lacks the entry – expired (90 days
+ * by default), reflogs off, or the branch re-created from its pushed copy; a
+ * merge-base check against the remote branches would not depend on the reflog.
+ */
+async function madeByBranch(worktreePath: string, ownRef: string, sha: string): Promise<boolean> {
+  const entries = await gitLines(worktreePath, ['reflog', 'show', '--format=%H%x00%gs', ownRef]);
+  return entries.some((entry) => {
+    const [entrySha, subject = ''] = entry.split('\0');
+    return entrySha === sha && makesCommit(subject, sha);
+  });
+}
+
+/** Whether a reflog entry moving a branch to `sha` made that commit. */
+function makesCommit(subject: string, sha: string): boolean {
+  // `branch: Created from …`, `branch: Reset to …`, `reset: moving to …`.
+  if (!subject || /^branch:/i.test(subject) || subject.startsWith('reset:')) return false;
+  // `push` for `git push . origin/develop:task/x`, `fetch . …: storing ref`.
+  if (/^(push|fetch)\b/.test(subject)) return false;
+  // `pull: Fast-forward`, `merge origin/develop: Fast-forward`, `cherry-pick: fast-forward`.
+  if (/: fast-forward$/i.test(subject)) return false;
+  // A rebase with no commits of its own lands on the commit it rebased onto.
+  return /\bonto ([0-9a-f]+)$/.exec(subject)?.[1] !== sha;
+}
+
+/** `name` of `refs/remotes/<remote>/<name>`. */
+function remoteBranchName(ref: string): string {
+  return ref.split('/').slice(3).join('/');
+}
+
+async function gitLines(worktreePath: string, args: string[]): Promise<string[]> {
+  const { stdout } = await exec('git', args, { cwd: worktreePath, maxBuffer: MAX_BUFFER });
+  return stdout.split('\n').filter(Boolean);
 }
 
 /** No PR for the task; logged so a PR that still goes undetected shows why. */

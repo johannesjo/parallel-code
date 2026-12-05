@@ -333,6 +333,21 @@ describe('task removal beside the board', () => {
     expect(state().boardPeek).toBe(true);
   });
 
+  it('closes the task beside the Visualizations view when that task goes, not another', () => {
+    Object.assign(state(), { showVisualizations: true, vizSidePanel: true });
+    forgetTask('other', []);
+    expect(state().vizSidePanel).toBe(true);
+    forgetTask('shown', []);
+    expect(state().vizSidePanel).toBe(false);
+  });
+
+  it('closes the task beside the Visualizations view when that task is archived', async () => {
+    Object.assign(state(), { showVisualizations: true, vizSidePanel: true });
+    await collapseTask('shown');
+    expect(state().activeTaskId).toBe('other');
+    expect(state().vizSidePanel).toBe(false);
+  });
+
   it('keeps suggestions the user never answered as board ideas', () => {
     const suggestion = { id: 'suggestion_ab12cd34', createdAt: 1, tldr: 'Why.' };
     Object.assign(mockTasks.shown, {
@@ -2760,6 +2775,19 @@ describe('Super Productivity completion wiring', () => {
     await mergeTask('task-1', { cleanup: false });
     expect(armSpCompletion).not.toHaveBeenCalled();
     expect(fireSpCompletion).not.toHaveBeenCalled();
+  });
+
+  it('drops the agent’s finish request once a merge that keeps the task lands', async () => {
+    const finishRequest = {
+      closes: [],
+      followUps: [],
+      userApproved: true,
+      headSha: 'abc1234def5678',
+      requestedAt: 1,
+    };
+    mockTasks['task-1'] = { ...worktreeTask(), finishRequest };
+    await mergeTask('task-1', { cleanup: false });
+    expect(mockTasks['task-1'].finishRequest).toBeUndefined();
   });
 
   it('closeTask fires on removal but never arms by itself (project removal relies on this)', async () => {

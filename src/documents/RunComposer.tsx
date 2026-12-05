@@ -64,7 +64,7 @@ function wholeDocumentSelection(blocks: DocumentBlock[]): DocumentSelection {
   };
 }
 
-/** Opens only after a passage action, with one reviewed suggestion as the default. */
+/** Rewrites a passage or the document, with one proposal to review by default. */
 export function RunComposer(props: RunComposerProps) {
   let textareaRef: HTMLTextAreaElement | undefined;
   const draft = untrack(() => documentStore.composerDraft);
@@ -410,18 +410,32 @@ export function RunComposer(props: RunComposerProps) {
     return total() > MAX_DOCUMENT_CANDIDATES ? `Max ${MAX_DOCUMENT_CANDIDATES} candidates.` : '';
   };
 
+  const passageLabel = () => {
+    const s = selection();
+    if (s.startBlock !== s.endBlock) return 'Selected passage';
+    return props.blocks[s.startBlock]?.type === 'paragraph'
+      ? 'Selected paragraph'
+      : 'Selected block';
+  };
+
   const scopeLabel = () => {
     const s = selection();
-    if (s.wholeDocument) return isTask() ? 'Whole document' : 'Choose a passage';
+    if (s.wholeDocument) return 'Choose a passage';
     const lines =
       s.startLine === s.endLine ? `line ${s.startLine}` : `lines ${s.startLine}–${s.endLine}`;
-    const label =
-      s.startBlock === s.endBlock
-        ? props.blocks[s.startBlock]?.type === 'paragraph'
-          ? 'Selected paragraph'
-          : 'Selected block'
-        : 'Selected passage';
-    return `${label} · ${s.heading ?? lines}`;
+    return `${passageLabel()} · ${s.heading ?? lines}`;
+  };
+
+  const rewriteTitle = () => {
+    if (!hasPassage()) return 'Rewrite whole document';
+    const heading = selection().heading;
+    return heading ? `Rewrite “${heading}”` : `Rewrite ${passageLabel().toLowerCase()}`;
+  };
+
+  const rewriteAction = () => {
+    if (!oneshot()) return sending() ? 'Sending…' : 'Apply directly';
+    if (documentStore.dispatching) return 'Starting…';
+    return total() > 1 ? 'Generate proposals' : 'Generate proposal';
   };
 
   return (
@@ -434,12 +448,13 @@ export function RunComposer(props: RunComposerProps) {
           ? 'Add comment'
           : mode() === 'question'
             ? 'Ask about this passage'
-            : 'Rewrite'
+            : rewriteTitle()
       }
       classList={{
         'is-scoped': hasPassage(),
         'is-fresh': fresh(),
         'is-note': mode() === 'note',
+        'is-rewrite': isTask(),
         'has-note-status': mode() === 'note' && (noteSaving() || noteSaveFailed()),
       }}
       onFocusOut={handleFocusOut}
@@ -455,13 +470,16 @@ export function RunComposer(props: RunComposerProps) {
       {/* A comment has no title row: its close button and save status sit over
           the field's corner, so the box is little more than the field. */}
       <div class="docws-composer-head">
-        <Show when={mode() !== 'note'}>
-          <span class="docws-composer-title">{mode() === 'question' ? 'Ask' : 'Rewrite'}</span>
-        </Show>
-        <Show when={mode() !== 'note' && !hasPassage()}>
-          <span class="docws-composer-scope" title={scopeLabel()}>
-            {scopeLabel()}
+        <Show when={isTask()}>
+          <span class="docws-composer-title" title={rewriteTitle()}>
+            {rewriteTitle()}
           </span>
+        </Show>
+        <Show when={mode() === 'question'}>
+          <span class="docws-composer-title">Ask</span>
+          <Show when={!hasPassage()}>
+            <span class="docws-composer-scope">{scopeLabel()}</span>
+          </Show>
         </Show>
         <Show when={mode() === 'note'}>
           <span class="docws-note-status" role="status">
@@ -512,7 +530,8 @@ export function RunComposer(props: RunComposerProps) {
               : 'What should change in this document?'
             : mode() === 'question'
               ? 'What would you like to know?'
-              : 'Add a comment…'
+              : // Close, Esc, a click away and Ctrl/Cmd+Enter all keep it; say so once.
+                'Add a comment… saved when you click away'
         }
         value={instruction()}
         onInput={(e) => {
@@ -524,11 +543,54 @@ export function RunComposer(props: RunComposerProps) {
           });
         }}
       />
-      <Show when={oneshot()}>
+      <Show when={isTask()}>
         <details class="docws-proposal-options">
-          <summary>
-            Options · {total()} suggestion{total() === 1 ? '' : 's'}
-          </summary>
+          <summary>Options</summary>
+          <div class="docws-composer-option-row">
+            <span class="docws-tabs" role="group" aria-label="After rewriting">
+              <button
+                type="button"
+                class="docws-tab"
+                aria-pressed={oneshot()}
+                title="Draft proposals to review before anything changes"
+                onClick={() => changeMode('proposals')}
+              >
+                Review first
+              </button>
+              <button
+                type="button"
+                class="docws-tab"
+                aria-pressed={!oneshot()}
+                title="Send the instruction to the agent, which edits the document"
+                onClick={() => changeMode('task')}
+              >
+                Apply directly
+              </button>
+            </span>
+            <Show when={oneshot()}>
+              {/* Bare numbers beside "Review first" read as steps, not a count. */}
+              <span class="docws-option-group">
+                {/* The group below carries the same name for screen readers. */}
+                <span aria-hidden="true">Proposals</span>
+                <span class="docws-tabs" role="group" aria-label="Proposals">
+                  <For each={[1, 2, 3]}>
+                    {(n) => (
+                      <button
+                        type="button"
+                        class="docws-tab"
+                        aria-pressed={alternatives() === n}
+                        aria-label={n === 1 ? '1 proposal' : `Compare ${n} alternatives`}
+                        title={n === 1 ? 'One proposal' : `Compare ${n} alternatives`}
+                        onClick={() => setAlternatives(n)}
+                      >
+                        {n}
+                      </button>
+                    )}
+                  </For>
+                </span>
+              </span>
+            </Show>
+          </div>
           <Show when={oneshot()}>
             <Show when={!compare()}>
               <label class="docws-option-field">
@@ -675,43 +737,6 @@ export function RunComposer(props: RunComposerProps) {
           <Show when={hint()}>
             <span class="docws-composer-hint">{hint()}</span>
           </Show>
-          <span class="docws-tabs" role="group" aria-label="After rewriting">
-            <button
-              type="button"
-              class="docws-tab"
-              aria-pressed={oneshot()}
-              title="Draft proposals to review before anything changes"
-              onClick={() => changeMode('proposals')}
-            >
-              Review first
-            </button>
-            <button
-              type="button"
-              class="docws-tab"
-              aria-pressed={!oneshot()}
-              title="Send the instruction to the agent, which edits the document"
-              onClick={() => changeMode('task')}
-            >
-              Apply directly
-            </button>
-          </span>
-          <Show when={oneshot()}>
-            <span class="docws-tabs" role="group" aria-label="Alternatives">
-              <For each={[1, 2, 3]}>
-                {(n) => (
-                  <button
-                    type="button"
-                    class="docws-tab"
-                    aria-pressed={alternatives() === n}
-                    title={n === 1 ? 'One proposal' : `Compare ${n} alternatives`}
-                    onClick={() => setAlternatives(n)}
-                  >
-                    {n}
-                  </button>
-                )}
-              </For>
-            </span>
-          </Show>
           <button
             type="button"
             class="docws-btn docws-btn-sm docws-btn-primary"
@@ -722,7 +747,7 @@ export function RunComposer(props: RunComposerProps) {
             <Show when={oneshot()} fallback={<SendIcon size={12} />}>
               <SparkleIcon size={12} />
             </Show>
-            {documentStore.dispatching ? 'Starting…' : 'Rewrite'}
+            {rewriteAction()}
           </button>
         </div>
       </Show>

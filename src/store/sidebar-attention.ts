@@ -61,7 +61,7 @@ function askingAgentLabel(
   return task.shellAgentIds.length > 1 ? `Shell ${shellIndex + 1}` : 'Shell';
 }
 
-type TaskReason = Omit<AttentionEntry, 'changes'>;
+export type TaskReason = Omit<AttentionEntry, 'changes'>;
 
 function taskAttentionEntries(taskId: string): TaskReason[] {
   const task = store.tasks[taskId];
@@ -142,6 +142,24 @@ function taskAttentionEntries(taskId: string): TaskReason[] {
   return entries;
 }
 
+/** How soon a reason needs the user: an agent blocked on a question first, reviews last. */
+function attentionRank(entry: { kind: AttentionEntry['kind'] }): number {
+  return entry.kind === 'question' ? 0 : entry.kind === 'review' ? 2 : 1;
+}
+
+/** The tray's order: by rank, and the newest question first. */
+function byUrgency(a: TaskReason, b: TaskReason): number {
+  return (
+    attentionRank(a) - attentionRank(b) ||
+    (a.kind === 'question' && b.kind === 'question' ? (b.since ?? 0) - (a.since ?? 0) : 0)
+  );
+}
+
+/** The task's first reason in the Needs you tray, ranked as the tray ranks them. */
+export function mostPressingAttention(taskId: string): TaskReason | undefined {
+  return taskAttentionEntries(taskId).sort(byUrgency)[0];
+}
+
 /** The task has at least one entry in the Needs you tray. */
 export function hasTrayEntry(taskId: string): boolean {
   return taskAttentionEntries(taskId).length > 0;
@@ -162,13 +180,7 @@ export function computeAttentionEntries(): AttentionEntry[] {
       }));
     },
   );
-  const rank = (entry: AttentionEntry) =>
-    entry.kind === 'question' ? 0 : entry.kind === 'review' ? 2 : 1;
-  return entries.sort(
-    (a, b) =>
-      rank(a) - rank(b) ||
-      (a.kind === 'question' && b.kind === 'question' ? (b.since ?? 0) - (a.since ?? 0) : 0),
-  );
+  return entries.sort(byUrgency);
 }
 
 /** Count child tasks once even when they have several reasons; launches have no child yet. */

@@ -91,7 +91,9 @@ describe('RunComposer draft mode', () => {
       render(() => <RunComposer selection={passage} blocks={blocks} onClose={onClose} />, host),
     );
 
-    expect(host.querySelector('.docws-composer-title')?.textContent).toBe('Rewrite');
+    expect(host.querySelector('.docws-composer-title')?.textContent).toBe(
+      'Rewrite selected paragraph',
+    );
     expect(host.querySelector('[role="tablist"]')).toBeNull();
     host.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click();
 
@@ -106,7 +108,7 @@ describe('RunComposer draft mode', () => {
     );
 
     expect(host.querySelector('[aria-label="Close"]')).not.toBeNull();
-    expect(host.textContent).toContain('Whole document');
+    expect(host.textContent).toContain('Rewrite whole document');
   });
 });
 

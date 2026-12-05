@@ -156,6 +156,8 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
   const importBlockedReason = () => {
     if (loading() || importing() || !props.project) return undefined;
     if (!selectedAgent()) return 'Choose an agent first';
+    // With nothing to select, the empty list or the scan error says why.
+    if (visibleCandidates().length === 0) return undefined;
     if (!visibleCandidates().some((candidate) => selectedPaths().has(candidate.path)))
       return 'Select at least one worktree';
     return undefined;
@@ -407,7 +409,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
           </Show>
         </div>
 
-        <DialogFooter error={error()} note={importBlockedReason()}>
+        <DialogFooter error={error()} note={importBlockedReason()} noteBlocks>
           <button
             type="button"
             class="btn-secondary"

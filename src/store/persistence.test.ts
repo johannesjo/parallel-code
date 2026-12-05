@@ -575,6 +575,40 @@ describe('background verify persistence', () => {
     expect(JSON.parse(lastCall[1].json).tasks['task-1'].finishItems).toEqual(finishItems);
   });
 
+  it("keeps the agent's finish request across a restart and drops a malformed one", async () => {
+    const def = agentDef();
+    const finishRequest = {
+      closes: [12],
+      followUps: [],
+      userApproved: true,
+      headSha: 'abc1234def',
+      requestedAt: 5,
+    };
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        {},
+        {
+          'task-1': { ...persistedTask(def), finishRequest },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            branchName: 'task/task-2',
+            worktreePath: '/repo/.worktrees/task-2',
+            finishRequest: { ...finishRequest, headSha: 'not a sha' },
+          },
+        },
+      ),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].finishRequest).toEqual(finishRequest);
+    expect(store.tasks['task-2'].finishRequest).toBeUndefined();
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).tasks['task-1'].finishRequest).toEqual(finishRequest);
+  });
+
   it.each([
     [false, false],
     [true, undefined],
@@ -583,6 +617,17 @@ describe('background verify persistence', () => {
     mockInvoke.mockResolvedValueOnce(stateWith({ verifyAutoRun: stored }, {}));
     await loadState();
     expect(store.projects[0].verifyAutoRun).toBe(loaded);
+  });
+
+  it('drops the removed autoMergeOnVerify setting on load', async () => {
+    mockInvoke.mockResolvedValueOnce(stateWith({ autoMergeOnVerify: true }, {}));
+    await loadState();
+    expect(store.projects[0]).not.toHaveProperty('autoMergeOnVerify');
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).projects[0]).not.toHaveProperty('autoMergeOnVerify');
   });
 
   it('loads a package saved with the removed claim, review and flag fields, then drops them', async () => {
@@ -1312,8 +1357,14 @@ describe('PR URL persistence', () => {
           'task-1': {
             ...persistedTask(def),
             prBabysit: { attempts: 2, lastSentSha: 'abc', stalled: true },
+            autoBabysatPrs: ['https://github.com/a/b/pull/1', 7, ''],
           },
-          'task-2': { ...persistedTask(def), id: 'task-2', prBabysit: { attempts: 'x' } },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            prBabysit: { attempts: 'x' },
+            autoBabysatPrs: 'nope',
+          },
           'task-3': { ...persistedTask(def), id: 'task-3' },
         },
         activeTaskId: 'task-1',
@@ -1330,6 +1381,8 @@ describe('PR URL persistence', () => {
     });
     expect(store.tasks['task-2'].prBabysit).toEqual({ attempts: 0 });
     expect(store.tasks['task-3'].prBabysit).toBeUndefined();
+    expect(store.tasks['task-1'].autoBabysatPrs).toEqual(['https://github.com/a/b/pull/1']);
+    expect(store.tasks['task-2'].autoBabysatPrs).toBeUndefined();
   });
 });
 
@@ -2296,6 +2349,30 @@ describe('feature tips persistence', () => {
     expect(saved.taskIdeas).toEqual([idea]);
     expect(saved.lastIdeaProjectId).toBe('p1');
   });
+
+  it('round-trips the user’s visualizations with their permission, and drops malformed ones', async () => {
+    const page = { id: 'v1', name: 'Farm', html: '<p>farm</p>', grantedDigest: 'abc123' };
+    mockInvoke.mockResolvedValueOnce(
+      stateJson({
+        visualizations: [page, { id: 'v2', name: 'No page' }],
+        activeVisualizationId: 'v1',
+      }),
+    );
+    await loadState();
+    expect(store.visualizations).toEqual([page]);
+    expect(store.activeVisualizationId).toBe('v1');
+    const saved = await lastSaved();
+    expect(saved.visualizations).toEqual([page]);
+    expect(saved.activeVisualizationId).toBe('v1');
+  });
+
+  it('starts with no visualizations of the user’s own when none were saved', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({}));
+    await loadState();
+    expect(store.visualizations).toEqual([]);
+    expect(store.activeVisualizationId).toBeNull();
+    expect((await lastSaved()).visualizations).toBeUndefined();
+  });
 });
 
 describe('code Q&A model persistence', () => {
@@ -2389,6 +2466,17 @@ describe('code Q&A model persistence', () => {
     expect((await lastSaved()).modelTaskNames).toBe(true);
   });
 
+  it('keeps auto-babysit off unless it was explicitly enabled', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({ autoBabysit: 'yes' }));
+    await loadState();
+    expect(store.autoBabysit).toBe(false);
+
+    mockInvoke.mockResolvedValueOnce(stateJson({ autoBabysit: true }));
+    await loadState();
+    expect(store.autoBabysit).toBe(true);
+    expect((await lastSaved()).autoBabysit).toBe(true);
+  });
+
   it('remembers hidden plan card details and shows them otherwise', async () => {
     mockInvoke.mockResolvedValueOnce(stateJson({ kanbanHideDetails: 'yes' }));
     await loadState();
@@ -2398,6 +2486,22 @@ describe('code Q&A model persistence', () => {
     await loadState();
     expect(store.kanbanHideDetails).toBe(true);
     expect((await lastSaved()).kanbanHideDetails).toBe(true);
+  });
+
+  it('remembers which view each kind of tour was switched to', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({ docTourCards: 'yes', agentTourFocus: 'on' }));
+    await loadState();
+    // Unset or malformed, a plan plays on its text and an agent's tour as cards.
+    expect(store.docTourCards).toBe(false);
+    expect(store.agentTourFocus).toBe(false);
+
+    mockInvoke.mockResolvedValueOnce(stateJson({ docTourCards: true, agentTourFocus: true }));
+    await loadState();
+    expect(store.docTourCards).toBe(true);
+    expect(store.agentTourFocus).toBe(true);
+    const saved = await lastSaved();
+    expect(saved.docTourCards).toBe(true);
+    expect(saved.agentTourFocus).toBe(true);
   });
 
   it('keeps a chosen naming model and falls back to Haiku for an unknown one', async () => {

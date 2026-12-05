@@ -242,6 +242,7 @@ export function SubTaskStrip(props: SubTaskStripProps) {
                     <li class="subtask-strip-item">
                       <button
                         class="subtask-chip"
+                        data-keeps-task-in-background
                         onClick={(e) => {
                           e.stopPropagation();
                           activateTaskFromPointer(task.id);

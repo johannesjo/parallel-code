@@ -1,4 +1,4 @@
-import { For, Show, createResource, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createMemo, createResource, createSignal, onCleanup } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { confirm } from '../lib/dialog';
@@ -23,12 +23,30 @@ function EntryDetail(props: {
 }) {
   const [mode, setMode] = createSignal<'diff' | 'version'>('diff');
   const root = () => project()?.path ?? '';
+  // Revert undoes the commit in every file it touched, so the preview offers
+  // each of them, not only the open document.
+  const [files] = createResource(
+    () => ({ projectRoot: root(), sha: props.entry.sha }),
+    (args) => invoke<string[]>(IPC.GetDocumentCommitFiles, args),
+  );
+  const fileList = () => (files.state === 'ready' ? files() : []);
+  const [picked, setPicked] = createSignal<string | null>(null);
+  // A memo, so the diff below is not fetched again when the list arrives and
+  // still starts with the document already shown.
+  const shownFile = createMemo(() => {
+    const list = fileList();
+    return (
+      picked() ??
+      (list.length === 0 || list.includes(props.documentPath) ? props.documentPath : list[0])
+    );
+  });
+  const otherFiles = () => fileList().some((f) => f !== props.documentPath);
   const [diff] = createResource(
     () => ({
       projectRoot: root(),
       from: `${props.entry.sha}^`,
       to: props.entry.sha,
-      documentPath: props.documentPath,
+      documentPath: shownFile(),
     }),
     (args) => invoke<string>(IPC.GetDocumentDiff, args),
   );
@@ -44,13 +62,10 @@ function EntryDetail(props: {
   const trailerEntries = () => Object.entries(props.entry.trailers);
 
   async function revert() {
-    const ok = await confirm(
-      `Revert "${props.entry.subject}"? This adds a new commit that undoes it.`,
-      {
-        okLabel: 'Revert',
-        kind: 'warning',
-      },
-    );
+    const ok = await confirm(revertQuestion(props.entry.subject, fileList()), {
+      okLabel: 'Revert',
+      kind: 'warning',
+    });
     if (!ok) return;
     if (await revertDocumentCommit(props.entry.sha)) props.onReverted();
   }
@@ -82,7 +97,12 @@ function EntryDetail(props: {
         <div class="docws-history-meta">
           <span>{props.entry.shortSha}</span>
           <span>{props.entry.author}</span>
-          <span>{new Date(props.entry.timestamp * 1000).toLocaleString()}</span>
+          <span>
+            {new Date(props.entry.timestamp * 1000).toLocaleString(undefined, {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            })}
+          </span>
           <span class="docws-badge">
             {props.entry.manual ? 'manual' : props.entry.trailers.Agent}
           </span>
@@ -102,10 +122,43 @@ function EntryDetail(props: {
             </For>
           </dl>
         </Show>
+        <Show when={otherFiles()}>
+          <div class="docws-history-files">
+            <span>
+              {fileList().length === 1
+                ? 'Changed 1 file'
+                : `Changed ${fileList().length} files; Revert undoes all of them`}
+            </span>
+            <span class="docws-tabs" role="tablist" aria-label="Changed files">
+              <For each={fileList()}>
+                {(file) => (
+                  <button
+                    type="button"
+                    role="tab"
+                    class="docws-tab"
+                    aria-selected={mode() === 'diff' && shownFile() === file}
+                    onClick={() => {
+                      setPicked(file);
+                      setMode('diff');
+                    }}
+                  >
+                    {file}
+                  </button>
+                )}
+              </For>
+            </span>
+          </div>
+        </Show>
+        <Show when={files.error}>
+          <div class="docws-error">{errMessage(files.error)}</div>
+        </Show>
         <div class="docws-run-actions">
           <button
             type="button"
-            class="docws-btn docws-btn-sm docws-btn-danger"
+            class="docws-btn docws-btn-sm docws-btn-quiet-danger"
+            // The confirmation names the files it changes, so it waits for the
+            // list; a list that cannot be read leaves the plain question.
+            disabled={files.loading}
             onClick={() => void revert()}
           >
             <UndoIcon size={12} />
@@ -146,6 +199,14 @@ function EntryDetail(props: {
       </div>
     </div>
   );
+}
+
+/** The revert confirmation, naming every file the revert changes. */
+function revertQuestion(subject: string, files: string[]): string {
+  const ask = `Revert "${subject}"? This adds a new commit that undoes`;
+  if (files.length === 0) return `${ask} it.`;
+  if (files.length === 1) return `${ask} its change to ${files[0]}.`;
+  return `${ask} its changes to all ${files.length} files:\n\n${files.join('\n')}`;
 }
 
 /** `git log` for the document with the Parallel trailers parsed into prose. */

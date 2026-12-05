@@ -19,6 +19,7 @@ import { storeCardRun } from './card-values';
 import { enabledCards } from './cards';
 import { store } from './core';
 import { isLiveTask, noteCodeFingerprint, readTaskDiff } from './task-diff';
+import { areTaskAgentsSettled } from './taskStatus';
 import type { Task } from './types';
 
 /** Enough of a run's output to see why it failed; the card keeps no more. */
@@ -143,13 +144,18 @@ export async function runCheckCard(
  * this diff and nothing changed under it: checks can take minutes, so an
  * automatic run repeats none of that work.
  */
-async function runUnlessCurrent(taskId: string, cardId: string, rawDiff?: string): Promise<void> {
+async function runUnlessCurrent(
+  taskId: string,
+  cardId: string,
+  trigger: 'finish' | 'after-turn',
+  rawDiff?: string,
+): Promise<void> {
   const task = store.tasks[taskId];
   const card = store.cardDefinitions.find((entry) => entry.id === cardId);
   const check = cardCheck(taskId, cardId);
   if (!isLiveTask(task) || !card || !check || getCheckCardRun(taskId, cardId).running) return;
   const diff = rawDiff ?? (await readTaskDiff(task));
-  if (diff === undefined) return;
+  if (diff === undefined || (trigger === 'after-turn' && !areTaskAgentsSettled(taskId))) return;
   const run = getCheckCardRun(taskId, cardId);
   // Only a worktree's branch diff shows every edit: without git it reads as '', and in a
   // direct task it holds only uncommitted changes, so a committed edit would not show.
@@ -175,11 +181,11 @@ function checkCardsFor(taskId: string, triggers: readonly CheckTrigger[]): strin
 /** When Finish opens: cards set to run then, and those that run after each turn as well. */
 export async function runFinishCheckCards(taskId: string): Promise<void> {
   const ids = checkCardsFor(taskId, ['finish', 'after-turn']);
-  await Promise.all(ids.map((cardId) => runUnlessCurrent(taskId, cardId)));
+  await Promise.all(ids.map((cardId) => runUnlessCurrent(taskId, cardId, 'finish')));
 }
 
 /** After a settled turn, from the diff the fingerprint tracker read for it. */
 export async function runAfterTurnCheckCards(taskId: string, rawDiff?: string): Promise<void> {
   const ids = checkCardsFor(taskId, ['after-turn']);
-  await Promise.all(ids.map((cardId) => runUnlessCurrent(taskId, cardId, rawDiff)));
+  await Promise.all(ids.map((cardId) => runUnlessCurrent(taskId, cardId, 'after-turn', rawDiff)));
 }

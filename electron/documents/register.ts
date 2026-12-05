@@ -21,6 +21,7 @@ import {
   getDocumentAtCommit,
   getDocumentDiff,
   getDocumentHistory,
+  getDocumentCommitFiles,
   listDocumentRuns,
   readDocumentSnapshot,
   rejectDocumentRun,
@@ -52,6 +53,8 @@ import {
   saveAnnotation,
   stopAllAsks,
 } from './annotations.js';
+import { readTourNotes, saveTourNotes } from './tour-notes.js';
+import { documentCodeFolder } from './code-folder.js';
 
 type IpcArgs = Record<string, unknown>;
 
@@ -189,6 +192,10 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
     return getDocumentDiff(projectRoot, from, to, validateDocumentPath(args.documentPath));
   });
 
+  ipcMain.handle(IPC.GetDocumentCommitFiles, (_e, args) => {
+    return getDocumentCommitFiles(projectRootArg(args), validateSha(args.sha));
+  });
+
   ipcMain.handle(IPC.RevertDocumentCommit, (_e, args) => {
     return revertDocumentCommit(projectRootArg(args), validateSha(args.sha));
   });
@@ -226,6 +233,21 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
       command: args.command,
       envFile: args.envFile,
     });
+  });
+
+  // --- Tour notes ---
+  ipcMain.handle(IPC.LoadDocumentTourNotes, (_e, args) => {
+    return readTourNotes(projectRootArg(args), args.documentPath);
+  });
+
+  ipcMain.handle(IPC.SaveDocumentTourNotes, (_e, args) => {
+    return saveTourNotes(projectRootArg(args), args.documentPath, args.saved);
+  });
+
+  ipcMain.handle(IPC.DocumentCodeFolder, (_e, args) => {
+    const { quickEditSource } = args;
+    if (quickEditSource !== undefined) validatePath(quickEditSource, 'quickEditSource');
+    return documentCodeFolder(projectRootArg(args), quickEditSource as string | undefined);
   });
 }
 

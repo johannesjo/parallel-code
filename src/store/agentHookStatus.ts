@@ -4,6 +4,7 @@ import {
   AGENT_HOOK_STALE_MS,
   isAgentActivityObservation,
   isAgentActivitySnapshot,
+  terminalPermissionAnswer,
   transitionAgentHookStatus,
   type AgentActivityObservation,
   type AgentActivitySnapshot,
@@ -68,47 +69,9 @@ const TOOL_EVENTS: ReadonlySet<string> = new Set([
 ]);
 const ESC = '\x1b';
 const CTRL_C = '\x03';
-/** Enter in its terminal spellings (incl. kitty keyboard protocol) plus the digit shortcuts of Claude's dialogs. */
-const ANSWER_INPUTS: ReadonlySet<string> = new Set([
-  '\r',
-  '\n',
-  '\r\n',
-  '\x1b[13u',
-  '\x1b[13;1u',
-  ...'123456789',
-]);
-/** The letters a Codex approval dialog also takes, by the tool it asks about: yes,
- *  and that dialog's own "don't ask again". Codex ignores any other letter and keeps
- *  asking. A decline needs no inference, since Codex reports it as an interrupt. */
-const CODEX_ANSWER_LETTERS: ReadonlyMap<string, string> = new Map([
-  ['Bash', 'yp'],
-  ['apply_patch', 'ya'],
-]);
-/** A left-button release as an SGR mouse report (`ESC [ < 0 ; col ; row m`, 1-based):
- *  Claude Code turns on mouse reporting, so clicking a dialog option answers it. */
-// eslint-disable-next-line no-control-regex -- matches the terminal's escape sequence
-const LEFT_CLICK_RELEASE = /^\x1b\[<0;\d+;(\d+)m$/;
-/** The option the dialog's cursor is on: `❯ 1. Yes`. A numbered list in the
- *  transcript has no cursor. */
-const CURSOR_OPTION_LINE = /^\s*[❯›]\s*\d+\.\s/;
-
-/** True when `data` releases a left click on the dialog's selected option, the one
- *  case verified against real Claude. A click elsewhere, e.g. to focus the terminal,
- *  must not dismiss a waiting prompt. */
-function isOptionClick(data: string, lineAt: (row: number) => string): boolean {
-  const row = LEFT_CLICK_RELEASE.exec(data)?.[1];
-  return row !== undefined && CURSOR_OPTION_LINE.test(lineAt(Number(row)));
-}
 
 function isCodexAgent(agentId: string): boolean {
   return store.agents?.[agentId]?.def?.command?.split('/').pop() === 'codex';
-}
-
-/** Claude's dialog takes no letters, so one typed there must not end the wait. */
-function isCodexAnswer(agentId: string, data: string, toolName: string | undefined): boolean {
-  if (data.length !== 1 || !isCodexAgent(agentId)) return false;
-  // A dialog for any other tool is only known to take `y`.
-  return (CODEX_ANSWER_LETTERS.get(toolName ?? '') ?? 'y').includes(data);
 }
 
 const [statuses, setStatuses] = createSignal<ReadonlyMap<string, AgentHookStatus>>(new Map());
@@ -180,7 +143,11 @@ export function applyAgentHookEvent(event: AgentHookEventPayload): boolean {
 }
 
 /** Only unread bookkeeping is carried across accepted hook observations. */
-function setHookStatus(event: AgentHookEventPayload, status: ReducedAgentHookStatus): void {
+function setHookStatus(
+  event: AgentHookEventPayload,
+  status: ReducedAgentHookStatus,
+  source: 'hook' | 'terminal' = 'hook',
+): void {
   const prev = statuses().get(event.agentId);
   const sameState = prev?.state === event.state;
   const finished = event.event === 'Stop' || event.event === 'StopFailure';
@@ -190,7 +157,7 @@ function setHookStatus(event: AgentHookEventPayload, status: ReducedAgentHookSta
   setStatus(event.agentId, {
     ...status,
     launchId: event.launchId ?? prev?.launchId,
-    source: 'hook',
+    source,
     unread: finished
       ? event.taskId !== store.activeTaskId
       : sameState && event.state === 'done' && prev.unread,
@@ -206,18 +173,27 @@ export function applyAgentActivityObservation(observation: AgentActivityObservat
     return;
   observationSequences.set(observation.agentId, observation.sequence);
   const prev = statuses().get(observation.agentId);
-  if (observation.kind !== 'hook') {
+  if (observation.kind !== 'hook' && observation.kind !== 'terminal') {
     clearAgentHookStatus(observation.agentId);
     return;
   }
   if (prev?.launchId !== observation.launchId) clearAgentHookStatus(observation.agentId);
-  // Before the tool-event suppression below: that guards status, not the plan.
-  applyTaskPlanEvent(observation);
-  clearTimer(interruptTimers, observation.agentId);
-  if (isSuppressedToolEvent(observation)) return;
+  if (observation.kind === 'hook') {
+    // Before the tool-event suppression below: that guards status, not the plan.
+    applyTaskPlanEvent(observation);
+    clearTimer(interruptTimers, observation.agentId);
+    if (isSuppressedToolEvent(observation)) return;
+  } else if (
+    prev?.launchId === observation.launchId &&
+    prev.source === 'terminal' &&
+    (prev.event === 'PermissionAnswered' || prev.updatedAt >= observation.at)
+  ) {
+    // The local key already took effect. Its echo must not undo an Esc that followed.
+    return;
+  }
   // Main already matched tool results and reduced this state. Reducing it
   // against local inference can invent hook details or reject a newer snapshot.
-  setHookStatus(observation, { ...observation, updatedAt: observation.at });
+  setHookStatus(observation, { ...observation, updatedAt: observation.at }, observation.kind);
 }
 
 export function applyAgentActivitySnapshot(snapshot: AgentActivitySnapshot): void {
@@ -240,12 +216,12 @@ export function applyAgentActivitySnapshot(snapshot: AgentActivitySnapshot): voi
  * permission dialog and the tool finishing, so an approved long command would
  * sit at "Needs you" for its whole run. Both are inferences: the interrupt
  * waits out a settle window, the approval is corrected by the next hook event.
- * `lineAt` reads a 1-based screen row, to tell a click on a dialog option apart.
+ * The screen identifies the dialog's numbered and clickable choices.
  */
 export function noteAgentTerminalInput(
   agentId: string,
   data: string,
-  lineAt: (row: number) => string,
+  readScreen: () => string,
 ): void {
   const current = statuses().get(agentId);
   if (!current) return;
@@ -256,13 +232,8 @@ export function noteAgentTerminalInput(
   }
   // AskUserQuestion is left alone: a digit only advances a multi-question
   // prompt, and its own PostToolUse clears the wait promptly anyway.
-  if (
-    current.state === 'waiting' &&
-    current.prompt === 'permission' &&
-    (ANSWER_INPUTS.has(data) ||
-      isCodexAnswer(agentId, data, current.toolName) ||
-      isOptionClick(data, lineAt))
-  ) {
+  const answer = terminalPermissionAnswer(current, data, isCodexAgent(agentId));
+  if (typeof answer === 'function' ? answer(readScreen()) : answer) {
     const now = Date.now();
     setStatus(agentId, {
       ...current,

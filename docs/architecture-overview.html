@@ -1288,7 +1288,7 @@
 
         <div class="rail-foot">
           <strong>Source-aligned snapshot</strong>
-          v1.12.0 · 21 July 2026<br />macOS + Linux
+          v5.1.0 · 30 November 2026<br />macOS, Linux + Windows
         </div>
       </aside>
 
@@ -1303,7 +1303,7 @@
           </p>
 
           <div class="hero-meta" role="list" aria-label="Architecture snapshot metadata">
-            <span class="meta-chip" role="listitem">Electron 40</span>
+            <span class="meta-chip" role="listitem">Electron 45</span>
             <span class="meta-chip" role="listitem">SolidJS 1.9</span>
             <span class="meta-chip" role="listitem">TypeScript 5.9</span>
             <span class="meta-chip" role="listitem">Desktop + mobile companion</span>
@@ -1508,7 +1508,7 @@
               <span class="phase-num">05</span>
               <h3>Stream both ways</h3>
               <p>
-                Main batches base64 PTY output to xterm. Input and resize return over IPC; pause and
+                Main batches raw PTY bytes to xterm. Input and resize return over IPC; pause and
                 resume provide backpressure when rendering falls behind.
               </p>
             </article>
@@ -1702,7 +1702,10 @@
               </p>
               <ul>
                 <li><code>PtyOutput</code> is a Data / Exit discriminated union.</li>
-                <li>PTY bytes are base64 encoded across Electron IPC.</li>
+                <li>
+                  PTY bytes cross Electron IPC raw; base64 is only for phone and coordinator
+                  subscribers.
+                </li>
                 <li>Disposal removes the exact listener.</li>
               </ul>
             </article>

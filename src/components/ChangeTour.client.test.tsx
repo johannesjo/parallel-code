@@ -10,6 +10,7 @@ import { createChangeTour } from '../lib/create-change-tour';
 import { diffFingerprint } from '../lib/diff-excerpt';
 import { info as logInfo } from '../lib/log';
 import { setAskCodeModel, setAskCodeProvider, store } from '../store/store';
+import { setStore as setCoreStore } from '../store/core';
 import {
   CHANGE_TOUR_TIMEOUT_MS,
   CHANGE_TOUR_PROMPT_LIMIT,
@@ -59,6 +60,7 @@ afterEach(() => {
   vi.useRealTimers();
   setAskCodeProvider('minimax');
   setAskCodeModel('sonnet');
+  setCoreStore('askCodeEffort', 'claude', undefined);
 });
 const diff = 'diff --git a/file.ts b/file.ts\n@@ -1 +1 @@\n-old\n+new\n';
 
@@ -384,6 +386,17 @@ describe('guided tour', () => {
     expect(progressText(host)).toContain('2 / 2');
     expect(host.querySelector('h2')?.textContent).toBe('Tests');
     expect(content.scrollTop).toBe(0);
+  });
+
+  it('runs at the reasoning level picked for tours', () => {
+    setAskCodeProvider('claude');
+    setCoreStore('askCodeEffort', 'claude', 'max');
+    const { host } = mount();
+    host.querySelector('button')?.click();
+    expect(invoke).toHaveBeenCalledWith(
+      IPC.AskAboutCode,
+      expect.objectContaining({ provider: 'claude', effort: 'max' }),
+    );
   });
 
   it('cancels and ignores a stale response when the diff changes', () => {

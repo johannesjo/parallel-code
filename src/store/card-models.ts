@@ -19,6 +19,7 @@ import { getTaskChecks } from './check-suite-state';
 import { storeCardRun } from './card-values';
 import { store } from './core';
 import { isLiveTask, promptsSince, readTaskDiff } from './task-diff';
+import { areTaskAgentsSettled } from './taskStatus';
 import type { Task } from './types';
 
 interface ModelCardRun {
@@ -124,13 +125,17 @@ function isUnchanged(input: Captured, source: { inputs: ModelInput[]; checkId?: 
   );
 }
 
-async function requestValues(task: Task, card: CardDefinition, input: Captured) {
+async function requestValues(task: Task, card: CardDefinition, input: Captured, force = false) {
   if (card.source.kind !== 'model') throw new Error('Not a model card.');
   const { source } = card;
+  const canStart = () =>
+    isStillWanted(task.id, card) &&
+    (force || source.trigger !== 'after-turn' || areTaskAgentsSettled(task.id));
+  if (!canStart()) return undefined;
   const check = await checkInput(task, card, input.rawDiff);
   return cardRequests(async () => {
-    // The diff read, the check and the queue took a while; what changed meanwhile must not start a paid request.
-    if (!isStillWanted(task.id, card)) return undefined;
+    // The agent can start a new turn while the attached check runs or the request is queued.
+    if (!canStart()) return undefined;
     const request = startModelRequest({
       prompt: buildCardPrompt({
         prompt: source.prompt,
@@ -194,7 +199,7 @@ export async function runModelCard(
     const input = await capture(task, cardId, options);
     if (!options.force && card.source.kind === 'model' && isUnchanged(input, card.source)) return;
     setRun(key, { running: true });
-    const fresh = await requestValues(task, card, input);
+    const fresh = await requestValues(task, card, input, options.force);
     if (fresh) storeValues(taskId, card, input, fresh);
     setRun(key, {});
   } catch (error) {

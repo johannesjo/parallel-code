@@ -8,6 +8,9 @@
   justify-content: center;
   z-index: calc(var(--z-overlay) + 1);
   background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  /* Shows the count only. It covers the header, so without this it would take
+     the click meant for Close for the length of the countdown. */
+  pointer-events: none;
 }
 
 .arena-countdown::before {

@@ -22,6 +22,7 @@ describe('parseProgramStatus', () => {
       state: 'blocked',
       id: '',
       kind: 'permission',
+      app: 'terraform',
       msg: 'Apply 3 to add, 1 to change, 0 to destroy?',
     });
   });

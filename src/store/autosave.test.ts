@@ -75,6 +75,14 @@ describe('autosave snapshot includes new-task-default fields', () => {
     setStore('modelTaskNames', false);
   });
 
+  it('autoBabysit changes the snapshot', () => {
+    setStore('autoBabysit', false);
+    const before = persistedSnapshot();
+    setStore('autoBabysit', true);
+    expect(persistedSnapshot()).not.toBe(before);
+    setStore('autoBabysit', false);
+  });
+
   it('defaultPropagateSkipPermissions changes the snapshot', () => {
     setStore('defaultPropagateSkipPermissions', false);
     const before = persistedSnapshot();
@@ -209,6 +217,26 @@ describe('autosave snapshot includes new-task-default fields', () => {
     } finally {
       setStore('taskOrder', (order) => order.filter((id) => id !== taskId));
       setStore('tasks', taskId, undefined as unknown as Task);
+    }
+  });
+});
+
+describe('autosave snapshot covers visualizations', () => {
+  it('an added page, a given permission and the page shown each change the snapshot', () => {
+    setStore({ visualizations: [], activeVisualizationId: null });
+    const empty = persistedSnapshot();
+    setStore('visualizations', [{ id: 'v1', name: 'Farm', html: '<p>farm</p>' }]);
+    try {
+      const added = persistedSnapshot();
+      expect(added).not.toBe(empty);
+      // Granting writes nothing else, so without it here the permission would not be saved.
+      setStore('visualizations', 0, 'grantedDigest', 'abc123');
+      const granted = persistedSnapshot();
+      expect(granted).not.toBe(added);
+      setStore('activeVisualizationId', 'v1');
+      expect(persistedSnapshot()).not.toBe(granted);
+    } finally {
+      setStore({ visualizations: [], activeVisualizationId: null });
     }
   });
 });

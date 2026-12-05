@@ -6,11 +6,12 @@ import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { store, setStore } from './core';
 import type { Project, Task } from './types';
-import { sanitizeBranchPrefix } from '../lib/branch-name';
+import { normalizeBranchPattern } from '../../electron/shared/branch-name';
 import { sanitizeProjectIcon } from '../lib/project-icon';
 import { projectHiddenAgentTaskIds } from '../documents/task-id';
 import { closeProjectPages } from './project-pages';
 import { forgetBlockEdits } from '../documents/block-edit-state';
+import { folderName } from '../documents/add-project-plan';
 import { forgetGitHubLists } from './github-list-storage';
 import { clearAgentActivity } from './taskStatus';
 import { assignFreshSessionId } from './session-ids';
@@ -78,7 +79,7 @@ export function addQuickEditProject(target: {
 }): string {
   return pushDocumentProject({
     // `spec.md · docs`: quick edits of same-named files stay apart in the sidebar.
-    name: `${target.documentPath} · ${target.sourcePath.split('/').slice(-2, -1)[0] || '/'}`,
+    name: `${target.documentPath} · ${target.sourcePath.split(/[\\/]/).slice(-2, -1)[0] || '/'}`,
     path: target.projectRoot,
     documentPath: target.documentPath,
     quickEditSource: target.sourcePath,
@@ -215,7 +216,7 @@ export function updateProject(
       if (Object.prototype.hasOwnProperty.call(updates, 'icon'))
         s.projects[idx].icon = sanitizeProjectIcon(updates.icon);
       if (updates.branchPrefix !== undefined)
-        s.projects[idx].branchPrefix = sanitizeBranchPrefix(updates.branchPrefix);
+        s.projects[idx].branchPrefix = normalizeBranchPattern(updates.branchPrefix);
       if (updates.deleteBranchOnClose !== undefined)
         s.projects[idx].deleteBranchOnClose = updates.deleteBranchOnClose;
       if (updates.defaultGitIsolation !== undefined)
@@ -352,7 +353,7 @@ function syncCoordinatorVerifyCommand(projectId: string, verifyCommand: string |
 
 export function getProjectBranchPrefix(projectId: string): string {
   const raw = store.projects.find((p) => p.id === projectId)?.branchPrefix ?? 'task';
-  return sanitizeBranchPrefix(raw);
+  return normalizeBranchPattern(raw);
 }
 
 export function getProjectPath(projectId: string): string | undefined {
@@ -385,9 +386,7 @@ export async function pickAndAddProject(): Promise<string | null> {
 
     const isGitRepo = await invoke<boolean>(IPC.CheckIsGitRepo, { path });
 
-    const segments = path.split('/');
-    const name = segments[segments.length - 1] || path;
-    return addProject(name, path, isGitRepo);
+    return addProject(folderName(path), path, isGitRepo);
   } finally {
     picking = false;
   }

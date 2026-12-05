@@ -364,3 +364,49 @@ it('opens a changed image, video or PDF with the default app, keeping its diff i
   }
   expect(open).not.toHaveBeenCalled();
 });
+
+it('opens an image in the in-app viewer where the task has one, keeping the default app', () => {
+  const openImage = vi.fn();
+  const menu = fileLinkMenu('/repo/wt/docs/shot.PNG', undefined, { ...context(), openImage });
+  expect(menu.actions.map((a) => a.label)).toEqual([
+    'Open in viewer',
+    'Open with default app',
+    'Show in folder',
+    'Copy path',
+  ]);
+  menu.open?.();
+  expect(openImage).toHaveBeenCalledWith('/repo/wt/docs/shot.PNG');
+  run(menu, 'Open with default app');
+  expect(mocks.invoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/repo/wt/docs/shot.PNG' });
+});
+
+it('opens a changed image in the viewer rather than its diff, which cannot show it', () => {
+  const openImage = vi.fn();
+  const changes = { has: () => true, open: vi.fn() };
+  const menu = fileLinkMenu('/repo/wt/shot.png', undefined, { ...context(), openImage, changes });
+  expect(menu.actions.map((a) => a.label).slice(0, 3)).toEqual([
+    'Open in viewer',
+    'Open with default app',
+    'Open in changes',
+  ]);
+  menu.open?.();
+  expect(openImage).toHaveBeenCalledWith('/repo/wt/shot.png');
+  expect(changes.open).not.toHaveBeenCalled();
+});
+
+it('keeps videos, PDFs and unresolved image paths out of the viewer', () => {
+  const openImage = vi.fn();
+  for (const filePath of ['/repo/wt/demo.mp4', '/repo/wt/spec.pdf', 'shot.png']) {
+    const menu = fileLinkMenu(filePath, undefined, { ...context(), openImage });
+    expect(menu.actions.map((a) => a.label)).not.toContain('Open in viewer');
+    menu.open?.();
+  }
+  expect(openImage).not.toHaveBeenCalled();
+});
+
+it('opens images in the viewer from a Windows terminal, whose links resolve to drive paths', () => {
+  const openImage = vi.fn();
+  const ctx = { ...context(), worktreePath: 'C:\\repo\\wt', openImage };
+  fileLinkMenu('C:\\repo\\wt/shot.png', undefined, ctx).open?.();
+  expect(openImage).toHaveBeenCalledWith('C:\\repo\\wt/shot.png');
+});

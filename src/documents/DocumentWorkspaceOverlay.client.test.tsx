@@ -11,6 +11,7 @@ import {
   openDocumentFile,
   refreshDocumentSnapshot,
   setDocumentView,
+  setDocumentAnnotationResolved,
 } from './store';
 import { IPC } from '../../electron/ipc/channels';
 import * as ipc from '../lib/ipc';
@@ -108,32 +109,43 @@ function button(host: HTMLElement, label: string): HTMLButtonElement | null {
   );
 }
 
+function openMore(host: HTMLElement) {
+  const trigger = host.querySelector<HTMLButtonElement>('.docws-header [aria-label="More"]');
+  if (!trigger) throw new Error('Missing More button');
+  trigger.click();
+  return trigger;
+}
+
 /** An action of the toolbar over the selected or hovered passage. */
 function blockAction(kind: 'proposals' | 'note' | 'question'): HTMLButtonElement | null {
   return document.querySelector(`.docws-block-action[data-kind="${kind}"]`);
 }
 
+function commentInMargin(host: HTMLElement, index: number) {
+  host
+    .querySelector(`[data-block-index="${index}"]`)
+    ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+  const comment = blockAction('note');
+  comment?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  comment?.click();
+}
+
 describe('DocumentWorkspacePanel', () => {
-  it('switches document views with arrow keys and keeps keyboard focus on the selected tab', () => {
+  it('opens More with native controls, and closes it with Escape back to its trigger', async () => {
     const host = openWorkspace();
-    const tabs = host.querySelectorAll<HTMLButtonElement>('[aria-label="Document views"] button');
-    tabs[0].focus();
-    tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    expect(documentStore.view).toBe('history');
-    expect(document.activeElement).toBe(tabs[1]);
-    expect(tabs[0].tabIndex).toBe(-1);
-    tabs[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
-    expect(documentStore.view).toBe('document');
-    expect(document.activeElement).toBe(tabs[0]);
-    const shortcut = new KeyboardEvent('keydown', {
-      key: 'ArrowRight',
-      altKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    tabs[0].dispatchEvent(shortcut);
-    expect(shortcut.defaultPrevented).toBe(false);
-    expect(documentStore.view).toBe('document');
+    expect(host.querySelector('[aria-label="Document zoom"]')).toBeNull();
+    const trigger = openMore(host);
+    const panel = host.querySelector<HTMLElement>('[role="dialog"][aria-label="More"]');
+    expect(trigger.getAttribute('aria-controls')).toBe(panel?.id);
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute('aria-label')).toBe('Zoom out document'),
+    );
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    );
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+    expect(host.querySelector('[aria-label="Document zoom"]')).toBeNull();
   });
 
   it('focuses the document from its header and returns to tiling without closing it', () => {
@@ -270,6 +282,7 @@ describe('DocumentWorkspacePanel', () => {
 
   it('zooms the preview independently and remembers the scale when reopened', () => {
     const host = openWorkspace();
+    openMore(host);
     const zoomIn = host.querySelector<HTMLButtonElement>('[aria-label="Zoom in document"]');
     const reset = host.querySelector<HTMLButtonElement>('[aria-label="Reset document zoom"]');
     expect(zoomIn).not.toBeNull();
@@ -282,6 +295,7 @@ describe('DocumentWorkspacePanel', () => {
     const reopened = document.createElement('div');
     document.body.append(reopened);
     disposers.push(render(() => <DocumentWorkspacePanel />, reopened));
+    openMore(reopened);
     expect(reopened.querySelector('[aria-label="Reset document zoom"]')?.textContent).toBe('110%');
     for (let i = 0; i < 20; i++)
       reopened.querySelector<HTMLButtonElement>('[aria-label="Zoom out document"]')?.click();
@@ -303,6 +317,8 @@ describe('DocumentWorkspacePanel', () => {
     setStore('documentWorkspacesEnabled', true);
     await openDocumentWorkspace('docs');
     await vi.waitFor(() => expect(host.querySelector('.docws-page')).not.toBeNull());
+    openMore(host);
+    expect(host.querySelector('[aria-label="Document zoom"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="Full width"]')).toBeNull();
     // Double-click or E edits a block; the bar keeps no button for it.
     expect(button(host, 'Edit block')).toBeNull();
@@ -440,10 +456,8 @@ describe('DocumentWorkspacePanel', () => {
     // Nothing selected, nothing to act on: the keys stay ordinary keys.
     expect(key('c').defaultPrevented).toBe(false);
     selectText(host, 0);
-    // The selection's label names the keys, as no button shows E.
-    expect(document.querySelector('.docws-toolbar-label')?.getAttribute('title')).toContain(
-      'E edits its block',
-    );
+    // The selection shows in the prose, not as source line numbers in the bar.
+    expect(document.querySelector('.docws-toolbar-label')?.textContent).toBe('');
     expect(key('c', { ctrlKey: true }).defaultPrevented).toBe(false);
     expect(documentStore.composerDraft).toBeNull();
 
@@ -515,15 +529,7 @@ describe('DocumentWorkspacePanel', () => {
     setStore('documentWorkspacesEnabled', true);
     await openDocumentWorkspace('docs');
     await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
-    const press = (index: number) => {
-      const el = host.querySelector(`[data-block-index="${index}"] > div`);
-      el?.dispatchEvent(
-        new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 1 }),
-      );
-      el?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-      el?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
-    };
-
+    const press = (index: number) => commentInMargin(host, index);
     press(0);
     await vi.waitFor(() => expect(documentStore.selection?.startBlock).toBe(0));
     const field = host.querySelector<HTMLTextAreaElement>('textarea');
@@ -559,13 +565,7 @@ describe('DocumentWorkspacePanel', () => {
     setStore('documentWorkspacesEnabled', true);
     await openDocumentWorkspace('docs');
     await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
-    const press = (index: number) =>
-      host
-        .querySelector(`[data-block-index="${index}"] > div`)
-        ?.dispatchEvent(
-          new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 1 }),
-        );
-
+    const press = (index: number) => commentInMargin(host, index);
     press(0);
     await vi.waitFor(() => expect(documentStore.selection?.startBlock).toBe(0));
     const field = host.querySelector<HTMLTextAreaElement>('textarea');
@@ -603,12 +603,7 @@ describe('DocumentWorkspacePanel', () => {
     setStore('documentWorkspacesEnabled', true);
     await openDocumentWorkspace('docs');
     await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
-    const press = (index: number) =>
-      host
-        .querySelector(`[data-block-index="${index}"] > div`)
-        ?.dispatchEvent(
-          new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail: 1 }),
-        );
+    const press = (index: number) => commentInMargin(host, index);
     const type = (text: string) => {
       const field = host.querySelector<HTMLTextAreaElement>('textarea');
       if (!field) throw new Error('No comment field');
@@ -654,7 +649,7 @@ describe('DocumentWorkspacePanel', () => {
       el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
 
     down(1);
-    await vi.waitFor(() => expect(documentStore.composerDraft?.mode).toBe('note'));
+    expect(documentStore.composerDraft).toBeNull();
     await new Promise((resolve) => requestAnimationFrame(resolve));
     // Scrolling under the pointer would land a double-click's second press elsewhere.
     expect(scrolled).not.toHaveBeenCalled();
@@ -667,6 +662,36 @@ describe('DocumentWorkspacePanel', () => {
       ),
     );
     expect(documentStore.composerDraft).toBeNull();
+  });
+
+  it('opens no comment for a double-click whose presses come before the first opens it', async () => {
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
+      channel === IPC.ReadDocument
+        ? { content: 'First paragraph.\n\nSecond paragraph.\n', missing: false, dirty: false }
+        : [],
+    );
+    const host = openWorkspace();
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
+    // The blocks are editable once their render has settled.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const el = host.querySelector('[data-block-index="1"] > div');
+    // A fast or synthetic double-click delivers both presses before the first
+    // press's deferred comment has run.
+    for (const detail of [1, 2]) {
+      el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    }
+
+    await vi.waitFor(() =>
+      expect(host.querySelector('[data-block-index="1"] .cm-content')).not.toBeNull(),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(documentStore.composerDraft).toBeNull();
+    expect(document.activeElement?.closest('.docws-block-editor')).not.toBeNull();
   });
 
   it('keeps a block edit in progress through a re-render and a double-click elsewhere', async () => {
@@ -967,7 +992,7 @@ describe('DocumentWorkspacePanel', () => {
     expect(document.activeElement).toBe(button(document.body, 'Rewrite'));
   });
 
-  it('holds the resolved toggle in the toolbar before the first comment', async () => {
+  it('omits the resolved setting from More before the first resolved comment', async () => {
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
       channel === IPC.ReadDocument
         ? { content: 'First paragraph.\n', missing: false, dirty: false }
@@ -978,9 +1003,50 @@ describe('DocumentWorkspacePanel', () => {
     await openDocumentWorkspace('docs');
     await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
 
-    const toggle = document.querySelector<HTMLElement>('.docws-toggle');
-    expect(toggle?.style.visibility).toBe('hidden');
-    expect(toggle?.querySelector('input')?.disabled).toBe(true);
+    openMore(host);
+    expect(host.querySelector('.docws-toggle[title^="Resolved bubbles"]')).toBeNull();
+  });
+
+  it('offers Show resolved in Comments only once a comment is resolved, with the count', async () => {
+    const note = (id: string, resolved: boolean) => ({
+      id,
+      kind: 'note',
+      anchor: {
+        path: 'notes.md',
+        baseSha: 'abc',
+        startLine: 1,
+        endLine: 1,
+        quote: 'First paragraph.',
+        prefix: '',
+        suffix: '',
+      },
+      text: `Comment ${id}`,
+      createdAt: '2026-10-15T00:00:00.000Z',
+      updatedAt: '2026-10-15T00:00:00.000Z',
+      resolved,
+    });
+    const notes = [note('a', false), note('b', false)];
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) => {
+      if (channel === IPC.ReadDocument)
+        return { content: 'First paragraph.\n', missing: false, dirty: false };
+      if (channel === IPC.ListDocumentAnnotations) return notes;
+      if (channel === IPC.SaveDocumentAnnotation) return args?.annotation;
+      return [];
+    });
+    const host = openWorkspace();
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="Side panel"][aria-pressed="false"]')
+      ?.click();
+    button(host, 'Comments')?.click();
+    const list = () => host.querySelector('[aria-label="Document comments"]');
+    await vi.waitFor(() => expect(list()?.textContent).toContain('Comment a'));
+    // A filter with nothing to reveal is noise.
+    expect(list()?.textContent).not.toContain('Show resolved');
+
+    await setDocumentAnnotationResolved('b', true);
+    await vi.waitFor(() => expect(list()?.textContent).toContain('Show resolved (1)'));
   });
 
   it('switches a typed comment to Ask without first saving it as a comment', async () => {
@@ -1058,10 +1124,11 @@ describe('DocumentWorkspacePanel', () => {
     expect(workspace?.hasAttribute('aria-modal')).toBe(false);
   });
 
-  it('opens the project folder in the file manager from the title', () => {
+  it('opens the project folder in the file manager from More', () => {
     const host = openWorkspace();
+    openMore(host);
     const open = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="Open the folder /projects/release in the file manager"]',
+      'button[title="Open the folder /projects/release in the file manager"]',
     );
     open?.click();
     expect(revealItemInDir).toHaveBeenCalledWith('/projects/release');
@@ -1133,14 +1200,15 @@ describe('DocumentWorkspacePanel', () => {
 
   it('lets the document take the full width of the pane', () => {
     const host = openWorkspace();
-    const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Full width"]');
-    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    openMore(host);
+    const toggle = host.querySelector<HTMLInputElement>('[aria-label="Full width"]');
+    expect(toggle?.checked).toBe(false);
     expect(host.querySelector('.docws-doc')?.classList.contains('is-full-width')).toBe(false);
 
     toggle?.click();
 
     expect(store.documentFullWidth).toBe(true);
-    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+    expect(toggle?.checked).toBe(true);
     expect(host.querySelector('.docws-doc')?.classList.contains('is-full-width')).toBe(true);
   });
 
@@ -1203,30 +1271,20 @@ describe('DocumentWorkspacePanel', () => {
     expect(rail?.parentElement?.style.width).toBe('500px');
   });
 
-  it('keeps Document and History as tabs and leaves comparing to a modal', () => {
-    setStore({
-      projects: [
-        {
-          id: 'docs',
-          name: 'Release notes',
-          path: '/projects/release',
-          color: '',
-          kind: 'document',
-          documentPath: 'notes.md',
-        },
-      ],
-      activeDocumentProjectId: 'docs',
-    });
-    const host = document.createElement('div');
-    document.body.append(host);
-    disposers.push(render(() => <DocumentWorkspacePanel />, host));
-
-    const tabs = Array.from(host.querySelectorAll<HTMLButtonElement>('.docws-header [role="tab"]'));
-    expect(tabs.map((t) => t.textContent?.trim())).toEqual(['Document', 'History']);
+  it('opens History and returns to the document from the same keyboard focus', () => {
+    const host = openWorkspace();
+    const history = button(host, 'History');
+    history?.focus();
+    history?.click();
+    expect(documentStore.view).toBe('history');
+    expect(button(host, 'Back to document')).toBe(history);
     expect(document.querySelector('.docws-compare-dialog')).toBeNull();
+    history?.click();
+    expect(documentStore.view).toBe('document');
+    expect(document.activeElement).toBe(history);
   });
 
-  it('opens the document in the configured editor from the title', () => {
+  it('opens the document in the configured editor from More', () => {
     setStore({
       projects: [
         {
@@ -1245,8 +1303,9 @@ describe('DocumentWorkspacePanel', () => {
     document.body.append(host);
     disposers.push(render(() => <DocumentWorkspacePanel />, host));
 
+    openMore(host);
     const button = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="Open docs/notes.md in code"]',
+      'button[title="Open docs/notes.md in code"]',
     );
     expect(button).not.toBeNull();
 
@@ -1274,8 +1333,9 @@ describe('DocumentWorkspacePanel', () => {
     document.body.append(host);
     disposers.push(render(() => <DocumentWorkspacePanel />, host));
 
+    openMore(host);
     const button = host.querySelector<HTMLButtonElement>(
-      'button[aria-label="Configure an editor command in Settings to open notes.md"]',
+      'button[title="Configure an editor command in Settings to open notes.md"]',
     );
 
     expect(button?.disabled).toBe(true);

@@ -286,6 +286,41 @@ describe('Codex chat view', () => {
     ]);
   });
 
+  it('shows cited images in the in-app viewer, inside the worktree or not', async () => {
+    setStore('editorCommand', 'code');
+    mocks.invoke.mockImplementation(async (channel) =>
+      channel === IPC.ReadImageFile ? 'data:image/png;base64,AQID' : undefined,
+    );
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    await chat.onOpenFile?.('/home/me/Downloads/mock.PNG');
+    await chat.onOpenFile?.('docs/shot.png:3');
+    await chat.onOpenFile?.('~/Pictures/plan.svg');
+    const reads = mocks.invoke.mock.calls.filter(([channel]) => channel === IPC.ReadImageFile);
+    expect(reads.map(([, args]) => args)).toEqual([
+      { filePath: '/home/me/Downloads/mock.PNG' },
+      { filePath: '/worktree/docs/shot.png' },
+      { filePath: '~/Pictures/plan.svg' },
+    ]);
+    expect(mocks.revealItemInDir).not.toHaveBeenCalled();
+    expect(mocks.openFileInEditor).not.toHaveBeenCalled();
+    await vi.waitFor(() =>
+      expect(document.querySelector('img[alt="plan.svg"]')?.getAttribute('src')).toBe(
+        'data:image/png;base64,AQID',
+      ),
+    );
+  });
+
+  it('joins a relative image citation onto a Windows worktree for the viewer', async () => {
+    setStore('tasks', 'task-1', 'worktreePath', 'C:\\Repo\\');
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    await chat.onOpenFile?.('docs/shot.png');
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.ReadImageFile, {
+      filePath: 'C:\\Repo/docs/shot.png',
+    });
+  });
+
   it('opens a changed source file at its cited line in the diff without a configured editor', async () => {
     const review = vi.fn();
     mocks.invoke.mockImplementation(async (channel) =>

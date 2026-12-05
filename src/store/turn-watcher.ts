@@ -7,7 +7,7 @@ import { runAfterTurnCards } from './card-models';
 import { enabledCards } from './cards';
 import { store } from './core';
 import { refreshCodeFingerprint } from './task-diff';
-import { isTaskWorking } from './taskStatus';
+import { areTaskAgentsSettled } from './taskStatus';
 
 /** A turn has to stay finished this long before it is read. */
 const TURN_SETTLE_MS = 4_000;
@@ -37,14 +37,12 @@ function isTracked(taskId: string): boolean {
 }
 
 /**
- * Runs the fingerprint tracker whenever a task's agents go from working to
- * finished and stay there for a moment, while the task is tracked. Each run is
- * one local `git diff` and no model call.
- * Returns the stop function.
+ * Refreshes Git facts once the task's agents have settled. A completed turn
+ * also starts after-turn cards. The first read of an idle task only refreshes facts.
  */
 export function startTurnWatcher(): () => void {
   return createRoot((dispose) => {
-    const working = new Map<string, boolean>();
+    const settled = new Map<string, boolean>();
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     const lastRun = new Map<string, number>();
 
@@ -63,10 +61,10 @@ export function startTurnWatcher(): () => void {
         taskId,
         setTimeout(() => {
           timers.delete(taskId);
-          if (isTaskWorking(taskId)) return;
+          if (!areTaskAgentsSettled(taskId)) return;
           lastRun.set(taskId, Date.now());
           void refreshCodeFingerprint(taskId).then((rawDiff) => {
-            if (!turnEnded) return;
+            if (!turnEnded || !areTaskAgentsSettled(taskId)) return;
             runAfterTurnCards(taskId, rawDiff);
             void runAfterTurnCheckCards(taskId, rawDiff);
           });
@@ -76,7 +74,7 @@ export function startTurnWatcher(): () => void {
     }
 
     function forget(taskId: string): void {
-      working.delete(taskId);
+      settled.delete(taskId);
       clearTimer(taskId);
     }
 
@@ -89,16 +87,16 @@ export function startTurnWatcher(): () => void {
           untrack(() => forget(taskId));
           continue;
         }
-        const now = isTaskWorking(taskId);
-        const seen = untrack(() => working.has(taskId));
-        const was = untrack(() => working.get(taskId)) ?? false;
-        working.set(taskId, now);
+        const now = areTaskAgentsSettled(taskId);
+        const before = settled.get(taskId);
+        settled.set(taskId, now);
         // A task newly tracked while idle is read once, so its cards need not wait for a turn.
-        if (now) clearTimer(taskId);
-        else if (was) schedule(taskId, true);
-        else if (!seen) schedule(taskId, false, firstReads++ * FIRST_READ_STAGGER_MS);
+        if (!now) clearTimer(taskId);
+        else if (before === false) schedule(taskId, true);
+        else if (before === undefined)
+          schedule(taskId, false, firstReads++ * FIRST_READ_STAGGER_MS);
       }
-      for (const taskId of [...working.keys(), ...timers.keys()]) {
+      for (const taskId of [...settled.keys(), ...timers.keys()]) {
         if (ids.has(taskId)) continue;
         forget(taskId);
         lastRun.delete(taskId);

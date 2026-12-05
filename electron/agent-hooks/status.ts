@@ -9,6 +9,7 @@
  */
 
 import { isPlanSteps, parseTodoWriteInput, type PlanStep } from '../shared/agent-plan.js';
+import { parsePromptMenu } from '../shared/prompt-menu.js';
 
 export type AgentHookStatusState = 'working' | 'waiting' | 'done';
 
@@ -327,6 +328,46 @@ export interface ReducedAgentHookStatus extends AgentHookStatusUpdate {
   updatedAt: number;
 }
 
+const ENTER_KEYS = new Set(['\r', '\n', '\r\n', '\x1b[13u', '\x1b[13;1u']);
+// Codex also accepts a letter for yes or to remember the approval for this tool.
+const CODEX_PERMISSION_KEYS: ReadonlyMap<string, string> = new Map([
+  ['Bash', 'yp'],
+  ['apply_patch', 'ya'],
+]);
+// eslint-disable-next-line no-control-regex -- left mouse button released at a terminal cell
+const LEFT_CLICK_RELEASE = /^\x1b\[<0;\d+;(\d+)m$/;
+const CURSOR_OPTION_LINE = /^\s*[❯›]\s*\d+\.\s/;
+
+/** A permission key is conclusive on its own or needs the menu drawn when it was pressed.
+ * A program reporting its dialog over OSC also reports when the dialog closes. */
+export function terminalPermissionAnswer(
+  status: AgentHookStatusUpdate,
+  data: string,
+  codex: boolean,
+): boolean | ((screen: string) => boolean) {
+  if (
+    status.state !== 'waiting' ||
+    status.prompt !== 'permission' ||
+    status.event === 'ProgramStatus'
+  )
+    return false;
+  if (ENTER_KEYS.has(data)) return true;
+  if (/^[1-9]$/.test(data))
+    return (screen) =>
+      parsePromptMenu(screen)?.options.some((option) => option.key === data && !option.typed) ===
+      true;
+  if (
+    codex &&
+    data.length === 1 &&
+    (CODEX_PERMISSION_KEYS.get(status.toolName ?? '') ?? 'y').includes(data)
+  )
+    return true;
+  const row = LEFT_CLICK_RELEASE.exec(data)?.[1];
+  return row === undefined
+    ? false
+    : (screen) => CURSOR_OPTION_LINE.test(screen.split('\n')[Number(row) - 1] ?? '');
+}
+
 const TOOL_ACTIVITY: ReadonlySet<string> = new Set([
   'PreToolUse',
   'PostToolUse',
@@ -406,12 +447,13 @@ export function activityEvidenceFromHook(
   launchId: string | undefined,
   status: ReducedAgentHookStatus,
   now = Date.now(),
+  source: 'hook' | 'terminal' = 'hook',
 ): ActivityEvidence {
   const finished = status.event === 'Stop' || status.event === 'StopFailure';
   return {
     agentId,
     launchId,
-    source: 'hook',
+    source,
     activity: status.state === 'done' ? (finished ? 'turn_finished' : 'ready') : status.state,
     event: status.event,
     observedAt: status.updatedAt,
@@ -435,7 +477,12 @@ export type AgentActivityObservation =
       sequence: number;
       at: number;
     }
-  | (AgentHookEventPayload & { kind: 'hook'; launchId: string; sequence: number; since: number });
+  | (AgentHookEventPayload & {
+      kind: 'hook' | 'terminal';
+      launchId: string;
+      sequence: number;
+      since: number;
+    });
 
 export interface AgentActivitySnapshot {
   sequence: number;
@@ -457,7 +504,7 @@ export function isAgentActivityObservation(value: unknown): value is AgentActivi
     v.sequence < 0
   )
     return false;
-  if (v.kind === 'hook')
+  if (v.kind === 'hook' || v.kind === 'terminal')
     return isAgentHookEventPayload(v) && typeof v.since === 'number' && Number.isFinite(v.since);
   return v.kind === 'launch' || v.kind === 'retired' || v.kind === 'invalidated';
 }

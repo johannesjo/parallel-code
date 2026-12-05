@@ -207,6 +207,8 @@ it('updates badges from task state, opens tasks, and keeps closed links until ex
   dispose = render(() => controls.renderBadge('work'), document.body);
   const button = () => document.querySelector<HTMLButtonElement>('button');
   expect(button()?.textContent).toContain('Idle');
+  // A link to another task: its column must not come forward on the way.
+  expect(button()?.closest('[data-keeps-task-in-background]')).not.toBeNull();
   setStore('tasks', 'existing', 'needsReview', true);
   expect(button()?.textContent).toContain('Review');
   button()?.click();

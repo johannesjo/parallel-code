@@ -24,6 +24,7 @@ import { TerminalView } from './TerminalView';
 import { fileLinkMenu, type ChangesLink } from './file-link-menu';
 import { findBareFile } from '../lib/find-bare-file';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
+import { createImageViewer } from './ImageViewer';
 import { editAsDocument } from '../documents/store';
 import { CloseIcon, SendIcon, TerminalSmallIcon } from './icons';
 import { terminalOutputPrompt } from '../lib/terminal-output-prompt';
@@ -156,6 +157,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
   };
 
   const markdownViewer = createMarkdownViewer();
+  const imageViewer = createImageViewer();
 
   return (
     <div
@@ -385,6 +387,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                         openDialog: markdownViewer.show,
                         openInSidePanel: props.onOpenInSidePanel,
                         changes: props.changes,
+                        openImage: imageViewer.show,
                       })
                     }
                     findBareFile={(name) => findBareFile(name, props.task)}
@@ -433,6 +436,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
         </div>
       </Show>
       {markdownViewer.view()}
+      {imageViewer.view()}
     </div>
   );
 }

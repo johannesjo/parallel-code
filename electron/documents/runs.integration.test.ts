@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -11,6 +11,7 @@ import {
   revertDocumentCommit,
   getDocumentAtCommit,
   getDocumentDiff,
+  getDocumentCommitFiles,
   getDocumentHistory,
   listDocumentRuns,
   readDocumentSnapshot,
@@ -294,6 +295,7 @@ describe('document workspace lifecycle', () => {
     expect(whole).toHaveLength(3);
 
     // Reverting the acceptance restores the document but keeps the run record.
+    expect(await getDocumentCommitFiles(root, sha)).toEqual(['docs/spec.md']);
     const reverted = await revertDocumentCommit(root, sha);
     expect(reverted).toBe(git(root, 'rev-parse', 'HEAD').trim());
     expect(fs.readFileSync(path.join(root, 'docs', 'spec.md'), 'utf8')).toBe(DOC);
@@ -647,6 +649,181 @@ describe('document workspace lifecycle', () => {
     expect(git(root, 'log', '--format=%s', '-n', '1').trim()).toBe('Reject proposals');
     const history = await getDocumentHistory(root, 'docs/spec.md', true);
     expect(history.map((h) => h.subject)).not.toContain('Reject proposals');
+  });
+});
+
+describe('accepting and reverting leave the rest of the checkout alone', () => {
+  const STAGED = 'staged-by-user.md';
+  let repo: string;
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-undo-'));
+    git(repo, 'init', '-q', '-b', 'main');
+    // A hook installed below must run even where a global core.hooksPath is set.
+    git(repo, 'config', 'core.hooksPath', path.join(repo, '.git', 'hooks'));
+    fs.mkdirSync(path.join(repo, 'docs'));
+    fs.writeFileSync(path.join(repo, 'docs', 'spec.md'), DOC);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Readme\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'initial');
+    // The app keeps a new file staged by hand out of its commits, so it is
+    // still only in the index when an integration fails.
+    fs.writeFileSync(path.join(repo, STAGED), '# Mine\n');
+    git(repo, 'add', STAGED);
+  });
+
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  async function finishedProposal(): Promise<string> {
+    const run = await dispatchDocumentRun(win, {
+      projectRoot: repo,
+      documentPath: 'docs/spec.md',
+      instruction: 'Sharpen the goals.',
+      scope: { wholeDocument: true, startLine: 1, endLine: 1, quote: '' },
+      candidates: [
+        {
+          id: 'c1',
+          label: 'A',
+          agentId: 'claude-code',
+          agentName: 'Fake Claude',
+          command: fakeAgent,
+          isMain: false,
+        },
+      ],
+    });
+    await waitForRunFinish(run.id);
+    return run.id;
+  }
+
+  /** Messages git prepared for the failed step; the user's next commit would open with one. */
+  const leftoverMessages = () =>
+    ['MERGE_MSG', 'SQUASH_MSG'].filter((name) => fs.existsSync(path.join(repo, '.git', name)));
+
+  function expectStagedFileKept(): void {
+    expect(fs.readFileSync(path.join(repo, STAGED), 'utf8')).toBe('# Mine\n');
+    expect(git(repo, 'status', '--porcelain', '--', STAGED).trim()).toBe(`A  ${STAGED}`);
+  }
+
+  it('when the proposal conflicts with the moved document', async () => {
+    const runId = await finishedProposal();
+    const handWritten = DOC.replace('Old goals text.', 'Hand-written goals.');
+    fs.writeFileSync(path.join(repo, 'docs', 'spec.md'), handWritten);
+    git(repo, 'commit', '-q', '-m', 'hand edit', '--', 'docs/spec.md');
+
+    await expect(acceptDocumentCandidate(repo, runId, 'c1')).rejects.toThrow(/no longer applies/);
+    expectStagedFileKept();
+    expect(fs.readFileSync(path.join(repo, 'docs', 'spec.md'), 'utf8')).toBe(handWritten);
+    expect(git(repo, 'status', '--porcelain', '--', 'docs').trim()).toBe('');
+    expect(leftoverMessages()).toEqual([]);
+  });
+
+  it('when the integration commit fails, keeping edits made meanwhile', async () => {
+    const runId = await finishedProposal();
+    // Stands in for a terminal agent writing while the commit runs.
+    const hook = path.join(repo, '.git', 'hooks', 'pre-commit');
+    fs.writeFileSync(hook, '#!/bin/sh\necho "written meanwhile" >> README.md\nexit 1\n', {
+      mode: 0o755,
+    });
+
+    await expect(acceptDocumentCandidate(repo, runId, 'c1')).rejects.toThrow(/commit failed/);
+    expectStagedFileKept();
+    expect(fs.readFileSync(path.join(repo, 'README.md'), 'utf8')).toContain('written meanwhile');
+    expect(fs.readFileSync(path.join(repo, 'docs', 'spec.md'), 'utf8')).toBe(DOC);
+    expect(listDocumentRuns(repo).find((r) => r.id === runId)?.status).toBe('finished');
+  });
+
+  it('when the document is not UTF-8, keeping its bytes', async () => {
+    // Latin-1 "Café": é is the single byte 0xE9, which UTF-8 decoding replaces.
+    const latin1 = Buffer.concat([Buffer.from(DOC), Buffer.from([0x43, 0x61, 0x66, 0xe9, 0x0a])]);
+    fs.writeFileSync(path.join(repo, 'docs', 'spec.md'), latin1);
+    git(repo, 'commit', '-q', '-m', 'latin-1', '--', 'docs/spec.md');
+    const runId = await finishedProposal();
+    const sha = listDocumentRuns(repo).find((r) => r.id === runId)?.candidates[0]?.commitSha;
+    const proposed = execFileSync('git', ['show', `${sha}:docs/spec.md`], { cwd: repo });
+    expect(proposed.includes(0xe9)).toBe(true);
+
+    const decoded = `${DOC}Caf�\n`.replace('Old goals text.', 'New goals text, sharper.');
+    await expect(
+      acceptDocumentCandidate(repo, runId, 'c1', { content: decoded, accepted: 1, total: 2 }),
+    ).rejects.toThrow(/UTF-8/);
+    expect(fs.readFileSync(path.join(repo, 'docs', 'spec.md')).equals(latin1)).toBe(true);
+    expectStagedFileKept();
+  });
+
+  const comments = () => path.join(repo, '.parallel', 'annotations.json');
+  const trackedStatus = () => git(repo, 'status', '--porcelain', '--untracked-files=no').trim();
+
+  it('when a revert conflicts with later edits', async () => {
+    // The app's own files that git does not track yet: an open proposal and comments.
+    const openRun = await finishedProposal();
+    fs.writeFileSync(comments(), 'unsaved comments\n');
+    const write = (text: string, message: string) => {
+      fs.writeFileSync(path.join(repo, 'docs', 'spec.md'), DOC.replace('Old goals text.', text));
+      git(repo, 'commit', '-q', '-m', message, '--', 'docs/spec.md');
+    };
+    write('Second goals.', 'second');
+    const second = git(repo, 'rev-parse', 'HEAD').trim();
+    write('Third goals.', 'third');
+    const third = git(repo, 'rev-parse', 'HEAD').trim();
+
+    await expect(revertDocumentCommit(repo, second)).rejects.toThrow(/Revert failed/);
+    expectStagedFileKept();
+    expect(fs.readFileSync(path.join(repo, 'docs', 'spec.md'), 'utf8')).toContain('Third goals.');
+    expect(trackedStatus()).toBe(`A  ${STAGED}`);
+    expect(() => git(repo, 'rev-parse', '-q', '--verify', 'REVERT_HEAD')).toThrow();
+    expect(leftoverMessages()).toEqual([]);
+    expect(listDocumentRuns(repo).map((r) => r.id)).toContain(openRun);
+    expect(fs.readFileSync(comments(), 'utf8')).toBe('unsaved comments\n');
+
+    // Nothing of the failed revert is left in the way of the next one.
+    await revertDocumentCommit(repo, third);
+    expect(fs.readFileSync(path.join(repo, 'docs', 'spec.md'), 'utf8')).toContain('Second goals.');
+    expectStagedFileKept();
+  });
+
+  it('when a revert conflicts with comments made since, keeping them', async () => {
+    fs.mkdirSync(path.dirname(comments()));
+    fs.writeFileSync(comments(), 'saved comments\n');
+    fs.writeFileSync(path.join(repo, 'docs', 'spec.md'), DOC.replace('Old goals text.', 'Second.'));
+    git(repo, 'add', '-f', '--', '.parallel/annotations.json');
+    git(repo, 'commit', '-q', '-m', 'second', '--', 'docs/spec.md', '.parallel/annotations.json');
+    const second = git(repo, 'rev-parse', 'HEAD').trim();
+    fs.writeFileSync(comments(), 'saved comments\nnew comment\n');
+
+    await expect(revertDocumentCommit(repo, second)).rejects.toThrow(/Revert failed/);
+    expect(fs.readFileSync(comments(), 'utf8')).toBe('saved comments\nnew comment\n');
+    expectStagedFileKept();
+  });
+
+  it('when git refuses to start a revert, keeping the edit it refused over', async () => {
+    // A proposal note edits a committed run record, which no pre-revert commit saves.
+    const record = path.join(repo, '.parallel', 'runs', 'r1.json');
+    fs.mkdirSync(path.dirname(record), { recursive: true });
+    fs.writeFileSync(record, '{}\n');
+    fs.writeFileSync(path.join(repo, 'docs', 'spec.md'), DOC.replace('Old goals text.', 'Second.'));
+    git(repo, 'add', '-f', '--', '.parallel/runs/r1.json');
+    git(repo, 'commit', '-q', '-m', 'second', '--', 'docs/spec.md', '.parallel/runs/r1.json');
+    const second = git(repo, 'rev-parse', 'HEAD').trim();
+    fs.writeFileSync(record, '{"note":"keep me"}\n');
+
+    await expect(revertDocumentCommit(repo, second)).rejects.toThrow(/Revert failed/);
+    expect(fs.readFileSync(record, 'utf8')).toBe('{"note":"keep me"}\n');
+    expect(fs.readFileSync(path.join(repo, 'docs', 'spec.md'), 'utf8')).toContain('Second.');
+    expectStagedFileKept();
+  });
+
+  it('when a revert undoes a rename, leaving neither side staged', async () => {
+    git(repo, 'mv', 'README.md', 'docs/readme.md');
+    git(repo, 'commit', '-q', '-m', 'move readme', '--', 'README.md', 'docs/readme.md');
+    const moved = git(repo, 'rev-parse', 'HEAD').trim();
+    expect(await getDocumentCommitFiles(repo, moved)).toEqual(['README.md', 'docs/readme.md']);
+
+    await revertDocumentCommit(repo, moved);
+    expect(fs.readFileSync(path.join(repo, 'README.md'), 'utf8')).toBe('# Readme\n');
+    expect(fs.existsSync(path.join(repo, 'docs', 'readme.md'))).toBe(false);
+    expect(trackedStatus()).toBe(`A  ${STAGED}`);
   });
 });
 

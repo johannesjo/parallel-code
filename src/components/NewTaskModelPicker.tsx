@@ -3,7 +3,7 @@ import { ASK_CODE_CLAUDE_MODELS } from '../../electron/shared/ask-code-models';
 import { reasoningEffortLabel } from '../../electron/shared/chat-messages';
 import { codexModels, loadCodexModels } from '../lib/codex-models';
 import { effortInArgs, modelInArgs } from '../lib/agent-args';
-import { effortChoices } from './AgentModelMenu';
+import { effortChoices } from '../lib/ask-code-model';
 import { theme } from '../lib/theme';
 import type { AgentDef } from '../ipc/types';
 

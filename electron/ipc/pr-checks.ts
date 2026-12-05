@@ -196,7 +196,8 @@ export function stopPrChecksWatcher(watchId: string): void {
   if (tasks.size === 0) clearTickInterval();
 }
 
-/** Polls a task's PRs now, e.g. after a merge or ready-for-review. With
+/** Polls a task's PRs now, e.g. after a merge or ready-for-review, and reports
+ *  each result even when unchanged. With
  *  `pushed`, the PRs of its pushed branch are marked as freshly pushed first:
  *  its primary PR and further PRs sharing that head. Nested repositories' PRs
  *  keep their state. Only a push may hide the current checks: without a new
@@ -207,7 +208,7 @@ export function refreshPrChecksWatcher(taskId: string, pushed: boolean): void {
   ensureInterval();
   // Poll now instead of up to a tick later: a merge or ready-for-review shows
   // at once, and GitHub may already report a pushed head.
-  for (const watchId of due) refreshOne(watchId).catch(handleGhError);
+  for (const watchId of due) refreshOne(watchId, true).catch(handleGhError);
 }
 
 /** A PR merged or reviewed in the browser is usually settled, so it would wait
@@ -388,7 +389,8 @@ async function readOriginSha(branch: PrBranch): Promise<string | null> {
   }
 }
 
-async function refreshOne(watchId: string): Promise<void> {
+/** `report` sends the result even when nothing changed: whoever asked learns when it looked. */
+async function refreshOne(watchId: string, report = false): Promise<void> {
   const entry = tasks.get(watchId);
   if (!entry) return;
 
@@ -516,7 +518,10 @@ async function refreshOne(watchId: string): Promise<void> {
   entry.hasFetched = true;
   entry.lastRefreshedAt = Date.now();
 
-  if (nothingChanged) return;
+  if (nothingChanged) {
+    if (report) sendUpdate(entry);
+    return;
+  }
 
   sendUpdate(entry);
 

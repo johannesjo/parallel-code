@@ -17,6 +17,7 @@ import { getProject, updateProject } from '../store/projects';
 import {
   activeDocumentPath,
   closeDocumentWorkspace,
+  closeDocumentReview,
   commitDocumentEdits,
   discardDocumentEdits,
   dismissUndo,
@@ -31,7 +32,6 @@ import {
   setShowResolvedAnnotations,
   undoDeleteDocumentAnnotation,
   type ComposerMode,
-  type DocumentView,
   inlineReview,
 } from './store';
 import { resetWorkspaceUi, workspaceUi } from './workspace-ui';
@@ -62,15 +62,28 @@ import { DocumentViewer, releasesSelection, selectionFromRange } from './Documen
 import { HistoryView } from './HistoryView';
 import { RunComposer } from './RunComposer';
 import { RightPanel } from './RightPanel';
+import { createCodeFolder } from './tour/create-code-folder';
+import { createDocTour } from './tour/create-doc-tour';
+import { DocTourLayer } from './tour/DocTourLayer';
+import { TourRoute } from './tour/TourRoute';
+import { TourCodeCheck } from './tour/TourCodeCheck';
+import { TourEffortSelect, TourModelSelect } from './tour/TourModelSelect';
 import { AttentionLine } from './AttentionLine';
 import { InlineReview } from './InlineReview';
+import { ToolbarPopover } from './ToolbarPopover';
 import { FilesPopover } from './FilesPopover';
 import { QuickEditChip } from './QuickEditChip';
 import { CandidateOutputDialog } from './CandidateOutputDialog';
 import { BlockEditor } from './BlockEditor';
-import { blockEditIn, endBlockEdit, setBlockEditDraft, startBlockEdit } from './block-edit-state';
+import {
+  blockEditIn,
+  endBlockEdit,
+  restoreBlockEdit,
+  setBlockEditDraft,
+  startBlockEdit,
+} from './block-edit-state';
 import { MarkdownEditor } from './MarkdownEditor';
-import { afterSavingMarkdown, readMarkdownDraft } from './markdown-editing';
+import { afterSavingMarkdown, readMarkdownDraft, takeEditOnOpen } from './markdown-editing';
 import { ResizablePanel, type PanelChild } from '../components/ResizablePanel';
 import { createRenderedBlocks } from './use-blocks';
 import { ActionIcon } from './BlockActions';
@@ -78,15 +91,19 @@ import { Dialog } from '../components/Dialog';
 import { openInEditor, revealItemInDir } from '../lib/shell';
 import {
   CollapseAltIcon,
-  DocumentIcon,
+  DisclosureChevronIcon,
+  EyeIcon,
   ExpandAltIcon,
   ExternalLinkIcon,
   FolderOpenIcon,
-  FullWidthIcon,
+  HistoryIcon,
+  KebabIcon,
+  PencilIcon,
   GearIcon,
   GitGraphIcon,
   MinimizeBarIcon,
   PanelRightIcon,
+  TourIcon,
   UndoIcon,
 } from '../components/icons';
 import {
@@ -95,6 +112,7 @@ import {
   workspaceViewTransitionTypes,
 } from '../store/ui';
 import { isTerminalPaneOnScreen } from '../lib/terminalPaneVisibility';
+import { topDialog } from '../lib/dialog-stack';
 import { errMessage } from '../lib/log';
 import { withViewTransition } from '../lib/viewTransition';
 import { isMarkdownPath } from '../lib/canvas-tabs';
@@ -104,7 +122,11 @@ import { prefersMotion } from '../lib/reducedMotion';
 /** Space between the picked passage and the composer, and from the column's edges. */
 const COMPOSER_GAP = 8;
 
-function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | undefined }) {
+function DocumentPane(props: {
+  project: Project;
+  toolbarSlot: HTMLElement | undefined;
+  zoom: number;
+}) {
   // Floating controls live under document.body, outside the tile's visibility/inert boundary.
   const floatingUiVisible = () => {
     if (editingMarkdown()) return false;
@@ -117,22 +139,12 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
       viewportVisibility: store.taskViewportVisibility[taskId],
     });
   };
-  const zoom = () => {
-    const value = props.project.documentZoom;
-    return typeof value === 'number' && Number.isFinite(value)
-      ? Math.max(0.5, Math.min(2, value))
-      : 1;
-  };
-  function setZoom(value: number) {
-    updateProject(props.project.id, {
-      documentZoom: Math.max(0.5, Math.min(2, Math.round(value * 10) / 10)),
-    });
-  }
   let docRef: HTMLDivElement | undefined;
   let mainRef: HTMLDivElement | undefined;
   let scrollRef: HTMLDivElement | undefined;
   let layerRef: HTMLDivElement | undefined;
   let reviseRef: HTMLButtonElement | undefined;
+  let tourRef: HTMLButtonElement | undefined;
   // Where the composer sits when a passage is picked; null puts it at the foot.
   const [anchorTop, setAnchorTop] = createSignal<number | null>(null);
   const [composerSpace, setComposerSpace] = createSignal(560);
@@ -233,8 +245,6 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
     }
     return { byBlock, detached, located };
   });
-  const resolvedCount = () =>
-    documentStore.annotations.filter((a) => a.resolved && a.anchor.path === documentPath()).length;
 
   /** A link to another file of the project: open it, then land on its anchor. */
   async function navigate(path: string, anchor?: string) {
@@ -370,10 +380,14 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
   const editorKey = createMemo(() => JSON.stringify([props.project.path, documentPath()]));
   createEffect(
     on(editorKey, () => {
+      restoreBlockEdit(props.project.path, documentPath());
       const hasDraft = !!readMarkdownDraft(props.project.path, documentPath());
-      setReveal(undefined);
-      setEditorOpened(hasDraft);
-      setMarkdownView(hasDraft ? 'edit' : 'preview');
+      // A document just created opens ready for typing: the editor clamps the
+      // line to the last one, below the starter heading.
+      const created = takeEditOnOpen(props.project.path, documentPath());
+      setReveal(created ? { line: Number.MAX_SAFE_INTEGER, seq: 1 } : undefined);
+      setEditorOpened(hasDraft || created);
+      setMarkdownView(hasDraft || created ? 'edit' : 'preview');
     }),
   );
 
@@ -418,6 +432,7 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
 
   /** Typing into the file: opens the live editor, at a block's first line when one is picked. */
   function startEditing() {
+    closeDocumentReview();
     const s = selection();
     const line = s && !s.wholeDocument ? s.startLine : undefined;
     setEditorOpened(true);
@@ -439,6 +454,44 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
   const keepComposerFocus = (e: MouseEvent) => e.preventDefault();
   // Switching while a comment saves would post its text a second time.
   const noteSaving = () => documentStore.composerDraft?.noteSaveStatus === 'saving';
+
+  // The tour plays on the document itself, so it yields to anything that
+  // takes the document over: the editor, the composer, a review.
+  const tour = createDocTour({
+    projectName: () => props.project.name,
+    projectPath: () => props.project.path,
+    documentPath,
+    source: () => {
+      const snapshot = documentStore.snapshot;
+      return snapshot && !snapshot.missing ? snapshot.content : null;
+    },
+    blocks: blocks.blocks,
+    isHtml,
+    blocked: () => editingMarkdown() || composerOpen() || !!inlineReview() || !!currentEdit(),
+    keepsNotes: true,
+    codeFolder: createCodeFolder(() => props.project),
+  });
+  /** Hands what the tour turned up to a rewrite of the whole document, reviewed before it lands. */
+  function improveFromTour(brief: string) {
+    tour.stop();
+    batch(() => {
+      setDocumentSelection(null);
+      setDocumentComposerDraft({ text: brief, mode: 'proposals' });
+    });
+  }
+  // The balloon takes the focus with it when the tour ends; its button is the
+  // nearest place for the focus to land.
+  createEffect(
+    on(
+      tour.active,
+      (active, was) => {
+        if (!was || active) return;
+        const focused = document.activeElement;
+        if (!focused || focused === document.body) tourRef?.focus({ preventScroll: true });
+      },
+      { defer: true },
+    ),
+  );
 
   // Keyboard routes to what a click or the block toolbar does on a selected
   // passage: C comments, A asks, E edits its block.
@@ -466,26 +519,25 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
       // The workspace around the page is focusable too; only the page's own count.
       const el = e.target instanceof Element ? e.target : null;
       const control = el?.closest('a[href], button, [tabindex]');
-      if (el && scrollRef?.contains(el) && !(control && scrollRef.contains(control))) passageKey(e);
+      if (
+        el &&
+        scrollRef?.contains(el) &&
+        (!control ||
+          !scrollRef.contains(control) ||
+          control.matches(
+            '.docws-section-btn, .docws-passage-btn, [data-block-index][aria-keyshortcuts~="Enter"]',
+          ))
+      )
+        passageKey(e);
     };
     workspace.addEventListener('keydown', onKey);
     onCleanup(() => workspace.removeEventListener('keydown', onKey));
   });
 
-  const toolbarLabel = () => {
-    if (editingMarkdown()) return 'Edit Markdown directly · autosaves when you pause';
-    const s = selection();
-    if (!s || s.wholeDocument) return '';
-    return s.startLine === s.endLine
-      ? `Selected line ${s.startLine}`
-      : `Selected lines ${s.startLine}–${s.endLine}`;
-  };
-
-  // The label stays quiet; its tooltip names the keys, as no button shows E.
-  const toolbarTitle = () =>
-    range() && !editingMarkdown() && toolbarLabel()
-      ? `${toolbarLabel()} · C comments, A asks, E edits its block`
-      : toolbarLabel();
+  // A selection already shows in the prose and its floating actions; source
+  // line numbers mean nothing to a reader, so the bar names only the mode.
+  const toolbarLabel = () =>
+    editingMarkdown() ? 'Edit Markdown directly · autosaves when you pause' : '';
 
   return (
     <div class="docws-main docws-doc-main" ref={mainRef}>
@@ -496,30 +548,28 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
             <Show
               when={canEditMarkdown() && documentStore.snapshot && !documentStore.snapshot.missing}
             >
-              <div class="docws-tabs" role="group" aria-label="Markdown view">
-                <button
-                  type="button"
-                  class="docws-tab"
-                  aria-pressed={markdownView() === 'preview'}
-                  onClick={() => afterSavingMarkdown(() => setMarkdownView('preview'))}
-                >
-                  Preview
-                </button>
-                <button
-                  type="button"
-                  class="docws-tab"
-                  aria-pressed={markdownView() === 'edit'}
-                  title="Edit the Markdown source; starts at the selected passage"
-                  onClick={startEditing}
-                >
-                  Edit
-                </button>
-              </div>
+              <button
+                type="button"
+                class="docws-btn docws-btn-sm docws-toolbar-task"
+                aria-label={editingMarkdown() ? 'Preview' : 'Edit'}
+                title={editingMarkdown() ? 'Preview the document' : 'Edit the Markdown source'}
+                onClick={() =>
+                  editingMarkdown()
+                    ? afterSavingMarkdown(() => setMarkdownView('preview'))
+                    : startEditing()
+                }
+              >
+                <Show when={editingMarkdown()} fallback={<PencilIcon size={13} />}>
+                  <EyeIcon size={13} />
+                </Show>
+                <span class="docws-primary-label">{editingMarkdown() ? 'Preview' : 'Edit'}</span>
+              </button>
             </Show>
             {/* Hidden, not removed, while editing Markdown so the buttons after it stay put. */}
             <button
               type="button"
               ref={reviseRef}
+              aria-label="Rewrite"
               class="docws-btn docws-btn-sm docws-toolbar-task"
               style={{ visibility: editingMarkdown() ? 'hidden' : 'visible' }}
               disabled={noteSaving() || editingMarkdown()}
@@ -528,11 +578,42 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
               onClick={() => openComposer('proposals')}
             >
               <ActionIcon kind="proposals" />
-              Rewrite
+              <span class="docws-primary-label">Rewrite</span>
             </button>
+            <div
+              class="docws-tour-controls"
+              style={{ visibility: editingMarkdown() ? 'hidden' : 'visible' }}
+            >
+              <button
+                type="button"
+                ref={tourRef}
+                class="docws-btn docws-btn-sm docws-toolbar-task"
+                aria-label="Tour"
+                aria-pressed={tour.active()}
+                disabled={!tour.active() && tour.unavailable() !== ''}
+                title={
+                  tour.active()
+                    ? 'End the tour'
+                    : tour.unavailable() || 'Walk through this document, one passage at a time'
+                }
+                onClick={() => (tour.active() ? tour.stop() : tour.start())}
+              >
+                <TourIcon size={13} />
+                <span class="docws-secondary-label">Tour</span>
+              </button>
+              <ToolbarPopover label="Tour options" icon={<DisclosureChevronIcon size={11} />}>
+                {() => (
+                  <>
+                    <TourModelSelect />
+                    <TourEffortSelect />
+                    <TourCodeCheck tour={tour} />
+                  </>
+                )}
+              </ToolbarPopover>
+            </div>
             {/* Comment and Ask live beside the passage, where a click or the
                 block toolbar opens them; the bar keeps to the whole document. */}
-            <span class="docws-toolbar-label" title={toolbarTitle()}>
+            <span class="docws-toolbar-label" title={toolbarLabel() || undefined}>
               {toolbarLabel()}
             </span>
             <Show when={documentStore.recentlyDeleted.at(-1)}>
@@ -548,72 +629,6 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
                 </button>
               </span>
             </Show>
-            <span class="docws-toolbar-spacer" />
-            <div class="docws-zoom" role="group" aria-label="Document zoom and width">
-              <button
-                type="button"
-                class="docws-btn docws-btn-sm"
-                aria-label="Zoom out document"
-                title="Zoom out document"
-                disabled={zoom() <= 0.5}
-                onClick={() => setZoom(zoom() - 0.1)}
-              >
-                −
-              </button>
-              <button
-                type="button"
-                class="docws-btn docws-btn-sm"
-                aria-label="Reset document zoom"
-                title="Reset document zoom"
-                onClick={() => setZoom(1)}
-              >
-                {Math.round(zoom() * 100)}%
-              </button>
-              <button
-                type="button"
-                class="docws-btn docws-btn-sm"
-                aria-label="Zoom in document"
-                title="Zoom in document"
-                disabled={zoom() >= 2}
-                onClick={() => setZoom(zoom() + 0.1)}
-              >
-                +
-              </button>
-              {/* An HTML page already takes the whole column, so the toggle would do nothing. */}
-              <Show when={!isHtml()}>
-                <button
-                  type="button"
-                  class="docws-btn docws-btn-sm docws-width-toggle"
-                  aria-label="Full width"
-                  aria-pressed={store.documentFullWidth}
-                  title={
-                    store.documentFullWidth
-                      ? 'Back to a reading width'
-                      : 'Let the document take the whole column'
-                  }
-                  onClick={() => setDocumentFullWidth(!store.documentFullWidth)}
-                >
-                  <FullWidthIcon size={14} />
-                </button>
-              </Show>
-            </div>
-            {/* Always holds its place, so the first comment or resolving one
-                does not shift the bar. */}
-            <label
-              class="docws-toggle"
-              title="Resolved bubbles collapse to one line"
-              style={{
-                visibility: resolvedCount() > 0 && !editingMarkdown() ? 'visible' : 'hidden',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={documentStore.showResolved}
-                disabled={resolvedCount() === 0}
-                onChange={(e) => setShowResolvedAnnotations(e.currentTarget.checked)}
-              />
-              {resolvedCount()} resolved
-            </label>
           </Portal>
         )}
       </Show>
@@ -629,7 +644,7 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
                 'is-hidden': !editingMarkdown(),
                 'is-full-width': store.documentFullWidth,
               }}
-              style={{ zoom: zoom() }}
+              style={{ zoom: props.zoom }}
             >
               <MarkdownEditor
                 projectRoot={props.project.path}
@@ -656,7 +671,7 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
       >
         <div
           class="docws-doc"
-          style={{ zoom: zoom() }}
+          style={{ zoom: props.zoom }}
           ref={(el) => {
             docRef = el;
             reflow.observe(el);
@@ -683,7 +698,7 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
             <DocumentViewer
               blocks={blocks.blocks()}
               floatingUiVisible={floatingUiVisible()}
-              selectable
+              selectable={!tour.active()}
               composerOpen={composerOpen()}
               selection={range()}
               onSelect={setDocumentSelection}
@@ -733,12 +748,6 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
                   )}
                 </Show>
               )}
-              onDismissComment={() => {
-                batch(() => {
-                  setDocumentComposerDraft(null);
-                  setDocumentSelection(null);
-                });
-              }}
               hasMarker={(index) => (placed().byBlock.get(index)?.length ?? 0) > 0}
               blockMarker={(index) => {
                 const annotations = placed().byBlock.get(index);
@@ -810,6 +819,19 @@ function DocumentPane(props: { project: Project; toolbarSlot: HTMLElement | unde
             }}
           />
         </div>
+      </Show>
+      {/* The layer floats above the app's dialogs, so it waits while one is open
+          and is back on its stop when that closes. */}
+      <Show when={tour.active() && floatingUiVisible() && topDialog() === null}>
+        <DocTourLayer
+          tour={tour}
+          scroller={() => scrollRef}
+          blockElement={blockElement}
+          onImprove={improveFromTour}
+        />
+      </Show>
+      <Show when={tour.route().length > 0 && floatingUiVisible() && topDialog() === null}>
+        <TourRoute tour={tour} scroller={() => scrollRef} blockElement={blockElement} />
       </Show>
       <Show keyed when={blocks.page() || editHasNoBlock() ? currentEdit() : null}>
         {(target) => (
@@ -888,6 +910,22 @@ export function DocumentWorkspacePanel() {
   const snapshot = () => documentStore.snapshot;
   const editorCommand = () => store.editorCommand.trim();
   const openPath = () => activeDocumentPath() ?? project()?.documentPath;
+  const resolvedCount = () =>
+    documentStore.annotations.filter((a) => a.resolved && a.anchor.path === openPath()).length;
+  const zoom = () => {
+    const value = project()?.documentZoom;
+    return typeof value === 'number' && Number.isFinite(value)
+      ? Math.max(0.5, Math.min(2, value))
+      : 1;
+  };
+  function setZoom(value: number) {
+    const current = project();
+    if (!current) return;
+    updateProject(current.id, {
+      documentZoom: Math.max(0.5, Math.min(2, Math.round(value * 10) / 10)),
+    });
+  }
+
   const editorButtonLabel = () => {
     const documentPath = openPath() ?? 'document';
     return editorCommand()
@@ -958,39 +996,6 @@ export function DocumentWorkspacePanel() {
     );
   }
 
-  function tab(view: DocumentView, label: string) {
-    return (
-      <button
-        type="button"
-        class="docws-tab"
-        role="tab"
-        aria-selected={documentStore.view === view}
-        tabIndex={documentStore.view === view ? 0 : -1}
-        onKeyDown={(e) => {
-          if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-          e.preventDefault();
-          e.stopPropagation();
-          const next =
-            e.key === 'Home'
-              ? 'document'
-              : e.key === 'End'
-                ? 'history'
-                : view === 'document'
-                  ? 'history'
-                  : 'document';
-          setDocumentView(next);
-          e.currentTarget.parentElement
-            ?.querySelector<HTMLButtonElement>('[aria-selected="true"]')
-            ?.focus();
-        }}
-        onClick={() => setDocumentView(view)}
-      >
-        {label}
-      </button>
-    );
-  }
-
   // Stable children keep the agent attached across stacked/wide layout changes
   // and while reading history. Each direction remembers its own split sizes.
   const panes: PanelChild[] = [
@@ -1003,11 +1008,16 @@ export function DocumentWorkspacePanel() {
       content: () => (
         <>
           <Show when={documentStore.view === 'document' && project()}>
-            {(p) => <DocumentPane project={p()} toolbarSlot={toolbarSlot()} />}
+            {(p) => <DocumentPane project={p()} toolbarSlot={toolbarSlot()} zoom={zoom()} />}
           </Show>
           <Show when={documentStore.view === 'history'}>
             <div class="docws-main" style={{ overflow: 'hidden' }}>
               <div class="docws-history-actions">
+                <span class="docws-head-chip" title="Checked-out branch and head commit">
+                  <GitGraphIcon size={12} />
+                  {snapshot()?.branch ?? 'detached'} ·{' '}
+                  {snapshot()?.headSha?.slice(0, 7) ?? 'no commits'}
+                </span>
                 {/* Reserved when clean so the buttons do not shift. */}
                 <span style={{ visibility: snapshot()?.dirty ? 'visible' : 'hidden' }}>
                   Changed since last version
@@ -1072,15 +1082,6 @@ export function DocumentWorkspacePanel() {
     >
       <div class="docws-header" data-tauri-drag-region aria-busy={documentStore.loading}>
         <div class="docws-navigation">
-          <span class="docws-title" title={project()?.name}>
-            <DocumentIcon size={18} />
-            <span>{project()?.name}</span>
-          </span>
-          <Show when={quickEditProject()}>{(quick) => <QuickEditChip project={quick()} />}</Show>
-          <div class="docws-tabs" role="tablist" aria-label="Document views">
-            {tab('document', 'Document')}
-            {tab('history', 'History')}
-          </div>
           <Show when={previousDocumentPath()}>
             {(previous) => (
               <button
@@ -1099,13 +1100,7 @@ export function DocumentWorkspacePanel() {
             openPath={openPath()}
             recentPaths={project()?.documentRecentPaths ?? []}
           />
-          <Show when={documentStore.view === 'history'}>
-            <span class="docws-head-chip" title="Checked-out branch and head commit">
-              <GitGraphIcon size={12} />
-              {snapshot()?.branch ?? 'detached'} ·{' '}
-              {snapshot()?.headSha?.slice(0, 7) ?? 'no commits'}
-            </span>
-          </Show>
+          <Show when={quickEditProject()}>{(quick) => <QuickEditChip project={quick()} />}</Show>
         </div>
         <div class="docws-header-tools" ref={setToolbarSlot} />
         {/* aria-busy is not announced; this live region says what the dimmed path shows. */}
@@ -1115,36 +1110,111 @@ export function DocumentWorkspacePanel() {
         <div class="docws-header-actions">
           <button
             type="button"
-            class="docws-btn docws-open-editor"
-            aria-label={editorButtonLabel()}
-            title={editorButtonLabel()}
-            disabled={!editorCommand() || !openPath()}
-            onClick={() => void openDocumentInEditor()}
+            class="docws-btn docws-history-toggle"
+            aria-label={documentStore.view === 'history' ? 'Back to document' : 'History'}
+            title={documentStore.view === 'history' ? 'Back to document' : 'Document history'}
+            onClick={() =>
+              setDocumentView(documentStore.view === 'history' ? 'document' : 'history')
+            }
           >
-            <ExternalLinkIcon />
+            <HistoryIcon size={14} />
+            <span class="docws-secondary-label">
+              {documentStore.view === 'history' ? 'Back to document' : 'History'}
+            </span>
           </button>
-          <button
-            type="button"
-            class="docws-btn docws-open-editor"
-            aria-label={folderLabel()}
-            title={folderLabel()}
-            disabled={!project()}
-            onClick={() => openProjectFolder()}
-          >
-            <FolderOpenIcon />
-          </button>
-          {/* The sidebar opens a document project as this workspace, so its
-              settings are reachable only from here. */}
-          <button
-            type="button"
-            class="docws-btn docws-open-editor"
-            aria-label="Project settings: name, folder and agents"
-            title="Project settings: name, folder and agents"
-            disabled={!project()}
-            onClick={() => setEditing(project() ?? null)}
-          >
-            <GearIcon />
-          </button>
+          <ToolbarPopover label="More" icon={<KebabIcon size={16} />}>
+            {(close) => (
+              <>
+                <Show when={documentStore.view === 'document'}>
+                  <div class="docws-zoom-row">
+                    <span>Zoom</span>
+                    <div class="docws-zoom" role="group" aria-label="Document zoom">
+                      <button
+                        type="button"
+                        aria-label="Zoom out document"
+                        disabled={zoom() <= 0.5}
+                        onClick={() => setZoom(zoom() - 0.1)}
+                      >
+                        −
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Reset document zoom"
+                        onClick={() => setZoom(1)}
+                      >
+                        {Math.round(zoom() * 100)}%
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Zoom in document"
+                        disabled={zoom() >= 2}
+                        onClick={() => setZoom(zoom() + 0.1)}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                  <Show when={!isHtmlDocument(snapshot()?.content)}>
+                    <label class="docws-toggle">
+                      <input
+                        type="checkbox"
+                        aria-label="Full width"
+                        checked={store.documentFullWidth}
+                        onChange={(e) => setDocumentFullWidth(e.currentTarget.checked)}
+                      />
+                      Full width
+                    </label>
+                  </Show>
+                  <Show when={resolvedCount() > 0}>
+                    <label class="docws-toggle" title="Resolved bubbles collapse to one line">
+                      <input
+                        type="checkbox"
+                        checked={documentStore.showResolved}
+                        onChange={(e) => setShowResolvedAnnotations(e.currentTarget.checked)}
+                      />
+                      Show resolved ({resolvedCount()})
+                    </label>
+                  </Show>
+                </Show>
+                {/* The visible text is the accessible name, so voice control can say it;
+                    the title adds the path, or why the action is unavailable. */}
+                <button
+                  type="button"
+                  title={editorButtonLabel()}
+                  disabled={!editorCommand() || !openPath()}
+                  onClick={() => {
+                    close();
+                    openDocumentInEditor();
+                  }}
+                >
+                  <ExternalLinkIcon size={14} /> Open in external editor
+                </button>
+                <button
+                  type="button"
+                  title={folderLabel()}
+                  disabled={!project()}
+                  onClick={() => {
+                    close();
+                    openProjectFolder();
+                  }}
+                >
+                  <FolderOpenIcon size={14} />{' '}
+                  {project()?.quickEditSource ? 'Show file in folder' : 'Open project folder'}
+                </button>
+                <button
+                  type="button"
+                  title={project()?.name}
+                  disabled={!project()}
+                  onClick={() => {
+                    close();
+                    setEditing(project() ?? null);
+                  }}
+                >
+                  <GearIcon size={14} /> Project settings
+                </button>
+              </>
+            )}
+          </ToolbarPopover>
           <button
             type="button"
             class="docws-btn docws-open-editor"

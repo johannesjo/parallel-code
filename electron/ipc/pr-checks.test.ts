@@ -1042,6 +1042,29 @@ describe('startPrChecksWatcher — pushes made outside the app', () => {
     expect(send.mock.calls[0]?.[1]).toMatchObject({ isDraft: false, passing: 1 });
   });
 
+  it('reports a refresh asked for even when nothing changed, with the time it looked', async () => {
+    const send = vi.fn();
+    const { ghCalls } = await watchSettledPr(send);
+    const before = ghCalls().length;
+    const lastSent = (): { checkedAt: string } => send.mock.calls[send.mock.calls.length - 1]?.[1];
+    const firstLook = lastSent().checkedAt;
+    send.mockClear();
+
+    // A merge confirming green checks needs to see the later look, unchanged or not.
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(firstLook) + 60_000);
+    try {
+      refreshPrChecksWatcher('t1', false);
+      await flushPromises();
+    } finally {
+      now.mockRestore();
+    }
+
+    expect(ghCalls()).toHaveLength(before + 1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(lastSent()).toMatchObject({ overall: 'success', passing: 1 });
+    expect(Date.parse(lastSent().checkedAt) - Date.parse(firstLook)).toBe(60_000);
+  });
+
   it('keeps polling while GitHub has not settled whether the PR can merge', async () => {
     const send = vi.fn();
     const { ghCalls } = await watchSettledPr(send, success, 'UNKNOWN');

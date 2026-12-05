@@ -51,7 +51,13 @@ vi.mock('./focused-panel', async (importOriginal) => ({
   setTaskFocusedPanel: vi.fn(),
 }));
 
-import { activateTaskFromPointer, jumpToTask, moveActiveTask, setActiveTask } from './navigation';
+import {
+  activateTaskFromPointer,
+  jumpToTask,
+  moveActiveTask,
+  openNewTaskDraft,
+  setActiveTask,
+} from './navigation';
 import { isPanelFocused, scheduleTaskFocus } from './focused-panel';
 import { reorderTaskInTileOrder } from './tasks';
 
@@ -308,5 +314,48 @@ describe('issue page navigation', () => {
     mockStore.githubIssuesProjectId = 'project';
     setActiveTask('missing');
     expect(mockStore.githubIssuesProjectId).toBe('project');
+  });
+});
+
+describe('openNewTaskDraft', () => {
+  type DraftStore = MockStore & {
+    showNewTaskPanel: boolean;
+    newTaskDropUrl: string | null;
+    newTaskPrefillPrompt: unknown;
+  };
+  const draftStore = () => mockStore as DraftStore;
+  beforeEach(() => {
+    Object.assign(mockStore, {
+      projects: [{ id: 'p1' }],
+      showNewTaskPanel: false,
+      newTaskDropUrl: 'https://example.com/dropped',
+      newTaskPrefillPrompt: null,
+    });
+  });
+
+  it('opens the panel filled in, and leaves the name to be made from the prompt', () => {
+    expect(openNewTaskDraft({ prompt: 'Fix the login page', projectId: 'p1' })).toBe(true);
+    expect(draftStore().showNewTaskPanel).toBe(true);
+    expect(draftStore().newTaskDropUrl).toBeNull();
+    expect(draftStore().newTaskPrefillPrompt).toEqual({
+      prompt: 'Fix the login page',
+      name: '',
+      projectId: 'p1',
+    });
+  });
+
+  it('keeps a draft that is already open, with what was typed in it, and says so', () => {
+    draftStore().showNewTaskPanel = true;
+    expect(openNewTaskDraft({ prompt: 'Something else', projectId: null })).toBe(false);
+    expect(draftStore().showNewTaskPanel).toBe(true);
+    expect(draftStore().newTaskPrefillPrompt).toBeNull();
+    expect(draftStore().newTaskDropUrl).toBe('https://example.com/dropped');
+  });
+
+  it('leaves no prompt behind for a later form when there is no project to open it on', () => {
+    draftStore().projects = [];
+    openNewTaskDraft({ prompt: 'From a page', projectId: null });
+    expect(draftStore().showNewTaskPanel).toBe(false);
+    expect(draftStore().newTaskPrefillPrompt).toBeNull();
   });
 });

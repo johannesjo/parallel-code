@@ -174,6 +174,16 @@ export function setKanbanHideDetails(hide: boolean): void {
   setStore('kanbanHideDetails', hide);
 }
 
+/** Remembers how a task's plan and document tours show: as cards, or on the text. */
+export function setDocTourCards(cards: boolean): void {
+  setStore('docTourCards', cards);
+}
+
+/** Remembers whether an agent's tour plays on its own page or as cards. */
+export function setAgentTourFocus(focus: boolean): void {
+  setStore('agentTourFocus', focus);
+}
+
 export function setModelTaskNames(enabled: boolean): void {
   setStore('modelTaskNames', enabled);
 }
@@ -343,6 +353,14 @@ export function setDockerAvailable(available: boolean): void {
 
 export function setShareDockerAgentAuth(enabled: boolean): void {
   setStore('shareDockerAgentAuth', enabled);
+}
+
+export function setVoiceToursEnabled(enabled: boolean): void {
+  setStore('voiceToursEnabled', enabled);
+}
+
+export function setVoiceSpeed(speed: number): void {
+  setStore('voiceSpeed', speed);
 }
 
 export function setDocumentWorkspacesEnabled(enabled: boolean): void {

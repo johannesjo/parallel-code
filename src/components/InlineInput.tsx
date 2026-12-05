@@ -1,4 +1,5 @@
-import { createSignal, onCleanup, onMount } from 'solid-js';
+import { createSignal, onCleanup, onMount, useContext } from 'solid-js';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import type { DiffInteractionMode } from './review-types';
@@ -13,11 +14,14 @@ export function InlineInput(props: InlineInputProps) {
   const [text, setText] = createSignal('');
   const [mode, setMode] = createSignal<DiffInteractionMode>('review');
   let inputRef: HTMLInputElement | undefined;
+  // Hidden with its background task's dialog: Escape belongs to the task shown,
+  // and the draft waits for the user's return.
+  const hidden = useContext(DialogsHiddenContext);
 
   onMount(() => {
     requestAnimationFrame(() => inputRef?.focus());
     const onGlobalKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !hidden()) {
         e.preventDefault();
         e.stopPropagation();
         props.onDismiss();

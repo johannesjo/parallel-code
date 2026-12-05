@@ -1163,6 +1163,53 @@ it('inserts the paths of files dropped on the panel at the prompt caret', async 
   }
 });
 
+function pastePrompt(clipboardData: { files: File[]; text?: string }): Event {
+  const paste = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, 'clipboardData', {
+    value: {
+      files: clipboardData.files,
+      getData: (type: string) => (type === 'text/plain' ? (clipboardData.text ?? '') : ''),
+    },
+  });
+  host.querySelector('textarea')?.dispatchEvent(paste);
+  return paste;
+}
+
+it('saves a pasted screenshot and inserts its path at the prompt caret', async () => {
+  const electron = Reflect.get(window, 'electron') as unknown;
+  Reflect.set(window, 'electron', { getPathForFile: () => '' });
+  const originalInvoke = vi.mocked(invoke).getMockImplementation();
+  vi.mocked(invoke).mockImplementation((channel, args) =>
+    channel === IPC.SaveDroppedImage
+      ? Promise.resolve('/tmp/parallel-code-drop-1-image.png')
+      : Promise.resolve(originalInvoke?.(channel, args)),
+  );
+  try {
+    typePrompt('Fix the layout');
+    const prompt = host.querySelector('textarea');
+    prompt?.setSelectionRange(3, 3);
+    const paste = pastePrompt({ files: [new File(['x'], 'image.png', { type: 'image/png' })] });
+
+    expect(paste.defaultPrevented).toBe(true);
+    await vi.waitFor(() =>
+      expect(prompt?.value).toBe('Fix /tmp/parallel-code-drop-1-image.png the layout'),
+    );
+  } finally {
+    vi.mocked(invoke).mockImplementation(originalInvoke ?? (() => Promise.resolve()));
+    Reflect.set(window, 'electron', electron);
+  }
+});
+
+it('pastes text normally when the clipboard also carries an image of it', () => {
+  typePrompt('Fix');
+  // Office apps put a picture of copied text on the clipboard alongside the text.
+  const paste = pastePrompt({
+    files: [new File(['x'], 'image.png', { type: 'image/png' })],
+    text: 'the layout',
+  });
+  expect(paste.defaultPrevented).toBe(false);
+});
+
 it('reports dropped files it cannot attach', async () => {
   const electron = Reflect.get(window, 'electron') as unknown;
   Reflect.set(window, 'electron', { getPathForFile: () => '' });

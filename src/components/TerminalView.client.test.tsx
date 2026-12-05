@@ -5,7 +5,12 @@ import type { Terminal } from '@xterm/xterm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { TerminalView } from './TerminalView';
-import { setStore } from '../store/core';
+import {
+  applyAgentHookEvent,
+  clearAgentHookStatus,
+  getAgentHookStatus,
+} from '../store/agentHookStatus';
+import { setStore, store } from '../store/core';
 import type { Task } from '../store/types';
 
 const { terminals } = vi.hoisted(() => ({ terminals: [] as Terminal[] }));
@@ -162,6 +167,40 @@ describe('TerminalView', () => {
     expect(invoke.mock.calls.filter(([cmd]) => cmd === IPC.ShellOpenExternal)).toHaveLength(1);
   });
 
+  it('opens the whole URL from either row of one an agent broke itself', async () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(256);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(16);
+    const term = mountTerminal();
+    // Codex breaks a long URL one cell short of the edge and indents the rest.
+    const url = `https://example.com/${'a'.repeat(term.cols - 10)}/end`;
+    const head = url.slice(0, term.cols - 3);
+    await new Promise<void>((resolve) =>
+      term.write(`• ${head}\r\n  ${url.slice(head.length)}`, resolve),
+    );
+    const screen = term.element?.querySelector<HTMLElement>('.xterm-screen');
+    if (!screen) throw new Error('Missing terminal screen');
+    screen.style.padding = '0px';
+    for (const clientY of [8, 24]) {
+      for (const type of ['mousemove', 'mousedown', 'mouseup']) {
+        screen.dispatchEvent(
+          new MouseEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            clientX: 36,
+            clientY,
+            ctrlKey: true,
+            metaKey: true,
+            buttons: type === 'mousedown' ? 1 : 0,
+          }),
+        );
+      }
+    }
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === IPC.ShellOpenExternal)).toEqual([
+      [IPC.ShellOpenExternal, { url }],
+      [IPC.ShellOpenExternal, { url }],
+    ]);
+  });
+
   it('releases step markers when scrollback truncates their lines', async () => {
     const onTranscriptMarksReady =
       vi.fn<NonNullable<ComponentProps<typeof TerminalView>['onTranscriptMarksReady']>>();
@@ -217,6 +256,97 @@ describe('TerminalView', () => {
     await vi.waitFor(() =>
       expect(writesToAgent()).toEqual([expect.objectContaining({ data: 'hi' })]),
     );
+  });
+
+  it('forwards approval Enter while retaining the terminal draft until it is submitted', async () => {
+    const taskId = 'task-1';
+    const agentId = 'agent-1';
+    setStore('tasks', taskId, { id: taskId, agentIds: [agentId], shellAgentIds: [] });
+    try {
+      const onPromptDetected = vi.fn();
+      const term = mountTerminal(undefined, undefined, { isShell: false, onPromptDetected });
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(IPC.SpawnAgent, expect.anything()),
+      );
+      resolveSpawn();
+      term.input('draft');
+      await vi.waitFor(() => expect(writesToAgent()).toEqual([{ agentId, taskId, data: 'draft' }]));
+      expect(store.tasks[taskId].terminalInputPending).toBe(true);
+
+      applyAgentHookEvent({
+        agentId,
+        taskId,
+        state: 'waiting',
+        event: 'PermissionRequest',
+        prompt: 'permission',
+        at: Date.now(),
+      });
+      term.input('\x1b[B');
+      term.input('\r');
+      await vi.waitFor(() =>
+        expect(writesToAgent()).toEqual([
+          { agentId, taskId, data: 'draft' },
+          { agentId, taskId, data: '\x1b[B' },
+          { agentId, taskId, data: '\r' },
+        ]),
+      );
+      expect(getAgentHookStatus(agentId)?.state).toBe('working');
+      expect(store.tasks[taskId].terminalInputPending).toBe(true);
+      expect(onPromptDetected).not.toHaveBeenCalled();
+
+      term.input('\r');
+      expect(store.tasks[taskId].terminalInputPending).toBeUndefined();
+      expect(onPromptDetected).toHaveBeenCalledExactlyOnceWith('draft');
+    } finally {
+      clearAgentHookStatus(agentId);
+      setStore('tasks', taskId, undefined as unknown as Task);
+    }
+  });
+
+  it('keeps the primary terminal draft separate from sibling pane input', async () => {
+    const taskId = 'task-1';
+    const agentId = 'agent-1';
+    const siblingId = 'agent-2';
+    setStore('tasks', taskId, {
+      id: taskId,
+      agentIds: [agentId, siblingId],
+      shellAgentIds: [],
+    });
+    try {
+      const primary = mountTerminal(undefined, undefined, { isShell: false });
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(IPC.SpawnAgent, expect.objectContaining({ agentId })),
+      );
+      resolveSpawn();
+      const sibling = mountTerminal(undefined, undefined, { isShell: false, agentId: siblingId });
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          IPC.SpawnAgent,
+          expect.objectContaining({ agentId: siblingId }),
+        ),
+      );
+      resolveSpawn();
+
+      primary.input('primary draft');
+      expect(store.tasks[taskId].terminalInputPending).toBe(true);
+
+      setStore('tasks', taskId, 'userActivityHoldUntil', undefined);
+      sibling.input('\x15');
+      await vi.waitFor(() =>
+        expect(writesToAgent()).toContainEqual({ agentId: siblingId, taskId, data: '\x15' }),
+      );
+      expect(store.tasks[taskId].terminalInputPending).toBe(true);
+      expect(store.tasks[taskId].userActivityHoldUntil).toBeGreaterThan(Date.now());
+
+      primary.input('\x15');
+      sibling.input('sibling draft');
+      expect(store.tasks[taskId].terminalInputPending).toBeUndefined();
+      primary.input('new instruction');
+      primary.input('\x1b[13u');
+      expect(store.tasks[taskId].terminalInputPending).toBeUndefined();
+    } finally {
+      setStore('tasks', taskId, undefined as unknown as Task);
+    }
   });
 
   it('flushes output when animation frames never arrive', async () => {
@@ -285,6 +415,116 @@ it('opens a file link menu on a plain click and its open action on a modified on
   click({ ctrlKey: true, metaKey: true, shiftKey: true });
   expect(open).toHaveBeenCalledOnce();
   expect(opens()).toEqual([[IPC.OpenPath, { filePath: '/tmp/src/a.ts' }]]);
+});
+
+it('links a file path soft-wrapped across rows as the whole path from any row', async () => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(256);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(16);
+  const fileLinkMenu = vi.fn(
+    (): FileLinkMenu => ({ actions: [{ label: 'Copy path', run: vi.fn() }] }),
+  );
+  const term = mountTerminal(undefined, undefined, { fileLinkMenu });
+  term.resize(20, 5);
+  // 48 characters: xterm wraps them over three 20-column rows.
+  const path = '/home/user/screenshots/2026/a-very-long-name.png';
+  await new Promise<void>((resolve) => term.write(`${path}\r\n`, resolve));
+  expect(term.buffer.active.getLine(2)?.isWrapped).toBe(true);
+  const screen = term.element?.querySelector<HTMLElement>('.xterm-screen');
+  if (!screen) throw new Error('Missing terminal screen');
+  screen.style.padding = '0px';
+  const click = (clientY: number) => {
+    for (const type of ['mousemove', 'mousedown', 'mouseup'])
+      screen.dispatchEvent(
+        new MouseEvent(type, {
+          bubbles: true,
+          cancelable: true,
+          clientX: 4,
+          clientY,
+          buttons: type === 'mousedown' ? 1 : 0,
+        }),
+      );
+  };
+
+  for (const clientY of [8, 24, 40]) {
+    fileLinkMenu.mockClear();
+    click(clientY);
+    expect(fileLinkMenu).toHaveBeenLastCalledWith(path, undefined);
+    // A second press right away selects the link's range: it spans all three rows.
+    document
+      .querySelector('.terminal-selection-backdrop')
+      ?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    expect(term.getSelection()).toBe(path);
+    term.clearSelection();
+  }
+});
+
+// An agent breaks a long path itself at its wrap width and indents the rest. A
+// later resize must not split it: narrowing reflows each row into soft-wrapped
+// fragments, widening leaves the rows short of the new edge.
+it.each([
+  // [cols after the resize, [row, column] of a cell on the path in each row]
+  [
+    15,
+    [
+      [0, 7],
+      [1, 1],
+      [2, 7],
+      [3, 1],
+    ],
+  ],
+  [
+    30,
+    [
+      [0, 7],
+      [1, 7],
+    ],
+  ],
+] as const)('joins an agent-broken path after a resize to %i columns', async (cols, cells) => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(256);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(16);
+  const path = '/home/u/screenshots/2026/a.png';
+  invoke.mockImplementation((cmd: string, args?: { path?: string }) =>
+    Promise.resolve(cmd === IPC.CheckPathExists ? args?.path === path : undefined),
+  );
+  const fileLinkMenu = vi.fn(
+    (): FileLinkMenu => ({ actions: [{ label: 'Copy path', run: vi.fn() }] }),
+  );
+  const term = mountTerminal(undefined, undefined, { fileLinkMenu });
+  term.resize(19, 6);
+  await new Promise<void>((resolve) =>
+    term.write('  see /home/u/scree\r\n  nshots/2026/a.png\r\n', resolve),
+  );
+  term.resize(cols, 6);
+  const screen = term.element?.querySelector<HTMLElement>('.xterm-screen');
+  if (!screen) throw new Error('Missing terminal screen');
+  screen.style.padding = '0px';
+  const fire = (type: string, [row, col]: readonly [number, number]) =>
+    screen.dispatchEvent(
+      new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: col * 8 + 4,
+        clientY: row * 16 + 8,
+        buttons: type === 'mousedown' ? 1 : 0,
+      }),
+    );
+
+  for (const cell of cells) {
+    fileLinkMenu.mockClear();
+    fire('mousemove', cell);
+    // The provider answers once the file check settles.
+    await new Promise((resolve) => setTimeout(resolve));
+    fire('mousedown', cell);
+    fire('mouseup', cell);
+    expect(fileLinkMenu, `row ${cell[0]}`).toHaveBeenLastCalledWith(path, undefined);
+    // A second press right away selects the link's range: from the path's first
+    // cell on the top row to its last cell on the bottom row.
+    document
+      .querySelector('.terminal-selection-backdrop')
+      ?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+    expect(term.getSelection()).toMatch(/^\/home\/u\/s[\s\S]*a\.png$/);
+    term.clearSelection();
+  }
 });
 
 it('links a bare file name only once the terminal finds the file', async () => {

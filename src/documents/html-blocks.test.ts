@@ -113,7 +113,7 @@ describe('scopePageCss', () => {
   it('wraps the rules in @scope for the given root', () => {
     const css = scopePageCss('h1 { color: red }', '[data-page="main"]');
     expect(css).toContain(
-      '@scope ([data-page="main"]) to (.docws-marker-anchor, .docws-section-btn, .docws-block-actions) {',
+      '@scope ([data-page="main"]) to (.docws-marker-anchor, .docws-section-btn, .docws-passage-btn, .docws-block-actions) {',
     );
     expect(css.indexOf(':where(:scope, :scope *) { margin: revert;')).toBeLessThan(
       css.indexOf('h1 {'),

@@ -13,9 +13,26 @@ export type CardPreset = Omit<CardDefinition, 'id' | 'enabled'>;
 /** The Bottom line preset's id; the Finish dialog shows that card first, above the merge options. */
 export const BOTTOM_LINE_CARD_ID = 'bottom-line';
 
+/** The TL;DR preset's id; the Finish dialog shows that card first too, above the Bottom line. */
+export const TLDR_CARD_ID = 'tl-dr';
+
 const READS_ALL = ['task-name', 'prompts', 'agent-message', 'diff'] as const;
 
 export const AI_PRESETS: readonly CardPreset[] = [
+  {
+    name: 'Goal',
+    description: "The task's goal in one plain sentence, updated when your prompts change it",
+    source: {
+      kind: 'model',
+      model: 'default',
+      prompt:
+        'State what the user wants this task to achieve, in one short sentence about the result, not the code. Keep the previous goal unless the new prompts change what the user wants.',
+      // Prompts only: the goal is the user's, and without code or replies the card reruns only when a prompt goes out.
+      inputs: ['task-name', 'prompts'],
+      trigger: 'after-turn',
+    },
+    slots: [{ id: 'goal', type: 'line', label: 'Goal' }],
+  },
   {
     name: 'Plan progress',
     description: 'Steps of the plan, which is done, which is next',
@@ -114,6 +131,29 @@ export const AI_PRESETS: readonly CardPreset[] = [
         type: 'items',
         label: 'Open',
         hint: 'Loose ends and follow-ups that are not part of this task.',
+      },
+    ],
+  },
+  {
+    // Bottom line cut to the two things a glance needs; the rest stays in chat.
+    name: 'TL;DR',
+    description:
+      'Where this task stands and what I must do, if anything, readable at a glance: a shorter Bottom line. The agent fills it via card_publish when it finishes a piece of work.',
+    source: { kind: 'agent' },
+    showAtFinish: true,
+    hideEmpty: true,
+    slots: [
+      {
+        id: 'gist',
+        type: 'line',
+        label: 'Gist',
+        hint: 'At most 15 plain words, no code: the result and whether it is ready, e.g. "Retries back off now; ready to merge."',
+      },
+      {
+        id: 'needs',
+        type: 'items',
+        label: 'Needs you',
+        hint: 'At most two, under 10 words each: what the user must decide or do before finishing; severity block. Leave empty if none.',
       },
     ],
   },

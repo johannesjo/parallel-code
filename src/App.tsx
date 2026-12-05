@@ -56,10 +56,8 @@ import { PromptPeek } from './components/PromptPeek';
 import { syncAttentionBadge } from './lib/attention-badge';
 import { TaskSwitcher } from './components/TaskSwitcher';
 import { SettingsDialog } from './components/SettingsDialog';
-import { WorkspaceControls } from './components/WorkspaceControls';
 import { WindowTitleBar } from './components/WindowTitleBar';
-import { TaskBoardControls } from './components/TaskBoardControls';
-import { FocusModeTaskIndicators } from './components/FocusModeTaskIndicators';
+import { MacTitleBar } from './components/MacTitleBar';
 import { UsageStatusBar } from './components/UsageStatusBar';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { CardChangeRequest } from './components/cards/CardChangeRequest';
@@ -137,6 +135,7 @@ import {
 import { switcherActions } from './lib/switcher-actions';
 import { openItemName } from './store/navigation';
 import { setupAutosave } from './store/autosave';
+import { closeVizSidePanel, toggleVisualizations, vizSidePanelOpen } from './store/visualizations';
 import { buildCustomThemeCss } from './lib/custom-theme';
 import { osIsDark } from './lib/os-appearance';
 import { applyAppearanceMode, markCustomThemesReady, loadCustomThemes } from './store/store';
@@ -154,20 +153,28 @@ import {
   setDocumentComposerDraft,
   setDocumentSelection,
 } from './documents/store';
-import { closeTopCompareForm, dismissPinnedBubbles, setFilesOpen } from './documents/workspace-ui';
+import {
+  closeTopCompareForm,
+  dismissPinnedBubbles,
+  setFilesOpen,
+  stepOutOfDocumentTour,
+} from './documents/workspace-ui';
 import { resetForNewMatch } from './arena/store';
 import { startDesktopNotificationWatcher } from './store/desktopNotifications';
+import { startFinishRequestWatcher } from './components/finish-request-watcher';
 import { startSuperProductivitySync, startSpOpenListener } from './store/store';
 import { isTaskBackgrounded, startBackgroundTaskWatcher } from './store/background-tasks';
 import { startTurnWatcher } from './store/turn-watcher';
 import { showPlanTasks, startKanbanAutomation } from './store/kanban';
 import { startPrChecksSubscription } from './store/pr-checks';
 import { startPrBabysitWatcher } from './store/pr-babysit';
+import { startAutoBabysitWatcher } from './store/pr-auto-babysit';
 import { restartApp, startUpdateSubscription } from './store/updates';
 import { isStaleBuildError } from './lib/stale-build';
 import { startRemoteTaskHandlers } from './store/remoteTaskHandler';
 import { startRemoteStatusSync } from './store/remoteStatusSync';
 import { startAgentHookStatusListener } from './store/agentHookStatus';
+import { startAgentBackgroundWorkListener } from './store/agent-background-work';
 import { applyPlanContent } from './store/canvas';
 import { startBackgroundChecks } from './store/background-checks';
 import { startPreviousTaskTracker } from './store/previous-task';
@@ -180,6 +187,9 @@ const ThinkingSpace = lazy(() =>
 );
 const ArenaOverlay = lazy(() =>
   import('./arena/ArenaOverlay').then((m) => ({ default: m.ArenaOverlay })),
+);
+const VisualizationsOverlay = lazy(() =>
+  import('./viz/VisualizationsOverlay').then((m) => ({ default: m.VisualizationsOverlay })),
 );
 
 const MIN_WINDOW_DIMENSION = 100;
@@ -273,6 +283,8 @@ function App() {
     });
   });
   const bare = () => !stateLoaded() || welcome();
+  // The Visualizations view borrows the workspace while it shows a task beside its page.
+  const besideBoard = () => boardSidePanelOpen() && !vizSidePanelOpen();
   let dragCounter = 0;
 
   function closeArena() {
@@ -447,6 +459,7 @@ function App() {
     // loadState spawns them, and IPC does not replay what nobody listened to.
     const stopMCPListeners = initMCPListeners();
     const stopAgentHookStatusListener = startAgentHookStatusListener();
+    const stopAgentBackgroundWorkListener = startAgentBackgroundWorkListener();
     const stopBackgroundChecks = startBackgroundChecks();
     const stopPreviousTaskTracker = startPreviousTaskTracker();
     const stopTaskVisitTracker = startTaskVisitTracker();
@@ -658,6 +671,7 @@ function App() {
     startUsagePolling();
 
     const stopNotificationWatcher = startDesktopNotificationWatcher(windowFocused);
+    const stopFinishRequestWatcher = startFinishRequestWatcher(windowFocused);
     const stopSuperProductivitySync = startSuperProductivitySync(
       windowFocused,
       (taskId) => !!store.tasks[taskId]?.collapsed || isTaskBackgrounded(taskId),
@@ -668,6 +682,7 @@ function App() {
     const stopKanbanAutomation = startKanbanAutomation();
     const stopPrChecksSubscription = startPrChecksSubscription();
     const stopPrBabysitWatcher = startPrBabysitWatcher();
+    const stopAutoBabysitWatcher = startAutoBabysitWatcher();
     const stopUpdateSubscription = startUpdateSubscription();
     const stopRemoteTaskHandlers = startRemoteTaskHandlers();
     const stopRemoteStatusSync = startRemoteStatusSync();
@@ -839,13 +854,20 @@ function App() {
           closeArena();
           return;
         }
+        if (store.showVisualizations) {
+          // The task beside its page closes first, as the board's side panel does.
+          if (!closeVizSidePanel()) toggleVisualizations(false);
+          return;
+        }
         if (store.activeDocumentProjectId && isDocumentAgentTaskId(store.activeTaskId)) {
-          // A pinned note covers the prose and goes first. Then an inline
+          // A pinned note covers the prose and goes first. Then a tour on the
+          // document, one step out per press. Then an inline
           // proposal review, left undecided (its open refine form first).
           // Then the composer, up with a passage or with a draft opened from
           // the toolbar or a note. Escape never closes the workspace itself: it is a full
           // view, and a stray press would throw away the reading position.
           if (dismissPinnedBubbles()) return;
+          if (stepOutOfDocumentTour()) return;
           if (inlineReview()) {
             if (!closeTopCompareForm()) closeDocumentReview();
             return;
@@ -923,6 +945,7 @@ function App() {
       stopUsagePolling();
       stopMCPListeners();
       stopNotificationWatcher();
+      stopFinishRequestWatcher();
       stopSuperProductivitySync();
       stopSpOpenListener();
       stopBackgroundTaskWatcher();
@@ -930,10 +953,12 @@ function App() {
       stopKanbanAutomation();
       stopPrChecksSubscription();
       stopPrBabysitWatcher();
+      stopAutoBabysitWatcher();
       stopUpdateSubscription();
       stopRemoteTaskHandlers();
       stopRemoteStatusSync();
       stopAgentHookStatusListener();
+      stopAgentBackgroundWorkListener();
       stopBackgroundChecks();
       stopPreviousTaskTracker();
       stopTaskVisitTracker();
@@ -1037,13 +1062,7 @@ function App() {
           <WindowTitleBar bare={bare()} onOpenTaskSwitcher={() => setTaskSwitcherOpen(true)} />
         </Show>
         <Show when={isMac}>
-          <div class="mac-titlebar-spacer" data-tauri-drag-region>
-            <Show when={!bare()}>
-              <WorkspaceControls />
-              <FocusModeTaskIndicators onOpenTaskSwitcher={() => setTaskSwitcherOpen(true)} />
-              <TaskBoardControls />
-            </Show>
-          </div>
+          <MacTitleBar bare={bare()} onOpenTaskSwitcher={() => setTaskSwitcherOpen(true)} />
         </Show>
         <Show when={!bare() && !store.keybindingMigrationDismissed}>
           <div
@@ -1105,7 +1124,10 @@ function App() {
         {/* Hidden rather than unmounted, so startup sees the workspace it always has. */}
         <main
           style={{ flex: '1', display: bare() ? 'none' : 'flex', overflow: 'hidden' }}
-          classList={{ 'board-panel-left': boardSidePanelOpen() && store.boardSidePanelLeft }}
+          classList={{
+            'board-panel-left': besideBoard() && store.boardSidePanelLeft,
+            'viz-side-open': vizSidePanelOpen(),
+          }}
         >
           <Show when={store.sidebarVisible}>
             <Sidebar />
@@ -1116,19 +1138,24 @@ function App() {
             </Show>
           </Show>
           {/* Keep terminals mounted while a page or the board occupies the
-              workspace; the board shows it as its side panel. */}
+              workspace; the board shows it as its side panel, and the
+              Visualizations view beside its page. */}
           <div
             class="task-workspace"
             classList={{
-              'board-side-panel': boardSidePanelOpen(),
-              'panel-left': boardSidePanelOpen() && store.boardSidePanelLeft,
+              'board-side-panel': besideBoard(),
+              'panel-left': besideBoard() && store.boardSidePanelLeft,
+              'viz-side-panel': vizSidePanelOpen(),
             }}
             style={{
-              display: projectPageOpen() || boardCoversWorkspace() ? 'none' : undefined,
-              'flex-basis': boardSidePanelOpen() ? boardSidePanelBasis() : undefined,
+              display:
+                !vizSidePanelOpen() && (projectPageOpen() || boardCoversWorkspace())
+                  ? 'none'
+                  : undefined,
+              'flex-basis': besideBoard() ? boardSidePanelBasis() : undefined,
             }}
           >
-            <Show when={boardSidePanelOpen()}>
+            <Show when={besideBoard()}>
               <BoardSidePanelHandle />
               <BoardSidePanelClose />
             </Show>
@@ -1159,6 +1186,9 @@ function App() {
         </Show>
         <Show when={store.showArena}>
           <ArenaOverlay onClose={closeArena} />
+        </Show>
+        <Show when={store.showVisualizations}>
+          <VisualizationsOverlay onClose={() => toggleVisualizations(false)} />
         </Show>
         <Show when={showDropOverlay()}>
           <DropOverlay />

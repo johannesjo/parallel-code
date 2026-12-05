@@ -183,7 +183,8 @@
   overflow-wrap: anywhere;
 }
 /* Bold, not coloured: the verdict leads the card, and only blocking items carry colour. */
-.card[data-card-id='bottom-line'] .slot[data-slot-id='verdict'] .slot-line {
+.card[data-card-id='bottom-line'] .slot[data-slot-id='verdict'] .slot-line,
+.card[data-card-id='tl-dr'] .slot[data-slot-id='gist'] .slot-line {
   font-weight: 600;
 }
 .slot-text {

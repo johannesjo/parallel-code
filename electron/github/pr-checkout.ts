@@ -112,6 +112,19 @@ export async function localBranchExists(projectRoot: string, branch: string): Pr
   }
 }
 
+/**
+ * Whether any remote had `branch` at the last fetch. `branch` must not contain
+ * glob characters; generated task branch names never do.
+ */
+export async function remoteBranchExists(projectRoot: string, branch: string): Promise<boolean> {
+  const { stdout } = await exec(
+    'git',
+    ['for-each-ref', '--count=1', '--format=%(refname)', `refs/remotes/*/${branch}`],
+    { cwd: projectRoot },
+  );
+  return stdout.trim().length > 0;
+}
+
 function safeBranchName(name: string | undefined): string | null {
   try {
     return validateBranchName(name, 'PR head branch');

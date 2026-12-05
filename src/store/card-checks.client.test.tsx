@@ -28,6 +28,7 @@ import {
   runFinishCheckCards,
 } from './card-checks';
 import { cardTaskState } from './app-facts';
+import { applyAgentHookEvent } from './agentHookStatus';
 import { saveCard } from './cards';
 import { setStore, store } from './core';
 import type { Task } from './types';
@@ -227,6 +228,26 @@ describe('check cards that run by themselves', () => {
     mockDiff.reads = [`${DIFF}\n+turn`];
     await runAfterTurnCheckCards('t1', `${DIFF}\n+turn`);
     expect(mockInvoke.mock.calls[0][1]).toMatchObject({ diff: `${DIFF}\n+turn` });
+  });
+
+  it('holds an after-turn check when an approval arrives during the diff read', async () => {
+    passed();
+    withTrigger('after-turn');
+    const agentId = 'waiting-agent';
+    setStore('tasks', 't1', 'agentIds', [agentId]);
+    setStore('agents', agentId, { id: agentId, taskId: 't1', status: 'running' });
+    const pending = runAfterTurnCheckCards('t1');
+    applyAgentHookEvent({
+      agentId,
+      taskId: 't1',
+      state: 'waiting',
+      event: 'PermissionRequest',
+      at: Date.now(),
+    });
+    await pending;
+    expect(ran()).toBe(false);
+    await runFinishCheckCards('t1');
+    expect(ran()).toBe(true);
   });
 
   it('skip after a turn that left the code as the last result saw it', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "parallel-code",
-  "version": "5.1.0",
+  "version": "6.0.0",
   "description": "",
   "author": {
     "name": "Johannes Millan",
@@ -66,7 +66,6 @@
     "@xterm/addon-fit": "^0.12.0-beta.333",
     "@xterm/addon-search": "^0.17.0-beta.331",
     "@xterm/addon-serialize": "^0.15.0-beta.331",
-    "@xterm/addon-web-links": "^0.13.0-beta.331",
     "@xterm/addon-webgl": "^0.20.0-beta.330",
     "@xterm/headless": "^6.1.0-beta.335",
     "@xterm/xterm": "^6.1.0-beta.337",
@@ -74,17 +73,19 @@
     "d3-hierarchy": "^3.1.2",
     "d3-selection": "^3.0.0",
     "d3-zoom": "^3.0.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "electron-updater": "^6.8.9",
     "marked": "^17.0.3",
     "mermaid": "^12.2.0",
     "node-pty": "^1.1.0",
     "parse5": "^7.3.0",
     "qrcode": "^1.5.4",
+    "sherpa-onnx-node": "2.0.3",
     "shiki": "^4.0.2",
     "solid-js": "^1.9.18",
+    "three": "^0.187.0",
     "web-push": "^3.6.7",
-    "ws": "^8.21.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.3",
@@ -94,6 +95,7 @@
     "@types/d3-zoom": "^3.0.8",
     "@types/node": "^25.3.0",
     "@types/qrcode": "^1.5.6",
+    "@types/three": "^0.187.0",
     "@types/web-push": "^3.6.4",
     "@types/ws": "^8.18.1",
     "@typescript-eslint/parser": "^8.56.0",
@@ -153,6 +155,7 @@
     ],
     "asarUnpack": [
       "**/node-pty/**",
+      "**/sherpa-onnx-*/**",
       "dist-electron/mcp-server.cjs"
     ],
     "extraResources": [
@@ -200,11 +203,11 @@
       "category": "public.app-category.developer-tools",
       "hardenedRuntime": true,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Parallel Code needs microphone access for voice input in terminal sessions."
+        "NSMicrophoneUsageDescription": "Parallel Code needs microphone access for voice input in terminal sessions and spoken questions in tours."
       },
       "gatekeeperAssess": false,
       "notarize": true,
-      "x64ArchFiles": "Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/**",
+      "x64ArchFiles": "Contents/Resources/app.asar.unpacked/node_modules/{node-pty/prebuilds,sherpa-onnx-darwin-*}/**",
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist"
     }

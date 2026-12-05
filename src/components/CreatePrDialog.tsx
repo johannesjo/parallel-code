@@ -149,6 +149,8 @@ export function CreatePrDialog(props: CreatePrDialogProps) {
         </div>
       }
       footerNote={footerNote()}
+      // Only an unavailable gh, origin or commit stops the create; the rest explain it.
+      footerNoteBlocks={!busy() && !!s.unavailable()}
       confirmLabel={confirmLabel()}
       confirmIcon={
         s.needsPush() && !existing() ? <UploadIcon size={14} /> : <GitPullRequestIcon size={14} />

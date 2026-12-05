@@ -882,6 +882,47 @@ describe('Codex chat app-server protocol', () => {
     h.chat.stop();
   });
 
+  it('keeps working through a retryable error and finishes without an error', async () => {
+    const h = harness();
+    await h.start();
+    const sending = h.chat.send('Work');
+    h.reply({ turn: { id: 'turn-1' } });
+    await sending;
+    h.receive({
+      method: 'error',
+      params: {
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        willRetry: true,
+        error: { message: 'Reconnecting…' },
+      },
+    });
+    expect(h.chat.state.status).toBe('working');
+    expect(h.chat.state.error).toBeUndefined();
+    h.receive({
+      method: 'turn/completed',
+      params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } },
+    });
+    expect(h.chat.state.status).toBe('ready');
+    expect(h.chat.state.error).toBeUndefined();
+    h.chat.stop();
+  });
+
+  it('reports a terminal error notification', async () => {
+    const h = harness();
+    await h.start();
+    h.receive({
+      method: 'error',
+      params: {
+        threadId: 'thread-1',
+        willRetry: false,
+        error: { message: 'Connection lost' },
+      },
+    });
+    expect(h.chat.state.error).toBe('Connection lost');
+    h.chat.stop();
+  });
+
   it('rejects pending requests and clears approvals on process exit', async () => {
     const h = harness();
     const start = h.chat.start('/worktree');

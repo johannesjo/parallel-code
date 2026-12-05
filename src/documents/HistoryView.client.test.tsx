@@ -1,0 +1,101 @@
+import { render } from 'solid-js/web';
+import { afterEach, expect, it, vi } from 'vitest';
+import { HistoryView } from './HistoryView';
+import { IPC } from '../../electron/ipc/channels';
+import { confirm } from '../lib/dialog';
+import { revertDocumentCommit } from './store';
+import type { DocumentHistoryEntry } from './types';
+
+const { invoke } = vi.hoisted(() => ({
+  invoke: vi.fn<(channel: string, args?: unknown) => Promise<unknown>>(),
+}));
+vi.mock('../lib/ipc', () => ({ invoke }));
+vi.mock('../lib/dialog', () => ({ confirm: vi.fn(async () => false) }));
+vi.mock('../store/projects', () => ({
+  getProject: () => ({ id: 'p1', path: '/notes', documentPath: 'brief.md' }),
+}));
+vi.mock('./store', () => ({
+  documentStore: { projectId: 'p1', snapshot: null },
+  activeDocumentPath: () => 'brief.md',
+  revertDocumentCommit: vi.fn(async () => true),
+}));
+
+const ENTRY: DocumentHistoryEntry = {
+  sha: 'abc1234',
+  shortSha: 'abc1234',
+  subject: 'Tighten the plan',
+  body: '',
+  author: 'Writer',
+  timestamp: 0,
+  trailers: {},
+  manual: true,
+};
+
+const diffOf = (file: string, line: string) =>
+  `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-old\n+${line}\n`;
+
+let dispose: (() => void) | undefined;
+afterEach(() => {
+  dispose?.();
+  document.body.replaceChildren();
+  vi.clearAllMocks();
+});
+
+function mount(commitFiles: () => Promise<string[]> = async () => ['brief.md', 'timeline.md']) {
+  invoke.mockImplementation(async (channel, args) => {
+    if (channel === IPC.GetDocumentHistory) return [ENTRY];
+    if (channel === IPC.GetDocumentCommitFiles) return commitFiles();
+    if (channel === IPC.GetDocumentDiff) {
+      const file = (args as { documentPath: string }).documentPath;
+      return diffOf(file, file === 'brief.md' ? 'Sharper brief.' : 'Ship in July.');
+    }
+    return null;
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(() => <HistoryView />, host);
+  return host;
+}
+
+function button(root: ParentNode, label: string): HTMLButtonElement {
+  const found = Array.from(root.querySelectorAll('button')).find((b) =>
+    b.textContent?.includes(label),
+  );
+  if (!found) throw new Error(`Missing button: ${label}`);
+  return found;
+}
+
+it('shows every file a commit changed, each with its diff', async () => {
+  const host = mount();
+  await vi.waitFor(() => expect(host.textContent).toContain('timeline.md'));
+  await vi.waitFor(() =>
+    expect(host.querySelector('.docws-diff')?.textContent).toContain('Sharper brief.'),
+  );
+
+  button(host, 'timeline.md').click();
+  await vi.waitFor(() =>
+    expect(host.querySelector('.docws-diff')?.textContent).toContain('Ship in July.'),
+  );
+});
+
+it('names every file in the revert confirmation, and cancelling reverts nothing', async () => {
+  const host = mount();
+  await vi.waitFor(() => expect(button(host, 'Revert this commit').disabled).toBe(false));
+  button(host, 'Revert this commit').click();
+  await vi.waitFor(() => expect(confirm).toHaveBeenCalled());
+  const message = vi.mocked(confirm).mock.calls[0][0];
+  expect(message).toContain('brief.md');
+  expect(message).toContain('timeline.md');
+  expect(revertDocumentCommit).not.toHaveBeenCalled();
+});
+
+it('still offers Revert when the changed files cannot be listed', async () => {
+  const host = mount(async () => {
+    throw new Error('git failed');
+  });
+  await vi.waitFor(() => expect(host.textContent).toContain('git failed'));
+  expect(button(host, 'Revert this commit').disabled).toBe(false);
+  button(host, 'Revert this commit').click();
+  await vi.waitFor(() => expect(confirm).toHaveBeenCalled());
+  expect(vi.mocked(confirm).mock.calls[0][0]).toContain('Tighten the plan');
+});

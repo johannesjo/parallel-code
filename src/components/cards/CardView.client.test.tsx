@@ -290,6 +290,12 @@ describe('CardView slot labels', () => {
     expect(labels()).toEqual([]);
   });
 
+  it("shows a card's only line without a label that repeats the card's name", () => {
+    showCard([{ id: 'review', type: 'line', label: 'Review' }]);
+    expect(document.body.querySelectorAll('.slot')).toHaveLength(1);
+    expect(labels()).toEqual([]);
+  });
+
   it('labels each slot of a card with several', () => {
     showCard([{ id: 'goal', type: 'line', label: 'Goal' }, RISKS]);
     expect(labels()).toEqual(['Goal', 'Risks']);

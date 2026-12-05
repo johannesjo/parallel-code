@@ -13,11 +13,13 @@ import { restoreRatedTaskCards } from '../lib/confidence-card';
 import { restoreTaskVisit } from '../lib/task-visit';
 import { restoreTaskFinishItems } from '../lib/finish-items';
 import { restoreTaskSuggestions } from '../../electron/shared/task-suggestion';
+import { restoreFinishRequest } from '../../electron/shared/finish-request';
 import { restoreReviewDismissed } from '../lib/review-summary';
 import type { PrBabysit } from '../lib/pr-babysit';
 import { parseProjectChecks } from '../../electron/shared/check-settings';
 import { delegationRequest, taskAuthorityInput } from './delegation';
 import { restoreCanvasTaskLinks } from '../lib/canvas-task-links';
+import { parseVoiceSpeed } from '../../electron/shared/voice';
 import { restoreMindMap } from '../graph/model';
 import { produce } from 'solid-js/store';
 import { invoke } from '../lib/ipc';
@@ -111,6 +113,7 @@ import { defaultPresetForTone, isLookPreset } from '../lib/look';
 import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-theme';
 import type { CustomTheme } from '../lib/custom-theme';
 import { syncTerminalCounter } from './terminals';
+import { restoreVisualizations } from './visualizations';
 import { showNotification, NOTIFICATION_ERROR_MS } from './notification';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { canvasTabKey } from '../lib/canvas-tabs';
@@ -402,6 +405,12 @@ function restoredPrBabysit(value: unknown): PrBabysit | undefined {
   };
 }
 
+function restoredStringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const list = value.filter((item): item is string => typeof item === 'string' && item !== '');
+  return list.length > 0 ? list : undefined;
+}
+
 function isTaskIdea(value: unknown): value is TaskIdea {
   if (typeof value !== 'object' || value === null) return false;
   const v = value as Record<string, unknown>;
@@ -489,6 +498,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     snoozedUntil: task.snoozedUntil,
     snoozedUntilCi: task.snoozedUntilCi,
     prBabysit: task.prBabysit,
+    autoBabysatPrs: task.autoBabysatPrs,
     ...(collapsed ? { collapsed: true } : {}),
     delegationParent: task.delegationParent,
     delegationPaused: task.delegationPaused,
@@ -517,6 +527,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     planHandoff: task.planHandoff,
     lastVisit: task.lastVisit,
     finishItems: task.finishItems,
+    finishRequest: task.finishRequest,
     taskSuggestions: task.taskSuggestions,
     reviewDismissed: task.reviewDismissed,
     reviewModel: task.reviewModel,
@@ -584,7 +595,10 @@ export async function saveState(): Promise<void> {
     autoTrustFolders: store.autoTrustFolders,
     showPlans: store.showPlans,
     kanbanHideDetails: store.kanbanHideDetails || undefined,
+    docTourCards: store.docTourCards || undefined,
+    agentTourFocus: store.agentTourFocus || undefined,
     modelTaskNames: store.modelTaskNames,
+    autoBabysit: store.autoBabysit || undefined,
     taskNameModel: store.taskNameModel,
     briefModel: store.briefModel,
     showCards: store.showCards ? undefined : false,
@@ -617,6 +631,11 @@ export async function saveState(): Promise<void> {
     taskIdeas:
       store.taskIdeas.length > 0 ? store.taskIdeas.map((idea) => ({ ...idea })) : undefined,
     lastIdeaProjectId: store.lastIdeaProjectId ?? undefined,
+    visualizations:
+      store.visualizations.length > 0
+        ? store.visualizations.map((page) => ({ ...page }))
+        : undefined,
+    activeVisualizationId: store.activeVisualizationId ?? undefined,
     focusMode: store.focusMode || undefined,
     boardView: store.boardView || undefined,
     boardSidePanelLeft: store.boardSidePanelLeft || undefined,
@@ -639,6 +658,8 @@ export async function saveState(): Promise<void> {
     mcpOrchestrationEnabled: store.mcpOrchestrationEnabled,
     allowCrossProjectReads: store.allowCrossProjectReads || undefined,
     documentWorkspacesEnabled: store.documentWorkspacesEnabled || undefined,
+    voiceToursEnabled: store.voiceToursEnabled || undefined,
+    voiceSpeed: store.voiceSpeed === 1 ? undefined : store.voiceSpeed,
     documentFullWidth: store.documentFullWidth || undefined,
     coordinatorControlHintDismissed: store.coordinatorControlHintDismissed || undefined,
     preferUiMode: store.preferUiMode || undefined,
@@ -811,7 +832,10 @@ interface LegacyPersistedState {
   autoTrustFolders?: unknown;
   showPlans?: unknown;
   kanbanHideDetails?: unknown;
+  docTourCards?: unknown;
+  agentTourFocus?: unknown;
   modelTaskNames?: unknown;
+  autoBabysit?: unknown;
   taskNameModel?: unknown;
   briefModel?: unknown;
   showCards?: unknown;
@@ -839,6 +863,8 @@ interface LegacyPersistedState {
   seenFeatureHints?: unknown;
   taskIdeas?: unknown;
   lastIdeaProjectId?: unknown;
+  visualizations?: unknown;
+  activeVisualizationId?: unknown;
   focusMode?: unknown;
   boardView?: unknown;
   boardSidePanelLeft?: unknown;
@@ -856,6 +882,8 @@ interface LegacyPersistedState {
   mcpOrchestrationEnabled?: unknown;
   allowCrossProjectReads?: unknown;
   documentWorkspacesEnabled?: unknown;
+  voiceToursEnabled?: unknown;
+  voiceSpeed?: unknown;
   taskContext?: unknown;
   documentFullWidth?: unknown;
   coordinatorControlHintDismissed?: unknown;
@@ -941,6 +969,8 @@ export async function loadState(): Promise<void> {
     delete (p as unknown as Record<string, unknown>).evidenceAutoBuild;
     delete (p as unknown as Record<string, unknown>).evidenceModel;
     p.verifyAutoRun = p.verifyAutoRun === false ? false : undefined;
+    // Removed: merging without a click now needs the user's approval in the chat.
+    delete (p as unknown as Record<string, unknown>).autoMergeOnVerify;
     p.reviewChecks = restoreReviewChecks(p.reviewChecks);
     p.superProductivityProjectId = isValidSpId(p.superProductivityProjectId)
       ? p.superProductivityProjectId
@@ -1122,7 +1152,10 @@ export async function loadState(): Promise<void> {
       s.autoTrustFolders = typeof raw.autoTrustFolders === 'boolean' ? raw.autoTrustFolders : false;
       s.showPlans = typeof raw.showPlans === 'boolean' ? raw.showPlans : true;
       s.kanbanHideDetails = raw.kanbanHideDetails === true;
+      s.docTourCards = raw.docTourCards === true;
+      s.agentTourFocus = raw.agentTourFocus === true;
       s.modelTaskNames = raw.modelTaskNames === true;
+      s.autoBabysit = raw.autoBabysit === true;
       s.taskNameModel = isTaskNameModelId(raw.taskNameModel)
         ? raw.taskNameModel
         : DEFAULT_TASK_NAME_MODEL;
@@ -1240,6 +1273,8 @@ export async function loadState(): Promise<void> {
       s.mcpOrchestrationEnabled = raw.mcpOrchestrationEnabled !== false;
       s.allowCrossProjectReads = raw.allowCrossProjectReads === true;
       s.documentWorkspacesEnabled = raw.documentWorkspacesEnabled === true;
+      s.voiceToursEnabled = raw.voiceToursEnabled === true;
+      s.voiceSpeed = parseVoiceSpeed(raw.voiceSpeed);
       s.documentFullWidth = raw.documentFullWidth === true;
 
       s.coordinatorControlHintDismissed = raw.coordinatorControlHintDismissed === true;
@@ -1305,6 +1340,9 @@ export async function loadState(): Promise<void> {
       s.taskIdeas = restoreTaskIdeas(raw.taskIdeas);
       s.lastIdeaProjectId =
         typeof raw.lastIdeaProjectId === 'string' ? raw.lastIdeaProjectId : null;
+      s.visualizations = restoreVisualizations(raw.visualizations);
+      s.activeVisualizationId =
+        typeof raw.activeVisualizationId === 'string' ? raw.activeVisualizationId : null;
 
       // Make custom agents findable during task restoration
       for (const ca of s.customAgents) {
@@ -1359,6 +1397,7 @@ export async function loadState(): Promise<void> {
           snoozedUntil: restoredSnoozedUntil(pt.snoozedUntil),
           snoozedUntilCi: pt.snoozedUntilCi === true ? true : undefined,
           prBabysit: restoredPrBabysit(pt.prBabysit),
+          autoBabysatPrs: restoredStringList(pt.autoBabysatPrs),
           notes: pt.notes,
           ...revealingDraft(
             restoredQueuedPrompt({
@@ -1439,6 +1478,7 @@ export async function loadState(): Promise<void> {
           agentPlan: restoreTaskAgentPlan(pt.agentPlan),
           planHandoff: restorePlanHandoff(pt.planHandoff),
           finishItems: restoreTaskFinishItems(pt.finishItems),
+          finishRequest: restoreFinishRequest(pt.finishRequest),
           taskSuggestions: restoreTaskSuggestions(pt.taskSuggestions),
           reviewDismissed: restoreReviewDismissed(pt.reviewDismissed),
           reviewModel:
@@ -1614,6 +1654,7 @@ export async function loadState(): Promise<void> {
           agentPlan: restoreTaskAgentPlan(pt.agentPlan),
           planHandoff: restorePlanHandoff(pt.planHandoff),
           finishItems: restoreTaskFinishItems(pt.finishItems),
+          finishRequest: restoreFinishRequest(pt.finishRequest),
           taskSuggestions: restoreTaskSuggestions(pt.taskSuggestions),
           reviewDismissed: restoreReviewDismissed(pt.reviewDismissed),
           reviewModel:

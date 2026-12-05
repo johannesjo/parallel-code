@@ -190,8 +190,9 @@ const rowStyle: JSX.CSSProperties = {
 
 /**
  * How a task with a PR merges: the GitHub merge method, or why it merges
- * locally instead. An open PR offers no local merge: it would stay open with
- * its review bypassed. Renders nothing without a PR.
+ * locally instead. An open PR on the task's branch offers no local merge: it
+ * would stay open with its review bypassed. One on another branch does, since
+ * Push cannot update it. Renders nothing without a PR.
  */
 export function PrMergeRoute(props: { pr: FinishPr; disabled: boolean }) {
   const disabled = () => props.disabled || !!props.pr.busy();
@@ -249,6 +250,12 @@ export function PrMergeRoute(props: { pr: FinishPr; disabled: boolean }) {
                   </select>
                 </label>
               </div>
+              <Show when={props.pr.otherBranch()}>
+                <p style={mutedText}>
+                  PR #{details().number} is on {details().headRefName}, not this task's branch.{' '}
+                  {mergeLocally()}
+                </p>
+              </Show>
               {/* UNSTABLE: non-required checks fail; GitHub allows the merge. */}
               <Show when={details().mergeStateStatus === 'UNSTABLE'}>
                 <p style={mutedText}>Some checks are failing; GitHub still allows the merge.</p>

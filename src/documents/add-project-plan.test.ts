@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { folderName, guessProjectKind, joinFolderPath, quickEditRepo } from './add-project-plan';
+import {
+  folderName,
+  guessProjectKind,
+  isAbsoluteFolder,
+  joinFolderPath,
+  quickEditRepo,
+} from './add-project-plan';
 import type { DocumentFolderInfo } from './types';
 
 function info(fields: Partial<DocumentFolderInfo>): DocumentFolderInfo {
@@ -45,9 +51,19 @@ describe('quickEditRepo', () => {
 
 it('joins a folder and a relative file once', () => {
   expect(joinFolderPath('/repo/docs/', 'spec.md')).toBe('/repo/docs/spec.md');
+  expect(joinFolderPath('C:\\notes\\', 'spec.md')).toBe('C:\\notes/spec.md');
 });
 
 it('names a project after the last folder of its path', () => {
   expect(folderName('/notes/design/')).toBe('design');
   expect(folderName('/')).toBe('/');
+  expect(folderName('C:\\Users\\me\\design\\')).toBe('design');
+  expect(folderName('\\\\server\\share\\notes')).toBe('notes');
+});
+
+it('takes macOS, Linux, Windows drive and network folders as absolute', () => {
+  for (const folder of ['/notes', 'C:\\Users\\me', 'd:/notes', '\\\\server\\share'])
+    expect(isAbsoluteFolder(folder), folder).toBe(true);
+  for (const folder of ['notes', 'C:notes', '~/notes', ''])
+    expect(isAbsoluteFolder(folder), folder).toBe(false);
 });

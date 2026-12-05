@@ -1,3 +1,7 @@
+/** Electron IPC forwards thrown errors to the renderer as text. */
+export const AGENT_INPUT_WAITING_MESSAGE =
+  'The agent needs your input. Check its terminal before sending another prompt.';
+
 function isCsiTerminator(ch: string): boolean {
   const code = ch.charCodeAt(0);
   return code >= 0x40 && code <= 0x7e;
@@ -105,7 +109,10 @@ function scanTerminalInput(
       const sequence = data.slice(i, end + 1);
       if (sequence === '\x1b[200~') inPaste = true;
       else if (sequence === '\x1b[201~') inPaste = false;
-      else if (!inPaste && pending && KITTY_ENTER.has(sequence)) submitted = true;
+      else if (!inPaste && pending && KITTY_ENTER.has(sequence)) {
+        submitted = true;
+        pending = false;
+      }
       i = end;
     } else if (inPaste) {
       // Newlines inside bracketed paste insert text; only a later Enter submits.

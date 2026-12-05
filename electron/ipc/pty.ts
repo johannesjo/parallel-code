@@ -1,6 +1,10 @@
 import * as pty from 'node-pty';
 import { codexResumeId, isCodexUnsavedSessionExit } from '../shared/codex-resume.js';
-import { followTerminalDraft, hasTerminalUserActivity } from '../shared/terminal-input.js';
+import {
+  AGENT_INPUT_WAITING_MESSAGE,
+  followTerminalDraft,
+  hasTerminalUserActivity,
+} from '../shared/terminal-input.js';
 import { stopAgentChat, stopAllAgentChats, runningAgentChatIds } from '../chat/sessions.js';
 import { execFileSync, execFile, spawn as cpSpawn } from 'child_process';
 import crypto from 'crypto';
@@ -27,6 +31,7 @@ import {
 } from './terminal-query-responder.js';
 import {
   getAgentActivityEvidence,
+  observeAgentDialogInput,
   registerAgentLaunch,
   retireAgentLaunch,
   invalidateAgentActivity,
@@ -932,9 +937,10 @@ export async function spawnAgent(
         applyCodexHookLaunch(codexHooks, args, { command, spawnEnv, launchId }),
       )
     : applyAgentHookLaunch(args, command, cwd, spawnEnv, launchId);
-  // Registering hooks always adds flags. A launch without them may report its
-  // status over OSC 7501 instead; a hooked one would only duplicate its hooks.
-  const reportsProgramStatus = !args.isShell && launchArgs.length === args.args.length;
+  // Hooked Codex also reports whether a permission request actually reached the user.
+  const hasHooks = launchArgs.length !== args.args.length;
+  const codexWithHooks = !!codexHooks && hasHooks;
+  const reportsProgramStatus = !args.isShell && (!hasHooks || codexWithHooks);
   const spawnSpec = buildPtySpawnSpec({ ...args, args: launchArgs }, command, cwd, spawnEnv);
 
   logDebug('pty', `spawn command ${args.agentId}`, {
@@ -990,7 +996,10 @@ export async function spawnAgent(
       reply: (data) => proc.write(data),
       scrollback: mirrorScrollback,
       programStatus: reportsProgramStatus
-        ? createProgramStatusReporter({ agentId: args.agentId, taskId: args.taskId, launchId })
+        ? createProgramStatusReporter(
+            { agentId: args.agentId, taskId: args.taskId, launchId },
+            codexWithHooks,
+          )
         : undefined,
     }),
     containerName: spawnSpec.containerName,
@@ -1020,9 +1029,7 @@ export function writeToAgent(
     // Let the caller retry after the peer finishes instead of queuing an unchecked write.
     if (session.peerInputQueue) return false;
     if (getAgentActivityEvidence(agentId)?.activity === 'waiting')
-      throw new Error(
-        'The agent needs your input. Check its terminal before sending another prompt.',
-      );
+      throw new Error(AGENT_INPUT_WAITING_MESSAGE);
   }
   const at = Date.now();
   if (hasTerminalUserActivity(data)) session.lastInputAt = at;
@@ -1052,13 +1059,24 @@ function writeSessionInput(session: PtySession, data: string): void {
   if (userActivity) session.lastInputAt = Date.now();
   session.proc.write(data);
   recordSessionInput(session.launchId, data);
-  const draft = followTerminalDraft(session.inputPending, data);
-  if (draft.submitted) {
-    invalidateAgentActivity(session.agentId, session.launchId);
-    if (session.isShell) session.shellCommandSubmitted = true;
-    else emitPtyEvent('prompt-submitted', session.agentId);
+  const inDialog =
+    !session.isShell &&
+    observeAgentDialogInput(
+      session.agentId,
+      session.launchId,
+      data,
+      isCodexCommand(session.command),
+      (inspect) => session.queries.readScreenAfterOutput(inspect),
+    );
+  if (!inDialog) {
+    const draft = followTerminalDraft(session.inputPending, data);
+    if (draft.submitted) {
+      invalidateAgentActivity(session.agentId, session.launchId);
+      if (session.isShell) session.shellCommandSubmitted = true;
+      else emitPtyEvent('prompt-submitted', session.agentId);
+    }
+    session.inputPending = draft.pending;
   }
-  session.inputPending = draft.pending;
   // Claude Code fires no Stop hook for a user interrupt, so consumers that
   // trust hook state (the coordinator) need to hear about the keystroke.
   if (!session.isShell && INTERRUPT_KEYSTROKES.has(data))

@@ -4,6 +4,7 @@
 // them to the PTY.
 
 import { writeToAgent, getAgentScrollback, getAgentPromptSnapshot } from '../../ipc/pty.js';
+import { getAgentActivityEvidence } from '../../agent-hooks/observations.js';
 import {
   stripAnsi,
   cursorRowsToLines,
@@ -113,6 +114,10 @@ export class CoordinatorPrompts {
     string,
     { timer: ReturnType<typeof setTimeout>; echoOnly: boolean; silent: boolean }
   >();
+  private readonly deferredSubmissions = new WeakMap<
+    CoordinatedTask,
+    { prompt: string; outputDuringWait: boolean }
+  >();
 
   constructor(
     private readonly host: PromptHost,
@@ -126,6 +131,7 @@ export class CoordinatorPrompts {
     task.pendingPrompts = undefined;
     task.promptQueuedAt = undefined;
     task.unsubmittedPrompt = false;
+    this.deferredSubmissions.delete(task);
     this.host.notifyRenderer(IPC.MCP_TaskStateSync, {
       taskId: task.id,
       initialPrompt: null,
@@ -144,6 +150,14 @@ export class CoordinatorPrompts {
     );
   }
 
+  private isHookWaiting(task: CoordinatedTask): boolean {
+    // PTY interrupts release hook ownership so its next prompt can count again.
+    return (
+      this.host.hookLiveAgentIds.has(task.agentId) &&
+      getAgentActivityEvidence(task.agentId)?.activity === 'waiting'
+    );
+  }
+
   /**
    * Whether the agent shows a ready input prompt drawn since the last send, or
    * undefined while that is not known yet. A full-screen TUI such as Codex
@@ -156,6 +170,8 @@ export class CoordinatorPrompts {
     // Sends clear the tail, so until new output arrives the prompt on screen
     // is the one the agent just took.
     if (!this.state.tailBuffers.get(task.agentId)) return false;
+    // The composer may be visible while the current launch still needs input.
+    if (this.isHookWaiting(task)) return false;
     // The screen parsed so far tells which kind of TUI this is without
     // waiting for the mirror; only its readiness needs the latest output.
     if (getAgentPromptSnapshot(task.agentId, { parsedSoFar: true })?.alternateScreen) {
@@ -334,7 +350,15 @@ export class CoordinatorPrompts {
         stream: true,
       });
       this.updateBracketedPasteMode(task.agentId, text);
-      const prev = this.state.tailBuffers.get(task.agentId) ?? '';
+      let prev = this.state.tailBuffers.get(task.agentId) ?? '';
+      const deferred = this.deferredSubmissions.get(task);
+      if (deferred) {
+        const waiting = this.isHookWaiting(task);
+        // A redraw after the wait must not reuse a composer frame drawn during it.
+        if (deferred.outputDuringWait && !waiting) prev = '';
+        deferred.outputDuringWait = waiting;
+        if (!task.unsubmittedPrompt) this.deferredSubmissions.delete(task);
+      }
       const combined = prev + text;
       this.state.tailBuffers.set(task.agentId, keepTail(combined));
       task.lastOutputAt = Date.now();
@@ -497,16 +521,18 @@ export class CoordinatorPrompts {
     if (task.status === 'exited' || task.status === 'error') return;
 
     const readiness = getAgentPromptReadiness(this.normalizedTail(task.agentId));
+    const waiting = this.isHookWaiting(task);
     // The sticky ready flag only covers a blank tail; a trust dialog, MCP boot or
     // busy marker that appeared since must still block delivery.
-    const blocked = readiness.reason === 'startup_or_dialog' || readiness.reason === 'busy';
+    const blocked =
+      waiting || readiness.reason === 'startup_or_dialog' || readiness.reason === 'busy';
     const promptReady =
       !blocked && (this.state.initialPromptReadyTasks.has(taskId) || readiness.ready);
     if (!promptReady) {
       logInfo('coordinator.initial_prompt', 'waiting_for_prompt', {
         taskId: task.id,
         agentId: task.agentId,
-        reason: readiness.reason,
+        reason: waiting ? 'waiting' : readiness.reason,
         pendingPromptCount: task.pendingPrompts?.length ?? 0,
         tailSample: readiness.tail.slice(-300),
       });
@@ -524,34 +550,16 @@ export class CoordinatorPrompts {
     task.initialPrompt = undefined;
     this.state.writingPromptTaskIds.add(task.id);
     try {
-      await this.writePromptToTask(task, prompt);
-      this.markPromptDelivered(task.id);
-      logInfo('coordinator.initial_prompt', 'delivered', {
-        taskId: task.id,
-        agentId: task.agentId,
-      });
-      this.host.notifyRenderer(IPC.MCP_TaskStateSync, {
-        taskId: task.id,
-        initialPrompt: null,
-      });
+      const submitted = await this.writePromptToTask(task, prompt, 'automatic');
+      this.finishInitialPromptDelivery(task, submitted);
     } catch (err) {
       if (err instanceof PromptWriteError && err.phase === 'enter') {
         logWarn(
           'coordinator.initial_prompt',
           'initial prompt body was written but Enter failed; not retrying body',
-          {
-            taskId: task.id,
-            err: err.message,
-          },
+          { taskId: task.id, err: err.message },
         );
-        // The body is in the agent's input, so the assignment counts as handed over;
-        // leaving it undelivered would strand prompts queued behind it. Not
-        // markPromptDelivered: the agent has not started work.
-        task.assignedPromptDelivered = true;
-        this.host.notifyRenderer(IPC.MCP_TaskStateSync, {
-          taskId: task.id,
-          initialPrompt: null,
-        });
+        this.finishInitialPromptDelivery(task, false);
         return;
       }
       if (
@@ -565,6 +573,20 @@ export class CoordinatorPrompts {
     } finally {
       this.state.writingPromptTaskIds.delete(task.id);
     }
+  }
+
+  private finishInitialPromptDelivery(task: CoordinatedTask, submitted: boolean): void {
+    if (submitted) {
+      this.markPromptDelivered(task.id);
+      logInfo('coordinator.initial_prompt', 'delivered', {
+        taskId: task.id,
+        agentId: task.agentId,
+      });
+    } else {
+      // The assignment body is in the composer. Let the queued retry submit it.
+      task.assignedPromptDelivered = true;
+    }
+    this.host.notifyRenderer(IPC.MCP_TaskStateSync, { taskId: task.id, initialPrompt: null });
   }
 
   async sendPrompt(taskId: string, prompt: string): Promise<{ queued: boolean }> {
@@ -601,7 +623,7 @@ export class CoordinatorPrompts {
     // sendPrompt call sees the lock and queues rather than writing through.
     this.state.writingPromptTaskIds.add(task.id);
     try {
-      await this.writePromptToTask(task, prompt);
+      await this.writePromptToTask(task, prompt, 'explicit');
     } finally {
       this.state.writingPromptTaskIds.delete(task.id);
       // The write cleared the tail, so this waits for the next rendered prompt
@@ -666,6 +688,10 @@ export class CoordinatorPrompts {
   /** A body whose Enter failed is still in the agent's input. Submit it instead of
    *  typing the next prompt onto it; the queue flushes on the following ready prompt. */
   private submitStrandedPrompt(task: CoordinatedTask, epoch: number): void {
+    const deferredPrompt = this.deferredSubmissions.get(task)?.prompt;
+    // The Stop hook can precede the next prompt redraw. Ignore a bare composer
+    // rendered during the wait and require output that was judged ready live.
+    if (deferredPrompt !== undefined && !this.state.promptReadySeenAt.has(task.id)) return;
     try {
       this.host.assertOrchestrationEnabled(epoch);
       writeToAgent(task.agentId, '\r');
@@ -676,11 +702,9 @@ export class CoordinatorPrompts {
       });
       return;
     }
-    task.unsubmittedPrompt = false;
-    this.markPromptSubmitted(task);
-    task.status = 'running';
-    // The ❯ that triggered this is stale; wait for a fresh one before the next prompt.
-    this.state.tailBuffers.set(task.agentId, '');
+    this.deferredSubmissions.delete(task);
+    this.recordPromptEnter(task, deferredPrompt);
+    if (deferredPrompt !== undefined) this.notifyPromptEntered(task);
     this.state.promptReadySeenAt.delete(task.id);
     this.scheduleQueuedPromptFlush(task);
   }
@@ -702,7 +726,7 @@ export class CoordinatorPrompts {
     }
     this.state.writingPromptTaskIds.add(task.id);
     try {
-      await this.writePromptToTask(task, prompt);
+      await this.writePromptToTask(task, prompt, 'automatic');
     } catch (err) {
       if (err instanceof PromptWriteError && err.phase === 'enter') {
         logWarn(
@@ -736,7 +760,11 @@ export class CoordinatorPrompts {
     }
   }
 
-  private async writePromptToTask(task: CoordinatedTask, prompt: string): Promise<void> {
+  private async writePromptToTask(
+    task: CoordinatedTask,
+    prompt: string,
+    source: 'automatic' | 'explicit',
+  ): Promise<boolean> {
     this.host.assertOrchestrationEnabled();
     const epoch = this.host.orchestrationEpoch();
     // Send text then Enter separately (like the frontend does)
@@ -769,6 +797,14 @@ export class CoordinatorPrompts {
         // Cancelled, not stranded: disabling orchestration discarded this prompt.
         throw new PromptWriteError('Prompt Enter write failed', 'enter', err);
       }
+      if (source === 'automatic' && this.isHookWaiting(task)) {
+        task.unsubmittedPrompt = true;
+        this.deferredSubmissions.set(task, { prompt, outputDuringWait: true });
+        this.state.tailBuffers.set(task.agentId, '');
+        this.state.promptReadySeenAt.delete(task.id);
+        return false;
+      }
+      this.deferredSubmissions.delete(task);
       try {
         writeToAgent(task.agentId, '\r');
       } catch (err) {
@@ -780,21 +816,31 @@ export class CoordinatorPrompts {
         agentId: task.agentId,
         delayMs: submitDelayMs,
       });
-      // A direct write's Enter also submits any body stranded before it.
-      task.unsubmittedPrompt = false;
-      this.markPromptSubmitted(task);
-      task.status = 'running';
-      task.signalDoneAt = undefined;
-      task.lastPromptEchoText = stripAnsi(prompt)
-        // eslint-disable-next-line no-control-regex -- compare printable prompt echo text only.
-        .replace(/[\x00-\x1f\x7f]/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      this.suppressPromptEchoIdleNotification(task);
-      this.state.tailBuffers.set(task.agentId, '');
+      this.recordPromptEnter(task, prompt);
     } finally {
       this.setAutomationWriteInFlight(task, false);
     }
+    this.notifyPromptEntered(task);
+    return true;
+  }
+
+  private recordPromptEnter(task: CoordinatedTask, prompt?: string): void {
+    // Enter submits any stranded body. The next prompt must be drawn afresh.
+    task.unsubmittedPrompt = false;
+    this.markPromptSubmitted(task);
+    task.status = 'running';
+    this.state.tailBuffers.set(task.agentId, '');
+    if (prompt === undefined) return;
+    task.signalDoneAt = undefined;
+    task.lastPromptEchoText = stripAnsi(prompt)
+      // eslint-disable-next-line no-control-regex -- compare printable prompt echo text only.
+      .replace(/[\x00-\x1f\x7f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    this.suppressPromptEchoIdleNotification(task);
+  }
+
+  private notifyPromptEntered(task: CoordinatedTask): void {
     this.host.notifyRenderer(IPC.MCP_TaskStateSync, {
       taskId: task.id,
       signalDoneReceived: false,

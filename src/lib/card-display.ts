@@ -53,10 +53,13 @@ export function shownSlots(card: CardDefinition): SlotDefinition[] {
 /**
  * Whether a slot's label shows above it in the card. A card's only list or text
  * block repeats the card's name ("Decisions" over "Decisions"); a lone line or
- * number keeps its label, which says what the short value is.
+ * number keeps its label, which says what the short value is, unless that
+ * label is the card's name ("Goal" over "Goal").
  */
 export function showsSlotLabel(card: CardDefinition, slot: SlotDefinition): boolean {
-  return shownSlots(card).length > 1 || !UNLABELLED_ALONE.has(slot.type);
+  if (shownSlots(card).length > 1) return true;
+  const repeatsName = slot.label.trim().toLowerCase() === card.name.trim().toLowerCase();
+  return !repeatsName && !UNLABELLED_ALONE.has(slot.type);
 }
 
 /** A list slot whose source answered "nothing found". */
