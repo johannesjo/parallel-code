@@ -439,6 +439,68 @@ describe('handles beside collapsed (noPin) sections', () => {
     expect(document.querySelectorAll('.resize-handle')).toHaveLength(1);
     expect(document.querySelector('.resize-handle')?.hasAttribute('tabindex')).toBe(false);
   });
+
+  it('hides every handle when the sole absorber id matches no child', () => {
+    // Split-right column with all three sections collapsed names a sentinel
+    // absorber that is not a child, above a cards pane that never collapses.
+    // Nothing can flex, so no grip can follow the pointer — including the one
+    // between the cards pane and the collapsed section below it. findIndex
+    // returns -1 for the sentinel; that must not stand in for an absorber
+    // position on either side of a handle.
+    const collapsed: PanelChild = { ...collapsedZone };
+    mount(
+      [
+        { ...shell, id: 'cards' },
+        { ...collapsed, id: 'changed-files' },
+        { ...collapsed, id: 'notes' },
+        { ...collapsed, id: 'shell-section' },
+      ],
+      ['none'],
+      [120, 32, 32, 35],
+    );
+    expect(document.querySelectorAll('.resize-handle')).toHaveLength(0);
+  });
+});
+
+describe('collapsed children preserve their pins (#204 review)', () => {
+  it('keeps a collapsed child pin while collapsed and reapplies it on expand', () => {
+    const [collapsed, setCollapsed] = createSignal(true);
+    setPanelUserSize('test:shell', 300);
+    const panel = mount(
+      [notes, { ...shell, collapsed: () => collapsed() }, terminal],
+      ['notes', 'terminal'],
+      [120, 28, 480],
+    );
+    // The cleanup effect must not delete the pin just for being collapsed…
+    expect(getPanelUserSize('test:shell')).toBe(300);
+    // …and while collapsed the pin is ignored: the cell is content-sized.
+    expect(panel.cells[1].style.height).not.toBe('300px');
+
+    setCollapsed(false);
+
+    expect(getPanelUserSize('test:shell')).toBe(300);
+    expect(panel.cells[1].style.height).toBe('300px');
+  });
+
+  it('keeps a sibling pin while the sibling is only the temporary sole absorber', () => {
+    // Split-right with the shells collapsed: absorberIds reroutes to the
+    // changed-files pane, promoting it to sole absorber. Its pin is a
+    // legitimate fixed size again the moment the shells expand, so the
+    // cleanup must defer while any sibling is collapsed.
+    const files: PanelChild = { id: 'files', minSize: 60, content: () => 'Files' };
+    setPanelUserSize('test:files', 260);
+    setPanelUserSize('test:shell', 300);
+    mount([files, { ...shell, collapsed: () => true }], ['files'], [260, 35]);
+    expect(getPanelUserSize('test:files')).toBe(260);
+    expect(getPanelUserSize('test:shell')).toBe(300);
+  });
+
+  it('still deletes a sole absorber pin when nothing is collapsed', () => {
+    const files: PanelChild = { id: 'files', minSize: 60, content: () => 'Files' };
+    setPanelUserSize('test:files', 260);
+    mount([files, shell], ['files'], [260, 35]);
+    expect(getPanelUserSize('test:files')).toBeUndefined();
+  });
 });
 
 describe('default sizes', () => {

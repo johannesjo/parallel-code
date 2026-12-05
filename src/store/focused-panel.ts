@@ -58,16 +58,21 @@ export function triggerFocus(key: string): void {
 /**
  * Per-task collapse flags for the task panel's secondary sections ride in
  * panelUserSize beside the drag pins (see ui.ts for why that map is the
- * persistence vehicle). This module owns the key format: the reactive read
- * below and ui.ts's write-side helper build it from here, so the flag cannot
- * drift from the drag-pin namespace `${persistKey}:${childId}`, whose
- * stale-pin self-heal must never delete it. Absence = expanded.
+ * persistence vehicle). This module owns the key format: every reader and
+ * writer builds it through taskSectionCollapseKey, so the flag cannot drift
+ * from the drag-pin namespace `${persistKey}:${childId}`, whose stale-pin
+ * self-heal must never delete it. Absence = expanded.
  */
 export type TaskPanelSection = 'notes' | 'changed-files' | 'shell-section';
 
+/** The panelUserSize key holding a task section's collapse flag. */
+export function taskSectionCollapseKey(taskId: string, section: TaskPanelSection): string {
+  return `task:${taskId}:collapsed:${section}`;
+}
+
 /** Reactive read: the section body shows while no collapse entry exists. */
 export function isTaskSectionCollapsed(taskId: string, section: TaskPanelSection): boolean {
-  return store.panelUserSize[`task:${taskId}:collapsed:${section}`] !== undefined;
+  return store.panelUserSize[taskSectionCollapseKey(taskId, section)] !== undefined;
 }
 
 export const AI_TERMINAL_PANEL = 'ai-terminal';

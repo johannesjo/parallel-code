@@ -20,13 +20,13 @@ import {
   isAiTerminalPanel,
   isShellPanel,
   isShellToolbarPanel,
+  isTaskSectionCollapsed,
   setTaskFocusedPanel,
   SHELL_TOOLBAR_PANEL_PREFIX,
   shellPanelId,
   shellPanelIndex,
   triggerFocus,
 } from './focused-panel';
-import { isTaskSectionCollapsed } from './focused-panel';
 
 // Re-export panel/focus-registry helpers from their new home so existing
 // importers of './focus' keep working without a cycle through focused-panel.
@@ -86,12 +86,13 @@ function pickTargetTerminalFamilyPanel(
 ): string | null {
   if (isAiTerminalPanel(current)) return AI_TERMINAL_PANEL;
 
-  // A user-collapsed shell section drops its toolbar and terminal rows from
-  // the grid, so the shell family has nothing to land on in that task.
-  if (isTaskSectionCollapsed(targetId, 'shell-section')) return null;
-
+  // A target with open shells can only take a `shell:N` landing while its
+  // shell section is expanded. While the section is user-collapsed the
+  // terminals are hidden but the toolbar stays visible and in the grid, so
+  // the shell family lands on the toolbar, exactly as for a target with no
+  // shells.
   if (isShellPanel(current)) {
-    if (targetTask.shellAgentIds.length > 0) {
+    if (targetTask.shellAgentIds.length > 0 && !isTaskSectionCollapsed(targetId, 'shell-section')) {
       return shellPanelId(edgeIndex(targetTask.shellAgentIds.length, entryEdge));
     }
 

@@ -32,6 +32,13 @@ export interface PanelChild {
    *  smaller than their pinned size would be (e.g., a toolbar that collapses
    *  when its body is empty), so a stale pin can't leave a visible gap. */
   noPin?: () => boolean;
+  /** Reactive. When true, the child is user-collapsed to its header row:
+   *  sized and dragged around exactly like a `noPin` child, except its saved
+   *  pin is preserved — the stale-pin cleanup never deletes a collapsed
+   *  child's pin (nor a sibling's while it is only the sole absorber because
+   *  `absorberIds` rerouted around the collapse), so expanding restores the
+   *  dragged size instead of the default. */
+  collapsed?: () => boolean;
   /** Relative flex-grow weight among absorbers. Defaults to 1 (equal share).
    *  Ignored on non-absorbers. Use a smaller value to give an absorber less
    *  space than its siblings, e.g. 0.5 so the AI terminal gets ~2/3. */
@@ -99,6 +106,12 @@ export function ResizablePanel(props: ResizablePanelProps) {
   });
   const isAbsorber = (childId: string) => absorberSet().has(childId);
 
+  const isCollapsed = (child: PanelChild) => child.collapsed?.() === true;
+  /** Content-sized for sizing/drag purposes: pinned sizes do not apply. A
+   *  collapsed child differs from a `noPin` one only in pin preservation
+   *  (see the cleanup effect below). */
+  const isContentSized = (child: PanelChild) => child.noPin?.() === true || isCollapsed(child);
+
   const keyFor = (childId: string): string | null =>
     props.persistKey ? `${props.persistKey}:${childId}` : null;
 
@@ -113,7 +126,14 @@ export function ResizablePanel(props: ResizablePanelProps) {
    *  pinned after a drag). If only ONE absorber carries a pin while the others
    *  are unpinned, it's a stale pixel value from before the child was promoted
    *  to absorber status — treat it as stale to prevent a 300:1 ratio that
-   *  would starve every other absorber. */
+   *  would starve every other absorber.
+   *
+   *  Collapsed children are exempt: their pin is merely inapplicable while
+   *  collapsed (styling treats them like `noPin`), and deleting it would lose
+   *  the dragged size on expand. The same deferral covers a sibling that is
+   *  sole absorber only because `absorberIds` rerouted around a collapsed
+   *  section — its pin is a legitimate fixed size again once expanded. The
+   *  self-heal resumes as soon as nothing in the panel is collapsed. */
   createEffect(() => {
     const absorbers = absorberSet();
     const stale: string[] = [];
@@ -129,12 +149,19 @@ export function ResizablePanel(props: ResizablePanelProps) {
       }
     }
     const asymmetricAbsorberPin = absorbers.size > 1 && pinnedAbsorberCount === 1;
+    const anyCollapsed = props.children.some((child) => isCollapsed(child));
 
     for (const child of props.children) {
+      // A collapsed child's pin is preserved for the expand; styling ignores
+      // it meanwhile, so keeping it cannot diverge from what is shown.
+      if (isCollapsed(child)) continue;
       const isSoleAbsorber = absorbers.size === 1 && absorbers.has(child.id);
       const noPin = child.noPin?.() === true;
       const isStaleAsymmetric = asymmetricAbsorberPin && absorbers.has(child.id);
       if (!isSoleAbsorber && !noPin && !isStaleAsymmetric) continue;
+      // Temporarily sole because the absorber role rerouted around a
+      // collapsed sibling: the pin becomes a fixed size again on expand.
+      if (isSoleAbsorber && anyCollapsed) continue;
       const key = keyFor(child.id);
       if (key && getPanelUserSize(key) !== undefined) stale.push(key);
     }
@@ -142,9 +169,10 @@ export function ResizablePanel(props: ResizablePanelProps) {
   });
 
   function childStyle(child: PanelChild): JSX.CSSProperties {
-    const noPin = child.noPin?.() === true;
-    // noPin children can't be sized by drag override or persisted pin — they
-    // stay content-sized so an empty inner state can't leave a visible gap.
+    const noPin = isContentSized(child);
+    // noPin/collapsed children can't be sized by drag override or persisted
+    // pin — they stay content-sized so an empty inner state can't leave a
+    // visible gap (a collapsed child's pin is ignored here, kept for expand).
     const key = keyFor(child.id);
     const raw = noPin
       ? undefined
@@ -219,13 +247,13 @@ export function ResizablePanel(props: ResizablePanelProps) {
   }
 
   const isPinnable = (child: PanelChild | undefined): child is PanelChild =>
-    !!child && !isAbsorber(child.id) && child.noPin?.() !== true;
+    !!child && !isAbsorber(child.id) && !isContentSized(child);
 
   /** The sole absorber at or after `fromIdx`, when it can flex. */
   function absorberFrom(fromIdx: number): PanelChild | undefined {
     if (absorberSet().size !== 1) return undefined;
     const absorber = props.children.slice(fromIdx).find((c) => isAbsorber(c.id));
-    return absorber && absorber.noPin?.() !== true ? absorber : undefined;
+    return absorber && !isContentSized(absorber) ? absorber : undefined;
   }
 
   const roomAboveMin = (child: PanelChild) =>
@@ -263,8 +291,8 @@ export function ResizablePanel(props: ResizablePanelProps) {
 
     const leftIsAbs = isAbsorber(leftChild.id);
     const rightIsAbs = isAbsorber(rightChild.id);
-    const leftNoPin = leftChild.noPin?.() === true;
-    const rightNoPin = rightChild.noPin?.() === true;
+    const leftContentSized = isContentSized(leftChild);
+    const rightContentSized = isContentSized(rightChild);
 
     setDraggingIdx(handleIdx);
     const startPos = isHorizontal() ? e.clientX : e.clientY;
@@ -276,7 +304,7 @@ export function ResizablePanel(props: ResizablePanelProps) {
     let latestRight = startRight;
     const absorberSizes: Record<string, number> = {};
     for (const child of props.children) {
-      if (isAbsorber(child.id) && !child.noPin?.()) {
+      if (isAbsorber(child.id) && !isContentSized(child)) {
         absorberSizes[child.id] = measureWrapper(child.id);
       }
     }
@@ -291,7 +319,7 @@ export function ResizablePanel(props: ResizablePanelProps) {
     let absorberStart = 0;
     let absorberMin = 0;
     let reroutedAbsorberId: string | undefined;
-    if (leftNoPin || rightNoPin) {
+    if (leftContentSized || rightContentSized) {
       for (const c of props.children) {
         if (c.id === leftChild.id || c.id === rightChild.id) continue;
         if (isAbsorber(c.id)) {
@@ -310,19 +338,19 @@ export function ResizablePanel(props: ResizablePanelProps) {
     const onMove = (ev: MouseEvent) => {
       let delta = (isHorizontal() ? ev.clientX : ev.clientY) - startPos;
       const aboveRoom = above?.room ?? 0;
-      if (!leftNoPin && startLeft + delta < leftMin - aboveRoom) {
+      if (!leftContentSized && startLeft + delta < leftMin - aboveRoom) {
         delta = leftMin - aboveRoom - startLeft;
       }
-      if (!rightNoPin && startRight - delta < rightMin - cascade) {
+      if (!rightContentSized && startRight - delta < rightMin - cascade) {
         delta = startRight - rightMin + cascade;
       }
       // Absorber clamps when noPin reroutes the delta through it. With
-      // rightNoPin the absorber gives up `delta`; with leftNoPin it absorbs
+      // rightContentSized the absorber gives up `delta`; with leftContentSized it absorbs
       // `-delta`. Either way the absorber must stay above its minSize.
-      if (rightNoPin && reroutedAbsorberId && absorberStart - delta < absorberMin) {
+      if (rightContentSized && reroutedAbsorberId && absorberStart - delta < absorberMin) {
         delta = absorberStart - absorberMin;
       }
-      if (leftNoPin && reroutedAbsorberId && absorberStart + delta < absorberMin) {
+      if (leftContentSized && reroutedAbsorberId && absorberStart + delta < absorberMin) {
         delta = absorberMin - absorberStart;
       }
       // Past the left child's minimum the pane above it gives up the rest.
@@ -343,12 +371,12 @@ export function ResizablePanel(props: ResizablePanelProps) {
       // notes at 0.25) in flex layout would consume only part of the free space.
       const override: Record<string, number> = soleAbs ? {} : { ...absorberSizes };
       if (!soleAbs && reroutedAbsorberId) {
-        override[reroutedAbsorberId] = absorberStart + (leftNoPin ? delta : -delta);
+        override[reroutedAbsorberId] = absorberStart + (leftContentSized ? delta : -delta);
       }
-      if (!leftNoPin && !(leftIsAbs && rightNoPin && soleAbs)) {
+      if (!leftContentSized && !(leftIsAbs && rightContentSized && soleAbs)) {
         override[leftChild.id] = latestLeft;
       }
-      if (!rightNoPin && !(rightIsAbs && leftNoPin && soleAbs)) {
+      if (!rightContentSized && !(rightIsAbs && leftContentSized && soleAbs)) {
         override[rightChild.id] = latestRight;
       }
       if (above && latestAbove !== undefined) override[above.child.id] = latestAbove;
@@ -372,14 +400,14 @@ export function ResizablePanel(props: ResizablePanelProps) {
         setDragOverride({});
         return;
       }
-      const leftKey = leftNoPin || leftIsAbs ? null : keyFor(leftChild.id);
-      const rightKey = rightNoPin || rightIsAbs ? null : keyFor(rightChild.id);
+      const leftKey = leftContentSized || leftIsAbs ? null : keyFor(leftChild.id);
+      const rightKey = rightContentSized || rightIsAbs ? null : keyFor(rightChild.id);
       // Capture all absorber sizes before changing any styles. Saving only
       // adjacent absorbers loses the split or mixes old weights with pixels.
       const absorberPins = soleAbs
         ? []
         : props.children
-            .filter((child) => isAbsorber(child.id) && !child.noPin?.())
+            .filter((child) => isAbsorber(child.id) && !isContentSized(child))
             .map((child) => ({ key: keyFor(child.id), size: measureWrapper(child.id) }));
       batch(() => {
         if (leftKey) setPanelUserSize(leftKey, latestLeft);
@@ -414,7 +442,7 @@ export function ResizablePanel(props: ResizablePanelProps) {
     const left = props.children[handleIdx];
     const right = props.children[handleIdx + 1];
     if (!left || !right || !props.persistKey || absorberSet().size !== 1) return null;
-    if (left.noPin?.() === true || right.noPin?.() === true) return null;
+    if (isContentSized(left) || isContentSized(right)) return null;
     if (isAbsorber(left.id) === isAbsorber(right.id)) return null;
     const fixedIsLeft = !isAbsorber(left.id);
     return fixedIsLeft
@@ -475,20 +503,23 @@ export function ResizablePanel(props: ResizablePanelProps) {
    *  side when the sole absorber lies on the far side of the handle: the
    *  drag then trades space between panes the grip is not between, while the
    *  grip itself cannot follow the pointer (a noPin left pins everything
-   *  above the handle, a noPin right everything below), so it hides too. */
+   *  above the handle, a noPin right everything below), so it hides too.
+   *  A sole absorber id that names no child (a caller's "nothing can absorb"
+   *  sentinel) leaves no pane able to flex, so a handle beside a noPin side
+   *  is that same trap wherever it sits. */
   function isHandleInert(handleIdx: number): boolean {
     const left = props.children[handleIdx];
     const right = props.children[handleIdx + 1];
     if (!left || !right) return false;
-    const leftNoPin = left.noPin?.() === true;
-    const rightNoPin = right.noPin?.() === true;
-    if (leftNoPin && rightNoPin) return true;
+    const leftContentSized = isContentSized(left);
+    const rightContentSized = isContentSized(right);
+    if (leftContentSized && rightContentSized) return true;
     const sole = absorberSet().size === 1;
-    if (sole && leftNoPin && !isAbsorber(left.id) && isAbsorber(right.id)) return true;
-    if (sole && rightNoPin && !isAbsorber(right.id) && isAbsorber(left.id)) return true;
+    if (sole && leftContentSized && !isAbsorber(left.id) && isAbsorber(right.id)) return true;
+    if (sole && rightContentSized && !isAbsorber(right.id) && isAbsorber(left.id)) return true;
     const absorberIdx = props.children.findIndex((c) => isAbsorber(c.id));
-    if (sole && leftNoPin && absorberIdx > handleIdx) return true;
-    if (sole && rightNoPin && absorberIdx < handleIdx) return true;
+    if (sole && leftContentSized && (absorberIdx < 0 || absorberIdx > handleIdx)) return true;
+    if (sole && rightContentSized && (absorberIdx < 0 || absorberIdx < handleIdx)) return true;
     return false;
   }
 

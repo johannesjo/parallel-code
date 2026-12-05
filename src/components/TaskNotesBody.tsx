@@ -101,6 +101,17 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
   // Keep notes visible and stable while typing; plans open in the viewer.
   const isEmpty = () => !props.task.notes?.trim();
   const showPlanActions = () => !!(store.showPlans && props.task.planContent);
+  /** What the collapsed header must not hide (#204): the Review Plan and tour
+   *  actions live in the footer the collapse hides, so the header names them
+   *  — like the summary the collapsed Changed Files header keeps. */
+  const collapsedHint = () => {
+    const hasPlan = showPlanActions();
+    const hasTour = !!props.task.agentTour;
+    if (hasPlan && hasTour) return '· Plan & tour available';
+    if (hasPlan) return '· Plan available';
+    if (hasTour) return '· Tour available';
+    return '';
+  };
   /** Worktree-relative, so the hint shows which of the plan folders it came from. */
   const planFile = () => props.task.planPath ?? props.task.planFileName ?? 'plan.md';
 
@@ -137,6 +148,21 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
           onToggle={() => setTaskSectionCollapsed(props.task.id, 'notes', !notesCollapsed())}
         />
         Notes
+        <Show when={notesCollapsed() ? collapsedHint() : ''}>
+          {(hint) => (
+            <span
+              title="Expand Notes to review the plan or start a tour"
+              style={{
+                'min-width': '0',
+                overflow: 'hidden',
+                'text-overflow': 'ellipsis',
+                'white-space': 'nowrap',
+              }}
+            >
+              {hint()}
+            </span>
+          )}
+        </Show>
       </div>
       {/* Hidden, not unmounted, while collapsed (#204): the pane keeps its DOM
           state and its focus registration, matching the ArchivedChildrenGroup

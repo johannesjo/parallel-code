@@ -864,9 +864,11 @@ export function TaskPanel(props: TaskPanelProps) {
   // ResizablePanel to be the flex absorber via `absorberIds`.
 
   // With no terminals open — or while the user collapsed the section — the
-  // shell section is just its 35 px toolbar. Mark it noPin in those states so
-  // dragging an adjacent handle can't pin it past content size and leave a
-  // visible band of empty space above the AI terminal.
+  // shell section is just its 35 px toolbar. Mark it noPin when empty and
+  // collapsed while user-collapsed, so dragging an adjacent handle can't pin
+  // it past content size and leave a visible band of empty space above the
+  // AI terminal — while its dragged size survives the collapse (see
+  // PanelChild.collapsed).
   const shellSectionChild: PanelChild = {
     id: 'shell-section',
     resizeLabel: 'Resize shell panel',
@@ -874,7 +876,8 @@ export function TaskPanel(props: TaskPanelProps) {
     get minSize() {
       return shellSectionMinHeight(props.task);
     },
-    noPin: () => props.task.shellAgentIds.length === 0 || shellCollapsed(),
+    noPin: () => props.task.shellAgentIds.length === 0,
+    collapsed: () => shellCollapsed(),
     content: () => shellSectionEl,
   };
 
@@ -919,7 +922,7 @@ export function TaskPanel(props: TaskPanelProps) {
         ? NOTES_SPLIT_DEFAULT
         : undefined;
     },
-    noPin: () => notesCollapsed(),
+    collapsed: () => notesCollapsed(),
     content: () => notesBodyEl,
   };
 
@@ -929,7 +932,7 @@ export function TaskPanel(props: TaskPanelProps) {
     get minSize() {
       return changedFilesCollapsed() ? COLLAPSED_SECTION_MIN_HEIGHT : SUPPORT_PANE_MIN_HEIGHT;
     },
-    noPin: () => changedFilesCollapsed(),
+    collapsed: () => changedFilesCollapsed(),
     maxAutoSize: CHANGED_FILES_PANEL_AUTO_MAX,
     content: () => changedFilesEl,
   };
@@ -962,8 +965,9 @@ export function TaskPanel(props: TaskPanelProps) {
     },
     absorberWeight: 0.35,
     // Headers alone are content-sized, like the empty-shell state, so a stale
-    // pin can't hold blank space for the whole zone.
-    noPin: () => notesFilesZoneCollapsed(),
+    // pin can't hold blank space for the whole zone; the pin itself survives
+    // the collapse and returns on expand.
+    collapsed: () => notesFilesZoneCollapsed(),
     content: () => (
       <div style={{ height: '100%', 'min-height': `${notesFilesZoneMinHeight()}px` }}>
         {isGitUnavailable() ? (

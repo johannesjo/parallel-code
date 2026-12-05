@@ -6,22 +6,21 @@
 // its own module registry, so suites stay isolated while the vi.mock factory
 // and the test body share the same instance (both import this module).
 import { createStore, produce } from 'solid-js/store';
+import { taskSectionCollapseKey, type TaskPanelSection } from '../../store/focused-panel';
 
 const [panelUserSize, setPanelUserSize] = createStore<Record<string, number>>({});
-
-const keyFor = (taskId: string, section: string) => `task:${taskId}:collapsed:${section}`;
 
 export const collapseStoreMock = {
   panelUserSize,
   setPanelUserSize,
-  isTaskSectionCollapsed: (taskId: string, section: string) =>
-    panelUserSize[keyFor(taskId, section)] !== undefined,
-  setTaskSectionCollapsed: (taskId: string, section: string, collapsed: boolean) => {
-    if (collapsed) setPanelUserSize(keyFor(taskId, section), 1);
+  isTaskSectionCollapsed: (taskId: string, section: TaskPanelSection) =>
+    panelUserSize[taskSectionCollapseKey(taskId, section)] !== undefined,
+  setTaskSectionCollapsed: (taskId: string, section: TaskPanelSection, collapsed: boolean) => {
+    if (collapsed) setPanelUserSize(taskSectionCollapseKey(taskId, section), 1);
     else
       setPanelUserSize(
         produce((sizes: Record<string, number>) => {
-          Reflect.deleteProperty(sizes, keyFor(taskId, section));
+          Reflect.deleteProperty(sizes, taskSectionCollapseKey(taskId, section));
         }),
       );
   },

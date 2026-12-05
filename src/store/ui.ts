@@ -5,8 +5,8 @@ import { store, setStore } from './core';
 import { setActiveTask } from './navigation';
 import {
   isShellPanel,
-  isShellToolbarPanel,
   setTaskFocusedPanel,
+  taskSectionCollapseKey,
   type TaskPanelSection,
 } from './focused-panel';
 import { closeBoard, closeProjectPages, projectPageOpen } from './project-pages';
@@ -95,14 +95,16 @@ export function deletePanelUserSize(keys: string[]): void {
 // Collapsing also drops the task's panel focus when it sits on the section
 // being hidden, mirroring setProjectsCollapsed dropping a hidden project row:
 // the keyboard must not keep driving a row the navigation grid no longer
-// lists. Shell focus covers the `shell:N` terminals and the `shell-toolbar:N`
-// strip; deleting the entry falls back to the task's default panel.
+// lists. For the shell section that is only a `shell:N` terminal: the
+// `shell-toolbar:N` strip stays visible and in the grid while the section is
+// collapsed, so focus on it is left alone. Deleting the entry falls back to
+// the task's default panel.
 export function setTaskSectionCollapsed(
   taskId: string,
   section: TaskPanelSection,
   collapsed: boolean,
 ): void {
-  const key = `task:${taskId}:collapsed:${section}`;
+  const key = taskSectionCollapseKey(taskId, section);
   if (!collapsed) {
     deletePanelUserSize([key]);
     return;
@@ -112,7 +114,7 @@ export function setTaskSectionCollapsed(
     const focused = store.focusedPanel[taskId];
     const sectionHoldsFocus =
       section === 'shell-section'
-        ? focused !== undefined && (isShellPanel(focused) || isShellToolbarPanel(focused))
+        ? focused !== undefined && isShellPanel(focused)
         : focused === section;
     if (sectionHoldsFocus) {
       setStore(

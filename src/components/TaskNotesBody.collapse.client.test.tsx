@@ -140,4 +140,48 @@ describe('TaskNotesBody collapse', () => {
     toggle.click();
     expect((container.firstElementChild as HTMLElement).style.minHeight).toBe('100px');
   });
+
+  it('names the plan in the collapsed header so Review Plan is not lost', () => {
+    const { container, toggle } = renderNotes(task);
+    const heading = () => container.querySelector('.task-pane-heading')?.textContent ?? '';
+
+    // Expanded, the footer buttons speak for themselves; no hint crowds the header.
+    expect(heading()).not.toContain('available');
+
+    toggle.click();
+
+    expect(heading()).toContain('Plan available');
+  });
+
+  it('names the agent tour in the collapsed header when there is no plan', () => {
+    const { container, toggle } = renderNotes({
+      ...task,
+      planContent: undefined,
+      agentTour: { revision: 1, payload: { subject: 'Agent tour', gist: null, cards: [] } },
+    });
+    toggle.click();
+
+    const heading = container.querySelector('.task-pane-heading')?.textContent ?? '';
+    expect(heading).toContain('Tour available');
+    expect(heading).not.toContain('Plan available');
+  });
+
+  it('names both when a plan and an agent tour exist', () => {
+    const { container, toggle } = renderNotes({
+      ...task,
+      agentTour: { revision: 1, payload: { subject: 'Agent tour', gist: null, cards: [] } },
+    });
+    toggle.click();
+
+    expect(container.querySelector('.task-pane-heading')?.textContent).toContain(
+      'Plan & tour available',
+    );
+  });
+
+  it('shows no hint in the collapsed header when neither plan nor tour exists', () => {
+    const { container, toggle } = renderNotes({ ...task, planContent: undefined });
+    toggle.click();
+
+    expect(container.querySelector('.task-pane-heading')?.textContent).not.toContain('available');
+  });
 });

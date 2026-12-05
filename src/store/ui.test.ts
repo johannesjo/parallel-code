@@ -63,15 +63,20 @@ vi.mock('./navigation', () => ({
   setActiveTask: mocks.setActiveTask,
 }));
 
-vi.mock('./focused-panel', () => ({
-  setTaskFocusedPanel: mocks.setTaskFocusedPanel,
-  isShellPanel: (panel: string) => panel.startsWith('shell:'),
-  isShellToolbarPanel: (panel: string) => panel.startsWith('shell-toolbar:'),
-  // The real read over the harness store (panelUserSize is part of the mock
-  // harness above), so collapse tests exercise the actual key format.
-  isTaskSectionCollapsed: (taskId: string, section: string) =>
-    mockStore.panelUserSize[`task:${taskId}:collapsed:${section}`] !== undefined,
-}));
+vi.mock('./focused-panel', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./focused-panel')>();
+  return {
+    ...actual,
+    setTaskFocusedPanel: mocks.setTaskFocusedPanel,
+    isShellPanel: (panel: string) => panel.startsWith('shell:'),
+    isShellToolbarPanel: (panel: string) => panel.startsWith('shell-toolbar:'),
+    // The real key builder and read over the harness store (panelUserSize is
+    // part of the mock harness above), so collapse tests exercise the actual
+    // key format rather than a copy of it.
+    isTaskSectionCollapsed: (taskId: string, section: TaskPanelSection) =>
+      mockStore.panelUserSize[actual.taskSectionCollapseKey(taskId, section)] !== undefined,
+  };
+});
 
 vi.mock('../lib/ipc', () => ({
   invoke: vi.fn(() => Promise.resolve()),
@@ -96,7 +101,7 @@ import {
   setProjectsCollapsed,
   setTerminalScreenReaderMode,
 } from './ui';
-import { isTaskSectionCollapsed } from './focused-panel';
+import { isTaskSectionCollapsed, type TaskPanelSection } from './focused-panel';
 beforeEach(() => {
   const harness = expectDefined(core.harness, 'mock store harness');
   mockStore = harness.reset({
@@ -350,14 +355,17 @@ describe('task section collapse', () => {
     setTaskSectionCollapsed('task-2', 'changed-files', true);
     expect(mockStore.focusedPanel['task-2']).toBeUndefined();
 
-    // The shell family spans the terminal rows and the toolbar strip.
+    // Collapsing the shell section hides the `shell:N` terminal rows, so focus
+    // on one of them is dropped...
     mockStore.focusedPanel['task-1'] = 'shell:0';
     setTaskSectionCollapsed('task-1', 'shell-section', true);
     expect(mockStore.focusedPanel['task-1']).toBeUndefined();
 
+    // ...but the shell toolbar stays visible and in the keyboard grid while
+    // the section is collapsed, so focus on it is left where the user put it.
     mockStore.focusedPanel['task-1'] = 'shell-toolbar:1';
     setTaskSectionCollapsed('task-1', 'shell-section', true);
-    expect(mockStore.focusedPanel['task-1']).toBeUndefined();
+    expect(mockStore.focusedPanel['task-1']).toBe('shell-toolbar:1');
   });
 
   it('keeps panel focus that belongs elsewhere while a section collapses', () => {
