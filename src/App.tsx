@@ -1034,13 +1034,13 @@ function App() {
         }}
       >
         <Show when={!isMac}>
-          <WindowTitleBar bare={bare()} />
+          <WindowTitleBar bare={bare()} onOpenTaskSwitcher={() => setTaskSwitcherOpen(true)} />
         </Show>
         <Show when={isMac}>
           <div class="mac-titlebar-spacer" data-tauri-drag-region>
             <Show when={!bare()}>
               <WorkspaceControls />
-              <FocusModeTaskIndicators />
+              <FocusModeTaskIndicators onOpenTaskSwitcher={() => setTaskSwitcherOpen(true)} />
               <TaskBoardControls />
             </Show>
           </div>

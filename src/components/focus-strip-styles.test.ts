@@ -38,4 +38,16 @@ describe('focus-mode task indicator strip (#212 item 5)', () => {
     expect(indicators).toMatch(/class="focus-mode-task-indicator-name"/);
     expect(indicators).toMatch(/class="focus-mode-task-indicator-count"/);
   });
+
+  it('pins the attention hint like the counter, in the needs-you hue', () => {
+    // The hint is a flex item of the 180px-capped pill too: flex:none +
+    // nowrap keeps it whole and hands all shrinking to the name span.
+    const attentionRule = css.match(/\.focus-mode-task-indicator-attention\s*\{([^}]*)\}/);
+    expect(attentionRule).not.toBeNull();
+    expect(attentionRule?.[1]).toMatch(/flex:\s*none/);
+    expect(attentionRule?.[1]).toMatch(/white-space:\s*nowrap/);
+    expect(attentionRule?.[1]).toMatch(/color:\s*var\(--warning\)/);
+
+    expect(indicators).toMatch(/class="focus-mode-task-indicator-attention"/);
+  });
 });
