@@ -3,7 +3,12 @@ import { batch } from 'solid-js';
 import { produce, reconcile } from 'solid-js/store';
 import { store, setStore } from './core';
 import { setActiveTask } from './navigation';
-import { setTaskFocusedPanel } from './focused-panel';
+import {
+  isShellPanel,
+  setTaskFocusedPanel,
+  taskSectionCollapseKey,
+  type TaskPanelSection,
+} from './focused-panel';
 import { closeBoard, closeProjectPages, projectPageOpen } from './project-pages';
 import type { LookPreset, AppearanceMode } from '../lib/look';
 import { osIsDark } from '../lib/os-appearance';
@@ -71,6 +76,54 @@ export function deletePanelUserSize(keys: string[]): void {
         for (const key of keys) delete sizes[key];
       }),
     );
+  });
+}
+
+// --- Task Panel Section Collapse ---
+//
+// Per-task collapse flags for the task panel's secondary sections ride in
+// panelUserSize beside the drag pins: panelSizeSnapshot serializes the whole
+// map (persistence free), and cleanupPanelEntries scrubs `task:${id}:*` keys
+// when a task closes (cleanup free). The key never collides with a drag pin —
+// ResizablePanel reads pins only as `${persistKey}:${childId}` and no
+// persistKey is `task:${id}:collapsed` — so the stale-pin self-heal never
+// touches it. The key format and its reactive read are owned by
+// focused-panel.ts (same seam as isShellToolbarPanel, chosen to keep the
+// store imports acyclic). Absence of the entry means the default state
+// (expanded); the entry itself is the user's choice.
+//
+// Collapsing also drops the task's panel focus when it sits on the section
+// being hidden, mirroring setProjectsCollapsed dropping a hidden project row:
+// the keyboard must not keep driving a row the navigation grid no longer
+// lists. For the shell section that is only a `shell:N` terminal: the
+// `shell-toolbar:N` strip stays visible and in the grid while the section is
+// collapsed, so focus on it is left alone. Deleting the entry falls back to
+// the task's default panel.
+export function setTaskSectionCollapsed(
+  taskId: string,
+  section: TaskPanelSection,
+  collapsed: boolean,
+): void {
+  const key = taskSectionCollapseKey(taskId, section);
+  if (!collapsed) {
+    deletePanelUserSize([key]);
+    return;
+  }
+  batch(() => {
+    setPanelUserSize(key, 1);
+    const focused = store.focusedPanel[taskId];
+    const sectionHoldsFocus =
+      section === 'shell-section'
+        ? focused !== undefined && isShellPanel(focused)
+        : focused === section;
+    if (sectionHoldsFocus) {
+      setStore(
+        'focusedPanel',
+        produce((panels: Record<string, string>) => {
+          delete panels[taskId];
+        }),
+      );
+    }
   });
 }
 

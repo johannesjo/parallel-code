@@ -25,7 +25,7 @@ import { effectiveAgentId } from './agent-select';
 import { saveState } from './persistence';
 import { MAX_PROMPT_HISTORY, promptHistoryOf } from '../lib/prompt-history';
 import type { TeleportTarget } from '../lib/claude-session-url';
-import { setTaskFocusedPanel, shellPanelId } from './focused-panel';
+import { setTaskFocusedPanel, shellPanelId, isTaskSectionCollapsed } from './focused-panel';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
   isProgramShell,
@@ -1296,7 +1296,9 @@ export async function closeShell(taskId: string, shellId: string): Promise<void>
     }),
   );
 
-  if (closedIndex >= 0) {
+  // A collapsed section hides the surviving shells and its grid rows, so the
+  // keyboard must not be driven onto one: leave the user's focus where it is.
+  if (closedIndex >= 0 && !isTaskSectionCollapsed(taskId, 'shell-section')) {
     const remaining = store.tasks[taskId]?.shellAgentIds.length ?? 0;
     if (remaining === 0) {
       setTaskFocusedPanel(taskId, 'shell-toolbar:0');

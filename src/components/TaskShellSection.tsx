@@ -18,6 +18,8 @@ import {
   isPanelFocusedPrefix,
   getTaskShellLayout,
   setTaskShellAutoLayout,
+  isTaskSectionCollapsed,
+  setTaskSectionCollapsed,
 } from '../store/store';
 import { stageTaskPrompt } from '../store/staged-prompt';
 import { TerminalView } from './TerminalView';
@@ -27,6 +29,7 @@ import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { createImageViewer } from './ImageViewer';
 import { editAsDocument } from '../documents/store';
 import { CloseIcon, SendIcon, TerminalSmallIcon } from './icons';
+import { SectionCollapseToggle } from './SectionCollapseToggle';
 import { terminalOutputPrompt } from '../lib/terminal-output-prompt';
 import { AddCommandBookmark } from './AddCommandBookmark';
 import { theme } from '../lib/theme';
@@ -67,9 +70,16 @@ interface TaskShellSectionProps {
 
 /** Smallest height the shell section can show without clipping its open
  *  terminals; its cell must never be sized below this. Focus mode's floor is
- *  `max(200px, 33vh)`, so 200 is the part a pixel floor can promise. */
+ *  `max(200px, 33vh)`, so 200 is the part a pixel floor can promise. A
+ *  user-collapsed section shows the 35px toolbar alone, like the empty state. */
 export function shellSectionMinHeight(task: Task): number {
-  if (task.shellAgentIds.length === 0 || store.taskSplitMode[task.id]) return 35;
+  if (
+    task.shellAgentIds.length === 0 ||
+    store.taskSplitMode[task.id] ||
+    isTaskSectionCollapsed(task.id, 'shell-section')
+  ) {
+    return 35;
+  }
   return store.focusMode ? 200 : 140;
 }
 
@@ -114,6 +124,47 @@ export function TaskShellSection(props: TaskShellSectionProps) {
 
   const hasShell = () => props.task.shellAgentIds.length > 0;
   const shellCount = () => props.task.shellAgentIds.length;
+  // Per-task user collapse (persisted under panelUserSize; see ui.ts). It
+  // hides the terminals row independently of the empty state above, leaving
+  // only the 35px toolbar row.
+  const shellCollapsed = () => isTaskSectionCollapsed(props.task.id, 'shell-section');
+  // Dispatching a bookmark from the collapsed toolbar must reveal where it
+  // runs: the reuse path writes into an existing shell without spawning, so
+  // the growth effect below never fires and the command would run out of
+  // sight. (Spawning paths expand through that effect.)
+  const runBookmark = (command: string) => {
+    if (shellCollapsed()) setTaskSectionCollapsed(props.task.id, 'shell-section', false);
+    runBookmarkInTask(props.task.id, command);
+  };
+  // Same reason as runBookmark: the growth effect below re-expands only after
+  // the new TerminalView has mounted, so a spawn initiated while collapsed
+  // would start its PTY inside a display:none row (80×24) and resize a frame
+  // later. Reveal the section synchronously before spawning.
+  const openShell = () => {
+    if (shellCollapsed()) setTaskSectionCollapsed(props.task.id, 'shell-section', false);
+    spawnShellForTask(props.task.id);
+  };
+
+  // A shell spawned while the section is user-collapsed ("Open terminal",
+  // bookmarks, TaskRunButtons) would otherwise start running inside a hidden
+  // row. The first growth past what the user collapsed re-expands it; they can
+  // collapse again if they want it hidden. All shells closing while collapsed
+  // (e.g. the last one exits on its own) clears the flag too, so a shell opened
+  // later never starts hidden behind a stale collapse.
+  let previousShellCount = untrack(() => props.task.shellAgentIds.length);
+  createEffect(() => {
+    const count = shellCount();
+    untrack(() => {
+      if (count > previousShellCount && shellCollapsed()) {
+        setTaskSectionCollapsed(props.task.id, 'shell-section', false);
+      }
+      if (count === 0 && shellCollapsed()) {
+        setTaskSectionCollapsed(props.task.id, 'shell-section', false);
+      }
+      previousShellCount = count;
+    });
+  });
+
   const layout = () => getTaskShellLayout(props.task.id);
   const cols = () => shellColumns(layout(), shellCount());
 
@@ -150,7 +201,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
   // the terminal output gets clipped by the wrapper's overflow:hidden. Fall
   // back to 0 in that case and let the wrapper's allocated size drive xterm.
   const intrinsicHeight = () => {
-    if (!hasShell()) return '35px';
+    if (!hasShell() || shellCollapsed()) return '35px';
     if (store.taskSplitMode[props.task.id]) return '0';
     if (store.focusMode) return 'max(200px, 33vh)';
     return '140px';
@@ -173,8 +224,32 @@ export function TaskShellSection(props: TaskShellSectionProps) {
         background: 'transparent',
       }}
     >
-      {/* The layout menu sits outside the scrolling toolbar so many bookmarks can't push it out of reach. */}
-      <div style={{ display: 'flex', 'align-items': 'center', 'flex-shrink': '0', gap: '4px' }}>
+      {/* The collapse toggle and the layout menu sit outside the scrolling toolbar so many bookmarks can't push them out of reach. The 5px inset matches the toolbar panel's own left padding, so the chevron aligns with the buttons. */}
+      <div
+        style={{
+          display: 'flex',
+          'align-items': 'center',
+          'flex-shrink': '0',
+          gap: '4px',
+          // Only the toggle row needs the inset; without shells nothing sits
+          // left of the toolbar, so it keeps main's flush alignment.
+          'padding-left': hasShell() ? '5px' : undefined,
+        }}
+      >
+        {/* Nothing to collapse without shells: hiding the toggle keeps a
+            no-shell task from ever writing the persisted flag (which would
+            otherwise hide shells that only exist after the flag was set). */}
+        <Show when={hasShell()}>
+          <SectionCollapseToggle
+            collapsed={shellCollapsed}
+            controlsId={`${props.task.id}-shell-body`}
+            showLabel="Show shell terminals"
+            hideLabel="Hide shell terminals"
+            onToggle={() =>
+              setTaskSectionCollapsed(props.task.id, 'shell-section', !shellCollapsed())
+            }
+          />
+        </Show>
         <div
           ref={(el) => {
             shellToolbarEl = el;
@@ -204,10 +279,10 @@ export function TaskShellSection(props: TaskShellSectionProps) {
               e.preventDefault();
               const idx = shellToolbarIdx();
               if (idx === 0) {
-                spawnShellForTask(props.task.id);
+                openShell();
               } else {
                 const bm = projectBookmarks()[idx - 1];
-                if (bm) runBookmarkInTask(props.task.id, bm.command);
+                if (bm) runBookmark(bm.command);
               }
             }
           }}
@@ -233,7 +308,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
               e.stopPropagation();
               setActiveTask(props.task.id);
               setTaskFocusedPanel(props.task.id, 'shell-toolbar:0');
-              spawnShellForTask(props.task.id);
+              openShell();
             }}
             tabIndex={-1}
             title={`Open terminal (${mod}+Shift+T)`}
@@ -250,7 +325,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                   e.stopPropagation();
                   setActiveTask(props.task.id);
                   setTaskFocusedPanel(props.task.id, `shell-toolbar:${i() + 1}`);
-                  runBookmarkInTask(props.task.id, bookmark.command);
+                  runBookmark(bookmark.command);
                 }}
                 tabIndex={-1}
                 title={bookmark.command}
@@ -267,13 +342,18 @@ export function TaskShellSection(props: TaskShellSectionProps) {
           <ShellLayoutMenu taskId={props.task.id} mode={layout()} />
         </Show>
       </div>
-      <Show when={props.task.shellAgentIds.length > 0}>
+      <Show when={hasShell()}>
+        {/* Hidden, not unmounted, while collapsed (#204): disposing xterm on
+            every toggle would lose scrollback and re-run mount effects; the
+            fit addon already treats hidden terminals as unsized until the
+            grid comes back. */}
         <div
+          id={`${props.task.id}-shell-body`}
           class="shell-terminals-row"
           style={{
             flex: '1',
             'min-height': '0',
-            display: 'grid',
+            display: shellCollapsed() ? 'none' : 'grid',
             'grid-template-columns': `repeat(${cols()}, minmax(0, 1fr))`,
             // Stacked shells keep a usable height; the area scrolls rather
             // than squeezing them when a pinned layout doesn't fit.
@@ -376,6 +456,11 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                     isShell
                     bookmarksEnabled={false}
                     isFocused={isShellPanelFocused()}
+                    // Collapsed shells are display:none: drop their WebGL
+                    // context like hidden tab panes in TaskAITerminal, so
+                    // hidden terminals don't hold contexts against Chromium's
+                    // cap. undefined reads as visible; explicit false disables.
+                    visible={!shellCollapsed()}
                     command={launch?.command ?? ''}
                     args={launch?.args ?? ['-l']}
                     envFile={launch?.envFile}

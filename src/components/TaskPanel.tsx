@@ -34,6 +34,8 @@ import {
   setDocTourCards,
   setAgentTourFocus,
   isTaskPromptInputShown,
+  isTaskSectionCollapsed,
+  type TaskPanelSection,
 } from '../store/store';
 import { markFeatureHintSeen } from '../store/onboarding';
 import { useFocusRegistration } from '../lib/focus-registration';
@@ -43,7 +45,13 @@ import {
   scheduleTaskFocus,
 } from '../store/focused-panel';
 import { ResizablePanel, type PanelChild } from './ResizablePanel';
-import { CANVAS_DEFAULT_WIDTH, CANVAS_MIN_WIDTH } from '../lib/layout-sizes';
+import {
+  CANVAS_DEFAULT_WIDTH,
+  CANVAS_MIN_WIDTH,
+  COLLAPSED_SECTION_MIN_HEIGHT,
+  notesFilesZoneFloor,
+  SUPPORT_PANE_MIN_HEIGHT,
+} from '../lib/layout-sizes';
 import type { EditableTextHandle } from './EditableText';
 import { PromptInput, type PromptInputHandle } from './PromptInput';
 import { CloseTaskDialog } from './CloseTaskDialog';
@@ -132,6 +140,12 @@ const CHANGED_FILES_PANEL_AUTO_MAX = 'min(300px, 33vh, 20%)';
 const NOTES_PANEL_AUTO_MAX = 'min(400px, 33vh)';
 const CARDS_PANEL_AUTO_MAX = '45%';
 const NOTES_SPLIT_DEFAULT = 'min(240px, 25vh, 15%)';
+// A user-collapsed notes/changed-files section shows only its heading row, at
+// the shared COLLAPSED_SECTION_MIN_HEIGHT floor (32px covers both the default
+// looks' 30px border-box heading and the parallel-code look's 32px one). The
+// collapsed shell floor (35px toolbar) comes from `shellSectionMinHeight`
+// itself. The horizontal notes-split never renders collapsed children — it
+// only mounts when both sides are expanded — so it needs no width-floor variant.
 // The split side column's shells take only what the panes above leave, so with
 // shells cards, changed files and notes together start at most ~60% of it
 // (more only on a short column, where their minimum heights take over).
@@ -488,6 +502,31 @@ function TaskPanelBody(props: TaskPanelProps) {
   let promptHandle: PromptInputHandle | undefined;
 
   const isGitUnavailable = () => props.task.gitIsolation === 'none' || isLandedTask();
+  // Per-task section collapse (persisted under panelUserSize; see ui.ts). Read
+  // reactively so the PanelChild getters below and the section components stay
+  // in sync across both layout trees.
+  const sectionCollapsed = (section: TaskPanelSection) =>
+    isTaskSectionCollapsed(props.task.id, section);
+  const notesCollapsed = () => sectionCollapsed('notes');
+  const changedFilesCollapsed = () => sectionCollapsed('changed-files');
+  const shellCollapsed = () => sectionCollapsed('shell-section');
+  // The notes-files zone shows nothing but headers when notes is collapsed and
+  // the changed files are not rendered beside it (both collapsed, or no git).
+  const notesFilesZoneCollapsed = () =>
+    notesCollapsed() && (changedFilesCollapsed() || isGitUnavailable());
+  // Vertical floor of the notes/files zone: floors add when the zone stacks a
+  // collapsed header above an expanded pane, so every state but both-expanded
+  // sums what its panes still need (see notesFilesZoneFloor). A collapsed pane
+  // contributes only its header row (its body is display:none); an expanded
+  // changed-files pane cannot shrink below the support floor (only its list
+  // scrolls), so a short column never clips it.
+  const notesFilesZoneMinHeight = () =>
+    notesFilesZoneFloor({
+      notesCollapsed: notesCollapsed(),
+      filesCollapsed: changedFilesCollapsed(),
+      gitUnavailable: isGitUnavailable(),
+      expandedNotesFloor: notesMinHeight(props.task),
+    });
   const [changedFiles, setChangedFiles] = createSignal<ChangedFile[]>([]);
   const changedFileCount = () => changedFiles().length;
   const openChangedFile = (path: string, line?: number) => {
@@ -908,9 +947,12 @@ function TaskPanelBody(props: TaskPanelProps) {
   // what it needs (id, minSize for drag floor); the tree picks one child per
   // ResizablePanel to be the flex absorber via `absorberIds`.
 
-  // With no terminals open the shell section collapses to its 35 px toolbar.
-  // Mark it noPin so dragging an adjacent handle can't pin it past content
-  // size and leave a visible band of empty space above the AI terminal.
+  // With no terminals open — or while the user collapsed the section — the
+  // shell section is just its 35 px toolbar. Mark it noPin when empty and
+  // collapsed while user-collapsed, so dragging an adjacent handle can't pin
+  // it past content size and leave a visible band of empty space above the
+  // AI terminal — while its dragged size survives the collapse (see
+  // PanelChild.collapsed).
   const shellSectionChild: PanelChild = {
     id: 'shell-section',
     resizeLabel: 'Resize shell panel',
@@ -919,6 +961,7 @@ function TaskPanelBody(props: TaskPanelProps) {
       return shellSectionMinHeight(props.task);
     },
     noPin: () => props.task.shellAgentIds.length === 0,
+    collapsed: () => shellCollapsed(),
     content: () => shellSectionEl,
   };
 
@@ -935,30 +978,45 @@ function TaskPanelBody(props: TaskPanelProps) {
     content: () => promptInputEl,
   };
 
-  // Notes and changed-files children reused across stack and split trees.
-  // In the stack-mode inner horizontal split, both children absorb (50/50 default).
-  // In the split-right vertical tree, shell absorbs; without shells changed files do.
+  // Notes and changed-files children. minSize is a min-height in the vertical
+  // split-right tree but a min-width in the stack-mode inner horizontal split.
+  // The horizontal split only mounts while both sides are expanded (any
+  // collapse stacks them as a plain column instead), so a collapsed cell never
+  // needs a horizontal variant: the collapsed-section header floor applies
+  // vertically and the expanded floors clamp the split's widths exactly as on
+  // main.
+  // In the split-right vertical tree, shell absorbs; without shells changed
+  // files do. In the horizontal split both children absorb (50/50 default).
   const notesChild: PanelChild = {
     id: 'notes',
     resizeLabel: 'Resize notes panel',
-    // Never shorter than the pane itself, or the cell clips its bottom edge.
+    // Never shorter than the pane itself, or the cell clips its bottom edge;
+    // collapsed it is only the heading row.
     get minSize() {
-      return notesMinHeight(props.task);
+      return notesCollapsed() ? COLLAPSED_SECTION_MIN_HEIGHT : notesMinHeight(props.task);
     },
     maxAutoSize: NOTES_PANEL_AUTO_MAX,
     // In the split column the shells absorb all free height, so content-sized
     // notes would leave the first terminal nearly the whole column. Give
     // notes a modest start instead; ignored where notes absorb (stack mode).
+    // Collapsed notes stay content-sized so no blank band opens around it,
+    // and a collapsed shell section sizes notes like the empty-shell state.
     get defaultSize() {
-      return props.task.shellAgentIds.length > 0 ? NOTES_SPLIT_DEFAULT : undefined;
+      return !notesCollapsed() && props.task.shellAgentIds.length > 0 && !shellCollapsed()
+        ? NOTES_SPLIT_DEFAULT
+        : undefined;
     },
+    collapsed: () => notesCollapsed(),
     content: () => notesBodyEl,
   };
 
   const changedFilesChild: PanelChild = {
     id: 'changed-files',
     resizeLabel: 'Resize changed files panel',
-    minSize: 100,
+    get minSize() {
+      return changedFilesCollapsed() ? COLLAPSED_SECTION_MIN_HEIGHT : SUPPORT_PANE_MIN_HEIGHT;
+    },
+    collapsed: () => changedFilesCollapsed(),
     maxAutoSize: CHANGED_FILES_PANEL_AUTO_MAX,
     content: () => changedFilesEl,
   };
@@ -970,8 +1028,9 @@ function TaskPanelBody(props: TaskPanelProps) {
     resizeLabel: 'Resize cards panel',
     minSize: 80,
     get maxAutoSize() {
-      // Cards show only in the split column.
-      return props.task.shellAgentIds.length > 0
+      // Cards show only in the split column; a collapsed shell section caps
+      // them like the empty-shell state.
+      return props.task.shellAgentIds.length > 0 && !shellCollapsed()
         ? CARDS_PANEL_AUTO_MAX_WITH_SHELLS
         : CARDS_PANEL_AUTO_MAX;
     },
@@ -979,28 +1038,56 @@ function TaskPanelBody(props: TaskPanelProps) {
   };
 
   // Stack-mode row containing notes (absorbs horizontally) and changed files.
-  // Keep the same floor and flex share while typing or receiving files so the
-  // supporting panes stay visible without resizing the terminal underneath.
+  // Keep the floor scoped to what the zone's panes still render (collapse-aware
+  // via notesFilesZoneMinHeight) and the flex share steady while typing or
+  // receiving files, so the supporting panes stay visible without resizing the
+  // terminal underneath.
   const notesAndFilesChild: PanelChild = {
     id: 'notes-files',
     get minSize() {
-      return notesMinHeight(props.task);
+      return notesFilesZoneMinHeight();
     },
     absorberWeight: 0.35,
+    // Headers alone are content-sized, like the empty-shell state, so a stale
+    // pin can't hold blank space for the whole zone; the pin itself survives
+    // the collapse and returns on expand.
+    collapsed: () => notesFilesZoneCollapsed(),
     content: () => (
-      <div style={{ height: '100%', 'min-height': `${notesMinHeight(props.task)}px` }}>
+      <div style={{ height: '100%', 'min-height': `${notesFilesZoneMinHeight()}px` }}>
         {isGitUnavailable() ? (
           notesBodyEl
-        ) : (
+        ) : !notesCollapsed() && !changedFilesCollapsed() ? (
           <ResizablePanel
             direction="horizontal"
             persistKey={`task:${props.task.id}:notes-split`}
             absorberIds={['notes', 'changed-files']}
             children={[notesChild, changedFilesChild]}
           />
+        ) : (
+          // Any collapsed side stacks the sections as a plain full-width
+          // column — the one-row header sits above the expanded sibling, which
+          // fills the rest — so no nested split is kept alive while a header
+          // cannot flex, and the split's width clamps never leak onto a
+          // collapsed cell.
+          <div style={{ height: '100%', display: 'flex', 'flex-direction': 'column' }}>
+            {notesBodyEl}
+            {changedFilesEl}
+          </div>
         )}
       </div>
     ),
+  };
+
+  // The split-right column's sole absorber: shells when open, else the changed
+  // files (or notes without git) — skipping user-collapsed sections, since a
+  // collapsed cell must never hold the flex role. If every section is
+  // collapsed nothing can absorb: naming a non-child id leaves every cell
+  // content-sized instead of the last-child default stretching the toolbar.
+  const splitRightAbsorberId = (): string => {
+    if (props.task.shellAgentIds.length > 0 && !shellCollapsed()) return 'shell-section';
+    if (!isGitUnavailable() && !changedFilesCollapsed()) return 'changed-files';
+    if (!notesCollapsed()) return 'notes';
+    return 'none';
   };
 
   // The task body left of the canvas. Created once so toggling the canvas
@@ -1018,7 +1105,11 @@ function TaskPanelBody(props: TaskPanelProps) {
             <ResizablePanel
               direction="vertical"
               persistKey={`task:${props.task.id}`}
-              absorberIds={['notes-files', 'ai-terminal']}
+              // While the whole notes-files zone is collapsed it can't absorb
+              // either; the AI terminal takes the free height alone.
+              absorberIds={
+                notesFilesZoneCollapsed() ? ['ai-terminal'] : ['notes-files', 'ai-terminal']
+              }
               children={[
                 notesAndFilesChild,
                 shellSectionChild,
@@ -1057,14 +1148,9 @@ function TaskPanelBody(props: TaskPanelProps) {
                     persistKey={`task:${props.task.id}:split-right`}
                     // An empty shell is just its toolbar, so without shells the
                     // changed files (or notes, without git) take the free height
-                    // instead of leaving it blank below a capped pane.
-                    absorberIds={[
-                      props.task.shellAgentIds.length > 0
-                        ? 'shell-section'
-                        : isGitUnavailable()
-                          ? 'notes'
-                          : 'changed-files',
-                    ]}
+                    // instead of leaving it blank below a capped pane. A
+                    // user-collapsed section is skipped the same way.
+                    absorberIds={[splitRightAbsorberId()]}
                     // Vertical pins don't shrink, so pinned or dragged panels can
                     // outgrow the column; scroll keeps them and their handles reachable.
                     style={{

@@ -8,6 +8,7 @@ import {
   aiTerminalPanelId,
   getTaskFocusedPanel,
   isShellPanel,
+  isTaskSectionCollapsed,
   setTaskFocusedPanel,
   shellPanelId,
   shellPanelIndex,
@@ -18,6 +19,7 @@ import { awaitsOpenPr } from './task-prs';
 import { isPrBabysat } from './pr-babysit';
 import { getTaskOpenQuestions, isTaskWorking } from './taskStatus';
 import { getTaskChangesSinceVisit } from './task-visits';
+import { setTaskSectionCollapsed } from './ui';
 
 export interface AttentionEntry {
   key: string;
@@ -252,6 +254,12 @@ export function jumpToWaitingTask(taskId: string, panel: string | null): void {
     unfocusSidebar();
     const target =
       panel !== null && panelIsLive(taskId, panel) ? panel : getTaskFocusedPanel(taskId);
+    // A shell asking from a collapsed shell section is in the tray but hidden
+    // on screen; the grid omits its row, so handing it focus would strand the
+    // keyboard. Reveal the section first, like any other hidden-row jump.
+    if (isShellPanel(target) && isTaskSectionCollapsed(taskId, 'shell-section')) {
+      setTaskSectionCollapsed(taskId, 'shell-section', false);
+    }
     setTaskFocusedPanel(taskId, target);
   });
 }

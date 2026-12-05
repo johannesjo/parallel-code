@@ -150,6 +150,7 @@ export {
   getPanelUserSize,
   setPanelUserSize,
   deletePanelUserSize,
+  setTaskSectionCollapsed,
   getTaskViewportVisibility,
   setTaskViewportVisibility,
   toggleSidebar,
@@ -242,6 +243,7 @@ export {
 } from './taskStatus';
 export type { TaskAttentionState, TaskDotStatus } from './taskStatus';
 export type { WorkspaceView } from './ui';
+export { isTaskSectionCollapsed, type TaskPanelSection } from './focused-panel';
 export { setShellLayoutOverride, setTaskShellAutoLayout, getTaskShellLayout } from './shell-layout';
 export { isTaskUnread, noteAgentTerminalInput } from './agentHookStatus';
 export type { TaskAgentHookStatus } from './agentHookStatus';

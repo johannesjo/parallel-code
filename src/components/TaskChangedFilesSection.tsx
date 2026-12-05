@@ -5,6 +5,8 @@ import {
   setTaskFocusedPanel,
   isPanelFocused,
   openCanvasDocument,
+  isTaskSectionCollapsed,
+  setTaskSectionCollapsed,
 } from '../store/store';
 import { isTaskWorking } from '../store/taskStatus';
 import { ChangedFilesList } from './ChangedFilesList';
@@ -19,6 +21,7 @@ import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import { SUPPORT_PANE_MIN_HEIGHT } from '../lib/layout-sizes';
 import { useFocusRegistration } from '../lib/focus-registration';
+import { SectionCollapseToggle } from './SectionCollapseToggle';
 import type { Task } from '../store/types';
 import type { ChangedFile, CommitInfo } from '../ipc/types';
 import type { ChangeTourController } from '../lib/create-change-tour';
@@ -46,6 +49,10 @@ interface TaskChangedFilesSectionProps {
 }
 
 export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
+  // Per-task collapse (persisted under panelUserSize; see ui.ts). The heading
+  // keeps its summary while collapsed; the banners, the list, and the tour
+  // footer go, and the floor drops from the pane to the heading row.
+  const filesCollapsed = () => isTaskSectionCollapsed(props.task.id, 'changed-files');
   const coverageReportPath = () => getProject(props.task.projectId)?.coverageReportPath;
   const diffBaseBranch = () =>
     getTaskDiffBaseBranch(props.task.gitIsolation, props.task.baseBranch);
@@ -97,20 +104,38 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
       data-panel-focused={isPanelFocused(props.task.id, 'changed-files') ? 'true' : 'false'}
       style={{
         // `height: 100%` fills when the panel is an absorber (notes-split
-        // horizontal, 50/50 with notes; split-right without shells). `min-height`
-        // gives the content-sized case (split-right with shells) a usable
-        // default. The ResizablePanel wrapper caps unpinned auto-growth, so no
-        // cap here: it would stop an absorber or a dragged pin from growing.
-        height: '100%',
-        'min-height': `${SUPPORT_PANE_MIN_HEIGHT}px`,
+        // horizontal, 50/50 with notes; split-right without shells); collapsed
+        // the section stacks as a plain column, so the header row is
+        // content-sized. `min-height` gives the content-sized case (split-right
+        // with shells) a usable default. The ResizablePanel wrapper caps
+        // unpinned auto-growth, so no cap here: it would stop an absorber or a
+        // dragged pin from growing.
+        height: filesCollapsed() ? undefined : '100%',
+        'min-height': filesCollapsed() ? undefined : `${SUPPORT_PANE_MIN_HEIGHT}px`,
+        // A stacked column must not shrink the collapsed header below its
+        // floor when an ancestor look gives `.focusable-panel` overflow hidden.
+        'flex-shrink': filesCollapsed() ? '0' : undefined,
         'min-width': '0',
         background: theme.taskPanelBg,
         display: 'flex',
         'flex-direction': 'column',
       }}
-      onPointerDown={focusChangedFilesPanel}
+      onPointerDown={() => {
+        // Same guard as the notes header: a collapsed section is not a
+        // keyboard target, so its header click must not claim panel focus.
+        if (!filesCollapsed()) focusChangedFilesPanel();
+      }}
     >
       <div class="task-pane-heading" style={{ 'font-size': sf(11) }}>
+        <SectionCollapseToggle
+          collapsed={filesCollapsed}
+          controlsId={`${props.task.id}-changed-files-body`}
+          showLabel="Show changed files"
+          hideLabel="Hide changed files"
+          onToggle={() =>
+            setTaskSectionCollapsed(props.task.id, 'changed-files', !filesCollapsed())
+          }
+        />
         <span
           title={headingLabel()}
           style={{
@@ -154,10 +179,42 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
           </div>
         </Show>
       </div>
-      <Show when={selectedCommitInfo()}>
-        {(commit) => (
+      {/* Hidden, not unmounted, while collapsed (#204): ChangedFilesList stays
+          mounted so file-count/totals/uncommitted callbacks keep flowing to
+          TaskPanel (tour and walkthrough gating) even with the body out of
+          sight. `display: contents` keeps the expanded layout identical to
+          the children being direct siblings of the section root. */}
+      <div
+        id={`${props.task.id}-changed-files-body`}
+        style={{
+          display: filesCollapsed() ? 'none' : 'contents',
+        }}
+      >
+        <Show when={selectedCommitInfo()}>
+          {(commit) => (
+            <div
+              title={`${commit().hash.slice(0, 7)} ${commit().message}`}
+              style={{
+                padding: '4px 8px',
+                'font-size': sf(11),
+                'font-family': "'JetBrains Mono', monospace",
+                color: theme.fgMuted,
+                'border-bottom': `1px solid ${theme.border}`,
+                'flex-shrink': '0',
+                'white-space': 'nowrap',
+                overflow: 'hidden',
+                'text-overflow': 'ellipsis',
+              }}
+            >
+              <span style={{ color: theme.accent, 'font-weight': '600' }}>
+                {commit().hash.slice(0, 7)}
+              </span>{' '}
+              {commit().message}
+            </div>
+          )}
+        </Show>
+        <Show when={showUncommittedBanner()}>
           <div
-            title={`${commit().hash.slice(0, 7)} ${commit().message}`}
             style={{
               padding: '4px 8px',
               'font-size': sf(11),
@@ -170,94 +227,77 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
               'text-overflow': 'ellipsis',
             }}
           >
-            <span style={{ color: theme.accent, 'font-weight': '600' }}>
-              {commit().hash.slice(0, 7)}
-            </span>{' '}
-            {commit().message}
+            Uncommitted changes only
           </div>
-        )}
-      </Show>
-      <Show when={showUncommittedBanner()}>
+        </Show>
+        {/* A grid row gives the list's `height: 100%` a definite size even when
+          the section is content-sized (focus-mode side column without shells);
+          otherwise the list grows past the section and its footer is clipped.
+          No id here: the collapse wrapper above is the aria-controls target. */}
         <div
           style={{
-            padding: '4px 8px',
-            'font-size': sf(11),
-            'font-family': "'JetBrains Mono', monospace",
-            color: theme.fgMuted,
-            'border-bottom': `1px solid ${theme.border}`,
-            'flex-shrink': '0',
-            'white-space': 'nowrap',
+            flex: '1',
             overflow: 'hidden',
-            'text-overflow': 'ellipsis',
+            display: 'grid',
+            'grid-template-rows': 'minmax(0, 1fr)',
+            'grid-template-columns': 'minmax(0, 1fr)',
           }}
         >
-          Uncommitted changes only
+          <ChangedFilesList
+            worktreePath={props.task.worktreePath}
+            projectRoot={getProject(props.task.projectId)?.path}
+            branchName={props.task.branchName}
+            baseBranch={diffBaseBranch()}
+            isActive={props.isActive}
+            panelFocused={isPanelFocused(props.task.id, 'changed-files')}
+            coverageReportPath={coverageReportPath()}
+            selectedCommit={props.selectedCommit}
+            onFileClick={(file) => props.onDiffFileClick(file.path)}
+            onFilesChange={(files) => {
+              setFileCount(files.length);
+              props.onFilesChange?.(files);
+            }}
+            onTotalsChange={setTotals}
+            onUncommittedCountChange={setUncommittedCount}
+            hideTotals
+            onOpenInEditorClick={focusChangedFilesPanel}
+            onOpenMarkdownClick={openMarkdownInCanvas}
+            onUnderstandClick={props.onUnderstandClick}
+            understanding={props.understanding}
+            ref={(el) => (changedFilesRef = el)}
+          />
         </div>
-      </Show>
-      {/* A grid row gives the list's `height: 100%` a definite size even when
-          the section is content-sized (focus-mode side column without shells);
-          otherwise the list grows past the section and its footer is clipped. */}
-      <div
-        style={{
-          flex: '1',
-          overflow: 'hidden',
-          display: 'grid',
-          'grid-template-rows': 'minmax(0, 1fr)',
-          'grid-template-columns': 'minmax(0, 1fr)',
-        }}
-      >
-        <ChangedFilesList
-          worktreePath={props.task.worktreePath}
-          projectRoot={getProject(props.task.projectId)?.path}
-          branchName={props.task.branchName}
-          baseBranch={diffBaseBranch()}
-          isActive={props.isActive}
-          panelFocused={isPanelFocused(props.task.id, 'changed-files')}
-          coverageReportPath={coverageReportPath()}
-          selectedCommit={props.selectedCommit}
-          onFileClick={(file) => props.onDiffFileClick(file.path)}
-          onFilesChange={(files) => {
-            setFileCount(files.length);
-            props.onFilesChange?.(files);
-          }}
-          onTotalsChange={setTotals}
-          onUncommittedCountChange={setUncommittedCount}
-          hideTotals
-          onOpenInEditorClick={focusChangedFilesPanel}
-          onOpenMarkdownClick={openMarkdownInCanvas}
-          onUnderstandClick={props.onUnderstandClick}
-          understanding={props.understanding}
-          ref={(el) => (changedFilesRef = el)}
-        />
+        <Show when={props.tour}>
+          {(tour) => (
+            <div ref={tourAnchor} style={{ 'flex-shrink': '0' }}>
+              <ChangeTourButton
+                tour={tour()}
+                disabled={props.tourDisabled}
+                onClick={() => props.onTourClick?.()}
+              />
+              <FeatureHint
+                id="change-tour"
+                // A tour already generating or ready means the user found it, and
+                // one of a diff the agent is still writing would soon be stale.
+                // Collapsed hides the anchor, so the hint waits for re-expansion.
+                when={
+                  props.isActive &&
+                  !props.tourDisabled &&
+                  !isTaskWorking(props.task.id) &&
+                  !filesCollapsed() &&
+                  !tour().loading() &&
+                  tour().stops().length === 0
+                }
+                anchor={() => tourAnchor}
+                title="Take a tour of these changes"
+              >
+                A short guided walkthrough of this task's diff, stop by stop. It generates in the
+                background, so you can keep working, and sends the diff to {askCodeModelLabel()}.
+              </FeatureHint>
+            </div>
+          )}
+        </Show>
       </div>
-      <Show when={props.tour}>
-        {(tour) => (
-          <div ref={tourAnchor} style={{ 'flex-shrink': '0' }}>
-            <ChangeTourButton
-              tour={tour()}
-              disabled={props.tourDisabled}
-              onClick={() => props.onTourClick?.()}
-            />
-            <FeatureHint
-              id="change-tour"
-              // A tour already generating or ready means the user found it, and
-              // one of a diff the agent is still writing would soon be stale.
-              when={
-                props.isActive &&
-                !props.tourDisabled &&
-                !isTaskWorking(props.task.id) &&
-                !tour().loading() &&
-                tour().stops().length === 0
-              }
-              anchor={() => tourAnchor}
-              title="Take a tour of these changes"
-            >
-              A short guided walkthrough of this task's diff, stop by stop. It generates in the
-              background, so you can keep working, and sends the diff to {askCodeModelLabel()}.
-            </FeatureHint>
-          </div>
-        )}
-      </Show>
     </div>
   );
 }

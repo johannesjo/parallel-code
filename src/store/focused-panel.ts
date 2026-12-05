@@ -56,6 +56,26 @@ export function triggerFocus(key: string): void {
   focusRegistry.get(key)?.();
 }
 
+/**
+ * Per-task collapse flags for the task panel's secondary sections ride in
+ * panelUserSize beside the drag pins (see ui.ts for why that map is the
+ * persistence vehicle). This module owns the key format: every reader and
+ * writer builds it through taskSectionCollapseKey, so the flag cannot drift
+ * from the drag-pin namespace `${persistKey}:${childId}`, whose stale-pin
+ * self-heal must never delete it. Absence = expanded.
+ */
+export type TaskPanelSection = 'notes' | 'changed-files' | 'shell-section';
+
+/** The panelUserSize key holding a task section's collapse flag. */
+export function taskSectionCollapseKey(taskId: string, section: TaskPanelSection): string {
+  return `task:${taskId}:collapsed:${section}`;
+}
+
+/** Reactive read: the section body shows while no collapse entry exists. */
+export function isTaskSectionCollapsed(taskId: string, section: TaskPanelSection): boolean {
+  return store.panelUserSize[taskSectionCollapseKey(taskId, section)] !== undefined;
+}
+
 export const AI_TERMINAL_PANEL = 'ai-terminal';
 
 export function aiTerminalPanelId(agentId: string): string {
@@ -83,6 +103,14 @@ export function shellPanelIndex(panel: string): number | null {
 
 export function isAiTerminalPanel(panel: string): boolean {
   return panel === AI_TERMINAL_PANEL || panel.startsWith(`${AI_TERMINAL_PANEL}:`);
+}
+
+/** The shell section's toolbar strip is addressed `shell-toolbar:N` (one slot
+ *  per "Open terminal" button plus each bookmark). */
+export const SHELL_TOOLBAR_PANEL_PREFIX = 'shell-toolbar:';
+
+export function isShellToolbarPanel(panel: string): boolean {
+  return panel.startsWith(SHELL_TOOLBAR_PANEL_PREFIX);
 }
 
 export function agentIdFromAiTerminalPanel(panel: string): string | null {

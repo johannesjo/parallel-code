@@ -63,9 +63,20 @@ vi.mock('./navigation', () => ({
   setActiveTask: mocks.setActiveTask,
 }));
 
-vi.mock('./focused-panel', () => ({
-  setTaskFocusedPanel: mocks.setTaskFocusedPanel,
-}));
+vi.mock('./focused-panel', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./focused-panel')>();
+  return {
+    ...actual,
+    setTaskFocusedPanel: mocks.setTaskFocusedPanel,
+    isShellPanel: (panel: string) => panel.startsWith('shell:'),
+    isShellToolbarPanel: (panel: string) => panel.startsWith('shell-toolbar:'),
+    // The real key builder and read over the harness store (panelUserSize is
+    // part of the mock harness above), so collapse tests exercise the actual
+    // key format rather than a copy of it.
+    isTaskSectionCollapsed: (taskId: string, section: TaskPanelSection) =>
+      mockStore.panelUserSize[actual.taskSectionCollapseKey(taskId, section)] !== undefined,
+  };
+});
 
 vi.mock('../lib/ipc', () => ({
   invoke: vi.fn(() => Promise.resolve()),
@@ -84,12 +95,13 @@ import {
   getPanelUserSize,
   setPanelUserSize,
   deletePanelUserSize,
+  setTaskSectionCollapsed,
   setArchivedChildrenShown,
   setProjectTasksCollapsed,
   setProjectsCollapsed,
   setTerminalScreenReaderMode,
 } from './ui';
-
+import { isTaskSectionCollapsed, type TaskPanelSection } from './focused-panel';
 beforeEach(() => {
   const harness = expectDefined(core.harness, 'mock store harness');
   mockStore = harness.reset({
@@ -295,6 +307,79 @@ describe('panelUserSize', () => {
     setPanelUserSize('keep', 42);
     expect(() => deletePanelUserSize([])).not.toThrow();
     expect(getPanelUserSize('keep')).toBe(42);
+  });
+});
+
+describe('task section collapse', () => {
+  it('stores 1 under task:${id}:collapsed:${section} and reads back collapsed', () => {
+    expect(isTaskSectionCollapsed('task-1', 'notes')).toBe(false);
+
+    setTaskSectionCollapsed('task-1', 'notes', true);
+
+    expect(mockStore.panelUserSize['task:task-1:collapsed:notes']).toBe(1);
+    expect(isTaskSectionCollapsed('task-1', 'notes')).toBe(true);
+  });
+
+  it('deletes the key on expand, so absence means expanded', () => {
+    setTaskSectionCollapsed('task-1', 'shell-section', true);
+    setTaskSectionCollapsed('task-1', 'shell-section', false);
+
+    expect(mockStore.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
+    expect(isTaskSectionCollapsed('task-1', 'shell-section')).toBe(false);
+  });
+
+  it('keeps sections and tasks independent', () => {
+    setTaskSectionCollapsed('task-1', 'changed-files', true);
+
+    expect(isTaskSectionCollapsed('task-1', 'changed-files')).toBe(true);
+    expect(isTaskSectionCollapsed('task-1', 'notes')).toBe(false);
+    expect(isTaskSectionCollapsed('task-1', 'shell-section')).toBe(false);
+    expect(isTaskSectionCollapsed('task-2', 'changed-files')).toBe(false);
+  });
+
+  it('rides the same panelUserSize map as the drag pins', () => {
+    setPanelUserSize('task:task-1:ai-terminal', 300);
+    setTaskSectionCollapsed('task-1', 'notes', true);
+
+    expect(getPanelUserSize('task:task-1:ai-terminal')).toBe(300);
+    deletePanelUserSize(['task:task-1:ai-terminal']);
+    expect(isTaskSectionCollapsed('task-1', 'notes')).toBe(true);
+  });
+
+  it('drops the task panel focus when collapsing the section that holds it', () => {
+    mockStore.focusedPanel['task-1'] = 'notes';
+    setTaskSectionCollapsed('task-1', 'notes', true);
+    expect(mockStore.focusedPanel['task-1']).toBeUndefined();
+
+    mockStore.focusedPanel['task-2'] = 'changed-files';
+    setTaskSectionCollapsed('task-2', 'changed-files', true);
+    expect(mockStore.focusedPanel['task-2']).toBeUndefined();
+
+    // Collapsing the shell section hides the `shell:N` terminal rows, so focus
+    // on one of them is dropped...
+    mockStore.focusedPanel['task-1'] = 'shell:0';
+    setTaskSectionCollapsed('task-1', 'shell-section', true);
+    expect(mockStore.focusedPanel['task-1']).toBeUndefined();
+
+    // ...but the shell toolbar stays visible and in the keyboard grid while
+    // the section is collapsed, so focus on it is left where the user put it.
+    mockStore.focusedPanel['task-1'] = 'shell-toolbar:1';
+    setTaskSectionCollapsed('task-1', 'shell-section', true);
+    expect(mockStore.focusedPanel['task-1']).toBe('shell-toolbar:1');
+  });
+
+  it('keeps panel focus that belongs elsewhere while a section collapses', () => {
+    mockStore.focusedPanel['task-1'] = 'ai-terminal:agent-1';
+    setTaskSectionCollapsed('task-1', 'notes', true);
+    expect(mockStore.focusedPanel['task-1']).toBe('ai-terminal:agent-1');
+
+    mockStore.focusedPanel['task-1'] = 'notes';
+    setTaskSectionCollapsed('task-1', 'shell-section', true);
+    expect(mockStore.focusedPanel['task-1']).toBe('notes');
+
+    mockStore.focusedPanel['task-1'] = 'shell-toolbar:0';
+    setTaskSectionCollapsed('task-1', 'changed-files', true);
+    expect(mockStore.focusedPanel['task-1']).toBe('shell-toolbar:0');
   });
 });
 
