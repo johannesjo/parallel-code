@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
-import { DisclosureChevronIcon } from '../components/icons';
+import { DisclosureChevronIcon, DocumentIcon } from '../components/icons';
 import { FileTreePanel } from './FileTreePanel';
 import { openDocumentFile } from './store';
 import { setFilesOpen, workspaceUi } from './workspace-ui';
@@ -21,6 +21,7 @@ export function FilesPopover(props: FilesPopoverProps) {
   const [query, setQuery] = createSignal('');
   const [active, setActive] = createSignal(0);
   let anchor: HTMLDivElement | undefined;
+  let trigger: HTMLButtonElement | undefined;
 
   const filtering = () => query().trim() !== '';
   const recent = createMemo(() => props.recentPaths.filter((p) => p !== props.openPath));
@@ -46,6 +47,7 @@ export function FilesPopover(props: FilesPopoverProps) {
     // The popover owns Escape while open; the workspace must stay up.
     e.stopPropagation();
     close();
+    trigger?.focus({ preventScroll: true });
   }
   // Listening only while open keeps Escape free for the rest of the workspace.
   createEffect(() => {
@@ -102,13 +104,15 @@ export function FilesPopover(props: FilesPopoverProps) {
       <button
         type="button"
         class="docws-file-path"
+        ref={trigger}
         title={`Switch document · ${props.openPath ?? ''}`}
         aria-label={`Switch document: ${props.openPath ?? ''}`}
         aria-haspopup="dialog"
         aria-expanded={open()}
         onClick={() => setFilesOpen(!open())}
       >
-        <span>{props.openPath}</span>
+        <DocumentIcon size={15} />
+        <span>{props.openPath?.split('/').pop() || 'Files'}</span>
         <DisclosureChevronIcon size={12} />
       </button>
       <Show when={open()}>

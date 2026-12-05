@@ -151,6 +151,27 @@ describe('openQuickEdit', () => {
     expect(fs.readFileSync(path.join(target.projectRoot, 'latin1.md')).equals(bytes)).toBe(true);
   });
 
+  it('says once, not every poll, that edits no longer reach a deleted original', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { spec } = codeRepo();
+    const target = await openQuickEdit(tmpFolder(), spec);
+    const heard = vi.fn();
+    onQuickEditWarning(heard);
+    try {
+      fs.rmSync(spec);
+      fs.writeFileSync(path.join(target.projectRoot, target.documentPath), '# Changed\n');
+      vi.advanceTimersByTime(700 * 3);
+      expect(heard).toHaveBeenCalledTimes(1);
+      expect(heard).toHaveBeenCalledWith({
+        sourcePath: spec,
+        message: expect.stringMatching(/moved or deleted/),
+      });
+    } finally {
+      onQuickEditWarning(() => {});
+      vi.useRealTimers();
+    }
+  });
+
   it(
     'stops syncing a quick edit that was removed',
     async () => {

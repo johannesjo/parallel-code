@@ -199,9 +199,10 @@ interface FinishPrProps {
 
 /**
  * Decides whether Finish merges locally or through the task's open PR, and
- * why the PR merge is unavailable. An open PR is the only path: a local merge
- * would leave it open with its review bypassed. So Finish also looks the
- * branch's PR up before offering a local merge.
+ * why the PR merge is unavailable. An open PR on the task's branch is the only
+ * path: a local merge would leave it open with its review bypassed. So Finish
+ * also looks the branch's PR up before offering a local merge. A PR on another
+ * branch, which Push cannot update, offers a local merge as a choice.
  */
 export function createFinishPr(props: FinishPrProps) {
   const actions = createPrActions({
@@ -215,7 +216,8 @@ export function createFinishPr(props: FinishPrProps) {
       return taskPrUrl(props.task);
     },
   });
-  // Opts out of a merged PR that misses local commits, or of a PR search that failed.
+  // Opts out of a merged PR that misses local commits, another branch's PR, a PR
+  // that failed to load, or a PR search that failed.
   const [mergeLocally, setMergeLocally] = createSignal(false);
   // 'checking' until this opening's PR search answers.
   const [prSearch, setPrSearch] = createSignal<TaskPrSearch | 'checking'>('checking');
@@ -267,20 +269,24 @@ export function createFinishPr(props: FinishPrProps) {
   const localReason = (): string | undefined => {
     const pr = actions.pr();
     if (pr?.state === 'CLOSED') return `PR #${pr.number} is closed, so this merges locally.`;
-    // A task started from someone else's PR does not push to it.
-    if (pr?.headRefName && pr.headRefName !== props.task.branchName) {
-      return `PR #${pr.number} is on ${pr.headRefName}, not this task's branch, so this merges locally.`;
-    }
     return undefined;
+  };
+  /**
+   * The PR is on another branch than the task's, such as a contributor's PR the
+   * task started from. Push updates only the task's branch, so it cannot add
+   * commits to this PR; merging locally stays on offer instead.
+   */
+  const otherBranch = (): boolean => {
+    const pr = actions.pr();
+    return !!pr?.headRefName && pr.headRefName !== props.task.branchName;
   };
   /** Which flow the Finish footer runs. A PR that fails to load stays the flow, never a local merge. */
   const mode = (): 'local' | 'pr' | 'merged' => {
     if (!taskPrUrl(props.task)) return 'local';
-    // Another branch's PR merging says nothing about this task's own commits.
     if (localReason()) return 'local';
     if (merged()) return mergeLocally() ? 'local' : 'merged';
     // An unloadable PR cannot merge on GitHub either; going local takes an explicit choice.
-    if (actions.details.error && mergeLocally()) return 'local';
+    if (mergeLocally() && (actions.details.error || otherBranch())) return 'local';
     return 'pr';
   };
 
@@ -319,7 +325,9 @@ export function createFinishPr(props: FinishPrProps) {
     if (props.headSha() === undefined) return 'Checking the branch…';
     // Merging is pinned to the PR head, so local commits would be left behind.
     if (headDiffers()) {
-      return "The PR is not at this worktree's latest commit. Push the branch first.";
+      return otherBranch()
+        ? `PR #${pr.number} is missing your latest commits; Push updates ${props.task.branchName}, not ${pr.headRefName}.`
+        : "The PR is not at this worktree's latest commit. Push the branch first.";
     }
     return undefined;
   };
@@ -336,6 +344,7 @@ export function createFinishPr(props: FinishPrProps) {
     number,
     mode,
     localReason,
+    otherBranch,
     localBlocker,
     prSearch,
     searchPrs,

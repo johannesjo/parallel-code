@@ -17,6 +17,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { getSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
 import { taskSuggestionIdeaText } from '../../electron/shared/task-suggestion';
+import { AGENT_INPUT_WAITING_MESSAGE } from '../../electron/shared/terminal-input';
 import type { ChatImage } from '../../electron/shared/agent-chat-types';
 import { store, setStore, cleanupPanelEntries } from './core';
 import { assignFreshSessionId } from './session-ids';
@@ -192,9 +193,11 @@ function removeTaskDraftEntries(
     s.activeTaskId = neighborId;
     const neighborTask = neighborId ? s.tasks[neighborId] : null;
     s.activeAgentId = neighborTask ? activeAgentForTask(neighborTask) : null;
-    // The board's side panel was opened for this task; with it gone, the panel
-    // would show an empty workspace or an unrelated neighbour.
+    // The board's side panel, or the Visualizations view's, was opened for this
+    // task; with it gone, the panel would show an empty workspace or an
+    // unrelated neighbour.
     s.boardPeek = false;
+    s.vizSidePanel = false;
   }
 
   for (const agentId of agentIds) {
@@ -280,6 +283,12 @@ interface TerminalWriteOptions {
 /** A guarded write yielded to a prompt already being delivered to this terminal. */
 export class AgentInputBusyError extends Error {}
 
+/** A guarded write was refused before reaching the terminal because the agent is waiting. */
+export class AgentInputWaitingError extends Error {}
+
+/** The paste reached the terminal, but its Enter did not complete successfully. */
+export class AgentPromptPastedError extends Error {}
+
 async function writeToAgentWhenReady(
   taskId: string,
   agentId: string,
@@ -302,6 +311,15 @@ async function writeToAgentWhenReady(
       if (written === false) throw new AgentInputBusyError('Another prompt is being delivered.');
       return;
     } catch (err) {
+      if (stopOnQuestion) {
+        const message = errMessage(err);
+        if (
+          message === AGENT_INPUT_WAITING_MESSAGE ||
+          message ===
+            `Error invoking remote method '${IPC.WriteToAgent}': Error: ${AGENT_INPUT_WAITING_MESSAGE}`
+        )
+          throw new AgentInputWaitingError(AGENT_INPUT_WAITING_MESSAGE, { cause: err });
+      }
       lastErr = err;
       if (!isAgentNotFoundError(err)) throw err;
       const agent = store.agents[agentId];
@@ -821,6 +839,9 @@ export async function mergeTask(
       setStore('tasks', taskId, 'closingStatus', undefined);
     throw err;
   });
+  // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
+  // and a saved one would keep offering Merge on a task that stays open.
+  if (store.tasks[taskId]?.finishRequest) setStore('tasks', taskId, 'finishRequest', undefined);
   const merged = `Merged “${task.name}” into ${mergeResult.main_branch} · +${mergeResult.lines_added} −${mergeResult.lines_removed}`;
   if (mergeResult.warning)
     showNotification(`${merged}. ${mergeResult.warning}`, { durationMs: NOTIFICATION_ERROR_MS });
@@ -956,9 +977,10 @@ async function submitToAgent(
   } catch (err) {
     if (!options?.stopOnQuestion) throw err;
     // Retrying the whole prompt here could duplicate text already in the composer.
-    throw new Error(`The pasted prompt may still be in the terminal, unsent. ${errMessage(err)}`, {
-      cause: err,
-    });
+    throw new AgentPromptPastedError(
+      `The pasted prompt may still be in the terminal, unsent. ${errMessage(err)}`,
+      { cause: err },
+    );
   }
 }
 
@@ -1055,6 +1077,32 @@ export function toggleAITerminalLayout(taskId: string): void {
 
 export function clearInitialPrompt(taskId: string): void {
   setStore('tasks', taskId, 'initialPrompt', undefined);
+}
+
+export function holdInterruptedPromptPaste(
+  taskId: string,
+  agentId: string,
+  generation: number | undefined,
+  recovery: { initialText?: string; stagedText?: string },
+): boolean {
+  const task = store.tasks[taskId];
+  if (
+    !task ||
+    task.agentIds[0] !== agentId ||
+    generation === undefined ||
+    store.agents[agentId]?.generation !== generation
+  )
+    return false;
+  setStore('tasks', taskId, 'interruptedPromptPaste', { agentId, generation });
+  clearTerminalInputPendingFromQuestion(taskId);
+  setTaskTerminalInputPending(taskId, true);
+  // The terminal may already hold this copy. Keep the desktop draft editable for manual recovery.
+  if (recovery.initialText && task.initialPrompt?.trim() === recovery.initialText)
+    clearInitialPrompt(taskId);
+  if (recovery.stagedText && !task.promptDraft) setTaskPromptDraft(taskId, recovery.stagedText);
+  if (task.promptDraft?.trim()) setStore('tasks', taskId, 'promptInputRevealed', true);
+  void saveState();
+  return true;
 }
 
 // Re-arm the queued initial prompt after a failed auto-send echo-verification.
@@ -1361,6 +1409,8 @@ export async function collapseTask(taskId: string): Promise<void> {
         s.activeTaskId = neighbor;
         const neighborTask = neighbor ? s.tasks[neighbor] : null;
         s.activeAgentId = neighborTask ? effectiveAgentId(neighborTask) : null;
+        // As on removal: the neighbour is not what the user put beside the page.
+        s.vizSidePanel = false;
       }
     }),
   );
@@ -2104,7 +2154,10 @@ export function setTaskPromptDraftActive(taskId: string, active: boolean): void 
 export function setTaskTerminalInputPending(taskId: string, pending: boolean): void {
   if (!store.tasks[taskId]) return;
   setStore('tasks', taskId, 'terminalInputPending', pending || undefined);
-  if (!pending) setStore('tasks', taskId, 'terminalInputPendingFromQuestion', undefined);
+  if (!pending) {
+    setStore('tasks', taskId, 'terminalInputPendingFromQuestion', undefined);
+    setStore('tasks', taskId, 'interruptedPromptPaste', undefined);
+  }
   if (pending) markTaskUserActivity(taskId);
   else scheduleTaskAutomationRelease(taskId);
 }

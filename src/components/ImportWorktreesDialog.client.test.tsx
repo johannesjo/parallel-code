@@ -65,7 +65,9 @@ it('bulk-selects only visible worktrees and explains an empty selection', async 
   expect(document.body.textContent).toContain('2 of 2 selected');
   button('Clear').click();
   expect(button('Import 0 worktrees').disabled).toBe(true);
-  expect(document.body.textContent).toContain('Select at least one worktree');
+  expect(document.querySelector('.dialog-footer-blocker')?.textContent).toBe(
+    'Select at least one worktree',
+  );
   button('Select all').click();
   // Import waits for the session scan, so it cannot start a fresh conversation by accident.
   await vi.waitFor(() => expect(button('Import 2 worktrees').disabled).toBe(false));
@@ -75,6 +77,25 @@ it('bulk-selects only visible worktrees and explains an empty selection', async 
     '/repo/one',
     '/repo/two',
   ]);
+});
+
+it('leaves an empty list to say why nothing imports', async () => {
+  dispose = render(
+    () => (
+      <ImportWorktreesDialog
+        open
+        onClose={vi.fn()}
+        project={{ id: 'project', name: 'Project', path: '/repo', color: '#fff' }}
+        initialCandidates={[]}
+      />
+    ),
+    document.body,
+  );
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain('No importable worktrees were found'),
+  );
+  expect(button('Import 0 worktrees').disabled).toBe(true);
+  expect(document.body.textContent).not.toContain('Select at least one worktree');
 });
 
 it('resumes the newest session and pre-ticks cleanup only for app-made worktrees', async () => {

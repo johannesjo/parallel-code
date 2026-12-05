@@ -8,6 +8,7 @@ import {
   presetCard,
   sampleValue,
 } from './card-gallery';
+import { buildCardPrompt, parseCardResponse } from './card-model';
 import { parseCardValues } from './card-publish';
 import { checkCard } from './check-card';
 import { SLOT_TYPES, restoreSlotValue } from './card-slots';
@@ -42,6 +43,53 @@ describe('gallery', () => {
       text: 'Needs your decision: retry limit not set.',
     });
     expect(values.needs).toMatchObject({ items: [{ severity: 'block' }] });
+  });
+
+  it('offers a TL;DR card: the gist and what needs you, nothing more', () => {
+    const preset = AI_PRESETS.find((entry) => entry.name === 'TL;DR');
+    expect(preset).toBeDefined();
+    if (!preset) return;
+    const card = presetCard(preset, new Set());
+    expect(card).toMatchObject({
+      id: 'tl-dr',
+      source: { kind: 'agent' },
+      showAtFinish: true,
+      hideEmpty: true,
+    });
+    expect(card.slots.map((slot) => slot.id)).toEqual(['gist', 'needs']);
+    const values = parseCardValues(card, {
+      gist: 'Retries back off now; ready to merge.',
+      needs: [],
+    });
+    expect(values.gist).toEqual({ type: 'line', text: 'Retries back off now; ready to merge.' });
+    expect(values.needs).toEqual({ type: 'items', items: [] });
+  });
+
+  it('offers an AI Goal card a model writes from the prompts alone', () => {
+    const preset = AI_PRESETS.find((entry) => entry.name === 'Goal');
+    expect(preset).toBeDefined();
+    if (preset?.source.kind !== 'model') throw new Error('Goal should be a model card.');
+    const card = presetCard(preset, new Set(['plan']));
+    expect(card).toMatchObject({ id: 'goal', enabled: true });
+    expect(preset.source.trigger).toBe('after-turn');
+    const sent = buildCardPrompt({
+      prompt: preset.source.prompt,
+      slots: card.slots,
+      inputs: preset.source.inputs,
+      taskName: 'Retry login',
+      prompts: ['Look at this stack trace: TypeError in login.ts'],
+      agentMessage: 'SECRET-REPLY',
+      rawDiff: '+SECRET-DIFF',
+      previous: { goal: { type: 'line', text: 'Logins survive a flaky network.' } },
+    });
+    expect(sent).toContain('TypeError in login.ts');
+    expect(sent).toContain('Logins survive a flaky network.');
+    // Only a new prompt can change the goal, so code and replies are neither sent nor a reason to run.
+    expect(sent).not.toContain('SECRET-REPLY');
+    expect(sent).not.toContain('SECRET-DIFF');
+    expect(parseCardResponse(card.slots, '{"goal":"Logins retry instead of failing."}')).toEqual({
+      goal: { type: 'line', text: 'Logins retry instead of failing.' },
+    });
   });
 
   it('offers only the app facts no card shows yet', () => {

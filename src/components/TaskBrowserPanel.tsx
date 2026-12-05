@@ -1,7 +1,13 @@
 import { Show, createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
-import type { BrowserAction, BrowserBounds, BrowserState } from '../../electron/shared/browser';
+import {
+  isLocalFileAddress,
+  type BrowserAction,
+  type BrowserBounds,
+  type BrowserState,
+} from '../../electron/shared/browser';
+import { confirm } from '../lib/dialog';
 import { invoke } from '../lib/ipc';
 import { topDialog } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
@@ -37,7 +43,8 @@ function viewportBounds(el: HTMLElement): BrowserBounds | null {
     return null;
   if (
     document.body.classList.contains('dragging-task') ||
-    document.querySelector('[role="dialog"], [role="menu"]')
+    // A background task's dialog stays mounted under a hidden overlay.
+    document.querySelector(':not([hidden]) > [role="dialog"], [role="menu"]')
   )
     return null;
   const points = [
@@ -69,13 +76,40 @@ export function TaskBrowserPanel(props: TaskBrowserPanelProps) {
   let disposed = false;
   let lastBounds = '';
 
-  async function command(action: BrowserAction, url?: string): Promise<void> {
+  async function command(
+    action: BrowserAction,
+    url?: string,
+    confirmedFile = false,
+  ): Promise<void> {
     setError('');
     try {
-      await invoke(IPC.BrowserCommand, { id, action, ...(url === undefined ? {} : { url }) });
+      await invoke(IPC.BrowserCommand, {
+        id,
+        action,
+        ...(url === undefined ? {} : { url }),
+        ...(confirmedFile ? { confirmedFile } : {}),
+      });
     } catch (e) {
       if (!disposed) setError(e instanceof Error ? e.message : 'Browser action failed.');
     }
+  }
+  let latestNavigation = 0;
+  /** Electron lets local pages read other local files, so the user decides each time. */
+  async function navigate(url: string): Promise<void> {
+    const seq = ++latestNavigation;
+    if (!isLocalFileAddress(url)) return command('navigate', url);
+    let ok = false;
+    try {
+      ok = await confirm(
+        `Open ${url}?\n\nA local page can read other files on this computer and send them to the internet. Open it only if you trust it.`,
+        { title: 'Open a local file?', kind: 'warning', okLabel: 'Open file' },
+      );
+    } catch (e) {
+      if (!disposed) setError(e instanceof Error ? e.message : 'Could not ask to open the file.');
+      return;
+    }
+    // A newer address replaces this one, even while its warning was still open.
+    if (ok && !disposed && seq === latestNavigation) await command('navigate', url, true);
   }
   function position(bounds: BrowserBounds | null): void {
     const key = `${window.devicePixelRatio}:${JSON.stringify(bounds)}`;
@@ -116,7 +150,7 @@ export function TaskBrowserPanel(props: TaskBrowserPanelProps) {
       .then(() => {
         if (disposed) return;
         setReady(true);
-        if (initialUrl) void command('navigate', initialUrl);
+        if (initialUrl) void navigate(initialUrl);
       })
       .catch(() => {
         if (!disposed) setError('Could not start the browser preview.');
@@ -135,7 +169,7 @@ export function TaskBrowserPanel(props: TaskBrowserPanelProps) {
     if (!ready() || !request || request.seq === handledRequest) return;
     handledRequest = request.seq;
     setAddress(request.url);
-    void command('navigate', request.url);
+    void navigate(request.url);
   });
 
   createEffect(() => {
@@ -189,7 +223,7 @@ export function TaskBrowserPanel(props: TaskBrowserPanelProps) {
         class="task-browser-toolbar"
         onSubmit={(event) => {
           event.preventDefault();
-          void command('navigate', address());
+          void navigate(address());
         }}
       >
         <button

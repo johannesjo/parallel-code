@@ -38,10 +38,13 @@ vi.mock('../lib/shell', () => ({ openInEditor: vi.fn(), revealItemInDir: vi.fn()
 
 const disposers: Array<() => void> = [];
 
+// A cold transform of these lazy modules exceeds the default 10s hook timeout
+// when the whole client suite runs in parallel (pre-push hook).
+const COLD_TRANSFORM_TIMEOUT_MS = 60_000;
 // TilingLayout lazy-loads the document panel; transform it before the tests poll for it.
 beforeAll(async () => {
   await import('./DocumentWorkspacePanel');
-});
+}, COLD_TRANSFORM_TIMEOUT_MS);
 
 afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();

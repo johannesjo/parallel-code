@@ -28,10 +28,23 @@ export function quickEditRepo(
 
 /** `/repo/docs/` + `spec.md` → `/repo/docs/spec.md` */
 export function joinFolderPath(folder: string, file: string): string {
-  return `${folder.replace(/\/+$/, '')}/${file}`;
+  return `${folder.replace(/[\\/]+$/, '')}/${file}`;
 }
 
-/** `/notes/design/` → `design`; the root names itself. */
+/**
+ * `/x`, `C:\x`, `C:/x` or `\\server\share`: absolute on some platform. The
+ * main process checks the path against its own, as the renderer cannot.
+ */
+export function isAbsoluteFolder(folder: string): boolean {
+  return /^(?:[\\/]|[a-z]:[\\/])/i.test(folder);
+}
+
+/** `/notes/design/` or `C:\notes\design` → `design`; the root names itself. */
 export function folderName(folder: string): string {
-  return folder.replace(/\/+$/, '').split('/').pop() || folder;
+  return (
+    folder
+      .replace(/[\\/]+$/, '')
+      .split(/[\\/]/)
+      .pop() || folder
+  );
 }

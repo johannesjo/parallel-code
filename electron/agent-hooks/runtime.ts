@@ -15,6 +15,7 @@ import {
   onAgentActivityObservation,
 } from './observations.js';
 import type { AgentHookEventPayload } from './status.js';
+import type { AgentBackgroundWork } from '../shared/background-work.js';
 
 let server: AgentHookServer | null = null;
 let stopObservations: (() => void) | undefined;
@@ -57,6 +58,12 @@ export async function startAgentHookRuntime(getWindow: () => BrowserWindow | nul
     const win = getWindow();
     if (win && !win.isDestroyed()) win.webContents.send(IPC.ClaudeUsageChanged);
   };
+  // shortcut: changes only, so a reloaded window shows no background work until the
+  // next change — add a snapshot channel like AgentHookSnapshot if that matters.
+  const onBackgroundWork = (work: AgentBackgroundWork): void => {
+    const win = getWindow();
+    if (win && !win.isDestroyed()) win.webContents.send(IPC.AgentBackgroundWork, work);
+  };
   codexTurns?.stop();
   const turns = createCodexTurnWatch({ screenText: launchScreenText, onFailed: forward });
   codexTurns = turns;
@@ -66,6 +73,7 @@ export async function startAgentHookRuntime(getWindow: () => BrowserWindow | nul
       onEvent: forward,
       onCodexEvent: turns.note,
       onUsage,
+      onBackgroundWork,
     });
   } catch (err) {
     logError('agent-hooks', 'failed to start hook server; using PTY heuristics only', err);

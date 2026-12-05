@@ -158,6 +158,9 @@ export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
   // work; Merge opens Finish on it, where the merge itself is confirmed.
   const localMerge = () =>
     props.lane === 'ready' && !props.task.closingStatus && !taskLeadPr(props.task);
+  // The agent declared the work finished (request_finish); a PR's status line covers PR tasks.
+  const agentReady = () =>
+    !!props.task.finishRequest && !props.task.closingStatus && !taskLeadPr(props.task);
   const openFinish = () => {
     openBeside(props.task);
     setPendingAction({ type: 'finish', taskId: props.task.id });
@@ -277,8 +280,13 @@ export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
       <Show when={closable()}>
         <AskRow quiet label="Merged, nothing left" action="Close" onAct={openClose} />
       </Show>
-      <Show when={localMerge()}>
-        <AskRow quiet label={localMergeLabel(props.task)} action="Merge" onAct={openFinish} />
+      <Show when={localMerge() || agentReady()}>
+        <AskRow
+          quiet
+          label={agentReady() ? 'Agent: ready to finish' : localMergeLabel(props.task)}
+          action="Merge"
+          onAct={openFinish}
+        />
       </Show>
       <Show when={answers()}>
         {(a) => (

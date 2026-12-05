@@ -127,7 +127,7 @@ it('offers editing only for Markdown and saves before returning to Preview', asy
   edit();
   button('Preview')?.click();
   await vi.waitFor(() => expect(files['notes.md']).toContain('My edit'));
-  await vi.waitFor(() => expect(button('Preview')?.getAttribute('aria-pressed')).toBe('true'));
+  await vi.waitFor(() => expect(button('Edit')).toBeDefined());
   expect(documentStore.snapshot?.content).toContain('My edit');
   await openDocumentFile('page.html');
   expect(button('Edit')).toBeUndefined();
@@ -233,7 +233,7 @@ it('stays in Edit on save conflict and does not open a comparison against stale 
   files['notes.md'] = '# Agent revision\n';
   button('Preview')?.click();
   await vi.waitFor(() => expect(host.textContent).toContain('Document changed on disk'));
-  expect(button('Edit')?.getAttribute('aria-pressed')).toBe('true');
+  expect(button('Preview')).toBeDefined();
   openDocumentCompare('run');
   await Promise.resolve();
   expect(documentStore.compareRunId).toBeNull();
@@ -259,7 +259,7 @@ it('saves an editor draft and switches to Preview when revealing a note', async 
   const note = await addNote();
   edit('New text\n\n');
   focusAnnotation(note.id);
-  await vi.waitFor(() => expect(button('Preview')?.getAttribute('aria-pressed')).toBe('true'));
+  await vi.waitFor(() => expect(button('Edit')).toBeDefined());
   expect(files['notes.md']).toContain('New text');
   expect(host.querySelector('.docws-scroll')?.classList.contains('is-hidden')).toBe(false);
 });
@@ -276,11 +276,34 @@ it('keeps the editor visible if saving fails while revealing a note, and permits
   });
   focusAnnotation(note.id);
   await vi.waitFor(() => expect(host.textContent).toContain('Save failed'));
-  expect(button('Edit')?.getAttribute('aria-pressed')).toBe('true');
+  expect(button('Preview')).toBeDefined();
   expect(document.querySelector('.docws-marker-pop.is-open')).toBeNull();
   vi.mocked(invoke).mockImplementation(original);
   focusAnnotation(note.id);
-  await vi.waitFor(() => expect(button('Preview')?.getAttribute('aria-pressed')).toBe('true'));
+  await vi.waitFor(() => expect(button('Edit')).toBeDefined());
+});
+
+it('offers a retry beside a failed save, and only then', async () => {
+  await mount();
+  edit();
+  // Autosave and Cmd/Ctrl+S do the saving; no button sits beside "Saved".
+  expect(button('Retry save')).toBeUndefined();
+  const original = vi.mocked(invoke).getMockImplementation();
+  if (!original) throw new Error('No IPC mock');
+  vi.mocked(invoke).mockImplementation(async (channel, args) => {
+    if (channel === IPC.WriteDocumentBlock) throw new Error('Save failed');
+    return original(channel, args);
+  });
+  button('Preview')?.click();
+  await vi.waitFor(() => expect(host.textContent).toContain('Save failed'));
+  vi.mocked(invoke).mockImplementation(original);
+
+  const retry = button('Retry save');
+  expect(retry).toBeDefined();
+  retry?.click();
+
+  await vi.waitFor(() => expect(files['notes.md']).toContain('My edit'));
+  await vi.waitFor(() => expect(button('Retry save')).toBeUndefined());
 });
 
 it('keeps Rewrite in its place, hidden and off, while the Markdown is edited', async () => {

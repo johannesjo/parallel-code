@@ -75,6 +75,7 @@ import {
   computeAttentionEntries,
   getChildAttentionSummary,
   jumpToWaitingTask,
+  mostPressingAttention,
 } from './sidebar-attention';
 
 function questionEntries() {
@@ -364,6 +365,33 @@ describe('independent attention reasons', () => {
     ).toBe(true);
     delegation.states['task-1'] = { attempts: [], messages: [], paused: false };
     expect(computeAttentionEntries().map((entry) => entry.kind)).toEqual(['review']);
+  });
+
+  it('names a task’s most pressing reason as the tray ranks them: questions, then failures, then reviews', () => {
+    seedReview();
+    expect(mostPressingAttention('task-1')).toMatchObject({ kind: 'question', since: 100 });
+    // Of two askers, the one the tray lists first: the newest.
+    status.questions.set('task-1', [
+      { agentId: 'agent-1', since: 100 },
+      { agentId: 'agent-2', since: 200 },
+    ]);
+    expect(mostPressingAttention('task-1')).toMatchObject({ kind: 'question', since: 200 });
+    status.questions.clear();
+    expect(mostPressingAttention('task-1')).toMatchObject({
+      kind: 'review',
+      label: 'Review result',
+      since: Date.parse('2026-09-26T10:00:00Z'),
+    });
+    delegation.states['task-1'] = {
+      attempts: [{ parentTaskId: 'task-1', requestId: 'r', name: 'Child', status: 'failed' }],
+      messages: [],
+      paused: false,
+    };
+    expect(mostPressingAttention('task-1')).toMatchObject({
+      kind: 'launch_failed',
+      label: 'Child launch failed: Child',
+    });
+    expect(mostPressingAttention('nothing')).toBeUndefined();
   });
 
   it('omits closing or removed tasks', () => {

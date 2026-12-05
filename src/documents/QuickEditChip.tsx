@@ -10,7 +10,9 @@ import { removeProjectAndHiddenAgents } from '../components/RemoveProjectConfirm
 import { Dialog } from '../components/Dialog';
 import { FolderIcon } from '../components/icons';
 import { openDocumentWorkspace } from './store';
-import { folderName } from './add-project-plan';
+import { folderName, isAbsoluteFolder } from './add-project-plan';
+import { blockEditIn } from './block-edit-state';
+import { flushMarkdownEditor } from './markdown-editing';
 import type { DocumentProjectSetup } from './types';
 
 interface QuickEditChipProps {
@@ -27,7 +29,7 @@ export function QuickEditChip(props: QuickEditChipProps) {
   const [folder, setFolder] = createSignal('');
   const [error, setError] = createSignal('');
   const [busy, setBusy] = createSignal(false);
-  const canMove = () => folder().trim().startsWith('/') && !busy();
+  const canMove = () => isAbsoluteFolder(folder().trim()) && !busy();
   let folderInput: HTMLInputElement | undefined;
 
   // Picking the folder is the one thing this dialog asks for.
@@ -51,10 +53,19 @@ export function QuickEditChip(props: QuickEditChipProps) {
     if (!canMove()) return;
     const quick = props.project;
     const target = folder().trim();
+    // The move copies the file as saved; an edit still open would stay behind
+    // in the quick edit, which goes away.
+    const doc = quick.documentPath;
+    if (doc && blockEditIn(quick.path, doc)?.draft !== undefined) {
+      setError('Save or cancel the block you are editing first.');
+      return;
+    }
     setBusy(true);
     setError('');
     let id: string;
     try {
+      if (!(await flushMarkdownEditor()))
+        throw new Error('Your edits could not be saved, so the document was not moved.');
       const setup = await invoke<DocumentProjectSetup>(IPC.ConvertQuickEdit, {
         projectRoot: quick.path,
         documentPath: quick.documentPath,
@@ -87,10 +98,12 @@ export function QuickEditChip(props: QuickEditChipProps) {
         type="button"
         class="docws-head-chip docws-quick-edit"
         aria-haspopup="dialog"
+        aria-label="Quick edit"
         title={`Quick edit of ${props.project.quickEditSource}. Click to move it to its own project.`}
         onClick={() => setOpen(true)}
       >
-        Quick edit
+        <FolderIcon size={12} />
+        <span class="docws-quick-edit-label">Quick edit</span>
       </button>
       <Dialog open={open()} onClose={close} width="480px" labelledBy="docws-move-title">
         <h2 id="docws-move-title" class="docws-dialog-title">

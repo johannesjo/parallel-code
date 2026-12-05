@@ -11,6 +11,7 @@ import {
   onCleanup,
   untrack,
   type JSX,
+  type Resource,
 } from 'solid-js';
 import { CandidateRefinement } from './CandidateRefinement';
 import { MergeWithAgent } from './MergeWithAgent';
@@ -29,6 +30,8 @@ import {
   composeVerifiedDocument,
   hunkLabel,
   hunkLeadBlocks,
+  hunkScope,
+  wordChangeBlocks,
 } from './block-merge';
 import {
   acceptDocumentCandidate,
@@ -59,6 +62,11 @@ export async function fetchDocumentAt(sha: string, documentPath: string): Promis
     sha,
     documentPath,
   });
+}
+
+/** A missing or unreadable version stays distinct from a document containing an empty string. */
+export function loadedDocument(resource: Resource<string | null>): string | null {
+  return resource.state === 'ready' ? (resource() ?? null) : null;
 }
 
 /** Blocks that lie inside the run's line scope at the base commit. */
@@ -154,7 +162,12 @@ function ChangeNav(props: {
   );
 }
 
-function Rationale(props: { candidate: DocumentCandidateRecord; children: JSX.Element }) {
+function Rationale(props: {
+  candidate: DocumentCandidateRecord;
+  /** What the reader has to know about changes outside the selected passage. */
+  scopeWarning: string | null;
+  children: JSX.Element;
+}) {
   const r = () => props.candidate.rationale;
   const list = (label: string, items: string[] | undefined, cls?: string) => (
     <Show when={items && items.length > 0}>
@@ -186,11 +199,8 @@ function Rationale(props: { candidate: DocumentCandidateRecord; children: JSX.El
           {props.candidate.outOfScopeFiles?.join(', ')}
         </div>
       </Show>
-      <Show when={props.candidate.outOfScopeHunks}>
-        <div class="docws-warning">
-          {props.candidate.outOfScopeHunks} change{props.candidate.outOfScopeHunks === 1 ? '' : 's'}{' '}
-          outside the selected passage.
-        </div>
+      <Show when={props.scopeWarning}>
+        {(warning) => <div class="docws-warning">{warning()}</div>}
       </Show>
       <Show when={props.candidate.error}>
         <div class="docws-error">{props.candidate.error}</div>
@@ -269,7 +279,10 @@ function CandidateColumn(props: {
   run: DocumentRunRecord;
   candidate: DocumentCandidateRecord;
   baseBlocks: DocumentBlock[];
-  baseSource: string;
+  baseSource: string | null;
+  baseLoading: boolean;
+  /** The base blocks of the selected passage; null for a whole-document run. */
+  scope: BlockRange | null;
   /** False for HTML pages, whose blocks the composer cannot splice back together. */
   partialCapable: boolean;
   revealAgents: boolean;
@@ -292,13 +305,26 @@ function CandidateColumn(props: {
         : null,
     ({ sha, path }) => fetchDocumentAt(sha, path),
   );
-  const rendered = createRenderedBlocks(() => content() ?? null);
+  const proposalSource = () => loadedDocument(content);
+  const rendered = createRenderedBlocks(proposalSource);
+  const readError = () => {
+    if (!props.baseLoading && props.baseSource === null) return 'The original could not be read.';
+    if (props.candidate.commitSha && !content.loading && proposalSource() === null)
+      return 'The proposal could not be read.';
+    return null;
+  };
+  const ready = () =>
+    !props.baseLoading && content.state === 'ready' && !rendered.rendering() && !readError();
   const blockDiff = createMemo(() => diffBlocks(props.baseBlocks, rendered.blocks()));
+  const hunks = createMemo(() => blockHunks(blockDiff()));
   const changes = () => blockDiff().candidate;
   const changedCount = () => changes().filter((c) => c !== 'same').length;
   createEffect(() => {
-    if (rendered.blocks().length > 0)
-      props.onBaseChanges(props.candidate.id, blockDiff().base, blockHunks(blockDiff()));
+    props.onBaseChanges(
+      props.candidate.id,
+      ready() ? blockDiff().base : [],
+      ready() ? hunks() : [],
+    );
   });
   // Hidden tabs have no layout. Reveal the first change once the proposal is
   // visible, then preserve the reader's position when switching tabs.
@@ -313,21 +339,14 @@ function CandidateColumn(props: {
       onCleanup(() => cancelAnimationFrame(frame));
     }),
   );
-  const [diff] = createResource(
-    () =>
-      props.showSource && props.candidate.commitSha
-        ? {
-            projectRoot: projectRoot(),
-            from: props.run.baseSha,
-            to: props.candidate.commitSha,
-            documentPath: props.run.documentPath,
-          }
-        : null,
-    (args) => invoke<string>(IPC.GetDocumentDiff, args),
-  );
   // Partial acceptance: every change is kept until the reader declines it, so
   // the default is exactly the whole-candidate acceptance it replaces.
-  const hunks = createMemo(() => blockHunks(blockDiff()));
+  const reviewText = createMemo(() => {
+    const blocks = rendered.blocks();
+    if (rendered.page()) return blocks;
+    const marked = wordChangeBlocks(props.baseBlocks, blocks, hunks());
+    return blocks.map((block, i) => marked.get(i) ?? block);
+  });
   const visible = createMemo(() => reviewBlocks(hunks(), 'cand', rendered.blocks().length));
   const leads = createMemo(() => hunkLeadBlocks(hunks(), rendered.blocks().length));
   const partial = createMemo(
@@ -343,7 +362,63 @@ function CandidateColumn(props: {
       .map((h) => `${h.baseStart}-${h.baseEnd}-${h.candStart}-${h.candEnd}`)
       .join('|'),
   );
-  createEffect(on(hunkShape, () => setDeclined(new Set<number>())));
+  // A proposal flagged for reaching outside the selected passage is sorted
+  // change by change. Changes wholly outside start unticked when the rest can
+  // stand without them; one straddling the passage's edge cannot be split, so
+  // the reader reads its source and accepts it whole, refines or rejects it.
+  // Until the original and the proposal have both loaded and rendered, one of
+  // them has no blocks and the whole document reads as a single change. A
+  // flagged run is scoped, so its original is never empty once rendered.
+  const sorting = () =>
+    !!props.candidate.outOfScopeHunks &&
+    (props.baseBlocks.length === 0 || content.state !== 'ready' || rendered.rendering());
+  const placement = createMemo(() => {
+    const range = props.scope;
+    const where = { outside: [] as number[], inside: false, crossing: false };
+    if (!props.candidate.outOfScopeHunks || !range || sorting()) return where;
+    for (const hunk of hunks()) {
+      const scope = hunkScope(hunk, range);
+      if (scope === 'outside') where.outside.push(hunk.id);
+      else if (scope === 'inside') where.inside = true;
+      else where.crossing = true;
+    }
+    return where;
+  });
+  const separable = () =>
+    partial() && placement().inside && !placement().crossing && placement().outside.length > 0;
+  const unseparable = () =>
+    placement().crossing || (placement().outside.length > 0 && !separable());
+  const leftOut = createMemo(() => (separable() ? placement().outside : []));
+  createEffect(
+    on([hunkShape, () => leftOut().join(',')], () => setDeclined(new Set<number>(leftOut()))),
+  );
+  const sourceView = () => props.showSource || unseparable();
+  const [diff] = createResource(
+    () =>
+      sourceView() && props.candidate.commitSha
+        ? {
+            projectRoot: projectRoot(),
+            from: props.run.baseSha,
+            to: props.candidate.commitSha,
+            documentPath: props.run.documentPath,
+          }
+        : null,
+    (args) => invoke<string>(IPC.GetDocumentDiff, args),
+  );
+  const scopeWarning = () => {
+    const flagged = props.candidate.outOfScopeHunks;
+    if (!flagged) return null;
+    if (unseparable())
+      return `${
+        placement().crossing
+          ? "A change runs past the selected passage and can't be split from it."
+          : "Changes outside the selected passage can't be left out here."
+      } Read the source below, then refine this candidate, reject it, or accept the entire change.`;
+    const count = leftOut().length;
+    if (count > 0)
+      return `${countLabel(count, 'change')} outside the selected passage starts unticked. Tick ${count === 1 ? 'it' : 'them'} to apply ${count === 1 ? 'it' : 'them'} too.`;
+    return `${countLabel(flagged, 'change')} outside the selected passage.`;
+  };
   const keptCount = () => hunks().length - declined().size;
   function toggleHunk(id: number) {
     if (accepting()) return;
@@ -372,6 +447,7 @@ function CandidateColumn(props: {
       id: hunk.id,
       accepted: !declined().has(hunk.id),
       label: hunkLabel(hunk, props.baseBlocks),
+      outside: leftOut().includes(hunk.id),
     }));
   };
 
@@ -381,6 +457,8 @@ function CandidateColumn(props: {
     !!props.candidate.commitSha &&
     props.run.status === 'finished' &&
     !accepting() &&
+    ready() &&
+    !sorting() &&
     (!partial() || keptCount() > 0) &&
     (declined().size === 0 || (!composed.loading && typeof composed() === 'string'));
   const title = () =>
@@ -402,8 +480,9 @@ function CandidateColumn(props: {
    */
   const [composed] = createResource(
     () => {
-      const source = content();
-      if (!partial() || declined().size === 0 || typeof source !== 'string') return null;
+      const source = proposalSource();
+      if (!partial() || declined().size === 0 || source === null || props.baseSource === null)
+        return null;
       return {
         baseSource: props.baseSource,
         baseBlocks: props.baseBlocks,
@@ -420,9 +499,9 @@ function CandidateColumn(props: {
     (args) => composeVerifiedDocument(args).catch(() => null),
   );
   const [showPreview, setShowPreview] = createSignal(false);
-  const previewing = () => showPreview() && declined().size > 0;
+  const previewing = () => showPreview() && !unseparable() && ready();
   const [preview] = createResource(
-    () => (previewing() && !composed.loading ? composed() : null),
+    () => (previewing() && declined().size && !composed.loading ? composed() : null),
     (source) => renderDocument(source).catch(() => null),
   );
 
@@ -467,7 +546,7 @@ function CandidateColumn(props: {
           <span class="docws-candidate-label">{props.candidate.label}</span>
           <span>{title()}</span>
           <span style={{ 'margin-left': 'auto' }}>
-            <Show when={!previewing() && !props.showSource}>
+            <Show when={ready() && !previewing() && !sourceView()}>
               <ChangeNav
                 body={() => bodyRef}
                 baseBody={props.baseBody}
@@ -478,7 +557,7 @@ function CandidateColumn(props: {
             </Show>
           </span>
         </div>
-        <Rationale candidate={props.candidate}>
+        <Rationale candidate={props.candidate} scopeWarning={scopeWarning()}>
           <textarea
             class="docws-note"
             placeholder="Your note on this candidate…"
@@ -493,6 +572,13 @@ function CandidateColumn(props: {
         <CandidateRefinement run={props.run} candidate={props.candidate} />
       </div>
       <div class="docws-column-body" ref={bodyRef}>
+        <Show when={readError()}>
+          {(message) => (
+            <div class="docws-empty" role="alert">
+              {message()}
+            </div>
+          )}
+        </Show>
         <Show
           when={previewing()}
           fallback={
@@ -501,7 +587,7 @@ function CandidateColumn(props: {
               fallback={<div class="docws-empty">No change proposed.</div>}
             >
               <Show
-                when={!props.showSource}
+                when={!sourceView()}
                 fallback={
                   <Show
                     when={!diff.loading}
@@ -512,11 +598,15 @@ function CandidateColumn(props: {
                 }
               >
                 <Show
-                  when={!rendered.rendering() || rendered.blocks().length > 0}
-                  fallback={<div class="docws-empty">Rendering…</div>}
+                  when={!readError() && (!rendered.rendering() || rendered.blocks().length > 0)}
+                  fallback={
+                    <Show when={!readError()}>
+                      <div class="docws-empty">Rendering…</div>
+                    </Show>
+                  }
                 >
                   <DocumentViewer
-                    blocks={rendered.blocks()}
+                    blocks={reviewText()}
                     changes={changes()}
                     visibleBlock={
                       props.changesOnly && !rendered.page() ? (i) => visible().has(i) : undefined
@@ -534,15 +624,20 @@ function CandidateColumn(props: {
         >
           <section aria-label="Result preview" aria-busy={composed.loading || preview.loading}>
             <div class="docws-rationale">
-              Result with {keptCount()} of {hunks().length} changes. Unselected passages keep their
-              base text. Acceptance requires the document to be unchanged since this run.
+              {declined().size > 0
+                ? `Result with ${keptCount()} of ${hunks().length} changes. Unselected passages keep their original text.`
+                : 'Result with all proposed changes.'}
             </div>
             <Show
               when={!composed.loading && !preview.loading}
               fallback={<div class="docws-empty">Preparing preview…</div>}
             >
               <Show
-                when={typeof composed() === 'string' ? preview() : null}
+                when={
+                  declined().size === 0
+                    ? { blocks: rendered.blocks(), page: rendered.page() }
+                    : typeof composed() === 'string' && preview()
+                }
                 fallback={
                   <div class="docws-empty">
                     Preview unavailable. Return to changes to adjust your choices.
@@ -563,11 +658,12 @@ function CandidateColumn(props: {
       </div>
       <div class="docws-column-actions">
         <div class="docws-run-actions">
-          <Show when={partial() && declined().size > 0}>
+          <Show when={props.candidate.commitSha && !sorting() && !unseparable()}>
             <button
               type="button"
               class="docws-btn docws-btn-sm"
               aria-pressed={previewing()}
+              disabled={!ready()}
               onClick={() => setShowPreview((value) => !value)}
             >
               {previewing() ? 'Back to changes' : 'Preview result'}
@@ -580,18 +676,22 @@ function CandidateColumn(props: {
             title={
               props.run.status === 'stale'
                 ? 'The document moved since this run and the proposal no longer applies. Re-run it.'
-                : declined().size === 0
-                  ? 'Apply this proposal to your document'
-                  : 'Apply the selected changes to your document'
+                : unseparable()
+                  ? 'Apply the whole proposal, including what it changed outside the selected passage'
+                  : declined().size === 0
+                    ? 'Apply this proposal to your document'
+                    : 'Apply the selected changes to your document'
             }
             onClick={() => void accept()}
           >
             <CheckIcon size={12} />
             {accepting()
               ? 'Applying…'
-              : declined().size === 0
-                ? 'Apply proposal'
-                : `Apply ${keptCount()} of ${hunks().length} changes`}
+              : unseparable()
+                ? 'Accept entire change'
+                : hunks().length > 0 && ready() && !sorting()
+                  ? `Apply ${countLabel(keptCount(), 'change')}`
+                  : 'Apply proposal'}
           </button>
         </div>
         <Show when={declined().size > 0 && !composed.loading && composed() === null}>
@@ -625,7 +725,8 @@ export function CompareView(props: { run: DocumentRunRecord; candidateId?: strin
     () => ({ sha: props.run.baseSha, path: props.run.documentPath }),
     ({ sha, path }) => fetchDocumentAt(sha, path),
   );
-  const base = createRenderedBlocks(() => baseContent() ?? null);
+  const baseSource = () => loadedDocument(baseContent);
+  const base = createRenderedBlocks(baseSource);
   const scope = createMemo(() => scopeRange(base.blocks(), props.run));
   const candidates = createMemo(() => props.run.candidates.filter((c) => c.commitSha));
   const selected = createMemo(
@@ -857,7 +958,9 @@ export function CompareView(props: { run: DocumentRunRecord; candidateId?: strin
                 panelId={`${id}-panel-${i}`}
                 tabId={!showAll() && candidates().length > 1 ? `${id}-tab-${i}` : undefined}
                 baseBlocks={base.blocks()}
-                baseSource={baseContent() ?? ''}
+                baseSource={baseSource()}
+                baseLoading={baseContent.loading || base.rendering()}
+                scope={scope()}
                 partialCapable={!base.page()}
                 revealAgents={revealAgents()}
                 showSource={showSource()}

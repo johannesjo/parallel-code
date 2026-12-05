@@ -20,7 +20,7 @@ interface PageBlocksProps {
   blockMarker?: (index: number) => JSX.Element;
   /** Which blocks have a marker; only those get an anchor. */
   hasMarker?: (index: number) => boolean;
-  onSelectSection: (index: number, e: MouseEvent) => void;
+  onSelectPassage: (index: number, e: MouseEvent | KeyboardEvent) => void;
 }
 
 /** Where a block's marker is rendered: a hook appended inside the block. */
@@ -69,19 +69,67 @@ export function PageBlocks(props: PageBlocksProps) {
 
   createEffect(() => {
     if (!props.html || !props.selectable) return;
+    const buttons: HTMLButtonElement[] = [];
     for (const block of props.blocks) {
-      if (block.headingLevel === undefined) continue;
       const el = blockElement(block.index);
-      if (!el || el.querySelector(':scope > .docws-section-btn')) continue;
+      if (
+        !el ||
+        el.closest(
+          'a, button, input, select, textarea, summary, label, audio, video, [contenteditable], [role="button"], [role="link"]',
+        )
+      )
+        continue;
+      if (
+        !el.matches(
+          'p, div, span, section, article, aside, blockquote, pre, figure, h1, h2, h3, h4, h5, h6, header, footer, nav, main, address, hgroup, center, form, fieldset',
+        )
+      ) {
+        // Lists, tables and replaced elements cannot host a margin button.
+        // Keep their semantics and children; only Enter on the block itself picks it.
+        const tabIndex = el.getAttribute('tabindex');
+        const shortcuts = el.getAttribute('aria-keyshortcuts');
+        el.tabIndex = 0;
+        el.setAttribute('aria-keyshortcuts', [shortcuts, 'Enter'].filter(Boolean).join(' '));
+        const select = (e: KeyboardEvent) => {
+          if (
+            e.target !== el ||
+            e.key !== 'Enter' ||
+            e.repeat ||
+            e.altKey ||
+            e.ctrlKey ||
+            e.metaKey ||
+            e.shiftKey
+          )
+            return;
+          e.preventDefault();
+          props.onSelectPassage(block.index, e);
+        };
+        el.addEventListener('keydown', select);
+        onCleanup(() => {
+          el.removeEventListener('keydown', select);
+          if (tabIndex === null) el.removeAttribute('tabindex');
+          else el.setAttribute('tabindex', tabIndex);
+          if (shortcuts === null) el.removeAttribute('aria-keyshortcuts');
+          else el.setAttribute('aria-keyshortcuts', shortcuts);
+        });
+        continue;
+      }
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'docws-section-btn';
-      button.title = 'Select this section';
-      button.setAttribute('aria-label', `Select section ${block.headingText ?? ''}`);
-      button.textContent = '§';
-      button.onclick = (e) => props.onSelectSection(block.index, e);
+      button.className = block.headingLevel ? 'docws-section-btn' : 'docws-passage-btn';
+      button.title = block.headingLevel ? 'Select this section' : 'Select this passage';
+      button.setAttribute(
+        'aria-label',
+        block.headingLevel
+          ? `Select section ${block.headingText}`
+          : `Select passage ${block.index + 1}`,
+      );
+      if (block.headingLevel) button.textContent = '§';
+      button.onclick = (e) => props.onSelectPassage(block.index, e);
       el.append(button);
+      buttons.push(button);
     }
+    onCleanup(() => buttons.forEach((button) => button.remove()));
   });
 
   // Which blocks carry a marker. The notes themselves change far more often

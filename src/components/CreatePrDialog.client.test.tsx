@@ -43,11 +43,14 @@ vi.mock('./ConfirmDialog', () => ({
     confirmLabel: string;
     confirmDisabled?: boolean;
     footerNote?: string;
+    footerNoteBlocks?: boolean;
     onConfirm: () => void;
   }) => (
     <div>
       {props.message}
-      <span data-testid="footer-note">{props.footerNote}</span>
+      <span data-testid="footer-note" data-blocks={String(!!props.footerNoteBlocks)}>
+        {props.footerNote}
+      </span>
       <button
         data-testid="confirm"
         disabled={props.confirmDisabled}
@@ -70,6 +73,8 @@ afterEach(() => {
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const confirmButton = () => document.querySelector<HTMLButtonElement>('[data-testid="confirm"]');
 const footerNote = () => document.querySelector('[data-testid="footer-note"]')?.textContent;
+const footerNoteBlocks = () =>
+  document.querySelector('[data-testid="footer-note"]')?.getAttribute('data-blocks');
 const titleInput = () => document.querySelector<HTMLInputElement>('input[type="text"]');
 const bodyField = () => document.querySelector<HTMLTextAreaElement>('textarea');
 const button = (text: string) =>
@@ -151,6 +156,8 @@ describe('CreatePrDialog', () => {
     const { push } = await mount({ remote: 'unpushed' });
     expect(confirmButton()?.textContent).toBe('Push and create PR');
     expect(footerNote()).toContain('is not on GitHub yet');
+    // Pushing first is what the button does, so the note only explains it.
+    expect(footerNoteBlocks()).toBe('false');
 
     confirmButton()?.click();
     await flush();
@@ -205,6 +212,7 @@ describe('CreatePrDialog', () => {
 
     expect(confirmButton()?.disabled).toBe(true);
     expect(footerNote()).toContain('gh auth login');
+    expect(footerNoteBlocks()).toBe('true');
     // Reopening after logging in starts over, so a draft now would be lost.
     expect(button('Draft description')?.disabled).toBe(true);
   });
@@ -214,6 +222,7 @@ describe('CreatePrDialog', () => {
 
     expect(confirmButton()?.disabled).toBe(true);
     expect(footerNote()).toContain('no commits beyond main');
+    expect(footerNoteBlocks()).toBe('true');
   });
 
   it('blocks creating without an origin remote', async () => {
@@ -221,6 +230,7 @@ describe('CreatePrDialog', () => {
 
     expect(confirmButton()?.disabled).toBe(true);
     expect(footerNote()).toContain('no origin remote');
+    expect(footerNoteBlocks()).toBe('true');
   });
 
   it("prefills the description with the repo's PR template", async () => {

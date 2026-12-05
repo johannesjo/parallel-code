@@ -206,7 +206,7 @@ export const MERGE_STATUS_LABELS: Record<string, string> = {
 };
 
 /** GitHub has not yet worked out whether the PR can merge, e.g. after its base moved. */
-function mergeStateUnknown(c: PrChecksState): boolean {
+export function mergeStateUnknown(c: PrChecksState): boolean {
   return (
     c.mergeable === 'UNKNOWN' ||
     c.mergeable === undefined ||

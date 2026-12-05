@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Star map 3D</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #060913;
+        color: #d9e0f2;
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+      }
+      /* `hidden` loses to any `display` set below, so it is given the last word. */
+      [hidden] {
+        display: none !important;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        cursor: grab;
+        touch-action: none;
+      }
+      canvas:focus-visible {
+        outline: 2px solid #6f7fa8;
+        outline-offset: -2px;
+      }
+      /* Names and rings are written over the map: a drag that starts on one still moves the map. */
+      #labels,
+      .halo,
+      footer,
+      #empty {
+        pointer-events: none;
+      }
+      #labels {
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+      }
+      .label {
+        position: absolute;
+        top: 0;
+        left: 0;
+        display: flex;
+        flex-direction: column;
+        white-space: nowrap;
+        color: #aab2cc;
+        font-size: 12px;
+        text-shadow:
+          0 1px 6px #000,
+          0 0 2px #000;
+      }
+      .label small {
+        font-size: 11px;
+        font-weight: normal;
+      }
+      .label.project {
+        align-items: center;
+        color: #c9d2f0;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+      }
+      .label.idle {
+        color: #7f88a3;
+      }
+      .label.working {
+        color: #d6ecff;
+      }
+      .label.done {
+        color: #c9f5d6;
+      }
+      .label.failed {
+        color: #ffb3b3;
+      }
+      .label.needs-you {
+        color: #ffd08a;
+        font-weight: 600;
+        font-size: 13px;
+      }
+      /* The ring round what is picked, and a fainter one round what is pointed at. */
+      .halo {
+        position: fixed;
+        top: 0;
+        left: 0;
+        box-sizing: border-box;
+        border: 1.5px solid #d9e0f2;
+        border-radius: 50%;
+        opacity: 0.9;
+      }
+      #lit {
+        opacity: 0.35;
+      }
+      nav,
+      aside {
+        position: fixed;
+        top: 12px;
+        /* Room for a card's project, agent and age on one line, and a task's three buttons. */
+        width: 280px;
+        padding: 10px 12px;
+        background: #0e1424e6;
+        border: 1px solid #26304a;
+        border-radius: 8px;
+        overflow-wrap: anywhere;
+      }
+      nav {
+        left: 12px;
+      }
+      aside {
+        right: 12px;
+      }
+      h2 {
+        margin: 0 0 6px;
+        font-size: 13px;
+      }
+      p,
+      ul {
+        margin: 0 0 8px;
+        padding: 0;
+        list-style: none;
+        color: #8f9bb8;
+      }
+      ul {
+        max-height: 40vh;
+        overflow-y: auto;
+      }
+      form {
+        display: flex;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+      }
+      footer {
+        position: fixed;
+        right: 12px;
+        bottom: 10px;
+        left: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 2px 16px;
+        color: #5f6b88;
+      }
+      #empty,
+      #notice {
+        position: fixed;
+        right: 12px;
+        left: 12px;
+        text-align: center;
+      }
+      #empty {
+        top: 50%;
+      }
+      #notice {
+        top: 12px;
+      }
+      #zoom {
+        position: fixed;
+        right: 12px;
+        bottom: 52px;
+        display: flex;
+        gap: 4px;
+      }
+      #zoom button {
+        min-width: 28px;
+        height: 28px;
+        padding: 0 6px;
+      }
+      /* The app's cards and controls (pc.ui), in the map's colours rather than the app's theme. */
+      :root {
+        --pc-fg: #d9e0f2;
+        --pc-fg-muted: #8f9bb8;
+        --pc-focus: #6f7fa8;
+        --pc-input-bg: #141c31;
+        --pc-border: #33405f;
+        --pc-hover: #1d2742;
+        --pc-working: #5ec8ff;
+        --pc-needs-you: #ffb347;
+        --pc-idle: #8a93ad;
+        --pc-done: #6fdc8c;
+        --pc-failed: #ff6b6b;
+      }
+      /* The 1px leaves room for a focused card's ring, which the scrolling list would cut. */
+      #attention-list {
+        display: grid;
+        /* Lets a card narrow below its one-line meta, which then ends in an ellipsis. */
+        grid-template-columns: minmax(0, 1fr);
+        gap: 6px;
+        padding: 1px;
+      }
+      #attention-count {
+        margin-left: 4px;
+        color: #8f9bb8;
+        font-weight: normal;
+      }
+      #draft {
+        margin-top: 6px;
+      }
+      /* Clear of the close button in the corner. */
+      #title {
+        padding-right: 22px;
+      }
+      #close {
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border: 0;
+        font-size: 16px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      /* A part wraps to the next line whole, unless it is longer than a line itself. */
+      #facts span,
+      #roster span,
+      #legend span {
+        display: inline-block;
+      }
+      .dot {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        margin-right: 5px;
+        border-radius: 50%;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas
+      id="map"
+      tabindex="0"
+      role="application"
+      aria-label="Star map: projects are suns, tasks are planets, subtasks are moons. Arrow keys step through them, Enter opens the one picked."
+    ></canvas>
+    <div id="labels" aria-hidden="true"></div>
+    <div id="lit" class="halo" hidden></div>
+    <div id="picked" class="halo" hidden></div>
+    <p id="empty" hidden>No projects yet. Add one in Parallel Code and it appears here as a sun.</p>
+    <p id="notice" role="status" hidden>
+      3D drawing is not available on this computer. Names, the list and the details still work; the
+      Star map shows the same in 2D.
+    </p>
+    <nav id="attention" aria-label="Tasks that need you" hidden>
+      <h2>Needs you <span id="attention-count"></span></h2>
+      <ul id="attention-list"></ul>
+    </nav>
+    <aside id="panel" hidden>
+      <button id="close" class="pc-button" type="button" aria-label="Close details" title="Close">
+        ×
+      </button>
+      <div aria-live="polite">
+        <h2 id="title"></h2>
+        <p id="facts"></p>
+        <p id="roster"></p>
+      </div>
+      <div id="task-actions">
+        <div class="row">
+          <button id="answer" class="pc-button pc-button-primary" type="button" hidden>
+            Answer…
+          </button>
+          <button id="open" class="pc-button pc-button-primary" type="button">Open task</button>
+          <button id="stop" class="pc-button" type="button">Stop agent</button>
+          <button id="finish" class="pc-button" type="button">Finish…</button>
+        </div>
+        <form id="message">
+          <input
+            class="pc-input"
+            name="text"
+            aria-label="Message the agent"
+            placeholder="Message the agent"
+            required
+          />
+          <button class="pc-button">Send</button>
+        </form>
+      </div>
+      <form id="new-task">
+        <input
+          class="pc-input"
+          name="prompt"
+          aria-label="New task"
+          placeholder="New task in this project"
+          required
+        />
+        <button class="pc-button pc-button-primary">Start</button>
+      </form>
+      <button id="draft" class="pc-button" type="button">More options…</button>
+      <p id="status" role="status"></p>
+    </aside>
+    <div id="zoom">
+      <button
+        id="zoom-out"
+        class="pc-button"
+        type="button"
+        aria-label="Zoom out"
+        title="Zoom out (−)"
+      >
+        −
+      </button>
+      <button id="zoom-fit" class="pc-button" type="button" title="Show everything (0)">Fit</button>
+      <button id="zoom-in" class="pc-button" type="button" aria-label="Zoom in" title="Zoom in (+)">
+        +
+      </button>
+    </div>
+    <footer>
+      <span>
+        Drag to pan · scroll to zoom · click or use the arrow keys to pick · Enter to open ·
+        double-click to fit
+      </span>
+      <span id="legend"></span>
+    </footer>
+    <script src="./main.ts"></script>
+  </body>
+</html>

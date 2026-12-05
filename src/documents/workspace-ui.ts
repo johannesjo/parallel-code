@@ -103,6 +103,27 @@ export function dismissPinnedBubbles(): boolean {
 }
 
 /**
+ * The document tour on screen, by what takes one step out of it. Escape reaches
+ * it after the pinned notes, which lie on top of it, and with the focus in the
+ * document, where the balloon's own key handler cannot see the key.
+ */
+const documentTours = new Set<() => void>();
+
+export function registerDocumentTour(stepOut: () => void): () => void {
+  documentTours.add(stepOut);
+  return () => {
+    documentTours.delete(stepOut);
+  };
+}
+
+/** Takes one step out of the tour on screen; false when no tour is on. */
+export function stepOutOfDocumentTour(): boolean {
+  if (documentTours.size === 0) return false;
+  for (const stepOut of [...documentTours]) stepOut();
+  return true;
+}
+
+/**
  * The forms open over the compare view (refine, merge), by what closes them.
  * Escape shuts the one opened last before the dialog itself, even with the
  * focus outside the form, where its own key handler cannot see the key.

@@ -166,7 +166,7 @@ describe('Claude code Q&A model', () => {
   function spawnArgs(
     model?: string,
     effort?: string,
-    purpose?: 'review' | 'task-name' | 'card-layout',
+    purpose?: 'review' | 'task-name' | 'card-layout' | 'understand' | 'understand-code',
   ): string[] {
     mockProc();
     const win = {
@@ -196,6 +196,32 @@ describe('Claude code Q&A model', () => {
     expect(review[review.indexOf('--tools') + 1]).toBe('Read,Grep,Glob');
     expect(review).toContain('--strict-mcp-config');
     expect(review).toContain('--restricted');
+  });
+
+  it('lets a tour read the repository only when it checks the document against the code', () => {
+    const tour = spawnArgs('opus', undefined, 'understand');
+    expect(tour[tour.indexOf('--tools') + 1]).toBe('');
+    expect(tour).not.toContain('--restricted');
+    vi.mocked(spawn).mockClear();
+    // Read-only, inside the worktree, and out of reach of any MCP server.
+    const check = spawnArgs('opus', undefined, 'understand-code');
+    expect(check[check.indexOf('--tools') + 1]).toBe('Read,Grep,Glob');
+    expect(check).toContain('--strict-mcp-config');
+    expect(check).toContain('--restricted');
+  });
+
+  it('refuses a code check from a provider that cannot read the repository', () => {
+    const win = { isDestroyed: () => false } as unknown as BrowserWindow;
+    expect(() =>
+      askAboutCode(win, {
+        requestId: 'minimax-check',
+        channelId: 'test',
+        prompt: 'Check this document',
+        cwd: '/tmp',
+        provider: 'minimax',
+        purpose: 'understand-code',
+      }),
+    ).toThrow(/needs Claude Code or Codex/);
   });
 
   it('names a task without the Claude Code prompt and its repository context', () => {
@@ -445,6 +471,7 @@ describe('isStructuredPurpose', () => {
     expect(isStructuredPurpose('task-name')).toBe(true);
     expect(isStructuredPurpose('brief')).toBe(false);
     expect(isStructuredPurpose('review')).toBe(true);
+    expect(isStructuredPurpose('understand-code')).toBe(true);
     expect(isStructuredPurpose('card')).toBe(true);
     expect(isStructuredPurpose('card-layout')).toBe(true);
     expect(isStructuredPurpose('resources')).toBe(true);

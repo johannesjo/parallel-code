@@ -12,6 +12,7 @@ import {
   setDisableClaudeUiMode,
   setDefaultSkipPermissions,
   setDefaultPropagateSkipPermissions,
+  setAutoBabysit,
 } from '../../store/store';
 import { CustomAgentEditor } from '../CustomAgentEditor';
 import { AgentEnvFileEditor } from '../AgentEnvFileEditor';
@@ -79,6 +80,14 @@ export function AgentSettings() {
           checked={store.defaultSkipPermissions}
           onChange={setDefaultSkipPermissions}
           description="Pre-tick skip-permissions for every new task. The agent will run without asking for confirmation. Only honoured when the selected agent supports it."
+        />
+      </SettingsSection>
+      <SettingsSection title="Pull requests">
+        <SettingsCheckboxRow
+          label="Babysit new pull requests automatically"
+          checked={store.autoBabysit}
+          onChange={setAutoBabysit}
+          description="Turns on Babysit for each pull request you open from a task from now on, so failing checks and merge conflicts go to its agent until CI passes. Turning Babysit off on a task keeps it off for that pull request."
         />
       </SettingsSection>
       <SettingsSection title="Orchestration">

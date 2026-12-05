@@ -20,6 +20,9 @@ import {
   FINISH_ITEMS_TOOLS,
   GITHUB_LIST_TOOLS,
   TASK_SUGGESTION_TOOLS,
+  VISUALIZATION_TOOLS,
+  FINISH_REQUEST_TOOLS,
+  FINISH_REQUEST_INSTRUCTIONS,
   TASK_SUGGESTION_INSTRUCTIONS,
   hasCanvasTools,
   APP_TASK_INSTRUCTIONS,
@@ -43,6 +46,7 @@ describe('selectTools — role-based tool list', () => {
       ...CARD_TOOLS,
       ...PR_DRAFT_TOOLS,
       ...TASK_SUGGESTION_TOOLS,
+      ...VISUALIZATION_TOOLS,
     ]);
     expect(tools.map((t: ToolDef) => t.name)).toStrictEqual([
       'land_self',
@@ -62,6 +66,7 @@ describe('selectTools — role-based tool list', () => {
       'pr_draft_publish',
       'suggest_task',
       'withdraw_task_suggestion',
+      'visualization_save',
     ]);
   });
 
@@ -177,6 +182,8 @@ it('ordinary canvas sessions advertise only map tools', () => {
     ...PR_DRAFT_TOOLS,
     ...FINISH_ITEMS_TOOLS,
     ...TASK_SUGGESTION_TOOLS,
+    ...VISUALIZATION_TOOLS,
+    ...FINISH_REQUEST_TOOLS,
   ]);
 });
 
@@ -194,6 +201,56 @@ it('offers task suggestions only to sessions with a task panel to show them on',
   expect(
     serverInstructions({ taskId: 'gh-agent-p1', coordinatorId: '', canvasOnly: true }),
   ).not.toContain(TASK_SUGGESTION_INSTRUCTIONS);
+});
+
+describe('request_finish', () => {
+  const names = (...args: Parameters<typeof selectTools>) =>
+    selectTools(...args).map((tool) => tool.name);
+  const caps = (profile: 'ordinary' | 'child-review' | 'child-automatic' | 'page') => ({
+    profile,
+    canCreate: true,
+    peers: true,
+  });
+
+  it('is offered to top-level task sessions, with orchestration on or off', () => {
+    expect(names('task', '', false, caps('ordinary'))).toContain('request_finish');
+    // Orchestration off: a top-level task launches canvas-only, without capabilities.
+    expect(names('normal-task', '', true)).toContain('request_finish');
+  });
+
+  it('is not offered to sub-tasks, coordinators, page or app agents', () => {
+    expect(names('task', '', false, caps('child-review'))).not.toContain('request_finish');
+    expect(names('task', '', false, caps('child-automatic'))).not.toContain('request_finish');
+    expect(names('project-page', '', false, caps('page'))).not.toContain('request_finish');
+    // A legacy sub-task launch: task id without capabilities or canvas-only.
+    expect(names('task-abc', '')).not.toContain('request_finish');
+    expect(names('', 'coordinator-xyz')).not.toContain('request_finish');
+    for (const appAgent of ['gh-agent-p1', 'kanban-agent-p1', 'doc-agent-p1'])
+      expect(names(appAgent, '', true)).not.toContain('request_finish');
+  });
+
+  it('takes no branch, project or task argument', () => {
+    expect(FINISH_REQUEST_TOOLS.map((tool) => Object.keys(tool.inputSchema.properties))).toEqual([
+      ['closes', 'followUps', 'userApproved'],
+    ]);
+  });
+
+  it('tells the agent to ask the app only when it has the tool', () => {
+    expect(
+      serverInstructions({ taskId: 'normal-task', coordinatorId: '', canvasOnly: true }),
+    ).toContain(FINISH_REQUEST_INSTRUCTIONS);
+    expect(
+      serverInstructions({
+        taskId: 'task',
+        coordinatorId: '',
+        canvasOnly: false,
+        sessionCapabilities: caps('child-review'),
+      }),
+    ).not.toContain(FINISH_REQUEST_INSTRUCTIONS);
+    expect(
+      serverInstructions({ taskId: 'doc-agent-p1', coordinatorId: '', canvasOnly: true }),
+    ).not.toContain(FINISH_REQUEST_INSTRUCTIONS);
+  });
 });
 
 it('steers noticed work to suggest_task instead of an independent task', () => {
@@ -332,7 +389,10 @@ describe('session capability tool sets', () => {
   ];
   // Only sessions that reach the Finish dialog record loose ends for it.
   const finish = ['finish_items_publish'];
-  const suggestions = ['suggest_task', 'withdraw_task_suggestion'];
+  // Both wait on the task panel for the user.
+  const suggestions = ['suggest_task', 'withdraw_task_suggestion', 'visualization_save'];
+  // A top-level task asks the app to finish it; children integrate through their parent.
+  const merge = ['request_finish'];
   const supervision = [
     'list_tasks',
     'get_task_status',
@@ -351,11 +411,18 @@ describe('session capability tool sets', () => {
   ) => selectTools('task', '', false, { profile, canCreate, peers }).map((tool) => tool.name);
 
   it('exposes exact ordinary rights separately from agent creation consent', () => {
-    expect(names('ordinary')).toEqual([...canvas, ...finish, ...suggestions, ...supervision]);
+    expect(names('ordinary')).toEqual([
+      ...canvas,
+      ...finish,
+      ...suggestions,
+      ...merge,
+      ...supervision,
+    ]);
     expect(names('ordinary', true)).toEqual([
       ...canvas,
       ...finish,
       ...suggestions,
+      ...merge,
       'create_task',
       ...supervision,
       'import_worktree',

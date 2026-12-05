@@ -80,8 +80,8 @@ describe('TaskNotesBody plan button', () => {
     onPlanFullscreen?: () => void;
     onPlanTour?: () => void;
     onAgentTour?: () => void;
-    /** Overrides on the real controller, to render a state without generating. */
-    understanding?: Partial<UnderstandingTourController>;
+    /** Overrides on the plan tour's real controller, to render a state without generating. */
+    planTour?: Partial<UnderstandingTourController>;
   }) {
     const container = document.createElement('div');
     document.body.append(container);
@@ -92,7 +92,8 @@ describe('TaskNotesBody plan button', () => {
             task={options.task}
             agentId="agent-1"
             onPlanFullscreen={options.onPlanFullscreen ?? (() => undefined)}
-            understanding={{ ...createUnderstandingTour(), ...options.understanding }}
+            understanding={createUnderstandingTour()}
+            planTour={{ ...createUnderstandingTour(), ...options.planTour }}
             onPlanTour={options.onPlanTour ?? (() => undefined)}
             onAgentTour={options.onAgentTour ?? (() => undefined)}
           />
@@ -281,7 +282,7 @@ describe('TaskNotesBody plan button', () => {
     const cancel = vi.fn();
     const container = renderPlan({
       task,
-      understanding: { isLoading: () => true, elapsedSeconds: () => 7, cancel },
+      planTour: { isLoading: () => true, elapsedSeconds: () => 7, cancel },
     });
 
     const tourButton = buttonLabelled(container, 'Take Tour');
@@ -300,7 +301,7 @@ describe('TaskNotesBody plan button', () => {
   });
 
   it('marks a finished tour as ready to open', () => {
-    const container = renderPlan({ task, understanding: { isReady: () => true } });
+    const container = renderPlan({ task, planTour: { isReady: () => true } });
 
     const tourButton = buttonLabelled(container, 'Take Tour');
     expect(tourButton.querySelector('[aria-label="Tour ready"]')).not.toBeNull();
@@ -310,7 +311,7 @@ describe('TaskNotesBody plan button', () => {
   it('offers a retry after a failed tour', () => {
     const container = renderPlan({
       task,
-      understanding: { errorFor: () => 'Provider unavailable' },
+      planTour: { errorFor: () => 'Provider unavailable' },
     });
 
     const retry = buttonLabelled(container, 'Retry');
@@ -362,6 +363,7 @@ describe('TaskNotesBody notes', () => {
             agentId="agent-1"
             onPlanFullscreen={() => undefined}
             understanding={createUnderstandingTour()}
+            planTour={createUnderstandingTour()}
             onPlanTour={() => undefined}
           />
         ),

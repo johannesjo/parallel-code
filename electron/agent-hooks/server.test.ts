@@ -1,3 +1,4 @@
+import type { AgentBackgroundWork } from '../shared/background-work.js';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -22,12 +23,14 @@ describe('startAgentHookServer', () => {
   let events: AgentHookEventPayload[];
   let usage: unknown[];
   let codexEvents: AgentHookEventPayload[];
+  let work: AgentBackgroundWork[];
 
   beforeEach(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-hooks-'));
     events = [];
     usage = [];
     codexEvents = [];
+    work = [];
     registerAgentLaunch('agent-1', 'task-1', 'launch-1');
     registerAgentLaunch('agent-sh', 'task-sh', 'launch-sh');
     server = await startAgentHookServer({
@@ -35,6 +38,7 @@ describe('startAgentHookServer', () => {
       onEvent: (e) => events.push(e),
       onUsage: (p) => usage.push(p),
       onCodexEvent: (e) => codexEvents.push(e),
+      onBackgroundWork: (w) => work.push(w),
       now: () => 1234,
     });
   });
@@ -179,6 +183,23 @@ describe('startAgentHookServer', () => {
       ['done', false],
     ]);
     expect(events[1]?.lastAssistantMessage).toBe('All done');
+  });
+
+  it('reports a running sub-agent when it starts and when it stops, though neither changes status', async () => {
+    const auth = {
+      'x-parallel-code-hook-token': tokenFrom(dir),
+      'x-parallel-code-agent-id': 'agent-1',
+      'x-parallel-code-task-id': 'task-1',
+      'x-parallel-code-launch-id': 'launch-1',
+    };
+    await post(JSON.stringify({ hook_event_name: 'SubagentStart', agent_id: 'sub-1' }), auth);
+    await post(JSON.stringify({ hook_event_name: 'SubagentStop', agent_id: 'sub-1' }), auth);
+    await vi.waitFor(() => expect(work).toHaveLength(2));
+    expect(work).toEqual([
+      { agentId: 'agent-1', work: [{ id: 'sub-1', kind: 'subagent', since: 1234 }] },
+      { agentId: 'agent-1', work: [] },
+    ]);
+    expect(events).toEqual([]);
   });
 
   /** Posts each payload for agent-1 and returns the reduced status after it,

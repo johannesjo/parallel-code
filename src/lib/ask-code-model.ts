@@ -1,7 +1,9 @@
 import {
   ASK_CODE_CLAUDE_EFFORT,
+  askCodeEfforts,
   type AskCodeProvider,
 } from '../../electron/shared/ask-code-models';
+import { store } from '../store/core';
 import { codexModels, loadCodexModels } from './codex-models';
 
 /**
@@ -25,4 +27,39 @@ export function effortToRun(provider: AskCodeProvider, model: string, chosen: st
   if (chosen || provider === 'minimax') return chosen;
   if (provider === 'claude') return ASK_CODE_CLAUDE_EFFORT;
   return codexModels().find((choice) => choice.slug === model)?.defaultEffort ?? '';
+}
+
+/**
+ * Reasoning levels for a provider's model. Codex models differ, so Codex offers
+ * only what its cache lists: the picked model's levels, or for the CLI's default
+ * model the levels every listed model takes. Without that list it offers none.
+ */
+export function effortChoices(provider: AskCodeProvider, model: string): readonly string[] {
+  const known = askCodeEfforts(provider);
+  if (provider !== 'codex') return known;
+  const listed = codexModels().filter((choice) => !model || choice.slug === model);
+  if (listed.length === 0) return [];
+  return known.filter((effort) => listed.every((choice) => choice.efforts?.includes(effort)));
+}
+
+/**
+ * The level a provider's model runs at: the remembered one if the model takes
+ * it, else the one the launch sets itself, else the one requests then name. A
+ * level the model does not take stays remembered for the next model that does.
+ */
+export function chosenEffort(provider: AskCodeProvider, model: string, configured = ''): string {
+  return effortToRun(provider, model, rememberedEffort(provider, model) || configured);
+}
+
+/**
+ * The level a request on the shared model choice names: the remembered one if
+ * the model takes it, else none, so the handler runs the level the menus show.
+ */
+export function effortToSend(provider: AskCodeProvider, chosenModel: string): string | undefined {
+  return rememberedEffort(provider, modelToRun(provider, chosenModel)) || undefined;
+}
+
+function rememberedEffort(provider: AskCodeProvider, model: string): string {
+  const effort = store.askCodeEffort[provider] ?? '';
+  return effortChoices(provider, model).includes(effort) ? effort : '';
 }

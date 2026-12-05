@@ -511,3 +511,71 @@ describe('createSubagentGate', () => {
     expect(replay([start('a1'), ask])[1]?.state).toBe('waiting');
   });
 });
+
+describe('createSubagentGate running', () => {
+  it('lists running sub-agents and background commands, but not servers, until they end', () => {
+    const gate = createSubagentGate();
+    const feed = (payload: Record<string, unknown>) => {
+      gate('launch-1', payload, mapClaudeHookPayload(payload));
+      return gate.running('launch-1');
+    };
+    expect(feed(start('a1'))).toEqual([{ id: 'a1', kind: 'subagent' }]);
+    const tests = { id: 'b1', type: 'shell', status: 'running', command: 'npm test' };
+    const server = { id: 'b2', type: 'shell', status: 'running', command: 'npm run dev' };
+    const listed = { id: 'a1', type: 'subagent', status: 'running' };
+    expect(feed({ ...turnEnd, background_tasks: [listed, tests, server] })).toEqual([
+      { id: 'a1', kind: 'subagent' },
+      { id: 'b1', kind: 'process' },
+    ]);
+    expect(feed(stop('a1'))).toEqual([{ id: 'b1', kind: 'process' }]);
+    expect(feed({ ...turnEnd, background_tasks: [server] })).toEqual([]);
+    expect(gate.running('other-launch')).toEqual([]);
+  });
+});
+
+describe('createSubagentGate running, before Claude lists the work', () => {
+  const background = (id: string, command: string) => ({
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Bash',
+    tool_input: { command, run_in_background: true },
+    tool_response: { stdout: '', backgroundTaskId: id },
+  });
+
+  it('shows a background command from its start, without holding the turn open', () => {
+    const gate = createSubagentGate();
+    const feed = (payload: Record<string, unknown>) =>
+      gate('launch-1', payload, mapClaudeHookPayload(payload));
+    feed(background('b1', 'npm test'));
+    // A dev server never ends, so it is no running work.
+    feed(background('b2', 'npm run dev'));
+    expect(gate.running('launch-1')).toEqual([{ id: 'b1', kind: 'process' }]);
+    // The turn ends as it would without it: only Claude's list holds it open.
+    expect(feed(turnEnd)?.state).toBe('done');
+    // Claude's own list replaces what was seen starting.
+    const tests = { id: 'b1', type: 'shell', status: 'running', command: 'npm test' };
+    feed({ ...turnEnd, background_tasks: [tests] });
+    expect(gate.running('launch-1')).toEqual([{ id: 'b1', kind: 'process' }]);
+    feed({ ...turnEnd, background_tasks: [] });
+    expect(gate.running('launch-1')).toEqual([]);
+  });
+
+  it('forgets started commands when a new session starts', () => {
+    const gate = createSubagentGate();
+    const payloads = [background('b1', 'npm test'), { hook_event_name: 'SessionStart' }];
+    for (const payload of payloads) gate('launch-1', payload, mapClaudeHookPayload(payload));
+    expect(gate.running('launch-1')).toEqual([]);
+  });
+
+  it('counts a workflow once: as its running agents, or itself between them', () => {
+    const gate = createSubagentGate();
+    const feed = (payload: Record<string, unknown>) =>
+      gate('launch-1', payload, mapClaudeHookPayload(payload));
+    const flow = [{ id: 'w1', type: 'workflow', status: 'running', name: 'tiny' }];
+    const agentStart = { ...start('a1'), agent_type: 'workflow-subagent' };
+    feed(agentStart);
+    feed({ ...turnEnd, background_tasks: flow });
+    expect(gate.running('launch-1')).toEqual([{ id: 'a1', kind: 'subagent' }]);
+    feed({ ...stop('a1'), agent_type: 'workflow-subagent', background_tasks: flow });
+    expect(gate.running('launch-1')).toEqual([{ id: 'w1', kind: 'subagent' }]);
+  });
+});

@@ -1266,7 +1266,7 @@ function hasTaskAgentError(taskId: string): boolean {
 /** Hook state wins when present: a self-reported turn in flight is not a question,
  *  however much the screen looks like one. Only once the turn has ended do the
  *  heuristics get a say — login and trust prompts arrive with no hook at all. */
-function isAgentBlockedOnInput(agentId: string): boolean {
+export function isAgentBlockedOnInput(agentId: string): boolean {
   return agentQuestionSince(agentId, questionAgents()) !== undefined;
 }
 
@@ -1319,6 +1319,12 @@ function hasRunningAgentActivity(taskId: string, predicate: (id: string) => bool
     const agent = store.agents[id];
     return (agent?.status === 'running' || isAgentChat(task, id)) && predicate(id);
   });
+}
+
+/** After-turn work waits for every live agent, including one paused at a question. */
+export function areTaskAgentsSettled(taskId: string): boolean {
+  // eslint-disable-next-line solid/reactivity -- the predicate runs synchronously in the caller's reactive scope
+  return !hasRunningAgentActivity(taskId, (id) => !isAgentSettled(id));
 }
 
 function hasShellActivity(taskId: string, predicate: (id: string) => boolean): boolean {

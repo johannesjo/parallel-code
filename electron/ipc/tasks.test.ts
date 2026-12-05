@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   removeWorktree: vi.fn(),
   resolvePrCheckout: vi.fn(),
   localBranchExists: vi.fn(),
+  remoteBranchExists: vi.fn(),
 }));
 
 vi.mock('./git.js', async (importOriginal) => ({
@@ -22,6 +23,7 @@ vi.mock('./plans.js', () => ({ stopPlanWatcher: vi.fn() }));
 vi.mock('../github/pr-checkout.js', () => ({
   resolvePrCheckout: mocks.resolvePrCheckout,
   localBranchExists: mocks.localBranchExists,
+  remoteBranchExists: mocks.remoteBranchExists,
 }));
 
 import { createPrTask, createTask, deleteTask } from './tasks.js';
@@ -59,6 +61,62 @@ describe('createTask', () => {
         projectRoot,
       }),
     ]);
+  });
+});
+
+describe('createTask branch pattern', () => {
+  function setup(localBranches: string[]): string {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-tasks-'));
+    tempDirs.push(root);
+    reconcileWorktreeIntents(path.join(root, 'worktree-intents.json'), null);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 3, 9, 0));
+    mocks.localBranchExists.mockImplementation(async (_root: string, branch: string) =>
+      localBranches.includes(branch),
+    );
+    mocks.createWorktree.mockImplementation(async (repoRoot: string, branch: string) => ({
+      path: `${repoRoot}/.worktrees/${branch}`,
+      branch,
+    }));
+    return path.join(root, 'repo');
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+    mocks.localBranchExists.mockReset();
+    mocks.remoteBranchExists.mockReset();
+  });
+
+  it('names the branch from a full pattern', async () => {
+    const task = await createTask('Fix login', setup([]), [], 'session/jdoe/{date}-{name}');
+    expect(task.branch_name).toBe('session/jdoe/2026-12-03-fix-login');
+  });
+
+  it('numbers the branch when a same-named task already took it', async () => {
+    const projectRoot = setup([
+      'session/jdoe/2026-12-03-fix-login',
+      'session/jdoe/2026-12-03-fix-login-2',
+    ]);
+    const task = await createTask('Fix login', projectRoot, [], 'session/jdoe/{date}-{name}');
+    expect(task.branch_name).toBe('session/jdoe/2026-12-03-fix-login-3');
+  });
+
+  it('numbers the branch when a closed task left the name on a remote', async () => {
+    const projectRoot = setup([]);
+    mocks.remoteBranchExists.mockImplementation(
+      async (_root: string, branch: string) => branch === 'session/jdoe/2026-12-03-fix-login',
+    );
+    const task = await createTask('Fix login', projectRoot, [], 'session/jdoe/{date}-{name}');
+    expect(task.branch_name).toBe('session/jdoe/2026-12-03-fix-login-2');
+  });
+
+  it('numbers the branch when only a leftover worktree folder has the name', async () => {
+    const projectRoot = setup([]);
+    fs.mkdirSync(path.join(projectRoot, '.worktrees/session/jdoe/2026-12-03-fix-login'), {
+      recursive: true,
+    });
+    const task = await createTask('Fix login', projectRoot, [], 'session/jdoe/{date}-{name}');
+    expect(task.branch_name).toBe('session/jdoe/2026-12-03-fix-login-2');
   });
 });
 
@@ -249,6 +307,18 @@ describe('createPrTask', () => {
     const projectRoot = setup({ pr: { isCrossRepository: true } });
     const task = await createPrTask(projectRoot, 5, [], 'Agent Work');
     expect(task.branch_name).toMatch(/^agent-work\/pr-5-[0-9a-f]{6}$/);
+  });
+
+  it('names fork PR branches from a full pattern', async () => {
+    const projectRoot = setup({ pr: { isCrossRepository: true } });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 3, 9, 0));
+    try {
+      const task = await createPrTask(projectRoot, 5, [], 'session/jdoe/{date}-{name}');
+      expect(task.branch_name).toBe('session/jdoe/2026-12-03-pr-5');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('gives PRs fetched from a non-origin remote a prefixed branch', async () => {

@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { DiffViewerDialog } from './DiffViewerDialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { ChangeTourButton } from './ChangeTourButton';
 import { createChangeTour, type ChangeTourController } from '../lib/create-change-tour';
 import type { TourStop } from '../lib/change-tour';
@@ -559,4 +560,27 @@ it('navigates to the cited old-side line and exposes the return label', async ()
   ).toEqual({ filePath: 'first.ts', startLine: 1, side: 'old' });
   document.querySelector<HTMLButtonElement>('[aria-label="Back to evidence"]')?.click();
   expect(close).toHaveBeenCalledOnce();
+});
+
+it('leaves Ctrl+F to the task shown while its task is in the background', () => {
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.GetAllFileDiffs ? diff : undefined,
+  );
+  const [hidden, setHidden] = createSignal(true);
+  dispose = render(
+    () => (
+      <DialogsHiddenContext.Provider value={hidden}>
+        <DiffViewerDialog scrollToFile="first.ts" worktreePath="/repo" onClose={() => undefined} />
+      </DialogsHiddenContext.Provider>
+    ),
+    document.body,
+  );
+  const find = () => {
+    const event = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, cancelable: true });
+    document.dispatchEvent(event);
+    return event;
+  };
+  expect(find().defaultPrevented).toBe(false);
+  setHidden(false);
+  expect(find().defaultPrevented).toBe(true);
 });

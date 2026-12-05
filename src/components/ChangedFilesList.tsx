@@ -16,7 +16,7 @@ import { sf } from '../lib/fontScale';
 import { getStatusColor } from '../lib/status-colors';
 import { openFileInEditor } from '../lib/shell';
 import { isMarkdownPath } from '../lib/canvas-tabs';
-import { buildFileTree, flattenVisibleTree } from '../lib/file-tree';
+import { buildFileTree, flattenVisibleTree, type FlatTreeRow } from '../lib/file-tree';
 import { ExternalLinkIcon, PanelRightIcon, QuestionAltIcon } from './icons';
 import {
   buildCoverageComparison,
@@ -34,6 +34,8 @@ import {
 import type { UnderstandingTourState } from '../lib/create-understanding-tour';
 import { TourHint } from './understanding/TourHint';
 import { isBinaryPath } from './file-link-menu';
+import { changedFileMenuItems } from './changed-file-menu';
+import { createCardMenu } from './board/card-menu';
 import type { ChangedFile, CoverageFileSummary, CoverageSummary, NestedRepo } from '../ipc/types';
 
 interface ChangedFilesListProps {
@@ -685,6 +687,13 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
     if (e.altKey) return;
     const idx = selectedIndex();
 
+    // The keyboard's menu key and Shift+F10 open the selected row's right-click menu.
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault();
+      rowRefs[idx]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+      return;
+    }
+
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setSelectedIndex((i) => Math.min(rows.length - 1, i + 1));
@@ -1017,6 +1026,25 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
   const totalRemoved = createMemo(() => files().reduce((s, f) => s + f.lines_removed, 0));
   createEffect(() => props.onTotalsChange?.({ added: totalAdded(), removed: totalRemoved() }));
 
+  const [menuRow, setMenuRow] = createSignal<FlatTreeRow>();
+  const rowMenu = createCardMenu({
+    label: () => menuRow()?.node.path ?? '',
+    items: () => {
+      const row = menuRow();
+      if (!row) return [];
+      const file = row.node.file;
+      const onFileClick = props.onFileClick;
+      return changedFileMenuItems({
+        worktreePath: props.worktreePath,
+        path: row.node.path,
+        isDir: row.isDir,
+        status: file?.status,
+        onDisk: canOpenFilesInEditor() && !!props.worktreePath,
+        openDiff: file && onFileClick ? () => onFileClick(file) : undefined,
+      });
+    },
+  });
+
   return (
     <div
       ref={props.ref}
@@ -1067,6 +1095,11 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
                 } else if (r.node.file) {
                   props.onFileClick?.(r.node.file);
                 }
+              }}
+              onContextMenu={(e) => {
+                setSelectedIndex(i);
+                setMenuRow(row());
+                rowMenu.onContextMenu(e);
               }}
             >
               <Show when={showCommitState() && row().node.hasUncommitted}>
@@ -1234,6 +1267,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
             </div>
           )}
         </Index>
+        <rowMenu.Menu />
       </div>
       {/* Without totals, a bare "no report" glyph would fill a whole row. */}
       <Show

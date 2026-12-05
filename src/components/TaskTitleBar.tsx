@@ -8,7 +8,6 @@ import {
   getTaskDotStatus,
   getTaskAttentionState,
   toggleTaskFocusMode,
-  setActiveTask,
   workspaceViewTransitionTypes,
   isTaskCanvasVisible,
   openTaskCanvas,
@@ -281,9 +280,8 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
             icon={<CollapseAltIcon />}
             onClick={() => {
               const taskId = props.task.id;
-              // The button bypasses the title bar's tap-to-activate; activate before the
-              // old layout is captured so focus grows from this tile, not the last one.
-              if (store.activeTaskId !== taskId) setActiveTask(taskId);
+              // The column's click capture has already activated this task, before the
+              // old layout is captured, so focus grows from this tile, not the last one.
               withViewTransition(
                 () => toggleTaskFocusMode(taskId),
                 workspaceViewTransitionTypes(store.focusMode ? 'tiles' : 'focus'),

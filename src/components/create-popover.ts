@@ -26,7 +26,9 @@ export function createPopover(
       document.addEventListener('pointerdown', onPointerDown, true);
       document.addEventListener('keydown', onKeyDown, true);
       // Keyboard users land on the popover's controls.
-      queueMicrotask(() => panel()?.querySelector<HTMLElement>('button')?.focus());
+      queueMicrotask(() =>
+        panel()?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')?.focus(),
+      );
     } else {
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('keydown', onKeyDown, true);

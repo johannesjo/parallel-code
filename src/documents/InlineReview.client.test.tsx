@@ -2,10 +2,12 @@ import { Show } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, expect, it, vi } from 'vitest';
 import { setStore } from '../store/core';
+import { showNotification } from '../store/notification';
 import { IPC } from '../../electron/ipc/channels';
 import { InlineReview } from './InlineReview';
 import {
   acceptDocumentCandidate,
+  applyDocumentRunEvent,
   closeDocumentReview,
   closeDocumentWorkspace,
   documentStore,
@@ -14,10 +16,15 @@ import {
   openDocumentFile,
   openDocumentWorkspace,
   rejectDocumentRun,
+  runsAwaitingReview,
+  setDocumentView,
 } from './store';
 import type { DocumentCandidateRecord, DocumentRunRecord } from './types';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+// happy-dom strips the outer paragraph in DOMPurify. Use the renderer's markup for this UI test.
+vi.mock('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
+vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
 vi.mock('../lib/ipc', () => ({
   invoke,
   Channel: class {
@@ -83,11 +90,12 @@ async function openWith(
   snapshot: { headSha: string; dirty: boolean } = { headSha: 'base-sha', dirty: false },
   read: (sha: string) => string | null | Promise<string | null> = (sha) =>
     sha === 'base-sha' ? BASE : PROPOSAL,
+  moreRuns: DocumentRunRecord[] = [],
 ): Promise<HTMLElement> {
   invoke.mockImplementation(async (channel: string, args: unknown) => {
     if (channel === IPC.ReadDocument)
       return { content: BASE, branch: 'main', missing: false, ...snapshot };
-    if (channel === IPC.ListDocumentRuns) return [run(candidates)];
+    if (channel === IPC.ListDocumentRuns) return [run(candidates), ...moreRuns];
     if (channel === IPC.GetDocumentAtCommit) return read((args as { sha: string }).sha);
     return [];
   });
@@ -105,7 +113,7 @@ async function openWith(
     ],
   });
   await openDocumentWorkspace('docs');
-  await vi.waitFor(() => expect(documentStore.runOrder).toEqual(['run-1']));
+  await vi.waitFor(() => expect(documentStore.runOrder).toContain('run-1'));
   const host = document.createElement('div');
   document.body.append(host);
   dispose = render(
@@ -134,15 +142,60 @@ it('reviews a single proposal inline as tracked changes, without the modal', asy
 
   expect(documentStore.compareRunId).toBeNull();
   expect(host.textContent).toContain('Sharper intro');
-  expect(host.querySelector('.is-removed')?.textContent).toContain('Original intro.');
+  expect(host.querySelector('del')?.textContent).toBe('Original');
+  expect(host.querySelector('ins')?.textContent).toBe('Better');
+  button(host, 'Preview result').click();
+  expect(host.querySelector('del')).toBeNull();
   expect(host.textContent).toContain('Better intro.');
+  button(host, 'Back to changes').click();
+  expect(host.querySelector('del')?.textContent).toBe('Original');
+});
+
+it('starts the next run on its changes, not in the previous run’s preview', async () => {
+  const host = await openWith([candidate('a')], undefined, undefined, [
+    { ...run([candidate('b')]), id: 'run-2' },
+  ]);
+  openDocumentCompare('run-1');
+  await vi.waitFor(() => expect(button(host, 'Preview result').disabled).toBe(false));
+  button(host, 'Preview result').click();
+  expect(button(host, 'Back to changes')).toBeTruthy();
+
+  openDocumentCompare('run-2');
+  expect(inlineReview()?.run.id).toBe('run-2');
+  await vi.waitFor(() => expect(host.querySelector('del')?.textContent).toBe('Original'));
+  expect(button(host, 'Preview result').getAttribute('aria-pressed')).toBe('false');
+});
+
+it('announces a finished run unless its review is already on screen', async () => {
+  await openWith([candidate('a')]);
+  openDocumentCompare('run-1');
+  const finish = (r: DocumentRunRecord) =>
+    applyDocumentRunEvent({ type: 'run', projectRoot: '/projects/notes', run: r });
+
+  finish(run([candidate('a')]));
+  expect(showNotification).not.toHaveBeenCalled();
+  finish({ ...run([candidate('b')]), id: 'run-2' });
+  expect(showNotification).toHaveBeenCalledWith('1 proposal ready to compare');
+});
+
+it('keeps other runs waiting and restores the review prompt on leaving the decision surface', async () => {
+  await openWith([candidate('a')], undefined, undefined, [
+    { ...run([candidate('b')]), id: 'run-2' },
+  ]);
+  openDocumentCompare('run-1');
+  expect(runsAwaitingReview().map((r) => r.id)).toEqual(['run-2']);
+  setDocumentView('history');
+  expect(runsAwaitingReview()).toHaveLength(2);
+  openDocumentCompare('run-2', 'missing');
+  expect(documentStore.compareRunId).toBe('run-2');
+  expect(runsAwaitingReview().map((r) => r.id)).toEqual(['run-1']);
 });
 
 it('accepts through the same store operation as the compare view', async () => {
   const host = await openWith([candidate('a')]);
   openDocumentCompare('run-1');
-  await vi.waitFor(() => expect(button(host, 'Accept').disabled).toBe(false));
-  button(host, 'Accept').click();
+  await vi.waitFor(() => expect(button(host, 'Apply 1 change').disabled).toBe(false));
+  button(host, 'Apply 1 change').click();
   expect(acceptDocumentCandidate).toHaveBeenCalledWith('run-1', 'a');
 });
 
@@ -215,7 +268,7 @@ it('shows no diff and no Accept while the base is missing', async () => {
   openDocumentCompare('run-1');
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull());
 
-  expect(button(host, 'Accept').disabled).toBe(true);
+  expect(button(host, 'Apply proposal').disabled).toBe(true);
   expect(host.querySelector('.is-added, .is-changed')).toBeNull();
 });
 
@@ -228,7 +281,7 @@ it('shows a compact error when a version cannot be read', async () => {
   await vi.waitFor(() =>
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('git exploded'),
   );
-  expect(button(host, 'Accept').disabled).toBe(true);
+  expect(button(host, 'Apply proposal').disabled).toBe(true);
 });
 
 it('says in the bar why Accept is off once the run is stale', async () => {
@@ -241,9 +294,17 @@ it('says in the bar why Accept is off once the run is stale', async () => {
     host,
   );
 
-  expect(button(host, 'Accept').disabled).toBe(true);
+  expect(host.querySelector<HTMLButtonElement>('.docws-btn-primary')?.disabled).toBe(true);
   expect(host.querySelector('.docws-inline-review-bar')?.textContent).toContain(
     'The document moved since this run',
   );
   disposeStale();
+});
+
+it('sends a proposal that changed text outside the selection to the comparison', async () => {
+  const host = await openWith([{ ...candidate('a'), outOfScopeHunks: 1 }]);
+  openDocumentCompare('run-1');
+  expect(documentStore.compareRunId).toBe('run-1');
+  expect(documentStore.reviewRunId).toBeNull();
+  expect(host.querySelector('.docws-inline-review')).toBeNull();
 });

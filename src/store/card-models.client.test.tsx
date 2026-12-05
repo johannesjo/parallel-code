@@ -8,11 +8,16 @@ const { mockRequest, mockInvoke, mockDiff, mockHook } = vi.hoisted(() => ({
   mockDiff: { raw: 'diff --git a/q.ts b/q.ts\n+retry()' },
 }));
 vi.mock('../lib/model-request', () => ({ startModelRequest: mockRequest }));
-vi.mock('./agentHookStatus', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./agentHookStatus')>()),
-  getAgentHookStatus: () =>
-    mockHook.reply === undefined ? null : { lastAssistantMessage: mockHook.reply, updatedAt: 1 },
-}));
+vi.mock('./agentHookStatus', async (importOriginal) => {
+  const hooks = await importOriginal<typeof import('./agentHookStatus')>();
+  return {
+    ...hooks,
+    getAgentHookStatus: (agentId: string) =>
+      mockHook.reply === undefined
+        ? hooks.getAgentHookStatus(agentId)
+        : { lastAssistantMessage: mockHook.reply, updatedAt: 1 },
+  };
+});
 vi.mock('../lib/ipc', () => ({ invoke: mockInvoke }));
 vi.mock('../lib/load-task-diff', () => ({
   loadTaskDiff: () => Promise.resolve({ rawDiff: mockDiff.raw, cwd: '/wt' }),
@@ -25,6 +30,7 @@ vi.mock('./check-suite-state', () => ({
 
 import type { CardDefinition } from '../lib/cards';
 import { diffFingerprint } from '../lib/diff-excerpt';
+import { applyAgentHookEvent, clearAgentHookStatus } from './agentHookStatus';
 import { getModelCardRun, runModelCard, updateModelCards } from './card-models';
 import { saveCard, setSlotPinned } from './cards';
 import { setStore, store } from './core';
@@ -51,6 +57,7 @@ function answer(text: string) {
 const found = () => store.tasks.t1.cards?.risks?.values.found;
 
 beforeEach(() => {
+  clearAgentHookStatus('waiting-agent');
   mockRequest.mockReset();
   mockInvoke.mockReset();
   mockDiff.raw = 'diff --git a/q.ts b/q.ts\n+retry()';
@@ -238,6 +245,31 @@ describe('runModelCard', () => {
     await run;
     expect(mockRequest).not.toHaveBeenCalled();
     expect(getModelCardRun('t1', 'risks')).toEqual({});
+  });
+
+  it('holds an after-turn model request if an agent asks for approval during its check', async () => {
+    const agentId = 'waiting-agent';
+    setStore('tasks', 't1', 'agentIds', [agentId]);
+    setStore('agents', agentId, { id: agentId, taskId: 't1', status: 'running' });
+    setStore('cardDefinitions', 0, 'source', { ...CARD.source, checkId: 'lint' } as never);
+    mockInvoke.mockImplementationOnce(async () => {
+      applyAgentHookEvent({
+        agentId,
+        taskId: 't1',
+        state: 'waiting',
+        event: 'PermissionRequest',
+        at: Date.now(),
+      });
+      return { run: { status: 'passed', outputTail: '' } };
+    });
+    await runModelCard('t1', 'risks');
+    expect(mockInvoke).toHaveBeenCalledOnce();
+    expect(mockRequest).not.toHaveBeenCalled();
+
+    mockInvoke.mockResolvedValueOnce({ run: { status: 'passed', outputTail: '' } });
+    answer('{"found":["requested"]}');
+    await runModelCard('t1', 'risks', { force: true });
+    expect(mockRequest).toHaveBeenCalledOnce();
   });
 });
 

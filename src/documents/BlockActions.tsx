@@ -61,6 +61,8 @@ const RIGHT_INSET = 6;
 
 interface BlockActionsProps {
   floatingUiVisible?: boolean;
+  compact: boolean;
+  ref: (toolbar: HTMLSpanElement) => void;
   /** The block the toolbar belongs to, on screen; null keeps the bar away. */
   anchor: Accessor<HTMLElement | null>;
   /** A page's § button and markers sit on the right; its toolbar takes the left. */
@@ -88,12 +90,26 @@ export function BlockActions(props: BlockActionsProps) {
   const [style, setStyle] = createSignal<JSX.CSSProperties | null>(null);
   const open = () => props.floatingUiVisible !== false && props.anchor() !== null;
   function place() {
-    const rect = props.anchor()?.getBoundingClientRect();
-    if (!rect) return setStyle(null);
+    const block = props.anchor();
+    if (!block) return setStyle(null);
+    const rect = block.getBoundingClientRect();
+    const scroll = block.closest('.docws-scroll')?.getBoundingClientRect();
+    const top = Math.max(scroll?.top ?? 0, 0);
+    const bottom = Math.min(scroll?.bottom ?? window.innerHeight, window.innerHeight);
+    if (rect.height && (rect.bottom <= top || rect.top >= bottom)) return setStyle(null);
+    const rightEdge = Math.min(scroll?.right ?? window.innerWidth, window.innerWidth);
+    // In the reading margin, or above the passage on an edge-to-edge HTML page.
+    const inMargin =
+      props.compact && rect.right + 28 <= rightEdge && !block.querySelector('.docws-marker');
+    const y = inMargin ? Math.max(top, rect.top) : Math.max(top + 32, rect.top);
+    if (inMargin) return setStyle({ top: `${y}px`, left: `${rect.right}px`, transform: 'none' });
     setStyle(
       props.alignLeft
-        ? { top: `${rect.top}px`, left: `${rect.left}px` }
-        : { top: `${rect.top}px`, right: `${window.innerWidth - rect.right + RIGHT_INSET}px` },
+        ? { top: `${y}px`, left: `${Math.max(scroll?.left ?? 0, rect.left)}px` }
+        : {
+            top: `${y}px`,
+            right: `${window.innerWidth - Math.min(rightEdge, rect.right) + RIGHT_INSET}px`,
+          },
     );
   }
   createAnchorEffect(open, place);
@@ -107,9 +123,10 @@ export function BlockActions(props: BlockActionsProps) {
   return (
     <Portal>
       <span
+        ref={props.ref}
         class="docws-block-actions"
         inert={props.floatingUiVisible === false}
-        classList={{ 'is-open': open() && style() !== null }}
+        classList={{ 'is-open': open() && style() !== null, 'is-compact': props.compact }}
         role="toolbar"
         aria-label="Block actions"
         style={{
@@ -120,7 +137,11 @@ export function BlockActions(props: BlockActionsProps) {
         onMouseEnter={() => props.onPointer(true)}
         onMouseLeave={() => props.onPointer(false)}
       >
-        <For each={BLOCK_ACTIONS}>
+        <For
+          each={
+            props.compact ? BLOCK_ACTIONS.filter((action) => action.kind === 'note') : BLOCK_ACTIONS
+          }
+        >
           {(action) => (
             <button
               type="button"

@@ -63,12 +63,8 @@ import {
   codeProjects,
 } from '../store/store';
 import type { GitIsolationMode } from '../store/types';
-import {
-  toBranchName,
-  sanitizeBranchPrefix,
-  findBranchPrefixConflict,
-  branchPrefixConflictError,
-} from '../lib/branch-name';
+import { findBranchPrefixConflict, branchPrefixConflictError } from '../lib/branch-name';
+import { normalizeBranchPattern, renderBranchName } from '../../electron/shared/branch-name';
 import { SegmentedButtons } from './SegmentedButtons';
 import { autoTaskNameFromPrompt, nextDefaultTaskName } from '../lib/clean-task-name';
 import { isAgentInstalled, pickDefaultAgent } from '../lib/default-agent';
@@ -252,12 +248,20 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
     // GitHub link drop from reading a browser image's URL.
     e.preventDefault();
     e.stopPropagation();
-    void insertDroppedPaths(dt);
+    void insertDroppedPaths(dt, 'dropped');
   }
-  async function insertDroppedPaths(dt: DataTransfer): Promise<void> {
+  // Pasted screenshots take the same route as dropped images.
+  function handlePromptPaste(e: ClipboardEvent): void {
+    const cd = e.clipboardData;
+    // Office apps put a picture of copied text beside the text; the text is what was meant.
+    if (!cd?.files.length || cd.getData('text/plain')) return;
+    e.preventDefault();
+    void insertDroppedPaths(cd, 'pasted');
+  }
+  async function insertDroppedPaths(dt: DataTransfer, how: 'dropped' | 'pasted'): Promise<void> {
     const paths = await dataTransferToShellArgs(dt);
     if (!paths) {
-      setError('Could not attach the dropped files.');
+      setError(`Could not attach the ${how} files.`);
       return;
     }
     // Read the caret after resolving: saving a browser image takes a moment to type through.
@@ -829,16 +833,16 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   /** A same-repo PR is checked out on its own head branch; forks get a prefixed branch. */
   const prUsesHeadBranch = () => !!githubPr() && !githubPr()?.isCrossRepository;
 
+  // The real id is random, so `…` stands in for it.
   const branchPreview = () => {
-    const prefix = sanitizeBranchPrefix(branchPrefix());
     const pr = githubPr();
-    if (pr) return `${prefix}/pr-${pr.number}-…`;
-    return `${prefix}/${toBranchName(resolvedName())}`;
+    const name = pr ? `pr-${pr.number}` : resolvedName();
+    return renderBranchName(branchPrefix(), { name, id: '…', date: new Date() });
   };
 
   const branchPrefixConflict = createMemo(() => {
     if (gitIsolation() !== 'worktree' || prUsesHeadBranch()) return null;
-    return findBranchPrefixConflict(branchPrefix(), branches());
+    return findBranchPrefixConflict(branchPreview(), branches());
   });
 
   const branchPrefixError = createMemo(() => {
@@ -983,7 +987,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
       if (branchesError()) return "Couldn't load branches";
       if (!baseBranch()) return 'Select a base branch';
     }
-    if (branchPrefixConflict()) return 'Fix the branch prefix';
+    if (branchPrefixConflict()) return 'Fix the branch name';
     return '';
   };
 
@@ -1020,7 +1024,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
       setError('Teleporting a web session needs Claude Code');
       return;
     }
-    const prefix = sanitizeBranchPrefix(branchPrefix());
+    const prefix = normalizeBranchPattern(branchPrefix());
     const prefixConflict = branchPrefixConflict();
     if (prefixConflict) {
       setError(branchPrefixConflictError(prefixConflict));
@@ -1434,6 +1438,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
               class="input-field"
               value={prompt()}
               onInput={(e) => handlePromptInput(e.currentTarget.value)}
+              onPaste={handlePromptPaste}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
@@ -1441,7 +1446,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                   if (canSubmit()) handleSubmit(e);
                 }
               }}
-              placeholder="What should the agent work on? Drop files or images to add their paths."
+              placeholder="What should the agent work on? Drop or paste files and screenshots to add their paths."
               rows={6}
               style={{
                 background: theme.bgInput,

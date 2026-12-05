@@ -54,6 +54,12 @@ describe('tourMarkdown', () => {
       '**KEY DECISION**\n\n- Edits never touch your checkout\n- One branch per task\n\n<details>',
     );
     expect(markdown).toContain('<summary>Notes</summary>\n\nWorktrees are cheap.\n\n</details>');
+
+    const open = tourMarkdown({ title: 'Tour', cards: [slide], threads: [], openNotes: true });
+    expect(open).toBe(
+      '# Tour\n\n## 1. Each task gets its own working copy\n\n**KEY DECISION**\n\n' +
+        '- Edits never touch your checkout\n- One branch per task\n\n**Notes**\n\nWorktrees are cheap.\n',
+    );
   });
 
   it('renders a comparison as two labelled points and a ref range', () => {

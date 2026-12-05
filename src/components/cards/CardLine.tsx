@@ -68,6 +68,7 @@ export function CardLine(props: CardLineProps) {
         ref={setAnchor}
         type="button"
         class="card-line"
+        data-keeps-task-in-background
         aria-haspopup="dialog"
         aria-expanded={popover.open()}
         onClick={(e) => {

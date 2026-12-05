@@ -26,7 +26,7 @@ const ID = /^suggestion_[a-z0-9]{8}$/;
  * The card is the user's only look at the prompt before it runs, so nothing may
  * hide or reorder text in it, or break out of the bracketed paste that sends it.
  */
-const UNSAFE_TEXT =
+export const UNSAFE_TEXT =
   // eslint-disable-next-line no-control-regex
   /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
 

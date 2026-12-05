@@ -1,6 +1,6 @@
-import { Show, type Resource, createMemo, createResource, createSignal } from 'solid-js';
+import { Show, createEffect, createMemo, createResource, createSignal, on } from 'solid-js';
 import { CandidateRefinement } from './CandidateRefinement';
-import { fetchDocumentAt } from './CompareView';
+import { fetchDocumentAt, loadedDocument } from './CompareView';
 import { DocumentViewer } from './DocumentViewer';
 import { RejectRunButton } from './RejectRunConfirm';
 import { acceptDocumentCandidate, openDocumentCompareModal } from './store';
@@ -10,11 +10,6 @@ import { createRenderedBlocks } from './use-blocks';
 import { errMessage } from '../lib/log';
 import { countLabel } from '../lib/plural';
 import type { DocumentCandidateRecord, DocumentRunRecord } from './types';
-
-/** A resource's value once ready; reading an errored one would throw. */
-function loaded(resource: Resource<string | null>): string | null {
-  return resource.state === 'ready' ? (resource() ?? null) : null;
-}
 
 /**
  * The only proposal of a run, read in the document itself as tracked changes:
@@ -34,8 +29,8 @@ export function InlineReview(props: {
     () => ({ sha: props.candidate.commitSha ?? '', path: props.run.documentPath }),
     ({ sha, path }) => fetchDocumentAt(sha, path),
   );
-  const baseBlocks = createRenderedBlocks(() => loaded(base));
-  const candBlocks = createRenderedBlocks(() => loaded(proposal));
+  const baseBlocks = createRenderedBlocks(() => loadedDocument(base));
+  const candBlocks = createRenderedBlocks(() => loadedDocument(proposal));
   const diff = createMemo(() => diffBlocks(baseBlocks.blocks(), candBlocks.blocks()));
   const changeCount = () => blockHunks(diff()).length;
   // A page keeps its own markup, which cannot hold struck-through base blocks:
@@ -46,6 +41,15 @@ export function InlineReview(props: {
       : trackedBlocks(baseBlocks.blocks(), candBlocks.blocks(), diff()),
   );
   const [accepting, setAccepting] = createSignal(false);
+  const [previewing, setPreviewing] = createSignal(false);
+  // The panel keeps this component when another run opens; that one starts on its changes.
+  createEffect(
+    on(
+      () => props.candidate.id,
+      () => setPreviewing(false),
+      { defer: true },
+    ),
+  );
   // Both sides must have loaded: diffing against a missing base would show the
   // whole proposal as added, and Accept on null content would apply nothing real.
   const ready = () =>
@@ -53,14 +57,15 @@ export function InlineReview(props: {
     !proposal.loading &&
     !base.error &&
     !proposal.error &&
-    typeof loaded(base) === 'string' &&
-    typeof loaded(proposal) === 'string';
+    typeof loadedDocument(base) === 'string' &&
+    typeof loadedDocument(proposal) === 'string';
   const loadError = () => {
     if (base.error || proposal.error) return errMessage(base.error ?? proposal.error);
     if (!base.loading && !proposal.loading && !ready()) return 'The proposal could not be read.';
     return null;
   };
-  const canAccept = () => ready() && props.run.status === 'finished' && !accepting();
+  const rendered = () => ready() && !baseBlocks.rendering() && !candBlocks.rendering();
+  const canAccept = () => rendered() && props.run.status === 'finished' && !accepting();
 
   async function accept() {
     if (!canAccept()) return;
@@ -86,9 +91,15 @@ export function InlineReview(props: {
             ? 'The document moved since this run; re-run it to apply.'
             : (props.candidate.rationale?.summary ?? 'Proposal ready')}
         </span>
-        <Show when={changeCount() > 1}>
-          <span class="docws-inline-review-count">{countLabel(changeCount(), 'change')}</span>
-        </Show>
+        <button
+          type="button"
+          class="docws-btn docws-btn-sm"
+          aria-pressed={previewing()}
+          disabled={!rendered()}
+          onClick={() => setPreviewing((value) => !value)}
+        >
+          {previewing() ? 'Back to changes' : 'Preview result'}
+        </button>
         <button
           type="button"
           class="docws-btn docws-btn-sm docws-btn-primary"
@@ -100,7 +111,11 @@ export function InlineReview(props: {
           }
           onClick={() => void accept()}
         >
-          {accepting() ? 'Applying…' : 'Accept'}
+          {accepting()
+            ? 'Applying…'
+            : rendered() && changeCount() > 0
+              ? `Apply ${countLabel(changeCount(), 'change')}`
+              : 'Apply proposal'}
         </button>
         <RejectRunButton run={props.run} label="Reject" />
         <CandidateRefinement run={props.run} candidate={props.candidate} label="Refine…" />
@@ -128,8 +143,8 @@ export function InlineReview(props: {
         }
       >
         <DocumentViewer
-          blocks={tracked().blocks}
-          changes={tracked().changes}
+          blocks={previewing() ? candBlocks.blocks() : tracked().blocks}
+          changes={previewing() ? undefined : tracked().changes}
           renderKey={`inline-${props.candidate.id}`}
           page={candBlocks.page()}
         />

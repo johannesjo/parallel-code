@@ -101,6 +101,12 @@
   font-weight: 600;
 }
 
+/* Fits "Merge when ready" with room for wider system fonts, so the Finish card's
+   buttons stay put when the label turns into Merge, Merging… or Open Finish. */
+.task-suggestion-actions .finish-request-primary {
+  min-width: 11.5em;
+}
+
 .task-suggestion-actions .task-suggestion-dismiss {
   border-color: transparent;
 }

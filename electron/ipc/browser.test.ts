@@ -71,6 +71,7 @@ function previewSession() {
   return Object.assign(new EventEmitter(), {
     setPermissionRequestHandler: vi.fn(),
     setPermissionCheckHandler: vi.fn(),
+    webRequest: { onBeforeRequest: vi.fn() },
     clearStorageData: vi.fn().mockResolvedValue(undefined),
     clearCache: vi.fn().mockResolvedValue(undefined),
     clearAuthCache: vi.fn().mockResolvedValue(undefined),
@@ -221,16 +222,64 @@ describe('task browser IPC', () => {
     expect(prefs).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false });
     expect(prefs.preload).toContain('browser-preload.cjs');
     const view = mocks.view.mock.results[0].value as ReturnType<typeof guest>;
-    expect(() =>
-      command({ id: 'preview-1', action: 'navigate', url: 'file:///etc/passwd' }),
-    ).toThrow();
+    expect(() => command({ id: 'preview-1', action: 'navigate', url: 'javascript:1' })).toThrow();
     expect(view.webContents.loadURL).not.toHaveBeenCalled();
     const preventDefault = vi.fn();
-    view.webContents.emit('will-navigate', { preventDefault }, 'file:///etc/passwd');
+    view.webContents.emit('will-navigate', { preventDefault }, 'javascript:1');
     expect(preventDefault).toHaveBeenCalled();
     expect(
       view.webContents.setWindowOpenHandler.mock.calls[0][0]({ url: 'https://example.com' }),
     ).toEqual({ action: 'deny' });
+  });
+  it('opens a local file only once the user confirmed it, and never from a web page', async () => {
+    const { command } = fixture();
+    await command({ id: 'preview-1', taskId: 'task-1', action: 'create' });
+    const wc = (mocks.view.mock.results[0].value as ReturnType<typeof guest>).webContents;
+    expect(() =>
+      command({ id: 'preview-1', action: 'navigate', url: '/tmp/site/index.html' }),
+    ).toThrow();
+    expect(wc.loadURL).not.toHaveBeenCalled();
+    command({
+      id: 'preview-1',
+      action: 'navigate',
+      url: '/tmp/site/index.html',
+      confirmedFile: true,
+    });
+    expect(wc.loadURL).toHaveBeenCalledWith('file:///tmp/site/index.html');
+
+    const fromWeb = vi.fn();
+    wc.emit('will-navigate', { preventDefault: fromWeb }, 'file:///etc/passwd');
+    expect(fromWeb).toHaveBeenCalled();
+    const redirect = vi.fn();
+    wc.emit('will-redirect', { preventDefault: redirect }, 'file:///etc/passwd');
+    expect(redirect).toHaveBeenCalled();
+
+    // A confirmed local page may follow its own links to neighbouring files.
+    wc.emit('did-navigate', {}, 'file:///tmp/site/index.html');
+    const fromFile = vi.fn();
+    wc.emit('will-navigate', { preventDefault: fromFile }, 'file:///tmp/site/about.html');
+    expect(fromFile).not.toHaveBeenCalled();
+    const toShare = vi.fn();
+    wc.emit('will-navigate', { preventDefault: toShare }, 'file://attacker.example/share/x.html');
+    expect(toShare).toHaveBeenCalled();
+  });
+  it('refuses network-share files for every request a preview page makes', async () => {
+    const { command } = fixture();
+    await command({ id: 'preview-1', taskId: 'task-1', action: 'create' });
+    const session = mocks.partition.mock.results[0].value as ReturnType<typeof previewSession>;
+    const filter = session.webRequest.onBeforeRequest.mock.calls[0][0] as (
+      details: { url: string },
+      callback: (response: { cancel: boolean }) => void,
+    ) => void;
+    const cancelled = (url: string) => {
+      let cancel: boolean | undefined;
+      filter({ url }, (response) => (cancel = response.cancel));
+      return cancel;
+    };
+    expect(cancelled('file://attacker.example/share/x.png')).toBe(true);
+    expect(cancelled('file:////attacker.example/share/x.png')).toBe(true);
+    expect(cancelled('file:///tmp/site/x.png')).toBe(false);
+    expect(cancelled('https://example.com/x.png')).toBe(false);
   });
   it('reports the final URL after a redirect', async () => {
     const { command, owner } = fixture();

@@ -47,6 +47,8 @@ export interface TerminalQueryResponder {
   snapshot(options?: {
     parsedSoFar?: boolean;
   }): { text: string; bracketedPaste: boolean; alternateScreen: boolean } | null;
+  /** Inspect the screen after output already received, before any later redraw. */
+  readScreenAfterOutput(inspect: (screen: string) => void): void;
   /**
    * The screen and history as ANSI text that redraws them, once everything fed
    * so far is parsed. Null once disposed.
@@ -161,6 +163,15 @@ export function createTerminalQueryResponder(opts: {
         bracketedPaste: term.modes.bracketedPasteMode,
         alternateScreen: buffer.type === 'alternate',
       };
+    },
+    readScreenAfterOutput(inspect) {
+      if (disposed) return;
+      const read = () => {
+        const screen = this.snapshot({ parsedSoFar: true });
+        if (screen) inspect(screen.text);
+      };
+      if (pendingWrites === 0) read();
+      else term.write(new Uint8Array(0), read);
     },
     hasCommandScreen() {
       const buffer = term.buffer.active;

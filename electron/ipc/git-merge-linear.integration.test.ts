@@ -1,5 +1,6 @@
 // Integration test against real git: a plain (non-squash) merge into a base that
-// moved on after the task branched keeps the base's history linear.
+// moved on after the task branched keeps the base's history linear, unless only
+// replaying commit by commit conflicts.
 import { afterEach, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -64,6 +65,23 @@ it('leaves both branches unchanged when the task conflicts with the base', async
 
   expect(git(root, 'rev-parse', 'main')).toBe(mainBefore);
   expect(git(child, 'rev-parse', 'HEAD')).toBe(childBefore);
+  expect(git(child, 'status', '--porcelain')).toBe('');
+  expect(git(root, 'status', '--porcelain')).toBe('');
+});
+
+it('merges in one step when only replaying the task commit by commit conflicts', async () => {
+  // The task's first commit clashes with the base, its second matches it: the
+  // branches agree overall, which is all the Finish dialog's conflict check sees.
+  const { root, child } = fixture({ file: 'base.txt', content: 'main moved on\n' });
+  commit(child, 'base.txt', 'main moved on\n');
+  commit(child, 'task.txt', 'more task work\n');
+
+  await mergeTask(root, 'child', false, null, false, 'main', child);
+
+  expect(git(root, 'show', 'main:base.txt')).toBe('main moved on');
+  expect(git(root, 'show', 'main:task.txt')).toBe('more task work');
+  expect(git(root, 'merge-base', '--is-ancestor', 'child', 'main')).toBe('');
+  expect(git(root, 'rev-list', '--merges', 'main')).not.toBe('');
   expect(git(child, 'status', '--porcelain')).toBe('');
   expect(git(root, 'status', '--porcelain')).toBe('');
 });

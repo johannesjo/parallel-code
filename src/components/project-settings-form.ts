@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { sanitizeBranchPrefix } from '../lib/branch-name';
+import { normalizeBranchPattern } from '../../electron/shared/branch-name';
 import type { ProjectIconId } from '../lib/project-icon';
 import type {
   GitIsolationMode,
@@ -49,7 +49,7 @@ export function createProjectSettingsForm() {
     setColor(p.color);
     setIcon(p.icon);
     setAllowPeerAccess(p.allowPeerAccess === true);
-    setBranchPrefix(sanitizeBranchPrefix(p.branchPrefix ?? 'task'));
+    setBranchPrefix(normalizeBranchPattern(p.branchPrefix ?? 'task'));
     setDeleteBranchOnClose(p.deleteBranchOnClose ?? true);
     setDefaultGitIsolation(p.defaultGitIsolation ?? 'worktree');
     setDefaultBaseBranch(p.defaultBaseBranch ?? '');
@@ -76,7 +76,7 @@ export function createProjectSettingsForm() {
       name: name().trim(),
       color: color(),
       icon: icon(),
-      branchPrefix: sanitizeBranchPrefix(branchPrefix()),
+      branchPrefix: normalizeBranchPattern(branchPrefix()),
       deleteBranchOnClose: deleteBranchOnClose(),
       defaultGitIsolation: defaultGitIsolation(),
       defaultBaseBranch: defaultBaseBranch() || undefined,

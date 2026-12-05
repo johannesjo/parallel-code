@@ -65,7 +65,7 @@ const toolbar = () => document.querySelector<HTMLElement>('.docws-block-actions'
 const isOpen = () => toolbar()?.classList.contains('is-open') === true;
 
 describe('block hover actions', () => {
-  it('floats one toolbar over the hovered block and reports the block picked', () => {
+  it('offers a one-click comment in the margin of the hovered block', () => {
     const { host, onAction, onSelect } = mount();
     // Not in the block: a page element clipping its overflow could hide it there.
     expect(host.querySelector('.docws-block-actions')).toBeNull();
@@ -79,12 +79,10 @@ describe('block hover actions', () => {
     const labels = Array.from(toolbar()?.querySelectorAll('button') ?? []).map((b) =>
       b.getAttribute('aria-label'),
     );
-    expect(labels).toEqual(['Rewrite with AI', 'Add comment', 'Ask about this passage']);
-    expect(toolbar()?.textContent).toContain('Comment');
+    expect(labels).toEqual(['Add comment']);
+    expect(toolbar()?.classList.contains('is-compact')).toBe(true);
     toolbar()?.querySelector<HTMLButtonElement>('[aria-label="Add comment"]')?.click();
-    toolbar()?.querySelector<HTMLButtonElement>('[aria-label="Rewrite with AI"]')?.click();
-    expect(onAction).toHaveBeenNthCalledWith(1, 'note', 1, undefined);
-    expect(onAction).toHaveBeenNthCalledWith(2, 'proposals', 1, undefined);
+    expect(onAction).toHaveBeenCalledExactlyOnceWith('note', 1, undefined);
     expect(onSelect).not.toHaveBeenCalled();
   });
 

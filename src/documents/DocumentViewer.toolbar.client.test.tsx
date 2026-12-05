@@ -70,14 +70,14 @@ describe('the floating block toolbar and the viewer\u2019s hover tracking', () =
     host.querySelector('.docws-content')?.dispatchEvent(new MouseEvent('mouseleave'));
     toolbar?.dispatchEvent(new MouseEvent('mouseenter'));
     toolbar
-      ?.querySelectorAll('.docws-block-action')[1]
+      ?.querySelector('.docws-block-action')
       ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     await new Promise((resolve) => setTimeout(resolve, 150));
 
     expect(toolbar?.classList.contains('is-open')).toBe(true);
   });
 
-  it('keeps offering actions on a hovered block while a comment is open', () => {
+  it('offers a new margin comment on another block while a comment is open', () => {
     const two: DocumentBlock[] = [
       ...blocks,
       { ...blocks[0], index: 1, raw: 'More.\n', html: '<p>More.</p>', startLine: 3, endLine: 3 },
@@ -107,10 +107,10 @@ describe('the floating block toolbar and the viewer\u2019s hover tracking', () =
       .querySelector('[data-block-index="1"] p')
       ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
     expect(toolbar?.classList.contains('is-open')).toBe(true);
-    toolbar?.querySelector<HTMLElement>('[data-kind="question"]')?.click();
+    toolbar?.querySelector<HTMLElement>('[data-kind="note"]')?.click();
 
     // The open comment's passage is block 0; the action is for the hovered block alone.
-    expect(onAction).toHaveBeenCalledWith('question', 1, undefined);
+    expect(onAction).toHaveBeenCalledWith('note', 1, undefined);
   });
 
   it('offers no actions over a block being edited in place', () => {

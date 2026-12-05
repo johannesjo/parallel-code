@@ -13,6 +13,7 @@ import {
 import {
   invalidateAgentActivity,
   observeAgentHook,
+  observeAgentDialogInput,
   onAgentActivityObservation,
   registerAgentLaunch,
   retireAgentLaunch,
@@ -122,11 +123,19 @@ function play(run: Replay, session: RecordedSession, step: SessionStep): string 
       run.reportProgramStatus?.(report);
     markAgentOutput(agentId, new TextEncoder().encode(step.output), TASK_ID);
   } else if ('input' in step) {
-    // The main process's half of a keystroke (pty.ts writeSessionInput), then the renderer's.
+    // The renderer sees the key before it reaches writeSessionInput and the journal.
+    noteAgentTerminalInput(agentId, step.input, () => '');
+    const inDialog = observeAgentDialogInput(
+      agentId,
+      LAUNCH_ID,
+      step.input,
+      session.command === 'codex',
+      (inspect) => inspect(''),
+    );
+    if (inDialog) return null;
     const draft = followTerminalDraft(run.inputPending, step.input);
     if (draft.submitted) invalidateAgentActivity(agentId, LAUNCH_ID);
     run.inputPending = draft.pending;
-    noteAgentTerminalInput(agentId, step.input, () => '');
   } else if ('wait' in step) {
     vi.advanceTimersByTime(step.wait);
   } else {

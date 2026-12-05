@@ -83,7 +83,7 @@ const {
 let sequence = 100;
 function observation(
   overrides: Partial<AgentHookEventPayload> = {},
-): Extract<AgentActivityObservation, { kind: 'hook' }> {
+): AgentActivityObservation & { kind: 'hook' } {
   return {
     ...event(overrides),
     kind: 'hook',
@@ -112,6 +112,8 @@ function hook(payload: Record<string, unknown>): void {
 }
 
 describe('agentHookStatus', () => {
+  const screenWithRows = (lines: Record<number, string>) => () =>
+    Array.from({ length: 24 }, (_, i) => lines[i + 1] ?? '').join('\n');
   /** No dialog on screen: a mouse click can't hit an option. */
   const noScreen = () => '';
 
@@ -205,6 +207,11 @@ describe('agentHookStatus', () => {
       event({ state: 'waiting', event: 'PermissionRequest', prompt: 'permission' }),
     );
     noteAgentTerminalInput('a1', '2', noScreen);
+    expect(getAgentHookStatus('a1')?.state).toBe('waiting');
+    const menu = () => '❯ 1. Yes\n  2. Always allow\n  3. No';
+    noteAgentTerminalInput('a1', '9', menu);
+    expect(getAgentHookStatus('a1')?.state).toBe('waiting');
+    noteAgentTerminalInput('a1', '2', menu);
     expect(getAgentHookStatus('a1')?.state).toBe('working');
   });
 
@@ -245,24 +252,23 @@ describe('agentHookStatus', () => {
 
   it('treats a click on the selected permission option as approval, but not a click elsewhere', () => {
     // Rows as Claude Code 2.1.318 draws its dialog; mouse reports are SGR (1006).
-    const screen: Record<number, string> = {
+    const screen = screenWithRows({
       16: ' Do you want to create notes.txt?',
       17: ' ❯ 1. Yes',
       18: '   2. Yes, and switch to accept edits (auto-approve file edits) (shift+tab)',
       19: '   3. No',
-    };
-    const lineAt = (row: number) => screen[row] ?? '';
+    });
     applyAgentHookEvent(
       event({ state: 'waiting', event: 'PermissionRequest', prompt: 'permission' }),
     );
     // Focusing the terminal or pressing on an option is no answer yet. A click on
     // another option is unverified against real Claude, so it doesn't count either.
-    noteAgentTerminalInput('a1', '\x1b[<0;10;16m', lineAt);
-    noteAgentTerminalInput('a1', '\x1b[<0;6;17M', lineAt);
-    noteAgentTerminalInput('a1', '\x1b[<0;6;18m', lineAt);
+    noteAgentTerminalInput('a1', '\x1b[<0;10;16m', screen);
+    noteAgentTerminalInput('a1', '\x1b[<0;6;17M', screen);
+    noteAgentTerminalInput('a1', '\x1b[<0;6;18m', screen);
     expect(getAgentHookStatus('a1')?.state).toBe('waiting');
 
-    noteAgentTerminalInput('a1', '\x1b[<0;6;17m', lineAt);
+    noteAgentTerminalInput('a1', '\x1b[<0;6;17m', screen);
     expect(getAgentHookStatus('a1')).toMatchObject({
       state: 'working',
       event: 'PermissionAnswered',
@@ -271,18 +277,17 @@ describe('agentHookStatus', () => {
 
   it('ignores a click on a numbered line outside the dialog', () => {
     // Claude's own numbered plan sits above the dialog; it has no selection cursor.
-    const screen: Record<number, string> = {
+    const screen = screenWithRows({
       4: '  1. Add the parser',
       5: '  2. Wire it into the CLI',
       16: ' Do you want to create notes.txt?',
       17: ' ❯ 1. Yes',
       18: '   2. No',
-    };
-    const lineAt = (row: number) => screen[row] ?? '';
+    });
     applyAgentHookEvent(
       event({ state: 'waiting', event: 'PermissionRequest', prompt: 'permission' }),
     );
-    noteAgentTerminalInput('a1', '\x1b[<0;6;5m', lineAt);
+    noteAgentTerminalInput('a1', '\x1b[<0;6;5m', screen);
     expect(getAgentHookStatus('a1')?.state).toBe('waiting');
   });
 
@@ -627,6 +632,27 @@ describe('agentHookStatus', () => {
     applyAgentActivityObservation(current);
     noteAgentTerminalInput('a1', '\r', noScreen);
     applyAgentActivitySnapshot({ sequence: current.sequence, observations: [current] });
+    expect(getAgentHookStatus('a1')).toMatchObject({
+      event: 'PermissionAnswered',
+      source: 'terminal',
+    });
+  });
+
+  it('restores a terminal approval from main and preserves a local interrupt while its echo arrives', () => {
+    applyAgentActivityObservation(
+      observation({ state: 'waiting', event: 'PermissionRequest', prompt: 'permission' }),
+    );
+    noteAgentTerminalInput('a1', '\r', noScreen);
+    noteAgentTerminalInput('a1', '\x1b', noScreen);
+    vi.advanceTimersByTime(100);
+    const answer = { ...observation({ event: 'PermissionAnswered' }), kind: 'terminal' } as const;
+    applyAgentActivityObservation(answer);
+    vi.advanceTimersByTime(500);
+    expect(getAgentHookStatus('a1')?.event).toBe('Interrupt');
+
+    clearAgentHookStatus('a1');
+    const snapshot = { ...answer, sequence: ++sequence };
+    applyAgentActivitySnapshot({ sequence, observations: [snapshot] });
     expect(getAgentHookStatus('a1')).toMatchObject({
       event: 'PermissionAnswered',
       source: 'terminal',

@@ -3,6 +3,7 @@ import { setStore, store } from '../store/core';
 import { IPC } from '../../electron/ipc/channels';
 import { showNotification } from '../store/notification';
 import { closeDocumentWorkspace, initDocumentListeners, openQuickEdit } from './store';
+import { takeEditOnOpen } from './markdown-editing';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({
@@ -74,4 +75,14 @@ it('tells the user about a clash the running sync found', () => {
   dispose();
   vi.unstubAllGlobals();
   expect(showNotification).toHaveBeenCalledWith('kept at /x.conflict.md');
+});
+
+it('opens a quick edit it created ready for typing, and an existing file for reading', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true });
+  await openQuickEdit('/work/app/docs/spec.md');
+  expect(takeEditOnOpen('/data/quick-edits/abc', 'spec.md')).toBe(false);
+  closeDocumentWorkspace();
+  await openQuickEdit('/work/app/docs/spec.md', true);
+  expect(takeEditOnOpen('/data/quick-edits/abc', 'spec.md')).toBe(true);
 });

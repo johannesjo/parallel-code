@@ -80,6 +80,8 @@ module.exports = {
           '^electron/main\\.ts$',
           '^electron/preload\\.cjs$',
           '^electron/mcp/server\\.ts$',
+          // Started as a utility process by path, not imported.
+          '^electron/voice/voice-engine\\.ts$',
           // New subsystem files have no importers until coordinator PRs land
           '^electron/mcp/atomic\\.ts$',
           // Vite ambient env declarations

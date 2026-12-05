@@ -1,5 +1,6 @@
-import { Show, createEffect, createUniqueId, type JSX } from 'solid-js';
+import { Show, createEffect, createUniqueId, useContext, type JSX } from 'solid-js';
 import { Dialog } from './Dialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { DialogFooter } from './DialogFooter';
 import { theme } from '../lib/theme';
 
@@ -27,6 +28,8 @@ interface ConfirmDialogProps {
   zIndex?: number;
   /** Short text at the start of the footer, e.g. why the confirm button is disabled. */
   footerNote?: string;
+  /** The footer note names what to fix before confirming, so it stands out. */
+  footerNoteBlocks?: boolean;
   /** Further buttons between Cancel and the confirm button, e.g. an alternative action. */
   extraActions?: JSX.Element;
   /** When set, takes precedence over the auto-generated title id. */
@@ -41,9 +44,19 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   const generatedTitleId = createUniqueId();
   const useGeneratedId = () => props.labelledBy === undefined;
 
+  const hidden = useContext(DialogsHiddenContext);
+  let autoFocused = false;
+
   // Auto-focus the cancel button (or let Dialog's panel get focus)
   createEffect(() => {
-    if (!props.open) return;
+    if (!props.open) {
+      autoFocused = false;
+      return;
+    }
+    // Hidden with its background task, focus belongs to the task on screen; once
+    // shown it is focused here the first time, after that Dialog restores it.
+    if (hidden() || autoFocused) return;
+    autoFocused = true;
     const focusCancelBtn = props.autoFocusCancel ?? true;
 
     // Blur whatever is focused outside the dialog (e.g. the button that
@@ -102,7 +115,11 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         {props.message}
       </div>
 
-      <DialogFooter note={props.footerNote} style={{ 'padding-top': '4px' }}>
+      <DialogFooter
+        note={props.footerNote}
+        noteBlocks={props.footerNoteBlocks}
+        style={{ 'padding-top': '4px' }}
+      >
         <button
           ref={cancelRef}
           type="button"

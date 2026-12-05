@@ -61,6 +61,7 @@ function renderNotes(notesTask: Task) {
           agentId="agent-1"
           onPlanFullscreen={() => undefined}
           understanding={createUnderstandingTour()}
+          planTour={createUnderstandingTour()}
           onPlanTour={() => undefined}
         />
       ),

@@ -20,6 +20,8 @@ import { delegationRequest } from './delegation';
 import { importWorktreeForAgent } from './agent-import-worktree';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { changeTaskSuggestions } from './task-suggestions';
+import { offerVisualization } from './visualization-offers';
+import { requestFinish } from './finish-requests';
 import { codeProjects, getProject, getProjectPath } from './projects';
 import {
   closeTask,
@@ -126,7 +128,7 @@ function handleGetProjects(req: RendererRequest): void {
 }
 
 /** The agent the desktop New Task dialog preselects: the last one used, else the first. */
-function defaultAgent(): AgentDef | undefined {
+export function defaultAgent(): AgentDef | undefined {
   return store.availableAgents.find((a) => a.id === store.lastAgentId) ?? store.availableAgents[0];
 }
 
@@ -776,6 +778,29 @@ export function startRemoteTaskHandlers(): () => void {
       }
     },
   );
+  const offVisualizationOffer = window.electron.ipcRenderer.on(
+    IPC.MCP_VisualizationOfferRequest,
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const req = data as GetNotesRequest & { offer: unknown };
+      try {
+        reply(req.reqId, true, offerVisualization(req.taskId, req.offer));
+      } catch (error) {
+        reply(req.reqId, false, undefined, errMessage(error));
+      }
+    },
+  );
+  const offFinishRequest = window.electron.ipcRenderer.on(
+    IPC.MCP_FinishRequest,
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const req = data as GetNotesRequest & { input: unknown };
+      void requestFinish(req.taskId, req.input).then(
+        (result) => reply(req.reqId, true, result),
+        (error: unknown) => reply(req.reqId, false, undefined, errMessage(error)),
+      );
+    },
+  );
   const offPublishGitHubList = window.electron.ipcRenderer.on(
     IPC.MCP_PublishGitHubListRequest,
     (data: unknown) => {
@@ -803,6 +828,8 @@ export function startRemoteTaskHandlers(): () => void {
     offPublishPrDraft();
     offPublishFinishItems();
     offTaskSuggestion();
+    offVisualizationOffer();
+    offFinishRequest();
     offPublishGitHubList();
     offProjects();
     offCreate();

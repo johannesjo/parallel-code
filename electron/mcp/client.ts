@@ -10,6 +10,8 @@ import type { CardConfigChange } from '../shared/card-config.js';
 import type { PrDraft } from '../shared/pr-draft.js';
 import type { GitHubCustomList } from '../shared/github-list.js';
 import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
+import type { VisualizationOffer, VisualizationOfferResult } from '../shared/visualization.js';
+import type { FinishRequestInput, FinishRequestResult } from '../shared/finish-request.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
 import { randomUUID } from 'crypto';
@@ -260,6 +262,25 @@ export class MCPClient {
       'POST',
       `/api/task-suggestions/${encodeURIComponent(taskId)}`,
       request,
+    );
+  }
+
+  async offerVisualization(
+    taskId: string,
+    offer: VisualizationOffer,
+  ): Promise<VisualizationOfferResult> {
+    return this.taskOwnerRequest(
+      'POST',
+      `/api/visualizations/${encodeURIComponent(taskId)}`,
+      offer,
+    );
+  }
+
+  async requestFinish(taskId: string, input: FinishRequestInput): Promise<FinishRequestResult> {
+    return this.taskOwnerRequest(
+      'POST',
+      `/api/finish-requests/${encodeURIComponent(taskId)}`,
+      input,
     );
   }
 

@@ -1,5 +1,5 @@
 import { Show, createMemo } from 'solid-js';
-import { activeDocumentPath, openDocumentCompare, reviewableRuns } from './store';
+import { activeDocumentPath, openDocumentCompare, runsAwaitingReview } from './store';
 import { isDocumentAgentWaiting } from './agent-task';
 import { setRailTab } from './workspace-ui';
 
@@ -11,7 +11,7 @@ import { setRailTab } from './workspace-ui';
 export function AttentionLine(props: { projectId: string }) {
   // Runs of other documents are reached from the Runs tab, not announced here.
   const runs = createMemo(() =>
-    reviewableRuns().filter((r) => r.documentPath === activeDocumentPath()),
+    runsAwaitingReview().filter((r) => r.documentPath === activeDocumentPath()),
   );
   const proposals = () =>
     runs().reduce((n, run) => n + run.candidates.filter((c) => c.commitSha).length, 0);

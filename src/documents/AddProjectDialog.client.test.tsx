@@ -5,6 +5,8 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { addDocumentProject, addProject } from '../store/projects';
 import { openDocumentWorkspace, openQuickEdit } from './store';
+import { openDialog } from '../lib/dialog';
+import { takeEditOnOpen } from './markdown-editing';
 import type { DocumentFolderInfo } from './types';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
@@ -13,6 +15,7 @@ vi.mock('../store/projects', () => ({
   addProject: vi.fn(() => 'code-project'),
 }));
 vi.mock('./store', () => ({ openDocumentWorkspace: vi.fn(), openQuickEdit: vi.fn() }));
+vi.mock('../lib/dialog', () => ({ openDialog: vi.fn() }));
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -286,4 +289,51 @@ it('drops a quick edit cancelled during setup and is ready again when reopened',
   finish();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(button('Setting up…')).toBeUndefined();
+});
+
+it('accepts a typed Windows folder and names the project after it', async () => {
+  await openFolder('C:\\Users\\me\\design-notes', { isRepo: true });
+  expect(document.body.textContent).not.toContain('has to be absolute');
+  await vi.waitFor(() => expect(button('Create document')?.disabled).toBe(false));
+  submit('Create document');
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(IPC.PrepareDocumentProject, {
+      projectRoot: 'C:\\Users\\me\\design-notes',
+      documentPath: 'design-notes.md',
+      title: 'design-notes',
+    }),
+  );
+});
+
+it('accepts a network folder picked with Browse', async () => {
+  const picked = '\\\\server\\share\\notes';
+  await openFolder('/tmp/elsewhere', { isRepo: true });
+  vi.mocked(openDialog).mockResolvedValue(picked);
+  button('Browse…')?.click();
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(IPC.InspectDocumentFolder, { projectRoot: picked }),
+  );
+  await vi.waitFor(() => expect(button('Create document')?.disabled).toBe(false));
+  submit('Create document');
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(IPC.PrepareDocumentProject, {
+      projectRoot: picked,
+      documentPath: 'notes.md',
+      title: 'notes',
+    }),
+  );
+});
+
+it('opens a document it created ready for typing', async () => {
+  await open([]);
+  submit('Create document');
+  await vi.waitFor(() => expect(openDocumentWorkspace).toHaveBeenCalled());
+  expect(takeEditOnOpen('/tmp/design-notes', 'design-notes.md')).toBe(true);
+});
+
+it('opens an existing document for reading', async () => {
+  await open([{ path: 'notes.md', committed: true }]);
+  submit();
+  await vi.waitFor(() => expect(openDocumentWorkspace).toHaveBeenCalled());
+  expect(takeEditOnOpen('/tmp/design-notes', 'notes.md')).toBe(false);
 });
