@@ -1594,6 +1594,9 @@ async function refreshTaskGitStatus(
     if (!store.tasks[taskId] || !isCurrentGitRefresh(taskId, version)) return;
     const refreshedAt = Date.now();
     const next: TaskGitStatusSnapshot = {
+      // Optional keys the merge below would otherwise keep from an older snapshot.
+      remote: undefined,
+      remote_divergence: undefined,
       ...status,
       refreshedAt,
       // Solid's setStore MERGES objects at a path instead of replacing them,

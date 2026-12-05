@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { debug as logDebug } from '../log.js';
 import { exec, MAX_BUFFER } from './git-exec.js';
+import { originBranchState } from './git-origin-branch.js';
 import {
   detectDiffBase,
   detectMainBranch,
@@ -749,6 +750,11 @@ export async function getWorktreeStatus(
     return UNREADABLE_WORKTREE_STATUS;
   }
   const { currentBranch, headSha, hasUncommittedChanges } = parseStatusV2(statusOut);
+  // Started now so it overlaps the reads below instead of adding to the poll.
+  const origin =
+    currentBranch && headSha
+      ? originBranchState(worktreePath, currentBranch, headSha)
+      : Promise.resolve(undefined);
 
   // Resolved base branch name, so the frontend can tell "agent switched to a
   // feature branch" (adoptable) apart from "agent is sitting on main" (not).
@@ -794,8 +800,11 @@ export async function getWorktreeStatus(
     }
   }
 
+  const remote = await origin;
   return {
     ...(hasCommitsAhead !== undefined && { has_commits_ahead: hasCommitsAhead }),
+    ...(remote && { remote: remote.state }),
+    ...(remote?.divergence && { remote_divergence: remote.divergence }),
     has_committed_changes: hasCommittedChanges,
     has_uncommitted_changes: hasUncommittedChanges,
     current_branch: currentBranch,

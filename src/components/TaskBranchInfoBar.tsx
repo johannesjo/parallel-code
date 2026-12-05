@@ -9,6 +9,7 @@ import {
 } from '../store/store';
 import { stageFailedChecksPrompt } from '../store/github';
 import { sameDivergence } from '../lib/branch-divergence';
+import { originSync } from '../lib/origin-sync';
 import { badgeStyle, rowChipBox } from '../lib/badgeStyle';
 import { revealItemInDir, openInEditor } from '../lib/shell';
 import { InfoBar } from './InfoBar';
@@ -359,6 +360,25 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
             </span>
           </Show>
         </button>
+        <Show when={originSync(store.taskGitStatus[props.task.id])}>
+          {(sync) => (
+            <span
+              class="task-branch-origin"
+              title={sync().title}
+              style={{
+                ...(sync().tone === 'attention' ? warningChipStyle : rowChipBox),
+                ...(sync().tone !== 'attention' && {
+                  color: sync().tone === 'ok' ? theme.success : theme.fgMuted,
+                }),
+                'flex-shrink': '0',
+                'white-space': 'nowrap',
+                'margin-right': '12px',
+              }}
+            >
+              {sync().text}
+            </span>
+          )}
+        </Show>
       </Show>
       <Show when={isDetached()}>
         <span

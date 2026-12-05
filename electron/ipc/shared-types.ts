@@ -90,6 +90,11 @@ export interface WorktreeStatus {
    *  Absent from older senders and when unreadable. */
   lines_added?: number;
   lines_removed?: number;
+  /** The checked-out branch on origin as of the last fetch or push. Absent
+   *  without an origin, on a detached HEAD, and from older senders. */
+  remote?: RemoteBranchState;
+  /** With `remote: 'differs'`: commits only the branch has, and only origin has. */
+  remote_divergence?: RemoteDivergence;
 }
 
 export type VerificationRunStatus =

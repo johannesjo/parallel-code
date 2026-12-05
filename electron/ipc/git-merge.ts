@@ -13,6 +13,7 @@ import { duplicatesCards, mergeAppBoardEdits } from './kanban-board-merge.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { debug as logDebug } from '../log.js';
 import { exec, MAX_BUFFER } from './git-exec.js';
+import { originBranchState } from './git-origin-branch.js';
 import {
   detectMainBranch,
   detectOneWayDiffRange,
@@ -338,24 +339,17 @@ async function remoteBranchState(
   { state: RemoteBranchState; divergence?: RemoteDivergence; seenAt?: number } | undefined
 > {
   const read = gitReader(worktreePath);
-  const [origin, branch, head] = await Promise.all([
-    read(['config', '--get', 'remote.origin.url']),
+  const [branch, head] = await Promise.all([
     read(['symbolic-ref', '--quiet', '--short', 'HEAD']),
     read(['rev-parse', 'HEAD']),
   ]);
-  if (!origin || !branch || !head) return undefined;
-  const ref = `refs/remotes/origin/${branch}`;
-  const [remote, seenAt] = await Promise.all([
-    read(['rev-parse', '--verify', '--quiet', ref]),
+  if (!branch || !head) return undefined;
+  const [origin, seenAt] = await Promise.all([
+    originBranchState(worktreePath, branch, head),
     remoteSeenAt(worktreePath, branch),
   ]);
-  const seen = seenAt === undefined ? {} : { seenAt };
-  if (!remote) return { state: 'unpushed', ...seen };
-  if (remote === head) return { state: 'pushed', ...seen };
-  const counts = await read(['rev-list', '--left-right', '--count', `${head}...${remote}`]);
-  const [ahead, behind] = (counts ?? '').split(/\s+/).map(Number);
-  const counted = Number.isInteger(ahead) && Number.isInteger(behind);
-  return { state: 'differs', ...seen, ...(counted && { divergence: { ahead, behind } }) };
+  if (!origin) return undefined;
+  return { ...origin, ...(seenAt !== undefined && { seenAt }) };
 }
 
 /**
