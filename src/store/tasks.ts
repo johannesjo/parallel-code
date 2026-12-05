@@ -25,7 +25,12 @@ import { effectiveAgentId } from './agent-select';
 import { saveState } from './persistence';
 import { MAX_PROMPT_HISTORY, promptHistoryOf } from '../lib/prompt-history';
 import type { TeleportTarget } from '../lib/claude-session-url';
-import { setTaskFocusedPanel, shellPanelId, isTaskSectionCollapsed } from './focused-panel';
+import {
+  setTaskFocusedPanel,
+  shellPanelId,
+  isTaskSectionCollapsed,
+  taskSectionCollapseKey,
+} from './focused-panel';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
   isProgramShell,
@@ -1192,6 +1197,9 @@ function addShellToTask(taskId: string, shellId: string): void {
       const task = s.tasks[taskId];
       if (!task) return;
       task.shellAgentIds.push(shellId);
+      // Every spawn path comes through here: reveal a collapsed shell section
+      // before the terminal mounts, or its PTY starts inside display:none.
+      Reflect.deleteProperty(s.panelUserSize, taskSectionCollapseKey(taskId, 'shell-section'));
     }),
   );
 }
@@ -1202,12 +1210,7 @@ function startWorktreeSetup(taskId: string, project: Project | undefined): void 
   if (!script?.trim()) return;
   const shellId = crypto.randomUUID();
   setPendingSetupScript(shellId, script);
-  markAgentSpawned(shellId);
-  setStore(
-    produce((s) => {
-      s.tasks[taskId]?.shellAgentIds.push(shellId);
-    }),
-  );
+  addShellToTask(taskId, shellId);
 }
 
 /** Runs whose start or restart is under way, as `taskId:runId`. */

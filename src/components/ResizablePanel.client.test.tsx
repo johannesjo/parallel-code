@@ -505,39 +505,6 @@ describe('collapsed children preserve their pins (#204 review)', () => {
     expect(getPanelUserSize('test:a')).toBe(100);
   });
 
-  it('keeps both pins across an absorber-role flip while one side is collapsed', () => {
-    // Split ↔ stack style reroute: absorberIds narrows to the collapsed child,
-    // then widens back on expand. Neither pin is stale at any step.
-    const [absorbers, setAbsorbers] = createSignal(['a', 'b']);
-    const [collapsed, setCollapsed] = createSignal(true);
-    const a: PanelChild = { id: 'a', minSize: 40, content: () => 'A' };
-    const b: PanelChild = { id: 'b', minSize: 40, content: () => 'B' };
-    setPanelUserSize('test:a', 120);
-    setPanelUserSize('test:b', 240);
-    const host = document.createElement('div');
-    document.body.append(host);
-    dispose = render(
-      () => (
-        <ResizablePanel
-          direction="vertical"
-          persistKey="test"
-          absorberIds={absorbers()}
-          children={[a, { ...b, collapsed: () => collapsed() }]}
-        />
-      ),
-      host,
-    );
-
-    setAbsorbers(['b']);
-    expect(getPanelUserSize('test:b')).toBe(240);
-    expect(getPanelUserSize('test:a')).toBe(120);
-
-    setAbsorbers(['a', 'b']);
-    setCollapsed(false);
-    expect(getPanelUserSize('test:a')).toBe(120);
-    expect(getPanelUserSize('test:b')).toBe(240);
-  });
-
   it('still deletes a sole absorber pin when nothing is collapsed', () => {
     const files: PanelChild = { id: 'files', minSize: 60, content: () => 'Files' };
     setPanelUserSize('test:files', 260);

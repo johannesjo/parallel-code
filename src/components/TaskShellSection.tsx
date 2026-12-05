@@ -130,27 +130,19 @@ export function TaskShellSection(props: TaskShellSectionProps) {
   const shellCollapsed = () => isTaskSectionCollapsed(props.task.id, 'shell-section');
   // Dispatching a bookmark from the collapsed toolbar must reveal where it
   // runs: the reuse path writes into an existing shell without spawning, so
-  // the growth effect below never fires and the command would run out of
-  // sight. (Spawning paths expand through that effect.)
+  // addShellToTask never sees it and the command would run out of sight.
+  // Spawning paths are revealed by addShellToTask before the terminal mounts.
   const runBookmark = (command: string) => {
     if (shellCollapsed()) setTaskSectionCollapsed(props.task.id, 'shell-section', false);
     runBookmarkInTask(props.task.id, command);
   };
-  // Same reason as runBookmark: the growth effect below re-expands only after
-  // the new TerminalView has mounted, so a spawn initiated while collapsed
-  // would start its PTY inside a display:none row (80×24) and resize a frame
-  // later. Reveal the section synchronously before spawning.
-  const openShell = () => {
-    if (shellCollapsed()) setTaskSectionCollapsed(props.task.id, 'shell-section', false);
-    spawnShellForTask(props.task.id);
-  };
 
-  // A shell spawned while the section is user-collapsed ("Open terminal",
-  // bookmarks, TaskRunButtons) would otherwise start running inside a hidden
-  // row. The first growth past what the user collapsed re-expands it; they can
-  // collapse again if they want it hidden. All shells closing while collapsed
-  // (e.g. the last one exits on its own) clears the flag too, so a shell opened
-  // later never starts hidden behind a stale collapse.
+  // Fallback for a direct shell-list change: spawning paths already reveal the
+  // section in addShellToTask before the terminal mounts, so the first growth
+  // past what the user collapsed only re-expands if some other path pushed a
+  // shell. They can collapse again if they want it hidden. All shells closing
+  // while collapsed (e.g. the last one exits on its own) clears the flag too,
+  // so a shell opened later never starts hidden behind a stale collapse.
   let previousShellCount = untrack(() => props.task.shellAgentIds.length);
   createEffect(() => {
     const count = shellCount();
@@ -279,7 +271,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
               e.preventDefault();
               const idx = shellToolbarIdx();
               if (idx === 0) {
-                openShell();
+                spawnShellForTask(props.task.id);
               } else {
                 const bm = projectBookmarks()[idx - 1];
                 if (bm) runBookmark(bm.command);
@@ -308,7 +300,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
               e.stopPropagation();
               setActiveTask(props.task.id);
               setTaskFocusedPanel(props.task.id, 'shell-toolbar:0');
-              openShell();
+              spawnShellForTask(props.task.id);
             }}
             tabIndex={-1}
             title={`Open terminal (${mod}+Shift+T)`}

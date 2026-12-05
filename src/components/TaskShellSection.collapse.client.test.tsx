@@ -138,16 +138,6 @@ describe('TaskShellSection collapse', () => {
     expect(terminalProps).toHaveLength(1);
   });
 
-  it('reveals the section before spawning from the Open terminal button', () => {
-    // The growth effect expands only after the terminal mounted, so the spawn
-    // must see an expanded section or its PTY starts inside display:none.
-    collapseStoreMock.setPanelUserSize('task:task-1:collapsed:shell-section', 1);
-    const { container } = renderShell(['shell-1']);
-    container.querySelector<HTMLButtonElement>('[aria-label="Open terminal"]')?.click();
-    expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
-    expect(spawnShellForTask).toHaveBeenCalledWith('task-1');
-  });
-
   it('reveals the section before a bookmark reuses an existing shell', () => {
     // The reuse path writes into a shell without growing shellAgentIds, so
     // the growth effect never fires: runBookmark itself must expand first.

@@ -23,6 +23,7 @@ const core = vi.hoisted(() => ({
         availableAgents: unknown[];
         preferUiMode: boolean;
         disableClaudeUiMode: boolean;
+        panelUserSize: Record<string, number>;
       }>
     | undefined,
 }));
@@ -3297,6 +3298,26 @@ describe('run commands', () => {
     await startRunInTask('task-r', web);
     expect(mockTasks['task-r'].shellAgentIds[0]).toBe(other);
     expect(panels['task-r']).toBe('shell:1');
+  });
+
+  it('reveals a collapsed shell section before a spawned shell can mount hidden', () => {
+    // Every spawn path shares addShellToTask, so the reveal must happen there:
+    // the terminal would otherwise start its PTY inside display:none.
+    const harnessStore = core.harness?.store as { panelUserSize: Record<string, number> };
+    harnessStore.panelUserSize['task:task-r:collapsed:shell-section'] = 1;
+
+    spawnShellForTask('task-r');
+
+    expect(harnessStore.panelUserSize['task:task-r:collapsed:shell-section']).toBeUndefined();
+  });
+
+  it('reveals it for Run buttons too, which go through the same add path', async () => {
+    const harnessStore = core.harness?.store as { panelUserSize: Record<string, number> };
+    harnessStore.panelUserSize['task:task-r:collapsed:shell-section'] = 1;
+
+    await startRunInTask('task-r', web);
+
+    expect(harnessStore.panelUserSize['task:task-r:collapsed:shell-section']).toBeUndefined();
   });
 
   it('marks a command that ends on its own as finished, quietly', async () => {

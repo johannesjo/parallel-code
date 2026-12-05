@@ -91,8 +91,6 @@ import {
   openThinkingSpace,
   sendActivePrompt,
   spawnShellForTask,
-  setTaskSectionCollapsed,
-  isTaskSectionCollapsed,
   closeShell,
   clearNotification,
   notificationAction,
@@ -817,13 +815,7 @@ function App() {
       },
       spawnShell: () => {
         const id = store.activeTaskId;
-        if (!id || !listedTask(id)) return;
-        // Reveal the section synchronously: the growth effect would only
-        // expand after the new terminal mounted inside a hidden row.
-        if (isTaskSectionCollapsed(id, 'shell-section')) {
-          setTaskSectionCollapsed(id, 'shell-section', false);
-        }
-        spawnShellForTask(id);
+        if (id && listedTask(id)) spawnShellForTask(id);
       },
       secondOpinion: (e) => {
         const id = store.activeTaskId;
