@@ -457,7 +457,7 @@ describe('collapsed-section grid invariants', () => {
     }
   }
 
-  describe.each([false, true])('%s mode', (split) => {
+  describe.each([false, true])('%s layout', (split) => {
     beforeEach(() => {
       setTask('task-1', { shellAgentIds: ['shell-1'] });
       mockStore.taskSplitMode['task-1'] = split;

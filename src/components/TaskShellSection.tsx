@@ -136,6 +136,14 @@ export function TaskShellSection(props: TaskShellSectionProps) {
     if (shellCollapsed()) setTaskSectionCollapsed(props.task.id, 'shell-section', false);
     runBookmarkInTask(props.task.id, command);
   };
+  // Same reason as runBookmark: the growth effect below re-expands only after
+  // the new TerminalView has mounted, so a spawn initiated while collapsed
+  // would start its PTY inside a display:none row (80×24) and resize a frame
+  // later. Reveal the section synchronously before spawning.
+  const openShell = () => {
+    if (shellCollapsed()) setTaskSectionCollapsed(props.task.id, 'shell-section', false);
+    spawnShellForTask(props.task.id);
+  };
 
   // A shell spawned while the section is user-collapsed ("Open terminal",
   // bookmarks, TaskRunButtons) would otherwise start running inside a hidden
@@ -223,7 +231,9 @@ export function TaskShellSection(props: TaskShellSectionProps) {
           'align-items': 'center',
           'flex-shrink': '0',
           gap: '4px',
-          'padding-left': '5px',
+          // Only the toggle row needs the inset; without shells nothing sits
+          // left of the toolbar, so it keeps main's flush alignment.
+          'padding-left': hasShell() ? '5px' : undefined,
         }}
       >
         {/* Nothing to collapse without shells: hiding the toggle keeps a
@@ -269,7 +279,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
               e.preventDefault();
               const idx = shellToolbarIdx();
               if (idx === 0) {
-                spawnShellForTask(props.task.id);
+                openShell();
               } else {
                 const bm = projectBookmarks()[idx - 1];
                 if (bm) runBookmark(bm.command);
@@ -298,7 +308,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
               e.stopPropagation();
               setActiveTask(props.task.id);
               setTaskFocusedPanel(props.task.id, 'shell-toolbar:0');
-              spawnShellForTask(props.task.id);
+              openShell();
             }}
             tabIndex={-1}
             title={`Open terminal (${mod}+Shift+T)`}

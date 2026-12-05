@@ -6,9 +6,11 @@ import { collapseStoreMock } from './test-helpers/collapse-store-mock';
 import { TaskShellSection } from './TaskShellSection';
 import { setTaskSectionCollapsed, store } from '../store/store';
 
-const { terminalProps, invoke } = vi.hoisted(() => ({
+const { terminalProps, invoke, runBookmarkInTask, spawnShellForTask } = vi.hoisted(() => ({
   terminalProps: [] as Record<string, unknown>[],
   invoke: vi.fn(),
+  runBookmarkInTask: vi.fn(),
+  spawnShellForTask: vi.fn(),
 }));
 
 // Same mock surface as TaskShellSection.client.test.tsx, with the section
@@ -25,9 +27,9 @@ vi.mock('../store/store', async () => {
       shellLayoutOverride: null,
       taskShellAutoLayout: {},
     },
-    getProject: () => ({ terminalBookmarks: [] }),
-    spawnShellForTask: vi.fn(),
-    runBookmarkInTask: vi.fn(),
+    getProject: () => ({ terminalBookmarks: [{ command: 'npm run dev' }] }),
+    spawnShellForTask,
+    runBookmarkInTask,
     updateProject: vi.fn(),
     closeShell: vi.fn(),
     markAgentOutput: vi.fn(),
@@ -134,6 +136,26 @@ describe('TaskShellSection collapse', () => {
     expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
     // CSS-hide instead of unmount: not even one remount across the round-trip.
     expect(terminalProps).toHaveLength(1);
+  });
+
+  it('reveals the section before spawning from the Open terminal button', () => {
+    // The growth effect expands only after the terminal mounted, so the spawn
+    // must see an expanded section or its PTY starts inside display:none.
+    collapseStoreMock.setPanelUserSize('task:task-1:collapsed:shell-section', 1);
+    const { container } = renderShell(['shell-1']);
+    container.querySelector<HTMLButtonElement>('[aria-label="Open terminal"]')?.click();
+    expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
+    expect(spawnShellForTask).toHaveBeenCalledWith('task-1');
+  });
+
+  it('reveals the section before a bookmark reuses an existing shell', () => {
+    // The reuse path writes into a shell without growing shellAgentIds, so
+    // the growth effect never fires: runBookmark itself must expand first.
+    collapseStoreMock.setPanelUserSize('task:task-1:collapsed:shell-section', 1);
+    const { container } = renderShell(['shell-1']);
+    container.querySelectorAll<HTMLButtonElement>('.shell-toolbar-button')[1]?.click();
+    expect(collapseStoreMock.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
+    expect(runBookmarkInTask).toHaveBeenCalledWith('task-1', 'npm run dev');
   });
 
   it('renders no collapse toggle without shells so the flag can never be set', () => {

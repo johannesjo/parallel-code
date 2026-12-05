@@ -140,10 +140,13 @@ export function ResizablePanel(props: ResizablePanelProps) {
 
     // For multi-absorber panels, count how many absorbers are currently pinned.
     // If exactly one is pinned it's asymmetric (stale pixel value), so clear it.
+    // A collapsed absorber's pin is dormant, not part of the live split:
+    // counting it would fake an asymmetric ratio and purge a sibling that is
+    // pinned legitimately (see the deferral below).
     let pinnedAbsorberCount = 0;
     if (absorbers.size > 1) {
       for (const child of props.children) {
-        if (!absorbers.has(child.id)) continue;
+        if (!absorbers.has(child.id) || isCollapsed(child)) continue;
         const key = keyFor(child.id);
         if (key && getPanelUserSize(key) !== undefined) pinnedAbsorberCount++;
       }
@@ -159,9 +162,11 @@ export function ResizablePanel(props: ResizablePanelProps) {
       const noPin = child.noPin?.() === true;
       const isStaleAsymmetric = asymmetricAbsorberPin && absorbers.has(child.id);
       if (!isSoleAbsorber && !noPin && !isStaleAsymmetric) continue;
-      // Temporarily sole because the absorber role rerouted around a
-      // collapsed sibling: the pin becomes a fixed size again on expand.
-      if (isSoleAbsorber && anyCollapsed) continue;
+      // While a sibling is collapsed, both verdicts can be artifacts of the
+      // collapse: a sole absorber because absorberIds rerouted around it, or
+      // an "asymmetric" split because a collapsed absorber's pin was not
+      // counted. Neither pin is stale, so both self-heals wait for expand.
+      if ((isSoleAbsorber || isStaleAsymmetric) && anyCollapsed) continue;
       const key = keyFor(child.id);
       if (key && getPanelUserSize(key) !== undefined) stale.push(key);
     }
