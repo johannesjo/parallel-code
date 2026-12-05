@@ -970,6 +970,30 @@ describe('Super Productivity link persistence', () => {
     expect(store.projects[0].superProductivityGroupTaskId).toBeUndefined();
   });
 
+  it('round-trips the minimum focus time and falls back to 1.5 s for other values', async () => {
+    const state = JSON.parse(stateWith({}, {})) as Record<string, unknown>;
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({ ...state, superProductivityMinFocusMs: 300_000 }),
+    );
+    await loadState();
+    expect(store.superProductivityMinFocusMs).toBe(300_000);
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).superProductivityMinFocusMs).toBe(300_000);
+
+    mockInvoke.mockResolvedValueOnce(JSON.stringify({ ...state, superProductivityMinFocusMs: 7 }));
+    await loadState();
+    expect(store.superProductivityMinFocusMs).toBe(1_500);
+
+    // The default is left out of the saved session.
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const defaultCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(defaultCall[1].json)).not.toHaveProperty('superProductivityMinFocusMs');
+  });
+
   it('drops malformed links from hand-edited state', async () => {
     const def = agentDef();
     mockInvoke.mockResolvedValueOnce(

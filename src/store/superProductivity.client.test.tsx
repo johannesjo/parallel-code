@@ -197,6 +197,7 @@ describe('Super Productivity sync', () => {
       },
     ]);
     setStore('superProductivityGroupTasks', false);
+    setStore('superProductivityMinFocusMs', SETTLE_MS);
     await refreshSpConnection();
     stop = startSuperProductivitySync(windowFocused);
   });
@@ -262,6 +263,91 @@ describe('Super Productivity sync', () => {
     setWindowFocused(false);
     setStore('activeTaskId', 'a');
     await vi.advanceTimersByTimeAsync(100);
+    setWindowFocused(true);
+    await settle(SETTLE_MS);
+    expect(sp.current).toBe(store.tasks.a.superProductivity?.taskId);
+  });
+
+  describe('with a minimum focus time of 3 minutes', () => {
+    const MIN_FOCUS_MS = 180_000;
+    beforeEach(() => setStore('superProductivityMinFocusMs', MIN_FOCUS_MS));
+
+    it('adds a task only once it had that much focus', async () => {
+      addTask('a');
+      setStore('activeTaskId', 'a');
+      await settle(MIN_FOCUS_MS - 1);
+      expect(sp.creates).toHaveLength(0);
+      await settle(1);
+
+      expect(sp.creates.map((c) => c.title)).toEqual(['Task a']);
+      expect(sp.current).toBe(store.tasks.a.superProductivity?.taskId);
+    });
+
+    it('adds up focus time across visits', async () => {
+      addTask('a');
+      addTask('b');
+      setStore('activeTaskId', 'a');
+      await settle(120_000);
+      setStore('activeTaskId', 'b');
+      await settle(10_000);
+      setStore('activeTaskId', 'a');
+      await settle(59_999);
+      expect(sp.creates).toHaveLength(0);
+      await settle(1);
+
+      expect(sp.creates.map((c) => c.title)).toEqual(['Task a']);
+    });
+
+    it('counts only time the window has focus', async () => {
+      addTask('a');
+      setStore('activeTaskId', 'a');
+      await settle(60_000);
+      setWindowFocused(false);
+      await settle(600_000);
+      expect(sp.creates).toHaveLength(0);
+
+      setWindowFocused(true);
+      await settle(119_999);
+      expect(sp.creates).toHaveLength(0);
+      await settle(1);
+      expect(sp.creates.map((c) => c.title)).toEqual(['Task a']);
+    });
+
+    it('switches to a task already in Super Productivity as soon as focus settles', async () => {
+      spTask('sp-a', { title: 'Task a' });
+      addTask('a', { superProductivity: { taskId: 'sp-a', syncedTitle: 'Task a' } });
+      addTask('b');
+      await focus('a');
+      expect(sp.current).toBe('sp-a');
+
+      // A new task leaves the earlier one tracked while it builds up focus.
+      await focus('b');
+      expect(sp.current).toBe('sp-a');
+      expect(sp.creates).toHaveLength(0);
+    });
+
+    it('asks about other work tracked there only once the minimum is reached', async () => {
+      addTask('a');
+      spTask('email', { title: 'Answer email' });
+      sp.current = 'email';
+      setStore('activeTaskId', 'a');
+      await settle(MIN_FOCUS_MS - 1);
+      expect(spBanner()).toBeNull();
+      await settle(1);
+
+      expect(spBanner()?.reason).toBe('other_task');
+      expect(sp.current).toBe('email');
+    });
+  });
+
+  it('tracks a task focused just before leaving the window once you are back on it', async () => {
+    addTask('a');
+    setStore('activeTaskId', 'a');
+    await settle(1_000);
+    setWindowFocused(false);
+    await settle(10_000);
+    expect(sp.creates).toHaveLength(0);
+
     setWindowFocused(true);
     await settle(SETTLE_MS);
     expect(sp.current).toBe(store.tasks.a.superProductivity?.taskId);

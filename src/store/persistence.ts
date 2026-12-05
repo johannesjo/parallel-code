@@ -56,7 +56,11 @@ import { isFeatureHintId } from '../lib/feature-hints';
 import { isShellLayoutMode } from '../lib/shellLayout';
 import { normalizeReasoningProfile } from '../investigation/profiles';
 import { restoreReasoningWorkspaces } from '../investigation/editing';
-import { isValidSpId } from '../../electron/shared/super-productivity';
+import {
+  isValidSpId,
+  SP_FOCUS_SETTLE_MS,
+  SP_MIN_FOCUS_CHOICES_MS,
+} from '../../electron/shared/super-productivity';
 import { parseAgentTourPayload } from '../../electron/shared/agent-tour';
 import {
   DEFAULT_BRIEF_MODEL,
@@ -628,6 +632,10 @@ export async function saveState(): Promise<void> {
     featureHintsEnabled: store.featureHintsEnabled,
     seenFeatureHints: store.seenFeatureHints.length > 0 ? [...store.seenFeatureHints] : undefined,
     superProductivityGroupTasks: store.superProductivityGroupTasks || undefined,
+    superProductivityMinFocusMs:
+      store.superProductivityMinFocusMs !== SP_FOCUS_SETTLE_MS
+        ? store.superProductivityMinFocusMs
+        : undefined,
     taskIdeas:
       store.taskIdeas.length > 0 ? store.taskIdeas.map((idea) => ({ ...idea })) : undefined,
     lastIdeaProjectId: store.lastIdeaProjectId ?? undefined,
@@ -860,6 +868,7 @@ interface LegacyPersistedState {
   keybindingMigrationDismissed?: unknown;
   featureHintsEnabled?: unknown;
   superProductivityGroupTasks?: unknown;
+  superProductivityMinFocusMs?: unknown;
   seenFeatureHints?: unknown;
   taskIdeas?: unknown;
   lastIdeaProjectId?: unknown;
@@ -1337,6 +1346,11 @@ export async function loadState(): Promise<void> {
         ? raw.seenFeatureHints.filter(isFeatureHintId)
         : [];
       s.superProductivityGroupTasks = raw.superProductivityGroupTasks === true;
+      const rawMinFocus = raw.superProductivityMinFocusMs;
+      s.superProductivityMinFocusMs =
+        typeof rawMinFocus === 'number' && SP_MIN_FOCUS_CHOICES_MS.includes(rawMinFocus)
+          ? rawMinFocus
+          : SP_FOCUS_SETTLE_MS;
       s.taskIdeas = restoreTaskIdeas(raw.taskIdeas);
       s.lastIdeaProjectId =
         typeof raw.lastIdeaProjectId === 'string' ? raw.lastIdeaProjectId : null;

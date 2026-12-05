@@ -714,6 +714,7 @@ export interface PersistedState {
   featureHintsEnabled?: boolean;
   seenFeatureHints?: FeatureHintId[];
   superProductivityGroupTasks?: boolean;
+  superProductivityMinFocusMs?: number;
   taskIdeas?: TaskIdea[];
   lastIdeaProjectId?: string | null;
   visualizations?: VizPage[];
@@ -950,6 +951,9 @@ export interface AppStore {
   /** Create Super Productivity tasks under one task per project, so its Today
    *  shows one row per project. Off by default. */
   superProductivityGroupTasks: boolean;
+  /** How long a task must have had focus, added up across visits, before it is
+   *  added to Super Productivity (one of SP_MIN_FOCUS_CHOICES_MS). */
+  superProductivityMinFocusMs: number;
   /** Ideas waiting in the board's Ideas lane, newest first. */
   taskIdeas: TaskIdea[];
   /** The project the last idea went to; the add-idea dialog starts there. */

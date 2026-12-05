@@ -55,6 +55,21 @@ export const SP_MAX_TITLE_LENGTH = 500;
 /** Most task ids one refresh asks about (one GET each, a few at a time). */
 export const SP_MAX_BATCH_IDS = 50;
 
+/** How long focus must rest on a task before it counts — tabbing through
+ *  tasks must not leave a trail of new Super Productivity tasks. Also the
+ *  default minimum focus time. */
+export const SP_FOCUS_SETTLE_MS = 1_500;
+/** The minimum focus times one can pick: how long a task must have had focus,
+ *  added up across visits, before it is added to Super Productivity. */
+export const SP_MIN_FOCUS_CHOICES_MS: readonly number[] = [
+  SP_FOCUS_SETTLE_MS,
+  30_000,
+  60_000,
+  120_000,
+  300_000,
+  600_000,
+];
+
 /** The title Parallel Code sends for a task name — also what title sync compares. */
 export function toSpTitle(name: string): string {
   const title = name.trim();

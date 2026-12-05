@@ -9,6 +9,7 @@ import {
 } from '../../electron/shared/task-name-model';
 import { DEFAULT_REVIEW_MODEL } from '../lib/task-review';
 import { DEFAULT_INDEPENDENT_TASKS_PER_CREATOR } from '../lib/coordinator-limits';
+import { SP_FOCUS_SETTLE_MS } from '../../electron/shared/super-productivity';
 import type { AppStore, UsageState } from './types';
 
 const EMPTY_USAGE: UsageState = {
@@ -129,6 +130,7 @@ export const [store, setStore] = createStore<AppStore>({
   featureHintsEnabled: true,
   seenFeatureHints: [],
   superProductivityGroupTasks: false,
+  superProductivityMinFocusMs: SP_FOCUS_SETTLE_MS,
   taskIdeas: [],
   lastIdeaProjectId: null,
   focusMode: false,

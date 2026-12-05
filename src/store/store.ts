@@ -321,6 +321,7 @@ export {
   listSpProjects,
   setProjectSpMapping,
   setSpGroupTasks,
+  setSpMinFocusMs,
   trackTaskInSp,
   dismissSpBanner,
   armSpCompletion,

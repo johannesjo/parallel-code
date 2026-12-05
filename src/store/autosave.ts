@@ -78,6 +78,7 @@ function structuralSnapshot(): string {
     featureHintsEnabled: store.featureHintsEnabled,
     seenFeatureHints: store.seenFeatureHints,
     superProductivityGroupTasks: store.superProductivityGroupTasks,
+    superProductivityMinFocusMs: store.superProductivityMinFocusMs,
     taskIdeas: store.taskIdeas,
     // A page's text never changes under its id (saveVisualization), so the id stands in for it.
     visualizations: store.visualizations.map((page) => [page.id, page.name, page.grantedDigest]),
