@@ -1059,10 +1059,10 @@ function App() {
         }}
       >
         <Show when={!isMac}>
-          <WindowTitleBar bare={bare()} />
+          <WindowTitleBar bare={bare()} onOpenTaskSwitcher={() => setTaskSwitcherOpen(true)} />
         </Show>
         <Show when={isMac}>
-          <MacTitleBar bare={bare()} />
+          <MacTitleBar bare={bare()} onOpenTaskSwitcher={() => setTaskSwitcherOpen(true)} />
         </Show>
         <Show when={!bare() && !store.keybindingMigrationDismissed}>
           <div
