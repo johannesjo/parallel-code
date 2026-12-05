@@ -303,11 +303,11 @@ it('reports a default-app failure that main returns as a message', async () => {
   );
 });
 
-it('offers a folder open, reveal or copy, and opens it on Cmd/Ctrl+click', () => {
+it('offers a folder open or copy, and opens it on Cmd/Ctrl+click', () => {
   mocks.store.editorCommand = 'code';
   expect(fileLinkKind('/repo/wt/src.d/')).toBe('folder');
   const menu = fileLinkMenu('/repo/wt/src.d/', undefined, context());
-  expect(menu.actions.map((a) => a.label)).toEqual(['Open folder', 'Show in folder', 'Copy path']);
+  expect(menu.actions.map((a) => a.label)).toEqual(['Open folder', 'Copy path']);
   menu.open?.();
   expect(mocks.invoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/repo/wt/src.d/' });
   expect(mocks.openInEditor).not.toHaveBeenCalled();

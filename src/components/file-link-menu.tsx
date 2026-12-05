@@ -254,9 +254,11 @@ export function fileLinkMenu(
     executable: editorItems,
     text: editorItems,
   }[kind];
-  const revealItems = openable
-    ? [{ label: 'Show in folder', icon: () => <FolderIcon size={14} />, run: reveal }]
-    : [];
+  // A folder's "Open folder" already shows it; revealing it in its parent only confuses.
+  const revealItems =
+    openable && kind !== 'folder'
+      ? [{ label: 'Show in folder', icon: () => <FolderIcon size={14} />, run: reveal }]
+      : [];
   const changesItems = openChanges
     ? [
         {
