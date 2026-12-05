@@ -152,16 +152,16 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           description="Show today’s local task and tracked PR merge count when nonzero"
         />
         <SettingsCheckboxRow
-          label="Show usage as used"
-          checked={store.showUsageAsUsed}
-          onChange={setShowUsageAsUsed}
-          description="Fill usage meters as a window is consumed instead of showing what remains"
-        />
-        <SettingsCheckboxRow
           label="Show tips section in sidebar"
           checked={store.showSidebarTips}
           onChange={setShowSidebarTips}
           description="Keyboard shortcut hints at the bottom of the sidebar"
+        />
+        <SettingsCheckboxRow
+          label="Show usage as used"
+          checked={store.showUsageAsUsed}
+          onChange={setShowUsageAsUsed}
+          description="Fill usage meters as a window is consumed instead of showing what remains"
         />
         <SettingsCheckboxRow
           label="Show ownership badges on canvases"
