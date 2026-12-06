@@ -3,6 +3,7 @@ import { app, autoUpdater, BrowserWindow, Menu, ipcMain, screen, session, shell 
 import { buildMenuTemplate } from './menu-template.js';
 import { restoreWindow } from './window-restore.js';
 import { initialWindowBounds } from './window-bounds.js';
+import { windowChromeOptions } from './window-chrome.js';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
@@ -143,20 +144,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     ...initial.bounds,
     icon: getIconPath(),
-    frame: process.platform === 'darwin',
-    // Electron 43+ rounds a frameless window's corners on Linux, which would
-    // clip the square border the renderer draws (`data-window-border`). Linux
-    // only, the one platform where 43 changed the look: Windows 11 already
-    // rounded them, and the macOS window keeps its native frame.
-    roundedCorners: process.platform === 'linux' ? false : undefined,
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : undefined,
-    // Centre the 16px-tall traffic-light buttons on the renderer's 32px
-    // `.mac-titlebar-spacer` row (y + 8 = 16), so they line up with the
-    // workspace controls beside them; x keeps hiddenInset's default inset.
-    // Keep in sync with that row's height (windowChromeTopInset).
-    // shortcut: holds at 100% UI scale only, since webFrame zoom scales the
-    // row but not the native buttons — move them on zoom change if that matters.
-    trafficLightPosition: process.platform === 'darwin' ? { x: 12, y: 8 } : undefined,
+    ...windowChromeOptions(process.platform),
     resizable: true,
     // Paints until the renderer loads, avoiding a white flash. Matches the
     // default Parallel Code background. shortcut: fixed colour, so light-theme users

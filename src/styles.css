@@ -4951,7 +4951,7 @@ html[data-look='islands-light'] .window-title-icon {
 }
 
 /* macOS native titlebar spacer (overlay style). Its height is mirrored by
-   trafficLightPosition in electron/main.ts, which centres the traffic lights
+   trafficLightPosition in electron/window-chrome.ts, which centres the traffic lights
    on this row. */
 .mac-titlebar-spacer {
   padding-left: 90px;
