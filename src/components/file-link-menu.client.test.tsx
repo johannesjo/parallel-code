@@ -19,7 +19,8 @@ vi.mock('../lib/shell', () => ({
 vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke }));
 
 import { IPC } from '../../electron/ipc/channels';
-import { fileLinkKind, fileLinkMenu, isBinaryPath, worktreeRelativePath } from './file-link-menu';
+import { fileLinkKind, isBinaryPath } from '../lib/file-kind';
+import { fileLinkMenu, worktreeRelativePath } from './file-link-menu';
 
 const worktreePath = '/repo/wt';
 function context() {

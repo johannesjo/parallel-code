@@ -2,17 +2,26 @@ import { Show, createContext, createResource, createSignal, useContext, type JSX
 import { IPC } from '../../../electron/ipc/channels';
 import { isImagePath } from '../../../electron/shared/image-file';
 import { invoke } from '../../lib/ipc';
+import { fileLinkKind } from '../../lib/file-kind';
 import { resolveLinkedFile } from '../../lib/linked-files';
 import { errMessage, warn as logWarn } from '../../lib/log';
 import { terminalLinkLine } from '../../lib/terminalLinks';
 import { showNotification, store } from '../../store/store';
-import { ContextMenu, type MenuAction } from '../chat/MoreMenu';
-import { copyPath, fileLinkKind, fileLinkMenu } from '../file-link-menu';
+import { createCardMenu } from '../board/card-menu';
+import type { MenuAction } from '../chat/MoreMenu';
+import {
+  copyPath,
+  fileLinkMenu,
+  worktreeRelativePath,
+  type FileLinkContext,
+} from '../file-link-menu';
 import { CopyIcon, ExternalLinkIcon } from '../icons';
 import { createImageViewer } from '../ImageViewer';
 import { createMarkdownViewer } from '../MarkdownViewerDialog';
-import { menuPointFor } from '../project-menu';
 import type { TerminalLinkAction } from '../TerminalSelectionMenu';
+
+/** The task's changes dialog and side panel, where a link opens as its terminal link would. */
+export type CardLinkPlaces = Pick<FileLinkContext, 'changes' | 'openInSidePanel'>;
 
 /** What a card link points at: a web page, or a file as the item names it. */
 export type CardLinkTarget = { url: string } | { file: string };
@@ -32,8 +41,6 @@ interface CardLinksContext {
 }
 
 const CardLinks = createContext<CardLinksContext>({});
-
-const stop = (event: Event) => event.stopPropagation();
 
 /** A web link: only http(s), which is all main opens. */
 export function cardItemUrl(text: string): string | undefined {
@@ -91,17 +98,19 @@ function asMenuActions(actions: TerminalLinkAction[], then: () => void): MenuAct
  */
 export function CardLinkHost(props: {
   root?: string;
+  places?: CardLinkPlaces;
   /** Runs as a link opens: a popover closes, so its Escape and outside-click don't fight the viewer's. */
   onOpen?: () => void;
   children: JSX.Element;
 }) {
   const images = createImageViewer();
   const markdown = createMarkdownViewer();
-  const [menuAt, setMenuAt] = createSignal<{
-    at: { x: number; y: number };
-    label: string;
-    actions: MenuAction[];
-  }>();
+  // The changed-files list's right-click menu, with a terminal link's entries.
+  const [shownMenu, setShownMenu] = createSignal<{ label: string; actions: MenuAction[] }>();
+  const linkMenu = createCardMenu({
+    label: () => shownMenu()?.label ?? '',
+    items: () => shownMenu()?.actions ?? [],
+  });
   const opened = () => props.onOpen?.();
   const withOpen = (open: (() => void) | undefined) => open && thenRun(opened, open);
   const menu = (target: CardLinkTarget): LinkMenu => {
@@ -135,9 +144,15 @@ export function CardLinkHost(props: {
       worktreePath: props.root ?? '',
       openDialog: markdown.show,
       openImage: images.show,
+      changes: props.places?.changes,
+      openInSidePanel: props.places?.openInSidePanel,
     });
+    const relative = props.root ? worktreeRelativePath(props.root, filePath) : undefined;
+    // A changed file opens its diff, as a terminal link does; an image still opens in the viewer.
+    const showsDiff =
+      !!relative && fileLinkKind(filePath) !== 'binary' && !!props.places?.changes?.has(relative);
     return {
-      open: opensInPlace(filePath) ? withOpen(links.open) : undefined,
+      open: showsDiff || opensInPlace(filePath) ? withOpen(links.open) : undefined,
       actions: asMenuActions(links.actions, opened),
     };
   };
@@ -154,31 +169,15 @@ export function CardLinkHost(props: {
         },
         menu,
         showMenu: (event, label, actions) => {
-          event.preventDefault();
-          setMenuAt({
-            at: menuPointFor(event, event.currentTarget as Element | null),
-            label,
-            actions,
-          });
+          setShownMenu({ label, actions });
+          linkMenu.onContextMenu(event);
         },
       }}
     >
       {props.children}
       {images.view()}
       {markdown.view()}
-      {/* Solid forwards delegated events from portals to the DOM around them; keep menu clicks here. */}
-      <div style={{ display: 'contents' }} onClick={stop} onKeyDown={stop} onContextMenu={stop}>
-        <Show when={menuAt()}>
-          {(open) => (
-            <ContextMenu
-              items={open().actions}
-              at={open().at}
-              label={open().label}
-              onClose={() => setMenuAt(undefined)}
-            />
-          )}
-        </Show>
-      </div>
+      <linkMenu.Menu />
     </CardLinks.Provider>
   );
 }

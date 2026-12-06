@@ -33,7 +33,7 @@ import {
 } from './CommitNavBar';
 import type { UnderstandingTourState } from '../lib/create-understanding-tour';
 import { TourHint } from './understanding/TourHint';
-import { isBinaryPath } from './file-link-menu';
+import { isBinaryPath } from '../lib/file-kind';
 import { changedFileMenuItems } from './changed-file-menu';
 import { createCardMenu } from './board/card-menu';
 import type { ChangedFile, CoverageFileSummary, CoverageSummary, NestedRepo } from '../ipc/types';

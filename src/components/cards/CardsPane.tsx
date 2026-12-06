@@ -6,7 +6,7 @@ import { sf } from '../../lib/fontScale';
 import { IconButton } from '../IconButton';
 import { PencilIcon } from '../icons';
 import { CardView, inRunOn } from './CardView';
-import { CardLinkHost } from './CardLinks';
+import { CardLinkHost, type CardLinkPlaces } from './CardLinks';
 import { UpdateCardsButton, createNow } from './CardsPopover';
 import './cards.css';
 
@@ -28,7 +28,7 @@ export function CardsPaneFrame(props: { actions: JSX.Element; children: JSX.Elem
  * The task's cards, edge to edge like the panes below them: the split view's pane above the changed
  * files, where the stacked view has its card line and popover instead.
  */
-export function CardsPane(props: { task: Task }) {
+export function CardsPane(props: { task: Task; linkPlaces?: CardLinkPlaces }) {
   const now = createNow();
   // Display order, not urgency first as in the popover: a pane that stays on
   // screen must not reshuffle as values change.
@@ -48,7 +48,7 @@ export function CardsPane(props: { task: Task }) {
       }
     >
       {/* Only an unrated Confidence card or cards set to hide until they have values can leave the list empty. */}
-      <CardLinkHost root={props.task.worktreePath}>
+      <CardLinkHost root={props.task.worktreePath} places={props.linkPlaces}>
         <For each={shown()} fallback={<p class="cards-pane-empty">Cards fill in as you work</p>}>
           {(card) => <CardView card={card} task={props.task} now={now()} />}
         </For>

@@ -55,12 +55,12 @@ describe('collectTaskLinks', () => {
     mockHook.reply = 'Screenshot at /wt/shots/header.png, see https://example.com/spec.';
     collectTaskLinks('t1');
     sendPrompt('again');
-    mockHook.reply = 'Fixed src/header.ts:12; shots/header.png still applies.';
+    mockHook.reply = 'Wrote docs/header.md:12; shots/header.png still applies.';
     collectTaskLinks('t1');
     expect(links()).toEqual({
       type: 'items',
       items: [
-        { text: 'src/header.ts', severity: 'info', file: 'src/header.ts', turn: 2 },
+        { text: 'docs/header.md', severity: 'info', file: 'docs/header.md', turn: 2 },
         { text: 'shots/header.png', severity: 'info', file: 'shots/header.png', turn: 1 },
         { text: 'https://example.com/spec', severity: 'info', turn: 1 },
       ],

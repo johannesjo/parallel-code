@@ -4,7 +4,7 @@ import { cardTaskState, enabledCards, store } from '../../store/store';
 import type { Task } from '../../store/types';
 import { createPopover } from '../create-popover';
 import { DisclosureChevronIcon } from '../icons';
-import { CardLinkHost } from './CardLinks';
+import { CardLinkHost, type CardLinkPlaces } from './CardLinks';
 import { CardsPopover } from './CardsPopover';
 import { revealCard } from './flash';
 import './cards.css';
@@ -15,6 +15,8 @@ export interface CardLineHandle {
 }
 
 interface CardLineProps {
+  /** Where card links open besides their viewers: the task's changes and side panel. */
+  linkPlaces?: CardLinkPlaces;
   task: Task;
   onHandle?: (handle: CardLineHandle) => void;
   onWalkThrough?: () => void;
@@ -92,7 +94,11 @@ export function CardLine(props: CardLineProps) {
         </Show>
         <DisclosureChevronIcon size={14} class="card-line-chevron" />
       </button>
-      <CardLinkHost root={props.task.worktreePath} onOpen={() => popover.setShown(false)}>
+      <CardLinkHost
+        root={props.task.worktreePath}
+        places={props.linkPlaces}
+        onOpen={() => popover.setShown(false)}
+      >
         <CardsPopover
           task={props.task}
           open={popover.open()}

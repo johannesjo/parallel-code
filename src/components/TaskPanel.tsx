@@ -503,6 +503,13 @@ function TaskPanelBody(props: TaskPanelProps) {
           has: (path) => changedFiles().some((file) => file.path === path),
           open: openChangedFile,
         };
+  // Card links open where the task's terminal links do.
+  const cardLinkPlaces = {
+    get changes() {
+      return changesLink();
+    },
+    openInSidePanel,
+  };
   /**
    * An agent's finished tour can also play on a page of its own cards; a saved
    * tour stays a record, read as cards.
@@ -975,7 +982,7 @@ function TaskPanelBody(props: TaskPanelProps) {
         ? CARDS_PANEL_AUTO_MAX_WITH_SHELLS
         : CARDS_PANEL_AUTO_MAX;
     },
-    content: () => <CardsPane task={props.task} />,
+    content: () => <CardsPane task={props.task} linkPlaces={cardLinkPlaces} />,
   };
 
   // Stack-mode row containing notes (absorbs horizontally) and changed files.
@@ -1167,6 +1174,7 @@ function TaskPanelBody(props: TaskPanelProps) {
           <div style={{ flex: '0 0 28px', overflow: 'hidden' }}>
             <CardLine
               task={props.task}
+              linkPlaces={cardLinkPlaces}
               onHandle={(handle) => (cardLineHandle = handle)}
               onWalkThrough={openOrGenerateTour}
               walkThroughDisabled={changedFileCount() === 0}

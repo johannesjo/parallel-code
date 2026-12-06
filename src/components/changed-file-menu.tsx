@@ -3,7 +3,8 @@ import { editAsDocument } from '../documents/store';
 import { openFileInEditor, revealItemInDir } from '../lib/shell';
 import { store } from '../store/store';
 import type { MoreMenuItem } from './chat/MoreMenu';
-import { copyPath, fileLinkKind, notifyOnFailure, openWithDefaultApp } from './file-link-menu';
+import { fileLinkKind } from '../lib/file-kind';
+import { copyPath, notifyOnFailure, openWithDefaultApp } from './file-link-menu';
 import {
   CopyIcon,
   DiffIcon,

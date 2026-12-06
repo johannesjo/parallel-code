@@ -7,29 +7,46 @@ const texts = (reply: string) => linkItems(reply, ROOT).map((item) => item.text)
 describe('linkItems', () => {
   it('finds relative, absolute and home paths, with worktree paths shown relative', () => {
     const reply = [
-      'Saved the screenshot to e2e/out/home.png and edited src/app.ts:42.',
+      'Saved the screenshot to e2e/out/home.png and wrote docs/plan.md:42.',
       'Also see /work/task/docs/notes.md and ~/Downloads/before.jpg.',
     ].join('\n');
     expect(linkItems(reply, ROOT)).toEqual([
       { text: 'e2e/out/home.png', severity: 'info', file: 'e2e/out/home.png' },
-      { text: 'src/app.ts', severity: 'info', file: 'src/app.ts' },
+      { text: 'docs/plan.md', severity: 'info', file: 'docs/plan.md' },
       { text: 'docs/notes.md', severity: 'info', file: 'docs/notes.md' },
       { text: '~/Downloads/before.jpg', severity: 'info', file: '~/Downloads/before.jpg' },
     ]);
   });
 
+  it('leaves out code inside the project, which the changes list already shows', () => {
+    const reply = [
+      'Edited src/app.ts:42, scripts/deploy.sh and /work/task/config.json.',
+      'Wrote docs/plan.md, out/report.pdf and /tmp/repro.py.',
+    ].join('\n');
+    expect(texts(reply)).toEqual(['docs/plan.md', 'out/report.pdf', '/tmp/repro.py']);
+  });
+
+  it('keeps plain text and data the agent wrote, and code outside the project', () => {
+    expect(texts('See out/results.csv, notes.txt, logs/run.log, ../lib/a.ts and ~/x.ts.')).toEqual([
+      'out/results.csv',
+      'logs/run.log',
+      '../lib/a.ts',
+      '~/x.ts',
+    ]);
+  });
+
   it('lists web links in place, without a file', () => {
-    const reply = 'Opened PR https://github.com/o/r/pull/7 after editing src/a.ts.';
+    const reply = 'Opened PR https://github.com/o/r/pull/7 after writing out/a.pdf.';
     expect(linkItems(reply, ROOT)).toEqual([
       { text: 'https://github.com/o/r/pull/7', severity: 'info' },
-      { text: 'src/a.ts', severity: 'info', file: 'src/a.ts' },
+      { text: 'out/a.pdf', severity: 'info', file: 'out/a.pdf' },
     ]);
   });
 
   it('reads paths inside Markdown links and code spans', () => {
-    expect(texts('See [the shot](./shots/a.png) and `src/b.ts`.')).toEqual([
+    expect(texts('See [the shot](./shots/a.png) and `docs/b.md`.')).toEqual([
       'shots/a.png',
-      'src/b.ts',
+      'docs/b.md',
     ]);
   });
 
@@ -38,7 +55,7 @@ describe('linkItems', () => {
   });
 
   it('lists a file once, whatever line it cites', () => {
-    expect(texts('src/a.ts:3 then src/a.ts:9 and ./src/a.ts')).toEqual(['src/a.ts']);
+    expect(texts('docs/a.md:3 then docs/a.md:9 and ./docs/a.md')).toEqual(['docs/a.md']);
   });
 
   it('leaves prose with slashes and network paths out', () => {
@@ -48,11 +65,11 @@ describe('linkItems', () => {
   });
 
   it('leaves out a link cut off where a long reply was clipped', () => {
-    expect(texts('Edited src/a.ts and src/components/CardImage.t…')).toEqual(['src/a.ts']);
+    expect(texts('Saved shots/a.png and shots/before-and-after.p…')).toEqual(['shots/a.png']);
   });
 
   it('keeps at most twenty links', () => {
-    const reply = Array.from({ length: 25 }, (_, i) => `src/f${i}.ts`).join(' ');
+    const reply = Array.from({ length: 25 }, (_, i) => `shots/f${i}.png`).join(' ');
     expect(linkItems(reply, ROOT)).toHaveLength(20);
   });
 });

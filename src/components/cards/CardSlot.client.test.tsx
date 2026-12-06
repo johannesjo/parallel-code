@@ -350,6 +350,30 @@ describe('CardSlot links', () => {
     });
   });
 
+  it('opens a changed file in its diff, with the side panel in the menu, as the terminal does', () => {
+    const openDiff = vi.fn();
+    const openInSidePanel = vi.fn();
+    const places = {
+      changes: { has: (path: string) => path === 'src/app.ts', open: openDiff },
+      openInSidePanel,
+    };
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt" places={places}>
+          {linkItems([
+            { text: 'Guard', file: 'src/app.ts:42' },
+            { text: 'docs/a.md', file: 'docs/a.md' },
+          ])}
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    link('src/app.ts:42')?.click();
+    expect(openDiff).toHaveBeenCalledWith('src/app.ts');
+    rightClick('docs/a.md');
+    expect(menuLabels()).toContain('Open in side panel');
+  });
+
   it('never runs a script on click, even with an editor set', () => {
     setStore('editorCommand', 'code');
     mockInvoke.mockResolvedValue('');

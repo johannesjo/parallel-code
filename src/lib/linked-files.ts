@@ -5,6 +5,7 @@
  */
 
 import { SLOT_LIMITS, type CardItem } from './card-slots';
+import { fileLinkKind } from './file-kind';
 import { matchLinkTargets, terminalLinkFilePath } from './terminalLinks';
 
 /**
@@ -14,6 +15,22 @@ import { matchLinkTargets, terminalLinkFilePath } from './terminalLinks';
 const NETWORK_PATH = /^(\/\/|\\\\)/;
 /** A file name ends in a letter-led extension; `Next.js/React` or `5.00/month` is prose. */
 const FILE_NAME = /\.[A-Za-z][\w-]*$/;
+
+/** A path that starts at a root, the home folder or a drive; anything else is the worktree's. */
+const ROOTED = /^(\/|~\/|[A-Za-z]:[\\/])/;
+
+/** Plain text and data an agent writes as output, not code: a report, a table, a log. */
+const OUTPUT_FILE = /\.(txt|csv|tsv|log)$/i;
+
+/**
+ * Code in the project is left out: the changes list already shows what was
+ * edited, and source links would crowd out the screenshots and docs.
+ */
+function isProjectCode(shown: string): boolean {
+  const kind = fileLinkKind(shown);
+  const code = kind === 'executable' || (kind === 'text' && !OUTPUT_FILE.test(shown));
+  return code && !ROOTED.test(shown) && !shown.startsWith('../');
+}
 
 /** `./a/b` and `a/b` name the same file. */
 function normalize(path: string): string {
@@ -42,6 +59,7 @@ export function linkItems(reply: string, root: string | undefined): CardItem[] {
       if (kind === 'path' && text.endsWith('/')) continue;
       const target = kind === 'url' ? text : shownPath(text, root);
       if (kind === 'path' && (NETWORK_PATH.test(target) || !FILE_NAME.test(target))) continue;
+      if (kind === 'path' && isProjectCode(target)) continue;
       // shortcut: an over-long link is skipped, not clipped — a clipped one would point nowhere
       if (seen.has(target) || target.length > SLOT_LIMITS.itemText) continue;
       seen.add(target);
@@ -64,6 +82,6 @@ export function linkItems(reply: string, root: string | undefined): CardItem[] {
 export function resolveLinkedFile(path: string, root: string | undefined): string | undefined {
   const file = terminalLinkFilePath(path);
   if (NETWORK_PATH.test(file)) return undefined;
-  if (/^(\/|~\/|[A-Za-z]:[\\/])/.test(file)) return file;
+  if (ROOTED.test(file)) return file;
   return root ? `${root}/${normalize(file)}` : undefined;
 }
