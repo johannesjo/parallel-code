@@ -1685,6 +1685,13 @@ html[data-look='islands-dark'] .island-header-active {
   box-shadow: inset 0 2px 0 var(--accent);
 }
 
+/* Focus mode shows a single task, so there is nothing for the marker to pick out. */
+html:is([data-look='islands-dark'], [data-look='noir'])
+  .task-column.focus-mode
+  .task-title-bar[data-active='true'] {
+  box-shadow: none;
+}
+
 html[data-look^='islands-'] .tiling-layout-strip > .resize-handle-h {
   margin: 0 -3px;
   position: relative;
