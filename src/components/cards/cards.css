@@ -305,6 +305,22 @@ li[data-state='warn'] .slot-mark {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Links read as the text they are, a routine action: no accent, underline on hover.
+   Before the file line, whose smaller muted type wins where both apply. */
+.slot-item-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.slot-item-link:hover,
+.slot-item-link:focus-visible {
+  text-decoration: underline;
+}
 .slot-item-file {
   display: block;
   font-family: var(--font-mono);
@@ -316,8 +332,8 @@ li[data-state='warn'] .slot-mark {
   font-size: 11px;
   color: var(--fg-muted);
 }
-/* Sized to read a screenshot at a glance; the full image opens in the viewer. */
-/* A fixed height, set before the image loads, so the rows below stay put. */
+/* Sized to read a screenshot at a glance; the full image opens in the viewer.
+   A fixed height, set before the image loads, so the rows below stay put. */
 .slot-item-preview {
   display: flex;
   align-items: center;

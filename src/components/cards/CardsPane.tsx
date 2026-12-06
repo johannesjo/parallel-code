@@ -6,7 +6,7 @@ import { sf } from '../../lib/fontScale';
 import { IconButton } from '../IconButton';
 import { PencilIcon } from '../icons';
 import { CardView, inRunOn } from './CardView';
-import { CardImageViewer } from './CardImage';
+import { CardLinkHost } from './CardLinks';
 import { UpdateCardsButton, createNow } from './CardsPopover';
 import './cards.css';
 
@@ -48,11 +48,11 @@ export function CardsPane(props: { task: Task }) {
       }
     >
       {/* Only an unrated Confidence card or cards set to hide until they have values can leave the list empty. */}
-      <CardImageViewer root={props.task.worktreePath}>
+      <CardLinkHost root={props.task.worktreePath}>
         <For each={shown()} fallback={<p class="cards-pane-empty">Cards fill in as you work</p>}>
           {(card) => <CardView card={card} task={props.task} now={now()} />}
         </For>
-      </CardImageViewer>
+      </CardLinkHost>
     </CardsPaneFrame>
   );
 }

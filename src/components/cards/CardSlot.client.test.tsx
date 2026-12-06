@@ -3,16 +3,29 @@ import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SlotValue } from '../../lib/card-slots';
 import { IPC } from '../../../electron/ipc/channels';
-import { CardImageViewer } from './CardImage';
+import { CardLinkHost } from './CardLinks';
+import { setStore } from '../../store/core';
 import { CardSlot } from './CardSlot';
 
-const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
+const { mockInvoke, mockOpenInEditor, mockOpenFileInEditor } = vi.hoisted(() => ({
+  mockInvoke: vi.fn(),
+  mockOpenInEditor: vi.fn(() => Promise.resolve()),
+  mockOpenFileInEditor: vi.fn(() => Promise.resolve()),
+}));
 vi.mock('../../lib/ipc', () => ({ invoke: mockInvoke }));
+vi.mock('../../lib/shell', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/shell')>()),
+  openInEditor: mockOpenInEditor,
+  openFileInEditor: mockOpenFileInEditor,
+}));
 
 let dispose: (() => void) | undefined;
 
 afterEach(() => {
   mockInvoke.mockReset();
+  mockOpenInEditor.mockClear();
+  mockOpenFileInEditor.mockClear();
+  setStore('editorCommand', '');
   vi.restoreAllMocks();
   dispose?.();
   document.body.replaceChildren();
@@ -190,12 +203,12 @@ describe('CardSlot image previews', () => {
     ];
     dispose = render(
       () => (
-        <CardImageViewer root="/wt" onOpen={onOpen}>
+        <CardLinkHost root="/wt" onOpen={onOpen}>
           <CardSlot
             slot={{ id: 'links', type: 'items', label: 'Links' }}
             value={{ type: 'items', items }}
           />
-        </CardImageViewer>
+        </CardLinkHost>
       ),
       document.body,
     );
@@ -234,6 +247,151 @@ describe('CardSlot image previews', () => {
     expect(document.body.querySelector('.slot-item-preview')).not.toBeNull();
     await vi.waitFor(() => expect(document.body.querySelector('.slot-item-preview')).toBeNull());
     expect(document.body.querySelector('.slot-item-file')?.textContent).toBe('/tmp/gone.png');
+  });
+});
+
+describe('CardSlot links', () => {
+  const linkItems = (items: { text: string; file?: string }[]) => (
+    <CardSlot
+      slot={{ id: 'links', type: 'items', label: 'Links' }}
+      value={{ type: 'items', items: items.map((item) => ({ ...item, severity: 'info' })) }}
+    />
+  );
+  const link = (text: string) =>
+    [...document.body.querySelectorAll<HTMLButtonElement>('.slot-item-link')].find(
+      (el) => el.textContent === text,
+    );
+  const menuLabels = () =>
+    [...document.body.querySelectorAll('[role="menu"] [role="menuitem"]')].map((el) =>
+      el.textContent?.trim(),
+    );
+
+  it('opens a web link in the browser, and offers it with a copy on right-click', () => {
+    mockInvoke.mockResolvedValue(undefined);
+    const onOpen = vi.fn();
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt" onOpen={onOpen}>
+          {linkItems([{ text: 'https://example.com/spec' }])}
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    link('https://example.com/spec')?.click();
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.ShellOpenExternal, {
+      url: 'https://example.com/spec',
+    });
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    link('https://example.com/spec')?.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }),
+    );
+    expect(menuLabels()).toEqual(['Open in browser', 'Copy link']);
+  });
+
+  const rightClick = (text: string) =>
+    link(text)?.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }),
+    );
+
+  it('offers a worktree file the terminal link menu, on click too when only its default app opens it', () => {
+    setStore('editorCommand', '');
+    mockInvoke.mockResolvedValue('');
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt">
+          {linkItems([{ text: 'src/app.ts', file: 'src/app.ts' }])}
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    rightClick('src/app.ts');
+    expect(menuLabels()).toEqual(['Open with default app', 'Show in folder', 'Copy path']);
+    document.body
+      .querySelector<HTMLElement>('[role="menu"]')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    // An agent names the file; one click must not hand it to whatever app runs it.
+    link('src/app.ts')?.click();
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.OpenPath, expect.anything());
+    expect(menuLabels()).toEqual(['Open with default app', 'Show in folder', 'Copy path']);
+  });
+
+  it('opens a source file in the editor on click, when one is set', () => {
+    setStore('editorCommand', 'code');
+    const onOpen = vi.fn();
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt" onOpen={onOpen}>
+          {linkItems([{ text: 'src/app.ts', file: 'src/app.ts' }])}
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    link('src/app.ts')?.click();
+    expect(mockOpenInEditor).toHaveBeenCalledWith('code', '/wt/src/app.ts');
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it('jumps to the line a key-line link names', () => {
+    setStore('editorCommand', 'code');
+    mockInvoke.mockResolvedValue('');
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt">
+          {linkItems([{ text: 'Guard', file: 'src/app.ts:42' }])}
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    link('src/app.ts:42')?.click();
+    expect(mockOpenFileInEditor).toHaveBeenCalledWith('/wt', 'src/app.ts', {
+      line: 42,
+      editorCommand: 'code',
+    });
+  });
+
+  it('never runs a script on click, even with an editor set', () => {
+    setStore('editorCommand', 'code');
+    mockInvoke.mockResolvedValue('');
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt">
+          {linkItems([{ text: 'deploy.sh', file: 'deploy.sh' }])}
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    link('deploy.sh')?.click();
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(mockOpenInEditor).not.toHaveBeenCalled();
+    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+  });
+
+  it('opens an image in the viewer on click', () => {
+    mockInvoke.mockResolvedValue('data:image/png;base64,AA==');
+    const onOpen = vi.fn();
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt" onOpen={onOpen}>
+          {linkItems([{ text: 'shots/a.png', file: 'shots/a.png' }])}
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    link('shots/a.png')?.click();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it('stays plain text where the card has no task, as in the settings preview', () => {
+    dispose = render(
+      () => linkItems([{ text: 'https://example.com' }, { text: 'src/a.ts', file: 'src/a.ts' }]),
+      document.body,
+    );
+    expect(document.body.querySelector('.slot-item-link')).toBeNull();
+    expect(document.body.querySelector('.slot-list')?.textContent).toContain('src/a.ts');
   });
 });
 

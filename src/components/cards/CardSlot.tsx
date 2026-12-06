@@ -1,7 +1,7 @@
 import { For, Show, createMemo, createSignal, onCleanup, type JSX } from 'solid-js';
 import type { ChecklistState, SlotDefinition, SlotValue, StatusState } from '../../lib/card-slots';
 import { isEmptyList, slotWarns } from '../../lib/card-display';
-import { CardImagePreview } from './CardImage';
+import { CardImagePreview, CardLink, cardItemUrl } from './CardLinks';
 import { ConfidenceScores } from './ConfidenceScores';
 import { errMessage, warn as logWarn } from '../../lib/log';
 import { createFlashOnChange } from './flash';
@@ -55,6 +55,23 @@ function TextBlock(props: { text: string }) {
   );
 }
 
+/** An item that is a web link, or names its own file, opens it. */
+function ItemText(props: { text: string; file?: string }) {
+  const url = () => cardItemUrl(props.text);
+  return (
+    <Show
+      when={url()}
+      fallback={
+        <Show when={props.file === props.text} fallback={props.text}>
+          <CardLink target={{ file: props.text }}>{props.text}</CardLink>
+        </Show>
+      }
+    >
+      {(href) => <CardLink target={{ url: href() }}>{props.text}</CardLink>}
+    </Show>
+  );
+}
+
 function ItemsList(props: { value: Extract<SlotValue, { type: 'items' }>; addUp?: boolean }) {
   const [all, setAll] = createSignal(false);
   const shown = () =>
@@ -67,11 +84,15 @@ function ItemsList(props: { value: Extract<SlotValue, { type: 'items' }>; addUp?
           <li data-severity={item.severity}>
             <span class="slot-mark">{item.severity === 'info' ? '·' : '!'}</span>
             <span class="slot-row-text">
-              {item.text}
+              <ItemText text={item.text} file={item.file} />
               {/* Below the text at full width: beside it, a long path lost its file name. */}
               {/* A listed link is its own file; the path once is enough. */}
               <Show when={item.file !== item.text && item.file}>
-                <span class="slot-item-file">{item.file}</span>
+                {(file) => (
+                  <CardLink target={{ file: file() }} class="slot-item-file">
+                    {file()}
+                  </CardLink>
+                )}
               </Show>
               <Show when={item.detail}>
                 <span class="slot-item-detail">{item.detail}</span>
