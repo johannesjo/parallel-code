@@ -12,7 +12,7 @@ const NOW: SlotDefinition = { id: 'now', type: 'line', label: 'Now' };
 const items = (list: CardItem[]) => ({ type: 'items' as const, items: list });
 
 describe('mergeRunValues', () => {
-  it('prepends new add-up items tagged with the turn, skipping ones it already has', () => {
+  it('prepends new add-up items tagged with the turn and time, skipping ones it already has', () => {
     const merged = mergeRunValues(
       [FINDINGS],
       { findings: items([{ text: 'Missing null check', severity: 'warn', turn: 1 }]) },
@@ -23,11 +23,11 @@ describe('mergeRunValues', () => {
           { text: 'no test for retry', severity: 'warn' },
         ]),
       },
-      3,
+      { turn: 3, at: 5000 },
     );
     expect(merged.findings).toEqual(
       items([
-        { text: 'No test for retry', severity: 'info', turn: 3 },
+        { text: 'No test for retry', severity: 'info', turn: 3, at: 5000 },
         { text: 'Missing null check', severity: 'warn', turn: 1 },
       ]),
     );
@@ -44,7 +44,7 @@ describe('mergeRunValues', () => {
       [FINDINGS],
       { findings: items(old) },
       { findings: items(fresh) },
-      2,
+      { turn: 2, at: 1 },
     );
     const texts = merged.findings?.type === 'items' ? merged.findings.items.map((i) => i.text) : [];
     expect(texts).toHaveLength(20);
@@ -60,21 +60,23 @@ describe('mergeRunValues', () => {
         now: { type: 'line', text: 'Old step' },
       },
       {},
-      2,
+      { turn: 2, at: 1 },
     );
     expect(merged).toEqual({ findings: items([{ text: 'Kept', severity: 'info', turn: 1 }]) });
   });
 
   it('keeps an add-up list that found nothing yet as empty, not missing', () => {
-    expect(mergeRunValues([FINDINGS], undefined, { findings: items([]) }, 1)).toEqual({
+    expect(
+      mergeRunValues([FINDINGS], undefined, { findings: items([]) }, { turn: 1, at: 1 }),
+    ).toEqual({
       findings: items([]),
     });
   });
 });
 
 describe('parseSlotValue', () => {
-  it('keeps a turn tag only on items that add up across turns', () => {
-    const raw = { items: [{ text: 'Risky', turn: 3 }] };
+  it('keeps the turn and time an item was added only on items that add up across turns', () => {
+    const raw = { items: [{ text: 'Risky', turn: 3, at: 5000 }] };
     const slot: SlotDefinition = { id: 'risks', type: 'items', label: 'Risks' };
     expect(parseSlotValue(slot, raw)).toEqual({
       type: 'items',
@@ -82,7 +84,7 @@ describe('parseSlotValue', () => {
     });
     expect(parseSlotValue({ ...slot, addUp: true }, raw)).toEqual({
       type: 'items',
-      items: [{ text: 'Risky', severity: 'info', turn: 3 }],
+      items: [{ text: 'Risky', severity: 'info', turn: 3, at: 5000 }],
     });
   });
 });

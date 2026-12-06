@@ -4,6 +4,7 @@ import { isImagePath } from '../../../electron/shared/image-file';
 import { invoke } from '../../lib/ipc';
 import { resolveLinkedFile } from '../../lib/linked-files';
 import { errMessage, warn as logWarn } from '../../lib/log';
+import { formatRelativeAge } from '../../lib/relativeAge';
 import { terminalLinkLine } from '../../lib/terminalLinks';
 import { showNotification } from '../../store/store';
 import { createCardMenu } from '../board/card-menu';
@@ -164,7 +165,13 @@ export function CardLinkHost(props: {
  * Text that opens its link on click and offers the link's other actions on
  * right-click; plain text where the card has no task to open it in.
  */
-export function CardLink(props: { target: CardLinkTarget; class?: string; children: JSX.Element }) {
+export function CardLink(props: {
+  target: CardLinkTarget;
+  /** When the card picked the link up; the hover title says how long ago. */
+  pickedUp?: number;
+  class?: string;
+  children: JSX.Element;
+}) {
   const links = useContext(CardLinks);
   const label = () => ('url' in props.target ? props.target.url : props.target.file);
   return (
@@ -174,6 +181,8 @@ export function CardLink(props: { target: CardLinkTarget; class?: string; childr
           type="button"
           class={`slot-item-link ${props.class ?? ''}`}
           title={label()}
+          // Set as the pointer arrives, so the age is current without a ticking clock.
+          onMouseEnter={(event) => (event.currentTarget.title = linkTitle(label(), props.pickedUp))}
           // The terminal link's default action; a script with no editor has none, as there.
           onClick={() => menu()(props.target).open?.()}
           onContextMenu={(event) => links.showMenu?.(event, label(), menu()(props.target).actions)}
@@ -183,6 +192,13 @@ export function CardLink(props: { target: CardLinkTarget; class?: string; childr
       )}
     </Show>
   );
+}
+
+/** The link, then how long ago it was picked up, where that is known. */
+function linkTitle(label: string, pickedUp: number | undefined): string {
+  if (pickedUp === undefined) return label;
+  const age = formatRelativeAge(pickedUp, Date.now());
+  return `${label}\nPicked up ${age === 'just now' ? age : `${age} ago`}`;
 }
 
 function readImage(filePath: string): Promise<string> {

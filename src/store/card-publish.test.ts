@@ -76,12 +76,14 @@ describe('publishCardValues', () => {
     );
   });
 
-  it('adds up items across publishes, tagged with the turn each came in', () => {
+  it('adds up items across publishes, tagged with the turn and time each came in', () => {
     setStore('cardDefinitions', 1, 'slots', [
       { id: 'todo', type: 'items', label: 'Follow-ups', addUp: true },
     ]);
     setStore('tasks', 't1', 'promptHistory', [{ text: 'one', sentAt: 1 }] as never);
+    vi.useFakeTimers({ now: 1_000, toFake: ['Date'] });
     publishCardValues('t1', 'notes', { todo: ['Rename flag'] });
+    vi.setSystemTime(2_000);
     setStore('tasks', 't1', 'promptHistory', [
       { text: 'one', sentAt: 1 },
       { text: 'two', sentAt: 2 },
@@ -90,10 +92,11 @@ describe('publishCardValues', () => {
     expect(store.tasks.t1.cards?.notes?.values.todo).toEqual({
       type: 'items',
       items: [
-        { text: 'Add docs', severity: 'info', turn: 2 },
-        { text: 'Rename flag', severity: 'info', turn: 1 },
+        { text: 'Add docs', severity: 'info', turn: 2, at: 2_000 },
+        { text: 'Rename flag', severity: 'info', turn: 1, at: 1_000 },
       ],
     });
+    vi.useRealTimers();
   });
 
   it('keeps the previous values when a slot does not fit', () => {

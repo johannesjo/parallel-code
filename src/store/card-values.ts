@@ -17,12 +17,10 @@ function currentTurn(task: Task): number {
 export function storeCardRun(taskId: string, card: CardDefinition, run: CardValues): void {
   const task = store.tasks[taskId];
   if (!task) return;
-  const values = mergeRunValues(
-    card.slots,
-    task.cards?.[card.id]?.values,
-    run.values,
-    currentTurn(task),
-  );
+  const values = mergeRunValues(card.slots, task.cards?.[card.id]?.values, run.values, {
+    turn: currentTurn(task),
+    at: run.at,
+  });
   setStore(
     produce((s) => {
       const target = s.tasks[taskId];

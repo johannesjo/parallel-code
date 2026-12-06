@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { mockHook } = vi.hoisted(() => ({ mockHook: { reply: undefined as string | undefined } }));
 vi.mock('./agentHookStatus', async (importOriginal) => {
@@ -42,6 +42,10 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('collectTaskLinks', () => {
   it('stays empty and hidden until a reply names a link', () => {
     mockHook.reply = 'Done, nothing to link.';
@@ -51,18 +55,26 @@ describe('collectTaskLinks', () => {
     expect(shownCards(store.cardDefinitions, cardTaskState(task))).toEqual([]);
   });
 
-  it('adds up links across turns, newest first, each once with the turn it came in', () => {
+  it('adds up links across turns, newest first, each once with the turn and time it came in', () => {
+    vi.useFakeTimers({ now: 1_000, toFake: ['Date'] });
     mockHook.reply = 'Screenshot at /wt/shots/header.png, see https://example.com/spec.';
     collectTaskLinks('t1');
     sendPrompt('again');
+    vi.setSystemTime(2_000);
     mockHook.reply = 'Wrote docs/header.md:12; shots/header.png still applies.';
     collectTaskLinks('t1');
     expect(links()).toEqual({
       type: 'items',
       items: [
-        { text: 'docs/header.md', severity: 'info', file: 'docs/header.md', turn: 2 },
-        { text: 'shots/header.png', severity: 'info', file: 'shots/header.png', turn: 1 },
-        { text: 'https://example.com/spec', severity: 'info', turn: 1 },
+        { text: 'docs/header.md', severity: 'info', file: 'docs/header.md', turn: 2, at: 2_000 },
+        {
+          text: 'shots/header.png',
+          severity: 'info',
+          file: 'shots/header.png',
+          turn: 1,
+          at: 1_000,
+        },
+        { text: 'https://example.com/spec', severity: 'info', turn: 1, at: 1_000 },
       ],
     });
     const task = store.tasks.t1;

@@ -251,7 +251,7 @@ describe('CardSlot image previews', () => {
 });
 
 describe('CardSlot links', () => {
-  const linkItems = (items: { text: string; file?: string }[]) => (
+  const linkItems = (items: { text: string; file?: string; at?: number }[]) => (
     <CardSlot
       slot={{ id: 'links', type: 'items', label: 'Links' }}
       value={{ type: 'items', items: items.map((item) => ({ ...item, severity: 'info' })) }}
@@ -403,6 +403,29 @@ describe('CardSlot links', () => {
     expect(onOpen).toHaveBeenCalledTimes(1);
     expect(document.body.querySelector('[role="menu"]')).toBeNull();
     expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it('says on hover how long ago a link was picked up', () => {
+    vi.useFakeTimers({ now: 10 * 60_000 });
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt">
+          {linkItems([
+            { text: 'https://example.com/spec', at: 3 * 60_000 },
+            { text: 'docs/old.md', file: 'docs/old.md' },
+          ])}
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    const hover = (text: string) => {
+      link(text)?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      link(text)?.dispatchEvent(new MouseEvent('mouseenter'));
+      return link(text)?.title;
+    };
+    expect(hover('https://example.com/spec')).toBe('https://example.com/spec\nPicked up 7m ago');
+    // Collected before items kept their time: the path alone.
+    expect(hover('docs/old.md')).toBe('docs/old.md');
   });
 
   it('stays plain text where the card has no task, as in the settings preview', () => {

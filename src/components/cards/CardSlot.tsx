@@ -56,18 +56,24 @@ function TextBlock(props: { text: string }) {
 }
 
 /** An item that is a web link, or names its own file, opens it. */
-function ItemText(props: { text: string; file?: string }) {
+function ItemText(props: { text: string; file?: string; pickedUp?: number }) {
   const url = () => cardItemUrl(props.text);
   return (
     <Show
       when={url()}
       fallback={
         <Show when={props.file === props.text} fallback={props.text}>
-          <CardLink target={{ file: props.text }}>{props.text}</CardLink>
+          <CardLink target={{ file: props.text }} pickedUp={props.pickedUp}>
+            {props.text}
+          </CardLink>
         </Show>
       }
     >
-      {(href) => <CardLink target={{ url: href() }}>{props.text}</CardLink>}
+      {(href) => (
+        <CardLink target={{ url: href() }} pickedUp={props.pickedUp}>
+          {props.text}
+        </CardLink>
+      )}
     </Show>
   );
 }
@@ -84,12 +90,12 @@ function ItemsList(props: { value: Extract<SlotValue, { type: 'items' }>; addUp?
           <li data-severity={item.severity}>
             <span class="slot-mark">{item.severity === 'info' ? '·' : '!'}</span>
             <span class="slot-row-text">
-              <ItemText text={item.text} file={item.file} />
+              <ItemText text={item.text} file={item.file} pickedUp={item.at} />
               {/* Below the text at full width: beside it, a long path lost its file name. */}
               {/* A listed link is its own file; the path once is enough. */}
               <Show when={item.file !== item.text && item.file}>
                 {(file) => (
-                  <CardLink target={{ file: file() }} class="slot-item-file">
+                  <CardLink target={{ file: file() }} pickedUp={item.at} class="slot-item-file">
                     {file()}
                   </CardLink>
                 )}

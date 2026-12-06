@@ -51,6 +51,14 @@ export interface CardItem {
   detail?: string;
   /** Add-up mode: the turn the run that added it belongs to. */
   turn?: number;
+  /** Add-up mode: when that run captured it (ms since epoch); absent on items stored before. */
+  at?: number;
+}
+
+/** The run that adds items to an add-up slot: its turn and when it captured them. */
+export interface AddedBy {
+  turn: number;
+  at: number;
 }
 /** One score of a score list; each carries its own name, as a rater names them. */
 export interface ScoreEntry {
@@ -138,7 +146,7 @@ function unwrap(raw: unknown, key: string): { main: unknown; rest: Record<string
   return isRecord(raw) ? { main: raw[key], rest: raw } : { main: raw, rest: {} };
 }
 
-/** `keepTurn`: an add-up slot's stored items carry their turn; anything else is stray input. */
+/** `keepTurn`: an add-up slot's stored items carry their turn and time; anything else is stray input. */
 function parseItem(raw: unknown, keepTurn: boolean): CardItem | undefined {
   const { main, rest } = unwrap(raw, 'text');
   const text = clipLine(main, SLOT_LIMITS.itemText);
@@ -147,6 +155,7 @@ function parseItem(raw: unknown, keepTurn: boolean): CardItem | undefined {
   const tag = clipLine(rest.tag, SLOT_LIMITS.tag);
   const detail = clipLine(rest.detail, SLOT_LIMITS.detail);
   const turn = finite(rest.turn);
+  const at = finite(rest.at);
   return {
     text,
     severity: pick(rest.severity, SEVERITIES) ?? 'info',
@@ -154,6 +163,7 @@ function parseItem(raw: unknown, keepTurn: boolean): CardItem | undefined {
     ...(tag && { tag }),
     ...(detail && { detail }),
     ...(keepTurn && turn !== undefined && turn >= 0 && { turn: Math.floor(turn) }),
+    ...(keepTurn && at !== undefined && at > 0 && { at }),
   };
 }
 
@@ -325,27 +335,27 @@ export function restoreSlots(raw: unknown): SlotDefinition[] {
 
 const itemKey = (item: CardItem) => item.text.trim().toLowerCase();
 
-function addUpItems(previous: CardItem[], fresh: CardItem[], turn: number): CardItem[] {
+function addUpItems(previous: CardItem[], fresh: CardItem[], { turn, at }: AddedBy): CardItem[] {
   const seen = new Set(previous.map(itemKey));
   const added: CardItem[] = [];
   for (const item of fresh) {
     if (seen.has(itemKey(item))) continue;
     seen.add(itemKey(item));
-    added.push({ ...item, turn });
+    added.push({ ...item, turn, at });
   }
   return [...added, ...previous].slice(0, SLOT_LIMITS.addUpItems);
 }
 
 /**
  * One run's values over the previous ones: add-up item slots gain the run's
- * new items, tagged with `turn`; every other slot is replaced, and one the run
+ * new items, tagged with the run's turn and time; every other slot is replaced, and one the run
  * left out goes empty.
  */
 export function mergeRunValues(
   slots: readonly SlotDefinition[],
   previous: Record<string, SlotValue> | undefined,
   fresh: Record<string, SlotValue>,
-  turn: number,
+  addedBy: AddedBy,
 ): Record<string, SlotValue> {
   const merged: Record<string, SlotValue> = {};
   for (const slot of slots) {
@@ -353,7 +363,7 @@ export function mergeRunValues(
     const before = previous?.[slot.id];
     if (slot.addUp && slot.type === 'items') {
       const old = before?.type === 'items' ? before.items : [];
-      const items = addUpItems(old, next?.type === 'items' ? next.items : [], turn);
+      const items = addUpItems(old, next?.type === 'items' ? next.items : [], addedBy);
       // A run that found nothing still answers, so the slot reads None, not –.
       if (items.length || next?.type === 'items') merged[slot.id] = { type: 'items', items };
     } else if (next) merged[slot.id] = next;

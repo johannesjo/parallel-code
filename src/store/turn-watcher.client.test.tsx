@@ -153,7 +153,16 @@ describe('startTurnWatcher', () => {
     }
     expect(store.tasks.t1.cards?.links?.values.links).toEqual({
       type: 'items',
-      items: [{ text: 'shots/home.png', severity: 'info', file: 'shots/home.png', turn: 1 }],
+      // The time depends on the settle delay; links-card.client.test.tsx pins it.
+      items: [
+        {
+          text: 'shots/home.png',
+          severity: 'info',
+          file: 'shots/home.png',
+          turn: 1,
+          at: expect.any(Number),
+        },
+      ],
     });
     expect(store.tasks.t1.codeFingerprint).toBeUndefined();
     expect(mockInvoke).not.toHaveBeenCalled();
