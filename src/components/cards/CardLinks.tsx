@@ -175,7 +175,14 @@ export function CardLink(props: {
   const links = useContext(CardLinks);
   const label = () => ('url' in props.target ? props.target.url : props.target.file);
   return (
-    <Show when={links.menu} fallback={<span class={props.class}>{props.children}</span>}>
+    <Show
+      when={links.menu}
+      fallback={
+        <span class={props.class} title={label()}>
+          {props.children}
+        </span>
+      }
+    >
       {(menu) => (
         <button
           type="button"

@@ -1,6 +1,7 @@
 import { For, Show, createMemo, createSignal, onCleanup, type JSX } from 'solid-js';
 import type { ChecklistState, SlotDefinition, SlotValue, StatusState } from '../../lib/card-slots';
 import { isEmptyList, slotWarns } from '../../lib/card-display';
+import { fileLabel } from '../../lib/linked-files';
 import { CardImagePreview, CardLink, cardItemUrl } from './CardLinks';
 import { ConfidenceScores } from './ConfidenceScores';
 import { errMessage, warn as logWarn } from '../../lib/log';
@@ -55,8 +56,17 @@ function TextBlock(props: { text: string }) {
   );
 }
 
-/** An item that is a web link, or names its own file, opens it. */
-function ItemText(props: { text: string; file?: string; pickedUp?: number }) {
+/**
+ * An item that is a web link, or names its own file, opens it. A file shows
+ * its name only (`files` decides when a shared name needs the whole path); the
+ * hover title keeps the full path.
+ */
+function ItemText(props: {
+  text: string;
+  file?: string;
+  pickedUp?: number;
+  files: readonly string[];
+}) {
   const url = () => cardItemUrl(props.text);
   return (
     <Show
@@ -64,7 +74,7 @@ function ItemText(props: { text: string; file?: string; pickedUp?: number }) {
       fallback={
         <Show when={props.file === props.text} fallback={props.text}>
           <CardLink target={{ file: props.text }} pickedUp={props.pickedUp}>
-            {props.text}
+            {fileLabel(props.text, props.files)}
           </CardLink>
         </Show>
       }
@@ -83,6 +93,8 @@ function ItemsList(props: { value: Extract<SlotValue, { type: 'items' }>; addUp?
   const shown = () =>
     props.addUp && !all() ? props.value.items.slice(0, ADD_UP_SHOWN) : props.value.items;
   const hidden = () => props.value.items.length - shown().length;
+  // Hidden items count too, so a name doesn't change as "+ N earlier" opens.
+  const files = createMemo(() => props.value.items.flatMap((item) => item.file ?? []));
   return (
     <ul class="slot-list">
       <For each={shown()}>
@@ -90,7 +102,7 @@ function ItemsList(props: { value: Extract<SlotValue, { type: 'items' }>; addUp?
           <li data-severity={item.severity}>
             <span class="slot-mark">{item.severity === 'info' ? '·' : '!'}</span>
             <span class="slot-row-text">
-              <ItemText text={item.text} file={item.file} pickedUp={item.at} />
+              <ItemText text={item.text} file={item.file} pickedUp={item.at} files={files()} />
               {/* Below the text at full width: beside it, a long path lost its file name. */}
               {/* A listed link is its own file; the path once is enough. */}
               <Show when={item.file !== item.text && item.file}>

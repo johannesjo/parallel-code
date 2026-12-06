@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linkItems, resolveLinkedFile } from './linked-files';
+import { fileLabel, linkItems, resolveLinkedFile } from './linked-files';
 
 const ROOT = '/work/task';
 const texts = (reply: string) => linkItems(reply, ROOT).map((item) => item.text);
@@ -95,5 +95,30 @@ describe('resolveLinkedFile', () => {
 
   it('cannot resolve a relative path without a worktree', () => {
     expect(resolveLinkedFile('a/b.png', undefined)).toBeUndefined();
+  });
+});
+
+describe('fileLabel', () => {
+  it('shows only the file name', () => {
+    expect(fileLabel('e2e/out/home.png', ['e2e/out/home.png', 'docs/plan.md'])).toBe('home.png');
+    expect(fileLabel('C:\\Users\\me\\shot.png', ['C:\\Users\\me\\shot.png'])).toBe('shot.png');
+  });
+
+  it('keeps the line a path points at', () => {
+    expect(fileLabel('docs/plan.md:42', ['docs/plan.md:42'])).toBe('plan.md:42');
+  });
+
+  it('shows the full path when another listed file has the same name', () => {
+    const listed = ['a/index.md', 'b/index.md', 'c/other.md'];
+    expect(fileLabel('a/index.md', listed)).toBe('a/index.md');
+    expect(fileLabel('c/other.md', listed)).toBe('other.md');
+  });
+
+  it('shows the full path when there is no name to show', () => {
+    expect(fileLabel('shots/', ['shots/'])).toBe('shots/');
+  });
+
+  it('keeps the short name when the same file is listed at two lines', () => {
+    expect(fileLabel('a/plan.md:3', ['a/plan.md:3', 'a/plan.md:9'])).toBe('plan.md:3');
   });
 });

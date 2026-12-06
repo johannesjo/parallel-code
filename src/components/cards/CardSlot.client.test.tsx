@@ -257,9 +257,10 @@ describe('CardSlot links', () => {
       value={{ type: 'items', items: items.map((item) => ({ ...item, severity: 'info' })) }}
     />
   );
-  const link = (text: string) =>
+  // A link by its target, the first line of its title: a file shows only its name.
+  const link = (target: string) =>
     [...document.body.querySelectorAll<HTMLButtonElement>('.slot-item-link')].find(
-      (el) => el.textContent === text,
+      (el) => el.title.split('\n')[0] === target,
     );
   const menuLabels = () =>
     [...document.body.querySelectorAll('[role="menu"] [role="menuitem"]')].map((el) =>
@@ -434,7 +435,58 @@ describe('CardSlot links', () => {
       document.body,
     );
     expect(document.body.querySelector('.slot-item-link')).toBeNull();
-    expect(document.body.querySelector('.slot-list')?.textContent).toContain('src/a.ts');
+    expect(document.body.querySelector('[title="src/a.ts"]')?.textContent).toBe('a.ts');
+  });
+
+  it('shows a file by its name, with the full path in its title', () => {
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt">
+          {linkItems([{ text: 'e2e/out/home.png', file: 'e2e/out/home.png' }])}
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    expect(link('e2e/out/home.png')?.textContent).toBe('home.png');
+  });
+
+  it('shows full paths for files that share a name', () => {
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt">
+          {linkItems([
+            { text: 'a/index.md', file: 'a/index.md' },
+            { text: 'b/index.md', file: 'b/index.md' },
+            { text: 'c/notes.md', file: 'c/notes.md' },
+          ])}
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    expect(link('a/index.md')?.textContent).toBe('a/index.md');
+    expect(link('b/index.md')?.textContent).toBe('b/index.md');
+    expect(link('c/notes.md')?.textContent).toBe('notes.md');
+  });
+
+  it('counts a file hidden behind "earlier" when names clash', () => {
+    const items = ['old/plan.md', 'a.md', 'b.md', 'c.md', 'd.md', 'new/plan.md'].map((path) => ({
+      text: path,
+      file: path,
+      severity: 'info' as const,
+    }));
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt">
+          <CardSlot
+            slot={{ id: 'links', type: 'items', label: 'Links', addUp: true }}
+            value={{ type: 'items', items: [...items].reverse() }}
+          />
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    expect(link('old/plan.md')).toBeUndefined();
+    expect(link('new/plan.md')?.textContent).toBe('new/plan.md');
   });
 });
 

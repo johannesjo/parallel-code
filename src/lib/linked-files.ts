@@ -85,3 +85,23 @@ export function resolveLinkedFile(path: string, root: string | undefined): strin
   if (ROOTED.test(file)) return file;
   return root ? `${root}/${normalize(file)}` : undefined;
 }
+
+/** The part after the last `/` or `\`. */
+function baseName(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
+}
+
+/**
+ * How a listed file reads in a card: its name alone, or its whole path when
+ * another file in `listed` has the same name, so the two stay apart.
+ */
+export function fileLabel(path: string, listed: readonly string[]): string {
+  const file = terminalLinkFilePath(path);
+  const name = baseName(file);
+  const clashes = listed.some((other) => {
+    const otherFile = terminalLinkFilePath(other);
+    return otherFile !== file && baseName(otherFile) === name;
+  });
+  // A path ending in a separator has no name to show.
+  return clashes || !name ? path : baseName(path);
+}
