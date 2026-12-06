@@ -293,7 +293,7 @@ describe('CardSlot links', () => {
       new MouseEvent('contextmenu', { bubbles: true, clientX: 10, clientY: 10 }),
     );
 
-  it('offers a worktree file the terminal link menu, on click too when only its default app opens it', () => {
+  it('opens a file with its default action on click, and its menu only on right-click', () => {
     setStore('editorCommand', '');
     mockInvoke.mockResolvedValue('');
     dispose = render(
@@ -304,14 +304,11 @@ describe('CardSlot links', () => {
       ),
       document.body,
     );
-    rightClick('src/app.ts');
-    expect(menuLabels()).toEqual(['Open with default app', 'Show in folder', 'Copy path']);
-    document.body
-      .querySelector<HTMLElement>('[role="menu"]')
-      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    // An agent names the file; one click must not hand it to whatever app runs it.
+    // With no editor set, a source file opens in its default app, as a terminal link does.
     link('src/app.ts')?.click();
-    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.OpenPath, expect.anything());
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/wt/src/app.ts' });
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
+    rightClick('src/app.ts');
     expect(menuLabels()).toEqual(['Open with default app', 'Show in folder', 'Copy path']);
   });
 
@@ -374,21 +371,20 @@ describe('CardSlot links', () => {
     expect(menuLabels()).toContain('Open in side panel');
   });
 
-  it('never runs a script on click, even with an editor set', () => {
-    setStore('editorCommand', 'code');
+  it('never runs a script on click: with no editor set, it has no default action', () => {
     mockInvoke.mockResolvedValue('');
     dispose = render(
       () => (
         <CardLinkHost root="/wt">
-          {linkItems([{ text: 'deploy.sh', file: 'deploy.sh' }])}
+          {linkItems([{ text: 'docs/deploy.sh', file: 'docs/deploy.sh' }])}
         </CardLinkHost>
       ),
       document.body,
     );
-    link('deploy.sh')?.click();
+    link('docs/deploy.sh')?.click();
     expect(mockInvoke).not.toHaveBeenCalled();
     expect(mockOpenInEditor).not.toHaveBeenCalled();
-    expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+    expect(document.body.querySelector('[role="menu"]')).toBeNull();
   });
 
   it('opens an image in the viewer on click', () => {

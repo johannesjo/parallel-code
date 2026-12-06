@@ -2,19 +2,13 @@ import { Show, createContext, createResource, createSignal, useContext, type JSX
 import { IPC } from '../../../electron/ipc/channels';
 import { isImagePath } from '../../../electron/shared/image-file';
 import { invoke } from '../../lib/ipc';
-import { fileLinkKind } from '../../lib/file-kind';
 import { resolveLinkedFile } from '../../lib/linked-files';
 import { errMessage, warn as logWarn } from '../../lib/log';
 import { terminalLinkLine } from '../../lib/terminalLinks';
-import { showNotification, store } from '../../store/store';
+import { showNotification } from '../../store/store';
 import { createCardMenu } from '../board/card-menu';
 import type { MenuAction } from '../chat/MoreMenu';
-import {
-  copyPath,
-  fileLinkMenu,
-  worktreeRelativePath,
-  type FileLinkContext,
-} from '../file-link-menu';
+import { copyPath, fileLinkMenu, type FileLinkContext } from '../file-link-menu';
 import { CopyIcon, ExternalLinkIcon } from '../icons';
 import { createImageViewer } from '../ImageViewer';
 import { createMarkdownViewer } from '../MarkdownViewerDialog';
@@ -58,18 +52,6 @@ function copyLink(url: string): void {
     .writeText(url)
     .then(() => showNotification('Link copied to clipboard'))
     .catch((error: unknown) => showNotification(`Could not copy the link: ${errMessage(error)}`));
-}
-
-/**
- * Whether one click may open a file: in the app's own viewers, or the editor.
- * Card items can come from an agent, and the default app would run an installer
- * or script the executable list doesn't know; those open from the menu only.
- */
-function opensInPlace(filePath: string): boolean {
-  const kind = fileLinkKind(filePath);
-  if (kind === 'markdown') return true;
-  if (kind === 'binary') return isImagePath(filePath);
-  return kind === 'text' && !!store.editorCommand && /^~?\//.test(filePath);
 }
 
 /** Runs `first`, then `action`: a link closes the popover it sits in as it opens. */
@@ -147,12 +129,8 @@ export function CardLinkHost(props: {
       changes: props.places?.changes,
       openInSidePanel: props.places?.openInSidePanel,
     });
-    const relative = props.root ? worktreeRelativePath(props.root, filePath) : undefined;
-    // A changed file opens its diff, as a terminal link does; an image still opens in the viewer.
-    const showsDiff =
-      !!relative && fileLinkKind(filePath) !== 'binary' && !!props.places?.changes?.has(relative);
     return {
-      open: showsDiff || opensInPlace(filePath) ? withOpen(links.open) : undefined,
+      open: withOpen(links.open),
       actions: asMenuActions(links.actions, opened),
     };
   };
@@ -196,12 +174,8 @@ export function CardLink(props: { target: CardLinkTarget; class?: string; childr
           type="button"
           class={`slot-item-link ${props.class ?? ''}`}
           title={label()}
-          onClick={(event) => {
-            // A link one click mustn't open shows its menu instead, never nothing.
-            const { open, actions } = menu()(props.target);
-            if (open) open();
-            else links.showMenu?.(event, label(), actions);
-          }}
+          // The terminal link's default action; a script with no editor has none, as there.
+          onClick={() => menu()(props.target).open?.()}
           onContextMenu={(event) => links.showMenu?.(event, label(), menu()(props.target).actions)}
         >
           {props.children}
