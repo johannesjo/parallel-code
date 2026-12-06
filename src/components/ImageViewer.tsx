@@ -68,6 +68,8 @@ export function createImageViewer(): ImageViewer {
         open={shown() !== undefined}
         onClose={close}
         ariaLabel="Image viewer"
+        // A lightbox over everything (--z-top), popovers and dialogs it opened from included.
+        zIndex={3000}
         width="96vw"
         panelStyle={{ height: '92vh', 'max-height': '92vh', padding: '12px', gap: '8px' }}
       >

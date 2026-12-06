@@ -72,6 +72,8 @@ interface Preset {
   slots: SlotDefinition[];
   /** What fills the card before it has a value, for its top line. */
   pending: string;
+  /** Starts out hidden until it has values: a card that is mostly empty. */
+  hideEmpty?: true;
 }
 
 const PRESETS: Record<AppFactId, Preset> = {
@@ -129,12 +131,33 @@ const PRESETS: Record<AppFactId, Preset> = {
     slots: [{ id: 'runs', type: 'status', label: 'Checks' }],
     pending: 'when the task has a pull request',
   },
+  links: {
+    name: 'Links',
+    description: 'Files and web links the agent mentioned, newest first, with previews of images',
+    slots: [{ id: 'links', type: 'items', label: 'Links', addUp: true }],
+    pending: "after the agent's next reply",
+    // Most turns name no link; an empty card would only take room.
+    hideEmpty: true,
+  },
 };
 
 /** An app-fact card as the gallery and new installs add it. */
 export function appFactCard(fact: AppFactId, enabled: boolean): CardDefinition {
-  const { name, description, slots } = PRESETS[fact];
-  return { id: fact, name, description, source: { kind: 'app', fact }, slots, enabled };
+  const { name, description, slots, hideEmpty } = PRESETS[fact];
+  return {
+    id: fact,
+    name,
+    description,
+    source: { kind: 'app', fact },
+    slots,
+    enabled,
+    ...(hideEmpty && { hideEmpty }),
+  };
+}
+
+/** The Links card as every install gets it, once: on, and hidden until the agent names a link. */
+export function linksCard(): CardDefinition {
+  return appFactCard('links', true);
 }
 
 /**
@@ -320,6 +343,9 @@ export function appFactValues(fact: AppFactId, input: AppFactInput): CardValues 
         at: input.ci.checkedAt,
         values: { runs: { type: 'status', rows: ciRows(input.ci) } },
       };
+    case 'links':
+      // Collected after each turn and stored, since they add up (`collectTaskLinks`).
+      return undefined;
   }
 }
 

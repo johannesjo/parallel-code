@@ -316,6 +316,31 @@ li[data-state='warn'] .slot-mark {
   font-size: 11px;
   color: var(--fg-muted);
 }
+/* Sized to read a screenshot at a glance; the full image opens in the viewer. */
+/* A fixed height, set before the image loads, so the rows below stay put. */
+.slot-item-preview {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  min-width: 96px;
+  max-width: 100%;
+  height: 96px;
+  margin-top: 4px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: zoom-in;
+}
+.slot-item-preview:disabled {
+  cursor: default;
+}
+.slot-item-preview img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+}
 .slot-row-value,
 .slot-item-tag {
   flex-shrink: 0;

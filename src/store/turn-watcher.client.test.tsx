@@ -18,7 +18,7 @@ vi.mock('../lib/load-task-diff', () => ({
 }));
 vi.mock('./projects', () => ({ getProjectPath: () => '/repo' }));
 
-import { appFactCard } from '../lib/app-facts';
+import { appFactCard, linksCard } from '../lib/app-facts';
 import { confidenceCard, type CardDefinition } from '../lib/cards';
 import { checkCard } from '../lib/check-card';
 import { legacyRatingValues } from '../lib/confidence-card';
@@ -128,6 +128,35 @@ describe('startTurnWatcher', () => {
     setStore('cardDefinitions', [confidenceCard(true)]);
     await runTurn();
     expect(store.tasks.t1.codeFingerprint).toBeUndefined();
+  });
+
+  it('collects the links of a turn with only Links on, without reading git', async () => {
+    setStore('cardDefinitions', [linksCard()]);
+    vi.useFakeTimers();
+    try {
+      setStore('taskOrder', ['t1']);
+      report('working', 'UserPromptSubmit');
+      const stop = startTurnWatcher();
+      await vi.advanceTimersByTimeAsync(0);
+      applyAgentHookEvent({
+        taskId: 't1',
+        agentId: 'agent-1',
+        state: 'done',
+        event: 'Stop',
+        at: Date.now(),
+        lastAssistantMessage: 'Saved shots/home.png.',
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      stop();
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(store.tasks.t1.cards?.links?.values.links).toEqual({
+      type: 'items',
+      items: [{ text: 'shots/home.png', severity: 'info', file: 'shots/home.png', turn: 1 }],
+    });
+    expect(store.tasks.t1.codeFingerprint).toBeUndefined();
+    expect(mockInvoke).not.toHaveBeenCalled();
   });
 
   it('reads an idle task once when a diff card is on, without waiting for a turn', async () => {

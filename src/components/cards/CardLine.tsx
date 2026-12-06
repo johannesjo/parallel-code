@@ -4,6 +4,7 @@ import { cardTaskState, enabledCards, store } from '../../store/store';
 import type { Task } from '../../store/types';
 import { createPopover } from '../create-popover';
 import { DisclosureChevronIcon } from '../icons';
+import { CardImageViewer } from './CardImage';
 import { CardsPopover } from './CardsPopover';
 import { revealCard } from './flash';
 import './cards.css';
@@ -91,15 +92,17 @@ export function CardLine(props: CardLineProps) {
         </Show>
         <DisclosureChevronIcon size={14} class="card-line-chevron" />
       </button>
-      <CardsPopover
-        task={props.task}
-        open={popover.open()}
-        anchor={anchor}
-        panelRef={setPanel}
-        onClose={() => popover.setShown(false)}
-        onWalkThrough={props.onWalkThrough}
-        walkThroughDisabled={props.walkThroughDisabled}
-      />
+      <CardImageViewer root={props.task.worktreePath} onOpen={() => popover.setShown(false)}>
+        <CardsPopover
+          task={props.task}
+          open={popover.open()}
+          anchor={anchor}
+          panelRef={setPanel}
+          onClose={() => popover.setShown(false)}
+          onWalkThrough={props.onWalkThrough}
+          walkThroughDisabled={props.walkThroughDisabled}
+        />
+      </CardImageViewer>
     </>
   );
 }

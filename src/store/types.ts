@@ -695,6 +695,8 @@ export interface PersistedState {
   showCards?: boolean;
   cards?: unknown;
   cardsOfferPending?: boolean;
+  /** Set once the Links card was added; a user who removes it keeps it removed. */
+  linksCardAdded?: boolean;
   reviewGuidance?: string;
   showSidebarTips?: boolean;
   showSidebarProgress?: boolean;

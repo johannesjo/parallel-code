@@ -4,7 +4,7 @@ import { isPortBase } from '../lib/task-ports';
 import { parseCompletionRecord } from '../../electron/shared/completion-report';
 import { parseCloseSuggestion } from '../../electron/shared/close-suggestion';
 import { persistedCheckSuite, restoredCheckSuite } from '../lib/check-suite-storage';
-import { appFactCard, defaultCards } from '../lib/app-facts';
+import { appFactCard, defaultCards, linksCard } from '../lib/app-facts';
 import { CARD_LIMITS, persistCardDefinitions, restoreCardDefinitions } from '../lib/cards';
 import { restoreTaskAgentPlan } from '../lib/task-plan';
 import { restoredQueuedPrompt, restorePlanHandoff } from '../lib/plan-handoff';
@@ -608,6 +608,8 @@ export async function saveState(): Promise<void> {
     showCards: store.showCards ? undefined : false,
     cards: persistCardDefinitions(store.cardDefinitions),
     cardsOfferPending: store.cardsOfferPending || undefined,
+    // Restore adds the Links card when this is missing, so every save after it says it was.
+    linksCardAdded: true,
     reviewGuidance: store.reviewGuidance.trim() || undefined,
     showSidebarTips: store.showSidebarTips,
     showSidebarProgress: store.showSidebarProgress,
@@ -849,6 +851,7 @@ interface LegacyPersistedState {
   showCards?: unknown;
   cards?: unknown;
   cardsOfferPending?: unknown;
+  linksCardAdded?: unknown;
   reviewGuidance?: unknown;
   showSidebarTips?: unknown;
   showSidebarProgress?: unknown;
@@ -1187,6 +1190,17 @@ export async function loadState(): Promise<void> {
         s.cardDefinitions.length < CARD_LIMITS.cards
       )
         s.cardDefinitions.push(appFactCard('plan', true));
+      // The Links card came later: every install gets it once, on, hidden until it has links.
+      if (
+        raw.linksCardAdded !== true &&
+        // A user's own card named Links holds the id; adding a second would overwrite its values.
+        !s.cardDefinitions.some(
+          (card) =>
+            card.id === 'links' || (card.source.kind === 'app' && card.source.fact === 'links'),
+        ) &&
+        s.cardDefinitions.length < CARD_LIMITS.cards
+      )
+        s.cardDefinitions.push(linksCard());
       // Its predecessor confidencePrompt was an instruction to the task's agent, so it is not carried over.
       s.reviewGuidance =
         typeof raw.reviewGuidance === 'string' ? raw.reviewGuidance.slice(0, 4_000) : '';

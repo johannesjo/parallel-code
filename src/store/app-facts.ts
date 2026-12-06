@@ -12,7 +12,10 @@ import { invoke } from '../lib/ipc';
 import { taskGoal } from '../lib/task-plan';
 import { errMessage, warn as logWarn } from '../lib/log';
 import type { CommitInfo, MergeStatus } from '../ipc/types';
+import { linkItems } from '../lib/linked-files';
+import { latestAgentMessage } from './agent-message';
 import { getAgentHookStatus } from './agentHookStatus';
+import { storeCardRun } from './card-values';
 import { enabledCards } from './cards';
 import { store } from './core';
 import { getPrChecks } from './pr-checks-state';
@@ -70,6 +73,32 @@ export async function refreshBranchFacts(taskId: string): Promise<void> {
   });
 }
 
+/**
+ * Adds the links in the agent's latest reply to each Links card on the task.
+ * Only a reply counts: a terminal screen is a snapshot, whose links may be
+ * the user's own. Re-reading the same reply adds nothing, as add-up skips
+ * items it already has.
+ */
+export function collectTaskLinks(taskId: string): void {
+  const task = store.tasks[taskId];
+  if (!task) return;
+  const cards = enabledCards(task.projectId).filter(
+    (card) => card.source.kind === 'app' && card.source.fact === 'links',
+  );
+  if (!cards.length) return;
+  const message = latestAgentMessage(task);
+  if (!message.isReply) return;
+  const items = linkItems(message.text, task.worktreePath);
+  // A card with nothing collected stays hidden, so an empty run isn't stored.
+  if (!items.length) return;
+  const at = Date.now();
+  for (const card of cards) {
+    // The card is editable: fill its list under whatever id it has now.
+    const slot = card.slots.find((s) => s.type === 'items');
+    if (slot) storeCardRun(taskId, card, { at, values: { [slot.id]: { type: 'items', items } } });
+  }
+}
+
 /** The agent's current stretch: waiting on an open question, else the lead's hook state. */
 function currentStretch(task: Task): AppFactInput['state'] {
   const oldest = getTaskOpenQuestions(task.id).at(-1);
@@ -107,8 +136,11 @@ function appFactInput(task: Task, now: number): AppFactInput {
  * card's values derived now. Reactive in the facts each card reads.
  */
 export function cardTaskState(task: Task, now = Date.now()): CardTaskState {
+  // Links are collected and stored, not derived, so their values are the task's own.
   const appCards = enabledCards(task.projectId).flatMap((card) =>
-    card.source.kind === 'app' ? [{ id: card.id, fact: card.source.fact }] : [],
+    card.source.kind === 'app' && card.source.fact !== 'links'
+      ? [{ id: card.id, fact: card.source.fact }]
+      : [],
   );
   if (!appCards.length) return task;
   const input = appFactInput(task, now);

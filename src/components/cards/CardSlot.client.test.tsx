@@ -2,11 +2,18 @@ import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SlotValue } from '../../lib/card-slots';
+import { IPC } from '../../../electron/ipc/channels';
+import { CardImageViewer } from './CardImage';
 import { CardSlot } from './CardSlot';
+
+const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
+vi.mock('../../lib/ipc', () => ({ invoke: mockInvoke }));
 
 let dispose: (() => void) | undefined;
 
 afterEach(() => {
+  mockInvoke.mockReset();
+  vi.restoreAllMocks();
   dispose?.();
   document.body.replaceChildren();
   vi.useRealTimers();
@@ -161,13 +168,72 @@ describe('CardSlot add-up lists', () => {
     );
     const rows = () => document.body.querySelectorAll('.slot-row-text').length;
     const button = () => document.body.querySelector<HTMLButtonElement>('.slot-list button');
-    expect(rows()).toBe(4);
-    expect(button()?.textContent).toBe('+ 2 earlier');
+    expect(rows()).toBe(5);
+    expect(button()?.textContent).toBe('+ 1 earlier');
     button()?.click();
     expect(rows()).toBe(6);
     expect(button()?.textContent).toBe('Show fewer');
     button()?.click();
-    expect(rows()).toBe(4);
+    expect(rows()).toBe(5);
+  });
+});
+
+describe('CardSlot image previews', () => {
+  const PNG = 'data:image/png;base64,AAAA';
+
+  it('previews an image item from the worktree and opens it full size', async () => {
+    mockInvoke.mockResolvedValue(PNG);
+    const onOpen = vi.fn();
+    const items = [
+      { text: 'shots/home.png', severity: 'info' as const, file: 'shots/home.png' },
+      { text: 'src/app.ts', severity: 'info' as const, file: 'src/app.ts' },
+    ];
+    dispose = render(
+      () => (
+        <CardImageViewer root="/wt" onOpen={onOpen}>
+          <CardSlot
+            slot={{ id: 'links', type: 'items', label: 'Links' }}
+            value={{ type: 'items', items }}
+          />
+        </CardImageViewer>
+      ),
+      document.body,
+    );
+    await vi.waitFor(() =>
+      expect(document.body.querySelector('.slot-item-preview img')).not.toBeNull(),
+    );
+    // Only the image is read, from the worktree; the source file gets no preview.
+    expect(mockInvoke).toHaveBeenCalledTimes(1);
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.ReadImageFile, { filePath: '/wt/shots/home.png' });
+    expect(document.body.querySelectorAll('.slot-item-preview')).toHaveLength(1);
+    // A link that is its own file shows its path once.
+    expect(document.body.querySelectorAll('.slot-item-file')).toHaveLength(0);
+    document.body.querySelector<HTMLButtonElement>('.slot-item-preview')?.click();
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() =>
+      expect(document.body.querySelector('[aria-label="Image viewer"]')).not.toBeNull(),
+    );
+  });
+
+  it('shows no preview for an image that cannot be read', async () => {
+    mockInvoke.mockRejectedValue(new Error('ENOENT'));
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    dispose = render(
+      () => (
+        <CardSlot
+          slot={{ id: 'links', type: 'items', label: 'Links' }}
+          value={{
+            type: 'items',
+            items: [{ text: 'Shot', severity: 'info', file: '/tmp/gone.png' }],
+          }}
+        />
+      ),
+      document.body,
+    );
+    // The box holds its place while the image loads, then goes once the read fails.
+    expect(document.body.querySelector('.slot-item-preview')).not.toBeNull();
+    await vi.waitFor(() => expect(document.body.querySelector('.slot-item-preview')).toBeNull());
+    expect(document.body.querySelector('.slot-item-file')?.textContent).toBe('/tmp/gone.png');
   });
 });
 

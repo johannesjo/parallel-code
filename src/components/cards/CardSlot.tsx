@@ -1,6 +1,7 @@
-import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js';
+import { For, Show, createMemo, createSignal, onCleanup, type JSX } from 'solid-js';
 import type { ChecklistState, SlotDefinition, SlotValue, StatusState } from '../../lib/card-slots';
 import { isEmptyList, slotWarns } from '../../lib/card-display';
+import { CardImagePreview } from './CardImage';
 import { ConfidenceScores } from './ConfidenceScores';
 import { errMessage, warn as logWarn } from '../../lib/log';
 import { createFlashOnChange } from './flash';
@@ -14,7 +15,7 @@ const STATUS_MARK: Record<Exclude<StatusState, 'running'>, string> = {
 };
 const CHECKLIST_MARK: Record<ChecklistState, string> = { done: '✓', current: '▸', todo: '·' };
 /** Add-up lists show the newest few; the rest sit behind "+ N earlier". */
-const ADD_UP_SHOWN = 4;
+const ADD_UP_SHOWN = 5;
 
 function Meter(props: { percent: number; tick?: number }) {
   const clamp = (value: number) => Math.max(0, Math.min(100, value));
@@ -68,12 +69,14 @@ function ItemsList(props: { value: Extract<SlotValue, { type: 'items' }>; addUp?
             <span class="slot-row-text">
               {item.text}
               {/* Below the text at full width: beside it, a long path lost its file name. */}
-              <Show when={item.file}>
+              {/* A listed link is its own file; the path once is enough. */}
+              <Show when={item.file !== item.text && item.file}>
                 <span class="slot-item-file">{item.file}</span>
               </Show>
               <Show when={item.detail}>
                 <span class="slot-item-detail">{item.detail}</span>
               </Show>
+              <Show when={item.file}>{(file) => <CardImagePreview path={file()} />}</Show>
             </span>
             <Show when={item.tag ?? (!item.file && item.turn !== undefined && `turn ${item.turn}`)}>
               {(tag) => <span class="slot-item-tag">{tag()}</span>}
@@ -201,11 +204,14 @@ interface CardSlotProps {
 export function CardSlot(props: CardSlotProps) {
   const warn = () => !!props.value && slotWarns(props.slot, props.value);
   let el: HTMLDivElement | undefined;
+  const serialized = () => (props.value ? JSON.stringify(props.value) : '');
+  // App-fact values are derived anew on every clock tick; an equal value keeps
+  // its body, so an image preview isn't read again each time.
+  const value = createMemo(() => props.value, undefined, {
+    equals: (a, b) => a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b)),
+  });
   // A run often returns the same value again; only a different one is news.
-  createFlashOnChange(
-    () => el,
-    () => (props.value ? JSON.stringify(props.value) : ''),
-  );
+  createFlashOnChange(() => el, serialized);
   return (
     <div
       ref={el}
@@ -219,7 +225,7 @@ export function CardSlot(props: CardSlotProps) {
       </Show>
       {/* Keyed: a run replaces the whole value, so the body is rebuilt from it. */}
       <Show
-        when={props.value}
+        when={value()}
         keyed
         fallback={
           // A dash reads as "no value" only under a label; alone in a card it is just a mark.

@@ -3441,6 +3441,7 @@ describe('card persistence', () => {
         activeTaskId: 'task-1',
         sidebarVisible: true,
         showCards: false,
+        linksCardAdded: true,
         // A Brief entry saved before briefs were removed is dropped.
         cards: [notes, { id: 'brief', builtIn: 'brief', projects: { 'project-1': true } }],
       }),
@@ -3485,6 +3486,8 @@ describe('card persistence', () => {
       ['confidence', false],
       ['branch-health', false],
       ['diff-size', false],
+      // Not one of the offered cards: it shows nothing until the agent names a link.
+      ['links', true],
     ]);
 
     // Unanswered, it survives a save, though the save now has cards.
@@ -3495,5 +3498,52 @@ describe('card persistence', () => {
     mockInvoke.mockResolvedValueOnce(JSON.stringify(saved));
     await loadState();
     expect(store.cardsOfferPending).toBe(true);
+  });
+
+  it('adds the Links card once, on and hidden while empty, and keeps a removal', async () => {
+    const confidence = { id: 'confidence', builtIn: 'confidence', enabled: true };
+    const base = {
+      projects: [],
+      lastProjectId: null,
+      lastAgentId: null,
+      taskOrder: [],
+      tasks: {},
+      activeTaskId: null,
+      sidebarVisible: true,
+    };
+    mockInvoke.mockResolvedValueOnce(JSON.stringify({ ...base, cards: [confidence] }));
+    await loadState();
+    expect(store.cardDefinitions.find((card) => card.id === 'links')).toMatchObject({
+      enabled: true,
+      hideEmpty: true,
+      source: { kind: 'app', fact: 'links' },
+      slots: [{ id: 'links', type: 'items', addUp: true }],
+    });
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const saved = JSON.parse(mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1][1].json);
+    expect(saved.linksCardAdded).toBe(true);
+
+    // Removed by the user, it stays removed.
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({ ...base, cards: [confidence], linksCardAdded: true }),
+    );
+    await loadState();
+    expect(store.cardDefinitions.map((card) => card.id)).toEqual(['confidence']);
+
+    // A card of the user's own that took the id is left alone, not joined by a second "links".
+    const own = {
+      id: 'links',
+      name: 'Links',
+      description: '',
+      source: { kind: 'agent' },
+      slots: [{ id: 'notes', type: 'line', label: 'Notes' }],
+      enabled: true,
+    };
+    mockInvoke.mockResolvedValueOnce(JSON.stringify({ ...base, cards: [confidence, own] }));
+    await loadState();
+    expect(store.cardDefinitions.map((card) => card.id)).toEqual(['confidence', 'links']);
+    expect(store.cardDefinitions[1].source.kind).toBe('agent');
   });
 });

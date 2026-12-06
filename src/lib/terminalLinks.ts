@@ -140,6 +140,13 @@ function matchLinks(text: string): LineMatch[] {
   ];
 }
 
+/** URLs and file paths in one line of text, in order; bare names need a lookup, so they're left out. */
+export function matchLinkTargets(line: string): (PathMatch & { kind: 'url' | 'path' })[] {
+  return matchLinks(line)
+    .flatMap((m) => (m.kind === 'bare' ? [] : [{ ...m, kind: m.kind }]))
+    .sort((a, b) => a.index - b.index);
+}
+
 interface FoundLink {
   link: TerminalLink;
   /** Whether the link runs across a row an agent broke onto. */

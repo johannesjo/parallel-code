@@ -29,6 +29,7 @@ export const APP_FACTS = [
   'commits',
   'remote-branch',
   'ci',
+  'links',
 ] as const;
 export type AppFactId = (typeof APP_FACTS)[number];
 

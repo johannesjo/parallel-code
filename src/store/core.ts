@@ -1,6 +1,6 @@
 import { createStore } from 'solid-js/store';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
-import { defaultCards } from '../lib/app-facts';
+import { defaultCards, linksCard } from '../lib/app-facts';
 import { getLocalDateKey } from '../lib/date';
 import { defaultPresetForTone } from '../lib/look';
 import {
@@ -85,7 +85,7 @@ export const [store, setStore] = createStore<AppStore>({
   briefModel: DEFAULT_BRIEF_MODEL,
   showCards: true,
   // A new install starts with the free cards on; restore adds them switched off for existing ones.
-  cardDefinitions: defaultCards(true),
+  cardDefinitions: [...defaultCards(true), linksCard()],
   cardsOfferPending: false,
   reviewGuidance: '',
   showSidebarTips: true,

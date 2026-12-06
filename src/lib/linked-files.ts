@@ -1,0 +1,69 @@
+/**
+ * Files and web links an agent mentioned in a reply, for the Links card: the
+ * same targets the terminal makes clickable, minus bare file names, which need
+ * a lookup to resolve.
+ */
+
+import { SLOT_LIMITS, type CardItem } from './card-slots';
+import { matchLinkTargets, terminalLinkFilePath } from './terminalLinks';
+
+/**
+ * A network path (`//host/share`, `\\host\share`): reading one, as a preview
+ * does unasked, makes Windows connect to that host and send the user's credentials.
+ */
+const NETWORK_PATH = /^(\/\/|\\\\)/;
+/** A file name ends in a letter-led extension; `Next.js/React` or `5.00/month` is prose. */
+const FILE_NAME = /\.[A-Za-z][\w-]*$/;
+
+/** `./a/b` and `a/b` name the same file. */
+function normalize(path: string): string {
+  return path.replace(/^(\.\/)+/, '');
+}
+
+/** A file as the card lists it: relative to the worktree when inside it, without `:line`. */
+function shownPath(text: string, root: string | undefined): string {
+  const path = terminalLinkFilePath(text);
+  if (root && path.startsWith(`${root}/`)) return path.slice(root.length + 1);
+  return normalize(path);
+}
+
+/**
+ * The links in `reply` as card items, each once in order of first mention.
+ * A file carries its path as `file`, which is what shows an image's preview.
+ */
+export function linkItems(reply: string, root: string | undefined): CardItem[] {
+  const seen = new Set<string>();
+  const items: CardItem[] = [];
+  for (const line of reply.split('\n')) {
+    for (const { text, kind, index } of matchLinkTargets(line)) {
+      // A hook-reported reply is clipped with "…"; a link cut there points nowhere.
+      if (line.startsWith('…', index + text.length)) continue;
+      // A folder ends in a slash; the card lists files.
+      if (kind === 'path' && text.endsWith('/')) continue;
+      const target = kind === 'url' ? text : shownPath(text, root);
+      if (kind === 'path' && (NETWORK_PATH.test(target) || !FILE_NAME.test(target))) continue;
+      // shortcut: an over-long link is skipped, not clipped — a clipped one would point nowhere
+      if (seen.has(target) || target.length > SLOT_LIMITS.itemText) continue;
+      seen.add(target);
+      items.push({
+        text: target,
+        severity: 'info',
+        ...(kind === 'path' && { file: target }),
+      });
+      if (items.length === SLOT_LIMITS.addUpItems) return items;
+    }
+  }
+  return items;
+}
+
+/**
+ * The path to read a listed file from; undefined for a network path, or a
+ * relative one without a worktree. Card items can come from an agent, so this
+ * is checked again here rather than trusted from `linkItems`.
+ */
+export function resolveLinkedFile(path: string, root: string | undefined): string | undefined {
+  const file = terminalLinkFilePath(path);
+  if (NETWORK_PATH.test(file)) return undefined;
+  if (/^(\/|~\/|[A-Za-z]:[\\/])/.test(file)) return file;
+  return root ? `${root}/${normalize(file)}` : undefined;
+}
