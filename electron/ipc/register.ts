@@ -203,6 +203,7 @@ import {
   quitAndInstallUpdate,
 } from './updater.js';
 import { askAboutCode, cancelAskAboutCode } from './ask-code.js';
+import { consultBridge, registerConsultHandlers } from '../mcp/consult-register.js';
 import { approveTaskScreens, cancelTaskScreens, captureTaskScreens } from './task-screens.js';
 import { setMinimaxApiKey } from './ask-code-minimax.js';
 import { isStructuredPurpose } from './ask-code-purpose.js';
@@ -724,7 +725,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
   // --- MCP coordinator (lazy — only loaded when coordinator mode is enabled) ---
   let coordinatorHandlersRegistered = false;
   let lastMcpConfigPath: string | null = null;
-  ipcMain.handle(IPC.DelegationRequest, (_event, request) => delegation.request(request));
+  const consults = registerConsultHandlers(win, callRenderer);
+  ipcMain.handle(IPC.DelegationRequest, async (_event, request) => {
+    const result = await delegation.request(request);
+    // A closed task's consults stop with it; the request was validated by delegation.
+    const { action, taskId } = request as { action?: unknown; taskId?: unknown };
+    if (action === 'unregister' && typeof taskId === 'string') consults.closeTask(taskId);
+    return result;
+  });
 
   // --- PTY commands ---
   ipcMain.handle(IPC.SpawnAgent, async (_e, args) => {
@@ -1721,7 +1729,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
   });
 
   ipcMain.handle(IPC.AskAboutCode, (_e, args) => {
-    if (args.purpose !== undefined && !isStructuredPurpose(args.purpose))
+    // A consult runs only through the consult service, which owns its caps and notice.
+    if (
+      args.purpose !== undefined &&
+      (!isStructuredPurpose(args.purpose) || args.purpose === 'consult')
+    )
       throw new Error('Invalid code Q&A purpose');
     assertString(args.requestId, 'requestId');
     assertString(args.prompt, 'prompt');
@@ -2152,6 +2164,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       callRenderer<VisualizationOfferResult>(IPC.MCP_VisualizationOfferRequest, { taskId, offer }),
     requestFinish: (taskId: string, input: FinishRequestInput) =>
       callRenderer<FinishRequestResult>(IPC.MCP_FinishRequest, { taskId, input }),
+    consult: consultBridge(consults),
     publishGitHubList: (taskId: string, list: GitHubCustomList) =>
       callRenderer<{ ok: boolean }>(IPC.MCP_PublishGitHubListRequest, { taskId, list }),
     getProjects: () => callRenderer<RemoteProject[]>(IPC.Remote_GetProjectsRequest, {}),

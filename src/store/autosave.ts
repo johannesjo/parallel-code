@@ -86,6 +86,7 @@ function structuralSnapshot(): string {
     lastIdeaProjectId: store.lastIdeaProjectId,
     autoStartRemoteAccess: store.autoStartRemoteAccess,
     shareDockerAgentAuth: store.shareDockerAgentAuth,
+    consultEnabled: store.consultEnabled,
     appearanceMode: store.appearanceMode,
     lightThemePreset: store.lightThemePreset,
     lightThemeCustomId: store.lightThemeCustomId,

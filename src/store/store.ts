@@ -200,6 +200,7 @@ export {
   setDockerImage,
   setDockerAvailable,
   setShareDockerAgentAuth,
+  setConsultEnabled,
   setAskCodeProvider,
   setAskCodeModel,
   setAskCodeEffort,

@@ -58,6 +58,7 @@ import { TaskTitleBar } from './TaskTitleBar';
 import { TaskBranchInfoBar } from './TaskBranchInfoBar';
 import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
 import { TaskBranchAdoptionBanner } from './TaskBranchAdoptionBanner';
+import { ConsultStrip } from './ConsultStrip';
 import { TaskSuperProductivityBanner } from './TaskSuperProductivityBanner';
 import { TaskSuggestionCards } from './TaskSuggestionCards';
 import { VisualizationOfferCard } from './VisualizationOfferCard';
@@ -1318,6 +1319,7 @@ function TaskPanelBody(props: TaskPanelProps) {
         }
       />
       <TaskBranchAdoptionBanner task={props.task} />
+      <ConsultStrip taskId={props.task.id} />
       <TaskSuperProductivityBanner taskId={props.task.id} />
       <div style={{ flex: '1', 'min-height': '0' }}>
         <ResizablePanel

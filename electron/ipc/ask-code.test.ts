@@ -28,7 +28,13 @@ vi.mock('./ask-code-minimax.js', () => ({
   cancelAskAboutCodeMinimax: vi.fn(),
   isMinimaxRequestActive: () => false,
 }));
-import { askAboutCode, askCodeEnv, cancelAskAboutCode } from './ask-code.js';
+import {
+  askAboutCode,
+  askCodeEnv,
+  cancelAskAboutCode,
+  cancelConsult,
+  runConsult,
+} from './ask-code.js';
 import { isStructuredPurpose } from './ask-code-purpose.js';
 import { loadEnvFile } from './env-file.js';
 import { setProjectAgentEnv } from './project-env.js';
@@ -461,6 +467,50 @@ describe('Codex code Q&A', () => {
       text: 'sandbox denied',
     });
     expect(send.mock.calls.filter(([, message]) => message.type === 'done')).toHaveLength(1);
+  });
+});
+
+describe('consult runs', () => {
+  afterEach(() => cancelConsult('consult-1'));
+
+  function consult(provider: 'claude' | 'codex') {
+    const proc = mockProc();
+    const send = vi.fn();
+    runConsult(
+      { requestId: 'consult-1', prompt: 'Is this plan sound?', cwd: '/tmp', provider },
+      send,
+    );
+    const args = vi.mocked(spawn).mock.calls[0][1] as string[];
+    const written = vi.mocked(proc.stdin.end).mock.calls[0][0] as string;
+    return { proc, send, args, written };
+  }
+
+  it("runs Codex read-only with the CLI's own model and keeps the session out of resume", () => {
+    const { args, written } = consult('codex');
+    expect(args).toContain('--ephemeral');
+    expect(args).toContain('read-only');
+    expect(args).not.toContain('-m');
+    expect(args.some((arg) => arg.startsWith('model_reasoning_effort'))).toBe(false);
+    expect(args).not.toContain('Is this plan sound?');
+    expect(written.endsWith('\n\nIs this plan sound?')).toBe(true);
+    expect(written).toContain('Another coding agent working in this repository is consulting you.');
+  });
+
+  it("runs Claude with read tools only, the CLI's own model and no saved session", () => {
+    const { args, proc } = consult('claude');
+    expect(args).toEqual(expect.arrayContaining(['-p', '--no-session-persistence']));
+    expect(args[args.indexOf('--tools') + 1]).toBe('Read,Grep,Glob');
+    expect(args).not.toContain('--model');
+    expect(args).not.toContain('--effort');
+    expect(args).not.toContain('Is this plan sound?');
+    expect(vi.mocked(proc.stdin.end).mock.calls[0][0]).toBe('Is this plan sound?');
+    expect(args[args.indexOf('--append-system-prompt') + 1]).toContain('change nothing');
+  });
+
+  it('stops a run on cancel', () => {
+    const { proc } = consult('codex');
+    cancelConsult('consult-1');
+    expect(proc.kill).toHaveBeenCalled();
   });
 });
 

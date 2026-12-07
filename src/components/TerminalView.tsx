@@ -1372,6 +1372,8 @@ export function TerminalView(props: TerminalViewProps) {
         dockerImage: props.dockerImage,
         dockerMountWorktreeParent: props.dockerMountWorktreeParent,
         shareDockerAgentAuth: store.shareDockerAgentAuth,
+        // Only lists the tools; each consult checks the setting again when it starts.
+        consultTools: store.consultEnabled && !props.isShell,
         attachExisting,
         onOutput,
       })

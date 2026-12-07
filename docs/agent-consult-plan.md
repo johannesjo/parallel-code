@@ -1,6 +1,6 @@
 # Agent consult plan
 
-Status: draft, revised after a code review. Not started.
+Status: revised after a code review. Phase 1 in progress.
 
 ## Problem
 
@@ -98,7 +98,7 @@ consult_cancel { consultId } → { state }
 1. Move `buildHeadlessLaunch`, `createHeadlessParser` and the kill logic to `electron/headless/`. Move the `documentAgentSupport` table they need to `electron/shared/`. Document runs and `electron/documents/annotations.ts`, which has its own kill logic (`:437-450`), move onto it unchanged.
 2. Consult launches, fresh runs only in phase 1:
    - **Claude:** `-p` with the prompt over stdin, `--output-format stream-json --verbose`, `--tools Read,Glob,Grep --restricted --strict-mcp-config --no-session-persistence`, and the login settings via `reviewLogin`. This is the flag set ask-code already runs.
-   - **Codex:** `exec --json --sandbox read-only -c mcp_servers={} -c tools.web_search=false -`, with the prompt over stdin. It must not save a session the user's panes would resume (blocker below).
+   - **Codex:** `exec --json --ephemeral --sandbox read-only -c mcp_servers={} -c tools.web_search=false -`, with the prompt over stdin. `--ephemeral` keeps it from saving a session the user's panes would resume.
    - **System prompt for the consult role:** answer the question, read but change nothing, do not commit, push or call any Parallel Code tool. It explicitly overrides the instructions Parallel Code adds to a child worktree's instruction file (`electron/mcp/preamble.ts`), and it does not repeat that file's delimiters.
 3. **Windows:**
    - Spawn with `windowsHide`.
@@ -141,13 +141,7 @@ A small queue of its own in the consult service, not peer messages:
 
 ## Blockers to clear before or during phase 1
 
-1. **Codex sessions polluting pane resume.**
-   - Check `codex exec --help` on the supported Codex versions for a mode that saves no session.
-   - If there is none, choose one of:
-     - (a) run Codex consults with their own `CODEX_HOME`, sharing only the login file (fragile);
-     - (b) give Codex panes pinned session ids first;
-     - (c) ship Claude consults only and add Codex once (a) or (b) is settled.
-   - This decides whether phase 1 includes Claude → Codex, which is the most-wanted direction.
+1. **Codex sessions polluting pane resume. Cleared.** `codex exec --ephemeral` runs "without persisting session files to disk" (checked on codex-cli 0.174.0). Codex consults pass it, so phase 1 includes Claude → Codex. `codex exec` also reads the prompt from stdin, and `--output-last-message <file>` writes only the final answer, as a fallback to parsing the event stream.
 2. **Stdin prompts on both CLIs.**
    - ask-code already pipes fresh-run prompts.
    - Add a real-CLI smoke test, opt-in like the other real-agent suites, for both consult launches.
@@ -168,12 +162,18 @@ A small queue of its own in the consult service, not peer messages:
    - the opt-in real-CLI smoke test.
 8. Add a `docs/features.md` entry.
 
+**Phase 1 as built** differs from the steps above:
+
+- Consults reuse the ask-code runner (`electron/ipc/ask-code.ts`) with their own request registry and caps, instead of moving the headless code to `electron/headless/`. Documents and annotations are unchanged.
+- The `consult` tool takes only `agent`, `question` and `requestId`; `includeDiff` and `files` were dropped, since the consulted agent can read the worktree itself.
+- The tool descriptions carry the guidance (don't run the other CLI in the shell, wait for the notice, treat the answer as an opinion); the session instructions are unchanged.
+- Gaps: a coordinator child's own main pane and chat-view sessions don't get the consult tools yet, and the opt-in real-CLI smoke test is not written.
+
 **Phase 2:** follow-up questions in the same session, a streamed log, **Open as pane**. Each needs saved sessions, so each waits on pinned resume ids for both CLIs, and on checking stdin with resume.
 
 **Phase 3, when needed:** chat-view callers (delivery through the chat adapter), coordinator-mode parents, consults started by the user from the UI, consult status on the phone, more agents through ACP.
 
 ## Open questions
 
-1. **Codex in phase 1:** depends on blocker 1.
-2. **The setting's default:** off. Revisit once real use shows the caps hold.
-3. **Should Claude consults be allowed in Docker tasks?** `--restricted` keeps Claude's reads inside the worktree, so it is possible. The simpler rule, no consults in Docker tasks, comes first.
+1. **The setting's default:** off. Revisit once real use shows the caps hold.
+2. **Should Claude consults be allowed in Docker tasks?** `--restricted` keeps Claude's reads inside the worktree, so it is possible. The simpler rule, no consults in Docker tasks, comes first.

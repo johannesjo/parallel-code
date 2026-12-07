@@ -733,6 +733,7 @@ export interface PersistedState {
   editorCommand?: string;
   dockerImage?: string;
   shareDockerAgentAuth?: boolean;
+  consultEnabled?: boolean;
   askCodeProvider?: AskCodeProvider;
   askCodeModel?: string;
   askCodeEffort?: Partial<Record<AskCodeProvider, string>>;
@@ -918,6 +919,8 @@ export interface AppStore {
   dockerImage: string;
   dockerAvailable: boolean;
   shareDockerAgentAuth: boolean;
+  /** Agents may consult Claude Code or Codex through Parallel Code; off by default. */
+  consultEnabled: boolean;
   askCodeProvider: AskCodeProvider;
   /** CLI model alias or slug used for code Q&A and tours; empty lets the CLI choose. */
   askCodeModel: string;

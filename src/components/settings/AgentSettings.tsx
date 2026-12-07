@@ -4,6 +4,7 @@ import {
   store,
   setDockerImage,
   setShareDockerAgentAuth,
+  setConsultEnabled,
   setMcpOrchestrationEnabled,
   setAllowCrossProjectReads,
   setCoordinatorNotificationDelayMs,
@@ -131,6 +132,12 @@ export function AgentSettings() {
         <span role="alert" style={{ 'font-size': '12px', color: theme.error, 'min-height': '1lh' }}>
           {crossProjectError()}
         </span>
+        <SettingsCheckboxRow
+          label="Let agents consult other agents"
+          checked={store.consultEnabled}
+          onChange={setConsultEnabled}
+          description="Agents in top-level tasks can ask Claude Code or Codex for a second opinion, run by Parallel Code with your login. The consulted agent reads the task's worktree, including uncommitted changes, but changes nothing. Each consult uses your plan or API credits. Works without orchestration; not in Docker tasks. Restart open agent sessions to get the consult tools; use restart and resume to keep the conversation."
+        />
         <SettingsCard>
           <label
             style={{
