@@ -26,6 +26,7 @@ import { createHighlightedMarkdown } from '../lib/marked-shiki';
 import { parseAgentTour, type UnderstandingTour } from '../lib/understanding-tour';
 import type { AgentTourPayload } from '../../electron/shared/agent-tour';
 import { store } from '../store/core';
+import { isPlannableProject } from '../store/projects';
 import {
   libraryEntryId as selectedId,
   libraryRevision,
@@ -37,6 +38,7 @@ import { SyncIcon } from './icons';
 import { LibraryHeader } from './LibraryHeader';
 import { MemoryPanel, createProjectMemory } from './MemoryPanel';
 import { ProjectOverview } from './ProjectOverview';
+import { ProjectPageSplit } from './ProjectPageSplit';
 import { SchedulesPanel } from './SchedulesPanel';
 import './library.css';
 
@@ -44,7 +46,11 @@ export function LibraryPage() {
   const project = createMemo(() => store.projects.find((p) => p.id === store.libraryProjectId));
   return (
     <Show when={project()} keyed>
-      {(p) => <LibraryLayout project={p} />}
+      {(p) => (
+        <Show when={isPlannableProject(p.id)} fallback={<LibraryLayout project={p} />}>
+          <ProjectPageSplit project={p} page={() => <LibraryLayout project={p} />} />
+        </Show>
+      )}
     </Show>
   );
 }

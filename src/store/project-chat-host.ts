@@ -1,7 +1,7 @@
 // Project chat's terminal has one owner: the ProjectChatHost in the app root.
-// Plan's chat pane only offers it a slot; the host renders the terminal into
-// that slot or, with "Keep Project chat running", into an off-screen holder,
-// or nowhere. One owner means two copies can never mount the same session;
+// Plan's and the project page's chat panes only offer it a slot; the host
+// renders the terminal into that slot or, with "Keep Project chat running",
+// into an off-screen holder, or nowhere. One owner means two copies can never mount the same session;
 // moving between them remounts the terminal, which re-attaches to the running
 // session as leaving Plan and coming back does. With the setting on, the
 // keeper below also starts the session at launch and restarts it when it exits.
@@ -18,7 +18,7 @@ import { isPlannableProject } from './projects';
 
 const [slots, setSlots] = createSignal<ReadonlyMap<string, HTMLElement>>(new Map());
 
-/** Plan's chat pane offers the host a place for the terminal; the returned function takes it back. */
+/** A chat pane (on Plan or the project page) offers the host a place for the terminal; the returned function takes it back. */
 export function offerProjectChatSlot(projectId: string, el: HTMLElement): () => void {
   setSlots((current) => new Map(current).set(projectId, el));
   return () =>
@@ -39,7 +39,7 @@ export function projectChatKeptRunning(projectId: string): boolean {
   return projectChatSettings(projectId).keepRunning === true && isPlannableProject(projectId);
 }
 
-/** The projects whose Project chat terminal the host renders: shown on Plan, or kept running. */
+/** The projects whose Project chat terminal the host renders: shown in a pane, or kept running. */
 export function hostedProjectChatIds(): string[] {
   const offered = slots();
   return store.projects

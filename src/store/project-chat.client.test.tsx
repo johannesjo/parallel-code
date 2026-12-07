@@ -120,6 +120,16 @@ describe('openProjectChat', () => {
     expect(triggerFocus).not.toHaveBeenCalled();
   });
 
+  it('focuses the chat the project page already shows, staying on the page', () => {
+    // The plan stays set under the project page.
+    setStore({ libraryProjectId: 'p1', kanbanProjectId: 'p2', boardView: true } as never);
+    expect(projectChatOnScreen('p1')).toBe(true);
+    expect(openProjectChat('p1')).toBe(true);
+    expect(store.libraryProjectId).toBe('p1');
+    expect(store.kanbanProjectId).toBe('p2');
+    expect(triggerFocus).toHaveBeenCalledWith('kanban-agent-p1:prompt');
+  });
+
   it('refuses a project without a plan', () => {
     expect(openProjectChat('docs')).toBe(false);
     expect(store.kanbanProjectId).toBeNull();
@@ -151,6 +161,16 @@ describe('toggleProjectChat', () => {
     } as never);
     toggleProjectChat();
     expect(store.kanbanProjectId).toBe('p1');
+  });
+
+  it("focuses the project page's chat, which it cannot close, over the plan below", () => {
+    setStore({ libraryProjectId: 'p1', kanbanProjectId: 'p2', boardView: true } as never);
+    toggleProjectChat();
+    toggleProjectChat();
+    expect(store.libraryProjectId).toBe('p1');
+    expect(triggerFocus).toHaveBeenCalledTimes(2);
+    expect(triggerFocus).toHaveBeenCalledWith('kanban-agent-p1:prompt');
+    expect(store.projects.some((p) => 'projectChat' in (p as object))).toBe(false);
   });
 
   it('says what to select when nothing gives a project', () => {

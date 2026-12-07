@@ -1137,7 +1137,7 @@ function App() {
         <Show when={welcome()}>
           <WelcomeScreen />
         </Show>
-        {/* Renders Project chat into Plan's pane, or off screen while kept running. */}
+        {/* Renders Project chat into its pane on Plan or the project page, or off screen while kept running. */}
         <ProjectChatHost />
         {/* Hidden rather than unmounted, so startup sees the workspace it always has. */}
         <main

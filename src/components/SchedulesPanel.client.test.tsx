@@ -16,6 +16,10 @@ vi.mock('../store/agents', () => ({ agentsLoaded: () => true }));
 vi.mock('../store/task-git-defaults', () => ({
   newTaskGitDefaults: async () => ({ gitIsolation: 'worktree' }),
 }));
+// The page's Project chat would start an agent, which needs Electron.
+vi.mock('./GitHubAgentPane', () => ({
+  GitHubAgentPane: (props: { label?: string }) => <aside aria-label={props.label} />,
+}));
 
 const claude = {
   id: 'claude',

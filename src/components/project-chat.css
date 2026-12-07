@@ -1,11 +1,48 @@
-/* Plan's chat pane offers the app-root host this place for the terminal;
-   the host moves its body element between here and an off-screen holder. */
+/* A chat pane (on Plan or the project page) offers the app-root host this
+   place for the terminal; the host moves its body element between here and an
+   off-screen holder. */
 .project-chat-slot,
 .project-chat-body {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* The project page beside its Project chat, or above it in a narrow window. */
+.project-page-split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+/* Stacked, the panel holds the chat at its full height, which in a short
+   window would push its prompt box out of view; it shrinks with the window
+   instead, down to its minimum. Overrides the panel's inline style.
+   shortcut: a stylesheet override — a shrink option on ResizablePanel if
+   another vertical split needs it. */
+.project-page-split.stacked .rp-cell:last-child {
+  flex-shrink: 1 !important;
+}
+
+/* Stacked, the chat is divided from the page at its top, not its side. */
+.project-page-split.stacked .github-agent {
+  border-left: none;
+}
+
+.project-page-split.stacked .resize-handle-v {
+  position: relative;
+}
+
+.project-page-split.stacked .resize-handle-v::before {
+  content: '';
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 1px;
+  background: var(--border);
+  pointer-events: none;
 }
 
 /* Project chat kept running while Plan does not show it: mounted, so its

@@ -65,7 +65,7 @@ export function ProjectChatMenu(props: { project: Project }) {
     setting(
       'keepRunning',
       'Keep Project chat running',
-      'Starts it with the app and restarts it after it exits, so reports and scheduled prompts reach it while Plan is closed',
+      'Starts it with the app and restarts it after it exits, so reports and scheduled prompts reach it while neither Plan nor the project page shows it',
     ),
     {
       label: 'Confirm tasks before they start',
