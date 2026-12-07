@@ -1,6 +1,7 @@
 #!/bin/sh
 unset $(git rev-parse --local-env-vars)
-npm run check
+# Run directly by git, like pre-commit: a failed check has to stop the push itself.
+npm run check || exit 1
 
 echo "Running tests before push..."
 npm test

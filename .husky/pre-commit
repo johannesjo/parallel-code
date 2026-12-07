@@ -1,6 +1,8 @@
 #!/bin/sh
-npx lint-staged
-npm run check
+# Git runs this script directly (core.hooksPath is .husky), not through husky's
+# `sh -e` wrapper, so each step's failure has to stop the commit explicitly.
+npx lint-staged || exit 1
+npm run check || exit 1
 
 # Verify package-lock.json is committed and in sync with package.json
 # Only fields npm records in or resolves into the lockfile count; script-only
