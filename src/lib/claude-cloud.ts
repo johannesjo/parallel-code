@@ -26,6 +26,24 @@ export function cloudLaunchArgs(prompt: string): string[] {
   return [`--cloud=${prompt.trim()}`];
 }
 
+/** `claude --teleport <id>`: continues a claude.ai session in the current checkout. */
+export function cloudTeleportArgs(sessionId: string): string[] {
+  return ['--teleport', sessionId];
+}
+
+/**
+ * The commit that carries uncommitted work to the cloud. Conventional, so repositories
+ * whose hooks enforce the format accept it.
+ */
+export const CLOUD_HANDOFF_COMMIT_MESSAGE = 'chore: work in progress for cloud handoff';
+
+/** "2 uncommitted changed files (a.ts, b.ts)": what a WIP commit would take along. */
+export function uncommittedLabel(changes: { count: number; paths: readonly string[] }): string {
+  const noun = changes.count === 1 ? 'changed file' : 'changed files';
+  const more = changes.count > changes.paths.length ? ', …' : '';
+  return `${changes.count} uncommitted ${noun} (${changes.paths.join(', ')}${more})`;
+}
+
 /** What the cloud session cannot read from the repository: the task's own state. */
 export interface CloudHandoffInput {
   taskName: string;

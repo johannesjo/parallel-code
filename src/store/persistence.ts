@@ -1,6 +1,7 @@
 import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktree-includes';
 import { sanitizeRunCommands } from '../lib/run-commands';
 import { isPortBase } from '../lib/task-ports';
+import { isClaudeSessionId } from '../lib/claude-session-url';
 import { parseCompletionRecord } from '../../electron/shared/completion-report';
 import { parseCloseSuggestion } from '../../electron/shared/close-suggestion';
 import { persistedCheckSuite, restoredCheckSuite } from '../lib/check-suite-storage';
@@ -481,6 +482,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     dockerImage: task.dockerImage,
     githubUrl: task.githubUrl,
     prUrl: task.prUrl,
+    cloudSessionId: task.cloudSessionId,
     superProductivity: task.superProductivity,
     savedInitialPrompt: task.savedInitialPrompt,
     savedSelectedAgentIndex: task.savedSelectedAgentIndex,
@@ -1453,6 +1455,7 @@ export async function loadState(): Promise<void> {
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
           githubUrl: pt.githubUrl,
           prUrl: pt.prUrl,
+          cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
           savedInitialPrompt: pt.savedInitialPrompt,
           savedSelectedAgentIndex: validAgentIndex(pt.savedSelectedAgentIndex),
@@ -1619,6 +1622,7 @@ export async function loadState(): Promise<void> {
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
           githubUrl: pt.githubUrl,
           prUrl: pt.prUrl,
+          cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
           savedInitialPrompt: pt.savedInitialPrompt,
           savedSelectedAgentIndex: validAgentIndex(pt.savedSelectedAgentIndex),

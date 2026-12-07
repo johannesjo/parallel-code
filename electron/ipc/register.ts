@@ -2116,7 +2116,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       ),
     getCloudHandoff: (taskId: string) =>
       callRenderer<RemoteCloudHandoff>(IPC.Remote_GetCloudHandoffRequest, { taskId }),
-    startCloudHandoff: (req: { taskId: string; prompt: string; push: boolean }) =>
+    startCloudHandoff: (req: { taskId: string; prompt: string; push: boolean; commit: boolean }) =>
       callRenderer<{ ok: boolean }>(IPC.Remote_StartCloudHandoffRequest, req).then(() => {}),
     mergeTaskFromMobile: (req: { taskId: string; squash: boolean; cleanup: boolean }) =>
       callRenderer<{ ok: boolean }>(IPC.Remote_MergeTaskRequest, req).then(() => {}),

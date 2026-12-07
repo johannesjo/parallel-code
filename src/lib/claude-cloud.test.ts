@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCloudHandoffPrompt,
   cloudLaunchArgs,
+  cloudTeleportArgs,
   isClaudeCommand,
   remoteControlCommand,
+  uncommittedLabel,
 } from './claude-cloud';
 
 describe('isClaudeCommand', () => {
@@ -88,6 +90,23 @@ describe('buildCloudHandoffPrompt', () => {
     expect(prompt).toContain('… and 10 more');
     expect(buildCloudHandoffPrompt({ taskName: 't', goal: 'x'.repeat(20000) }).length).toBeLessThan(
       6100,
+    );
+  });
+});
+
+describe('cloudTeleportArgs', () => {
+  it('teleports the given session', () => {
+    expect(cloudTeleportArgs('session_abc')).toEqual(['--teleport', 'session_abc']);
+  });
+});
+
+describe('uncommittedLabel', () => {
+  it('names the files and says when there are more', () => {
+    expect(uncommittedLabel({ count: 1, paths: ['a.ts'] })).toBe(
+      '1 uncommitted changed file (a.ts)',
+    );
+    expect(uncommittedLabel({ count: 7, paths: ['a.ts', 'b.ts'] })).toBe(
+      '7 uncommitted changed files (a.ts, b.ts, …)',
     );
   });
 });

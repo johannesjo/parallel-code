@@ -6,6 +6,25 @@ import { stripAnsi } from '../../electron/shared/prompt-detect';
 // prefix also guarantees it can never be parsed as a flag.
 const SESSION_ID_RE = /^session_[A-Za-z0-9_-]{1,128}$/;
 
+/** Whether `id` is a Claude web session id, safe to pass to the CLI as argv. */
+export function isClaudeSessionId(id: unknown): id is string {
+  return typeof id === 'string' && SESSION_ID_RE.test(id);
+}
+
+// A session link in terminal output, plain or inside an OSC 8 hyperlink. The id must
+// be followed by a character that cannot continue it, so a link cut off at the end
+// of a PTY chunk is not read as a shorter id; the next chunk completes it.
+const PRINTED_SESSION_LINK_RE =
+  /(?:https:\/\/)?claude\.ai\/code\/(session_[A-Za-z0-9_-]{1,128})(?=[^A-Za-z0-9_-])/g;
+
+/** The id of the last Claude web session link in terminal output, or undefined. */
+export function lastPrintedClaudeSessionId(text: string): string | undefined {
+  if (!text.includes('claude.ai/code/session_')) return;
+  let id: string | undefined;
+  for (const match of text.matchAll(PRINTED_SESSION_LINK_RE)) id = match[1];
+  return id;
+}
+
 /** Teleport session id from a Claude web session URL, or null for any other text. */
 export function parseClaudeSessionUrl(text: string): string | null {
   let url: URL;

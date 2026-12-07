@@ -1,6 +1,6 @@
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { pushTask, startCloudSession } from '../store/store';
@@ -59,6 +59,7 @@ afterEach(() => {
   document.body.replaceChildren();
   vi.mocked(pushTask).mockReset().mockResolvedValue(undefined);
   vi.mocked(startCloudSession).mockClear();
+  vi.mocked(invoke).mockClear();
 });
 
 it('names the task, since the cloud session has no conversation', () => {
@@ -128,25 +129,84 @@ it('does not let a push from a cancelled attempt start the reopened one', async 
   expect(document.querySelector('textarea')).not.toBeNull();
 });
 
-it('commits uncommitted changes as a WIP commit before pushing', async () => {
-  const calls: string[] = [];
+function gitWithUncommitted(calls: string[] = [], commitError?: Error) {
   vi.mocked(invoke).mockImplementation((channel: string) => {
     calls.push(channel);
-    return Promise.resolve(
-      channel === IPC.GetWorktreeStatus ? { has_uncommitted_changes: true } : [],
+    if (channel === IPC.CommitAll && commitError) return Promise.reject(commitError);
+    if (channel === IPC.GetUncommittedChangedFiles)
+      return Promise.resolve([{ path: 'src/a.ts' }, { path: 'notes.md' }]);
+    if (channel === IPC.GetBranchCommits)
+      return Promise.resolve([{ hash: 'h', message: 'feat: safari fix' }]);
+    return Promise.resolve([]);
+  });
+}
+
+function checkbox(label: string): HTMLInputElement | undefined {
+  return (
+    [...document.querySelectorAll('label')]
+      .find((l) => l.textContent?.includes(label))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]') ?? undefined
+  );
+}
+
+describe('uncommitted changes', () => {
+  afterEach(() => vi.mocked(invoke).mockImplementation(async () => ({})));
+
+  it('names them and commits them before pushing', async () => {
+    const calls: string[] = [];
+    gitWithUncommitted(calls);
+    vi.mocked(pushTask).mockImplementation(() => {
+      calls.push('push');
+      return Promise.resolve();
+    });
+    openDialog();
+    await flush();
+    expect(document.body.textContent).toContain(
+      'Commit 2 uncommitted changed files (src/a.ts, notes.md) first',
+    );
+    expect(document.querySelector('textarea')?.value).toContain('- feat: safari fix');
+    button('Start cloud session')?.click();
+    await flush();
+    expect(calls.indexOf(IPC.CommitAll)).toBeGreaterThan(-1);
+    expect(calls.indexOf(IPC.CommitAll)).toBeLessThan(calls.indexOf('push'));
+    expect(startCloudSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns in the prompt when they stay behind', async () => {
+    gitWithUncommitted();
+    openDialog();
+    await flush();
+    expect(document.querySelector('textarea')?.value).not.toContain('not committed');
+    checkbox('uncommitted')?.click();
+    expect(document.querySelector('textarea')?.value).toContain('not committed');
+    button('Start cloud session')?.click();
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
+  });
+
+  it('keeps what the user typed when the branch facts arrive', async () => {
+    gitWithUncommitted();
+    openDialog();
+    const field = document.querySelector('textarea');
+    if (!field) throw new Error('no prompt field');
+    field.value = 'My own words';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    checkbox('uncommitted')?.click();
+    expect(field.value).toBe('My own words');
+  });
+
+  it('starts nothing and explains when a hook refuses the commit', async () => {
+    gitWithUncommitted([], new Error('commit-msg hook failed'));
+    const { onDone } = openDialog();
+    await flush();
+    button('Start cloud session')?.click();
+    await flush();
+    expect(pushTask).not.toHaveBeenCalled();
+    expect(startCloudSession).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      'Commit failed: commit-msg hook failed',
     );
   });
-  vi.mocked(pushTask).mockImplementation(() => {
-    calls.push('push');
-    return Promise.resolve();
-  });
-  openDialog();
-  await flush();
-  expect(document.body.textContent).toContain('WIP commit');
-  button('Start cloud session')?.click();
-  await flush();
-  expect(calls.indexOf(IPC.CommitAll)).toBeGreaterThan(-1);
-  expect(calls.indexOf(IPC.CommitAll)).toBeLessThan(calls.indexOf('push'));
-  expect(startCloudSession).toHaveBeenCalledTimes(1);
-  vi.mocked(invoke).mockImplementation(async () => ({}));
 });

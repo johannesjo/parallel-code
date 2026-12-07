@@ -150,7 +150,14 @@ describe('/api/mobile/tasks/:taskId/cloud', () => {
       taskId: 'task-1',
       prompt: 'Keep going',
       push: false,
+      commit: false,
     });
+  });
+
+  it('passes on whether to commit the uncommitted changes first', async () => {
+    const token = await pair();
+    await request('POST', PATH, { token, body: { ...BODY, commit: true } });
+    expect(startCloudHandoff).toHaveBeenCalledWith(expect.objectContaining({ commit: true }));
   });
 
   it('rejects a missing, blank or oversized prompt, and a missing push choice', async () => {
@@ -161,6 +168,7 @@ describe('/api/mobile/tasks/:taskId/cloud', () => {
       { prompt: 'x'.repeat(8_001), push: true },
       { prompt: 'Keep going' },
       { prompt: 'Keep going', push: 'yes' },
+      { prompt: 'Keep going', push: true, commit: 'yes' },
     ]) {
       expect((await request('POST', PATH, { token, body })).status).toBe(400);
     }

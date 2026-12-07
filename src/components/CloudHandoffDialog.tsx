@@ -1,11 +1,12 @@
 import { Show, createEffect, createSignal, createUniqueId, on } from 'solid-js';
-import { IPC } from '../../electron/ipc/channels';
-import { invoke } from '../lib/ipc';
-import { errMessage, warn as logWarn } from '../lib/log';
+import { uncommittedLabel } from '../lib/claude-cloud';
+import { errMessage } from '../lib/log';
 import {
+  type CloudHandoffFacts,
+  cloudHandoffPrompt,
   cloudHandoffPromptFor,
-  cloudHandoffPromptWithGit,
-  hasUncommittedChanges,
+  commitForCloudHandoff,
+  loadCloudHandoffFacts,
   startCloudSession,
 } from '../store/store';
 import { theme } from '../lib/theme';
@@ -24,18 +25,21 @@ interface CloudHandoffDialogProps {
 }
 
 /**
- * Confirms a cloud handoff: optionally pushes the branch, since the cloud
- * clones it from GitHub, then runs `claude --cloud` in a new task terminal.
+ * Confirms a cloud handoff: optionally commits the uncommitted changes and pushes
+ * the branch, since the cloud clones it from GitHub, then runs `claude --cloud` in a
+ * new task terminal. The prompt carries what the repository cannot tell the cloud
+ * session: the task's goal, the latest instructions and the state of the branch.
  */
 export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
   const promptId = createUniqueId();
   const [prompt, setPrompt] = createSignal('');
   const [push, setPush] = createSignal(true);
-  const [uncommitted, setUncommitted] = createSignal(false);
-  const [commitWip, setCommitWip] = createSignal(true);
+  const [facts, setFacts] = createSignal<CloudHandoffFacts>();
+  const [commit, setCommit] = createSignal(true);
+  const [committing, setCommitting] = createSignal(false);
   const [commitError, setCommitError] = createSignal('');
-  // The prompt is refilled with git facts once read, unless the user already edited it.
-  let promptEdited = false;
+  // Set once the user types in the prompt; from then on the dialog never rewrites it.
+  const [promptEdited, setPromptEdited] = createSignal(false);
   const pushRun = createPushRun({
     get task() {
       return props.task;
@@ -44,7 +48,14 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
     onDone: () => undefined,
   });
   const canPush = () => props.task.gitIsolation === 'worktree';
-  // Each opening is one attempt; a push that outlives its attempt starts nothing.
+  const busy = () => committing() || pushRun.pushing();
+  /** Uncommitted changes the push would leave behind unless committed first. */
+  const uncommitted = () => {
+    const changes = facts()?.uncommitted;
+    return canPush() && push() && changes?.count ? changes : undefined;
+  };
+  const commitsChanges = () => !!uncommitted() && commit();
+  // Each opening is one attempt; a commit or push that outlives its attempt starts nothing.
   let attempt = 0;
 
   // Only opening refills the prompt; task updates while it is open keep the user's edits.
@@ -55,39 +66,45 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
         attempt++;
         if (!open) return;
         const mine = attempt;
-        promptEdited = false;
-        setUncommitted(false);
-        setCommitWip(true);
+        setFacts(undefined);
+        setPromptEdited(false);
+        setCommit(true);
         setCommitError('');
         setPrompt(cloudHandoffPromptFor(props.task));
         pushRun.reset();
-        void (async () => {
-          const dirty = await hasUncommittedChanges(props.task);
-          const full = await cloudHandoffPromptWithGit(props.task, { uncommitted: dirty });
-          if (mine !== attempt) return;
-          setUncommitted(dirty);
-          if (!promptEdited) setPrompt(full);
-        })().catch((err: unknown) =>
-          logWarn('cloud-handoff', 'Reading branch facts failed', { err: String(err) }),
-        );
+        void loadCloudHandoffFacts(props.task).then((loaded) => {
+          if (mine === attempt) setFacts(loaded);
+        });
       },
     ),
   );
 
+  // The prompt says whether uncommitted changes stay behind, so it follows the
+  // checkboxes until the user edits it.
+  createEffect(() => {
+    const loaded = facts();
+    if (!loaded || promptEdited()) return;
+    const changes = loaded.uncommitted.count > 0;
+    const leftBehind = changes && !(canPush() && push() && commit());
+    setPrompt(cloudHandoffPrompt(loaded, leftBehind));
+  });
+
   async function confirm(): Promise<void> {
+    if (busy()) return;
     const mine = attempt;
     setCommitError('');
-    if (canPush() && push() && uncommitted() && commitWip()) {
+    if (commitsChanges()) {
+      setCommitting(true);
       try {
-        await invoke(IPC.CommitAll, {
-          worktreePath: props.task.worktreePath,
-          message: 'wip: hand off to cloud',
-        });
-        setUncommitted(false);
+        await commitForCloudHandoff(props.task);
       } catch (err) {
         setCommitError(errMessage(err));
         return;
+      } finally {
+        setCommitting(false);
       }
+      // Committed: a retry after a failed push must not try again.
+      setFacts((current) => current && { ...current, uncommitted: { count: 0, paths: [] } });
       if (mine !== attempt) return;
     }
     if (canPush() && push() && !(await pushRun.start())) return;
@@ -105,8 +122,8 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
       titleIcon={<ClaudeIcon size={16} />}
       width="520px"
       confirmLabel="Start cloud session"
-      confirmLoading={pushRun.pushing()}
-      confirmDisabled={!prompt().trim() || pushRun.pushing()}
+      confirmLoading={busy()}
+      confirmDisabled={!prompt().trim() || busy()}
       autoFocusCancel={false}
       message={
         <div style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
@@ -114,7 +131,8 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
             Starts a Claude Code session on claude.ai from <code>{props.task.branchName}</code>.
             When it clones from GitHub, only pushed commits reach it. Without a remote or the Claude
             GitHub App, Claude Code uploads the local repository instead, including uncommitted
-            changes to tracked files. The local agent keeps running.
+            changes to tracked files. The local agent keeps running. The task keeps the session's
+            link, so its menu can open the session or bring it back here.
           </p>
           <label for={promptId} style={{ 'font-size': '12px', color: theme.fgMuted }}>
             Prompt for the cloud session
@@ -123,9 +141,9 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
             id={promptId}
             value={prompt()}
             rows={6}
-            disabled={pushRun.pushing()}
+            disabled={busy()}
             onInput={(e) => {
-              promptEdited = true;
+              setPromptEdited(true);
               setPrompt(e.currentTarget.value);
             }}
             style={{ ...messageFieldStyle, resize: 'vertical' }}
@@ -135,22 +153,24 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
               <input
                 type="checkbox"
                 checked={push()}
-                disabled={pushRun.pushing()}
+                disabled={busy()}
                 onChange={(e) => setPush(e.currentTarget.checked)}
               />
               Push {props.task.branchName} to origin first
             </label>
           </Show>
-          <Show when={canPush() && push() && uncommitted()}>
-            <label style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
-              <input
-                type="checkbox"
-                checked={commitWip()}
-                disabled={pushRun.pushing()}
-                onChange={(e) => setCommitWip(e.currentTarget.checked)}
-              />
-              Commit uncommitted changes as a WIP commit so they reach the cloud
-            </label>
+          <Show when={uncommitted()}>
+            {(changes) => (
+              <label style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
+                <input
+                  type="checkbox"
+                  checked={commit()}
+                  disabled={busy()}
+                  onChange={(e) => setCommit(e.currentTarget.checked)}
+                />
+                Commit {uncommittedLabel(changes())} first
+              </label>
+            )}
           </Show>
           {/* Reserved, so a failed push does not move the fields above. */}
           <p

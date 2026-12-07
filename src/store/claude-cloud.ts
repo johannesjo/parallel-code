@@ -2,9 +2,11 @@
 
 import { IPC } from '../../electron/ipc/channels';
 import type { RemoteCloudHandoff } from '../../electron/remote/protocol';
-import type { ChangedFile, CommitInfo, WorktreeStatus } from '../ipc/types';
+import type { ChangedFile, CommitInfo } from '../ipc/types';
 import {
   buildCloudHandoffPrompt,
+  CLOUD_HANDOFF_COMMIT_MESSAGE,
+  cloudTeleportArgs,
   type CloudHandoffInput,
   cloudLaunchArgs,
   isClaudeCommand,
@@ -12,7 +14,9 @@ import {
 } from '../lib/claude-cloud';
 import { Channel, invoke } from '../lib/ipc';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
-import { warn as logWarn } from '../lib/log';
+import { claudeSessionUrl } from '../lib/claude-session-url';
+import { errMessage, warn as logWarn } from '../lib/log';
+import { watchCloudTerminal } from './cloud-session-links';
 import { isAgentChat } from './agent-chat';
 import { setStore, store } from './core';
 import { pushTask, spawnProgramForTask, typeIntoAgent } from './tasks';
@@ -86,7 +90,8 @@ function cloudHandoffAgent(task: Task): Agent | null {
 }
 
 /**
- * Starts a cloud session from the task's worktree in a new task terminal, where its setup checklist shows.
+ * Starts a cloud session from the task's worktree in a new task terminal, where its setup
+ * checklist shows. The session link it prints is kept on the task (see cloud-session-links).
  * shortcut: only the shell count persists, so after an app restart the terminal comes back
  * as a plain shell — persist launches with shells if that surprises users.
  */
@@ -94,9 +99,32 @@ export function startCloudSession(taskId: string, prompt: string): void {
   const task = store.tasks[taskId];
   const agent = task ? cloudHandoffAgent(task) : null;
   if (!agent) return;
-  spawnProgramForTask(taskId, {
+  const terminalId = spawnProgramForTask(taskId, {
     command: agent.def.command,
     args: cloudLaunchArgs(prompt),
+    envFile: store.agentEnvFiles[agent.def.id],
+  });
+  watchCloudTerminal(terminalId, taskId);
+}
+
+/** The task's last cloud session, when one was recorded and it can be continued from here. */
+export function bringBackCloudSessionId(task: Task): string | null {
+  return task.cloudSessionId && cloudHandoffAgent(task) ? task.cloudSessionId : null;
+}
+
+/**
+ * Continues the task's cloud session on this computer: `claude --teleport` in a new
+ * task terminal, which checks out the session's branch and carries its conversation on.
+ * The CLI itself refuses when the worktree is not in a state it can teleport into.
+ */
+export function bringBackCloudSession(taskId: string): void {
+  const task = store.tasks[taskId];
+  const sessionId = task ? bringBackCloudSessionId(task) : null;
+  const agent = task ? cloudHandoffAgent(task) : null;
+  if (!sessionId || !agent) return;
+  spawnProgramForTask(taskId, {
+    command: agent.def.command,
+    args: cloudTeleportArgs(sessionId),
     envFile: store.agentEnvFiles[agent.def.id],
   });
 }
@@ -113,59 +141,103 @@ function taskHandoffInput(task: Task): CloudHandoffInput {
   };
 }
 
-/** The handoff prompt from the task alone; the phone has no git facts to wait for. */
+/** The handoff prompt from the task alone, shown until the git facts are read. */
 export function cloudHandoffPromptFor(task: Task): string {
   return buildCloudHandoffPrompt(taskHandoffInput(task));
 }
 
-/** Whether the task's worktree has changes that are not committed, so a cloud clone lacks them. */
-export async function hasUncommittedChanges(task: Task): Promise<boolean> {
-  const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
-    worktreePath: task.worktreePath,
-    baseBranch: task.baseBranch,
-    forTaskClose: true,
-  }).catch((err: unknown) => {
-    logWarn('claude-cloud', 'Worktree status for the cloud handoff failed', { err: String(err) });
-    return undefined;
-  });
-  return status?.has_uncommitted_changes === true;
+/** What a handoff knows about the task and its branch. */
+export interface CloudHandoffFacts {
+  input: CloudHandoffInput;
+  /** Changes not committed in the worktree, which a cloud clone from GitHub lacks. */
+  uncommitted: UncommittedSummary;
+}
+
+/** Uncommitted changes, with a few paths to name in the dialog. */
+export interface UncommittedSummary {
+  count: number;
+  paths: string[];
+}
+
+const NAMED_UNCOMMITTED_PATHS = 5;
+
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
 }
 
 /**
- * The handoff prompt with the branch's commits and changed files. Each fact that
- * cannot be read is left out, so a git failure never blocks the handoff.
+ * Reads the branch's commits, its changed files and the uncommitted changes. Each fact
+ * that cannot be read is left out, so a git failure never blocks the handoff.
  */
-export async function cloudHandoffPromptWithGit(
-  task: Task,
-  options: { uncommitted: boolean },
-): Promise<string> {
+export async function loadCloudHandoffFacts(task: Task): Promise<CloudHandoffFacts> {
   const baseBranch = getTaskDiffBaseBranch(task.gitIsolation, task.baseBranch);
-  const [commits, files] = await Promise.all([
+  const quiet = (what: string) => (err: unknown) => {
+    logWarn('claude-cloud', `Reading ${what} for the cloud handoff failed`, { err: String(err) });
+    return [];
+  };
+  const [commits, files, uncommitted] = await Promise.all([
     task.gitIsolation === 'worktree'
       ? invoke<CommitInfo[]>(IPC.GetBranchCommits, {
           worktreePath: task.worktreePath,
           baseBranch,
-        }).catch(() => [] as CommitInfo[])
-      : Promise.resolve([] as CommitInfo[]),
+        }).catch(quiet('branch commits'))
+      : [],
     invoke<ChangedFile[]>(IPC.GetChangedFiles, {
       worktreePath: task.worktreePath,
       baseBranch,
-    }).catch(() => [] as ChangedFile[]),
+    }).catch(quiet('changed files')),
+    invoke<ChangedFile[]>(IPC.GetUncommittedChangedFiles, {
+      worktreePath: task.worktreePath,
+    }).catch(quiet('uncommitted files')),
   ]);
+  const uncommittedPaths = asArray<ChangedFile>(uncommitted).map((f) => f.path);
+  return {
+    input: {
+      ...taskHandoffInput(task),
+      commitSubjects: asArray<CommitInfo>(commits).map((c) => c.message),
+      files: asArray<ChangedFile>(files).map((f) => ({
+        path: f.path,
+        added: f.lines_added,
+        removed: f.lines_removed,
+      })),
+    },
+    uncommitted: {
+      count: uncommittedPaths.length,
+      paths: uncommittedPaths.slice(0, NAMED_UNCOMMITTED_PATHS),
+    },
+  };
+}
+
+/**
+ * The handoff prompt from the facts. `leftBehind` says the uncommitted changes will not
+ * reach the cloud, so the prompt warns that the branch may be incomplete.
+ */
+export function cloudHandoffPrompt(facts: CloudHandoffFacts, leftBehind: boolean): string {
   return buildCloudHandoffPrompt({
-    ...taskHandoffInput(task),
-    commitSubjects: (Array.isArray(commits) ? commits : []).map((c) => c.message),
-    files: (Array.isArray(files) ? files : []).map((f) => ({
-      path: f.path,
-      added: f.lines_added,
-      removed: f.lines_removed,
-    })),
-    uncommitted: options.uncommitted,
+    ...facts.input,
+    uncommitted: leftBehind && facts.uncommitted.count > 0,
   });
 }
 
+/**
+ * Commits every change in the worktree, untracked files included, so the cloud clone
+ * gets them once pushed. The repository's own commit hooks run, and may refuse it.
+ */
+export async function commitForCloudHandoff(task: Task): Promise<void> {
+  try {
+    await invoke(IPC.CommitAll, {
+      worktreePath: task.worktreePath,
+      message: CLOUD_HANDOFF_COMMIT_MESSAGE,
+    });
+  } catch (err) {
+    throw new Error(
+      `${errMessage(err)} — a commit hook may have refused it; commit yourself or leave the changes behind.`,
+    );
+  }
+}
+
 /** Whether a phone may hand the task to the cloud, with what its dialog shows. */
-export function cloudHandoffForMobile(taskId: string): RemoteCloudHandoff {
+export async function cloudHandoffForMobile(taskId: string): Promise<RemoteCloudHandoff> {
   const task = store.tasks[taskId];
   if (!task) return { available: false, reason: 'Task not found.' };
   if (!cloudHandoffAgent(task))
@@ -173,11 +245,17 @@ export function cloudHandoffForMobile(taskId: string): RemoteCloudHandoff {
       available: false,
       reason: 'Only Claude Code tasks outside Docker can continue in the cloud.',
     };
+  const facts = await loadCloudHandoffFacts(task);
+  const canPush = task.gitIsolation === 'worktree';
+  const sessionId = bringBackCloudSessionId(task);
   return {
     available: true,
-    prompt: cloudHandoffPromptFor(task),
+    // The phone commits the changes by default when it pushes, as the desktop does.
+    prompt: cloudHandoffPrompt(facts, !canPush),
     branchName: task.branchName,
-    canPush: task.gitIsolation === 'worktree',
+    canPush,
+    uncommitted: facts.uncommitted,
+    ...(sessionId && { sessionUrl: claudeSessionUrl(sessionId) }),
   };
 }
 
@@ -185,12 +263,13 @@ export function cloudHandoffForMobile(taskId: string): RemoteCloudHandoff {
 const handoffsInFlight = new Set<string>();
 
 /**
- * A phone's cloud handoff, as the desktop dialog runs it: push first when asked, since the
- * cloud clones from GitHub, then start the session. A failed push starts nothing.
+ * A phone's cloud handoff, as the desktop dialog runs it: commit the uncommitted changes and
+ * push first when asked, since the cloud clones from GitHub, then start the session. A failed
+ * commit or push starts nothing.
  */
 export async function startCloudHandoffFromMobile(
   taskId: string,
-  options: { prompt: string; push: boolean },
+  options: { prompt: string; push: boolean; commit?: boolean },
 ): Promise<void> {
   const task = store.tasks[taskId];
   if (!task || !cloudHandoffAgent(task)) throw new Error('This task cannot continue in the cloud');
@@ -198,6 +277,9 @@ export async function startCloudHandoffFromMobile(
   handoffsInFlight.add(taskId);
   try {
     if (options.push && task.gitIsolation === 'worktree') {
+      // Read again: the phone's list is as old as its dialog.
+      if (options.commit && (await loadCloudHandoffFacts(task)).uncommitted.count > 0)
+        await commitForCloudHandoff(task);
       // Nobody reads the push output on the phone; the error message carries a failure.
       const channel = new Channel<string>();
       try {

@@ -54,6 +54,7 @@ it('starts with the edited prompt, pushing first by default, then says where to 
   expect(startCloudHandoff).toHaveBeenCalledWith('t1', {
     prompt: 'Finish the login tests.',
     push: true,
+    commit: false,
   });
   expect(onClose).not.toHaveBeenCalled();
 });
@@ -99,4 +100,33 @@ it('asks for a desktop update when the route is missing', async () => {
   vi.mocked(fetchCloudHandoff).mockRejectedValue(new ApiError('forbidden', 403));
   mount();
   await vi.waitFor(() => expect(host.textContent).toContain('Update Parallel Code'));
+});
+
+it('offers to commit the uncommitted changes, and sends the choice', async () => {
+  vi.mocked(fetchCloudHandoff).mockResolvedValue({
+    ...AVAILABLE,
+    uncommitted: { count: 3, paths: ['a.ts', 'b.ts'] },
+  });
+  vi.mocked(startCloudHandoff).mockResolvedValue();
+  mount();
+  await vi.waitFor(() =>
+    expect(host.textContent).toContain('Commit 3 uncommitted changed files (a.ts, b.ts, …) first'),
+  );
+  button('Start cloud session')?.click();
+  await vi.waitFor(() => expect(startCloudHandoff).toHaveBeenCalled());
+  expect(vi.mocked(startCloudHandoff).mock.calls[0][1]).toMatchObject({ push: true, commit: true });
+});
+
+it('links the last cloud session', async () => {
+  vi.mocked(fetchCloudHandoff).mockResolvedValue({
+    ...AVAILABLE,
+    sessionUrl: 'https://claude.ai/code/session_a',
+  });
+  mount();
+  const link = await vi.waitFor(() => {
+    const el = host.querySelector('a');
+    if (!el) throw new Error('not loaded');
+    return el;
+  });
+  expect(link.getAttribute('href')).toBe('https://claude.ai/code/session_a');
 });

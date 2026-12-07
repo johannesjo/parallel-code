@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isClaudeSessionId,
   isClaudeSessionUrl,
+  lastPrintedClaudeSessionId,
   parseClaudeSessionUrl,
   parseTeleportRepoMismatch,
   parseTeleportTarget,
@@ -68,5 +70,42 @@ describe('parseTeleportRepoMismatch', () => {
   it('ignores other output', () => {
     expect(parseTeleportRepoMismatch(['Error: session not found'])).toBeNull();
     expect(parseTeleportRepoMismatch([])).toBeNull();
+  });
+});
+
+describe('isClaudeSessionId', () => {
+  it('accepts session ids and nothing that could be read as a flag', () => {
+    expect(isClaudeSessionId('session_01Ab-c_d')).toBe(true);
+    expect(isClaudeSessionId('--help')).toBe(false);
+    expect(isClaudeSessionId('session_')).toBe(false);
+    expect(isClaudeSessionId(42)).toBe(false);
+  });
+});
+
+describe('lastPrintedClaudeSessionId', () => {
+  it('finds the last session link in terminal output', () => {
+    expect(
+      lastPrintedClaudeSessionId(
+        'old https://claude.ai/code/session_old\r\n\x1b[2mView it at https://claude.ai/code/session_new\x1b[0m\r\n',
+      ),
+    ).toBe('session_new');
+  });
+
+  it('reads a link inside an OSC 8 hyperlink', () => {
+    expect(
+      lastPrintedClaudeSessionId(
+        '\x1b]8;;https://claude.ai/code/session_osc\x1b\\session\x1b]8;;\x1b\\',
+      ),
+    ).toBe('session_osc');
+  });
+
+  it('waits for the end of a link cut off at the end of a chunk', () => {
+    expect(lastPrintedClaudeSessionId('View it at https://claude.ai/code/session_01Ab')).toBe(
+      undefined,
+    );
+  });
+
+  it('ignores other claude.ai links', () => {
+    expect(lastPrintedClaudeSessionId('see https://claude.ai/code/routines now')).toBe(undefined);
   });
 });

@@ -18,6 +18,7 @@ import {
 } from '../lib/branch-divergence';
 import { warn as logWarn, info as logInfo, errMessage } from '../lib/log';
 import { adoptTaskBranch } from './task-branch';
+import { forgetCloudTerminal, noteCloudTerminalOutput } from './cloud-session-links';
 import { forgetPrintedPrLink, notePrintedPrLink } from './printed-pr-links';
 import {
   clearAgentHookStatus,
@@ -1018,6 +1019,7 @@ export function markAgentOutput(agentId: string, data: Uint8Array, taskId?: stri
   if (state.taskId) {
     notePrintedPrLink(agentId, state.taskId, { tail: state.outputTailBuffer, chunk: text });
   }
+  noteCloudTerminalOutput(agentId, { tail: state.outputTailBuffer, chunk: text });
 
   // Expensive analysis (regex, ANSI strip) now runs for all task agents, with a
   // slower cadence for background tasks so off-screen attention still updates.
@@ -1176,6 +1178,7 @@ export function clearAgentActivity(agentId: string): void {
   setBusyShells(agentId, undefined);
   forgetAgentOutput(agentId);
   forgetPrintedPrLink(agentId);
+  forgetCloudTerminal(agentId);
   const state = agentStates.get(agentId);
   if (state) {
     clearAutoTrustState(agentId);
