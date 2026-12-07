@@ -87,6 +87,9 @@ describe('consultContext', () => {
     expect(() => consultContext(task.id, 'codex')).toThrow('turned off');
     setStore('consultEnabled', true);
     expect(() => consultContext('missing', 'codex')).toThrow('cannot run consults');
+    setStore('tasks', task.id, 'closingStatus', 'closing');
+    expect(() => consultContext(task.id, 'codex')).toThrow('cannot run consults');
+    setStore('tasks', task.id, 'closingStatus', undefined);
     setStore('tasks', task.id, 'dockerMode', true);
     expect(() => consultContext(task.id, 'codex')).toThrow('Docker');
   });

@@ -32,7 +32,9 @@ export function consultContext(
 ): { cwd: string; projectId: string; envFile?: string } {
   if (!store.consultEnabled) throw new Error('Consults are turned off in Settings › Agents.');
   const task = store.tasks[taskId];
-  if (!task || isHiddenAgentTaskId(taskId)) throw new Error('This task cannot run consults.');
+  // A closing task's cleanup may already have run; nothing would stop a consult started now.
+  if (!task || task.closingStatus || isHiddenAgentTaskId(taskId))
+    throw new Error('This task cannot run consults.');
   if (task.dockerMode) throw new Error('Consults are not available in Docker tasks.');
   return {
     cwd: task.worktreePath,
