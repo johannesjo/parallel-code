@@ -1,10 +1,10 @@
 # Project memory, library and coordinator plan
 
-Status: Proposal, not started. Written 2026-12-07; revised after two reviews against the code and a survey of prior art (see **Prior art** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
+Status: Proposal, being built. Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
 
 Claude's redesigned Projects (beta since 2026-09-17) makes a project the unit of work: one coordinator chat routes work to parallel threads, every thread reads and writes one shared project memory, a Library keeps files and everything the threads produce, and projects can run scheduled tasks. Parallel Code already isolates work per task, sorts tasks by what they need on the Board, lets agents create tasks over MCP and keeps a project plan in `KANBAN.md`. What it lacks is anything that outlives a single task.
 
-This plan adds, in this order:
+Phase 1 adds, in this order:
 
 0. **Merge-tree fix**: an existing bug that reports "no conflicts" when git fails. Ships on its own, first.
 1. **Library**: a snapshot of each task's artifacts and a summary, kept after the task is gone.
@@ -14,6 +14,8 @@ This plan adds, in this order:
 5. **Scheduled runs**: recurring prompts that start a task.
 
 Each piece ships on its own. The Library, overlap hints and schedules need no model calls of their own. The coordinator uses memory and overlap.
+
+Phase 2 then moves closer to Claude Projects, in layers on top of phase 1: Project chat first when you open a project's plan, task reports sent to Project chat, a Project chat that keeps running and restarts from app state, and later handing it existing tasks. Phase 1 is the stepping stone: the Claude Projects version is mostly additions to it, so phase 1 leaves three seams ready (see **Phase 2**) and nothing is rebuilt.
 
 ## Product decisions
 
@@ -35,21 +37,21 @@ Each piece ships on its own. The Library, overlap hints and schedules need no mo
 
 What other tools do, and what this plan takes from each. Sources were read on 2026-12-07; the competitor scorecard in `docs/market/scorecard.md` covers the desktop apps in more depth.
 
-| Source                                                                                                                                                                             | What it does                                                                                                                                                                | What this plan takes                                                                                                           |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| [Claude Projects, redesigned](https://claude.com/resources/articles/projects-redesigned)                                                                                           | A coordinator chat routes work to parallel cloud threads that share one project memory; a Library collects files and outputs; projects can run scheduled tasks.             | The overall shape: memory, library, coordinator, schedules. Not its cloud-only threads or opaque memory.                       |
-| [GitHub Copilot Memory](https://docs.github.com/en/copilot/concepts/agents/copilot-memory)                                                                                         | Memories carry citations to code; an agent checks them against the current branch before use and corrects contradicted ones. Memories expire after 28 days, per repository. | Optional file citations on memory entries and a staleness check against the base branch. Not the expiry, see **Staleness**.    |
-| [Devin Knowledge](https://docs.devin.ai/product-guides/knowledge) and [knowledge maintenance](https://docs.devin.ai/use-cases/gallery/scheduled-knowledge-maintenance)             | Suggests knowledge from chat feedback for the user to edit, save or dismiss; a scheduled session proposes creates, merges and deletes, each approved by hand.               | Propose-then-approve, and a schedule template that proposes merging and retiring entries.                                      |
-| [Devin advanced mode](https://docs.devin.ai/product-guides/advanced-mode)                                                                                                          | Starts child sessions without asking unless **Auto-approve child sessions** is turned off.                                                                                  | An optional **Confirm tasks before they start** setting for the coordinator.                                                   |
-| [Cursor Memories](https://docs.cursor.com/context/memories)                                                                                                                        | A second model extracts memories from chats and asks the user to approve them. Users report memories applying outside their project.                                        | A test that memory never crosses projects.                                                                                     |
-| [Windsurf Cascade memories](https://docs.windsurf.com/windsurf/cascade/memories.md)                                                                                                | Auto-generated, kept on the local machine; its docs say durable knowledge belongs in rules or `AGENTS.md`.                                                                  | A **Copy as guidance** action that moves a proven entry into the repository's guidance by the user's hand.                     |
-| [Kiro steering](https://kiro.dev/docs/steering/), [Cline Memory Bank](https://docs.cline.bot/best-practices/memory-bank)                                                           | Markdown files in the repository, loaded at session start; Kiro chooses per file when to include it (always, on matching files, on request).                                | A contrast: this plan keeps memory out of the repository. Path-scoped entries are an open question for when 8 KB is too small. |
-| Architecture decision records                                                                                                                                                      | Decisions are superseded, never edited away, so the history of why something changed survives.                                                                              | `supersedes` / `supersededBy` on memory entries.                                                                               |
-| [Codex automations](https://developers.openai.com/codex/app/automations)                                                                                                           | Recurring runs in a background worktree or the checkout; findings go to an inbox, and a run with nothing to report archives itself; frequent runs pile up worktrees.        | **Close if nothing changed** per schedule, and a cap on open scheduled tasks.                                                  |
-| Renovate                                                                                                                                                                           | Readable schedule presets instead of cron, and a dashboard where proposed updates wait for approval.                                                                        | Presets, and the Memory page as a queue of proposals.                                                                          |
-| Zuul (OpenStack's CI gate)                                                                                                                                                         | Tests each queued change as if the changes ahead of it had already merged.                                                                                                  | Confirms the "base with A merged, then B" check; chained checks are the next step.                                             |
-| [Conflux](https://docs.rs/crate/cflx/latest/source/src/worktree_ops.rs), Clash, [Grove](https://awesome.ecosyste.ms/projects/github.com%2Fnathandrake2406%2Fgrove), conflict-check | Small tools that warn about conflicts between parallel worktrees, from file overlap and `git merge-tree` up to symbols and semantic clashes.                                | Evidence of demand, `merge-tree` without touching worktrees, and the caveat that a clean textual merge can still break.        |
-| Merge queues and stacked PRs (Paradev, Orchestrator, Conductor, T3 Code; `docs/market/scorecard.md:56-59`)                                                                         | Spread among competitors in November 2026.                                                                                                                                  | Where a full merge order probably belongs later; this plan stops at hints.                                                     |
+| Source                                                                                                                                                                             | What it does                                                                                                                                                                | What this plan takes                                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Claude Projects, redesigned](https://claude.com/resources/articles/projects-redesigned)                                                                                           | A coordinator chat routes work to parallel cloud threads that share one project memory; a Library collects files and outputs; projects can run scheduled tasks.             | The overall shape in phase 1; in phase 2 also Project chat first, task reports, a restartable chat and a memory index. Not its cloud-only threads or memory written without review. |
+| [GitHub Copilot Memory](https://docs.github.com/en/copilot/concepts/agents/copilot-memory)                                                                                         | Memories carry citations to code; an agent checks them against the current branch before use and corrects contradicted ones. Memories expire after 28 days, per repository. | Optional file citations on memory entries and a staleness check against the base branch. Not the expiry, see **Staleness**.                                                         |
+| [Devin Knowledge](https://docs.devin.ai/product-guides/knowledge) and [knowledge maintenance](https://docs.devin.ai/use-cases/gallery/scheduled-knowledge-maintenance)             | Suggests knowledge from chat feedback for the user to edit, save or dismiss; a scheduled session proposes creates, merges and deletes, each approved by hand.               | Propose-then-approve, and a schedule template that proposes merging and retiring entries.                                                                                           |
+| [Devin advanced mode](https://docs.devin.ai/product-guides/advanced-mode)                                                                                                          | Starts child sessions without asking unless **Auto-approve child sessions** is turned off.                                                                                  | An optional **Confirm tasks before they start** setting for the coordinator.                                                                                                        |
+| [Cursor Memories](https://docs.cursor.com/context/memories)                                                                                                                        | A second model extracts memories from chats and asks the user to approve them. Users report memories applying outside their project.                                        | A test that memory never crosses projects.                                                                                                                                          |
+| [Windsurf Cascade memories](https://docs.windsurf.com/windsurf/cascade/memories.md)                                                                                                | Auto-generated, kept on the local machine; its docs say durable knowledge belongs in rules or `AGENTS.md`.                                                                  | A **Copy as guidance** action that moves a proven entry into the repository's guidance by the user's hand.                                                                          |
+| [Kiro steering](https://kiro.dev/docs/steering/), [Cline Memory Bank](https://docs.cline.bot/best-practices/memory-bank)                                                           | Markdown files in the repository, loaded at session start; Kiro chooses per file when to include it (always, on matching files, on request).                                | A contrast: this plan keeps memory out of the repository. Path-scoped entries are an open question for when 8 KB is too small.                                                      |
+| Architecture decision records                                                                                                                                                      | Decisions are superseded, never edited away, so the history of why something changed survives.                                                                              | `supersedes` / `supersededBy` on memory entries.                                                                                                                                    |
+| [Codex automations](https://developers.openai.com/codex/app/automations)                                                                                                           | Recurring runs in a background worktree or the checkout; findings go to an inbox, and a run with nothing to report archives itself; frequent runs pile up worktrees.        | **Close if nothing changed** per schedule, and a cap on open scheduled tasks.                                                                                                       |
+| Renovate                                                                                                                                                                           | Readable schedule presets instead of cron, and a dashboard where proposed updates wait for approval.                                                                        | Presets, and the Memory page as a queue of proposals.                                                                                                                               |
+| Zuul (OpenStack's CI gate)                                                                                                                                                         | Tests each queued change as if the changes ahead of it had already merged.                                                                                                  | Confirms the "base with A merged, then B" check; chained checks are the next step.                                                                                                  |
+| [Conflux](https://docs.rs/crate/cflx/latest/source/src/worktree_ops.rs), Clash, [Grove](https://awesome.ecosyste.ms/projects/github.com%2Fnathandrake2406%2Fgrove), conflict-check | Small tools that warn about conflicts between parallel worktrees, from file overlap and `git merge-tree` up to symbols and semantic clashes.                                | Evidence of demand, `merge-tree` without touching worktrees, and the caveat that a clean textual merge can still break.                                                             |
+| Merge queues and stacked PRs (Paradev, Orchestrator, Conductor, T3 Code; `docs/market/scorecard.md:56-59`)                                                                         | Spread among competitors in November 2026.                                                                                                                                  | Where a full merge order probably belongs later; this plan stops at hints.                                                                                                          |
 
 ## Shared storage
 
@@ -168,6 +170,8 @@ Notes, the reasoning graph and loose ends belong to one task and go with it. Tas
 interface MemoryEntry {
   id: string;
   text: string; // at most 500 characters
+  /** One line, at most 100 characters: the Memory page's list and phase 2's index. */
+  summary: string;
   kind: 'decision' | 'constraint' | 'fact';
   status: 'proposed' | 'active' | 'superseded' | 'archived';
   source: { kind: 'user' } | { kind: 'agent'; taskId: string; taskName: string };
@@ -183,6 +187,8 @@ interface MemoryEntry {
 }
 ```
 
+`memory_propose` takes the summary optionally; without one, the app uses the text's first sentence, cut at a word boundary, and the user can edit it on the Memory page. Phase 1 already stores and shows it, so phase 2's index needs no migration.
+
 Active entries are capped at about 8 KB in total; past the cap the Memory page asks the user to archive first. Pending proposals are capped at 5 per task and 30 per project; further proposals are refused with a message saying so.
 
 Text is checked on the way in: reject control and invisible characters and anything that imitates the app's peer-message markers, reusing `UNSAFE_TEXT` and `PEER_MARKER` (`electron/mcp/delegation.ts:97-101`).
@@ -193,7 +199,7 @@ The MCP stdio server talks to the main process over HTTP. Memory routes join the
 
 - The project is derived from the authenticated task id; an agent never names a project.
 - Phone tokens (mobile and paired) are refused on these routes.
-- `memory_propose { text, kind, citations?, supersedes? }` creates a proposed entry. Citations are repository-relative paths, normalised, with no absolute paths and no `..`. `supersedes` names active entries of the same project. `memory_read` returns active entries that pass the staleness check.
+- `memory_propose { text, kind, summary?, citations?, supersedes? }` creates a proposed entry. Citations are repository-relative paths, normalised, with no absolute paths and no `..`. `supersedes` names active entries of the same project. `memory_read` returns active entries that pass the staleness check.
 
 ### How new tasks get it
 
@@ -251,7 +257,7 @@ Sub-task children are created from the parent's branch and land into it (`land_s
 
 1. **Ownership survives restarts.** `independentRequests` and `openIndependent` (`delegation.ts:186-197`) live in memory only, so after a restart the agent owns nothing and its open-task cap resets. Add `createdByTaskId` to `Task` and `PersistedTask`: save it (`persistence.ts:~515`), restore it (`:1482`) and restore it for collapsed tasks (`:1660`); pass it through `taskAuthorityInput` (`src/store/delegation.ts:39`).
 2. **The cap is counted, not rebuilt.** Open registered tasks with that `createdByTaskId`, plus launches in flight. Rebuilding `openIndependent` would double-count in-flight entries (`delegation.ts:585`) and re-registrations (`src/store/projects.ts:334`) and depend on registration order at restore (`persistence.ts:1068`).
-3. **No new profile.** A new profile would have to be added to `SessionProfile`, the MCP server's argument whitelist (`electron/mcp/server.ts:458-466`; an unknown value makes the server exit and the agent loses every tool), `callTool`'s profile check (`delegation.ts:692`) and tool selection. Instead, keep `page`, turn on `peers` for the Kanban agent only, and in `canContact` (`delegation.ts:810-830`) let a page agent contact only tasks whose `createdByTaskId` is itself. The GitHub page agent stays as it is.
+3. **No new profile.** A new profile would have to be added to `SessionProfile`, the MCP server's argument whitelist (`electron/mcp/server.ts:458-466`; an unknown value makes the server exit and the agent loses every tool), `callTool`'s profile check (`delegation.ts:692`) and tool selection. Instead, keep `page`, turn on `peers` for the Kanban agent only, and in `canContact` (`delegation.ts:810-830`) let a page agent contact only tasks it follows. One helper, `coordinatorFollows(coordinatorTaskId, task)`, decides that for `canContact`, `list_created_tasks` and phase 2's reports; in phase 1 it compares `createdByTaskId`, and phase 2's handover changes only this helper. The GitHub page agent stays as it is.
 4. **Follow-up through peer tools.** `get_agent_output`, `send_agent_prompt` and `wait_for_agent_prompt` (`delegation.ts:939+`) address agent sessions. Delivery goes through the peer queue (`queueMessage`), which waits for prompt readiness, unsent drafts and recent typing, honours the recipient's paused delegation (`:1143`) and wraps the text as peer content (`:91-108`). Never write to a PTY directly.
 5. **Status on demand.** `list_created_tasks` asks the renderer when called, as card listing does through `callRenderer` (`electron/ipc/register.ts:2076`), and returns per task: name, Board lane, working / waiting / idle, PR link, whether a Finish request is pending, and the `agentId` and `sessionInstanceId` the peer tools need (`delegation.ts:900`). Finish requests live only in the renderer (`types.ts:487`).
 6. **Memory and overlap.** `memory_read`, `memory_propose` and a read-only merge-impact query.
@@ -262,6 +268,7 @@ Sub-task children are created from the parent's branch and land into it (`land_s
 - Follow-ups to tasks the coordinator created do not need the project's peer access setting (`allowPeerAccess`, `delegation.ts:827`), since the user asked the coordinator to run that work. Peer access still governs everything else.
 - The user stops follow-ups for one task by pausing delegation on it, which delivery already honours; the task's menu names this **Stop coordinator messages**.
 - `maxIndependentPerCreator` (`delegation.ts:197, 573`) still applies, counted as above.
+- **No state of its own.** Everything Project chat needs to carry on lives in app state and is read through tools: the tasks it follows (`list_created_tasks`), memory (`memory_read`) and the plan (`KANBAN.md`). Its terminal history is a convenience, not a record, so a fresh session on the same project carries on where the last one stopped. Phase 2's restarts and always-running chat depend on this.
 - **Confirm tasks before they start**, a per-project setting, off by default so the planning agent keeps today's behaviour (Devin's equivalent, auto-approve, is on by default too). When on, `create_task` returns "awaiting approval" and the proposed task appears as a suggestion card on the Plan page, with **Start**, **Start all** and **Dismiss**. Suggestion cards exist already (`suggest_task`, `electron/mcp/mcp-tool-list.ts:436`) but need a task panel to appear on, which is why page agents do not get them today (`hasTaskSuggestionTools`, `:498`); the Plan page becomes that place. A task started from a card is owned by the coordinator like one it created directly, and `list_created_tasks` also lists proposals still waiting.
 
 ### UI
@@ -273,7 +280,7 @@ The planning agent's pane on the Plan page is the coordinator chat; no new page.
 - Linking created tasks to `KANBAN.md` cards. It needs a new `create_task` field, and `linkNewTaskToKanbanCard` refuses tasks without a worktree (`kanban.ts:158`), while independent tasks follow project defaults and may run in the checkout (`remoteTaskHandler.ts:243`).
 - A separate agent or model per created task.
 - Blocking waits on owned tasks; polling `list_created_tasks` is enough for v1.
-- Reaching the coordinator from the phone.
+- Reaching the coordinator from the phone (phase 2).
 
 ### Tests
 
@@ -306,7 +313,7 @@ interface ProjectSchedule {
 
 Presets, not cron: there is no cron library in `package.json`, and presets cover the common cases. Stored on `Project.schedules` in app state, for the same reason as `verifyCommand`. Isolation and Docker follow the project's defaults.
 
-v1 schedules start a new task only. Sending a scheduled prompt to the coordinator is deferred: the peer queue needs an agent session as sender (`delegation.ts:1009-1014`) and would wrap the user's own prompt as untrusted peer text (`:1192`), and the coordinator's process starts only when its pane mounts (`GitHubAgentPane.tsx:34`, `TerminalView.tsx:1338`), so after a restart there is no session to receive it. When added, it should go through the renderer's prompt box the way `sendToDocumentAgent` does (`src/documents/agent-task.ts:120`): send when idle, hold as the waiting instruction when busy, never replace a draft, and show "Open Plan to run" if the session is not running.
+v1 schedules start a new task only. Sending a scheduled prompt to the coordinator is deferred: the peer queue needs an agent session as sender (`delegation.ts:1009-1014`) and would wrap the user's own prompt as untrusted peer text (`:1192`), and the coordinator's process starts only when its pane mounts (`GitHubAgentPane.tsx:34`, `TerminalView.tsx:1338`), so after a restart there is no session to receive it. Phase 2 adds it through the renderer's prompt box, the way `sendToDocumentAgent` does (`src/documents/agent-task.ts:120`): send when idle, hold as the waiting instruction when busy, never replace a draft, and keep it waiting if the session is not running (see **Layer 2**).
 
 ### Runner
 
@@ -341,11 +348,79 @@ Prefilled prompts for common schedules, editable before saving:
 - Unit: next-run computation for each preset across DST changes and time zones; a `once` schedule disables itself after running; due versus missed around the grace window; no run while the previous task is open; the project-wide cap; `lastRunAt` saved before the task starts; an agent missing only after the list has loaded; **Close if nothing changed** closes only an idle task with no commits, a clean tree, no Finish request and no suggestions, and writes its snapshot.
 - Client: the confirmation shows the permission behaviour and reappears after a relevant change.
 
+## Phase 2: Claude Projects layers
+
+Claude Projects is the main inspiration. Phase 2 moves closer to it in layers on top of phase 1. Each layer ships on its own, and none replaces phase 1 work. Building the Claude Projects version first would have put its hardest and least testable piece, an always-running chat judged by timing and behaviour, before anything could ship.
+
+### Seams phase 1 leaves
+
+| Seam                                                | Where                                            | What it makes cheap later      |
+| --------------------------------------------------- | ------------------------------------------------ | ------------------------------ |
+| A one-line `summary` on every memory entry          | **3. Project memory**, Entries                   | The memory index               |
+| One helper decides which tasks Project chat follows | **4. Project coordinator**, `coordinatorFollows` | Handing over existing tasks    |
+| Project chat keeps no state of its own              | **4. Project coordinator**, Policies             | Restarts and an always-on chat |
+
+### Layer 1: Project chat first
+
+- Opening a project's Plan shows Project chat beside the board. Plan remembers, per project, if the user closed the chat, and opens the way it was left.
+- The project's menu gets **Open Project chat**, and Project chat gets a keyboard shortcut.
+- Small: only where the existing pane opens. No new process, nothing sent.
+
+Tests (client): Plan opens with the chat; a closed chat stays closed for that project only; the menu item opens Plan with the chat.
+
+### Memory index
+
+While active entries fit in 8 KB, every new task gets them in full, as in phase 1: agents seldom fetch. Past 8 KB, the first prompt holds constraints in full and one line per other entry (its summary and id), and says that `memory_read { ids }` returns the full text. Agents without the app's MCP tools get as many full entries as fit, newest first, and the Memory page says that some were left out. The 8 KB cap then limits what is sent in full; the stored total rises to about 64 KB.
+
+"Remember that…" typed by the user takes effect at once: when a message sent from the app's own prompt box starts with "remember that" or "remember:", the app saves the rest as an active entry with source user, confirms quietly with **Undo**, and still sends the message. Only the app's prompt box counts. An agent writing "the user asked me to remember" proves nothing, so agent proposals still wait for review.
+
+Tests (unit): below the cap entries are sent in full; above it the index holds every summary and all constraints in full; `memory_read { ids }` refuses ids from another project; only prompt-box text creates an active entry, and **Undo** removes it.
+
+### Layer 2: Send to Project chat
+
+One renderer path, `sendToProjectChat(projectId, text)`, modelled on `sendToDocumentAgent` (`src/documents/agent-task.ts:120`): send when Project chat is idle, hold as the waiting instruction while it is busy, never replace a draft. The text comes from the app or the user, so it does not go through the peer queue and is not wrapped as untrusted. While Project chat is not running, messages wait in a per-project outbox, shown on the Plan page as a plain count, and go out when it starts.
+
+Two features use it:
+
+- **Task reports.** When a task Project chat follows finishes a turn and is idle with no question pending, exits, or opens a Finish request, the app queues a report: name, Board lane, status, PR link, the completion report's bottom line and the number of loose ends. Reports are batched per project as sub-task updates are (`electron/mcp/coordinator/notifications.ts`, 30 seconds by default), one message per batch, and a task reported idle is not reported again until it works again. Task names and PR titles come from agents and pass the same text checks as memory. By default a batch is staged in Project chat's prompt box, as a coordinator's sub-task updates are (`stagedNotification`, `src/components/DelegationPanel.tsx:309`); a per-project **Send task reports automatically** setting sends it, off by default like `autoSendChildUpdates` (`src/components/NewTaskPanel.tsx:205`). Claude Projects' coordinator "sees what threads report back, not every step they take"; reports, not transcripts, keep Project chat's context small.
+- **Scheduled prompts to Project chat.** A schedule's target can be Project chat instead of a new task. This is the item phase 1 deferred.
+
+Tests (unit): idle, exit and a Finish request each queue one report; reports batch; an idle task is not reported twice; tasks Project chat does not follow are never reported; staged when the setting is off, sent when on; a draft is never replaced; the outbox holds until the chat runs; a scheduled prompt to Project chat arrives through the same path, not as peer text.
+
+### Layer 3: Project chat keeps running
+
+- Today its process starts when its pane mounts (`GitHubAgentPane.tsx:34`, `TerminalView.tsx:1338`). A per-project **Keep Project chat running** setting, off by default, starts it at launch without its pane on screen and restarts it after it exits, with backoff. Either keep a hidden `TerminalView` mounted for it or move the spawn into the store; decide when building, after measuring what a hidden terminal costs.
+- **Fresh Project chat** ends the session and starts a new one with a brief built from app state: the tasks it follows and their status (the data of `list_created_tasks`), memory, and a pointer to `KANBAN.md`, as **Implement in fresh session** hands a plan to a new session (`src/store/plan-handoff.ts`). The app has no reliable signal that an agent's context is nearly full, so this starts as a user action; Claude Code also compacts on its own.
+
+Tests: unit for the brief (follows the helper, includes memory, holds no terminal history) and for restart backoff; client for starting without the pane and stopping when the setting turns off.
+
+### Layer 4: Handing over and the rest
+
+- **Hand to Project chat** in a task's menu. The task joins `coordinatorFollows` through a saved `handedToTaskId`, the header shows a plain "Project chat" label (a label, not a badge, per `AGENTS.md`), and **Take back** ends it. Handing over a task that skips permissions asks first, since Project chat reads issues and a hidden instruction there could then reach a task that runs unattended.
+- A separate agent or model for Project chat and for the tasks it creates.
+- Project chat from the phone, through the HTTP API with a token role that reaches only Project chat.
+- Merge-order suggestions from the merge-impact query, if users want them (an open question below).
+
+### Choices, not layers
+
+- **Who writes memory.** Claude Projects lets Claude write memory itself. Here agents propose and the user accepts; only the user's own "remember that…" skips review. Letting agents write freely would undo the review, not build on it.
+- **Project instructions in the app.** Claude Projects has them; here they would compete with `AGENTS.md` and `CLAUDE.md`, which are versioned and seen by teammates and other tools. Decide before layer 4 whether to build them at all.
+
+### What it costs, and the guard for each
+
+| Cost                                    | Guard                                                            |
+| --------------------------------------- | ---------------------------------------------------------------- |
+| Tokens: every report is a paid turn     | Reports batched and staged by default                            |
+| Resources: one more process per project | **Keep Project chat running** is opt-in                          |
+| Two drivers on one task                 | Handover only by the user, with a label and **Take back**        |
+| A new path for prompt injection         | Only followed tasks; asking before handing over unattended tasks |
+| Only agents with the app's MCP tools    | Phase 1 features keep working with every agent                   |
+
 ## Open questions
 
 - Should the phone show the Library and memory proposals, read-only? Later, through the existing HTTP API with its token scoping.
 - Should merge-impact results feed the coordinator's suggestions ("land A before B") or stay a hint for the user?
-- When a project outgrows the 8 KB memory cap, should entries be scoped to paths and sent only to tasks that touch them, as Kiro's file-match steering does? A first prompt does not know which files a task will touch, so this needs a better signal than the prompt.
+- Phase 2 sends an index once memory passes 8 KB. If agents still miss entries they need, should entries also be scoped to paths, as Kiro's file-match steering does? A first prompt does not know which files a task will touch, so this needs a better signal than the prompt.
 - Is semantic conflict detection (Grove, conflict-check) worth building, or is running the verify command on the merge result enough?
 
 ## Review log
@@ -384,3 +459,9 @@ Prefilled prompts for common schedules, editable before saving:
 - Overlap states that a clean textual merge is not proof the code works, and lists chained checks and verify on the merge result as next steps (from Zuul and the conflict tools).
 - The coordinator gets an optional **Confirm tasks before they start**, shown as suggestion cards on the Plan page (from Devin).
 - Schedules gain **Close if nothing changed**, a cap on open scheduled tasks, a one-time preset and templates, including a weekly memory tidy-up (from Codex automations and Devin).
+
+**2026-12-07, Claude Projects comparison** (see **Phase 2**). Changes:
+
+- Phase 1 is the stepping stone; phase 2 adds the Claude Projects version in layers: Project chat first, a memory index, a send-to-Project-chat path with task reports and scheduled prompts, an always-running chat that restarts from app state, then handover.
+- Phase 1 gains three seams: a `summary` on memory entries, one `coordinatorFollows` helper, and no state held only in Project chat.
+- "Remember that…" typed in the app's prompt box becomes active at once; agent proposals still wait for review.
