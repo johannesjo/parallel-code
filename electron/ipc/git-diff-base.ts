@@ -8,6 +8,7 @@ import fs from 'fs';
 import path from 'path';
 import { debug as logDebug } from '../log.js';
 import { exec, MAX_BUFFER } from './git-exec.js';
+import { mergeTrees } from './git-merge-tree.js';
 
 // --- TTL Caches ---
 
@@ -490,17 +491,16 @@ async function foldMergedUpstream(
   try {
     const tip = await findMergedUpstreamTip(repoRoot, base, head, main);
     if (!tip) return null;
-    // Exits non-zero on conflicts, which lands in the catch below.
-    const { stdout: tree } = await exec('git', ['merge-tree', '--write-tree', base, tip], {
-      cwd: repoRoot,
-    });
+    // Conflicts, or a check that could not run, leave no combined snapshot.
+    const merged = await mergeTrees(repoRoot, base, tip);
+    if (merged.kind !== 'clean') return null;
     const { stdout: commit } = await exec(
       'git',
       [
         'commit-tree',
         '--no-gpg-sign',
         ...['-p', base, '-p', tip, '-m', 'Parallel Code diff base'],
-        tree.split('\n')[0].trim(),
+        merged.tree,
       ],
       { cwd: repoRoot, env: { ...process.env, ...SYNTHETIC_COMMIT_ENV } },
     );

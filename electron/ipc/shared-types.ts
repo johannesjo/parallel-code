@@ -149,6 +149,10 @@ export interface MergeStatus {
   /** 0 when `already_landed`: nothing the base gained needs bringing in. */
   main_ahead_count: number;
   conflicting_files: string[];
+  /** Why conflicts with the base could not be checked, such as git older than
+   *  2.38; `conflicting_files` is then empty and proves nothing. Absent when
+   *  the check ran and from older senders. */
+  conflicts_unknown?: string;
   base_branch: string;
   /** Every commit of the branch is on the base already, e.g. cherry-picked
    *  there, so there is nothing left to merge. Absent otherwise and from

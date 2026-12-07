@@ -101,6 +101,14 @@ function mergeSafetyCheck(input: MergeReadinessInput): MergeReadinessCheck {
       detail: 'Merge safety could not be checked.',
     };
   }
+  // No conflicting files listed proves nothing when the check itself failed.
+  if (merge.conflicts_unknown) {
+    return {
+      label: 'Merge safety',
+      status: 'warning',
+      detail: `Conflicts with ${merge.base_branch} could not be checked: ${merge.conflicts_unknown}. Rebase to find out.`,
+    };
+  }
   if (merge.main_ahead_count > 0) {
     return {
       label: 'Merge safety',

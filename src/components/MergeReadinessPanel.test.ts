@@ -49,6 +49,26 @@ describe('buildMergeReadiness', () => {
     ]);
   });
 
+  it('warns instead of passing when the conflict check could not run', () => {
+    const readiness = buildMergeReadiness(
+      input({
+        mergeStatus: {
+          ...cleanMergeStatus,
+          main_ahead_count: 2,
+          conflicts_unknown: 'git exited with code 129',
+        },
+      }),
+    );
+
+    expect(readiness.checks[0]).toEqual(
+      expect.objectContaining({
+        status: 'warning',
+        detail:
+          'Conflicts with main could not be checked: git exited with code 129. Rebase to find out.',
+      }),
+    );
+  });
+
   it('reports checking while merge data is loading', () => {
     const readiness = buildMergeReadiness(
       input({ mergeStatus: undefined, mergeStatusLoading: true }),
