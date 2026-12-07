@@ -227,6 +227,7 @@ import {
   validatePath,
 } from './validate.js';
 import { registerDocumentHandlers } from '../documents/register.js';
+import { registerProjectDataHandlers } from '../projects/register.js';
 import { registerVoiceHandlers } from '../voice/register.js';
 import { registerSuperProductivityHandlers } from '../super-productivity/register.js';
 import { registerGitHubHandlers } from '../github/register.js';
@@ -1738,6 +1739,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.ListCodexModels, () => listCodexModels());
 
   registerDocumentHandlers(win);
+  registerProjectDataHandlers();
   registerVoiceHandlers(win);
   registerSuperProductivityHandlers();
   registerGitHubHandlers();

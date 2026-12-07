@@ -116,6 +116,7 @@ export const [store, setStore] = createStore<AppStore>({
   },
   autoStartRemoteAccess: false,
   githubIssuesProjectId: null,
+  libraryProjectId: null,
   githubIssuesLabel: null,
   kanbanProjectId: null,
   showArena: false,

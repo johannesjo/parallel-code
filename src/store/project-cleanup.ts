@@ -1,6 +1,7 @@
 import { store } from './core';
 import { removeProject } from './projects';
 import { disarmSpCompletion } from './superProductivity';
+import { allowLibrarySnapshot, suppressLibrarySnapshot } from './library';
 import { closeTask } from './tasks';
 
 /**
@@ -23,12 +24,18 @@ export async function removeProjectWithTasks(projectId: string): Promise<void> {
     // Removing a project never completes linked Super Productivity tasks, even
     // one whose own close failed earlier and left its completion armed for Retry.
     disarmSpCompletion(tid);
+    // Nor records them in the Library: they were not finished.
+    suppressLibrarySnapshot(tid);
     // closeTask handles and stores its own errors, so this should not throw.
     await closeTask(tid);
   }
 
   const hasRemainingTasks = allIds.some((tid) => store.tasks[tid]?.projectId === projectId);
-  if (hasRemainingTasks) return;
+  if (hasRemainingTasks) {
+    // A task whose close failed stays, and closing it later is a real close.
+    for (const tid of allIds) allowLibrarySnapshot(tid);
+    return;
+  }
 
   removeProject(projectId);
 }

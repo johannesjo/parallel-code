@@ -152,6 +152,10 @@ vi.mock('./superProductivity', () => ({
   fireSpCompletion: vi.fn(),
   onTaskRenamed: vi.fn(),
 }));
+vi.mock('./library', () => ({
+  armLibraryOutcome: vi.fn(),
+  fireLibrarySnapshot: vi.fn(),
+}));
 
 vi.stubGlobal('window', {
   electron: {
@@ -208,6 +212,7 @@ import {
   runState,
 } from './runs';
 import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
+import { armLibraryOutcome, fireLibrarySnapshot } from './library';
 import { updateTaskBranch } from './task-branch';
 import { getCoordinatorChildren } from './sidebar-order';
 import { recordMergedLines, recordTaskMerged } from './completion';
@@ -2647,6 +2652,9 @@ describe('Super Productivity completion wiring', () => {
       linesRemoved: 2,
     });
     expect(fireSpCompletion).toHaveBeenCalledWith('task-1');
+    expect(armLibraryOutcome).toHaveBeenCalledWith('task-1', 'merged');
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('task-1');
+    expect(fireLibrarySnapshot).toHaveBeenCalledTimes(1);
   });
 
   it('removes a merged task even when unregistering its authority fails', async () => {
@@ -2775,6 +2783,7 @@ describe('Super Productivity completion wiring', () => {
     await mergeTask('task-1', { cleanup: false });
     expect(armSpCompletion).not.toHaveBeenCalled();
     expect(fireSpCompletion).not.toHaveBeenCalled();
+    expect(fireLibrarySnapshot).not.toHaveBeenCalled();
   });
 
   it('drops the agent’s finish request once a merge that keeps the task lands', async () => {
@@ -2795,6 +2804,10 @@ describe('Super Productivity completion wiring', () => {
     await closeTask('task-1');
     expect(armSpCompletion).not.toHaveBeenCalled();
     expect(fireSpCompletion).toHaveBeenCalledWith('task-1');
+    // The Library records every close, armed or not.
+    expect(armLibraryOutcome).not.toHaveBeenCalled();
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('task-1');
+    expect(fireLibrarySnapshot).toHaveBeenCalledTimes(1);
   });
 
   it('a subtask the coordinator closes or lands is completed', () => {
@@ -2814,6 +2827,10 @@ describe('Super Productivity completion wiring', () => {
     });
     expect(fireSpCompletion).toHaveBeenCalledWith('child-1');
     expect(fireSpCompletion).toHaveBeenCalledWith('child-2');
+    expect(armLibraryOutcome).toHaveBeenCalledWith('child-1', 'closed');
+    expect(armLibraryOutcome).toHaveBeenCalledWith('child-2', 'merged');
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('child-1');
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('child-2');
   });
 
   it('reports a failed teardown when the coordinator closes a subtask', () => {
@@ -2838,6 +2855,7 @@ describe('Super Productivity completion wiring', () => {
     };
     closedHandler({ taskId: 'child-3' });
     expect(armSpCompletion).toHaveBeenCalledWith('child-3', { kind: 'merged' });
+    expect(armLibraryOutcome).toHaveBeenCalledWith('child-3', 'merged');
   });
 
   it('a rename is passed on', () => {

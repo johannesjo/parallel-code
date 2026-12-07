@@ -1,4 +1,5 @@
 import { GitHubIssuesPage } from './components/GitHubIssuesPage';
+import { LibraryPage } from './components/LibraryPage';
 import { KanbanPage } from './components/KanbanPage';
 import { TaskBoard } from './components/TaskBoard';
 import { openBesideBoard } from './components/board/TaskStatus';
@@ -1162,6 +1163,7 @@ function App() {
             <TilingLayout />
           </div>
           <GitHubIssuesPage />
+          <LibraryPage />
         </main>
         <Show when={!bare()}>
           <UsageStatusBar />

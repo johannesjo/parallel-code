@@ -1,6 +1,6 @@
 # Project memory, library and coordinator plan
 
-Status: Proposal, being built. Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
+Status: Being built. Done: step 0 (merge-tree fix), step 1 (Library). Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
 
 Claude's redesigned Projects (beta since 2026-09-17) makes a project the unit of work: one coordinator chat routes work to parallel threads, every thread reads and writes one shared project memory, a Library keeps files and everything the threads produce, and projects can run scheduled tasks. Parallel Code already isolates work per task, sorts tasks by what they need on the Board, lets agents create tasks over MCP and keeps a project plan in `KANBAN.md`. What it lacks is anything that outlives a single task.
 
@@ -58,9 +58,9 @@ What other tools do, and what this plan takes from each. Sources were read on 20
 One folder per project: `<userData>/projects/<projectId>/` holding `memory.json` and `library/` (`index.json` plus `items/`). Use `getUserDataDir()` (`electron/user-data-dir.ts:25`), never `app.getPath('userData')` directly.
 
 - **Writes** go through `atomicWriteFile` (`electron/mcp/atomic.ts`) and a per-project write queue (the `queueFileMutation` pattern, `electron/mcp/preamble.ts:42`). Atomic writes alone do not stop two read-modify-write updates from losing one another. Deleting a project's folder goes through the same queue, so a late write cannot recreate it.
-- **Validation**: the main process derives the project from an authenticated task id or a validated project id that exists in app state. Item ids and extensions match a strict pattern before any path join, before any side effect. `.semgrep/filesystem-safety.yml` covers only `electron/mcp/**`, `mcp-runtime.ts` and `register.ts`, and CI does not scan the repository with Semgrep, so unit tests of the validation are the real safeguard. Extend the rule's paths anyway.
-- **Corrupt files**: a file that fails to parse is renamed aside (`memory.json.corrupt-<timestamp>`) and reported; it is never replaced by an empty file that a later write would make permanent. Item files the index does not list are removed on the next write.
-- **Project removal**: `RemoveProjectConfirm` (`src/components/RemoveProjectConfirm.tsx:36-45`) shows how many memory entries and library items the project has, with an unticked **Also delete memory and library**. A project linked again from the same path offers to reattach the kept data.
+- **Validation**: the main process derives the project from an authenticated task id, or takes a project id from the renderer that matches a strict pattern (letters, digits, `-` and `_`; never a dot or separator). Item ids are UUIDs the main process made, checked before any path join, before any side effect. `.semgrep/filesystem-safety.yml` covers only `electron/mcp/**`, `mcp-runtime.ts` and `register.ts`, and CI does not scan the repository with Semgrep, so unit tests of the validation are the real safeguard. Extend the rule's paths anyway.
+- **Corrupt files**: a file that fails to parse is renamed aside (`memory.json.corrupt-<timestamp>`) and reported; it is never replaced by an empty file that a later write would make permanent. Library items are written before the index, and every read reconciles the two: an item the index misses is added back, an entry whose item is gone is dropped, and a corrupt index is rebuilt from the items.
+- **Project removal**: `RemoveProjectConfirm` (`src/components/RemoveProjectConfirm.tsx`) shows how many memory entries and library items the project has, with an unticked **Also delete memory and library**. Each folder records its project's path in `project.json`; a project added again from that path gets the kept data back (`ProjectDataReattach`), since a re-added project has a new id.
 
 ## 0. Merge-tree fix
 
@@ -82,7 +82,9 @@ Closing or merging a task removes its worktree (`deleteTask`, `electron/ipc/task
 Most artifacts already sit on the task until it leaves: the agent tour and completion report are persisted (`src/store/persistence.ts:497`, `:518`), and the plan content (`src/store/types.ts:393`) and loose ends (`:485`) are on the task. So v1 writes **one snapshot when the task leaves**, rather than hooking every place an artifact is published:
 
 - summary: name, prompts (`promptHistory`), branch, base branch, PR link, merged or closed, agent, latest confidence rating, created and closed times
-- latest plan, agent tour, PR description draft if the task holds one, completion report and loose ends
+- latest plan, agent tour, completion report and loose ends. PR description drafts are generated on demand (`src/store/pr-draft.ts`) and not held on the task, so there is none to keep.
+
+A task with no prompt and no artifact leaves no snapshot.
 
 This avoids a write on every plan update (the plan watcher sends content about every 200 ms while a plan is edited, and re-sends plans found on disk at launch, `electron/ipc/plans.ts:337`). It also avoids recording publishes the renderer later rejects, and needs no task-to-project lookup in the main process.
 
@@ -105,9 +107,9 @@ Super Productivity hooks both paths with `armSpCompletion` / `fireSpCompletion`,
 
 ### UI
 
-A **Library** page beside the existing project pages (`KanbanPage`, titled Plan, and `GitHubIssuesPage`), opened from the project's menu rather than another icon on the sidebar row. A list grouped by task, newest first. Search covers the summary text and prompts, not only titles: "what did we do about sync last month?" must find something. Items open in the existing viewers (Markdown viewer for plans and reports, tour viewer for tours).
+A **Library** page beside the existing project pages (`KanbanPage`, titled Plan, and `GitHubIssuesPage`), opened from the project's menu rather than another icon on the sidebar row (`libraryProjectId`, one project page at a time). A list of finished tasks, newest first, beside the selected one's snapshot. Search covers the summary text and prompts, not only titles: "what did we do about sync last month?" must find something. The plan renders as Markdown in place; the tour shows its cards as text, since the tour viewer needs the task's worktree, which is gone.
 
-New IPC channels: `LibraryRecordSnapshot`, `LibraryList`, `LibraryRead`, `LibraryDelete`. Update `electron/ipc/channel-manifest.json`, the allowlist in `electron/preload.cjs`, and run `electron/preload-allowlist.test.ts`.
+New IPC channels: `LibraryRecordSnapshot`, `LibraryList`, `LibraryRead`, `LibraryDelete`, and for project removal `ProjectDataCount`, `ProjectDataDelete` and `ProjectDataReattach`. Update `electron/ipc/channel-manifest.json`, the allowlist in `electron/preload.cjs`, and run `electron/preload-allowlist.test.ts`.
 
 ### Tests
 

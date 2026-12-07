@@ -90,6 +90,7 @@ import { isLandedTaskState } from './landing';
 import { cleanPasteText } from '../lib/paste-text';
 import { forgetAgentPublication } from './reasoning-activity';
 import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
+import { armLibraryOutcome, fireLibrarySnapshot } from './library';
 
 export function createAgentRecord(args: {
   id: string;
@@ -728,13 +729,16 @@ const RESTORED_AGENT_SPAWN_STAGGER_MS = 1_000;
 
 function removeTaskFromStore(taskId: string, agentIds: string[]): void {
   // Stop the plan file watcher (fs.FSWatcher + poll interval) on the backend.
-  // This is the single convergence point for all task removal paths (close,
-  // merge+cleanup, current-branch-mode close), so placing it here prevents leaks
-  // regardless of which path removed the task.  Idempotent if already stopped.
+  // Closes from the desktop and the phone, merges with cleanup and project
+  // removal all end here. The coordinator's closes, merges and lands of a
+  // sub-task do not: the MCP_TaskClosed handler removes those, and must repeat
+  // anything added here that every leaving task needs. Idempotent if already stopped.
   invoke(IPC.StopPlanWatcher, { taskId }).catch(console.error);
   // Same convergence point: a close/merge that armed a Super Productivity
   // completion sends it only now that the task is really gone.
   fireSpCompletion(taskId);
+  // Every task that leaves here gets a Library snapshot, read while it is still in the store.
+  fireLibrarySnapshot(taskId);
 
   // Clean up agent activity tracking (timers, buffers, decoders) before
   // the store entries are deleted — otherwise markAgentExited can't find
@@ -855,6 +859,7 @@ export async function mergeTask(
       linesAdded: mergeResult.lines_added,
       linesRemoved: mergeResult.lines_removed,
     });
+    armLibraryOutcome(taskId, 'merged');
     // From here the task always leaves the store; marking it closing keeps the
     // agents' kill exits from reading as failures in the meantime.
     setStore('tasks', taskId, 'closingStatus', 'closing');
@@ -1675,6 +1680,11 @@ export function initMCPListeners(): () => void {
           : { kind: isLandedTaskState(task.landingState) ? 'merged' : 'closed' },
       );
       fireSpCompletion(taskId);
+      armLibraryOutcome(
+        taskId,
+        merged || isLandedTaskState(task.landingState) ? 'merged' : 'closed',
+      );
+      fireLibrarySnapshot(taskId);
 
       const agentIds = [...task.agentIds];
       for (const agentId of agentIds) {

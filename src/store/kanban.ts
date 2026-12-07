@@ -44,6 +44,7 @@ export function openKanban(projectId: string | null): void {
   batch(() => {
     if (projectId) {
       setStore('githubIssuesProjectId', null);
+      setStore('libraryProjectId', null);
       setStore('boardView', true);
       setTaskProjectFilter(projectId);
     }

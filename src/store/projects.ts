@@ -17,6 +17,7 @@ import { clearAgentActivity } from './taskStatus';
 import { assignFreshSessionId } from './session-ids';
 import { forgetAgentPrompts } from '../lib/prompt-history';
 import { delegationRequest, registerTaskAuthority } from './delegation';
+import { reattachLibrary } from './library-page';
 
 // Pastels, plus one deeper blue so two blue projects stay distinguishable.
 export const PROJECT_COLORS = [
@@ -63,6 +64,8 @@ export function addProject(name: string, path: string, isGitRepo?: boolean): str
     action: 'projectPolicy',
     policy: { projectId: id, projectName: name, allowPeerAccess: false },
   }).catch((error: unknown) => console.warn('Could not send the new project name:', error));
+  // A Library kept when an earlier copy of this project was removed comes back.
+  reattachLibrary(id, path);
   return id;
 }
 
@@ -154,6 +157,7 @@ export function removeProject(projectId: string): void {
       delete s.missingProjectIds[projectId];
       // A stale id would keep task shortcuts disabled with no page shown.
       if (s.githubIssuesProjectId === projectId) s.githubIssuesProjectId = null;
+      if (s.libraryProjectId === projectId) s.libraryProjectId = null;
       if (s.kanbanProjectId === projectId) s.kanbanProjectId = null;
       // An idea outlives its project: it stays, belonging to none.
       for (const idea of s.taskIdeas) if (idea.projectId === projectId) idea.projectId = null;
@@ -429,7 +433,11 @@ export async function relinkProject(projectId: string): Promise<boolean> {
   if (moved.length) {
     // Unmount before stopping old PTYs; an attached process cannot change cwd.
     if (store.activeDocumentProjectId === projectId) setStore('activeDocumentProjectId', null);
-    if (store.githubIssuesProjectId === projectId || store.kanbanProjectId === projectId) {
+    if (
+      store.githubIssuesProjectId === projectId ||
+      store.libraryProjectId === projectId ||
+      store.kanbanProjectId === projectId
+    ) {
       closeProjectPages();
     }
     await Promise.all(

@@ -4,6 +4,7 @@ import { openInEditor, revealItemInDir } from '../lib/shell';
 import { withViewTransition } from '../lib/viewTransition';
 import { openGitHubIssues } from '../store/github';
 import { openKanban } from '../store/kanban';
+import { openLibrary } from '../store/library-page';
 import { isDocumentProject } from '../store/projects';
 import { isProjectMissing, showNotification, startProjectTask, store } from '../store/store';
 import type { Project } from '../store/types';
@@ -12,6 +13,7 @@ import {
   DocumentIcon,
   FolderIcon,
   GitHubIcon,
+  HistoryIcon,
   PencilIcon,
   PlanIcon,
   PlusIcon,
@@ -55,6 +57,11 @@ function viewItems(project: Project): MoreMenuItem[] {
       label: 'GitHub issues',
       icon: <GitHubIcon size={14} />,
       run: () => openGitHubIssues(project.id),
+    },
+    {
+      label: 'Library',
+      icon: <HistoryIcon size={14} />,
+      run: () => openLibrary(project.id),
     },
     {
       label: store.editorCommand ? 'Open in editor' : 'Show in file manager',

@@ -2,9 +2,11 @@ import { batch } from 'solid-js';
 import { store, setStore } from './core';
 import { vizSidePanelOpen } from './visualizations';
 
-/** Whether a project page (GitHub issues) covers the task area. */
+/** Whether a project page (GitHub issues or the Library) covers the task area. */
 export function projectPageOpen(): boolean {
-  return store.projects.some((p) => p.id === store.githubIssuesProjectId);
+  return store.projects.some(
+    (p) => p.id === store.githubIssuesProjectId || p.id === store.libraryProjectId,
+  );
 }
 
 /**
@@ -64,6 +66,7 @@ export function closeBoard(): void {
 export function closeProjectPages(opts: { keepBoard?: boolean } = {}): void {
   batch(() => {
     setStore('githubIssuesProjectId', null);
+    setStore('libraryProjectId', null);
     if (!opts.keepBoard && !boardSidePanelOpen()) closeBoard();
   });
 }
