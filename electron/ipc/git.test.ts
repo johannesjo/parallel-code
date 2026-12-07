@@ -1685,7 +1685,7 @@ describe('checkMergeStatus (cherry-pick filtered ahead count)', () => {
     expect(result.main_ahead_count).toBe(2);
     // Both sides are resolved to commits before the merge runs on their ids.
     const resolved = calls.filter((a) => a[0] === 'rev-parse' && a.includes('--verify'));
-    expect(resolved.map((a) => a.at(-1))).toEqual(['HEAD^{commit}', 'main^{commit}']);
+    expect(resolved.map((a) => a[a.length - 1])).toEqual(['HEAD^{commit}', 'main^{commit}']);
     expect(calls.find((a) => a[0] === 'merge-tree')).toEqual([
       'merge-tree',
       '--write-tree',
