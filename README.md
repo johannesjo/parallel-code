@@ -21,7 +21,7 @@
   <img src="https://img.shields.io/badge/Electron-47848F?logo=electron&logoColor=white" alt="Electron">
   <img src="https://img.shields.io/badge/SolidJS-2C4F7C?logo=solid&logoColor=white" alt="SolidJS">
   <img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white" alt="TypeScript">
-  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux-lightgrey" alt="macOS | Linux">
+  <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey" alt="macOS | Linux | Windows">
   <img src="https://img.shields.io/github/license/johannesjo/parallel-code" alt="License">
 </p>
 
@@ -34,6 +34,20 @@
 <p align="center">
   <img src="screens/longer-video.gif" alt="Parallel Code demo" width="800">
 </p>
+
+## This fork
+
+This is [BigWebstas/parallel-code](https://github.com/BigWebstas/parallel-code), a fork of [johannesjo/parallel-code](https://github.com/johannesjo/parallel-code) that adds first-class Windows, Linux and Android builds. `main` tracks upstream exactly. Each platform lives on its own branch, and CI builds it from there.
+
+| Platform | Branch           | Build                   | What the fork adds                                                                                                                                                                                                                         |
+| -------- | ---------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Windows  | `windows`        | NSIS installer (`.exe`) | Bundled ConPTY, process-tree kills, agent commands resolved from `PATH`, task close that frees locked worktrees, git run off the main thread, and a Claude usage bar fed under Git Bash. This is the integration branch for all fork work. |
+| Linux    | `fork/extras`    | AppImage                | An AppImage built on Ubuntu 22.04 from the same source.                                                                                                                                                                                    |
+| Android  | `android-native` | Debug APK               | The native phone app in [`android/`](android/README.md), a companion to **Connect Phone**.                                                                                                                                                 |
+
+Pushing to one of those branches builds its artifact, which you can download from the run page of the **Fork builds** workflow. When the version in `package.json` is bumped, **Fork release** publishes all three together as a `fork-v<version>` release. The Android APK is a debug build, and no installer is signed or notarized.
+
+To pick up upstream changes, merge `main` into each fork branch before bumping the version.
 
 ## How it works
 
@@ -92,9 +106,13 @@ That is the core loop. Everything else is optional and stays out of the way unti
 
 ## Getting started
 
-1. **Download** the latest release from the [releases page](https://github.com/johannesjo/parallel-code/releases/latest):
-   - **macOS** — `.dmg` (universal, signed and notarized)
-   - **Linux** — `.AppImage` or `.deb`
+1. **Download** the latest release. Windows, Linux and Android builds come from this fork's [releases page](https://github.com/BigWebstas/parallel-code/releases/latest). macOS builds come from [upstream](https://github.com/johannesjo/parallel-code/releases/latest).
+   - **Windows** — `-setup-*.exe` (nsis installer), or install from PowerShell: `powershell -ExecutionPolicy Bypass -File install.ps1`
+   - **Linux** — `.AppImage` (fork), or `.AppImage` and `.deb` (upstream)
+   - **Android** — the debug `.apk`. Allow installs from unknown sources, then pair it with **Connect Phone**. See [android/README.md](android/README.md)
+   - **macOS** — `.dmg` (universal, signed and notarized), from upstream
+   - Or run `./install.sh` (macOS/Linux) from a checkout
+
 2. **Install at least one agent CLI** — Claude Code, Codex CLI, OpenCode, Copilot CLI or Antigravity CLI. The welcome screen shows which ones it found.
 3. **Open Parallel Code**, choose a folder with your code (a git repository works best), and start a task.
 
@@ -102,7 +120,8 @@ That is the core loop. Everything else is optional and stays out of the way unti
 <summary><strong>Build from source</strong></summary>
 
 ```sh
-git clone https://github.com/johannesjo/parallel-code.git
+git clone https://github.com/BigWebstas/parallel-code.git
+# Windows: git checkout windows. Linux: git checkout fork/extras.
 cd parallel-code
 npm install
 npm run dev
