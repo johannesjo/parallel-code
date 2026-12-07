@@ -101,6 +101,9 @@ export class ConsultService {
     this.records.set(record.id, record);
     try {
       const context = await this.deps.resolve(caller.taskId, agent);
+      // The task may have closed while the renderer answered; nothing would cancel a run then.
+      if (this.records.get(record.id) !== record)
+        throw new ConsultError('This task was closed.', 410);
       if (record.state !== 'running') return { consultId: record.id, state: record.state };
       this.deps.run(
         { requestId: record.id, prompt: question, provider: agent, ...context },

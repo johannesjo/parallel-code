@@ -22,7 +22,11 @@ export async function deliverConsultNotice(
   now = Date.now(),
 ): Promise<void> {
   const notice = service.pendingNotice(consultId);
-  if (!notice || delivering.has(notice.agentId)) return;
+  if (!notice) {
+    readySince.delete(consultId);
+    return;
+  }
+  if (delivering.has(notice.agentId)) return;
   const snapshot = getAgentPromptSnapshot(notice.agentId);
   if (!snapshot) {
     // The renderer saw the session alive, so no terminal here means it ended.

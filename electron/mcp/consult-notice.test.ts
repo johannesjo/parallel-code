@@ -5,13 +5,17 @@ vi.mock('../ipc/pty.js', () => ({
   getAgentInputBlocker: vi.fn(),
   writeAgentPrompt: vi.fn(),
 }));
-vi.mock('../shared/prompt-detect.js', () => ({ getAgentPromptReadiness: vi.fn() }));
+vi.mock('../shared/prompt-detect.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../shared/prompt-detect.js')>()),
+  getAgentPromptReadiness: vi.fn(),
+}));
 vi.mock('../log.js', () => ({ warn: vi.fn() }));
 
 import { getAgentInputBlocker, getAgentPromptSnapshot, writeAgentPrompt } from '../ipc/pty.js';
 import { getAgentPromptReadiness } from '../shared/prompt-detect.js';
 import { deliverConsultNotice } from './consult-notice.js';
 import type { ConsultService } from './consult.js';
+import { consultNoticeText } from '../shared/consult.js';
 
 const NOTICE = { agentId: 'a1', text: '[Parallel Code] Codex answered your consult c1.' };
 
@@ -40,6 +44,18 @@ function readyTerminal(ready = true) {
 }
 
 beforeEach(() => vi.clearAllMocks());
+
+describe('consultNoticeText', () => {
+  it('types a failure reason without escape sequences or line breaks', () => {
+    const text = consultNoticeText({
+      id: 'c1',
+      agent: 'codex',
+      state: 'failed',
+      error: '\x1b[31mError:\x1b[0m bad\x1b[201~\rnext\x07',
+    });
+    expect(text).toBe('[Parallel Code] Your consult c1 with Codex failed: Error: bad next');
+  });
+});
 
 describe('deliverConsultNotice', () => {
   it('types the notice only after the prompt stayed ready for 1.5 seconds', async () => {

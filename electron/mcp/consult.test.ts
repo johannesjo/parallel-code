@@ -168,6 +168,18 @@ describe('ConsultService', () => {
     expect(() => service.cancel('t2', consultId, 'agent')).toThrow(ConsultError);
   });
 
+  it('never starts a run for a task that closed while its context was resolving', async () => {
+    let release: (value: { cwd: string }) => void = () => {};
+    const { service, deps } = setup({
+      resolve: vi.fn(() => new Promise<{ cwd: string }>((resolve) => (release = resolve))),
+    });
+    const started = service.start(caller, ask());
+    service.closeTask('t1');
+    release({ cwd: '/work/tree' });
+    await expect(started).rejects.toMatchObject({ status: 410 });
+    expect(deps.run).not.toHaveBeenCalled();
+  });
+
   it('closing a task cancels its running consults and forgets them', async () => {
     const { service, deps, changes } = setup();
     const { consultId } = await service.start(caller, ask());
