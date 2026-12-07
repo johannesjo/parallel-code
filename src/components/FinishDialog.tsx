@@ -12,6 +12,7 @@ import { createPrInOneClick, oneClickPrStep } from './one-click-pr';
 import { DiffViewerDialog } from './DiffViewerDialog';
 import { FeatureHint } from './FeatureHint';
 import { MergeImpactLine } from './MergeImpactLine';
+import { FinishMemoryProposals } from './FinishMemoryProposals';
 import { MergeReadinessPanel } from './MergeReadinessPanel';
 import { CreatePrEntry } from './CreatePrEntry';
 import { FinishPrSection, PrMergeRoute, PrSearchFailed } from './FinishPrSection';
@@ -30,6 +31,7 @@ import { PR_MERGE_ACTIONS, createFinishPr, taskPrUrl } from './pr-actions';
 import { createPushRun } from './push-run';
 import { backgroundVerifyEnabled, getProject, getTaskChecks } from '../store/store';
 import { markFeatureHintSeen } from '../store/onboarding';
+import { changeMemory } from '../store/memory';
 import { showNotification } from '../store/notification';
 import { store } from '../store/core';
 import { canCaptureScreens, taskScreens } from '../store/task-screens';
@@ -173,6 +175,18 @@ export function FinishDialog(props: FinishDialogProps) {
   };
   // Not the local cleanup flag: that follows deleteBranchOnClose, which closeTask applies itself.
   const [closeAfterPrMerge, setCloseAfterPrMerge] = createSignal(true);
+  // Memory proposals the user ticked; accepted when the main action runs.
+  const [remember, setRemember] = createSignal<string[]>([]);
+  const acceptRemembered = () => {
+    const ids = remember();
+    if (!ids.length) return;
+    setRemember([]);
+    const projectId = props.task.projectId;
+    void Promise.all(ids.map((id) => changeMemory(projectId, { action: 'accept', id }))).catch(
+      (error: unknown) =>
+        showNotification(`Could not add to the project memory: ${errMessage(error)}`),
+    );
+  };
 
   // Tracks only `open`: reset reads `pushing`, and re-running when a push ends
   // would wipe the error it just reported.
@@ -183,6 +197,7 @@ export function FinishDialog(props: FinishDialogProps) {
         if (!open) return;
         push.reset();
         setCloseAfterPrMerge(true);
+        setRemember([]);
         setCreatePrOpen(props.initialCreatePr);
       },
     ),
@@ -318,6 +333,7 @@ export function FinishDialog(props: FinishDialogProps) {
     void pr.refetch();
   };
   const confirm = () => {
+    acceptRemembered();
     if (landed()) {
       props.onClose();
       props.onCloseTask();
@@ -582,6 +598,13 @@ export function FinishDialog(props: FinishDialogProps) {
                 </CleanupOption>
               </div>
             </Show>
+            {/* Last before the push output: it arrives after a read, so nothing above moves. */}
+            <FinishMemoryProposals
+              task={props.task}
+              open={finishShown()}
+              selected={remember()}
+              onChange={setRemember}
+            />
             <Show when={push.pushing() || push.output() || push.error()}>
               <div style={{ 'margin-top': '12px' }}>
                 <PushSection run={push} />

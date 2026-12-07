@@ -16,7 +16,7 @@ import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
 export async function removeProjectAndHiddenAgents(
   projectId: string,
   closeTasks: boolean,
-  /** Also delete the project's Library; kept unless the user asks. */
+  /** Also delete the project's Library and memory; kept unless the user asks. */
   deleteData = false,
 ) {
   if (closeTasks) await removeProjectWithTasks(projectId);
@@ -28,6 +28,7 @@ export async function removeProjectAndHiddenAgents(
 
 interface ProjectDataCount {
   libraryItems: number;
+  memoryEntries?: number;
 }
 
 /** What the project keeps after its tasks are gone; null when it cannot be read. */
@@ -56,9 +57,20 @@ interface RemoveProjectConfirmProps {
 export function RemoveProjectConfirm(props: RemoveProjectConfirmProps) {
   const taskCount = () => (props.projectId ? getProjectTaskCount(store, props.projectId) : 0);
   const [dataCount] = createResource(() => props.projectId, readProjectDataCount);
-  // Unticked: the Library outlives its project unless the user says otherwise.
+  // Unticked: the Library and memory outlive the project unless the user says otherwise.
   const [deleteData, setDeleteData] = createSignal(false);
   const libraryItems = () => dataCount()?.libraryItems ?? 0;
+  const memoryEntries = () => dataCount()?.memoryEntries ?? 0;
+  const hasData = () => libraryItems() > 0 || memoryEntries() > 0;
+  const kept = () => {
+    const tasks = libraryItems();
+    const entries = memoryEntries();
+    const parts = [
+      tasks > 0 && `its Library keeps ${tasks} finished task${tasks === 1 ? '' : 's'}`,
+      entries > 0 && `its memory holds ${entries} ${entries === 1 ? 'entry' : 'entries'}`,
+    ];
+    return parts.filter(Boolean).join(' and ');
+  };
   const message = () =>
     taskCount() > 0
       ? `This project has ${taskCount()} open task(s). Removing it will also close all tasks, delete their worktrees and branches.`
@@ -71,10 +83,10 @@ export function RemoveProjectConfirm(props: RemoveProjectConfirmProps) {
       message={
         <>
           {message()}
-          <Show when={libraryItems() > 0}>
+          <Show when={hasData()}>
             <p style={{ margin: '12px 0 0' }}>
-              Its Library keeps {libraryItems()} finished task{libraryItems() === 1 ? '' : 's'}. It
-              stays unless you delete it, and comes back if you add the project again.
+              {kept().charAt(0).toUpperCase() + kept().slice(1)}. They stay unless you delete them,
+              and come back if you add the project again.
             </p>
             <label
               style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'margin-top': '8px' }}
@@ -84,7 +96,11 @@ export function RemoveProjectConfirm(props: RemoveProjectConfirmProps) {
                 checked={deleteData()}
                 onChange={(e) => setDeleteData(e.currentTarget.checked)}
               />
-              Also delete its Library
+              {memoryEntries() > 0 && libraryItems() > 0
+                ? 'Also delete its Library and memory'
+                : memoryEntries() > 0
+                  ? 'Also delete its memory'
+                  : 'Also delete its Library'}
             </label>
           </Show>
         </>
@@ -95,7 +111,7 @@ export function RemoveProjectConfirm(props: RemoveProjectConfirmProps) {
         const id = props.projectId;
         if (id) {
           // Hidden agent sessions (document, GitHub) live outside the task lists.
-          const deleting = deleteData() && libraryItems() > 0;
+          const deleting = deleteData() && hasData();
           removeProjectAndHiddenAgents(id, taskCount() > 0, deleting).catch((err: unknown) => {
             logError('project', 'Removing project failed', err, { projectId: id });
             showNotification(`Could not remove project: ${errMessage(err)}`, {

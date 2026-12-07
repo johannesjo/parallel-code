@@ -16,6 +16,7 @@ import { parseCardPublishRequest } from '../shared/card-publish.js';
 import { parseCardConfigChange } from '../shared/card-config.js';
 import { parsePrDraft } from '../shared/pr-draft.js';
 import { parseFinishItems } from '../shared/finish-items.js';
+import { parseMemoryProposal } from '../shared/memory.js';
 import { parseTaskSuggestionRequest } from '../shared/task-suggestion.js';
 import { parseVisualizationOffer } from '../shared/visualization.js';
 import { parseFinishRequest } from '../shared/finish-request.js';
@@ -127,6 +128,8 @@ export async function handleMCPToolCall(
     'withdraw_task_suggestion',
     'visualization_save',
     'request_finish',
+    'memory_read',
+    'memory_propose',
   ].includes(name);
   if (
     sessionCapabilities &&
@@ -270,6 +273,16 @@ export async function handleMCPToolCall(
       case 'request_finish': {
         if (!taskId) throw new Error('A task-scoped MCP session is required.');
         const result = await client.requestFinish(taskId, parseFinishRequest(params));
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'memory_read': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const result = await client.readMemory(taskId);
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'memory_propose': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const result = await client.proposeMemory(taskId, parseMemoryProposal(params));
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       }
       case 'mindmap_read':

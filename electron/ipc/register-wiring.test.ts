@@ -85,6 +85,8 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.MCP_TaskSuggestionRequest,
   IPC.MCP_VisualizationOfferRequest,
   IPC.MCP_FinishRequest,
+  IPC.MCP_MemoryContextRequest,
+  IPC.MemoryChanged,
   IPC.MCP_CreateIndependentTaskRequest,
   IPC.MCP_ImportWorktreeRequest,
   IPC.MCP_ReadMindMapRequest,

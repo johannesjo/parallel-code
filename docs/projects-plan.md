@@ -1,6 +1,6 @@
 # Project memory, library and coordinator plan
 
-Status: Being built. Done: step 0 (merge-tree fix), step 1 (Library), step 2 (overlap hints). Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
+Status: Being built. Done: step 0 (merge-tree fix), step 1 (Library), step 2 (overlap hints), step 3 (project memory). Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
 
 Claude's redesigned Projects (beta since 2026-09-17) makes a project the unit of work: one coordinator chat routes work to parallel threads, every thread reads and writes one shared project memory, a Library keeps files and everything the threads produce, and projects can run scheduled tasks. Parallel Code already isolates work per task, sorts tasks by what they need on the Board, lets agents create tasks over MCP and keeps a project plan in `KANBAN.md`. What it lacks is anything that outlives a single task.
 
@@ -249,6 +249,19 @@ Entries that prove durable can move into the repository's committed guidance, as
 - Unit: proposed, superseded and archived entries are never returned or added to prompts; caps and text checks; citation paths validated; concurrent proposals all kept; project derived from the task token, and a task in one project never receives another project's entries; phone tokens refused (`electron/remote/memory-route.test.ts`, modelled on `notes-route.test.ts`); memory text is added at send time and absent from `initialPrompt`, `promptHistory` and the issue link; accepting an entry with `supersedes` marks the old ones.
 - Git integration: staleness states (unchanged, cited file changed, cited file removed, not yet on the base, git failure served as unknown).
 - Client: Memory page review flow, staleness marks and **Still true**; Finish dialog proposals start unticked.
+
+### As built
+
+Where the build differs from the text above:
+
+- **Memory is a view of the Library page**, not a page of its own: one place for what the project knows, as Claude Projects keeps knowledge in one place, and no second page to thread through every store module. The project menu's **Memory** item opens it; its tab says how many proposals wait ("Memory · 2 to review"). Nothing is added to the sidebar row.
+- **The block goes after the request**, as the canvas guidance does, framed as "the request above takes precedence". Prepended, it would hide the prompt's opening from the check that confirms the agent received it (`src/components/prompt-verify.ts`).
+- **Finish dialog proposals are accepted when the main action runs** (Merge, Merge on GitHub or Close task), not when ticked; unticked ones wait in the Library.
+- **Text is one paragraph**: whitespace collapses, since each entry is one bullet in a prompt. Entry ids are `mem_` and 16 hex digits.
+- **Who gets the tools**: every task session, the Kanban agent included (it plans the project's work); not the GitHub page or document agents, and not legacy coordinators without a task id.
+- **Staleness base**: the task's base branch for its first prompt and `memory_read`; the project's main branch on the Memory page. A cited file that arrived on the base after acceptance reads as **Cited code changed**, so the user confirms the entry once the code exists.
+- **Copy as guidance** checks which of `AGENTS.md` and `CLAUDE.md` the project has and names those.
+- Not built: restoring an archived entry.
 
 ## 4. Project coordinator
 

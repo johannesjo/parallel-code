@@ -295,6 +295,11 @@ const ALLOWED_CHANNELS = new Set([
   'project_data_delete',
   'project_data_reattach',
   'get_merge_impact',
+  'memory_read',
+  'memory_served',
+  'memory_change',
+  'memory_changed',
+  'mcp_memory_context_request',
 ]);
 
 function isAllowedChannel(channel) {

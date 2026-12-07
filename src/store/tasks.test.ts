@@ -157,6 +157,8 @@ vi.mock('./library', () => ({
   fireLibrarySnapshot: vi.fn(),
 }));
 
+vi.mock('./memory', () => ({ memoryForFirstPrompt: vi.fn(async () => '') }));
+
 vi.stubGlobal('window', {
   electron: {
     ipcRenderer: {
@@ -213,6 +215,7 @@ import {
 } from './runs';
 import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
 import { armLibraryOutcome, fireLibrarySnapshot } from './library';
+import { memoryForFirstPrompt } from './memory';
 import { updateTaskBranch } from './task-branch';
 import { getCoordinatorChildren } from './sidebar-order';
 import { recordMergedLines, recordTaskMerged } from './completion';
@@ -2173,6 +2176,28 @@ describe('sendPrompt', () => {
     expect(writePayloads()[1]).toContain('canvas_open with view "reasoning"');
     expect(mockTasks['task-1'].initialPrompt).toBeUndefined();
     expect(mockTasks['task-1'].lastPrompt).toBe(prompt);
+  });
+
+  it('appends project memory to the first prompt only as it is written', async () => {
+    const prompt = 'Fix the token refresh';
+    mockAgents['agent-1'] = { status: 'running' };
+    mockTasks['task-1'].agentIds = ['agent-1'];
+    mockTasks['task-1'].initialPrompt = prompt;
+    vi.mocked(memoryForFirstPrompt).mockResolvedValueOnce(
+      'Project notes\n- (fact) Tokens last 5 minutes.',
+    );
+
+    await sendPrompt('task-1', 'agent-1', prompt);
+
+    expect(memoryForFirstPrompt).toHaveBeenCalledWith('task-1');
+    const written = writePayloads().find((data) => data.includes(prompt)) ?? '';
+    expect(written.indexOf(prompt)).toBeLessThan(written.indexOf('Tokens last 5 minutes.'));
+    expect(mockTasks['task-1'].lastPrompt).toBe(prompt);
+    expect(JSON.stringify(mockTasks['task-1'].promptHistory)).not.toContain('Tokens last');
+
+    vi.mocked(memoryForFirstPrompt).mockClear();
+    await sendPrompt('task-1', 'agent-1', 'And add a test');
+    expect(memoryForFirstPrompt).not.toHaveBeenCalled();
   });
 
   it('routes chat prompts through app-server without writing into the hidden terminal', async () => {

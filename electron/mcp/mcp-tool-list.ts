@@ -19,6 +19,7 @@ import {
 } from '../shared/project-page-agents.js';
 import { TASK_SUGGESTION_LIMITS } from '../shared/task-suggestion.js';
 import { VISUALIZATION_LIMITS } from '../shared/visualization.js';
+import { MEMORY_KINDS, MEMORY_LIMITS } from '../shared/memory.js';
 /** Pure tool-list logic — extracted so it can be unit-tested without starting the MCP server. */
 
 export interface ToolDef {
@@ -551,6 +552,47 @@ function hasFinishRequestTool(
   );
 }
 
+export const MEMORY_TOOLS: ToolDef[] = [
+  {
+    name: 'memory_read',
+    description:
+      "Read the project's memory: decisions, constraints and facts the user accepted from earlier tasks. New tasks already get them in their first prompt; read again when you need them later or before proposing, so you do not repeat one. Entries whose cited files left the base branch are withheld; a note marks entries whose cited code changed since.",
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'memory_propose',
+    description:
+      'Propose one durable fact for the project memory, for tasks that come later: a decision and why it was made, a constraint that is not obvious from the code, or a fact that took effort to find. Not progress notes, to-dos or anything already in the code, its comments or the guidance files. ' +
+      'The user reviews each proposal in the app; nothing reaches other tasks until they accept it. ' +
+      `text is one paragraph of at most ${MEMORY_LIMITS.text} characters that stands alone; summary is one line of at most ${MEMORY_LIMITS.summary} characters (optional). citations are at most ${MEMORY_LIMITS.citations} repository-relative paths it is about, so the app can tell when that code changes. supersedes names ids of entries from memory_read it replaces. ` +
+      `At most ${MEMORY_LIMITS.pendingPerTask} proposals per task wait at a time.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', maxLength: MEMORY_LIMITS.text },
+        kind: { type: 'string', enum: [...MEMORY_KINDS] },
+        summary: { type: 'string', maxLength: MEMORY_LIMITS.summary },
+        citations: {
+          type: 'array',
+          maxItems: MEMORY_LIMITS.citations,
+          items: { type: 'string', maxLength: MEMORY_LIMITS.citationPath },
+        },
+        supersedes: {
+          type: 'array',
+          maxItems: MEMORY_LIMITS.supersedes,
+          items: { type: 'string' },
+        },
+      },
+      required: ['text', 'kind'],
+    },
+  },
+];
+
+/** Memory belongs to a project's code; the GitHub page and document agents work on neither. */
+export function hasMemoryTools(taskId: string): boolean {
+  return !!taskId && !isGitHubAgentTaskId(taskId) && !taskId.startsWith(DOCUMENT_AGENT_TASK_PREFIX);
+}
+
 export const SUBTASK_TOOLS: ToolDef[] = [
   {
     name: 'land_self',
@@ -1019,6 +1061,7 @@ export function selectTools(
     // The request waits on the task panel too; it reaches the app by canvas token, so it
     // works with orchestration off.
     ...(hasFinishRequestTool(taskId, canvasOnly, capabilities) ? FINISH_REQUEST_TOOLS : []),
+    ...(hasMemoryTools(taskId) ? MEMORY_TOOLS : []),
   ];
   if (capabilities) {
     const taskTools =

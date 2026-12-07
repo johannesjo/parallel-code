@@ -10,6 +10,7 @@ import { isProjectMissing, showNotification, startProjectTask, store } from '../
 import type { Project } from '../store/types';
 import { ContextMenu, type MoreMenuItem } from './chat/MoreMenu';
 import {
+  BookmarkIcon,
   DocumentIcon,
   FolderIcon,
   GitHubIcon,
@@ -62,6 +63,11 @@ function viewItems(project: Project): MoreMenuItem[] {
       label: 'Library',
       icon: <HistoryIcon size={14} />,
       run: () => openLibrary(project.id),
+    },
+    {
+      label: 'Memory',
+      icon: <BookmarkIcon size={14} />,
+      run: () => openLibrary(project.id, 'memory'),
     },
     {
       label: store.editorCommand ? 'Open in editor' : 'Show in file manager',

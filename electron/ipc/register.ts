@@ -229,6 +229,7 @@ import {
 } from './validate.js';
 import { registerDocumentHandlers } from '../documents/register.js';
 import { registerProjectDataHandlers } from '../projects/register.js';
+import { createAgentMemoryOps } from '../projects/memory-agent.js';
 import { registerVoiceHandlers } from '../voice/register.js';
 import { registerSuperProductivityHandlers } from '../super-productivity/register.js';
 import { registerGitHubHandlers } from '../github/register.js';
@@ -535,6 +536,9 @@ function createThrottledForwarder(
  * git-exclude a generated file must not block coordinator startup.
  */
 export function registerAllHandlers(win: BrowserWindow): void {
+  const notifyMemoryChanged = (projectId: string) => {
+    if (!win.isDestroyed()) win.webContents.send(IPC.MemoryChanged, { projectId });
+  };
   const notify = windowNotifier(win);
   ipcMain.handle(IPC.AgentHookSnapshot, () => getAgentActivitySnapshot());
   ipcMain.handle(IPC.AgentChat, async (_event, args: Record<string, unknown>) => {
@@ -1770,7 +1774,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.ListCodexModels, () => listCodexModels());
 
   registerDocumentHandlers(win);
-  registerProjectDataHandlers();
+  registerProjectDataHandlers(notifyMemoryChanged);
   registerVoiceHandlers(win);
   registerSuperProductivityHandlers();
   registerGitHubHandlers();
@@ -2089,7 +2093,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
     },
   );
 
+  const agentMemory = createAgentMemoryOps({
+    root: getUserDataDir,
+    resolveTask: (taskId) => callRenderer<unknown>(IPC.MCP_MemoryContextRequest, { taskId }),
+    onChanged: notifyMemoryChanged,
+  });
   const mobileTaskBridge = {
+    readMemory: agentMemory.readMemory,
+    proposeMemory: agentMemory.proposeMemory,
     readReasoning: (taskId: string) =>
       callRenderer<ReasoningDocument>(IPC.MCP_ReadReasoningRequest, { taskId }),
     updateReasoning: (taskId: string, update: ReasoningUpdate) =>

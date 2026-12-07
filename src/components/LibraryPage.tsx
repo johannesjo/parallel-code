@@ -1,5 +1,6 @@
 // A project's Library: one snapshot of every task that left it, newest first,
-// searchable by prompt and summary text, not only by name.
+// searchable by prompt and summary text, not only by name; and the project
+// memory, which new tasks carry in their first prompt.
 
 import { For, Show, createMemo, createResource, createSignal, type JSX } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
@@ -14,9 +15,11 @@ import { createHighlightedMarkdown } from '../lib/marked-shiki';
 import { parseAgentTour, type UnderstandingTour } from '../lib/understanding-tour';
 import type { AgentTourPayload } from '../../electron/shared/agent-tour';
 import { store } from '../store/core';
-import { libraryRevision, openLibrary } from '../store/library-page';
+import { libraryRevision, libraryView } from '../store/library-page';
 import type { Project } from '../store/types';
-import { ArrowLeftIcon, SyncIcon } from './icons';
+import { SyncIcon } from './icons';
+import { LibraryHeader } from './LibraryHeader';
+import { MemoryPanel, createProjectMemory } from './MemoryPanel';
 import './library.css';
 
 export function LibraryPage() {
@@ -35,6 +38,26 @@ function outcomeLabel(entry: Pick<LibraryIndexEntry, 'outcome'>): string {
 }
 
 function LibraryLayout(props: { project: Project }) {
+  // Read here, not in the Memory view, so the tab can say how many proposals wait.
+  const memory = createProjectMemory(() => props.project);
+  const waiting = () => {
+    const view = memory.view.latest;
+    const count = view?.entries.filter((entry) => entry.status === 'proposed').length ?? 0;
+    return count ? `${count} to review` : undefined;
+  };
+  return (
+    <section class="library-page" aria-labelledby="library-title">
+      <Show
+        when={libraryView() === 'memory'}
+        fallback={<FinishedTasks project={props.project} memoryNote={waiting()} />}
+      >
+        <MemoryPanel project={props.project} memory={memory} memoryNote={waiting()} />
+      </Show>
+    </section>
+  );
+}
+
+function FinishedTasks(props: { project: Project; memoryNote?: string }) {
   const [query, setQuery] = createSignal('');
   const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [entries, { refetch }] = createResource(
@@ -49,26 +72,16 @@ function LibraryLayout(props: { project: Project }) {
   });
 
   return (
-    <section class="library-page" aria-labelledby="library-title">
-      <header class="library-heading">
-        <button
-          type="button"
-          aria-label="Back to tasks"
-          title="Back to tasks"
-          onClick={() => openLibrary(null)}
-        >
-          <ArrowLeftIcon /> Tasks
-        </button>
-        <div class="library-title">
-          <h2 id="library-title">
-            Library <span>· {props.project.name}</span>
-          </h2>
-          <small>
-            {entries.loading && !entries.latest
-              ? 'Loading…'
-              : `${entries.latest?.length ?? 0} finished task${entries.latest?.length === 1 ? '' : 's'}`}
-          </small>
-        </div>
+    <>
+      <LibraryHeader
+        project={props.project}
+        memoryNote={props.memoryNote}
+        subtitle={
+          entries.loading && !entries.latest
+            ? 'Loading…'
+            : `${entries.latest?.length ?? 0} finished task${entries.latest?.length === 1 ? '' : 's'}`
+        }
+      >
         <input
           type="search"
           name="search"
@@ -86,14 +99,19 @@ function LibraryLayout(props: { project: Project }) {
         >
           <SyncIcon />
         </button>
-      </header>
+      </LibraryHeader>
       <Show
         when={!entries.error}
         fallback={
           <p class="library-empty">Could not read the Library: {errMessage(entries.error)}</p>
         }
       >
-        <div class="library-body">
+        <div
+          class="library-body"
+          id="library-view"
+          role="tabpanel"
+          aria-labelledby="library-tab-tasks"
+        >
           <ul class="library-list" aria-label="Finished tasks">
             <For each={shown()}>
               {(entry) => (
@@ -139,7 +157,7 @@ function LibraryLayout(props: { project: Project }) {
           </div>
         </div>
       </Show>
-    </section>
+    </>
   );
 }
 

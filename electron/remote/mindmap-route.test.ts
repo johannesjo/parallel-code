@@ -555,6 +555,8 @@ it('serves discoverable tools over real MCP stdio and reflects subsequent manual
       'withdraw_task_suggestion',
       'visualization_save',
       'request_finish',
+      'memory_read',
+      'memory_propose',
     ]);
     const opened = await mcp.callTool({ name: 'canvas_open', arguments: { view: 'mindmap' } });
     expect(opened.isError).not.toBe(true);

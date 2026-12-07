@@ -4,6 +4,7 @@
 // and reply with the resulting task id. See electron/ipc/register.ts for the
 // main-side bridge.
 
+import { listenForMemoryChanges, taskMemoryContext } from './memory';
 import { publishAgentTour } from './agent-tour';
 import { publishTaskConfidence } from './confidence';
 import { changeCardConfig, readCardConfig } from './card-config';
@@ -813,7 +814,23 @@ export function startRemoteTaskHandlers(): () => void {
       );
     },
   );
+  const offMemoryContext = window.electron.ipcRenderer.on(
+    IPC.MCP_MemoryContextRequest,
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const req = data as GetNotesRequest;
+      try {
+        reply(req.reqId, true, taskMemoryContext(req.taskId));
+      } catch (error) {
+        reply(req.reqId, false, undefined, errMessage(error));
+      }
+    },
+  );
+  // Changes made by agents, or by this window through the main process, reload open views.
+  const offMemoryChanged = listenForMemoryChanges();
   return () => {
+    offMemoryContext();
+    offMemoryChanged();
     offReadReasoning();
     offUpdateReasoning();
     offReadMap();

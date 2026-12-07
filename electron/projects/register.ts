@@ -6,6 +6,7 @@
 import { ipcMain } from 'electron';
 import { IPC } from '../ipc/channels.js';
 import { assertStringArray, validatePath } from '../ipc/validate.js';
+import { validateBranchName } from '../mcp/validation.js';
 import { getUserDataDir } from '../user-data-dir.js';
 import {
   deleteLibraryItem,
@@ -13,6 +14,8 @@ import {
   readLibraryItem,
   recordLibrarySnapshot,
 } from './library.js';
+import { changeMemory, countMemory, parseMemoryChange, readMemory } from './memory.js';
+import { memoryBaseHead, memoryView, servedMemory } from './memory-service.js';
 import { deleteProjectData, reattachProjectData, validateProjectId } from './storage.js';
 
 type IpcArgs = Record<string, unknown>;
@@ -21,7 +24,22 @@ function projectIdArg(args: IpcArgs | undefined): string {
   return validateProjectId(args?.projectId);
 }
 
-export function registerProjectDataHandlers(): void {
+function memoryContextArg(args: IpcArgs) {
+  const projectId = projectIdArg(args);
+  validatePath(args.projectPath, 'projectPath');
+  return {
+    projectId,
+    projectPath: args.projectPath as string,
+    ...(args.baseBranch !== undefined && {
+      baseBranch: validateBranchName(args.baseBranch, 'baseBranch'),
+    }),
+  };
+}
+
+/** `notifyMemoryChanged` tells the renderer a project's memory changed, whoever changed it. */
+export function registerProjectDataHandlers(
+  notifyMemoryChanged: (projectId: string) => void,
+): void {
   ipcMain.handle(IPC.LibraryRecordSnapshot, (_e, args: IpcArgs) => {
     const projectId = projectIdArg(args);
     validatePath(args.projectPath, 'projectPath');
@@ -43,8 +61,36 @@ export function registerProjectDataHandlers(): void {
   );
   ipcMain.handle(IPC.ProjectDataCount, async (_e, args: IpcArgs) => {
     const projectId = projectIdArg(args);
-    const library = await listLibrary(getUserDataDir(), projectId);
-    return { libraryItems: library.length };
+    const [library, memory] = await Promise.all([
+      listLibrary(getUserDataDir(), projectId),
+      readMemory(getUserDataDir(), projectId),
+    ]);
+    return { libraryItems: library.length, memoryEntries: countMemory(memory).total };
+  });
+  ipcMain.handle(IPC.MemoryRead, (_e, args: IpcArgs) =>
+    memoryView(getUserDataDir(), memoryContextArg(args)),
+  );
+  ipcMain.handle(IPC.MemoryServed, async (_e, args: IpcArgs) => {
+    const { entries } = await servedMemory(getUserDataDir(), memoryContextArg(args));
+    return entries;
+  });
+  ipcMain.handle(IPC.MemoryChange, async (_e, args: IpcArgs) => {
+    const context = memoryContextArg(args);
+    const change = parseMemoryChange(args.change);
+    // Only what becomes active, or is confirmed, records the base head.
+    const commit =
+      change.action === 'add' || change.action === 'accept' || change.action === 'reconfirm'
+        ? await memoryBaseHead(context)
+        : undefined;
+    const entry = await changeMemory(
+      getUserDataDir(),
+      context.projectId,
+      change,
+      commit,
+      context.projectPath,
+    );
+    notifyMemoryChanged(context.projectId);
+    return entry;
   });
   ipcMain.handle(IPC.ProjectDataReattach, (_e, args: IpcArgs) => {
     const projectId = projectIdArg(args);
@@ -57,7 +103,9 @@ export function registerProjectDataHandlers(): void {
       args.currentProjectIds,
     );
   });
-  ipcMain.handle(IPC.ProjectDataDelete, (_e, args: IpcArgs) =>
-    deleteProjectData(getUserDataDir(), projectIdArg(args)),
-  );
+  ipcMain.handle(IPC.ProjectDataDelete, async (_e, args: IpcArgs) => {
+    const projectId = projectIdArg(args);
+    await deleteProjectData(getUserDataDir(), projectId);
+    notifyMemoryChanged(projectId);
+  });
 }

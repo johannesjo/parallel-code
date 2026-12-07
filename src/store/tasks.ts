@@ -91,6 +91,7 @@ import { cleanPasteText } from '../lib/paste-text';
 import { forgetAgentPublication } from './reasoning-activity';
 import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
 import { armLibraryOutcome, fireLibrarySnapshot } from './library';
+import { memoryForFirstPrompt } from './memory';
 
 export function createAgentRecord(args: {
   id: string;
@@ -1009,6 +1010,13 @@ export async function sendPrompt(
     agentId === task?.agentIds[0] && task?.initialPrompt?.trim() === text.trim();
 
   let effectiveText = text;
+  // The task's first prompt carries the project memory after the request. Only the
+  // agent sees it: initialPrompt, the prompt history and the task name keep `text`.
+  if (isQueuedInitialPrompt) {
+    const memory = await memoryForFirstPrompt(taskId);
+    options.signal?.throwIfAborted();
+    if (memory) effectiveText += `\n\n---\n${memory}`;
+  }
 
   if (isAgentChat(task, agentId)) {
     const withChatGuidance = !options.appPrompt && canvasGuidanceDue(agentId, text);

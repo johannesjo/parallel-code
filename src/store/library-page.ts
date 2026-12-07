@@ -16,10 +16,18 @@ export function bumpLibraryRevision(): void {
   setLibraryRevision((n) => n + 1);
 }
 
+export type LibraryView = 'tasks' | 'memory';
+// Which half of the page shows: finished tasks or the project memory.
+const [libraryView, setLibraryView] = createSignal<LibraryView>('tasks');
+export { libraryView, setLibraryView };
+
 /** Shows a project's Library over the task area, or with null closes it. */
-export function openLibrary(projectId: string | null): void {
+export function openLibrary(projectId: string | null, view: LibraryView = 'tasks'): void {
   // One project page at a time.
-  if (projectId) setStore('githubIssuesProjectId', null);
+  if (projectId) {
+    setStore('githubIssuesProjectId', null);
+    setLibraryView(view);
+  }
   setStore('libraryProjectId', projectId);
 }
 

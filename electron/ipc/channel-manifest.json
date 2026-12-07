@@ -290,5 +290,10 @@
   "ProjectDataCount": "project_data_count",
   "ProjectDataDelete": "project_data_delete",
   "ProjectDataReattach": "project_data_reattach",
-  "GetMergeImpact": "get_merge_impact"
+  "GetMergeImpact": "get_merge_impact",
+  "MemoryRead": "memory_read",
+  "MemoryServed": "memory_served",
+  "MemoryChange": "memory_change",
+  "MemoryChanged": "memory_changed",
+  "MCP_MemoryContextRequest": "mcp_memory_context_request"
 }
