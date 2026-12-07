@@ -954,7 +954,7 @@ export interface AppStore {
   /** Persisted: start the remote (Connect Phone) server automatically on launch. */
   autoStartRemoteAccess: boolean;
   githubIssuesProjectId: string | null;
-  /** Project whose Library page covers the task area. */
+  /** Project whose page (overview, Library, memory, schedules) covers the task area. */
   libraryProjectId: string | null;
   /** Label the next issue browser session starts filtered by; consumed when the page opens. */
   githubIssuesLabel: string | null;

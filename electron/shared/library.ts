@@ -5,6 +5,12 @@
 /** `nothing`: a scheduled run closed because it changed nothing; see "Close if nothing changed". */
 export type LibraryOutcome = 'merged' | 'closed' | 'nothing';
 
+/** How the Library names an outcome. */
+export function outcomeLabel(outcome: LibraryOutcome): string {
+  if (outcome === 'merged') return 'Merged';
+  return outcome === 'nothing' ? 'Nothing to report' : 'Closed';
+}
+
 /** What the renderer sends when a task leaves; the main process validates it. */
 export interface LibrarySnapshotInput {
   taskId: string;

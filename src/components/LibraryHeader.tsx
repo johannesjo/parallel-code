@@ -2,10 +2,12 @@ import type { JSX } from 'solid-js';
 import { libraryView, openLibrary, setLibraryView, type LibraryView } from '../store/library-page';
 import type { Project } from '../store/types';
 import { ArrowLeftIcon } from './icons';
+import { ProjectSwatch } from './ProjectSwatch';
 
 /**
- * The Library page's header: back to tasks, the project, and which part shows:
- * finished tasks, the project memory or its schedules. `children` holds the view's own tools.
+ * The project page's header: back to tasks, the project, and which part shows:
+ * the overview, finished tasks, the project memory or its schedules.
+ * `children` holds the view's own tools.
  */
 export function LibraryHeader(props: {
   project: Project;
@@ -49,12 +51,14 @@ export function LibraryHeader(props: {
       </button>
       <div class="library-title">
         <h2 id="library-title">
-          Library <span>· {props.project.name}</span>
+          <ProjectSwatch color={props.project.color} icon={props.project.icon} size={11} />{' '}
+          {props.project.name}
         </h2>
         <small>{props.subtitle}</small>
       </div>
-      <div class="library-views" role="tablist" aria-label="Library views">
-        {tab('tasks', 'Finished tasks')}
+      <div class="library-views" role="tablist" aria-label="Project views">
+        {tab('overview', 'Overview')}
+        {tab('tasks', 'Library')}
         {tab('memory', 'Memory', props.memoryNote)}
         {tab('schedules', 'Schedules', missedNote())}
       </div>

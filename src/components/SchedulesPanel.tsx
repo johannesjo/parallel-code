@@ -40,7 +40,7 @@ function agentLabel(agentId: string): string {
 }
 
 /** When it runs next, as the runner will see it at its next check, within a minute. */
-function nextRunLabel(schedule: ProjectSchedule, now = new Date()): string {
+export function nextRunLabel(schedule: ProjectSchedule, now = new Date()): string {
   if (!schedule.enabled) return 'Off';
   const check = checkSchedule(schedule.preset, scheduleAnchor(schedule), now);
   if (check.kind === 'due') return 'Starting within a minute';

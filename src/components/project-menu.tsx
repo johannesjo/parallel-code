@@ -16,6 +16,7 @@ import {
   FolderIcon,
   GitHubIcon,
   HistoryIcon,
+  InfoIcon,
   PencilIcon,
   PlanIcon,
   PlusIcon,
@@ -45,6 +46,11 @@ function viewItems(project: Project): MoreMenuItem[] {
       },
     ];
   return [
+    {
+      label: 'Overview',
+      icon: <InfoIcon size={14} />,
+      run: () => openLibrary(project.id, 'overview'),
+    },
     {
       label: 'New task',
       icon: <PlusIcon size={14} />,
@@ -83,7 +89,7 @@ function viewItems(project: Project): MoreMenuItem[] {
   ];
 }
 
-/** What a click on a sidebar project row offers. */
+/** What a project's menu offers: right-click on its sidebar row, or a click when its folder is missing. */
 export function projectMenuItems(
   project: Project,
   folderMissing: boolean,
