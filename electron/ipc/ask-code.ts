@@ -312,18 +312,39 @@ type ChannelMessage = { type: 'chunk' | 'error'; text: string };
  */
 class CodexJsonl {
   private partial = '';
+  private lastMessage = '';
+
+  /**
+   * `finalOnly` holds agent messages back and answers with the last one on close: over a
+   * long run Codex writes progress notes ("I'll read the tests first") as messages of
+   * their own, and only the final one answers the question, as `--output-last-message`.
+   */
+  constructor(private readonly finalOnly = false) {}
 
   push(chunk: string): ChannelMessage[] {
     const lines = (this.partial + chunk).split('\n');
     this.partial = lines.pop() ?? '';
-    return lines.flatMap((line) => this.event(line));
+    return lines.flatMap((line) => this.hold(this.event(line)));
   }
 
   /** The last line of output has no trailing newline, so it is parsed on close. */
   flush(): ChannelMessage[] {
     const rest = this.partial;
     this.partial = '';
-    return this.event(rest);
+    const messages = this.hold(this.event(rest));
+    if (!this.lastMessage) return messages;
+    const last: ChannelMessage = { type: 'chunk', text: this.lastMessage };
+    this.lastMessage = '';
+    return [...messages, last];
+  }
+
+  private hold(messages: ChannelMessage[]): ChannelMessage[] {
+    if (!this.finalOnly) return messages;
+    return messages.filter((message) => {
+      if (message.type !== 'chunk') return true;
+      this.lastMessage = message.text;
+      return false;
+    });
   }
 
   private event(line: string): ChannelMessage[] {
@@ -408,7 +429,7 @@ function askAboutCodeCodex(
     (request) => request.kill('SIGTERM'),
     askCodeTimeoutMs(args.purpose),
   );
-  const parser = new CodexJsonl();
+  const parser = new CodexJsonl(consult);
 
   proc.stdout?.on('data', (chunk: Buffer) => {
     for (const message of parser.push(chunk.toString('utf8'))) send(message);

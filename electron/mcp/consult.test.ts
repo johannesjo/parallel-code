@@ -72,6 +72,48 @@ describe('ConsultService', () => {
     });
   });
 
+  it('fails with the reason Claude printed as output when stderr is empty', async () => {
+    const { service, runs } = setup();
+    const { consultId } = await service.start(caller, { ...ask(), agent: 'claude' });
+    const { send } = take(runs, consultId);
+    send({ type: 'chunk', text: 'Invalid API key · Please run /login\n' });
+    send({ type: 'done', exitCode: 1 });
+    expect(service.result('t1', consultId)).toMatchObject({
+      state: 'failed',
+      error: 'Invalid API key · Please run /login',
+      answer: undefined,
+    });
+    expect(service.pendingNotice(consultId)?.text).toBe(
+      '[Parallel Code] Your consult c1 with Claude Code failed: Invalid API key · Please run /login',
+    );
+  });
+
+  it('keeps a multi-line Claude answer when the CLI is killed with nothing on stderr', async () => {
+    const { service, runs } = setup();
+    const { consultId } = await service.start(caller, { ...ask(), agent: 'claude' });
+    const { send } = take(runs, consultId);
+    send({ type: 'chunk', text: 'First point.\nSecond point.\n' });
+    send({ type: 'done', exitCode: null });
+    expect(service.result('t1', consultId)).toMatchObject({
+      state: 'failed',
+      error: 'The agent exited with code null.',
+      answer: 'First point.\nSecond point.\n',
+    });
+  });
+
+  it("keeps Codex's answer when it exits non-zero with nothing on stderr", async () => {
+    const { service, runs } = setup();
+    const { consultId } = await service.start(caller, ask());
+    const { send } = take(runs, consultId);
+    send({ type: 'chunk', text: 'The plan is sound.' });
+    send({ type: 'done', exitCode: 1 });
+    expect(service.result('t1', consultId)).toMatchObject({
+      state: 'failed',
+      error: 'The agent exited with code 1.',
+      answer: 'The plan is sound.',
+    });
+  });
+
   it('fails when the CLI exits cleanly without an answer', async () => {
     const { service, runs } = setup();
     const { consultId } = await service.start(caller, ask());

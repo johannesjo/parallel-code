@@ -507,6 +507,27 @@ describe('consult runs', () => {
     expect(args[args.indexOf('--append-system-prompt') + 1]).toContain('change nothing');
   });
 
+  it("answers with Codex's final message only, not its progress notes", () => {
+    const { proc, send } = consult('codex');
+    proc.stdout.emit(
+      'data',
+      Buffer.from(
+        [
+          '{"type":"item.completed","item":{"type":"agent_message","text":"I will read the tests first."}}',
+          '{"type":"item.completed","item":{"type":"command_execution","command":"rg plan"}}',
+          '{"type":"item.completed","item":{"type":"agent_message","text":"The plan is sound."}}',
+          '',
+        ].join('\n'),
+      ),
+    );
+    expect(send).not.toHaveBeenCalled();
+    proc.emit('close', 0);
+    expect(send.mock.calls.map(([message]) => message)).toEqual([
+      { type: 'chunk', text: 'The plan is sound.' },
+      { type: 'done', exitCode: 0 },
+    ]);
+  });
+
   it('stops a run on cancel', () => {
     const { proc } = consult('codex');
     cancelConsult('consult-1');

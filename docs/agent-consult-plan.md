@@ -1,6 +1,6 @@
 # Agent consult plan
 
-Status: revised after a code review. Phase 1 in progress.
+Status: phase 1 built; see **Phase 1 as built** under Plan.
 
 ## Problem
 
@@ -168,6 +168,7 @@ A small queue of its own in the consult service, not peer messages:
 - The `consult` tool takes only `agent`, `question` and `requestId`; `includeDiff` and `files` were dropped, since the consulted agent can read the worktree itself.
 - The tool descriptions carry the guidance (don't run the other CLI in the shell, wait for the notice, treat the answer as an opinion); the session instructions are unchanged.
 - Claude consults print plain text (`--output-format text`), not stream-json; the strip shows no elapsed time.
+- A Codex consult answers with Codex's final message only; its earlier progress notes are dropped. A failed Claude run whose whole output is one line, with nothing on stderr, reports that line as the reason, since Claude prints login errors there. A timed-out Codex consult keeps no partial text.
 - Codex consults are refused on Windows until its read-only sandbox is checked there.
 - Archiving a task does not cancel its consults: a running one finishes, its notice is dropped, and the answer stays in the strip.
 - Gaps: a coordinator child's own main pane and chat-view sessions don't get the consult tools yet, and the opt-in real-CLI smoke test is not written.

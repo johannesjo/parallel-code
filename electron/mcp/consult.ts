@@ -186,17 +186,25 @@ export class ConsultService {
     } else if (type === 'done') {
       const answered = exitCode === 0 && !!r.answer?.trim();
       if (answered) this.finish(r, 'answered');
-      else
-        this.finish(
-          r,
-          'failed',
-          lastLine(r.errorText) ||
-            (exitCode === 0
-              ? 'The agent returned no answer.'
-              : `The agent exited with code ${String(exitCode)}.`),
-        );
+      else this.finish(r, 'failed', this.failureReason(r, exitCode));
       this.emit(r.taskId);
     }
+  }
+
+  private failureReason(r: ConsultRecord, exitCode: unknown): string {
+    const stderr = lastLine(r.errorText);
+    if (stderr) return stderr;
+    // Claude's print mode writes failures such as a bad login to stdout as one line, so with
+    // nothing on stderr that line is the reason. Longer output is a cut-off answer, and
+    // Codex's stdout is always its answer: both stay readable as output.
+    const output = r.answer?.trim() ?? '';
+    if (exitCode !== 0 && r.agent === 'claude' && output && !output.includes('\n')) {
+      r.answer = undefined;
+      return output.slice(0, CONSULT_LIMITS.reasonChars);
+    }
+    return exitCode === 0
+      ? 'The agent returned no answer.'
+      : `The agent exited with code ${String(exitCode)}.`;
   }
 
   private finish(r: ConsultRecord, state: 'answered' | 'failed' | 'cancelled', error?: string) {
