@@ -32,8 +32,14 @@ export function registerConsultHandlers(
   const service = new ConsultService({
     run: runConsult,
     cancel: cancelConsult,
-    resolve: async (taskId, agent) =>
-      parseContext(await callRenderer(IPC.MCP_ConsultContextRequest, { taskId, agent }, 10_000)),
+    resolve: async (taskId, agent) => {
+      // shortcut: Codex's read-only sandbox is unchecked on Windows — lift once verified there.
+      if (agent === 'codex' && process.platform === 'win32')
+        throw new Error('Codex consults are not available on Windows yet.');
+      return parseContext(
+        await callRenderer(IPC.MCP_ConsultContextRequest, { taskId, agent }, 10_000),
+      );
+    },
     changed: (taskId, consults) => {
       if (!win.isDestroyed()) win.webContents.send(IPC.ConsultChanged, { taskId, consults });
     },

@@ -7,7 +7,11 @@ import type { ConsultService } from './consult.js';
 // prompt for a moment while the agent is still working.
 const READY_FOR_MS = 1_500;
 
-const readySince = new Map<string, number>();
+// The renderer polls every 500ms but skips polls while the user has a draft; a gap longer
+// than this means the readiness streak was not observed and must start again.
+const MAX_POLL_GAP_MS = 1_000;
+
+const readySince = new Map<string, { since: number; seen: number }>();
 const delivering = new Set<string>();
 
 /**
@@ -38,12 +42,13 @@ export async function deliverConsultNotice(
     readySince.delete(consultId);
     return;
   }
-  const since = readySince.get(consultId);
-  if (since === undefined) {
-    readySince.set(consultId, now);
+  const streak = readySince.get(consultId);
+  if (!streak || now - streak.seen > MAX_POLL_GAP_MS) {
+    readySince.set(consultId, { since: now, seen: now });
     return;
   }
-  if (now - since < READY_FOR_MS) return;
+  streak.seen = now;
+  if (now - streak.since < READY_FOR_MS) return;
   readySince.delete(consultId);
   delivering.add(notice.agentId);
   try {

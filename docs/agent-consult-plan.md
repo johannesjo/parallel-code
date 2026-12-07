@@ -167,6 +167,9 @@ A small queue of its own in the consult service, not peer messages:
 - Consults reuse the ask-code runner (`electron/ipc/ask-code.ts`) with their own request registry and caps, instead of moving the headless code to `electron/headless/`. Documents and annotations are unchanged.
 - The `consult` tool takes only `agent`, `question` and `requestId`; `includeDiff` and `files` were dropped, since the consulted agent can read the worktree itself.
 - The tool descriptions carry the guidance (don't run the other CLI in the shell, wait for the notice, treat the answer as an opinion); the session instructions are unchanged.
+- Claude consults print plain text (`--output-format text`), not stream-json; the strip shows no elapsed time.
+- Codex consults are refused on Windows until its read-only sandbox is checked there.
+- Archiving a task does not cancel its consults: a running one finishes, its notice is dropped, and the answer stays in the strip.
 - Gaps: a coordinator child's own main pane and chat-view sessions don't get the consult tools yet, and the opt-in real-CLI smoke test is not written.
 
 **Phase 2:** follow-up questions in the same session, a streamed log, **Open as pane**. Each needs saved sessions, so each waits on pinned resume ids for both CLIs, and on checking stdin with resume.

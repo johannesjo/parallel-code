@@ -727,9 +727,10 @@ export function registerAllHandlers(win: BrowserWindow): void {
   let lastMcpConfigPath: string | null = null;
   const consults = registerConsultHandlers(win, callRenderer);
   ipcMain.handle(IPC.DelegationRequest, async (_event, request) => {
-    const result = await delegation.request(request);
-    // A closed task's consults stop with it; the request was validated by delegation.
+    // A closed task's consults stop with it, before a parent's worktree is removed.
     const { action, taskId } = request as { action?: unknown; taskId?: unknown };
+    if (action === 'closeParent' && typeof taskId === 'string') consults.closeTask(taskId);
+    const result = await delegation.request(request);
     if (action === 'unregister' && typeof taskId === 'string') consults.closeTask(taskId);
     return result;
   });
@@ -1121,6 +1122,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const teardownScript = optionalWorktreeScript(args.teardownScript, 'teardownScript');
     // A verify run still going would keep writing into the worktree being deleted.
     if (args.taskId) {
+      consults.closeTask(args.taskId);
       verificationRunner.cancel(args.taskId);
       verificationRunner.cancelPrefix(suiteKeyPrefix(args.taskId));
       verificationRunner.cancelPrefix(cardRunKeyPrefix(args.taskId));

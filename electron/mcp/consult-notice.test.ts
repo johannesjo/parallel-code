@@ -87,6 +87,19 @@ describe('deliverConsultNotice', () => {
     expect(writeAgentPrompt).not.toHaveBeenCalled();
   });
 
+  it('starts the wait again after polls stopped, as while the user had a draft', async () => {
+    const s = service();
+    readyTerminal();
+    await deliverConsultNotice(s, 'c-gap', 0);
+    await deliverConsultNotice(s, 'c-gap', 500);
+    await deliverConsultNotice(s, 'c-gap', 5_000);
+    expect(writeAgentPrompt).not.toHaveBeenCalled();
+    await deliverConsultNotice(s, 'c-gap', 5_500);
+    await deliverConsultNotice(s, 'c-gap', 6_000);
+    await deliverConsultNotice(s, 'c-gap', 6_500);
+    expect(writeAgentPrompt).toHaveBeenCalledTimes(1);
+  });
+
   it('drops the notice when the asking session has ended', async () => {
     const s = service();
     vi.mocked(getAgentPromptSnapshot).mockReturnValue(null);
@@ -99,6 +112,7 @@ describe('deliverConsultNotice', () => {
     readyTerminal();
     vi.mocked(writeAgentPrompt).mockRejectedValue(new Error('terminal changed'));
     await deliverConsultNotice(s, 'c-fail', 0);
+    await deliverConsultNotice(s, 'c-fail', 1_000);
     await deliverConsultNotice(s, 'c-fail', 2_000);
     expect(s.setNotice).toHaveBeenCalledWith('c-fail', 'failed');
     await deliverConsultNotice(s, 'c-fail', 4_000);

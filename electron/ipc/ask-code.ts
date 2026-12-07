@@ -1,3 +1,4 @@
+import { CONSULT_LIMITS } from '../shared/consult.js';
 import { spawn, type ChildProcess } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
@@ -59,9 +60,8 @@ const activeRequests = new RequestRegistry<ChildProcess>({
 });
 
 /** Agent consults get their own slots, so running ones never starve tours and reviews. */
-export const CONSULT_MAX_CONCURRENT = 4;
 const consultRequests = new RequestRegistry<ChildProcess>({
-  maxConcurrent: CONSULT_MAX_CONCURRENT,
+  maxConcurrent: CONSULT_LIMITS.runningTotal,
   timeoutMs: CONSULT_TIMEOUT_MS,
 });
 
@@ -253,6 +253,7 @@ function askAboutCodeClaude(
       cwd,
       env: login.env,
       stdio: [isStructured ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+      windowsHide: consult,
     },
   );
 
@@ -395,6 +396,7 @@ function askAboutCodeCodex(
       cwd: args.cwd,
       env: askCodeEnv(args.envFile, args.projectId),
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: consult,
     },
   );
 
