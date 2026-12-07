@@ -294,6 +294,7 @@ const ALLOWED_CHANNELS = new Set([
   'project_data_count',
   'project_data_delete',
   'project_data_reattach',
+  'get_merge_impact',
 ]);
 
 function isAllowedChannel(channel) {

@@ -11,6 +11,7 @@ import { CreatePrDialog } from './CreatePrDialog';
 import { createPrInOneClick, oneClickPrStep } from './one-click-pr';
 import { DiffViewerDialog } from './DiffViewerDialog';
 import { FeatureHint } from './FeatureHint';
+import { MergeImpactLine } from './MergeImpactLine';
 import { MergeReadinessPanel } from './MergeReadinessPanel';
 import { CreatePrEntry } from './CreatePrEntry';
 import { FinishPrSection, PrMergeRoute, PrSearchFailed } from './FinishPrSection';
@@ -422,6 +423,19 @@ export function FinishDialog(props: FinishDialogProps) {
               onDone={() => props.onClose()}
               onDiffFileClick={props.onDiffFileClick}
             />
+            {/* Through a PR the merge lands on GitHub's copy of the PR's base. */}
+            <Show when={!landed()}>
+              <MergeImpactLine
+                task={props.task}
+                open={finishShown()}
+                base={
+                  pr.mode() === 'pr'
+                    ? (pr.pr()?.baseRefName ?? merge.targetBranch())
+                    : merge.targetBranch()
+                }
+                viaPullRequest={pr.mode() === 'pr'}
+              />
+            </Show>
             {/* A sub-task's own report is context for the review, so it starts folded. */}
             <Show when={props.task.coordinatedBy && props.task.completion}>
               <details style={{ 'margin-bottom': '20px', 'font-size': '13px' }}>

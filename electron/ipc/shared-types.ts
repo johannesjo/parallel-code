@@ -186,6 +186,25 @@ export interface MergeStatus {
   base_upstream?: BaseUpstreamDivergence;
 }
 
+/** What merging a task does to another open task on the same base. */
+export interface MergeImpact {
+  taskId: string;
+  /** Files that would conflict only once this task merged; existing conflicts are left out. */
+  newConflicts: string[];
+  /** The other task's uncommitted files this task changes; merge-tree cannot see them. */
+  uncommittedOverlap: string[];
+  /** Why this task's conflicts could not be checked. */
+  unknown?: string;
+}
+
+export interface MergeImpactResult {
+  /** `unknown` when the check could not run at all, e.g. this task conflicts with its base. */
+  status: 'ok' | 'unknown';
+  reason?: string;
+  /** Only tasks something happens to; the rest are left out. */
+  impacts: MergeImpact[];
+}
+
 export interface BaseUpstreamDivergence {
   /** e.g. `origin/main`, as of the last fetch. */
   upstream: string;

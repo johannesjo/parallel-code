@@ -171,6 +171,7 @@ import {
   getCommitChangedFiles,
   getCommitDiffs,
 } from './git.js';
+import { getMergeImpact } from './git-merge-impact.js';
 import {
   findNestedRepos,
   getAllFileDiffsWithNested,
@@ -406,6 +407,9 @@ export async function openExternalHttpUrl(
 }
 
 const validateBranchName = sharedValidateBranchName;
+
+/** Other open tasks one merge-impact check compares; each costs two in-memory merges. */
+const MAX_MERGE_IMPACT_CANDIDATES = 30;
 
 type IpcArgs = Record<string, unknown>;
 
@@ -1181,6 +1185,33 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const worktreePath = worktreePathArg(args);
     const projectRoot = args.projectRoot ? projectRootArg(args) : undefined;
     return checkMergeStatus(worktreePath, optionalBaseBranch(args), projectRoot);
+  });
+  ipcMain.handle(IPC.GetMergeImpact, (_e, args) => {
+    const projectRoot = projectRootArg(args);
+    const branch = branchNameArg(args);
+    const base = validateBranchName(args.baseBranch, 'baseBranch');
+    assertOptionalBoolean(args.viaPullRequest, 'viaPullRequest');
+    if (!Array.isArray(args.candidates)) throw new Error('candidates must be an array');
+    if (args.candidates.length > MAX_MERGE_IMPACT_CANDIDATES) {
+      throw new Error(`candidates has more than ${MAX_MERGE_IMPACT_CANDIDATES} entries`);
+    }
+    const candidates = (args.candidates as unknown[]).map((raw, i) => {
+      if (!raw || typeof raw !== 'object') throw new Error(`candidates[${i}] must be an object`);
+      const candidate = raw as IpcArgs;
+      assertString(candidate.taskId, `candidates[${i}].taskId`);
+      return {
+        taskId: candidate.taskId,
+        branch: validateBranchName(candidate.branch, `candidates[${i}].branch`),
+        worktreePath: optionalWorktreePath(candidate),
+      };
+    });
+    return getMergeImpact({
+      projectRoot,
+      branch,
+      base,
+      viaPullRequest: args.viaPullRequest === true,
+      candidates,
+    });
   });
   ipcMain.handle(IPC.MergeTask, async (_e, args) => {
     const projectRoot = projectRootArg(args);

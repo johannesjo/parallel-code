@@ -1,6 +1,6 @@
 # Project memory, library and coordinator plan
 
-Status: Being built. Done: step 0 (merge-tree fix), step 1 (Library). Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
+Status: Being built. Done: step 0 (merge-tree fix), step 1 (Library), step 2 (overlap hints). Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
 
 Claude's redesigned Projects (beta since 2026-09-17) makes a project the unit of work: one coordinator chat routes work to parallel threads, every thread reads and writes one shared project memory, a Library keeps files and everything the threads produce, and projects can run scheduled tasks. Parallel Code already isolates work per task, sorts tasks by what they need on the Board, lets agents create tasks over MCP and keeps a project plan in `KANBAN.md`. What it lacks is anything that outlives a single task.
 
@@ -137,7 +137,9 @@ Run everything in the project root, where all task branch refs are visible; no w
 
 ### Where it shows
 
-In the Finish dialog only, for v1: "Merging this gives _Fix auth_ 2 new conflicts", file names on hover, warning colour only for real conflicts and plain text for uncommitted overlap. The line's space is reserved while the check runs, so the dialog does not jump. Computing on open needs no cache across all pairs and no triggers.
+In the Finish dialog only, for v1, right below the changed files: "Merging this gives _Fix auth_ 2 new conflicts", file names on hover, warning colour only for real conflicts and plain text for uncommitted overlap. With no other open task the line is left out, which is known before any check runs. Otherwise its first line is held from the start ("Checking other open tasks for conflicts…"), so the dialog does not jump, and ends as one line per affected task, "No conflicting files with the 3 other open tasks on main", or why the check could not run. Computing on open needs no cache across all pairs and no triggers.
+
+For a merge through a pull request the base is the PR's base as origin had it at the last fetch (`refs/remotes/origin/<base>`, else the local branch); the check fetches nothing.
 
 ### Text, not meaning
 
@@ -151,7 +153,7 @@ A clean result means git can combine the text, not that the combined code works:
 
 A project-wide view (all pairs, a suggested merge order) is also deferred. If added, recompute when a task's polled git status reports a new `head_sha` (`electron/ipc/git.ts:812`); the turn watcher is not a commit signal (it runs only for tasks with diff-reading cards and detects finished turns, `src/store/turn-watcher.ts:41-45`).
 
-New IPC: `GetMergeImpact { projectId, taskId }` returning `{ status: 'ok' | 'unknown', reason?, impacts: [{ taskId, newConflicts: string[], uncommittedOverlap: string[] }] }`. The main process is given the candidate tasks' branches and bases by the renderer and validates them.
+New IPC: `GetMergeImpact { projectRoot, branchName, baseBranch, viaPullRequest?, candidates: [{ taskId, branch, worktreePath? }] }` returning `{ status: 'ok' | 'unknown', reason?, impacts: [{ taskId, newConflicts: string[], uncommittedOverlap: string[], unknown? }] }`. The renderer picks the candidates (`src/components/merge-impact.ts`: other open worktree tasks of the project, no sub-tasks, on the same base, at most 30) and the main process validates every branch and path (`electron/ipc/git-merge-impact.ts`).
 
 ### Tests (git integration)
 
@@ -161,6 +163,7 @@ New IPC: `GetMergeImpact { projectId, taskId }` returning `{ status: 'ok' | 'unk
 - A conflicts with the base: "unknown".
 - Same file, different hunks: no conflict.
 - Uncommitted overlap reported as uncommitted only.
+- A merge through a PR is checked against origin's copy of the base.
 
 ## 3. Project memory
 

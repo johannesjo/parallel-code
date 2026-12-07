@@ -289,5 +289,6 @@
   "LibraryDelete": "library_delete",
   "ProjectDataCount": "project_data_count",
   "ProjectDataDelete": "project_data_delete",
-  "ProjectDataReattach": "project_data_reattach"
+  "ProjectDataReattach": "project_data_reattach",
+  "GetMergeImpact": "get_merge_impact"
 }
