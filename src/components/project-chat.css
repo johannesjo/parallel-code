@@ -10,8 +10,11 @@
 
 /* Project chat kept running while Plan does not show it: mounted, so its
    session keeps running and its output keeps arriving, but out of sight and
-   out of reach. The size gives the terminal room to lay out. */
-.project-chat-holders {
+   out of reach. The size gives the terminal room to lay out. The parent in
+   the selector outranks `.app-shell > *` in styles.css, which can load after
+   this file and would put the holders back in the page flow, pushing the
+   whole app down by their height. */
+.app-shell > .project-chat-holders {
   position: fixed;
   top: 0;
   left: -10000px;
