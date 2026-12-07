@@ -61,22 +61,23 @@ function LibraryLayout(props: { project: Project }) {
   };
   return (
     <section class="library-page" aria-labelledby="library-title">
-      <Switch fallback={<FinishedTasks project={props.project} memoryNote={waiting()} />}>
+      <LibraryHeader project={props.project} memoryNote={waiting()} />
+      <Switch fallback={<FinishedTasks project={props.project} />}>
         <Match when={libraryView() === 'overview'}>
-          <ProjectOverview project={props.project} memory={memory} memoryNote={waiting()} />
+          <ProjectOverview project={props.project} memory={memory} />
         </Match>
         <Match when={libraryView() === 'memory'}>
-          <MemoryPanel project={props.project} memory={memory} memoryNote={waiting()} />
+          <MemoryPanel project={props.project} memory={memory} />
         </Match>
         <Match when={libraryView() === 'schedules'}>
-          <SchedulesPanel project={props.project} memoryNote={waiting()} />
+          <SchedulesPanel project={props.project} />
         </Match>
       </Switch>
     </section>
   );
 }
 
-function FinishedTasks(props: { project: Project; memoryNote?: string }) {
+function FinishedTasks(props: { project: Project }) {
   const [query, setQuery] = createSignal('');
   const [entries, { refetch }] = createResource(
     () => ({ projectId: props.project.id, revision: libraryRevision() }),
@@ -92,16 +93,18 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
   });
 
   return (
-    <>
-      <LibraryHeader
-        project={props.project}
-        memoryNote={props.memoryNote}
-        subtitle={
-          entries.loading && !loaded()
+    <div
+      class="library-tasks"
+      id="library-view"
+      role="tabpanel"
+      aria-labelledby="library-tab-tasks"
+    >
+      <div class="library-toolbar">
+        <small class="library-count">
+          {entries.loading && !loaded()
             ? 'Loading…'
-            : `${loaded()?.length ?? 0} finished task${loaded()?.length === 1 ? '' : 's'}`
-        }
-      >
+            : `${loaded()?.length ?? 0} finished task${loaded()?.length === 1 ? '' : 's'}`}
+        </small>
         <input
           type="search"
           name="search"
@@ -112,6 +115,7 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
         />
         <button
           type="button"
+          class="library-icon-button"
           aria-label="Refresh"
           title="Refresh"
           disabled={entries.loading}
@@ -119,19 +123,14 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
         >
           <SyncIcon />
         </button>
-      </LibraryHeader>
+      </div>
       <Show
         when={!entries.error}
         fallback={
           <p class="library-empty">Could not read the Library: {errMessage(entries.error)}</p>
         }
       >
-        <div
-          class="library-body"
-          id="library-view"
-          role="tabpanel"
-          aria-labelledby="library-tab-tasks"
-        >
+        <div class="library-body">
           <ul class="library-list" aria-label="Finished tasks">
             <For each={shown()}>
               {(entry) => (
@@ -181,7 +180,7 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
           </div>
         </div>
       </Show>
-    </>
+    </div>
   );
 }
 

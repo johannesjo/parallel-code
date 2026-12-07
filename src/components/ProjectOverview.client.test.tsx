@@ -87,8 +87,13 @@ async function settle(): Promise<void> {
 }
 
 const card = (title: string) => host.querySelector<HTMLElement>(`section[aria-label="${title}"]`);
+/** A row's name, without the detail line under it. */
+const rowName = (element: Element | null | undefined) =>
+  element?.querySelector('.overview-row-text > span')?.textContent;
 const button = (scope: HTMLElement | null, label: string) =>
-  [...(scope?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.trim() === label);
+  [...(scope?.querySelectorAll('button') ?? [])].find(
+    (b) => (rowName(b) ?? b.textContent?.trim()) === label,
+  );
 
 beforeEach(() => {
   memory = {
@@ -191,21 +196,39 @@ it('says how much memory waits for review and leads to the Memory view', async (
   expect(host.querySelector('#library-tab-memory')?.getAttribute('aria-selected')).toBe('true');
 });
 
+it('says so when the memory cannot be read', async () => {
+  const listed = mockInvoke.getMockImplementation();
+  mockInvoke.mockImplementation((channel: string, args: unknown) =>
+    channel === IPC.MemoryRead ? Promise.reject(new Error('EACCES')) : listed?.(channel, args),
+  );
+  dispose();
+  dispose = render(() => <LibraryPage />, host);
+  await settle();
+  expect(card('Memory')?.textContent).toContain('Could not read the memory.');
+});
+
 it('names a missed run and a schedule that is off', async () => {
   await settle();
   const items = [...(card('Schedules')?.querySelectorAll('li') ?? [])].map((li) => [
-    li.querySelector('span')?.textContent,
-    li.querySelector('small')?.textContent,
+    rowName(li),
+    li.querySelector('.overview-row-text > small')?.textContent,
   ]);
   expect(items[0]?.[0]).toBe('Morning triage');
   expect(items[0]?.[1]).toMatch(/^Missed /);
   expect(items[1]).toEqual(['Nightly', 'Off']);
 });
 
+it('opens the Schedules view from a schedule', async () => {
+  await settle();
+  button(card('Schedules'), 'Nightly')?.click();
+  await settle();
+  expect(host.querySelector('#library-tab-schedules')?.getAttribute('aria-selected')).toBe('true');
+});
+
 it('opens the chosen finished task in the Library, not the newest one', async () => {
   await settle();
   const rows = [...(card('Recently finished')?.querySelectorAll('li > button') ?? [])];
-  expect(rows.map((row) => row.firstChild?.textContent)).toEqual(['Offline cache', 'Fix auth']);
+  expect(rows.map(rowName)).toEqual(['Offline cache', 'Fix auth']);
   (rows[1] as HTMLButtonElement).click();
   await settle();
   expect(host.querySelector('#library-tab-tasks')?.getAttribute('aria-selected')).toBe('true');
@@ -221,7 +244,7 @@ it('opens the issue browser in place of the page', async () => {
 
 it('opens the plan board in place of the page', async () => {
   await settle();
-  button(card('Plan'), 'Open plan')?.click();
+  button(card('Plan'), 'Plan board')?.click();
   expect(store.kanbanProjectId).toBe('web');
   expect(store.libraryProjectId).toBeNull();
   setStore('kanbanProjectId', null);

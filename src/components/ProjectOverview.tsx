@@ -3,21 +3,34 @@
 
 import { For, Show, createMemo, createResource, type JSX } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
-import { outcomeLabel, type LibraryIndexEntry } from '../../electron/shared/library';
+import {
+  outcomeLabel,
+  type LibraryIndexEntry,
+  type LibraryOutcome,
+} from '../../electron/shared/library';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { invoke } from '../lib/ipc';
-import { abbreviateHomePath } from '../lib/path';
 import { withViewTransition } from '../lib/viewTransition';
 import { store } from '../store/core';
 import { openGitHubIssues } from '../store/github';
 import { openKanban } from '../store/kanban';
 import { libraryRevision, openLibraryEntry, setLibraryView } from '../store/library-page';
 import { startProjectTask } from '../store/store';
+import { getTaskAttentionState, getTaskDotStatus } from '../store/taskStatus';
 import type { Project, Task } from '../store/types';
-import { LibraryHeader } from './LibraryHeader';
 import { openTask } from './board/task-state';
+import {
+  ChevronRightSmallIcon,
+  ClockIcon,
+  CloseThinIcon,
+  GitHubIcon,
+  GitMergeIcon,
+  MinusIcon,
+  PlanIcon,
+} from './icons';
 import type { ProjectMemory } from './MemoryPanel';
 import { nextRunLabel } from './SchedulesPanel';
+import { StatusDot } from './StatusDot';
 import { boardLanes } from './task-board-lanes';
 
 const RECENT_LIMIT = 5;
@@ -25,44 +38,75 @@ const PROPOSAL_LIMIT = 3;
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
-export function ProjectOverview(props: {
-  project: Project;
-  memory: ProjectMemory;
-  memoryNote?: string;
-}) {
+export function ProjectOverview(props: { project: Project; memory: ProjectMemory }) {
   return (
-    <>
-      <LibraryHeader
-        project={props.project}
-        memoryNote={props.memoryNote}
-        subtitle={abbreviateHomePath(props.project.path)}
-      />
-      <div
-        class="overview-body"
-        id="library-view"
-        role="tabpanel"
-        aria-labelledby="library-tab-overview"
-      >
-        <OpenTasks projectId={props.project.id} />
-        <PlanCard projectId={props.project.id} />
-        <MemoryCard memory={props.memory} />
-        <SchedulesCard project={props.project} />
-        <RecentCard projectId={props.project.id} />
+    <div
+      class="overview-body"
+      id="library-view"
+      role="tabpanel"
+      aria-labelledby="library-tab-overview"
+    >
+      <div class="overview-grid">
+        <div class="overview-column">
+          <OpenTasks projectId={props.project.id} />
+          <RecentCard projectId={props.project.id} />
+        </div>
+        <div class="overview-column">
+          <PlanCard projectId={props.project.id} />
+          <MemoryCard memory={props.memory} />
+          <SchedulesCard project={props.project} />
+        </div>
       </div>
-    </>
+    </div>
   );
 }
 
-function Card(props: { title: string; note?: string; children: JSX.Element; footer: JSX.Element }) {
+/** A titled panel; its one routine action sits in the title row, quiet until hovered. */
+function Panel(props: {
+  title: string;
+  note?: string;
+  action: { label: string; run: () => void } | undefined;
+  children: JSX.Element;
+}) {
   return (
-    <section class="overview-card" aria-label={props.title}>
-      <h3>
-        {props.title}
-        <Show when={props.note}>{(note) => <small> · {note()}</small>}</Show>
-      </h3>
+    <section class="overview-panel" aria-label={props.title}>
+      <header>
+        <h3>
+          {props.title}
+          <Show when={props.note}>{(note) => <small> · {note()}</small>}</Show>
+        </h3>
+        <Show when={props.action}>
+          {(action) => (
+            <button type="button" class="overview-action" onClick={() => action().run()}>
+              {action().label}
+            </button>
+          )}
+        </Show>
+      </header>
       {props.children}
-      <footer class="library-actions">{props.footer}</footer>
     </section>
+  );
+}
+
+/** One clickable row: an icon, a line of text with an optional second line, and a trailing note. */
+function Row(props: {
+  icon: JSX.Element;
+  label: string;
+  detail?: string;
+  trailing?: JSX.Element;
+  onClick: () => void;
+}) {
+  return (
+    <li>
+      <button type="button" class="overview-row" onClick={() => props.onClick()}>
+        <span class="overview-row-icon">{props.icon}</span>
+        <span class="overview-row-text">
+          <span>{props.label}</span>
+          <Show when={props.detail}>{(detail) => <small>{detail()}</small>}</Show>
+        </span>
+        {props.trailing}
+      </button>
+    </li>
   );
 }
 
@@ -80,30 +124,36 @@ function OpenTasks(props: { projectId: string }) {
   const tasks = createMemo(() => openProjectTasks(props.projectId));
   // Grouped as the board groups them, so "Needs you" leads.
   const lanes = createMemo(() => boardLanes(tasks()).filter((lane) => lane.tasks.length));
+  const newTask = () => {
+    const projectId = props.projectId;
+    withViewTransition(() => startProjectTask(projectId));
+  };
   return (
-    <Card
+    <Panel
       title="Open tasks"
       note={tasks().length ? String(tasks().length) : undefined}
-      footer={
-        <button type="button" onClick={() => startProjectTask(props.projectId)}>
-          New task
-        </button>
-      }
+      action={{ label: 'New task', run: newTask }}
     >
-      <Show when={lanes().length} fallback={<p class="library-empty">No open tasks.</p>}>
+      <Show when={lanes().length} fallback={<p class="overview-note">No open tasks.</p>}>
         <For each={lanes()}>
           {(lane) => (
             <>
               <h4>{lane.title}</h4>
-              <ul class="overview-list" aria-label={lane.title}>
+              <ul aria-label={lane.title}>
                 <For each={lane.tasks}>
                   {(task) => (
-                    <li>
-                      {/* As the board opens it: minimized tasks come back, an asking pane gets focus. */}
-                      <button type="button" onClick={() => openTask(task)}>
-                        {task.name}
-                      </button>
-                    </li>
+                    <Row
+                      icon={
+                        <StatusDot
+                          status={getTaskDotStatus(task.id)}
+                          attention={getTaskAttentionState(task.id)}
+                          taskId={task.id}
+                        />
+                      }
+                      label={task.name}
+                      // As the board opens it: minimized tasks come back, an asking pane gets focus.
+                      onClick={() => openTask(task)}
+                    />
                   )}
                 </For>
               </ul>
@@ -111,9 +161,11 @@ function OpenTasks(props: { projectId: string }) {
           )}
         </For>
       </Show>
-    </Card>
+    </Panel>
   );
 }
+
+const chevron = () => <ChevronRightSmallIcon class="overview-row-chevron" />;
 
 function PlanCard(props: { projectId: string }) {
   const openPlan = () => {
@@ -121,24 +173,24 @@ function PlanCard(props: { projectId: string }) {
     withViewTransition(() => openKanban(projectId));
   };
   return (
-    <Card
-      title="Plan"
-      footer={
-        <>
-          <button type="button" onClick={openPlan}>
-            Open plan
-          </button>
-          <button type="button" onClick={() => openGitHubIssues(props.projectId)}>
-            GitHub issues
-          </button>
-        </>
-      }
-    >
-      <p class="library-meta">
-        The plan board, with Project chat: an agent that starts tasks from the plan and follows up
-        on them. Issues can be turned into tasks.
-      </p>
-    </Card>
+    <Panel title="Plan" action={undefined}>
+      <ul>
+        <Row
+          icon={<PlanIcon size={14} />}
+          label="Plan board"
+          detail="Planned work, and Project chat to start and follow it"
+          trailing={chevron()}
+          onClick={openPlan}
+        />
+        <Row
+          icon={<GitHubIcon size={14} />}
+          label="GitHub issues"
+          detail="Turn issues into tasks"
+          trailing={chevron()}
+          onClick={() => openGitHubIssues(props.projectId)}
+        />
+      </ul>
+    </Panel>
   );
 }
 
@@ -147,36 +199,48 @@ function MemoryCard(props: { memory: ProjectMemory }) {
   const active = () => entries().filter((entry) => entry.status === 'active').length;
   const proposed = () => entries().filter((entry) => entry.status === 'proposed');
   const note = () => {
-    if (!props.memory.current()) return undefined;
-    const parts = [`${active()} active`];
+    const parts = active() ? [`${active()} active`] : [];
     if (proposed().length) parts.push(`${proposed().length} to review`);
-    return parts.join(', ');
+    return parts.join(', ') || undefined;
   };
+  const openMemory = () => setLibraryView('memory');
   return (
-    <Card
+    <Panel
       title="Memory"
       note={note()}
-      footer={
-        <button type="button" onClick={() => setLibraryView('memory')}>
-          {proposed().length ? 'Review proposals' : 'Open memory'}
-        </button>
-      }
+      action={{ label: proposed().length ? 'Review proposals' : 'Open memory', run: openMemory }}
     >
+      {/* Nothing while the memory is read, so the explanation never flashes by. */}
       <Show
         when={proposed().length}
         fallback={
-          <p class="library-meta">
-            Decisions and constraints every new task starts with. Agents propose them; you accept.
-          </p>
+          <Show
+            when={!props.memory.view.error}
+            fallback={<p class="overview-note library-error">Could not read the memory.</p>}
+          >
+            <Show when={props.memory.current()}>
+              <p class="overview-note">
+                Decisions and constraints every new task starts with. Agents propose them; you
+                accept.
+              </p>
+            </Show>
+          </Show>
         }
       >
-        <ul class="overview-plain">
+        <ul aria-label="To review">
           <For each={proposed().slice(0, PROPOSAL_LIMIT)}>
-            {(entry) => <li>{entry.summary || entry.text}</li>}
+            {(entry) => (
+              <Row
+                icon={<span class="overview-row-dot" />}
+                label={entry.summary || entry.text}
+                detail={entry.source.kind === 'agent' ? `From ${entry.source.taskName}` : undefined}
+                onClick={openMemory}
+              />
+            )}
           </For>
         </ul>
       </Show>
-    </Card>
+    </Panel>
   );
 }
 
@@ -186,35 +250,42 @@ function scheduleStatus(missedAt: string | undefined, label: string): string {
 
 function SchedulesCard(props: { project: Project }) {
   const schedules = () => props.project.schedules ?? [];
+  const openSchedules = () => setLibraryView('schedules');
   return (
-    <Card
-      title="Schedules"
-      footer={
-        <button type="button" onClick={() => setLibraryView('schedules')}>
-          Open schedules
-        </button>
-      }
-    >
+    <Panel title="Schedules" action={{ label: 'Open schedules', run: openSchedules }}>
       <Show
         when={schedules().length}
         fallback={
-          <p class="library-meta">
-            Nothing scheduled. A schedule starts a task from a recurring prompt.
+          <p class="overview-note">
+            Nothing scheduled. A schedule starts a task from the same prompt at set times.
           </p>
         }
       >
-        <ul class="overview-plain overview-rows">
+        <ul aria-label="Schedules">
           <For each={schedules()}>
             {(schedule) => (
-              <li>
-                <span>{schedule.name}</span>
-                <small>{scheduleStatus(schedule.missedAt, nextRunLabel(schedule))}</small>
-              </li>
+              <Row
+                icon={<ClockIcon size={14} />}
+                label={schedule.name}
+                detail={scheduleStatus(schedule.missedAt, nextRunLabel(schedule))}
+                onClick={openSchedules}
+              />
             )}
           </For>
         </ul>
       </Show>
-    </Card>
+    </Panel>
+  );
+}
+
+function OutcomeIcon(props: { outcome: LibraryOutcome }) {
+  return (
+    <Show
+      when={props.outcome === 'merged'}
+      fallback={props.outcome === 'nothing' ? <MinusIcon size={14} /> : <CloseThinIcon size={14} />}
+    >
+      <GitMergeIcon size={14} />
+    </Show>
   );
 }
 
@@ -226,17 +297,13 @@ function RecentCard(props: { projectId: string }) {
   // Reading an errored resource throws, so every read goes through this.
   const loaded = () => (entries.error ? undefined : entries.latest);
   return (
-    <Card
+    <Panel
       title="Recently finished"
-      footer={
-        <button type="button" onClick={() => setLibraryView('tasks')}>
-          Open Library
-        </button>
-      }
+      action={{ label: 'Open Library', run: () => setLibraryView('tasks') }}
     >
       <Show
         when={!entries.error}
-        fallback={<p class="library-error">Could not read the Library.</p>}
+        fallback={<p class="overview-note library-error">Could not read the Library.</p>}
       >
         {/* Nothing until the list arrives, so the empty note never flashes by. */}
         <Show when={loaded()}>
@@ -244,20 +311,22 @@ function RecentCard(props: { projectId: string }) {
             <Show
               when={list().length}
               fallback={
-                <p class="library-meta">Tasks you close or merge in this project appear here.</p>
+                <p class="overview-note">Tasks you close or merge in this project appear here.</p>
               }
             >
-              <ul class="overview-list" aria-label="Recently finished">
+              <ul aria-label="Recently finished">
                 <For each={list().slice(0, RECENT_LIMIT)}>
                   {(entry) => (
-                    <li>
-                      <button type="button" onClick={() => openLibraryEntry(entry.id)}>
-                        {entry.name}
-                        <small>
+                    <Row
+                      icon={<OutcomeIcon outcome={entry.outcome} />}
+                      label={entry.name}
+                      trailing={
+                        <small class="overview-row-trailing">
                           {outcomeLabel(entry.outcome)} · {dateFormat.format(entry.closedAt)}
                         </small>
-                      </button>
-                    </li>
+                      }
+                      onClick={() => openLibraryEntry(entry.id)}
+                    />
                   )}
                 </For>
               </ul>
@@ -265,6 +334,6 @@ function RecentCard(props: { projectId: string }) {
           )}
         </Show>
       </Show>
-    </Card>
+    </Panel>
   );
 }

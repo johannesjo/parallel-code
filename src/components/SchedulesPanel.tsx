@@ -30,7 +30,6 @@ import {
   type ScheduleDraft,
 } from '../store/schedules';
 import type { Project } from '../store/types';
-import { LibraryHeader } from './LibraryHeader';
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const formatTime = (iso: string | Date) => timeFormat.format(new Date(iso));
@@ -55,7 +54,7 @@ interface Editing {
   turnOn: boolean;
 }
 
-export function SchedulesPanel(props: { project: Project; memoryNote?: string }) {
+export function SchedulesPanel(props: { project: Project }) {
   const schedules = () => projectSchedules(props.project.id);
   // null: no editor; id 'new': a new schedule; otherwise the schedule being edited.
   // One editor at a time: its draft belongs to the schedule it opened for.
@@ -63,25 +62,24 @@ export function SchedulesPanel(props: { project: Project; memoryNote?: string })
 
   return (
     <>
-      <LibraryHeader
-        project={props.project}
-        memoryNote={props.memoryNote}
-        subtitle={`${schedules().length} schedules, ${schedules().filter((s) => s.enabled).length} on`}
-      >
-        <button
-          type="button"
-          disabled={editing() !== null}
-          onClick={() => setEditing({ id: 'new', turnOn: false })}
-        >
-          New schedule
-        </button>
-      </LibraryHeader>
       <div
         class="memory-body"
         id="library-view"
         role="tabpanel"
         aria-labelledby="library-tab-schedules"
       >
+        <div class="library-toolbar">
+          <small class="library-count">
+            {`${schedules().length} schedules, ${schedules().filter((s) => s.enabled).length} on`}
+          </small>
+          <button
+            type="button"
+            disabled={editing() !== null}
+            onClick={() => setEditing({ id: 'new', turnOn: false })}
+          >
+            New schedule
+          </button>
+        </div>
         <Show when={editing()} keyed>
           {(subject) => (
             <ScheduleEditor
