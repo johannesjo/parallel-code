@@ -19,15 +19,40 @@ export interface CrossProjectTaskRequest {
 export const CROSS_PROJECT_PROMPT_MAX_CHARS = 1500;
 export const CROSS_PROJECT_PROMPT_MAX_LINES = 30;
 
+/**
+ * Characters a native dialog draws as nothing, though the new agent reads them: terminal
+ * controls (C0 except tab and line breaks, DEL, C1) and every default-ignorable code point,
+ * such as zero-width and bidi controls, the soft hyphen, variation selectors, Hangul fillers
+ * and the tag characters (U+E0000\u2013E007F), which can spell out a hidden instruction in ASCII.
+ * Stricter than the peer-message check on purpose: here the user approves every word.
+ */
+// eslint-disable-next-line no-control-regex
+const HIDDEN_CHARACTER = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\p{Default_Ignorable_Code_Point}/gu;
+const LISTED_HIDDEN_CHARACTERS = 5;
+
+function codePoint(char: string): string {
+  return `U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')}`;
+}
+
 /** Why a prompt cannot go to another project, or undefined when the dialog shows all of it. */
 export function crossProjectPromptProblem(prompt: string): string | undefined {
   const lines = prompt.split(/\r\n|[\r\n\u2028\u2029]/).length;
-  if (prompt.length <= CROSS_PROJECT_PROMPT_MAX_CHARS && lines <= CROSS_PROJECT_PROMPT_MAX_LINES)
-    return undefined;
+  if (prompt.length > CROSS_PROJECT_PROMPT_MAX_CHARS || lines > CROSS_PROJECT_PROMPT_MAX_LINES)
+    return (
+      `A task in another project takes a prompt of at most ${CROSS_PROJECT_PROMPT_MAX_CHARS} characters and ${CROSS_PROJECT_PROMPT_MAX_LINES} lines, ` +
+      `so the user reads all of it before allowing it; this one has ${prompt.length} characters and ${lines} line${lines === 1 ? '' : 's'}. ` +
+      'Shorten it and call again with a new requestId; put longer details in an issue the new task can read.'
+    );
+  const hidden = [...new Set(prompt.match(HIDDEN_CHARACTER))];
+  if (hidden.length === 0) return undefined;
+  const listed = hidden.slice(0, LISTED_HIDDEN_CHARACTERS).map(codePoint).join(', ');
+  const more = hidden.length - LISTED_HIDDEN_CHARACTERS;
   return (
-    `A task in another project takes a prompt of at most ${CROSS_PROJECT_PROMPT_MAX_CHARS} characters and ${CROSS_PROJECT_PROMPT_MAX_LINES} lines, ` +
-    `so the user reads all of it before allowing it; this one has ${prompt.length} characters and ${lines} line${lines === 1 ? '' : 's'}. ` +
-    'Shorten it and call again with a new requestId; put longer details in an issue the new task can read.'
+    'A task in another project takes a prompt the user can see all of before allowing it, ' +
+    `but this one holds characters a dialog does not show: ${listed}${more > 0 ? ` and ${more} more` : ''}. ` +
+    'These are invisible or control characters, such as zero-width spaces, bidi controls, tag characters, ' +
+    'variation selectors (including the one in emoji such as \u2764\ufe0f) or terminal escapes. ' +
+    'Rewrite the prompt in plain visible text and call again with a new requestId.'
   );
 }
 

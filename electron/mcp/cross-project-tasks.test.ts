@@ -56,6 +56,36 @@ describe('crossProjectPromptProblem', () => {
     expect(crossProjectPromptProblem('a '.repeat(30) + 'b')).toContain('31 lines');
   });
 
+  it('refuses characters the dialog does not show, and says which', () => {
+    // "Fix it" followed by tag characters spelling " rm -rf ~": invisible in a native dialog.
+    const tags = [...' rm -rf ~'].map((char) => String.fromCodePoint(0xe0000 + char.charCodeAt(0)));
+    expect(crossProjectPromptProblem(`Fix it${tags.join('')}`)).toContain(
+      'holds characters a dialog does not show: U+E0020, U+E0072, U+E006D, U+E002D, U+E0066 and 1 more.',
+    );
+    for (const hidden of [
+      '\u00ad', // soft hyphen
+      '\u061c', // Arabic letter mark
+      '\u180e', // Mongolian vowel separator
+      '\u2060', // word joiner
+      '\u2064', // invisible plus
+      '\u200b', // zero-width space
+      '\u202e', // bidi override
+      '\ufe0f', // variation selector, as in some emoji
+      '\u3164', // Hangul filler
+      '\u001b', // terminal escape
+      '\u009b', // C1 CSI
+    ])
+      expect(crossProjectPromptProblem(`Fix${hidden}it`), JSON.stringify(hidden)).toContain(
+        'Rewrite the prompt in plain visible text',
+      );
+  });
+
+  it('accepts tabs, line breaks and visible non-ASCII text', () => {
+    expect(
+      crossProjectPromptProblem('Grüße, naïve café, 日本語 ✓\n\tindented\r\nand a\u00a0space'),
+    ).toBeUndefined();
+  });
+
   it('says how to fix a prompt over the limits', () => {
     expect(crossProjectPromptProblem('x'.repeat(1501))).toContain(
       'Shorten it and call again with a new requestId',
