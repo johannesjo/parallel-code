@@ -15,6 +15,7 @@ import { linkTaskToIssueReference } from './github-issue-link';
 import { getTaskMindMap, updateTaskMindMapFromAgent } from './canvas';
 import { openCanvasViewFromAgent } from './canvas-agent';
 import { getTaskReasoning, updateTaskReasoningFromAgent } from './reasoning';
+import { unwrap } from 'solid-js/store';
 import { store } from './core';
 import { delegationRequest } from './delegation';
 import { importWorktreeForAgent } from './agent-import-worktree';
@@ -22,7 +23,7 @@ import { newTaskGitDefaults } from './task-git-defaults';
 import { changeTaskSuggestions } from './task-suggestions';
 import { offerVisualization } from './visualization-offers';
 import { requestFinish } from './finish-requests';
-import { codeProjects, getProject, getProjectPath } from './projects';
+import { addProject, codeProjects, getProject, getProjectPath } from './projects';
 import {
   closeTask,
   createTask,
@@ -112,6 +113,16 @@ function reply(reqId: string, ok: boolean, data?: unknown, error?: string): void
   invoke(IPC.Remote_RendererReply, { reqId, ok, data, error }).catch(() => {});
 }
 
+interface AddProjectRequest extends RendererRequest {
+  name: string;
+  path: string;
+}
+
+/** Register a folder the main process just created as a git project. */
+function handleAddProject(req: AddProjectRequest): void {
+  reply(req.reqId, true, { id: addProject(req.name, req.path, true), name: req.name });
+}
+
 function handleGetProjects(req: RendererRequest): void {
   reply(
     req.reqId,
@@ -119,6 +130,7 @@ function handleGetProjects(req: RendererRequest): void {
     codeProjects().map((p) => ({
       id: p.id,
       name: p.name,
+      path: p.path,
       color: p.color,
       icon: p.icon,
       lastUsed: p.id === store.lastProjectId,
@@ -397,7 +409,6 @@ async function handleGetMergeReadiness(req: GetTaskDiffRequest): Promise<void> {
     if (task.gitIsolation !== 'worktree') {
       reply(req.reqId, true, {
         readiness: {
-          overall: 'blocked',
           checks: [
             {
               label: 'Merge safety',
@@ -553,6 +564,12 @@ export function startRemoteTaskHandlers(): () => void {
       if (data && typeof data === 'object') handleGetProjects(data as RendererRequest);
     },
   );
+  const offAddProject = window.electron.ipcRenderer.on(
+    IPC.Remote_AddProjectRequest,
+    (data: unknown) => {
+      if (data && typeof data === 'object') handleAddProject(data as AddProjectRequest);
+    },
+  );
   const offAgents = window.electron.ipcRenderer.on(IPC.Remote_GetAgentsRequest, (data: unknown) => {
     if (data && typeof data === 'object') void handleGetAgents(data as RendererRequest);
   });
@@ -580,6 +597,13 @@ export function startRemoteTaskHandlers(): () => void {
     IPC.Remote_GetNotesRequest,
     (data: unknown) => {
       if (data && typeof data === 'object') handleGetNotes(data as GetNotesRequest);
+    },
+  );
+  const offGetUsage = window.electron.ipcRenderer.on(
+    IPC.Remote_GetUsageRequest,
+    (data: unknown) => {
+      if (data && typeof data === 'object')
+        reply((data as RendererRequest).reqId, true, unwrap(store.usage));
     },
   );
   const offSetNotes = window.electron.ipcRenderer.on(
@@ -832,6 +856,7 @@ export function startRemoteTaskHandlers(): () => void {
     offFinishRequest();
     offPublishGitHubList();
     offProjects();
+    offAddProject();
     offCreate();
     offCreateIndependent();
     offImportWorktree();
@@ -846,5 +871,6 @@ export function startRemoteTaskHandlers(): () => void {
     offGetCloud();
     offStartCloud();
     offMerge();
+    offGetUsage();
   };
 }

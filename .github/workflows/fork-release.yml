@@ -1,0 +1,93 @@
+name: Fork release
+
+# When the version in package.json changes on main, rebuild the fork's three
+# installables from their own branches and publish them as one release:
+#   Windows installer -> `windows`
+#   Linux AppImage    -> `fork/extras`
+#   Android APK       -> `android-native`
+# Merge main into those branches before bumping, or the release carries their
+# older code (the release notes list the commit each file was built from).
+# The release is tagged `fork-v<version>` and skipped when that tag exists.
+# The manual run publishes whatever version main has now, if it has no release.
+on:
+  push:
+    branches: [main]
+    paths: [package.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.check.outputs.release }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Decide whether this is a new version
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          release=true
+          if [ "$EVENT" = push ]; then
+            previous=$(git show "$BEFORE:package.json" 2>/dev/null | node -p "try { JSON.parse(require('fs').readFileSync(0, 'utf8')).version } catch { '' }" || true)
+            if [ "$previous" = "$version" ]; then
+              echo "Version is still $version; nothing to release."
+              release=false
+            fi
+          fi
+          if [ "$release" = true ] && gh release view "fork-v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release fork-v$version already exists; nothing to release."
+            release=false
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    uses: ./.github/workflows/fork-builds.yml
+    with:
+      target: all
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: artifacts
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+          MAIN_SHA: ${{ github.sha }}
+        run: |
+          tag="fork-v$VERSION"
+          notes="Built by CI from the fork's branches for version $VERSION on main ($MAIN_SHA). The Android APK is a debug build."
+          for branch in windows fork/extras android-native; do
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$branch" --jq .sha)
+            notes="$notes"$'\n'"- \`$branch\` at $sha"
+          done
+          gh release create "$tag" artifacts/*/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$MAIN_SHA" \
+            --title "Parallel Code $VERSION (fork build)" \
+            --notes "$notes"

@@ -384,11 +384,15 @@ function restoredCanvas(pt: PersistedTask): Pick<Task, 'canvasTabs' | 'canvasAct
 
 function restoreSuperProductivityLink(value: unknown): SuperProductivityLink | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { taskId, syncedTitle, groupTaskId, offToday } = value as Record<string, unknown>;
+  const { taskId, syncedTitle, syncedNotes, groupTaskId, offToday } = value as Record<
+    string,
+    unknown
+  >;
   if (!isValidSpId(taskId) || typeof syncedTitle !== 'string') return undefined;
   return {
     taskId,
     syncedTitle,
+    ...(typeof syncedNotes === 'string' ? { syncedNotes } : {}),
     ...(isValidSpId(groupTaskId) ? { groupTaskId } : {}),
     ...(typeof offToday === 'boolean' ? { offToday } : {}),
   };
