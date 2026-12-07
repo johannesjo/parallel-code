@@ -154,6 +154,22 @@ it('keeps the open entry as it is when the list reloads', async () => {
   expect(host.textContent).not.toContain('Loading…');
 });
 
+it('drops the empty detail pane while the Library is empty, but not for a search', async () => {
+  const body = () => host.querySelector('.library-body');
+  await settle();
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]');
+  if (!search) throw new Error('no search field');
+  search.value = 'nothing like this';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(body()?.classList.contains('library-body-empty')).toBe(false);
+
+  mockInvoke.mockImplementation(() => Promise.resolve([]));
+  bumpLibraryRevision();
+  await settle();
+  expect(body()?.classList.contains('library-body-empty')).toBe(true);
+});
+
 it('goes back to the tasks', async () => {
   await settle();
   host.querySelector<HTMLButtonElement>('button[aria-label="Back to tasks"]')?.click();

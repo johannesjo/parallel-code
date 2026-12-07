@@ -130,7 +130,8 @@ function FinishedTasks(props: { project: Project }) {
           <p class="library-empty">Could not read the Library: {errMessage(entries.error)}</p>
         }
       >
-        <div class="library-body">
+        {/* With nothing in the Library there is nothing to show beside the list. */}
+        <div class="library-body" classList={{ 'library-body-empty': loaded()?.length === 0 }}>
           <ul class="library-list" aria-label="Finished tasks">
             <For each={shown()}>
               {(entry) => (
@@ -233,7 +234,7 @@ function LibraryDetail(props: {
       <header>
         <h2 id="library-item-title">{props.entry.name}</h2>
         <p class="library-meta">
-          {outcomeLabel(props.entry.outcome)} {dateFormat.format(props.entry.closedAt)}
+          {outcomeLabel(props.entry.outcome)} · {dateFormat.format(props.entry.closedAt)}
           <Show when={props.entry.agent}> · {props.entry.agent}</Show>
           <Show when={props.entry.branch}>
             {' '}

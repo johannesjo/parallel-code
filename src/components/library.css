@@ -40,6 +40,10 @@
 .library-page button.strong {
   font-weight: 600;
 }
+/* A ticked box is state, so it may take the accent. */
+.library-page input[type='checkbox'] {
+  accent-color: var(--accent);
+}
 /* The page header, drawn once for every view: back, the project, then the tabs.
    The tabs sit on the header's bottom border and never share a row with
    view tools, so switching views moves nothing. */
@@ -142,7 +146,7 @@
 .library-list {
   list-style: none;
   margin: 0;
-  padding: 8px;
+  padding: 8px 14px;
   overflow-y: auto;
   border-right: 1px solid var(--border);
 }
@@ -158,6 +162,10 @@
 .library-list li > button[aria-current='true'] {
   background: var(--bg-selected);
 }
+/* Muted text drops below 4.5:1 on some themes' selected tint (Classic). */
+.library-list li > button[aria-current='true'] :is(small, .library-snippet) {
+  color: var(--fg);
+}
 .library-snippet {
   color: var(--fg-muted);
   overflow: hidden;
@@ -165,9 +173,25 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+/* Empty and loading lines start where the text around them does. */
 .library-empty {
-  padding: 12px 10px;
+  padding: 12px 0;
   margin: 0;
+}
+.library-list > .library-empty {
+  padding: 12px 10px;
+}
+.library-tasks > .library-empty {
+  padding: 12px 24px;
+}
+.library-body-empty {
+  grid-template-columns: minmax(0, 1fr);
+}
+.library-body-empty > .library-list {
+  border-right: 0;
+}
+.library-body-empty > .library-detail {
+  display: none;
 }
 .library-detail {
   overflow-y: auto;
@@ -230,6 +254,11 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   color: var(--fg-muted);
+}
+/* One prompt needs no number. */
+.library-prompts:has(> li:only-child) {
+  padding-left: 0;
+  list-style: none;
 }
 .library-prompts > li + li,
 .library-tour > li + li {
@@ -351,6 +380,10 @@
   letter-spacing: 0.04em;
   font-size: 11px;
 }
+/* Actions repeat on every card, so they sit smaller than the page's own tools. */
+.library-page :is(.library-actions, .memory-card > .memory-row) button {
+  padding: 3px 9px;
+}
 .memory-card[data-status='superseded'],
 .memory-card[data-status='archived'] {
   color: var(--fg-muted);
@@ -364,6 +397,12 @@
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
+  .library-body-empty {
+    grid-template-rows: auto;
+  }
+  .library-body-empty > .library-list {
+    border-bottom: 0;
+  }
 }
 
 /* The primary action is marked by full-strength text, not colour. */
@@ -373,6 +412,22 @@
 }
 .schedule-card[data-enabled='false'] > header b {
   color: var(--fg-muted);
+}
+/* When it runs reads as a phrase, not as a kind label. */
+.schedule-card > header small {
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 12px;
+}
+/* A missed run waits for an answer, so it takes the "needs you" tint. */
+.schedule-missed {
+  padding: 4px 4px 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 32%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 7%, transparent);
+}
+.schedule-missed > span {
+  flex: 1 1 240px;
 }
 .schedule-confirmation {
   display: grid;
@@ -502,6 +557,10 @@
 }
 .overview-row-chevron {
   color: var(--fg-subtle);
+}
+/* Darkened toward the text colour: plain --warning is too faint on light themes. */
+.library-page .overview-row-urgent {
+  color: color-mix(in srgb, var(--warning) 50%, var(--fg));
 }
 .overview-row-dot {
   width: 6px;

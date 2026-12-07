@@ -170,7 +170,7 @@ function ScheduleCard(props: {
       </p>
       <Show when={props.schedule.missedAt}>
         {(at) => (
-          <div class="memory-row">
+          <div class="memory-row schedule-missed">
             <span>Missed the run at {formatTime(at())}: the app was closed or asleep.</span>
             <button type="button" disabled={busy()} onClick={() => runNow()}>
               Run now

@@ -93,6 +93,8 @@ function Row(props: {
   icon: JSX.Element;
   label: string;
   detail?: string;
+  /** The detail asks for the user, such as a missed run. */
+  urgent?: boolean;
   trailing?: JSX.Element;
   onClick: () => void;
 }) {
@@ -102,7 +104,11 @@ function Row(props: {
         <span class="overview-row-icon">{props.icon}</span>
         <span class="overview-row-text">
           <span>{props.label}</span>
-          <Show when={props.detail}>{(detail) => <small>{detail()}</small>}</Show>
+          <Show when={props.detail}>
+            {(detail) => (
+              <small classList={{ 'overview-row-urgent': props.urgent }}>{detail()}</small>
+            )}
+          </Show>
         </span>
         {props.trailing}
       </button>
@@ -268,6 +274,7 @@ function SchedulesCard(props: { project: Project }) {
                 icon={<ClockIcon size={14} />}
                 label={schedule.name}
                 detail={scheduleStatus(schedule.missedAt, nextRunLabel(schedule))}
+                urgent={!!schedule.missedAt}
                 onClick={openSchedules}
               />
             )}

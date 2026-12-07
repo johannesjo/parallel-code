@@ -216,6 +216,12 @@ it('names a missed run and a schedule that is off', async () => {
   expect(items[0]?.[0]).toBe('Morning triage');
   expect(items[0]?.[1]).toMatch(/^Missed /);
   expect(items[1]).toEqual(['Nightly', 'Off']);
+  // Only the missed run asks for the user.
+  const details = card('Schedules')?.querySelectorAll('.overview-row-text > small');
+  expect([...(details ?? [])].map((d) => d.classList.contains('overview-row-urgent'))).toEqual([
+    true,
+    false,
+  ]);
 });
 
 it('opens the Schedules view from a schedule', async () => {
