@@ -42,6 +42,7 @@ docs/*
 !docs/visualizations.md
 !docs/voice-tours-plan.md
 !docs/projects-plan.md
+!docs/projects-plan.html
 
 # Sandbox bind-mount artifacts from user home (not project files).
 # Root-anchored so legitimate nested files with these names are still tracked.
