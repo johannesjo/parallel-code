@@ -243,3 +243,82 @@ export function searchLibrary(
     return words.every((word) => haystack.includes(word));
   });
 }
+
+const CUT_MARK = ' … (cut short for the Library)';
+
+/** `value` within `max` characters, marked where it was cut; never splits a surrogate pair. */
+function cutMarked(value: string, max: number): string {
+  if (value.length <= max) return value;
+  let end = Math.max(0, max - CUT_MARK.length);
+  const last = value.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--;
+  return value.slice(0, end) + CUT_MARK;
+}
+
+function cutList(values: readonly string[], maxItems: number, maxChars: number): string[] {
+  return values.slice(0, maxItems).map((value) => cutMarked(value, maxChars));
+}
+
+function snapshotBytes(snapshot: LibrarySnapshotInput): number {
+  return new TextEncoder().encode(JSON.stringify(snapshot)).length;
+}
+
+/**
+ * Shortens a snapshot to the Library's limits, so one long prompt, such as a
+ * pasted log, costs the task its full text rather than its whole entry. Long
+ * prompt lists keep their first and latest prompts. When the whole is still
+ * too large, prompts are cut harder, then the plan, then the tour is dropped.
+ */
+export function fitLibrarySnapshot(input: LibrarySnapshotInput): LibrarySnapshotInput {
+  const L = LIBRARY_LIMITS;
+  const half = Math.floor(L.prompts / 2);
+  const prompts =
+    input.prompts.length > L.prompts
+      ? [...input.prompts.slice(0, half), ...input.prompts.slice(-half)]
+      : input.prompts;
+  const snapshot: LibrarySnapshotInput = {
+    ...input,
+    name: cutMarked(input.name, L.nameChars),
+    prompts: prompts.map((p) => cutMarked(p, L.promptChars)),
+  };
+  if (input.agent !== undefined) snapshot.agent = cutMarked(input.agent, L.nameChars);
+  if (input.confidence) {
+    snapshot.confidence = input.confidence
+      .slice(0, L.confidenceScores)
+      .map((s) => ({ ...s, label: cutMarked(s.label, L.nameChars) }));
+  }
+  if (input.plan) {
+    snapshot.plan = { ...input.plan, content: cutMarked(input.plan.content, L.planChars) };
+    if (input.plan.fileName !== undefined)
+      snapshot.plan.fileName = cutMarked(input.plan.fileName, L.nameChars);
+  }
+  if (input.report) {
+    snapshot.report = { summary: cutMarked(input.report.summary, L.reportChars) };
+    if (input.report.unresolvedIssues)
+      snapshot.report.unresolvedIssues = cutList(
+        input.report.unresolvedIssues,
+        L.listItems,
+        L.itemChars,
+      );
+  }
+  if (input.looseEnds) snapshot.looseEnds = cutList(input.looseEnds, L.listItems, L.itemChars);
+  if (input.lastOutput)
+    snapshot.lastOutput = cutList(
+      input.lastOutput.slice(-L.outputLines),
+      L.outputLines,
+      L.outputLineChars,
+    );
+  for (let promptChars: number = L.promptChars; snapshotBytes(snapshot) > L.itemBytes; ) {
+    if (promptChars > 500) {
+      promptChars = Math.floor(promptChars / 2);
+      snapshot.prompts = prompts.map((p) => cutMarked(p, promptChars));
+    } else if (snapshot.tour) {
+      delete snapshot.tour;
+    } else if (snapshot.plan && snapshot.plan.content.length > 1000) {
+      snapshot.plan.content = cutMarked(snapshot.plan.content, snapshot.plan.content.length / 2);
+    } else {
+      break;
+    }
+  }
+  return snapshot;
+}

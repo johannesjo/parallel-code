@@ -28,6 +28,8 @@ export interface TaskFacts {
   merge?: {
     behind: number;
     conflicts: string[];
+    /** Why conflicts could not be checked; `conflicts` is then empty and means nothing. */
+    conflictsUnknown?: string;
     base: string;
     /** Where origin's copy of the branch stands, as of the last fetch or push; absent without one. */
     remote?: RemoteBranchState;
@@ -191,7 +193,9 @@ function branchRows(merge: NonNullable<TaskFacts['merge']>, uncommitted?: boolea
           text: `Conflicts with ${merge.base} in ${plural(merge.conflicts.length, 'file')}`,
           value: first,
         }
-      : { state: 'ok', text: `No conflicts with ${merge.base}` },
+      : merge.conflictsUnknown
+        ? { state: 'unknown', text: `Could not check for conflicts with ${merge.base}` }
+        : { state: 'ok', text: `No conflicts with ${merge.base}` },
     merge.behind
       ? { state: 'unknown', text: `Behind ${merge.base} by ${plural(merge.behind, 'commit')}` }
       : { state: 'ok', text: `Up to date with ${merge.base}` },

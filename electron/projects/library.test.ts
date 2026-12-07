@@ -9,7 +9,14 @@ import {
   recordLibrarySnapshot,
 } from './library.js';
 import { deleteProjectData, projectDataDir, reattachProjectData } from './storage.js';
-import { parseLibrarySnapshot, searchLibrary, type LibraryIndexEntry } from '../shared/library.js';
+import {
+  LIBRARY_LIMITS,
+  fitLibrarySnapshot,
+  parseLibrarySnapshot,
+  searchLibrary,
+  type LibraryIndexEntry,
+  type LibrarySnapshotInput,
+} from '../shared/library.js';
 
 let root: string;
 
@@ -199,6 +206,33 @@ describe('parseLibrarySnapshot', () => {
   it('refuses a snapshot over the size cap', () => {
     const prompts = Array.from({ length: 60 }, () => 'x'.repeat(19_000));
     expect(() => parseLibrarySnapshot(snapshot({ prompts }))).toThrow('larger than');
+  });
+});
+
+describe('fitLibrarySnapshot', () => {
+  const base = snapshot() as unknown as LibrarySnapshotInput;
+
+  it('cuts a long prompt instead of losing the whole entry', () => {
+    const log = 'x'.repeat(60_000);
+    const fitted = fitLibrarySnapshot({ ...base, prompts: ['Fix CI', log] });
+    expect(() => parseLibrarySnapshot(fitted)).not.toThrow();
+    expect(fitted.prompts[0]).toBe('Fix CI');
+    expect(fitted.prompts[1]).toHaveLength(LIBRARY_LIMITS.promptChars);
+    expect(fitted.prompts[1]).toMatch(/cut short for the Library\)$/);
+  });
+
+  it('keeps the first and latest prompts of a long list, and fits the whole', () => {
+    const prompts = Array.from({ length: 300 }, (_, i) => `${i} ${'y'.repeat(19_000)}`);
+    const fitted = fitLibrarySnapshot({ ...base, prompts, looseEnds: ['z'.repeat(5000)] });
+    expect(() => parseLibrarySnapshot(fitted)).not.toThrow();
+    expect(fitted.prompts).toHaveLength(LIBRARY_LIMITS.prompts);
+    expect(fitted.prompts[0]).toMatch(/^0 /);
+    expect(fitted.prompts[fitted.prompts.length - 1]).toMatch(/^299 /);
+    expect(fitted.looseEnds?.[0]).toHaveLength(LIBRARY_LIMITS.itemChars);
+  });
+
+  it('leaves a snapshot within the limits as it was', () => {
+    expect(fitLibrarySnapshot(base)).toEqual(base);
   });
 });
 

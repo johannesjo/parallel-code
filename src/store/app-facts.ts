@@ -62,6 +62,7 @@ export async function refreshBranchFacts(taskId: string): Promise<void> {
       merge: {
         behind: merge.main_ahead_count,
         conflicts: merge.conflicting_files,
+        ...(merge.conflicts_unknown && { conflictsUnknown: merge.conflicts_unknown }),
         base: merge.base_branch,
         ...(merge.remote && { remote: merge.remote }),
         ...(merge.remote_divergence && { remoteDivergence: merge.remote_divergence }),

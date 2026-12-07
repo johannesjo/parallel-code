@@ -19,6 +19,9 @@ import {
 /** The main process refuses more; the rest go unchecked. */
 const MAX_CANDIDATES = 30;
 
+/** Each project's main branch once read, so later opens leave out other bases without waiting. */
+const knownMainBranch = new Map<string, string>();
+
 interface ImpactRequest {
   projectRoot: string;
   branch: string;
@@ -40,6 +43,7 @@ async function checkImpact(key: string): Promise<ImpactOutcome> {
   const mainBranch = needsMain
     ? await invoke<string>(IPC.GetMainBranch, { projectRoot: request.projectRoot })
     : undefined;
+  if (mainBranch) knownMainBranch.set(request.projectRoot, mainBranch);
   const base = request.base ?? mainBranch ?? '';
   const sharing = onSameBase(request.candidates, base, mainBranch).slice(0, MAX_CANDIDATES);
   if (!base || !sharing.length) {
@@ -74,9 +78,28 @@ export function MergeImpactLine(props: {
   base: string | undefined;
   viaPullRequest: boolean;
 }) {
-  const candidates = createMemo(() =>
-    props.task.gitIsolation === 'worktree' ? mergeImpactCandidates(props.task, store.tasks) : [],
-  );
+  const projectRoot = () => getProject(props.task.projectId)?.path;
+  /**
+   * Candidates that may land where this merge does, judged before any check
+   * runs, so the line never shows "Checking…" only to vanish. A base known on
+   * both sides decides it; an unset one is the main branch, known once read.
+   * A sub-task merging into its parent lands on a task branch, never the main one.
+   */
+  const candidates = createMemo(() => {
+    if (props.task.gitIsolation !== 'worktree') return [];
+    const all = mergeImpactCandidates(props.task, store.tasks);
+    const root = projectRoot();
+    const main = root ? knownMainBranch.get(root) : undefined;
+    const landsOn = props.base ?? main;
+    const onTaskBranch =
+      props.base !== undefined &&
+      Object.values(store.tasks).some((other) => other?.branchName === props.base);
+    return all.filter((candidate) => {
+      const target = candidate.baseBranch ?? main;
+      if (target !== undefined && landsOn !== undefined) return target === landsOn;
+      return !(candidate.baseBranch === undefined && onTaskBranch);
+    });
+  });
   // A string, so an unrelated store update yields an equal key and no new check.
   const requestKey = () => {
     if (!props.open || !candidates().length) return null;

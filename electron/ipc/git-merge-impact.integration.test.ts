@@ -158,3 +158,37 @@ it('checks a pull request merge against origin’s copy of the base', async () =
     impacts: [{ taskId: 'b', newConflicts: ['app.txt'], uncommittedOverlap: [] }],
   });
 });
+
+it('reads a task whose branch is gone, or could not be used, as unchecked rather than clean', async () => {
+  const { root, worktree } = repo();
+  const a = worktree('a');
+  commit(a, 'app.txt', LINES.replace('two', 'TWO-A'), 'a');
+
+  expect(
+    await getMergeImpact({
+      projectRoot: root,
+      branch: 'task/a',
+      base: 'main',
+      candidates: [
+        { taskId: 'gone', branch: 'task/gone' },
+        { taskId: 'odd', branch: '', unusable: 'its branch name could not be used' },
+      ],
+    }),
+  ).toEqual({
+    status: 'ok',
+    impacts: [
+      {
+        taskId: 'gone',
+        newConflicts: [],
+        uncommittedOverlap: [],
+        unknown: 'task/gone is not a commit',
+      },
+      {
+        taskId: 'odd',
+        newConflicts: [],
+        uncommittedOverlap: [],
+        unknown: 'its branch name could not be used',
+      },
+    ],
+  });
+});

@@ -487,6 +487,29 @@ describe('quick edit projects', () => {
     expect(store.projects.some((p) => p.id === id)).toBe(false);
   });
 
+  it('removes a project whose last task only waits for its exit animation', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    setStore('projects', [{ id: 'gone', name: 'Gone', path: '/gone', color: '#000' }]);
+    setStore('tasks', {
+      t: { id: 't', projectId: 'gone', closingStatus: 'removing' } as Task,
+      u: { id: 'u', projectId: 'kept' } as Task,
+    });
+    setStore('taskOrder', ['t', 'u']);
+
+    removeProject('gone');
+    expect(store.projects.some((p) => p.id === 'gone')).toBe(false);
+
+    setStore('projects', [{ id: 'kept', name: 'Kept', path: '/kept', color: '#000' }]);
+    removeProject('kept');
+    expect(store.projects.some((p) => p.id === 'kept')).toBe(true);
+    setStore(
+      produce((st) => {
+        st.tasks = {};
+        st.taskOrder = [];
+      }),
+    );
+  });
+
   it("keeps a removed project's ideas, no longer tied to it", () => {
     vi.mocked(invoke).mockResolvedValue(undefined);
     setStore('projects', [{ id: 'gone', name: 'Gone', path: '/gone', color: '#000' }]);

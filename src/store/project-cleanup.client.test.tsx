@@ -92,3 +92,14 @@ it('records a later close of a task a failed project removal kept', async () => 
     expect.objectContaining({ projectId: 'proj', projectPath: '/repo' }),
   );
 });
+
+it('removes the project while closed tasks still play their exit animation', async () => {
+  // As removeTaskFromStore leaves it: marked removing, deleted after the animation.
+  vi.mocked(closeTask).mockImplementation(async (taskId) => {
+    setStore('tasks', taskId, 'closingStatus', 'removing');
+  });
+
+  await removeProjectWithTasks('proj');
+
+  expect(removeProject).toHaveBeenCalledWith('proj');
+});

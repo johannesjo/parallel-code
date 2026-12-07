@@ -4,10 +4,11 @@
 // snapshots, since its tasks were not finished.
 
 import { IPC } from '../../electron/ipc/channels';
-import type {
-  LibraryIndexEntry,
-  LibraryOutcome,
-  LibrarySnapshotInput,
+import {
+  fitLibrarySnapshot,
+  type LibraryIndexEntry,
+  type LibraryOutcome,
+  type LibrarySnapshotInput,
 } from '../../electron/shared/library';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
@@ -133,7 +134,7 @@ export function fireLibrarySnapshot(taskId: string): void {
       await invoke<LibraryIndexEntry>(IPC.LibraryRecordSnapshot, {
         projectId: task.projectId,
         projectPath,
-        snapshot,
+        snapshot: fitLibrarySnapshot(snapshot),
       });
       bumpLibraryRevision();
     } catch (err) {

@@ -1,4 +1,4 @@
-import { Show, createResource, createSignal } from 'solid-js';
+import { Show, createEffect, createResource, createSignal, onCleanup } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import { ConfirmDialog } from './ConfirmDialog';
 import { invoke } from '../lib/ipc';
@@ -41,6 +41,9 @@ async function readProjectDataCount(projectId: string): Promise<ProjectDataCount
   }
 }
 
+/** How long the dialog waits for the Library and memory count before it opens without. */
+const COUNT_WAIT_MS = 300;
+
 interface RemoveProjectConfirmProps {
   /** Project to remove; null keeps the dialog closed. */
   projectId: string | null;
@@ -57,6 +60,16 @@ interface RemoveProjectConfirmProps {
 export function RemoveProjectConfirm(props: RemoveProjectConfirmProps) {
   const taskCount = () => (props.projectId ? getProjectTaskCount(store, props.projectId) : 0);
   const [dataCount] = createResource(() => props.projectId, readProjectDataCount);
+  // The dialog opens once the count is in, so its delete option does not push the
+  // buttons down under the cursor; a slow read opens it without the option.
+  const [waitedLong, setWaitedLong] = createSignal(false);
+  createEffect(() => {
+    setWaitedLong(false);
+    if (props.projectId === null) return;
+    const timer = setTimeout(() => setWaitedLong(true), COUNT_WAIT_MS);
+    onCleanup(() => clearTimeout(timer));
+  });
+  const ready = () => !dataCount.loading || waitedLong();
   // Unticked: the Library and memory outlive the project unless the user says otherwise.
   const [deleteData, setDeleteData] = createSignal(false);
   const libraryItems = () => dataCount()?.libraryItems ?? 0;
@@ -78,7 +91,7 @@ export function RemoveProjectConfirm(props: RemoveProjectConfirmProps) {
 
   return (
     <ConfirmDialog
-      open={props.projectId !== null}
+      open={props.projectId !== null && ready()}
       title="Remove project?"
       message={
         <>

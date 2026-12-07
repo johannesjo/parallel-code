@@ -130,9 +130,13 @@ function forgetBlockEditsLeftBy(projectId: string, root: string): void {
 }
 
 export function removeProject(projectId: string): void {
-  // Guard: skip removal if any tasks still reference this project
+  // Guard: skip removal if any tasks still reference this project. One marked
+  // removing has closed and only waits for its exit animation to leave the store.
   const allTaskIds = [...store.taskOrder, ...store.collapsedTaskOrder];
-  const hasLinkedTasks = allTaskIds.some((tid) => store.tasks[tid]?.projectId === projectId);
+  const hasLinkedTasks = allTaskIds.some((tid) => {
+    const task = store.tasks[tid];
+    return task?.projectId === projectId && task.closingStatus !== 'removing';
+  });
   if (hasLinkedTasks) {
     console.warn(
       'removeProject: skipped — tasks still reference this project. Use removeProjectWithTasks.',

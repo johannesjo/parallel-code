@@ -1209,11 +1209,18 @@ export function registerAllHandlers(win: BrowserWindow): void {
       if (!raw || typeof raw !== 'object') throw new Error(`candidates[${i}] must be an object`);
       const candidate = raw as IpcArgs;
       assertString(candidate.taskId, `candidates[${i}].taskId`);
-      return {
-        taskId: candidate.taskId,
-        branch: validateBranchName(candidate.branch, `candidates[${i}].branch`),
-        worktreePath: optionalWorktreePath(candidate),
-      };
+      const worktreePath = optionalWorktreePath(candidate);
+      // One unusual branch name, which git may accept, leaves only that task unchecked.
+      try {
+        const branch = validateBranchName(candidate.branch, `candidates[${i}].branch`);
+        return { taskId: candidate.taskId, branch, worktreePath };
+      } catch {
+        return {
+          taskId: candidate.taskId,
+          branch: '',
+          unusable: 'its branch name could not be used',
+        };
+      }
     });
     return getMergeImpact({
       projectRoot,

@@ -12,6 +12,8 @@ export interface MergeImpactCandidate {
   branch: string;
   /** The candidate's worktree, for uncommitted changes; absent when it has none. */
   worktreePath?: string;
+  /** Why the candidate cannot be checked, such as a branch name refused as input. */
+  unusable?: string;
 }
 
 export interface MergeImpactRequest {
@@ -52,7 +54,14 @@ function changedSince(cwd: string, base: string, head: string): Promise<string[]
  * `status -z` puts a rename's original path in an extra field after the new one.
  */
 async function uncommittedFiles(worktreePath: string): Promise<string[]> {
-  const fields = await lines(worktreePath, ['status', '--porcelain=v1', '-z', '-uall']);
+  // No optional locks: another task's agent may be committing in that worktree.
+  const fields = await lines(worktreePath, [
+    '--no-optional-locks',
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '-uall',
+  ]);
   const files: string[] = [];
   for (let i = 0; i < fields.length; i++) {
     const entry = fields[i];
@@ -143,6 +152,14 @@ async function candidateImpact(
   touched: ReadonlySet<string>,
   candidate: MergeImpactCandidate,
 ): Promise<MergeImpact | null> {
+  if (candidate.unusable !== undefined) {
+    return {
+      taskId: candidate.taskId,
+      newConflicts: [],
+      uncommittedOverlap: [],
+      unknown: candidate.unusable,
+    };
+  }
   let uncommittedOverlap: string[] = [];
   if (candidate.worktreePath) {
     try {
@@ -154,10 +171,14 @@ async function candidateImpact(
     }
   }
   const candidateId = await resolveCommit(root, candidate.branch);
+  // Counted as checked by the renderer, so a branch that is gone must not read as clean.
   if (!candidateId) {
-    return uncommittedOverlap.length
-      ? { taskId: candidate.taskId, newConflicts: [], uncommittedOverlap }
-      : null;
+    return {
+      taskId: candidate.taskId,
+      newConflicts: [],
+      uncommittedOverlap,
+      unknown: `${candidate.branch} is not a commit`,
+    };
   }
   // Cheap filter first: without a shared file, merging cannot add a conflict.
   let shared = false;

@@ -30,7 +30,11 @@ export async function removeProjectWithTasks(projectId: string): Promise<void> {
     await closeTask(tid);
   }
 
-  const hasRemainingTasks = allIds.some((tid) => store.tasks[tid]?.projectId === projectId);
+  // A closed task stays in the store, marked removing, until its exit animation ends.
+  const hasRemainingTasks = allIds.some((tid) => {
+    const task = store.tasks[tid];
+    return task?.projectId === projectId && task.closingStatus !== 'removing';
+  });
   if (hasRemainingTasks) {
     // A task whose close failed stays, and closing it later is a real close.
     for (const tid of allIds) allowLibrarySnapshot(tid);

@@ -208,3 +208,32 @@ it('leaves the line out when no other task shares the base', async () => {
   expect(host.textContent).toBe('');
   expect(impactCalls()).toHaveLength(0);
 });
+
+it('never shows the checking line for a merge no other task shares', async () => {
+  // A sub-task merging into its parent's branch; the other tasks land on main.
+  setTasks(
+    task('parent'),
+    task('a', { coordinatedBy: 'parent', baseBranch: 'task/parent' }),
+    task('b'),
+    task('c', { baseBranch: 'main' }),
+  );
+  mount(true, 'task/parent');
+  expect(host.textContent).toBe('');
+  await settle();
+  expect(host.textContent).toBe('');
+  expect(impactCalls()).toHaveLength(0);
+});
+
+it('leaves out another base at once once the main branch is known', async () => {
+  setTasks(task('a'), task('b'));
+  mount(true);
+  await settle();
+  dispose?.();
+  host.replaceChildren();
+
+  setTasks(task('a'), task('b', { baseBranch: 'develop' }));
+  mount(true);
+  expect(host.textContent).toBe('');
+  await settle();
+  expect(host.textContent).toBe('');
+});
