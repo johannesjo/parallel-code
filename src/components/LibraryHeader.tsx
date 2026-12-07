@@ -4,8 +4,8 @@ import type { Project } from '../store/types';
 import { ArrowLeftIcon } from './icons';
 
 /**
- * The Library page's header: back to tasks, the project, and which half shows,
- * finished tasks or the project memory. `children` holds the view's own tools.
+ * The Library page's header: back to tasks, the project, and which part shows:
+ * finished tasks, the project memory or its schedules. `children` holds the view's own tools.
  */
 export function LibraryHeader(props: {
   project: Project;
@@ -14,6 +14,11 @@ export function LibraryHeader(props: {
   memoryNote?: string;
   children?: JSX.Element;
 }) {
+  // Missed runs wait here until the user runs or dismisses them.
+  const missedNote = () => {
+    const missed = props.project.schedules?.filter((s) => s.missedAt).length ?? 0;
+    return missed ? `${missed} missed` : undefined;
+  };
   const tab = (view: LibraryView, label: string, note?: string) => (
     <button
       type="button"
@@ -46,6 +51,7 @@ export function LibraryHeader(props: {
       <div class="library-views" role="tablist" aria-label="Library views">
         {tab('tasks', 'Finished tasks')}
         {tab('memory', 'Memory', props.memoryNote)}
+        {tab('schedules', 'Schedules', missedNote())}
       </div>
       {props.children}
     </header>

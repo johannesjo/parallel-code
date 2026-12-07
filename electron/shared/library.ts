@@ -2,7 +2,8 @@
 // prompts, plan, tour, completion report and loose ends. Renderer-safe: types,
 // limits, validation and search, with no Node imports.
 
-export type LibraryOutcome = 'merged' | 'closed';
+/** `nothing`: a scheduled run closed because it changed nothing; see "Close if nothing changed". */
+export type LibraryOutcome = 'merged' | 'closed' | 'nothing';
 
 /** What the renderer sends when a task leaves; the main process validates it. */
 export interface LibrarySnapshotInput {
@@ -26,6 +27,8 @@ export interface LibrarySnapshotInput {
   tour?: Record<string, unknown>;
   report?: { summary: string; unresolvedIssues?: string[] };
   looseEnds?: string[];
+  /** The agent's last lines of output, kept for a run that had nothing to report. */
+  lastOutput?: string[];
 }
 
 export interface LibraryItem extends LibrarySnapshotInput {
@@ -64,6 +67,8 @@ export const LIBRARY_LIMITS = {
   reportChars: 16 * 1024,
   listItems: 50,
   itemChars: 2000,
+  outputLines: 40,
+  outputLineChars: 500,
   /** Prompts and summary kept in the index, cut to this many characters. */
   indexPrompts: 20,
   indexPromptChars: 500,
@@ -115,8 +120,8 @@ export function parseLibrarySnapshot(value: unknown): LibrarySnapshotInput {
   const input = record(value, 'snapshot');
   const L = LIBRARY_LIMITS;
   const outcome = input.outcome;
-  if (outcome !== 'merged' && outcome !== 'closed') {
-    throw new Error('outcome must be "merged" or "closed"');
+  if (outcome !== 'merged' && outcome !== 'closed' && outcome !== 'nothing') {
+    throw new Error('outcome must be "merged", "closed" or "nothing"');
   }
   const snapshot: LibrarySnapshotInput = {
     taskId: text(input.taskId, 'taskId', L.refChars),
@@ -178,6 +183,14 @@ export function parseLibrarySnapshot(value: unknown): LibrarySnapshotInput {
   }
   if (input.looseEnds !== undefined) {
     snapshot.looseEnds = textList(input.looseEnds, 'looseEnds', L.listItems, L.itemChars);
+  }
+  if (input.lastOutput !== undefined) {
+    snapshot.lastOutput = textList(
+      input.lastOutput,
+      'lastOutput',
+      L.outputLines,
+      L.outputLineChars,
+    );
   }
   if (new TextEncoder().encode(JSON.stringify(snapshot)).length > L.itemBytes) {
     throw new Error(`snapshot is larger than ${L.itemBytes} bytes`);

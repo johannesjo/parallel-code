@@ -1,0 +1,532 @@
+// The schedules half of the Library: recurring prompts that start a task, with
+// missed and skipped runs shown where the user looks for them rather than as
+// notifications, which share one short-lived slot.
+
+import { For, Show, createMemo, createSignal, untrack, type JSX } from 'solid-js';
+import {
+  SCHEDULE_TEMPLATES,
+  checkSchedule,
+  describePreset,
+  nextRunAfter,
+  scheduleAnchor,
+  scheduleDraftError,
+  weekdayName,
+  type ProjectSchedule,
+  type SchedulePreset,
+} from '../lib/schedules';
+import { errMessage } from '../lib/log';
+import { store } from '../store/core';
+import {
+  dismissMissedRun,
+  needsScheduleConfirmation,
+  openScheduledTask,
+  projectSchedules,
+  removeSchedule,
+  runScheduleNow,
+  saveSchedule,
+  setScheduleEnabled,
+  type ScheduleDraft,
+} from '../store/schedules';
+import type { Project } from '../store/types';
+import { LibraryHeader } from './LibraryHeader';
+
+const timeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const formatTime = (iso: string | Date) => timeFormat.format(new Date(iso));
+
+function agentLabel(agentId: string): string {
+  return store.availableAgents.find((a) => a.id === agentId)?.name ?? agentId;
+}
+
+/** When it runs next, as the runner will see it. */
+function nextRun(schedule: ProjectSchedule): Date | null {
+  if (!schedule.enabled) return null;
+  const check = checkSchedule(schedule.preset, scheduleAnchor(schedule), new Date());
+  return check.kind === 'waiting' ? check.next : null;
+}
+
+export function SchedulesPanel(props: { project: Project; memoryNote?: string }) {
+  const schedules = () => projectSchedules(props.project.id);
+  // null: no editor; 'new': a new schedule; otherwise the id being edited.
+  const [editing, setEditing] = createSignal<string | null>(null);
+  const editingSchedule = () => {
+    const id = editing();
+    return id && id !== 'new' ? schedules().find((s) => s.id === id) : undefined;
+  };
+
+  return (
+    <>
+      <LibraryHeader
+        project={props.project}
+        memoryNote={props.memoryNote}
+        subtitle={`${schedules().length} schedules, ${schedules().filter((s) => s.enabled).length} on`}
+      >
+        <button type="button" disabled={editing() !== null} onClick={() => setEditing('new')}>
+          New schedule
+        </button>
+      </LibraryHeader>
+      <div
+        class="memory-body"
+        id="library-view"
+        role="tabpanel"
+        aria-labelledby="library-tab-schedules"
+      >
+        <Show when={editing()}>
+          <ScheduleEditor
+            project={props.project}
+            existing={editingSchedule()}
+            onDone={() => setEditing(null)}
+          />
+        </Show>
+        <For
+          each={schedules()}
+          fallback={
+            <Show when={!editing()}>
+              <p class="library-empty">
+                No schedules yet. A schedule starts a task with the same prompt at set times, such
+                as a weekly tidy-up of the project memory or a morning issue triage.
+              </p>
+            </Show>
+          }
+        >
+          {(schedule) => (
+            <ScheduleCard
+              project={props.project}
+              schedule={schedule}
+              onEdit={() => setEditing(schedule.id)}
+              editing={editing() === schedule.id}
+            />
+          )}
+        </For>
+      </div>
+    </>
+  );
+}
+
+function ScheduleCard(props: {
+  project: Project;
+  schedule: ProjectSchedule;
+  editing: boolean;
+  onEdit: () => void;
+}) {
+  const [error, setError] = createSignal('');
+  const [busy, setBusy] = createSignal(false);
+  const [deleting, setDeleting] = createSignal(false);
+  const open = () => openScheduledTask(props.schedule.id);
+  const next = () => nextRun(props.schedule);
+
+  async function act(action: () => unknown): Promise<void> {
+    if (busy()) return;
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (err) {
+      setError(errMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const runNow = () => {
+    const projectId = props.project.id;
+    const scheduleId = props.schedule.id;
+    void act(() => runScheduleNow(projectId, scheduleId));
+  };
+
+  return (
+    <article class="memory-card schedule-card" data-enabled={props.schedule.enabled}>
+      <header>
+        <b>{props.schedule.name}</b>
+        <small>{describePreset(props.schedule.preset)}</small>
+      </header>
+      <p class="memory-stale">
+        {props.schedule.enabled
+          ? next()
+            ? `Next run ${formatTime(next() ?? '')}`
+            : 'Runs at the next check'
+          : 'Off'}
+        {' · '}
+        {agentLabel(props.schedule.agentId)}
+        {props.schedule.skipPermissions ? ', without permission prompts' : ''}
+        <Show when={props.schedule.lastRunAt}>{(at) => <> · Last run {formatTime(at())}</>}</Show>
+        <Show when={open()}>{(task) => <> · {task().name} is still open</>}</Show>
+      </p>
+      <Show when={props.schedule.missedAt}>
+        {(at) => (
+          <div class="memory-row">
+            <span>Missed the run at {formatTime(at())}: the app was closed or asleep.</span>
+            <button type="button" disabled={busy()} onClick={runNow}>
+              Run now
+            </button>
+            <button
+              type="button"
+              disabled={busy()}
+              onClick={() => dismissMissedRun(props.project.id, props.schedule.id)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+      </Show>
+      <Show when={props.schedule.skipped}>
+        {(skipped) => (
+          <p class="memory-stale">
+            Did not run at {formatTime(skipped().at)}: {skipped().reason}
+          </p>
+        )}
+      </Show>
+      <div class="memory-row">
+        <label class="memory-toggle">
+          <input
+            type="checkbox"
+            checked={props.schedule.enabled}
+            disabled={busy()}
+            onChange={(e) => {
+              const on = e.currentTarget.checked;
+              const input = e.currentTarget;
+              // Turning on something unconfirmed goes through the editor, which shows what it does.
+              if (
+                on &&
+                needsScheduleConfirmation(props.schedule, { ...props.schedule, enabled: on })
+              ) {
+                input.checked = false;
+                props.onEdit();
+                return;
+              }
+              const projectId = props.project.id;
+              const scheduleId = props.schedule.id;
+              void act(() => setScheduleEnabled(projectId, scheduleId, on));
+            }}
+          />
+          On
+        </label>
+        <Show when={!props.schedule.missedAt}>
+          <button
+            type="button"
+            disabled={busy() || !!open()}
+            title={open() ? 'The previous run is still open' : undefined}
+            onClick={runNow}
+          >
+            Run now
+          </button>
+        </Show>
+        <button type="button" disabled={props.editing} onClick={() => props.onEdit()}>
+          Edit
+        </button>
+        <Show
+          when={deleting()}
+          fallback={
+            <button type="button" onClick={() => setDeleting(true)}>
+              Delete
+            </button>
+          }
+        >
+          <span>Delete this schedule?</span>
+          <button
+            type="button"
+            class="schedule-confirm-action"
+            onClick={() => removeSchedule(props.project.id, props.schedule.id)}
+          >
+            Delete
+          </button>
+          <button type="button" onClick={() => setDeleting(false)}>
+            Keep
+          </button>
+        </Show>
+      </div>
+      <Show when={error()}>
+        <p class="memory-stale" role="alert">
+          {error()}
+        </p>
+      </Show>
+    </article>
+  );
+}
+
+type PresetKind = SchedulePreset['kind'];
+
+function defaultPreset(kind: PresetKind): SchedulePreset {
+  switch (kind) {
+    case 'daily':
+    case 'weekdays':
+      return { kind, time: '09:00' };
+    case 'weekly':
+      return { kind, day: 1, time: '09:00' };
+    case 'every-hours':
+      return { kind, hours: 6 };
+    case 'once': {
+      const tomorrow = new Date(Date.now() + 86_400_000);
+      const pad = (n: number) => String(n).padStart(2, '0');
+      return {
+        kind,
+        at: `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}T09:00`,
+      };
+    }
+  }
+}
+
+function presetTime(preset: SchedulePreset): string | undefined {
+  return 'time' in preset ? preset.time : undefined;
+}
+
+function PresetFields(props: { preset: SchedulePreset; onChange: (p: SchedulePreset) => void }) {
+  return (
+    <>
+      <select
+        aria-label="Repeats"
+        value={props.preset.kind}
+        onChange={(e) => props.onChange(defaultPreset(e.currentTarget.value as PresetKind))}
+      >
+        <option value="daily">Every day</option>
+        <option value="weekdays">Weekdays</option>
+        <option value="weekly">Every week</option>
+        <option value="every-hours">Every few hours</option>
+        <option value="once">Once</option>
+      </select>
+      <Show when={props.preset.kind === 'weekly' && props.preset}>
+        {(preset) => (
+          <select
+            aria-label="Day"
+            value={String(preset().day)}
+            onChange={(e) => props.onChange({ ...preset(), day: Number(e.currentTarget.value) })}
+          >
+            <For each={[1, 2, 3, 4, 5, 6, 0]}>
+              {(day) => <option value={String(day)}>{weekdayName(day)}</option>}
+            </For>
+          </select>
+        )}
+      </Show>
+      <Show when={presetTime(props.preset)}>
+        {(time) => (
+          <input
+            type="time"
+            aria-label="Time"
+            value={time()}
+            onInput={(e) => {
+              const preset = props.preset;
+              if ('time' in preset) props.onChange({ ...preset, time: e.currentTarget.value });
+            }}
+          />
+        )}
+      </Show>
+      <Show when={props.preset.kind === 'every-hours' && props.preset}>
+        {(preset) => (
+          <label class="memory-toggle">
+            every
+            <input
+              type="number"
+              aria-label="Hours"
+              min="1"
+              max="168"
+              value={preset().hours}
+              style={{ width: '64px' }}
+              onInput={(e) =>
+                props.onChange({ ...preset(), hours: Math.trunc(Number(e.currentTarget.value)) })
+              }
+            />
+            hours
+          </label>
+        )}
+      </Show>
+      <Show when={props.preset.kind === 'once' && props.preset}>
+        {(preset) => (
+          <input
+            type="datetime-local"
+            aria-label="Date and time"
+            value={preset().at}
+            onInput={(e) => props.onChange({ ...preset(), at: e.currentTarget.value })}
+          />
+        )}
+      </Show>
+    </>
+  );
+}
+
+function ScheduleEditor(props: {
+  project: Project;
+  existing: ProjectSchedule | undefined;
+  onDone: () => void;
+}) {
+  const firstAgent = () =>
+    store.availableAgents.find((a) => a.id === store.lastAgentId)?.id ??
+    store.availableAgents[0]?.id ??
+    '';
+  // The editor edits a copy; a change saved elsewhere meanwhile does not reset the form.
+  const existing = untrack(() => props.existing);
+  const initial: ScheduleDraft = existing
+    ? { ...existing }
+    : {
+        name: '',
+        preset: defaultPreset('daily'),
+        prompt: '',
+        agentId: firstAgent(),
+        skipPermissions: false,
+        closeIfUnchanged: false,
+        enabled: true,
+      };
+  const [draft, setDraft] = createSignal<ScheduleDraft>(initial);
+  const [confirming, setConfirming] = createSignal(false);
+  const [error, setError] = createSignal('');
+  const set = (change: Partial<ScheduleDraft>) => {
+    setDraft((d) => ({ ...d, ...change }));
+    setConfirming(false);
+  };
+  const preview = createMemo(() => nextRunAfter(draft().preset, new Date()));
+
+  function save(confirmed: boolean) {
+    setError('');
+    if (!confirmed && needsScheduleConfirmation(props.existing, draft())) {
+      // Show what it will do only for a draft that can be saved.
+      const problem = scheduleDraftError(draft());
+      if (problem) setError(problem);
+      else setConfirming(true);
+      return;
+    }
+    try {
+      saveSchedule(props.project.id, draft(), props.existing?.id);
+      props.onDone();
+    } catch (err) {
+      setError(errMessage(err));
+    }
+  }
+
+  return (
+    <form
+      class="memory-add schedule-editor"
+      aria-label={props.existing ? 'Edit schedule' : 'New schedule'}
+      onSubmit={(e) => {
+        e.preventDefault();
+        save(false);
+      }}
+    >
+      <Show when={!props.existing}>
+        <div class="memory-row">
+          <span>Start from</span>
+          <For each={SCHEDULE_TEMPLATES}>
+            {(template) => (
+              <button
+                type="button"
+                onClick={() =>
+                  set({ name: template.name, preset: template.preset, prompt: template.prompt })
+                }
+              >
+                {template.name}
+              </button>
+            )}
+          </For>
+        </div>
+      </Show>
+      <div class="memory-row">
+        <input
+          type="text"
+          aria-label="Name"
+          placeholder="Name"
+          value={draft().name}
+          onInput={(e) => set({ name: e.currentTarget.value })}
+        />
+      </div>
+      <div class="memory-row">
+        <PresetFields preset={draft().preset} onChange={(preset) => set({ preset })} />
+        <span class="memory-stale">
+          {preview() ? `First run ${formatTime(preview() ?? '')}` : 'That time has passed.'}
+        </span>
+      </div>
+      <textarea
+        aria-label="Prompt"
+        rows={5}
+        placeholder="The prompt each run starts with. {{lastRun}} becomes the time of the previous run."
+        value={draft().prompt}
+        onInput={(e) => set({ prompt: e.currentTarget.value })}
+      />
+      <div class="memory-row">
+        <select
+          aria-label="Agent"
+          value={draft().agentId}
+          onChange={(e) => set({ agentId: e.currentTarget.value })}
+        >
+          <For each={store.availableAgents}>
+            {(agent) => <option value={agent.id}>{agent.name}</option>}
+          </For>
+        </select>
+        <label class="memory-toggle">
+          <input
+            type="checkbox"
+            checked={draft().skipPermissions}
+            onChange={(e) => set({ skipPermissions: e.currentTarget.checked })}
+          />
+          Skip permission prompts
+        </label>
+        <label class="memory-toggle">
+          <input
+            type="checkbox"
+            checked={draft().closeIfUnchanged}
+            onChange={(e) => set({ closeIfUnchanged: e.currentTarget.checked })}
+          />
+          Close if nothing changed
+        </label>
+        <label class="memory-toggle">
+          <input
+            type="checkbox"
+            checked={draft().enabled}
+            onChange={(e) => set({ enabled: e.currentTarget.checked })}
+          />
+          On
+        </label>
+      </div>
+      <Show when={confirming()}>
+        <ScheduleConfirmation project={props.project} draft={draft()} next={preview()} />
+      </Show>
+      <div class="memory-row">
+        <Show
+          when={confirming()}
+          fallback={
+            <button type="submit" class="schedule-confirm-action">
+              Save
+            </button>
+          }
+        >
+          <button type="button" class="schedule-confirm-action" onClick={() => save(true)}>
+            Confirm and save
+          </button>
+        </Show>
+        <button type="button" onClick={() => props.onDone()}>
+          Cancel
+        </button>
+        <Show when={error()}>
+          <span role="alert">{error()}</span>
+        </Show>
+      </div>
+    </form>
+  );
+}
+
+/** What each run will do, shown before a schedule is turned on or its run changes. */
+function ScheduleConfirmation(props: {
+  project: Project;
+  draft: ScheduleDraft;
+  next: Date | null;
+}): JSX.Element {
+  const where = () =>
+    props.project.isGitRepo === false
+      ? 'in the project folder'
+      : 'in a new worktree of its own, branched from the project’s base branch';
+  return (
+    <section class="schedule-confirmation" aria-label="What this schedule does">
+      <p>
+        {props.next ? `From ${formatTime(props.next)}, ` : ''}
+        {describePreset(props.draft.preset).replace(/^./, (c) => c.toLowerCase())}, it starts a task{' '}
+        {where()} with {agentLabel(props.draft.agentId)}, on this computer rather than in Docker.
+        Each run starts a paid agent session.
+      </p>
+      <p>
+        {props.draft.skipPermissions
+          ? 'Permission prompts are skipped, so the run works unattended, including commands and file changes the agent decides on.'
+          : 'The run stops at its first permission prompt and waits until you answer it.'}
+        {props.draft.closeIfUnchanged
+          ? ' A run that changes nothing in the repository closes itself, and the Library keeps its prompt and last output.'
+          : ''}
+      </p>
+      <pre class="library-output">{props.draft.prompt}</pre>
+    </section>
+  );
+}

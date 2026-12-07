@@ -1,5 +1,6 @@
 import type { PrBabysit } from '../lib/pr-babysit';
 import type { ProjectIconId } from '../lib/project-icon';
+import type { ProjectSchedule } from '../lib/schedules';
 import type { TeleportTarget } from '../lib/claude-session-url';
 import type {
   CompletionRecord,
@@ -207,6 +208,8 @@ export interface Project {
   documentTerminalAgentId?: string;
   /** False: new tasks' first prompts leave out the project memory. Unset means on. */
   memoryInPrompts?: boolean;
+  /** Recurring prompts that start a task. App state, for the same reason as `verifyCommand`. */
+  schedules?: ProjectSchedule[];
   /** Super Productivity project that tasks of this project are tracked in. */
   superProductivityProjectId?: string;
   /** Super Productivity task this project's tasks are created under while
@@ -451,9 +454,12 @@ export interface Task {
   propagateSkipPermissions?: boolean;
   maxConcurrentTasks?: number;
   coordinatedBy?: string;
-  /** The project-level agent (the Plan page's) that created this independent task and may
-   *  follow up on it; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
+  /** The task whose agent created this independent task: it counts against that
+   *  creator's cap, and the project coordinator (the Plan page's agent) follows up
+   *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
   createdByTaskId?: string;
+  /** The project schedule that started this task; see src/store/schedules.ts. */
+  scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';
   automationWriteInFlight?: boolean;
   mcpConfigPath?: string;
@@ -594,9 +600,12 @@ export interface PersistedTask {
   propagateSkipPermissions?: boolean;
   maxConcurrentTasks?: number;
   coordinatedBy?: string;
-  /** The project-level agent (the Plan page's) that created this independent task and may
-   *  follow up on it; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
+  /** The task whose agent created this independent task: it counts against that
+   *  creator's cap, and the project coordinator (the Plan page's agent) follows up
+   *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
   createdByTaskId?: string;
+  /** The project schedule that started this task; see src/store/schedules.ts. */
+  scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';
   mcpConfigPath?: string;
   preambleFileExistedBefore?: boolean;

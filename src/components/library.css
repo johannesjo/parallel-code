@@ -159,6 +159,15 @@
   overflow-wrap: anywhere;
   margin: 0;
 }
+.library-output {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  font: 12px var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--fg-muted);
+}
 .library-prompts > li + li,
 .library-tour > li + li {
   margin-top: 10px;
@@ -270,4 +279,23 @@
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
+}
+
+/* The primary action is marked by full-strength text, not colour. */
+.library-page .schedule-confirm-action {
+  color: var(--fg);
+  font-weight: 600;
+}
+.schedule-card[data-enabled='false'] > header b {
+  color: var(--fg-muted);
+}
+.schedule-confirmation {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.schedule-confirmation p {
+  margin: 0;
 }

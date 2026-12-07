@@ -1,6 +1,6 @@
 # Project memory, library and coordinator plan
 
-Status: Being built. Done: step 0 (merge-tree fix), step 1 (Library), step 2 (overlap hints), step 3 (project memory), step 4 (project coordinator, two parts deferred). Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
+Status: Being built. Done: step 0 (merge-tree fix), step 1 (Library), step 2 (overlap hints), step 3 (project memory), step 4 (project coordinator, two parts deferred), step 5 (scheduled runs). Phase 1 is built. Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
 
 Claude's redesigned Projects (beta since 2026-09-17) makes a project the unit of work: one coordinator chat routes work to parallel threads, every thread reads and writes one shared project memory, a Library keeps files and everything the threads produce, and projects can run scheduled tasks. Parallel Code already isolates work per task, sorts tasks by what they need on the Board, lets agents create tasks over MCP and keeps a project plan in `KANBAN.md`. What it lacks is anything that outlives a single task.
 
@@ -377,6 +377,20 @@ Prefilled prompts for common schedules, editable before saving:
 
 - Unit: next-run computation for each preset across DST changes and time zones; a `once` schedule disables itself after running; due versus missed around the grace window; no run while the previous task is open; the project-wide cap; `lastRunAt` saved before the task starts; an agent missing only after the list has loaded; **Close if nothing changed** closes only an idle task with no commits, a clean tree, no Finish request and no suggestions, and writes its snapshot.
 - Client: the confirmation shows the permission behaviour and reappears after a relevant change.
+
+### As built
+
+Where the build differs from the text above:
+
+- **Schedules are a third view of the Library page**, beside Finished tasks and Memory, opened from the project menu's **Schedules** item. Its tab says how many runs were missed ("Schedules · 1 missed"), in the same plain way the Memory tab counts proposals.
+- **More fields than the model above.** `activeSince` (runs count from when a schedule was created, turned on or retimed, so none starts the moment it is saved), `lastSlotAt` (the latest run time handled, so a skipped or missed one is not retried every minute), `skipped` (why the latest run did not start) and `confirmed` (a fingerprint of the agent, permissions and prompt the user confirmed). Code: `src/lib/schedules.ts` (time arithmetic, validation, templates) and `src/store/schedules.ts` (runner and edits).
+- **`{{lastRun}}` in a prompt** becomes the previous run's time, so "issues opened since the last run" works; the triage template uses it.
+- **Run now** also catches up a missed run. It refuses while the schedule's previous run is open or the project already has 5 open scheduled tasks, as a timed run would.
+- **A missed one-off turns off too**, and keeps its Run now.
+- **Docker**: projects have no Docker default, so runs start on this computer; the confirmation says so.
+- **Close if nothing changed** applies to worktree tasks only, and only while nobody else wrote to the task (one prompt in its history). "First turn ended" is two checks a minute apart that find the agent idle with no question. The Library keeps the run as **Nothing to report** with its prompt and the last 40 lines of agent output.
+- **The "Scheduled" label** sits in the Board card's meta row, after the agent's name.
+- **Templates** are buttons at the top of the new-schedule form; picking one fills the name, timing and prompt.
 
 ## Phase 2: Claude Projects layers
 

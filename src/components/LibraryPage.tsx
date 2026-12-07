@@ -2,7 +2,16 @@
 // searchable by prompt and summary text, not only by name; and the project
 // memory, which new tasks carry in their first prompt.
 
-import { For, Show, createMemo, createResource, createSignal, type JSX } from 'solid-js';
+import {
+  For,
+  Match,
+  Show,
+  Switch,
+  createMemo,
+  createResource,
+  createSignal,
+  type JSX,
+} from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import {
   searchLibrary,
@@ -20,6 +29,7 @@ import type { Project } from '../store/types';
 import { SyncIcon } from './icons';
 import { LibraryHeader } from './LibraryHeader';
 import { MemoryPanel, createProjectMemory } from './MemoryPanel';
+import { SchedulesPanel } from './SchedulesPanel';
 import './library.css';
 
 export function LibraryPage() {
@@ -34,7 +44,8 @@ export function LibraryPage() {
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
 function outcomeLabel(entry: Pick<LibraryIndexEntry, 'outcome'>): string {
-  return entry.outcome === 'merged' ? 'Merged' : 'Closed';
+  if (entry.outcome === 'merged') return 'Merged';
+  return entry.outcome === 'nothing' ? 'Nothing to report' : 'Closed';
 }
 
 function LibraryLayout(props: { project: Project }) {
@@ -47,12 +58,14 @@ function LibraryLayout(props: { project: Project }) {
   };
   return (
     <section class="library-page" aria-labelledby="library-title">
-      <Show
-        when={libraryView() === 'memory'}
-        fallback={<FinishedTasks project={props.project} memoryNote={waiting()} />}
-      >
-        <MemoryPanel project={props.project} memory={memory} memoryNote={waiting()} />
-      </Show>
+      <Switch fallback={<FinishedTasks project={props.project} memoryNote={waiting()} />}>
+        <Match when={libraryView() === 'memory'}>
+          <MemoryPanel project={props.project} memory={memory} memoryNote={waiting()} />
+        </Match>
+        <Match when={libraryView() === 'schedules'}>
+          <SchedulesPanel project={props.project} memoryNote={waiting()} />
+        </Match>
+      </Switch>
     </section>
   );
 }
@@ -277,6 +290,11 @@ function LibraryDetail(props: {
                 <ul>
                   <For each={it().looseEnds}>{(end) => <li>{end}</li>}</For>
                 </ul>
+              </Section>
+            </Show>
+            <Show when={it().lastOutput?.length}>
+              <Section title="Last output">
+                <pre class="library-output">{it().lastOutput?.join('\n')}</pre>
               </Section>
             </Show>
             <Show when={it().confidence?.length}>

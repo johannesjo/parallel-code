@@ -743,6 +743,48 @@ describe('completion report persistence', () => {
     }
   });
 
+  it('keeps project schedules and the schedule that started a task across a restart', async () => {
+    const schedule = {
+      id: 'sched_0123abcd',
+      name: 'Nightly',
+      preset: { kind: 'daily', time: '02:00' },
+      prompt: 'Check the build',
+      agentId: 'claude',
+      skipPermissions: false,
+      closeIfUnchanged: true,
+      enabled: true,
+      activeSince: '2026-12-01T00:00:00.000Z',
+    };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [
+          {
+            id: 'project-1',
+            name: 'Repo',
+            path: '/repo',
+            color: 'hsl(0, 70%, 75%)',
+            schedules: [schedule, { ...schedule, id: 'bad' }],
+          },
+        ],
+        taskOrder: ['task-1'],
+        collapsedTaskOrder: [],
+        tasks: { 'task-1': { ...persistedTask(agentDef()), scheduleId: 'sched_0123abcd' } },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    expect(store.projects[0].schedules).toEqual([schedule]);
+    expect(store.tasks['task-1'].scheduleId).toBe('sched_0123abcd');
+    await saveState();
+    const savedCall = [...mockInvoke.mock.calls]
+      .reverse()
+      .find(([channel]) => channel === IPC.SaveAppState);
+    const saved = JSON.parse(savedCall?.[1].json);
+    expect(saved.projects[0].schedules).toEqual([schedule]);
+    expect(saved.tasks['task-1'].scheduleId).toBe('sched_0123abcd');
+  });
+
   it('keeps who created a task across a restart, for active and collapsed tasks', async () => {
     mockInvoke.mockResolvedValueOnce(
       JSON.stringify({

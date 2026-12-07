@@ -17,12 +17,19 @@ import { bumpLibraryRevision } from './library-page';
 import { isLandedTaskState } from './landing';
 import type { Task } from './types';
 
-const armedOutcomes = new Map<string, LibraryOutcome>();
+const armedOutcomes = new Map<string, { outcome: LibraryOutcome; lastOutput?: string[] }>();
 const suppressed = new Set<string>();
 
-/** The task is about to leave because it merged; without this its outcome reads as closed. */
-export function armLibraryOutcome(taskId: string, outcome: LibraryOutcome): void {
-  armedOutcomes.set(taskId, outcome);
+/**
+ * The task is about to leave because it merged, or as a scheduled run with nothing
+ * to report; without this its outcome reads as closed.
+ */
+export function armLibraryOutcome(
+  taskId: string,
+  outcome: LibraryOutcome,
+  extras: { lastOutput?: string[] } = {},
+): void {
+  armedOutcomes.set(taskId, { outcome, ...extras });
 }
 
 /** The task leaves without a snapshot, as when its project is removed. */
@@ -115,8 +122,9 @@ export function fireLibrarySnapshot(taskId: string): void {
   if (suppressed.delete(taskId)) return;
   const task = store.tasks[taskId];
   if (!task) return;
-  const outcome = armed ?? (isLandedTaskState(task.landingState) ? 'merged' : 'closed');
+  const outcome = armed?.outcome ?? (isLandedTaskState(task.landingState) ? 'merged' : 'closed');
   const snapshot = buildLibrarySnapshot(task, outcome);
+  if (armed?.lastOutput?.length) snapshot.lastOutput = armed.lastOutput;
   if (isEmpty(snapshot)) return;
   const projectPath = store.projects.find((p) => p.id === task.projectId)?.path;
   if (!projectPath) return;

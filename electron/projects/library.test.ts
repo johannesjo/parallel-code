@@ -184,6 +184,18 @@ describe('parseLibrarySnapshot', () => {
     expect(parseLibrarySnapshot(snapshot({ extra: 'x' }))).not.toHaveProperty('extra');
   });
 
+  it('keeps the last output of a run that had nothing to report', () => {
+    const lastOutput = ['Checked 4 issues.', 'Nothing new.'];
+    expect(parseLibrarySnapshot(snapshot({ outcome: 'nothing', lastOutput }))).toMatchObject({
+      outcome: 'nothing',
+      lastOutput,
+    });
+    expect(() =>
+      parseLibrarySnapshot(snapshot({ lastOutput: Array.from({ length: 41 }, () => 'x') })),
+    ).toThrow('more than 40');
+    expect(() => parseLibrarySnapshot(snapshot({ outcome: 'archived' }))).toThrow('outcome');
+  });
+
   it('refuses a snapshot over the size cap', () => {
     const prompts = Array.from({ length: 60 }, () => 'x'.repeat(19_000));
     expect(() => parseLibrarySnapshot(snapshot({ prompts }))).toThrow('larger than');

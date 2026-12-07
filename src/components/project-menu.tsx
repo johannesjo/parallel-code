@@ -11,6 +11,7 @@ import type { Project } from '../store/types';
 import { ContextMenu, type MoreMenuItem } from './chat/MoreMenu';
 import {
   BookmarkIcon,
+  ClockIcon,
   DocumentIcon,
   FolderIcon,
   GitHubIcon,
@@ -68,6 +69,11 @@ function viewItems(project: Project): MoreMenuItem[] {
       label: 'Memory',
       icon: <BookmarkIcon size={14} />,
       run: () => openLibrary(project.id, 'memory'),
+    },
+    {
+      label: 'Schedules',
+      icon: <ClockIcon size={14} />,
+      run: () => openLibrary(project.id, 'schedules'),
     },
     {
       label: store.editorCommand ? 'Open in editor' : 'Show in file manager',

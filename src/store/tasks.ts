@@ -352,6 +352,8 @@ export interface CreateTaskOptions {
   teleport?: TeleportTarget;
   /** The project-level agent creating it, which may then follow up on it. */
   createdByTaskId?: string;
+  /** The project schedule starting this task. */
+  scheduleId?: string;
   skipPermissions?: boolean;
   dockerMode?: boolean;
   dockerSource?: DockerSource;
@@ -509,6 +511,7 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
     autoMergeChildren: opts.autoMergeChildren,
     autoSendChildUpdates: opts.autoSendChildUpdates,
     ...(opts.createdByTaskId && { createdByTaskId: opts.createdByTaskId }),
+    ...(opts.scheduleId && { scheduleId: opts.scheduleId }),
     propagateSkipPermissions:
       gitIsolation === 'worktree' ? (opts.propagateSkipPermissions ?? false) : undefined,
     maxConcurrentTasks: gitIsolation === 'worktree' ? effectiveMaxConcurrentTasks : undefined,
