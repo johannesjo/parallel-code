@@ -121,6 +121,7 @@ const ALLOWED_CHANNELS = new Set([
   'mcp_finish_request',
   'mcp_create_independent_task_request',
   'mcp_import_worktree_request',
+  'mcp_list_projects_request',
   'remote_get_notes_request',
   'remote_set_notes_request',
   'remote_close_task_request',

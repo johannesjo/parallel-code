@@ -131,6 +131,9 @@ let listProjects: Mock<() => Promise<TaskProject[]>>;
 let confirmCrossProjectTask: Mock<(request: CrossProjectTaskRequest) => Promise<boolean>>;
 /** Answers the oldest open cross-project task confirmation. */
 let taskAnswers: Array<(allowed: boolean) => void>;
+let projectDockerImage: Mock<
+  (projectRoot: string) => Promise<{ image: string; built: boolean } | null>
+>;
 
 function task(taskId: string, extra: Partial<TaskAuthorityInput> = {}): TaskAuthorityInput {
   return {
@@ -265,9 +268,10 @@ beforeEach(() => {
   answers = [];
   taskAnswers = [];
   listProjects = vi.fn(async () => [
-    { id: 'project', name: 'Project' },
-    { id: 'phpstan-id', name: 'phpstan' },
+    { id: 'project', name: 'Project', path: '/project' },
+    { id: 'phpstan-id', name: 'phpstan', path: '/phpstan' },
   ]);
+  projectDockerImage = vi.fn(async () => null);
   confirmCrossProjectTask = vi.fn(
     () => new Promise<boolean>((resolveAnswer) => taskAnswers.push(resolveAnswer)),
   );
@@ -286,6 +290,7 @@ beforeEach(() => {
     confirmCrossProjectRead,
     listProjects,
     confirmCrossProjectTask,
+    projectDockerImage,
   });
 });
 afterEach(() => {
@@ -2559,16 +2564,61 @@ describe('cross-project tasks', () => {
     });
   });
 
-  it('tells the user about the sandbox the task inherits', async () => {
+  it("runs in the target's own image when it is built, and names it", async () => {
     await register('parent', { dockerMode: true, dockerImage: 'parallel-code-project:abc' });
     policy();
     const caller = session('parent');
     await setting(true);
+    projectDockerImage.mockResolvedValue({ image: 'parallel-code-project:lib', built: true });
+    const created = create(caller, 'phpstan');
+    await asked(1);
+    expect(projectDockerImage).toHaveBeenCalledWith('/phpstan');
+    expect(confirmCrossProjectTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        docker: { image: 'parallel-code-project:lib', imageOf: 'target' },
+      }),
+    );
+    taskAnswers.shift()?.(true);
+    await expect(created).resolves.toMatchObject({ taskId: 'sibling' });
+    expect(createIndependent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: 'phpstan-id',
+        targetDockerImage: 'parallel-code-project:lib',
+      }),
+    );
+  });
+
+  it("falls back to the creator's image when the target's is not built, and says so", async () => {
+    await register('parent', { dockerMode: true, dockerImage: 'parallel-code-project:abc' });
+    policy();
+    const caller = session('parent');
+    await setting(true);
+    projectDockerImage.mockResolvedValue({ image: 'parallel-code-project:lib', built: false });
     const created = create(caller, 'phpstan');
     await asked(1);
     expect(confirmCrossProjectTask).toHaveBeenCalledWith(
-      expect.objectContaining({ docker: { image: 'parallel-code-project:abc' } }),
+      expect.objectContaining({
+        docker: {
+          image: 'parallel-code-project:abc',
+          imageOf: 'creator',
+          targetImageNotBuilt: true,
+        },
+      }),
     );
+    taskAnswers.shift()?.(true);
+    await expect(created).resolves.toMatchObject({ taskId: 'sibling' });
+    expect(createIndependent).toHaveBeenCalledWith(
+      expect.not.objectContaining({ targetDockerImage: expect.anything() }),
+    );
+  });
+
+  it('keeps a creator on the host on the host, without looking for an image', async () => {
+    const caller = await parent();
+    await setting(true);
+    const created = create(caller, 'phpstan');
+    await asked(1);
+    expect(confirmCrossProjectTask).toHaveBeenCalledWith(expect.objectContaining({ docker: null }));
+    expect(projectDockerImage).not.toHaveBeenCalled();
     taskAnswers.shift()?.(false);
     await expect(created).rejects.toThrow('declined');
   });
@@ -2590,8 +2640,8 @@ describe('cross-project tasks', () => {
       'No project is named "psalm". Projects: "Project", "phpstan"',
     );
     listProjects.mockResolvedValue([
-      { id: 'one', name: 'Lib' },
-      { id: 'two', name: 'lib' },
+      { id: 'one', name: 'Lib', path: '/one' },
+      { id: 'two', name: 'lib', path: '/two' },
     ]);
     await expect(create(caller, 'LIB', 'b')).rejects.toThrow(
       'pass the id of one of them as project: "Lib" (id one), "lib" (id two)',
@@ -3058,6 +3108,7 @@ describe('project coordinator', () => {
       confirmCrossProjectRead,
       listProjects,
       confirmCrossProjectTask,
+      projectDockerImage,
       createdTaskDetails,
     });
     const lead = await coordinator();
@@ -3131,6 +3182,7 @@ describe('project coordinator', () => {
       confirmCrossProjectRead,
       listProjects,
       confirmCrossProjectTask,
+      projectDockerImage,
       mergeImpact,
     });
     const lead = await coordinator();
@@ -3180,6 +3232,7 @@ describe('project coordinator', () => {
         confirmCrossProjectRead,
         listProjects,
         confirmCrossProjectTask,
+        projectDockerImage,
         taskProposals,
       });
     });

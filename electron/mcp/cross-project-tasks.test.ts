@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   crossProjectPromptProblem,
   crossProjectTaskDialog,
+  crossProjectTaskDocker,
   type CrossProjectTaskRequest,
 } from './cross-project-tasks.js';
 
@@ -24,12 +25,17 @@ describe('crossProjectTaskDialog', () => {
     expect(detail).toContain('Sandbox: none, the agent runs directly on this computer');
   });
 
-  it('names the image the task runs in', () => {
-    expect(
-      crossProjectTaskDialog({ ...request, docker: { image: 'parallel-code-project:abc' } }).detail,
-    ).toContain('Sandbox: Docker, image parallel-code-project:abc, as the asking task');
-    expect(crossProjectTaskDialog({ ...request, docker: {} }).detail).toContain(
-      'Sandbox: Docker, image default',
+  it('names the image the task runs in and whose it is', () => {
+    const sandbox = (docker: CrossProjectTaskRequest['docker']) =>
+      /^Sandbox: .*$/m.exec(crossProjectTaskDialog({ ...request, docker }).detail)?.[0];
+    expect(sandbox({ image: 'parallel-code-project:lib', imageOf: 'target' })).toBe(
+      'Sandbox: Docker, image parallel-code-project:lib, built from the Dockerfile of "phpstan"',
+    );
+    expect(sandbox({ image: 'parallel-code-project:app', imageOf: 'creator' })).toBe(
+      'Sandbox: Docker, image parallel-code-project:app, as the asking task',
+    );
+    expect(sandbox({ imageOf: 'creator', targetImageNotBuilt: true })).toBe(
+      'Sandbox: Docker, image default, as the asking task, because "phpstan" has its own Dockerfile but its image is not built',
     );
   });
 
@@ -41,6 +47,38 @@ describe('crossProjectTaskDialog', () => {
     });
     expect(message).not.toContain('Click');
     expect(detail).toContain(`Asking task: ${'c'.repeat(80)}\n`);
+  });
+});
+
+describe('crossProjectTaskDocker', () => {
+  const built = { image: 'parallel-code-project:lib', built: true };
+  const unbuilt = { image: 'parallel-code-project:lib', built: false };
+
+  it("runs in the target project's own image when it is built", () => {
+    for (const dockerImage of ['parallel-code-project:app', 'custom:1', undefined])
+      expect(crossProjectTaskDocker({ dockerMode: true, dockerImage }, built)).toEqual({
+        image: 'parallel-code-project:lib',
+        imageOf: 'target',
+      });
+  });
+
+  it("falls back to the creator's image when the target has none built", () => {
+    const creator = { dockerMode: true, dockerImage: 'parallel-code-project:app' };
+    expect(crossProjectTaskDocker(creator, unbuilt)).toEqual({
+      image: 'parallel-code-project:app',
+      imageOf: 'creator',
+      targetImageNotBuilt: true,
+    });
+    expect(crossProjectTaskDocker(creator, null)).toEqual({
+      image: 'parallel-code-project:app',
+      imageOf: 'creator',
+    });
+    expect(crossProjectTaskDocker({ dockerMode: true }, null)).toEqual({ imageOf: 'creator' });
+  });
+
+  it('keeps a creator on the host on the host', () => {
+    expect(crossProjectTaskDocker({ dockerMode: false }, built)).toBeNull();
+    expect(crossProjectTaskDocker({}, built)).toBeNull();
   });
 });
 

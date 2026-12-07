@@ -387,6 +387,98 @@ it('creates an approved task in another project with the creator agent and sandb
   expect(refused).toMatchObject({ ok: false, error: 'Project not found' });
 });
 
+it("runs a task in another project in that project's own image when main found it built", async () => {
+  setStore('projects', [
+    { id: 'project', name: 'Project', path: '/tmp/project', color: '', defaultBaseBranch: 'main' },
+    { id: 'lib', name: 'Lib', path: '/tmp/lib', color: '', defaultBaseBranch: 'main' },
+    {
+      id: 'notes',
+      name: 'Notes',
+      path: '/tmp/notes',
+      color: '',
+      kind: 'document',
+      documentPath: 'notes.md',
+    },
+  ]);
+  // Main resolves the project an agent names, and finds its Dockerfile, from code projects only.
+  await expect(phoneRequest(IPC.MCP_ListProjectsRequest, {})).resolves.toMatchObject({
+    ok: true,
+    data: [
+      { id: 'project', name: 'Project', path: '/tmp/project' },
+      { id: 'lib', name: 'Lib', path: '/tmp/lib' },
+    ],
+  });
+  setStore('agents', 'agent', {
+    id: 'agent',
+    taskId: 'task',
+    def: {
+      id: 'codex',
+      name: 'Codex',
+      command: 'codex',
+      args: [],
+      resume_args: [],
+      skip_permissions_args: [],
+      description: '',
+    },
+    resumed: false,
+    status: 'running',
+    exitCode: null,
+  });
+  setStore('tasks', 'task', {
+    dockerMode: true,
+    dockerSource: 'project',
+    dockerImage: 'parallel-code-project:app',
+  });
+  let created = 0;
+  vi.mocked(invoke).mockImplementation(async (channel: string) => {
+    if (channel === IPC.GetGitignoredDirs) return [];
+    if (channel === IPC.CreateTask) {
+      created += 1;
+      return { id: `lib-${created}`, branch_name: `task/lib-${created}`, worktree_path: '/tmp/x' };
+    }
+    return undefined;
+  });
+  const request = {
+    creatorTaskId: 'task',
+    name: 'Fix the library',
+    prompt: 'Fix the bug',
+    projectId: 'lib',
+  };
+
+  vi.mocked(invoke).mockClear();
+  await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+    ...request,
+    launchId: 'launch-1',
+    targetDockerImage: 'parallel-code-project:lib',
+  });
+  expect(store.tasks['lib-1']).toMatchObject({
+    projectId: 'lib',
+    dockerMode: true,
+    dockerSource: 'project',
+    dockerImage: 'parallel-code-project:lib',
+  });
+
+  // Without a built image of its own, the task keeps the creator's.
+  vi.mocked(invoke).mockClear();
+  await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, { ...request, launchId: 'launch-2' });
+  expect(store.tasks['lib-2']).toMatchObject({
+    dockerMode: true,
+    dockerSource: 'project',
+    dockerImage: 'parallel-code-project:app',
+  });
+
+  // A creator on the host keeps the task on the host.
+  setStore('tasks', 'task', { dockerMode: false, dockerSource: undefined, dockerImage: undefined });
+  vi.mocked(invoke).mockClear();
+  await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+    ...request,
+    launchId: 'launch-3',
+    targetDockerImage: 'parallel-code-project:lib',
+  });
+  expect(store.tasks['lib-3']?.dockerImage).toBeUndefined();
+  expect(store.tasks['lib-3']?.dockerMode).toBeFalsy();
+});
+
 it('starts Project chat’s task from a plan card only when the board has the card', async () => {
   setStore('projects', [
     { id: 'project', name: 'Project', path: '/tmp/project', color: '', defaultBaseBranch: 'main' },

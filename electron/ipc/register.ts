@@ -51,6 +51,7 @@ import {
   buildDockerImage,
   resolveProjectDockerfile,
   projectImageTag,
+  projectDockerImage,
 } from './pty.js';
 import {
   ensurePlansDirectory,
@@ -760,8 +761,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
     },
     listProjects: async () =>
       (
-        await callRenderer<Array<{ id: string; name: string }>>(IPC.Remote_GetProjectsRequest, {})
-      ).map(({ id, name }) => ({ id, name })),
+        await callRenderer<Array<{ id: string; name: string; path: string }>>(
+          IPC.MCP_ListProjectsRequest,
+          {},
+        )
+      ).map(({ id, name, path: projectPath }) => ({ id, name, path: projectPath })),
     confirmCrossProjectTask: async (request) => {
       if (win.isDestroyed()) throw new Error('Desktop app is not available');
       const { response } = await dialog.showMessageBox(win, {
@@ -775,6 +779,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
       });
       return response === 0;
     },
+    projectDockerImage: async (projectRoot) =>
+      path.isAbsolute(projectRoot) ? projectDockerImage(projectRoot) : null,
   });
   const { transport, delegation, pendingSpawns, canvasOwners, wideBindAgents, needsWideBind } = mcp;
   const taskNames = new Map<string, string>();

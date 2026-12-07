@@ -87,6 +87,8 @@ interface CreateIndependentTaskRequest extends RendererRequest {
   launchId: string;
   /** Set only for another project the user approved. */
   projectId?: string;
+  /** That project's own built image, for a creator in Docker; main checked it exists. */
+  targetDockerImage?: string;
 }
 
 interface ImportWorktreeRequest extends RendererRequest, ImportWorktreeInput {}
@@ -137,6 +139,16 @@ function handleGetProjects(req: RendererRequest): void {
       lastUsed: p.id === store.lastProjectId,
       agentName: defaultAgent()?.name ?? '',
     })),
+  );
+}
+
+/** Code projects with their folders, for main to resolve the project an agent names and
+ *  find that project's own Docker image. Unlike handleGetProjects, never sent to the phone. */
+function handleListTaskProjects(req: RendererRequest): void {
+  reply(
+    req.reqId,
+    true,
+    codeProjects().map((p) => ({ id: p.id, name: p.name, path: p.path })),
   );
 }
 
@@ -240,7 +252,9 @@ async function handleCreateTask(req: CreateTaskRequest): Promise<void> {
 }
 
 /** A top-level task an agent asked for: the creator's agent and sandbox, no parent, in the
- *  creator's project or another one the user approved. */
+ *  creator's project or another one the user approved. In another project, a creator in
+ *  Docker hands on its container but not always its image: main picks the target's own image
+ *  when it is built. */
 async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): Promise<void> {
   try {
     if (!isKnownTask(store.tasks, req.creatorTaskId)) throw new Error('Creating task not found');
@@ -265,6 +279,9 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
         prompt: req.prompt,
         ...(typeof req.card === 'string' && { card: req.card }),
         ...(typeof req.projectId === 'string' && { projectId: req.projectId }),
+        ...(typeof req.targetDockerImage === 'string' && {
+          targetDockerImage: req.targetDockerImage,
+        }),
       },
       // Building the worktree takes a while; the user may pause creation meanwhile. The
       // task is named so that its creator's cap counts it as this launch's.
@@ -612,6 +629,12 @@ export function startRemoteTaskHandlers(): () => void {
     IPC.Remote_GetProjectsRequest,
     (data: unknown) => {
       if (data && typeof data === 'object') handleGetProjects(data as RendererRequest);
+    },
+  );
+  const offTaskProjects = window.electron.ipcRenderer.on(
+    IPC.MCP_ListProjectsRequest,
+    (data: unknown) => {
+      if (data && typeof data === 'object') handleListTaskProjects(data as RendererRequest);
     },
   );
   const offAgents = window.electron.ipcRenderer.on(IPC.Remote_GetAgentsRequest, (data: unknown) => {
@@ -972,6 +995,7 @@ export function startRemoteTaskHandlers(): () => void {
     offProjects();
     offCreate();
     offCreateIndependent();
+    offTaskProjects();
     offImportWorktree();
     offAgents();
     offGetNotes();

@@ -148,16 +148,23 @@ export async function answerTaskProposalRequest(
 }
 
 /**
- * Creates a task an agent asked for as the New Task dialog would, with the
- * creator's agent and sandbox, in its project or in another one the user
- * approved (`projectId`); the creator follows it. It
+ * Creates a task an agent asked for as the New Task dialog would, in the
+ * creator's project with its agent and sandbox, or in another project the user
+ * approved (`projectId`, with that project's own image when the creator runs in
+ * Docker and main found it built); the creator follows it. It
  * stays in the background, since the user did not ask for it directly. A task
  * from a plan card is linked to it, as starting it from the card would; a card
  * gone meanwhile leaves the task unlinked, and the user is told.
  */
 export async function createTaskForAgent(
   creator: Task,
-  request: { name: string; prompt: string; card?: string; projectId?: string },
+  request: {
+    name: string;
+    prompt: string;
+    card?: string;
+    projectId?: string;
+    targetDockerImage?: string;
+  },
   launchGuard?: (taskId: string) => Promise<void>,
 ): Promise<string> {
   const project =
@@ -167,6 +174,8 @@ export async function createTaskForAgent(
   if (!project) throw new Error('Project not found');
   const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
   if (!agentDef) throw new Error('Creating agent not found');
+  const targetImage =
+    request.projectId !== undefined && creator.dockerMode ? request.targetDockerImage : undefined;
   const taskId = await createTask({
     name: request.name,
     agentDef,
@@ -178,8 +187,8 @@ export async function createTaskForAgent(
     // never opted into skipping prompts, so a task there always starts with them on.
     skipPermissions: request.projectId === undefined && creator.propagateSkipPermissions === true,
     dockerMode: creator.dockerMode,
-    dockerSource: creator.dockerSource,
-    dockerImage: creator.dockerImage,
+    dockerSource: targetImage !== undefined ? 'project' : creator.dockerSource,
+    dockerImage: targetImage ?? creator.dockerImage,
     activate: false,
     // Saved with the task: the creator's open-task cap and the project
     // coordinator's follow-ups both survive a restart through it.

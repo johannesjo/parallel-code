@@ -2,7 +2,19 @@
 export interface TaskProject {
   id: string;
   name: string;
+  /** The project's root folder, where its own Dockerfile would be. */
+  path: string;
 }
+
+/** The container a task in another project runs in; null when it runs on the host. */
+export type CrossProjectTaskDocker = {
+  /** Undefined for the default image. */
+  image?: string;
+  /** 'target' when the image is the target project's own, 'creator' when the asking task's. */
+  imageOf: 'target' | 'creator';
+  /** Set when the target has its own Dockerfile but its image is not built. */
+  targetImageNotBuilt?: true;
+} | null;
 
 /** What the user is asked before an agent creates a task in another project. */
 export interface CrossProjectTaskRequest {
@@ -11,8 +23,27 @@ export interface CrossProjectTaskRequest {
   targetProjectName: string;
   name: string;
   prompt: string;
-  /** The creator's container, which the new task runs in too; null when it runs on the host. */
-  docker: { image?: string } | null;
+  docker: CrossProjectTaskDocker;
+}
+
+/**
+ * The container of a task an agent creates in another project. Docker or the host stays the
+ * creator's choice: an agent in a container never starts work outside one, and one on the
+ * host runs where the user chose to run it. In Docker, the task runs in the target's own image, built
+ * from its `.parallel-code/Dockerfile`, when that image is built, since it has the target's
+ * toolchain; otherwise in the creator's image, because only the user builds images.
+ */
+export function crossProjectTaskDocker(
+  creator: { dockerMode?: boolean; dockerImage?: string },
+  targetImage: { image: string; built: boolean } | null,
+): CrossProjectTaskDocker {
+  if (!creator.dockerMode) return null;
+  if (targetImage?.built) return { image: targetImage.image, imageOf: 'target' };
+  return {
+    ...(creator.dockerImage !== undefined && { image: creator.dockerImage }),
+    imageOf: 'creator',
+    ...(targetImage && { targetImageNotBuilt: true as const }),
+  };
 }
 
 /** A prompt the confirmation dialog shows whole, so the user never approves text unseen. */
@@ -61,9 +92,15 @@ export function crossProjectTaskDialog(request: CrossProjectTaskRequest): {
   message: string;
   detail: string;
 } {
-  const sandbox = request.docker
-    ? `Docker, image ${request.docker.image ?? 'default'}, as the asking task`
-    : 'none, the agent runs directly on this computer';
+  const { docker, targetProjectName } = request;
+  const sandbox = !docker
+    ? 'none, the agent runs directly on this computer'
+    : docker.imageOf === 'target'
+      ? `Docker, image ${docker.image ?? 'default'}, built from the Dockerfile of "${targetProjectName}"`
+      : `Docker, image ${docker.image ?? 'default'}, as the asking task` +
+        (docker.targetImageNotBuilt
+          ? `, because "${targetProjectName}" has its own Dockerfile but its image is not built`
+          : '');
   return {
     message: `An agent in project "${request.projectName}" wants to create a task in project "${request.targetProjectName}".`,
     // Names and prompts come from agents, so they stay out of the headline the user acts on.
