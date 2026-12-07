@@ -11,6 +11,8 @@ type MockStore = {
   agents: Record<string, never>;
   taskOrder: string[];
   collapsedTaskOrder: string[];
+  /** Section collapse flags + drag pins; the jump reads the shell flag. */
+  panelUserSize: Record<string, number>;
 };
 
 const core = vi.hoisted(() => ({
@@ -29,6 +31,7 @@ vi.mock('./core', async () => {
     agents: {},
     taskOrder: [],
     collapsedTaskOrder: [],
+    panelUserSize: {},
   });
   return core.harness.moduleMock();
 });
@@ -70,6 +73,12 @@ vi.mock('./focused-panel', async (importOriginal) => {
 vi.mock('./navigation', () => ({ setActiveTask: nav.setActiveTask }));
 vi.mock('./focus', () => ({ unfocusSidebar: nav.unfocusSidebar }));
 vi.mock('./tasks', () => ({ uncollapseTask: nav.uncollapseTask }));
+// The collapse read/write stays real over the harness store, so the jump can
+// be asserted against the actual persisted flag.
+vi.mock('./ui', async (importOriginal) => {
+  const actual = (await importOriginal()) as typeof import('./ui');
+  return { setTaskSectionCollapsed: actual.setTaskSectionCollapsed };
+});
 
 import {
   computeAttentionEntries,
@@ -89,7 +98,13 @@ let mockStore: MockStore;
 
 beforeEach(() => {
   const harness = expectDefined(core.harness, 'mock store harness');
-  mockStore = harness.reset({ tasks: {}, agents: {}, taskOrder: [], collapsedTaskOrder: [] });
+  mockStore = harness.reset({
+    tasks: {},
+    agents: {},
+    taskOrder: [],
+    collapsedTaskOrder: [],
+    panelUserSize: {},
+  });
   status.questions.clear();
   status.working.clear();
   for (const id of Object.keys(delegation.states)) delete delegation.states[id];
@@ -459,6 +474,28 @@ describe('jumpToWaitingTask', () => {
     jumpToWaitingTask('task-1', null);
 
     expect(nav.setTaskFocusedPanel).toHaveBeenCalledWith('task-1', 'ai-terminal:last-focused');
+  });
+
+  it('reveals a collapsed shell section before focusing the asking shell', () => {
+    // The tray can report a shell question while the section is collapsed: the
+    // terminal is display:none and its grid row is gone, so focusing it would
+    // strand the keyboard on a panel the user cannot see.
+    mockStore.panelUserSize = { 'task:task-1:collapsed:shell-section': 1 };
+    askingTask('task-1', { agentIds: ['agent-1'], shellAgentIds: ['shell-a'] }, null);
+
+    jumpToWaitingTask('task-1', 'shell:0');
+
+    expect(mockStore.panelUserSize['task:task-1:collapsed:shell-section']).toBeUndefined();
+    expect(nav.setTaskFocusedPanel).toHaveBeenCalledWith('task-1', 'shell:0');
+  });
+
+  it('leaves a collapsed shell section alone when the panel is not a shell', () => {
+    mockStore.panelUserSize = { 'task:task-1:collapsed:shell-section': 1 };
+    askingTask('task-1', { agentIds: ['agent-1'] }, null);
+
+    jumpToWaitingTask('task-1', 'ai-terminal:agent-1');
+
+    expect(mockStore.panelUserSize['task:task-1:collapsed:shell-section']).toBe(1);
   });
 
   it('selects the task before focusing the panel, so the asking tab wins', () => {

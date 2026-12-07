@@ -7,11 +7,14 @@ import {
   sendPrompt,
   isAgentAskingQuestion,
   isPanelFocused,
+  isTaskSectionCollapsed,
+  setTaskSectionCollapsed,
 } from '../store/store';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import { useFocusRegistration } from '../lib/focus-registration';
 import { ArrowDownIcon } from './icons';
+import { SectionCollapseToggle } from './SectionCollapseToggle';
 import { SUPPORT_PANE_MIN_HEIGHT } from '../lib/layout-sizes';
 import { UnderstandButton } from './understanding/UnderstandButton';
 import { HoverHint } from './understanding/HoverHint';
@@ -67,6 +70,10 @@ export function notesMinHeight(task: Task): number {
 
 export function TaskNotesBody(props: TaskNotesBodyProps) {
   const [sendingNotes, setSendingNotes] = createSignal(false);
+  // Per-task collapse (persisted under panelUserSize; see ui.ts). While
+  // collapsed only the heading row shows; the floor drops to it as well so
+  // the hosting panel cell cannot keep the pane's full height.
+  const notesCollapsed = () => isTaskSectionCollapsed(props.task.id, 'notes');
 
   async function handleSendNotes() {
     if (sendingNotes()) return;
@@ -97,6 +104,17 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
   // Keep notes visible and stable while typing; plans open in the viewer.
   const isEmpty = () => !props.task.notes?.trim();
   const showPlanActions = () => !!(store.showPlans && props.task.planContent);
+  /** What the collapsed header must not hide (#204): the Review Plan and tour
+   *  actions live in the footer the collapse hides, so the header names them
+   *  — like the summary the collapsed Changed Files header keeps. */
+  const collapsedHint = () => {
+    const hasPlan = showPlanActions();
+    const hasTour = !!props.task.agentTour;
+    if (hasPlan && hasTour) return '· Plan & tour available';
+    if (hasPlan) return '· Plan available';
+    if (hasTour) return '· Tour available';
+    return '';
+  };
   /** Worktree-relative, so the hint shows which of the plan folders it came from. */
   const planFile = () => props.task.planPath ?? props.task.planFileName ?? 'plan.md';
 
@@ -107,135 +125,181 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
       data-panel-focused={isPanelFocused(props.task.id, 'notes') ? 'true' : 'false'}
       style={{
         width: '100%',
-        height: '100%',
-        'min-height': `${notesMinHeight(props.task)}px`,
+        // `height: 100%` fills the cell while expanded; collapsed the section
+        // stacks as a plain column, so the header row is content-sized.
+        height: notesCollapsed() ? undefined : '100%',
+        'min-height': notesCollapsed() ? undefined : `${notesMinHeight(props.task)}px`,
+        // A stacked column must not shrink the collapsed header below its
+        // floor when an ancestor look gives `.focusable-panel` overflow hidden.
+        'flex-shrink': notesCollapsed() ? '0' : undefined,
         display: 'flex',
         'flex-direction': 'column',
       }}
-      onPointerDown={() => setTaskFocusedPanel(props.task.id, 'notes')}
+      onPointerDown={() => {
+        // The collapsed header still shows, but the navigation grid no longer
+        // lists the section: clicking it must not write focusedPanel or paint
+        // data-panel-focused on a panel the keyboard cannot reach.
+        if (!notesCollapsed()) setTaskFocusedPanel(props.task.id, 'notes');
+      }}
     >
       <div class="task-pane-heading" style={{ 'font-size': sf(11) }}>
+        <SectionCollapseToggle
+          collapsed={notesCollapsed}
+          controlsId={`${props.task.id}-notes-body`}
+          showLabel="Show notes"
+          hideLabel="Hide notes"
+          onToggle={() => setTaskSectionCollapsed(props.task.id, 'notes', !notesCollapsed())}
+        />
         Notes
+        <Show when={notesCollapsed() ? collapsedHint() : ''}>
+          {(hint) => (
+            <span
+              title="Expand Notes to review the plan or start a tour"
+              style={{
+                'min-width': '0',
+                overflow: 'hidden',
+                'text-overflow': 'ellipsis',
+                'white-space': 'nowrap',
+              }}
+            >
+              {hint()}
+            </span>
+          )}
+        </Show>
       </div>
+      {/* Hidden, not unmounted, while collapsed (#204): the pane keeps its DOM
+          state and its focus registration, matching the ArchivedChildrenGroup
+          disclosure pattern. The wrapper also carries the tour footer — it is
+          sticky, so leaving it outside would paint it over (or below) the
+          header row while collapsed. `display: contents` when expanded keeps
+          editor and footer behaving as direct flex children of the section
+          root, exactly as before the wrapper existed. */}
       <div
+        id={`${props.task.id}-notes-body`}
         style={{
-          flex: '1',
-          display: 'flex',
-          'flex-direction': 'column',
-          position: 'relative',
-          'min-height': '0',
+          display: notesCollapsed() ? 'none' : 'contents',
         }}
       >
-        <textarea
-          ref={(el) => (notesRef = el)}
-          value={props.task.notes}
-          onInput={(e) => updateTaskNotes(props.task.id, e.currentTarget.value)}
-          aria-label="Task notes"
-          placeholder="Add a note…"
+        <div
           style={{
-            width: '100%',
             flex: '1',
-            background: theme.taskPanelBg,
-            border: 'none',
-            padding: '8px 12px 32px',
-            color: theme.fg,
-            'font-size': sf(12),
-            'font-family': "'JetBrains Mono', monospace",
-            resize: 'none',
-            outline: 'none',
+            display: 'flex',
+            'flex-direction': 'column',
+            position: 'relative',
+            'min-height': '0',
           }}
-        />
-        <div style={sendButtonStyle}>
-          <button
-            class="send-notes-btn"
-            type="button"
-            disabled={!canSendNotes()}
-            onClick={() => void handleSendNotes()}
-            title="Send notes as a prompt to the agent"
-            aria-label="Send notes as a prompt to the agent"
+        >
+          <textarea
+            ref={(el) => (notesRef = el)}
+            value={props.task.notes}
+            onInput={(e) => updateTaskNotes(props.task.id, e.currentTarget.value)}
+            aria-label="Task notes"
+            placeholder="Add a note…"
             style={{
-              width: '22px',
-              height: '22px',
-              padding: '0',
-              display: 'flex',
-              'align-items': 'center',
-              'justify-content': 'center',
-              background: theme.bgInput,
+              width: '100%',
+              flex: '1',
+              background: theme.taskPanelBg,
+              border: 'none',
+              padding: '8px 12px 32px',
               color: theme.fg,
-              border: `1px solid ${theme.border}`,
-              'border-radius': '50%',
-              cursor: canSendNotes() ? 'pointer' : 'default',
-              opacity: canSendNotes() ? '1' : '0.4',
+              'font-size': sf(12),
+              'font-family': "'JetBrains Mono', monospace",
+              resize: 'none',
+              outline: 'none',
             }}
-          >
-            <ArrowDownIcon size={12} />
-          </button>
-        </div>
-      </div>
-      {/* The same flat bar the Changed Files panel uses for its Change Tour, so
-          these actions sit beside the note instead of covering the text in it. */}
-      <Show when={hasTourFooter(props.task)}>
-        <div class="change-tour-footer notes-tour-footer">
-          <div class="change-tour-row">
-            <Show when={showPlanActions()}>
-              {/* Which file the app settled on is not obvious from the button, and
-                  a worktree can hold several candidates; the hint names it. */}
-              <HoverHint
-                hint={() => (
-                  <>
-                    <strong class="tour-hint-heading">Plan for this task</strong>
-                    <code class="tour-hint-subject" title={planFile()}>
-                      {planFile()}
-                    </code>
-                    <p class="tour-hint-body">
-                      Detected automatically: the most recently changed plan file in this worktree.
-                      Writing a newer one replaces it here.
-                    </p>
-                    <p class="tour-hint-action">
-                      {taskPlanHandoffBlocker(props.task.id)
-                        ? 'Click to open it.'
-                        : 'Click to open it, or to implement it in a fresh session.'}
-                    </p>
-                  </>
-                )}
-              >
-                {(describedBy) => (
-                  <button
-                    type="button"
-                    class="change-tour-action"
-                    aria-haspopup="dialog"
-                    aria-describedby={describedBy()}
-                    onClick={() => props.onPlanFullscreen()}
-                  >
-                    <span class="change-tour-action-label">Review Plan</span>
-                  </button>
-                )}
-              </HoverHint>
-              <UnderstandButton
-                label="Take Tour"
-                tour={props.planTour}
-                kind="plan"
-                subject={planTourSubject(props.task)}
-                onClick={() => props.onPlanTour()}
-                modelMenu
-              />
-            </Show>
-            {/* The agent publishes a tour on request; the button keeps it reachable
-                after the viewer is closed. */}
-            <Show when={props.task.agentTour}>
-              {(agentTour) => (
-                <UnderstandButton
-                  label="Agent Tour"
-                  tour={props.understanding}
-                  kind="agent"
-                  subject={agentTour().payload.subject}
-                  onClick={() => props.onAgentTour?.()}
-                />
-              )}
-            </Show>
+          />
+          <div style={sendButtonStyle}>
+            <button
+              class="send-notes-btn"
+              type="button"
+              disabled={!canSendNotes()}
+              onClick={() => void handleSendNotes()}
+              title="Send notes as a prompt to the agent"
+              aria-label="Send notes as a prompt to the agent"
+              style={{
+                width: '22px',
+                height: '22px',
+                padding: '0',
+                display: 'flex',
+                'align-items': 'center',
+                'justify-content': 'center',
+                background: theme.bgInput,
+                color: theme.fg,
+                border: `1px solid ${theme.border}`,
+                'border-radius': '50%',
+                cursor: canSendNotes() ? 'pointer' : 'default',
+                opacity: canSendNotes() ? '1' : '0.4',
+              }}
+            >
+              <ArrowDownIcon size={12} />
+            </button>
           </div>
         </div>
-      </Show>
+        {/* The same flat bar the Changed Files panel uses for its Change Tour, so
+            these actions sit beside the note instead of covering the text in it. */}
+        <Show when={hasTourFooter(props.task)}>
+          <div class="change-tour-footer notes-tour-footer">
+            <div class="change-tour-row">
+              <Show when={showPlanActions()}>
+                {/* Which file the app settled on is not obvious from the button, and
+                  a worktree can hold several candidates; the hint names it. */}
+                <HoverHint
+                  hint={() => (
+                    <>
+                      <strong class="tour-hint-heading">Plan for this task</strong>
+                      <code class="tour-hint-subject" title={planFile()}>
+                        {planFile()}
+                      </code>
+                      <p class="tour-hint-body">
+                        Detected automatically: the most recently changed plan file in this
+                        worktree. Writing a newer one replaces it here.
+                      </p>
+                      <p class="tour-hint-action">
+                        {taskPlanHandoffBlocker(props.task.id)
+                          ? 'Click to open it.'
+                          : 'Click to open it, or to implement it in a fresh session.'}
+                      </p>
+                    </>
+                  )}
+                >
+                  {(describedBy) => (
+                    <button
+                      type="button"
+                      class="change-tour-action"
+                      aria-haspopup="dialog"
+                      aria-describedby={describedBy()}
+                      onClick={() => props.onPlanFullscreen()}
+                    >
+                      <span class="change-tour-action-label">Review Plan</span>
+                    </button>
+                  )}
+                </HoverHint>
+                <UnderstandButton
+                  label="Take Tour"
+                  tour={props.planTour}
+                  kind="plan"
+                  subject={planTourSubject(props.task)}
+                  onClick={() => props.onPlanTour()}
+                  modelMenu
+                />
+              </Show>
+              {/* The agent publishes a tour on request; the button keeps it reachable
+                after the viewer is closed. */}
+              <Show when={props.task.agentTour}>
+                {(agentTour) => (
+                  <UnderstandButton
+                    label="Agent Tour"
+                    tour={props.understanding}
+                    kind="agent"
+                    subject={agentTour().payload.subject}
+                    onClick={() => props.onAgentTour?.()}
+                  />
+                )}
+              </Show>
+            </div>
+          </div>
+        </Show>
+      </div>
     </div>
   );
 }
