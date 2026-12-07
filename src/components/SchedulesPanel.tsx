@@ -514,8 +514,8 @@ function ScheduleConfirmation(props: {
     <section class="schedule-confirmation" aria-label="What this schedule does">
       <p>
         {props.next ? `From ${formatTime(props.next)}, ` : ''}
-        {describePreset(props.draft.preset).replace(/^./, (c) => c.toLowerCase())}, it starts a task{' '}
-        {where()} with {agentLabel(props.draft.agentId)}, on this computer rather than in Docker.
+        {describePreset(props.draft.preset).replace(/^./, (c) => c.toLowerCase())}, it starts a{' '}
+        {agentLabel(props.draft.agentId)} task {where()}, on this computer rather than in Docker.
         Each run starts a paid agent session.
       </p>
       <p>
