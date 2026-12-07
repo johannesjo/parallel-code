@@ -26,6 +26,7 @@ import {
 import { agentsLoaded } from './agents';
 import { setStore, store } from './core';
 import { armLibraryOutcome, disarmLibraryOutcome } from './library';
+import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
 import { saveState } from './persistence';
 import { codeProjects } from './projects';
 import { wasTaskOpened } from './opened-tasks';
@@ -356,9 +357,58 @@ export async function runScheduleNow(
   return run;
 }
 
+/**
+ * Says once that runs were missed, since the note on the schedule only shows on
+ * its project's pages. One run offers Run now; several point to those pages.
+ */
+type MissedRun = { projectId: string; schedule: ProjectSchedule; slot: Date };
+
+function notifyMissedRuns(missed: MissedRun[], now: Date): void {
+  const first = missed[0];
+  if (!first) return;
+  if (missed.length > 1) {
+    showNotification(
+      `${missed.length} schedules missed their runs while the app was closed or asleep. Each project's overview lists them.`,
+      { durationMs: NOTIFICATION_ERROR_MS },
+    );
+    return;
+  }
+  const { projectId, schedule, slot } = first;
+  const clock: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit' };
+  // A run missed on an earlier day names the date, so it does not read as today.
+  const when =
+    slot.toDateString() === now.toDateString()
+      ? `at ${slot.toLocaleTimeString(undefined, clock)}`
+      : `on ${slot.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', ...clock })}`;
+  showNotification(`“${schedule.name}” missed its run ${when}: the app was closed or asleep.`, {
+    durationMs: NOTIFICATION_ERROR_MS,
+    action: {
+      label: 'Run now',
+      run: () => {
+        runScheduleNow(projectId, schedule.id).catch((err: unknown) =>
+          showNotification(`“${schedule.name}” did not run: ${errMessage(err)}`, {
+            durationMs: NOTIFICATION_ERROR_MS,
+          }),
+        );
+      },
+    },
+  });
+}
+
 /** Starts due runs and records missed ones. Waits for the agent list before judging agents. */
 export async function runDueSchedules(now = new Date()): Promise<void> {
   if (!agentsLoaded()) return;
+  // Only newly missed runs: lastSlotAt moves past each, so a later tick does not repeat it.
+  const missed: MissedRun[] = [];
+  // In finally: a recorded miss is not new on the next tick, so an error must not drop its notice.
+  try {
+    await checkDueSchedules(now, missed);
+  } finally {
+    notifyMissedRuns(missed, now);
+  }
+}
+
+async function checkDueSchedules(now: Date, missed: MissedRun[]): Promise<void> {
   for (const project of codeProjects()) {
     // By id: starting a run waits for its worktree, and the user may edit,
     // turn off or delete the schedules after it meanwhile.
@@ -374,6 +424,7 @@ export async function runDueSchedules(now = new Date()): Promise<void> {
           ...(schedule.preset.kind === 'once' && { enabled: false }),
         });
         void saveState();
+        missed.push({ projectId: project.id, schedule, slot: check.slot });
         continue;
       }
       await startRun(project.id, schedule.id, check.slot, now);

@@ -28,6 +28,11 @@ const mocks = vi.hoisted(() => ({
   attention: vi.fn(() => 'idle'),
   tail: vi.fn(() => '\u001b[32mChecked 4 issues.\u001b[0m\nNothing new.\n'),
   arm: vi.fn(),
+  notify: vi.fn(),
+}));
+vi.mock('./notification', () => ({
+  showNotification: mocks.notify,
+  NOTIFICATION_ERROR_MS: 10_000,
 }));
 vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke, Channel: vi.fn() }));
 vi.mock('./tasks', () => ({ createTask: mocks.createTask, closeTask: mocks.closeTask }));
@@ -164,6 +169,49 @@ describe('runDueSchedules', () => {
       taskId: 'new-task',
     });
     expect(current()?.missedAt).toBeUndefined();
+  });
+
+  it('tells the user about a missed run once, with Run now', async () => {
+    setup([schedule()]);
+    await runDueSchedules(at(9, 30));
+    expect(mocks.notify).toHaveBeenCalledOnce();
+    const [message, opts] = mocks.notify.mock.calls[0];
+    expect(message).toMatch(/^“Nightly check” missed its run at /);
+    expect(opts.action.label).toBe('Run now');
+    // The next tick finds the same missed run and says nothing more.
+    await runDueSchedules(at(9, 31));
+    expect(mocks.notify).toHaveBeenCalledOnce();
+    opts.action.run();
+    await vi.waitFor(() => expect(mocks.createTask).toHaveBeenCalledOnce());
+    expect(current()?.missedAt).toBeUndefined();
+  });
+
+  it('names the day of a run missed on an earlier day', async () => {
+    setup([schedule()]);
+    await runDueSchedules(new Date(2026, 11, 8, 8, 0));
+    expect(mocks.notify.mock.calls[0][0]).toMatch(/missed its run on /);
+  });
+
+  it('reports why Run now from the notice did not start', async () => {
+    setup([schedule()], { open: runTask('open') });
+    await runDueSchedules(at(9, 30));
+    mocks.notify.mock.calls[0][1].action.run();
+    await vi.waitFor(() =>
+      expect(mocks.notify).toHaveBeenLastCalledWith(
+        '“Nightly check” did not run: The previous run is still open.',
+        expect.anything(),
+      ),
+    );
+    expect(mocks.createTask).not.toHaveBeenCalled();
+  });
+
+  it('sums up several missed runs in one notice without a button', async () => {
+    setup([schedule(), schedule({ id: 'sched_00000002', name: 'Triage' })]);
+    await runDueSchedules(at(9, 30));
+    expect(mocks.notify).toHaveBeenCalledOnce();
+    const [message, opts] = mocks.notify.mock.calls[0];
+    expect(message).toContain('2 schedules missed');
+    expect(opts.action).toBeUndefined();
   });
 
   it('turns a one-off off once it has run', async () => {
