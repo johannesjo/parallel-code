@@ -446,6 +446,8 @@ export interface Task {
   interruptedPromptPaste?: { agentId: string; generation: number };
   delegationParent?: boolean;
   delegationPaused?: boolean;
+  /** Messages from the project coordinator wait; the task and its sub-tasks carry on. */
+  coordinatorMessagesHeld?: boolean;
   integrationPolicy?: IntegrationPolicy;
   autoMergeChildren?: boolean;
   autoSendChildUpdates?: boolean;
@@ -592,6 +594,8 @@ export interface PersistedTask {
   branchOfferDismissed?: string;
   delegationParent?: boolean;
   delegationPaused?: boolean;
+  /** Messages from the project coordinator wait; the task and its sub-tasks carry on. */
+  coordinatorMessagesHeld?: boolean;
   integrationPolicy?: IntegrationPolicy;
   autoMergeChildren?: boolean;
   autoSendChildUpdates?: boolean;

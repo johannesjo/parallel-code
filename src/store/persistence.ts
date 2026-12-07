@@ -507,6 +507,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     ...(collapsed ? { collapsed: true } : {}),
     delegationParent: task.delegationParent,
     delegationPaused: task.delegationPaused,
+    coordinatorMessagesHeld: task.coordinatorMessagesHeld,
     integrationPolicy: task.integrationPolicy,
     coordinatorMode: task.coordinatorMode,
     autoMergeChildren: task.autoMergeChildren,
@@ -1073,6 +1074,12 @@ export async function loadState(): Promise<void> {
     task.integrationPolicy = undefined;
     task.delegationPaused = true;
   }
+  // Cleaned before registering, as the store restore does: the main process
+  // refuses a malformed creator outright, which would cost the task its tools.
+  for (const task of Object.values(raw.tasks)) {
+    task.createdByTaskId = restoredTaskRef(task.createdByTaskId);
+    task.scheduleId = restoredTaskRef(task.scheduleId);
+  }
   const authorityErrors = new Map<string, string>();
   const authorityTasks = Object.values(raw.tasks).sort(
     (a, b) => Number(!!a.coordinatedBy) - Number(!!b.coordinatedBy),
@@ -1477,6 +1484,7 @@ export async function loadState(): Promise<void> {
           branchOfferDismissed: validBranch(pt.branchOfferDismissed),
           delegationParent: pt.delegationParent === true,
           delegationPaused: pt.delegationPaused === true,
+          coordinatorMessagesHeld: pt.coordinatorMessagesHeld === true,
           integrationPolicy:
             pt.integrationPolicy === 'review'
               ? 'review'
@@ -1657,6 +1665,7 @@ export async function loadState(): Promise<void> {
           savedAgentDefs: agentDefs.length > 0 ? agentDefs : undefined,
           delegationParent: pt.delegationParent === true,
           delegationPaused: pt.delegationPaused === true,
+          coordinatorMessagesHeld: pt.coordinatorMessagesHeld === true,
           integrationPolicy:
             pt.integrationPolicy === 'review'
               ? 'review'

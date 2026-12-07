@@ -77,17 +77,23 @@ export function DelegationPanel(props: {
     onCleanup(() => clearInterval(id));
   });
   const waitingReason = (message: PeerMessage) =>
-    peerDeliveryBlocker(message, state() ?? { paused: false }, nowMs()) ??
+    peerDeliveryBlocker(
+      message,
+      state() ?? { paused: false, coordinatorMessagesHeld: false },
+      nowMs(),
+    ) ??
     message.reason ??
     'Waiting for the recipient to be ready';
   const failures = () => state()?.messages.filter((m) => m.deliveryFailed) ?? [];
   // Started by the project coordinator, which may message it until the user stops that.
   const followed = () => isKanbanAgentTaskId(props.task.createdByTaskId ?? null);
   const paused = () => props.task.delegationPaused === true || state()?.paused === true;
+  const held = () =>
+    props.task.coordinatorMessagesHeld === true || state()?.coordinatorMessagesHeld === true;
   const coordinating = () =>
     props.task.delegationParent ||
     props.task.coordinatorMode ||
-    (paused() && !followed()) ||
+    paused() ||
     children().length > 0 ||
     attempts().length > 0;
   createEffect(() => {
@@ -225,10 +231,10 @@ export function DelegationPanel(props: {
         </For>
         <Show when={followed()}>
           <details class="delegation-coordinator">
-            <summary>Project chat{paused() ? ' · Messages stopped' : ''}</summary>
+            <summary>Project chat{held() ? ' · Messages stopped' : ''}</summary>
             <div style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
               <span>
-                {paused()
+                {held()
                   ? 'Project chat started this task; its messages are held until you allow them.'
                   : 'Project chat started this task and may send it follow-up messages.'}
               </span>
@@ -237,14 +243,16 @@ export function DelegationPanel(props: {
                 disabled={busy()}
                 onClick={() => {
                   const taskId = props.task.id;
-                  const next = !paused();
-                  void act(() => delegationRequest({ action: 'pause', taskId, paused: next }));
+                  const next = !held();
+                  void act(() =>
+                    delegationRequest({ action: 'holdCoordinatorMessages', taskId, held: next }),
+                  );
                 }}
               >
-                <Show when={paused()} fallback={<StopIcon size={12} />}>
+                <Show when={held()} fallback={<StopIcon size={12} />}>
                   <PlayIcon size={12} />
                 </Show>
-                {paused() ? 'Allow coordinator messages' : 'Stop coordinator messages'}
+                {held() ? 'Allow coordinator messages' : 'Stop coordinator messages'}
               </button>
             </div>
           </details>

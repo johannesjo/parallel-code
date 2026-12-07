@@ -39,6 +39,8 @@ export interface TaskAuthorityInput {
   externalWorktree?: boolean;
   integrationPolicy?: IntegrationPolicy;
   delegationPaused?: boolean;
+  /** Messages from the project coordinator wait; everything else carries on. */
+  coordinatorMessagesHeld?: boolean;
   agentCommand: string;
   agentArgs: string[];
   agentEnvFile?: string;
@@ -139,6 +141,7 @@ export type DelegationRequest =
   | { action: 'orchestrationSetting'; enabled: boolean }
   | { action: 'crossProjectReadSetting'; enabled: boolean }
   | { action: 'pause'; taskId: string; paused: boolean }
+  | { action: 'holdCoordinatorMessages'; taskId: string; held: boolean }
   | { action: 'childLimit'; taskId: string; limit: number }
   | { action: 'inbox'; taskId: string }
   | { action: 'handoffSessions'; taskId: string }
@@ -176,6 +179,7 @@ export interface DelegationState {
   attempts: DelegationAttempt[];
   messages: PeerMessage[];
   paused: boolean;
+  coordinatorMessagesHeld?: boolean;
 }
 
 export type DelegationChanged =

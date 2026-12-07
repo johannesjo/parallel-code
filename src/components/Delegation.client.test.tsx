@@ -707,7 +707,8 @@ it('confirms a delivered handoff briefly instead of keeping it', async () => {
 it('lets the user stop and allow Project chat messages to a task it started', async () => {
   setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
   vi.mocked(invoke).mockImplementation(async (_channel, args) => {
-    if (args?.action === 'pause') state = { ...state, paused: args.paused === true };
+    if (args?.action === 'holdCoordinatorMessages')
+      state = { ...state, coordinatorMessagesHeld: args.held === true };
     if (args?.action === 'state') return state;
     return {};
   });
@@ -719,11 +720,16 @@ it('lets the user stop and allow Project chat messages to a task it started', as
   expect(document.body.textContent).not.toContain('Subtask controls');
   button('Stop coordinator messages')?.click();
   await vi.waitFor(() => expect(summary()).toBe('Project chat · Messages stopped'));
+  // Only the coordinator's messages: a general pause would also stop the task's sub-tasks.
   expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
-    action: 'pause',
+    action: 'holdCoordinatorMessages',
     taskId: 'parent',
-    paused: true,
+    held: true,
   });
+  expect(invoke).not.toHaveBeenCalledWith(
+    IPC.DelegationRequest,
+    expect.objectContaining({ action: 'pause' }),
+  );
   expect(document.body.textContent).not.toContain('Subtask controls');
   await vi.waitFor(() => expect(button('Allow coordinator messages')?.disabled).toBe(false));
   button('Allow coordinator messages')?.click();

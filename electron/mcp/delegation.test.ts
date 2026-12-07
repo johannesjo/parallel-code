@@ -264,6 +264,7 @@ describe('delegation authority and creation', () => {
       attempts: [],
       messages: [],
       paused: true,
+      coordinatorMessagesHeld: false,
     });
     service.unregister('parent');
     await expect(service.request({ action: 'state', taskId: 'parent' })).rejects.toThrow(
@@ -2312,6 +2313,45 @@ describe('project coordinator', () => {
     });
   });
 
+  it('stops only its own messages when the user holds them, leaving sub-tasks running', async () => {
+    const lead = await coordinator();
+    await register('owned', { createdByTaskId: coordinatorId });
+    await register('peer');
+    const owned = session('owned');
+    const peer = session('peer');
+    policy(true);
+    await service.request({ action: 'holdCoordinatorMessages', taskId: 'owned', held: true });
+    expect(service.state('owned')).toMatchObject({ paused: false, coordinatorMessagesHeld: true });
+
+    const fromLead = await send(lead, owned);
+    await service.request({
+      action: 'deliverMessage',
+      deliveryId: fromLead.deliveryId,
+      agentId: owned.agentId,
+      sessionInstanceId: owned.sessionInstanceId,
+    });
+    expect(service.state('owned').messages[0]).toMatchObject({
+      state: 'waiting',
+      reason: 'Coordinator messages are stopped',
+    });
+    const listed = (await service.callTool(lead, 'list_created_tasks', {})) as Array<{
+      messagesPaused: boolean;
+    }>;
+    expect(listed[0]?.messagesPaused).toBe(true);
+    // Another task's message still goes: the hold is not a pause.
+    const fromPeer = await send(peer, owned, 'from-peer');
+    await service.request({
+      action: 'deliverMessage',
+      deliveryId: fromPeer.deliveryId,
+      agentId: owned.agentId,
+      sessionInstanceId: owned.sessionInstanceId,
+    });
+    expect(
+      service.state('owned').messages.find((m) => m.deliveryId === fromPeer.deliveryId)?.reason,
+    ).not.toBe('Coordinator messages are stopped');
+    expect(mocks.kill).not.toHaveBeenCalled();
+  });
+
   it('cannot merge, close or land tasks', async () => {
     const lead = await coordinator();
     await register('owned', { createdByTaskId: coordinatorId });
@@ -2345,6 +2385,57 @@ describe('project coordinator', () => {
     service.unregister('restored-1');
     createIndependent.mockResolvedValueOnce({ taskId: 'later' });
     await expect(create('r3')).resolves.toMatchObject({ taskId: 'later' });
+  });
+
+  it('counts and lists only the tasks it created, not their sub-tasks', async () => {
+    const lead = await coordinator();
+    service.setMaxIndependentPerCreator(2);
+    await register('owned', { createdByTaskId: coordinatorId });
+    service.registerChild({ ...childRecord(), id: 'sub-1', coordinatorTaskId: 'owned' });
+    service.registerChild({ ...childRecord(), id: 'sub-2', coordinatorTaskId: 'owned' });
+    expect(service.getTask('sub-1')?.createdByTaskId).toBeUndefined();
+    session('owned');
+    session('sub-1');
+
+    const listed = (await service.callTool(lead, 'list_created_tasks', {})) as Array<{
+      taskId: string;
+    }>;
+    expect(listed.map((task) => task.taskId)).toEqual(['owned']);
+    createIndependent.mockResolvedValueOnce({ taskId: 'second' });
+    await expect(
+      service.callTool(lead, 'create_task', {
+        requestId: 'r1',
+        relation: 'independent',
+        name: 'Task',
+        prompt: 'Do it',
+      }),
+    ).resolves.toMatchObject({ taskId: 'second' });
+  });
+
+  it('counts a task once while it registers before its launch answers', async () => {
+    const lead = await coordinator();
+    service.setMaxIndependentPerCreator(2);
+    let finish: (() => void) | undefined;
+    createIndependent.mockImplementationOnce(async () => {
+      await register('first', { createdByTaskId: coordinatorId });
+      await new Promise<void>((resolve) => (finish = resolve));
+      return { taskId: 'first' };
+    });
+    const create = (requestId: string) =>
+      service.callTool(lead, 'create_task', {
+        requestId,
+        relation: 'independent',
+        name: 'Task',
+        prompt: 'Do it',
+      });
+    const first = create('r1');
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    // Registered, launch not answered yet: one open task, so a second one fits.
+    createIndependent.mockResolvedValueOnce({ taskId: 'second' });
+    await expect(create('r2')).resolves.toMatchObject({ taskId: 'second' });
+    finish?.();
+    await expect(first).resolves.toMatchObject({ taskId: 'first' });
+    await expect(create('r3')).rejects.toThrow('2 independent tasks created by this task');
   });
 
   it('lists what it created from app state, with the sessions to reach them', async () => {
