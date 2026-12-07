@@ -105,6 +105,7 @@ beforeEach(() => {
     has_commits_ahead: false,
     has_committed_changes: false,
     has_uncommitted_changes: false,
+    head_sha: 'abc1234',
   });
 });
 
@@ -182,6 +183,47 @@ describe('runDueSchedules', () => {
     expect(current()?.skipped?.reason).toContain('5 scheduled tasks are already open');
   });
 
+  it('starts one run while another of the same schedule, or past the cap, is still starting', async () => {
+    setup([schedule()]);
+    let finish: ((id: string) => void) | undefined;
+    mocks.createTask.mockImplementationOnce(
+      () => new Promise<string>((resolve) => (finish = resolve)),
+    );
+    const timed = runDueSchedules(at(9, 1));
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    await expect(runScheduleNow('proj', 'sched_00000001')).rejects.toThrow('already starting');
+    finish?.('new-task');
+    await timed;
+    expect(mocks.createTask).toHaveBeenCalledOnce();
+
+    const many = [1, 2, 3, 4, 5, 6].map((n) => schedule({ id: `sched_0000010${n}` }));
+    setup(many);
+    const pending: ((id: string) => void)[] = [];
+    mocks.createTask.mockImplementation(
+      () => new Promise<string>((resolve) => pending.push(resolve)),
+    );
+    const starts = many.map((s) => runScheduleNow('proj', s.id).catch((err: Error) => err.message));
+    await expect(starts[5]).resolves.toContain('5 scheduled tasks are already open');
+    await vi.waitFor(() => expect(pending).toHaveLength(5));
+    for (const resolve of pending) resolve('started');
+    await Promise.all(starts);
+    expect(mocks.createTask).toHaveBeenCalledTimes(6);
+  });
+
+  it('keeps {{lastRun}} on the last run that started when a start fails', async () => {
+    setup([schedule()]);
+    mocks.createTask.mockRejectedValueOnce(new Error('worktree exists'));
+    await runDueSchedules(at(9, 1));
+    expect(current()?.lastRunAt).toBe('2026-12-06T09:00:00.000Z');
+    expect(current()?.skipped?.reason).toBe('Could not start: worktree exists');
+  });
+
+  it('turns a one-off off when the user runs it early', async () => {
+    setup([schedule({ preset: { kind: 'once', at: '2026-12-08T09:00' } })]);
+    await runScheduleNow('proj', 'sched_00000001');
+    expect(current()?.enabled).toBe(false);
+  });
+
   it('judges an agent missing only once the agent list has loaded', async () => {
     setup([schedule({ agentId: 'gone' })]);
     mocks.agentsLoaded.mockReturnValue(false);
@@ -194,26 +236,36 @@ describe('runDueSchedules', () => {
   });
 });
 
+// The runner decides each task once per app run, so every test uses its own task id.
 describe('closeQuietRuns', () => {
   it('closes an idle run with no commits, a clean tree and nothing waiting, and keeps its record', async () => {
-    setup([schedule()], { run: runTask('run') });
+    setup([schedule()], { quiet: runTask('quiet') });
     await closeQuietRuns();
     expect(mocks.closeTask).not.toHaveBeenCalled();
     await closeQuietRuns();
     expect(mocks.invoke).toHaveBeenCalledWith(IPC.GetWorktreeStatus, {
-      worktreePath: '/repo/.worktrees/run',
+      worktreePath: '/repo/.worktrees/quiet',
       baseBranch: 'main',
       forTaskClose: true,
     });
-    expect(mocks.arm).toHaveBeenCalledWith('run', 'nothing', {
+    expect(mocks.arm).toHaveBeenCalledWith('quiet', 'nothing', {
       lastOutput: ['Checked 4 issues.', 'Nothing new.'],
     });
-    expect(mocks.closeTask).toHaveBeenCalledWith('run');
+    expect(mocks.closeTask).toHaveBeenCalledWith('quiet');
   });
 
   it.each([
     ['commits ahead', {}, { has_commits_ahead: true, has_uncommitted_changes: false }],
     ['a dirty tree', {}, { has_commits_ahead: false, has_uncommitted_changes: true }],
+    // An unresolved base leaves commits ahead unknown: never read as "nothing".
+    ['an unknown base', {}, { has_uncommitted_changes: false }],
+    [
+      'an unreadable worktree',
+      {},
+      { has_commits_ahead: false, has_uncommitted_changes: false, head_sha: null },
+    ],
+    ['an unsent prompt', { promptDraft: 'Look at the failing test' }, undefined],
+    ['typing in its terminal', { terminalInputPending: true }, undefined],
     [
       'a Finish request',
       {
@@ -246,16 +298,31 @@ describe('closeQuietRuns', () => {
       },
       undefined,
     ],
-  ] as const)('keeps a run with %s', async (_label, fields, status) => {
-    if (status) mocks.invoke.mockResolvedValue({ has_committed_changes: false, ...status });
-    setup([schedule()], { run: runTask('run', fields as Partial<Task>) });
+  ] as const)('keeps a run with %s', async (label, fields, status) => {
+    const id = `kept-${label.replace(/\W+/g, '-')}`;
+    if (status)
+      mocks.invoke.mockResolvedValue({ has_committed_changes: false, head_sha: 'abc', ...status });
+    setup([schedule()], { [id]: runTask(id, fields as Partial<Task>) });
+    await closeQuietRuns();
+    await closeQuietRuns();
+    expect(mocks.closeTask).not.toHaveBeenCalled();
+  });
+
+  it('keeps a run the user is looking at, or one with a busy shell', async () => {
+    setup([schedule()], { watched: runTask('watched') });
+    setStore('activeTaskId', 'watched');
+    await closeQuietRuns();
+    await closeQuietRuns();
+    setStore('activeTaskId', null);
+    setup([schedule()], { shell: runTask('shell') });
+    mocks.attention.mockReturnValue('shell_busy');
     await closeQuietRuns();
     await closeQuietRuns();
     expect(mocks.closeTask).not.toHaveBeenCalled();
   });
 
   it('waits while the agent works or asks, and leaves schedules without the option alone', async () => {
-    setup([schedule()], { run: runTask('run') });
+    setup([schedule()], { working: runTask('working') });
     mocks.attention.mockReturnValue('active');
     await closeQuietRuns();
     mocks.attention.mockReturnValue('idle');
@@ -293,6 +360,15 @@ describe('saving schedules', () => {
     expect(needsScheduleConfirmation(saved, { ...draft, prompt: 'Deploy.' })).toBe(true);
     expect(needsScheduleConfirmation(saved, { ...draft, skipPermissions: true })).toBe(true);
     expect(needsScheduleConfirmation(saved, { ...draft, agentId: 'codex' })).toBe(true);
+  });
+
+  it('refuses to turn on a one-off whose time has passed', () => {
+    setup([]);
+    const once = { ...draft, preset: { kind: 'once', at: '2026-12-07T09:00' } } as const;
+    expect(() => saveSchedule('proj', once, undefined, at(9, 0))).toThrow('time has passed');
+    expect(saveSchedule('proj', { ...once, enabled: false }, undefined, at(9, 0)).enabled).toBe(
+      false,
+    );
   });
 
   it('refuses to turn on a schedule nobody confirmed', () => {

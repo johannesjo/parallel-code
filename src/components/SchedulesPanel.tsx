@@ -37,21 +37,27 @@ function agentLabel(agentId: string): string {
   return store.availableAgents.find((a) => a.id === agentId)?.name ?? agentId;
 }
 
-/** When it runs next, as the runner will see it. */
-function nextRun(schedule: ProjectSchedule): Date | null {
-  if (!schedule.enabled) return null;
-  const check = checkSchedule(schedule.preset, scheduleAnchor(schedule), new Date());
-  return check.kind === 'waiting' ? check.next : null;
+/** When it runs next, as the runner will see it at its next check, within a minute. */
+function nextRunLabel(schedule: ProjectSchedule, now = new Date()): string {
+  if (!schedule.enabled) return 'Off';
+  const check = checkSchedule(schedule.preset, scheduleAnchor(schedule), now);
+  if (check.kind === 'due') return 'Starting within a minute';
+  // A missed run is only recorded, so the next one counts from now.
+  const next = check.kind === 'waiting' ? check.next : nextRunAfter(schedule.preset, now);
+  return next ? `Next run ${formatTime(next)}` : 'No run left';
+}
+
+/** The editor's subject; `turnOn` opens it switched on, from the card's toggle. */
+interface Editing {
+  id: string;
+  turnOn: boolean;
 }
 
 export function SchedulesPanel(props: { project: Project; memoryNote?: string }) {
   const schedules = () => projectSchedules(props.project.id);
-  // null: no editor; 'new': a new schedule; otherwise the id being edited.
-  const [editing, setEditing] = createSignal<string | null>(null);
-  const editingSchedule = () => {
-    const id = editing();
-    return id && id !== 'new' ? schedules().find((s) => s.id === id) : undefined;
-  };
+  // null: no editor; id 'new': a new schedule; otherwise the schedule being edited.
+  // One editor at a time: its draft belongs to the schedule it opened for.
+  const [editing, setEditing] = createSignal<Editing | null>(null);
 
   return (
     <>
@@ -60,7 +66,11 @@ export function SchedulesPanel(props: { project: Project; memoryNote?: string })
         memoryNote={props.memoryNote}
         subtitle={`${schedules().length} schedules, ${schedules().filter((s) => s.enabled).length} on`}
       >
-        <button type="button" disabled={editing() !== null} onClick={() => setEditing('new')}>
+        <button
+          type="button"
+          disabled={editing() !== null}
+          onClick={() => setEditing({ id: 'new', turnOn: false })}
+        >
           New schedule
         </button>
       </LibraryHeader>
@@ -70,12 +80,15 @@ export function SchedulesPanel(props: { project: Project; memoryNote?: string })
         role="tabpanel"
         aria-labelledby="library-tab-schedules"
       >
-        <Show when={editing()}>
-          <ScheduleEditor
-            project={props.project}
-            existing={editingSchedule()}
-            onDone={() => setEditing(null)}
-          />
+        <Show when={editing()} keyed>
+          {(subject) => (
+            <ScheduleEditor
+              project={props.project}
+              existing={schedules().find((s) => s.id === subject.id)}
+              turnOn={subject.turnOn}
+              onDone={() => setEditing(null)}
+            />
+          )}
         </Show>
         <For
           each={schedules()}
@@ -92,8 +105,8 @@ export function SchedulesPanel(props: { project: Project; memoryNote?: string })
             <ScheduleCard
               project={props.project}
               schedule={schedule}
-              onEdit={() => setEditing(schedule.id)}
-              editing={editing() === schedule.id}
+              onEdit={(turnOn) => setEditing({ id: schedule.id, turnOn })}
+              editorOpen={editing() !== null}
             />
           )}
         </For>
@@ -105,14 +118,14 @@ export function SchedulesPanel(props: { project: Project; memoryNote?: string })
 function ScheduleCard(props: {
   project: Project;
   schedule: ProjectSchedule;
-  editing: boolean;
-  onEdit: () => void;
+  /** Another editor's draft would be lost, so Edit waits until it closes. */
+  editorOpen: boolean;
+  onEdit: (turnOn: boolean) => void;
 }) {
   const [error, setError] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [deleting, setDeleting] = createSignal(false);
   const open = () => openScheduledTask(props.schedule.id);
-  const next = () => nextRun(props.schedule);
 
   async function act(action: () => unknown): Promise<void> {
     if (busy()) return;
@@ -140,11 +153,7 @@ function ScheduleCard(props: {
         <small>{describePreset(props.schedule.preset)}</small>
       </header>
       <p class="memory-stale">
-        {props.schedule.enabled
-          ? next()
-            ? `Next run ${formatTime(next() ?? '')}`
-            : 'Runs at the next check'
-          : 'Off'}
+        {nextRunLabel(props.schedule)}
         {' · '}
         {agentLabel(props.schedule.agentId)}
         {props.schedule.skipPermissions ? ', without permission prompts' : ''}
@@ -190,7 +199,8 @@ function ScheduleCard(props: {
                 needsScheduleConfirmation(props.schedule, { ...props.schedule, enabled: on })
               ) {
                 input.checked = false;
-                props.onEdit();
+                if (props.editorOpen) setError('Save or cancel the schedule being edited first.');
+                else props.onEdit(true);
                 return;
               }
               const projectId = props.project.id;
@@ -210,7 +220,7 @@ function ScheduleCard(props: {
             Run now
           </button>
         </Show>
-        <button type="button" disabled={props.editing} onClick={() => props.onEdit()}>
+        <button type="button" disabled={props.editorOpen} onClick={() => props.onEdit(false)}>
           Edit
         </button>
         <Show
@@ -233,12 +243,11 @@ function ScheduleCard(props: {
             Keep
           </button>
         </Show>
-      </div>
-      <Show when={error()}>
-        <p class="memory-stale" role="alert">
+        {/* In the row, always there: an error appearing moves nothing below it. */}
+        <span class="library-error" role="alert">
           {error()}
-        </p>
-      </Show>
+        </span>
+      </div>
     </article>
   );
 }
@@ -345,6 +354,8 @@ function PresetFields(props: { preset: SchedulePreset; onChange: (p: SchedulePre
 function ScheduleEditor(props: {
   project: Project;
   existing: ProjectSchedule | undefined;
+  /** Opened from the card's On toggle: the draft starts switched on. */
+  turnOn?: boolean;
   onDone: () => void;
 }) {
   const firstAgent = () =>
@@ -354,7 +365,7 @@ function ScheduleEditor(props: {
   // The editor edits a copy; a change saved elsewhere meanwhile does not reset the form.
   const existing = untrack(() => props.existing);
   const initial: ScheduleDraft = existing
-    ? { ...existing }
+    ? { ...existing, enabled: existing.enabled || untrack(() => props.turnOn === true) }
     : {
         name: '',
         preset: defaultPreset('daily'),
@@ -492,9 +503,9 @@ function ScheduleEditor(props: {
         <button type="button" onClick={() => props.onDone()}>
           Cancel
         </button>
-        <Show when={error()}>
-          <span role="alert">{error()}</span>
-        </Show>
+        <span class="library-error" role="alert">
+          {error()}
+        </span>
       </div>
     </form>
   );

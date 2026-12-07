@@ -1,4 +1,5 @@
 import { getLocalDateKey } from '../lib/date';
+import { scheduleFingerprint } from '../lib/schedules';
 import { produce, reconcile } from 'solid-js/store';
 import { createMindMap } from '../graph/model';
 import {
@@ -754,6 +755,11 @@ describe('completion report persistence', () => {
       closeIfUnchanged: true,
       enabled: true,
       activeSince: '2026-12-01T00:00:00.000Z',
+      confirmed: scheduleFingerprint({
+        prompt: 'Check the build',
+        agentId: 'claude',
+        skipPermissions: false,
+      }),
     };
     mockInvoke.mockResolvedValueOnce(
       JSON.stringify({

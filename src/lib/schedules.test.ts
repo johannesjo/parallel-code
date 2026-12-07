@@ -134,19 +134,29 @@ describe('checkSchedule', () => {
 });
 
 describe('saved schedules', () => {
+  const run = { prompt: 'Check the build', agentId: 'claude', skipPermissions: true };
   const valid = {
     id: 'sched_0123abcd',
     name: 'Nightly',
     preset: { kind: 'daily', time: '02:00' },
-    prompt: 'Check the build',
-    agentId: 'claude',
-    skipPermissions: true,
+    ...run,
     closeIfUnchanged: false,
     enabled: true,
     activeSince: '2026-12-01T00:00:00.000Z',
     lastRunAt: '2026-12-06T02:00:00.000Z',
     skipped: { at: '2026-12-07T02:00:00.000Z', reason: 'The previous run is still open.' },
+    confirmed: scheduleFingerprint(run),
   };
+
+  it('restores a schedule off unless the user confirmed exactly this run', () => {
+    const [unconfirmed, changed] =
+      restoreSchedules([
+        { ...valid, confirmed: undefined },
+        { ...valid, id: 'sched_00000003', prompt: 'Delete the build' },
+      ]) ?? [];
+    expect(unconfirmed?.enabled).toBe(false);
+    expect(changed?.enabled).toBe(false);
+  });
 
   it('keeps valid schedules and drops broken ones', () => {
     expect(

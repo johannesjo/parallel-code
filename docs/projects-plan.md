@@ -284,7 +284,7 @@ Sub-task children are created from the parent's branch and land into it (`land_s
 ### Policies
 
 - Follow-ups to tasks the coordinator created do not need the project's peer access setting (`allowPeerAccess`, `delegation.ts:827`), since the user asked the coordinator to run that work. Peer access still governs everything else.
-- The user stops follow-ups for one task by pausing delegation on it, which delivery already honours; the task's menu names this **Stop coordinator messages**.
+- The user stops follow-ups for one task with **Stop coordinator messages**, a hold on the coordinator's messages to it that delivery honours as it does a pause, without the pause's effect on sub-tasks.
 - `maxIndependentPerCreator` (`delegation.ts:197, 573`) still applies, counted as above.
 - **No state of its own.** Everything Project chat needs to carry on lives in app state and is read through tools: the tasks it follows (`list_created_tasks`), memory (`memory_read`) and the plan (`KANBAN.md`). Its terminal history is a convenience, not a record, so a fresh session on the same project carries on where the last one stopped. Phase 2's restarts and always-running chat depend on this.
 - **Confirm tasks before they start**, a per-project setting, off by default so the planning agent keeps today's behaviour (Devin's equivalent, auto-approve, is on by default too). When on, `create_task` returns "awaiting approval" and the proposed task appears as a suggestion card on the Plan page, with **Start**, **Start all** and **Dismiss**. Suggestion cards exist already (`suggest_task`, `electron/mcp/mcp-tool-list.ts:436`) but need a task panel to appear on, which is why page agents do not get them today (`hasTaskSuggestionTools`, `:498`); the Plan page becomes that place. A task started from a card is owned by the coordinator like one it created directly, and `list_created_tasks` also lists proposals still waiting.
@@ -307,9 +307,9 @@ Where the build differs from the text above:
 - **Confirm tasks before they start is not built yet.** The coordinator starts tasks directly, as the planning agent did before, which the plan names as the default. Building it means a Plan-page home for suggestion cards and a second answer from `create_task`; it waits until someone asks for it.
 - **No merge-impact query for the coordinator yet.** Overlap shows in the Finish dialog, where the user decides; the coordinator gets memory (`memory_read`, `memory_propose`) but not a read-only overlap tool.
 - **Ownership is set for every creator**, not only the coordinator: `handleCreateIndependentTask` records `createdByTaskId` for any task that creates an independent one, so every creator's cap survives a restart. Only the Kanban agent follows its tasks (`coordinatorFollows`).
-- **The cap counts registered tasks plus launches not yet registered with their creator**, so a task registered during its own launch counts once.
+- **The cap counts registered tasks plus launches not yet registered with their creator**, so a task registered during its own launch counts once: on registering, it is recorded on one of its creator's launches in flight. Sub-tasks do not inherit their parent's creator, so they neither count against the cap nor appear in `list_created_tasks`.
 - **`list_created_tasks` returns** `taskId`, `name`, `branchName`, `lane` (the Board lane's title), `state` (`working`, `needs_user` or `idle`), `prUrl`, `finishRequestPending`, `messagesPaused` and `sessions` (agent and launch ids, shell panes left out). The main process picks the tasks; the renderer checks each is followed before it answers, and the main process parses the answer.
-- **Stop coordinator messages** is a "Project chat" section in the task's delegation panel, not a task-menu item: that panel is where peer messages and their pause already live. Pausing there does not show the subtask controls, which belong to tasks with children.
+- **Stop coordinator messages** is a "Project chat" section in the task's delegation panel, not a task-menu item: that panel is where peer messages already live. It sets a hold of its own, persisted with the task, that keeps only the coordinator's messages waiting. It is not the delegation pause, which would also stop the task's sub-tasks and its own task creation.
 - **No task reaches the coordinator**: following is one way, so `canContact` still refuses every page agent as a recipient.
 
 ### Tests
@@ -388,7 +388,10 @@ Where the build differs from the text above:
 - **Run now** also catches up a missed run. It refuses while the schedule's previous run is open or the project already has 5 open scheduled tasks, as a timed run would.
 - **A missed one-off turns off too**, and keeps its Run now.
 - **Docker**: projects have no Docker default, so runs start on this computer; the confirmation says so.
-- **Close if nothing changed** applies to worktree tasks only, and only while nobody else wrote to the task (one prompt in its history). "First turn ended" is two checks a minute apart that find the agent idle with no question. The Library keeps the run as **Nothing to report** with its prompt and the last 40 lines of agent output.
+- **Close if nothing changed** applies to worktree tasks only, and only while nobody else wrote to the task (one prompt in its history). "First turn ended" is two checks a minute apart that find the task idle: no question, no busy shell, not the task on screen, and no unsent prompt or terminal typing, which also covers a first prompt auto-send gave up on. "Nothing changed" needs a status that was read: a head commit, and commits ahead counted against a resolved base, never inferred. The Library keeps the run as **Nothing to report** with its prompt and the last 40 lines of agent output.
+- **Runs still starting count** towards "the previous run is still open" and the project cap, since a task reaches the store only once its worktree is built.
+- **A one-off cannot be turned on for a time already past**, and Run now turns it off. A failed start leaves `{{lastRun}}` on the last run that did start.
+- **A saved schedule restores off** unless its confirmation matches its agent, permissions and prompt.
 - **The "Scheduled" label** sits in the Board card's meta row, after the agent's name.
 - **Templates** are buttons at the top of the new-schedule form; picking one fills the name, timing and prompt.
 

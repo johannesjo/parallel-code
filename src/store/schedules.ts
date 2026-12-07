@@ -16,6 +16,7 @@ import {
   checkSchedule,
   expandSchedulePrompt,
   newScheduleId,
+  nextRunAfter,
   scheduleAnchor,
   scheduleDraftError,
   scheduleFingerprint,
@@ -91,6 +92,9 @@ export function saveSchedule(
 ): ProjectSchedule {
   const error = scheduleDraftError(draft);
   if (error) throw new Error(error);
+  // A one-off whose time has passed would stay on and never run.
+  if (draft.enabled && draft.preset.kind === 'once' && !nextRunAfter(draft.preset, now))
+    throw new Error('That time has passed; choose a later one.');
   const projectIndex = store.projects.findIndex((p) => p.id === projectId);
   if (projectIndex < 0) throw new Error('The project is no longer open.');
   const existing = scheduleId ? findSchedule(projectId, scheduleId) : undefined;
@@ -160,16 +164,25 @@ export function openScheduledTask(scheduleId: string): Task | undefined {
   return Object.values(store.tasks).find((t) => t.scheduleId === scheduleId && !t.closingStatus);
 }
 
+/**
+ * Runs still building their worktree, by schedule id, with their project. A task
+ * reaches the store only once `createTask` finishes, so without these a timed
+ * run and a Run now could both start, or quick clicks pass the project's cap.
+ */
+const starting = new Map<string, string>();
+
 function openScheduledTaskCount(projectId: string): number {
-  return Object.values(store.tasks).filter(
+  const open = Object.values(store.tasks).filter(
     (t) => t.scheduleId && t.projectId === projectId && !t.closingStatus,
   ).length;
+  return open + [...starting.values()].filter((id) => id === projectId).length;
 }
 
 /** Why a run cannot start now, or null. */
 function runBlocker(project: Project, schedule: ProjectSchedule): string | null {
   if (!store.availableAgents.some((a) => a.id === schedule.agentId))
     return 'Its agent is not installed.';
+  if (starting.has(schedule.id)) return 'A run is already starting.';
   if (openScheduledTask(schedule.id)) return 'The previous run is still open.';
   if (openScheduledTaskCount(project.id) >= SCHEDULE_LIMITS.openTasksPerProject)
     return `${SCHEDULE_LIMITS.openTasksPerProject} scheduled tasks are already open in this project.`;
@@ -190,13 +203,9 @@ async function startRun(
   const project = store.projects.find((p) => p.id === projectId);
   const schedule = findSchedule(projectId, scheduleId);
   if (!project || !schedule) throw new Error('This schedule no longer exists.');
-  const timed: ScheduleChange = slot
-    ? {
-        lastSlotAt: slot.toISOString(),
-        // A one-off has run (or tried to) once it reached its time.
-        ...(schedule.preset.kind === 'once' && { enabled: false }),
-      }
-    : {};
+  // A one-off has run (or tried to) once it reached its time, or once the user ran it.
+  const once: ScheduleChange = schedule.preset.kind === 'once' ? { enabled: false } : {};
+  const timed: ScheduleChange = slot ? { lastSlotAt: slot.toISOString(), ...once } : {};
   const blocked = runBlocker(project, schedule);
   if (blocked) {
     updateSchedule(projectId, scheduleId, {
@@ -210,14 +219,17 @@ async function startRun(
   const agentDef = store.availableAgents.find((a) => a.id === schedule.agentId);
   if (!agentDef) return null;
   const previousRun = schedule.lastRunAt;
+  // Set before the first await: the check above and this claim must not be split.
+  starting.set(scheduleId, projectId);
   updateSchedule(projectId, scheduleId, {
     ...timed,
+    ...once,
     lastRunAt: now.toISOString(),
     missedAt: undefined,
     skipped: undefined,
   });
-  await saveState();
   try {
+    await saveState();
     const taskId = await createTask({
       name: schedule.name,
       agentDef,
@@ -234,12 +246,16 @@ async function startRun(
     return taskId;
   } catch (err) {
     updateSchedule(projectId, scheduleId, {
+      // {{lastRun}} keeps pointing at the last run that started, so nothing is skipped over.
+      lastRunAt: previousRun,
       skipped: { at: new Date().toISOString(), reason: `Could not start: ${errMessage(err)}` },
     });
     void saveState();
     if (!slot) throw err;
     logWarn('schedules', 'A scheduled run did not start', { scheduleId, err: errMessage(err) });
     return null;
+  } finally {
+    starting.delete(scheduleId);
   }
 }
 
@@ -279,14 +295,17 @@ const decided = new Set<string>();
 
 /**
  * The run's first turn is over: its prompt went out, the agent is idle without a
- * question, and nobody else wrote to it. Once the user writes to the task, it is theirs.
+ * question, and nobody else wrote to it. Once the user writes to the task, looks
+ * at it or types in it, it is theirs: a running shell or an unsent prompt, such
+ * as one auto-send gave up on, keeps it open too.
  */
 function firstTurnEnded(task: Task): boolean {
   if (task.closingStatus || task.gitIsolation !== 'worktree' || task.initialPrompt !== undefined)
     return false;
   if (promptHistoryOf(task).length > 1) return false;
-  const attention = getTaskAttentionState(task.id);
-  return attention === 'idle' || attention === 'ready' || attention === 'shell_busy';
+  if (store.activeTaskId === task.id) return false;
+  if (task.promptDraft?.trim() || task.promptDraftActive || task.terminalInputPending) return false;
+  return getTaskAttentionState(task.id) === 'idle';
 }
 
 /** No commits ahead of the base, a clean tree, no Finish request and no suggestions. */
@@ -297,8 +316,13 @@ export async function runChangedNothing(task: Task): Promise<boolean> {
     baseBranch: task.baseBranch,
     forTaskClose: true,
   });
-  const ahead = status.has_commits_ahead ?? status.has_committed_changes;
-  return ahead === false && status.has_uncommitted_changes === false;
+  // Only a status that was read counts: an unreadable worktree or an unresolved base
+  // reports its flags false or missing, which must not read as "nothing changed".
+  return (
+    !!status.head_sha &&
+    status.has_commits_ahead === false &&
+    status.has_uncommitted_changes === false
+  );
 }
 
 /** The last lines the agent printed, for the Library's record of a quiet run. */

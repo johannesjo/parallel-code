@@ -300,6 +300,10 @@ function restoreSchedule(value: unknown): ProjectSchedule | null {
       schedule.skipped = { at, reason: value.skipped.reason.slice(0, 300) };
   }
   if (typeof value.confirmed === 'string') schedule.confirmed = value.confirmed;
+  // On only with the user's confirmation of exactly this run: a hand-edited or
+  // damaged file cannot start agents nobody agreed to.
+  if (schedule.enabled && schedule.confirmed !== scheduleFingerprint(schedule))
+    schedule.enabled = false;
   return schedule;
 }
 

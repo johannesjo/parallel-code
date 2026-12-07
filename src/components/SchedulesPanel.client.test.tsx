@@ -128,3 +128,79 @@ it('keeps a missed run in the list with Run now, and names it on the tab', async
   expect(store.projects[0]?.schedules?.[0]?.missedAt).toBeUndefined();
   expect(host.querySelector('#library-tab-schedules')?.textContent).toBe('Schedules');
 });
+
+function saved(id: string, name: string, fields: Partial<ProjectSchedule> = {}): ProjectSchedule {
+  return {
+    id,
+    name,
+    preset: { kind: 'daily', time: '09:00' },
+    prompt: `Prompt of ${name}.`,
+    agentId: 'claude',
+    skipPermissions: false,
+    closeIfUnchanged: false,
+    enabled: false,
+    activeSince: '2026-12-01T00:00:00.000Z',
+    ...fields,
+  };
+}
+const cardButton = (name: string, label: string) =>
+  [
+    ...([...host.querySelectorAll('.schedule-card')]
+      .find((card) => card.querySelector('header b')?.textContent === name)
+      ?.querySelectorAll<HTMLButtonElement>('button') ?? []),
+  ].find((b) => b.textContent === label);
+
+it('edits one schedule at a time, so a draft never saves over another', async () => {
+  mount([saved('sched_00000001', 'Alpha'), saved('sched_00000002', 'Beta')]);
+  await settle();
+  cardButton('Alpha', 'Edit')?.click();
+  await settle();
+  expect(cardButton('Beta', 'Edit')?.disabled).toBe(true);
+  expect(button('New schedule')?.disabled).toBe(true);
+  type('Name', 'Alpha renamed');
+  button('Save')?.click();
+  await settle();
+  expect(store.projects[0]?.schedules?.map((s) => s.name)).toEqual(['Alpha renamed', 'Beta']);
+  expect(cardButton('Beta', 'Edit')?.disabled).toBe(false);
+});
+
+it('opens an unconfirmed schedule switched on from its toggle, ready to confirm', async () => {
+  mount([saved('sched_00000001', 'Alpha')]);
+  await settle();
+  const toggle = host.querySelector<HTMLInputElement>('.schedule-card .memory-toggle input');
+  toggle?.click();
+  await settle();
+  const editorOn = [...host.querySelectorAll('.schedule-editor label')]
+    .find((l) => l.textContent?.trim() === 'On')
+    ?.querySelector('input');
+  expect(editorOn?.checked).toBe(true);
+  button('Save')?.click();
+  await settle();
+  button('Confirm and save')?.click();
+  await settle();
+  expect(store.projects[0]?.schedules?.[0]?.enabled).toBe(true);
+});
+
+it('says when the next run starts, also after a missed one', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2026, 11, 7, 12, 0));
+  try {
+    mount([
+      saved('sched_00000001', 'Alpha', {
+        enabled: true,
+        activeSince: new Date(2026, 11, 6, 8).toISOString(),
+      }),
+    ]);
+    await settle();
+    // The missed 09:00 run today leaves tomorrow's as the next one.
+    const tomorrow = new Intl.DateTimeFormat(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(new Date(2026, 11, 8, 9, 0));
+    expect(host.querySelector('.schedule-card .memory-stale')?.textContent).toContain(
+      `Next run ${tomorrow}`,
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
