@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCloudHandoffPrompt,
   cloudLaunchArgs,
-  cloudTeleportArgs,
   isClaudeCommand,
   remoteControlCommand,
   uncommittedLabel,
@@ -94,12 +93,6 @@ describe('buildCloudHandoffPrompt', () => {
   });
 });
 
-describe('cloudTeleportArgs', () => {
-  it('teleports the given session', () => {
-    expect(cloudTeleportArgs('session_abc')).toEqual(['--teleport', 'session_abc']);
-  });
-});
-
 describe('uncommittedLabel', () => {
   it('names the files and says when there are more', () => {
     expect(uncommittedLabel({ count: 1, paths: ['a.ts'] })).toBe(
@@ -107,6 +100,12 @@ describe('uncommittedLabel', () => {
     );
     expect(uncommittedLabel({ count: 7, paths: ['a.ts', 'b.ts'] })).toBe(
       '7 uncommitted changed files (a.ts, b.ts, …)',
+    );
+    expect(uncommittedLabel({ count: 3, untracked: 1, paths: ['a', 'b', 'c'] })).toBe(
+      '3 uncommitted changed files (a, b, c), 1 of them new',
+    );
+    expect(uncommittedLabel({ count: 1, untracked: 1, paths: ['.env.local'] })).toBe(
+      '1 uncommitted changed file (.env.local), a new file',
     );
   });
 });

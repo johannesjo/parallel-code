@@ -26,22 +26,33 @@ export function cloudLaunchArgs(prompt: string): string[] {
   return [`--cloud=${prompt.trim()}`];
 }
 
-/** `claude --teleport <id>`: continues a claude.ai session in the current checkout. */
-export function cloudTeleportArgs(sessionId: string): string[] {
-  return ['--teleport', sessionId];
-}
-
 /**
  * The commit that carries uncommitted work to the cloud. Conventional, so repositories
  * whose hooks enforce the format accept it.
  */
 export const CLOUD_HANDOFF_COMMIT_MESSAGE = 'chore: work in progress for cloud handoff';
 
-/** "2 uncommitted changed files (a.ts, b.ts)": what a WIP commit would take along. */
-export function uncommittedLabel(changes: { count: number; paths: readonly string[] }): string {
+/**
+ * "3 uncommitted changed files (a.ts, b.ts, …), 1 of them new": what a WIP commit would
+ * take along. New files are called out because the push publishes them too.
+ */
+export function uncommittedLabel(changes: {
+  count: number;
+  untracked?: number;
+  paths: readonly string[];
+}): string {
   const noun = changes.count === 1 ? 'changed file' : 'changed files';
   const more = changes.count > changes.paths.length ? ', …' : '';
-  return `${changes.count} uncommitted ${noun} (${changes.paths.join(', ')}${more})`;
+  const untracked = changes.untracked ?? 0;
+  const fresh =
+    untracked === 0
+      ? ''
+      : untracked === changes.count
+        ? changes.count === 1
+          ? ', a new file'
+          : ', all new'
+        : `, ${untracked} of them new`;
+  return `${changes.count} uncommitted ${noun} (${changes.paths.join(', ')}${more})${fresh}`;
 }
 
 /** What the cloud session cannot read from the repository: the task's own state. */

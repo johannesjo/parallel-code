@@ -68,15 +68,11 @@ export function claudeAiActions(
           run: () => window.open(claudeSessionUrl(sessionId), '_blank'),
         },
         {
-          label: 'Bring cloud session here',
+          label: 'Continue cloud session here…',
           icon: () => <ClaudeIcon size={14} />,
           title:
-            "Runs claude --teleport in a new terminal of this task: it checks out the session's branch and continues its conversation here.",
-          run: () => {
-            // The task menu can be opened from a row; the new terminal shows in the task.
-            if (surface === 'task') actions.open();
-            bringBackCloudSession(task.id);
-          },
+            'Opens a new task that teleports the cloud session to this computer, in a worktree of its own.',
+          run: () => bringBackCloudSession(task.id),
         },
       ]
     : [];

@@ -340,6 +340,7 @@ export {
   cloudHandoffPrompt,
   cloudHandoffPromptFor,
   commitForCloudHandoff,
+  commitsByDefault,
   loadCloudHandoffFacts,
   startCloudSession,
 } from './claude-cloud';

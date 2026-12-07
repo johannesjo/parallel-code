@@ -24,7 +24,8 @@ export function CloudHandoffDialog(props: { taskId: string; onClose: () => void 
   );
   const [text, setText] = createSignal<string>();
   const [push, setPush] = createSignal(true);
-  const [commit, setCommit] = createSignal(true);
+  // Undefined until the user picks: the desktop's default, which leaves new files out.
+  const [commitChoice, setCommit] = createSignal<boolean>();
   const [busy, setBusy] = createSignal(false);
   const [started, setStarted] = createSignal(false);
   const [error, setError] = createSignal('');
@@ -38,11 +39,20 @@ export function CloudHandoffDialog(props: { taskId: string; onClose: () => void 
     const value = loaded();
     return value && !value.available ? value.reason : undefined;
   };
-  const prompt = () => text() ?? ready()?.prompt ?? '';
   /** Uncommitted changes the push would leave behind unless committed first. */
   const uncommitted = () => {
     const info = ready();
     return info?.canPush && push() && info.uncommitted?.count ? info.uncommitted : undefined;
+  };
+  const commit = () => commitChoice() ?? (ready()?.uncommitted?.untracked ?? 0) === 0;
+  // Until the user edits it, the prompt says whether the uncommitted changes stay behind.
+  const prompt = () => {
+    const edited = text();
+    if (edited !== undefined) return edited;
+    const info = ready();
+    if (!info) return '';
+    if (!info.prompts || !info.uncommitted?.count) return info.prompt;
+    return uncommitted() && commit() ? info.prompts.committing : info.prompts.leavingBehind;
   };
 
   async function start() {

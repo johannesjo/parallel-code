@@ -131,7 +131,9 @@ export type RemoteCloudHandoff =
       branchName: string;
       canPush: boolean;
       /** Optional: desktops from before it was added leave it out. */
-      uncommitted?: { count: number; paths: string[] };
+      uncommitted?: { count: number; untracked: number; paths: string[] };
+      /** The prompt for each choice about the uncommitted changes; `prompt` is the default one. */
+      prompts?: { committing: string; leavingBehind: string };
       sessionUrl?: string;
     }
   | { available: false; reason: string };

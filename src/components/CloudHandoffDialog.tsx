@@ -6,6 +6,7 @@ import {
   cloudHandoffPrompt,
   cloudHandoffPromptFor,
   commitForCloudHandoff,
+  commitsByDefault,
   loadCloudHandoffFacts,
   startCloudSession,
 } from '../store/store';
@@ -73,7 +74,9 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
         setPrompt(cloudHandoffPromptFor(props.task));
         pushRun.reset();
         void loadCloudHandoffFacts(props.task).then((loaded) => {
-          if (mine === attempt) setFacts(loaded);
+          if (mine !== attempt) return;
+          setCommit(commitsByDefault(loaded.uncommitted));
+          setFacts(loaded);
         });
       },
     ),
@@ -90,7 +93,8 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
   });
 
   async function confirm(): Promise<void> {
-    if (busy()) return;
+    // Before the facts arrive, the dialog cannot tell what the push would leave behind.
+    if (busy() || !facts()) return;
     const mine = attempt;
     setCommitError('');
     if (commitsChanges()) {
@@ -104,7 +108,9 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
         setCommitting(false);
       }
       // Committed: a retry after a failed push must not try again.
-      setFacts((current) => current && { ...current, uncommitted: { count: 0, paths: [] } });
+      setFacts(
+        (current) => current && { ...current, uncommitted: { count: 0, untracked: 0, paths: [] } },
+      );
       if (mine !== attempt) return;
     }
     if (canPush() && push() && !(await pushRun.start())) return;
@@ -123,7 +129,7 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
       width="520px"
       confirmLabel="Start cloud session"
       confirmLoading={busy()}
-      confirmDisabled={!prompt().trim() || busy()}
+      confirmDisabled={!prompt().trim() || busy() || !facts()}
       autoFocusCancel={false}
       message={
         <div style={{ display: 'flex', 'flex-direction': 'column', gap: '10px' }}>
@@ -159,18 +165,25 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
               Push {props.task.branchName} to origin first
             </label>
           </Show>
-          <Show when={uncommitted()}>
-            {(changes) => (
-              <label style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
-                <input
-                  type="checkbox"
-                  checked={commit()}
-                  disabled={busy()}
-                  onChange={(e) => setCommit(e.currentTarget.checked)}
-                />
-                Commit {uncommittedLabel(changes())} first
-              </label>
-            )}
+          {/* Reserved while the branch is read and when Push is unticked, so the
+              buttons below do not move under the pointer. */}
+          <Show when={canPush()}>
+            <label
+              style={{
+                display: 'flex',
+                gap: '8px',
+                'align-items': 'center',
+                visibility: uncommitted() ? 'visible' : 'hidden',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={commit()}
+                disabled={busy() || !uncommitted()}
+                onChange={(e) => setCommit(e.currentTarget.checked)}
+              />
+              Commit {uncommittedLabel(uncommitted() ?? { count: 0, paths: [] })} first
+            </label>
           </Show>
           {/* Reserved, so a failed push does not move the fields above. */}
           <p

@@ -82,13 +82,16 @@ describe('isClaudeSessionId', () => {
   });
 });
 
+const ID = '01Rqkmg4Kxn5ALpRf9hZQTXL';
+const OLD = '01AAAAAAAAAAAAAAAAAAAAAA';
+
 describe('lastPrintedClaudeSessionId', () => {
   it('finds the last session link in terminal output', () => {
     expect(
       lastPrintedClaudeSessionId(
-        'old https://claude.ai/code/session_old\r\n\x1b[2mView it at https://claude.ai/code/session_new\x1b[0m\r\n',
+        `old https://claude.ai/code/session_${OLD}\r\n\x1b[2mView it at https://claude.ai/code/session_${ID}\x1b[0m\r\n`,
       ),
-    ).toBe('session_new');
+    ).toBe(`session_${ID}`);
   });
 
   it('reads a link inside an OSC 8 hyperlink', () => {
@@ -100,9 +103,19 @@ describe('lastPrintedClaudeSessionId', () => {
   });
 
   it('waits for the end of a link cut off at the end of a chunk', () => {
-    expect(lastPrintedClaudeSessionId('View it at https://claude.ai/code/session_01Ab')).toBe(
+    expect(lastPrintedClaudeSessionId(`View it at https://claude.ai/code/session_${ID}`)).toBe(
       undefined,
     );
+  });
+
+  it('does not read a link wrapped onto the next line as a shorter id', () => {
+    const wrapped = `View it at https://claude.ai/code/session_${ID.slice(0, 10)}\r\n${ID.slice(10)}\r\n`;
+    expect(lastPrintedClaudeSessionId(wrapped)).toBe(undefined);
+  });
+
+  it('prefers the OSC 8 target over wrapped text', () => {
+    const text = `\x1b]8;;https://claude.ai/code/session_${ID}\x07https://claude.ai/code/session_${ID.slice(0, 22)}\r\n${ID.slice(22)}\x1b]8;;\x07\r\n`;
+    expect(lastPrintedClaudeSessionId(text)).toBe(`session_${ID}`);
   });
 
   it('ignores other claude.ai links', () => {

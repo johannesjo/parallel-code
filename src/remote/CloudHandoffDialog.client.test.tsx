@@ -105,7 +105,7 @@ it('asks for a desktop update when the route is missing', async () => {
 it('offers to commit the uncommitted changes, and sends the choice', async () => {
   vi.mocked(fetchCloudHandoff).mockResolvedValue({
     ...AVAILABLE,
-    uncommitted: { count: 3, paths: ['a.ts', 'b.ts'] },
+    uncommitted: { count: 3, untracked: 0, paths: ['a.ts', 'b.ts'] },
   });
   vi.mocked(startCloudHandoff).mockResolvedValue();
   mount();
@@ -129,4 +129,32 @@ it('links the last cloud session', async () => {
     return el;
   });
   expect(link.getAttribute('href')).toBe('https://claude.ai/code/session_a');
+});
+
+it('switches the prompt when the user leaves the changes behind', async () => {
+  vi.mocked(fetchCloudHandoff).mockResolvedValue({
+    ...AVAILABLE,
+    prompt: 'committing',
+    prompts: { committing: 'committing', leavingBehind: 'leaving behind' },
+    uncommitted: { count: 1, untracked: 0, paths: ['a.ts'] },
+  });
+  vi.mocked(startCloudHandoff).mockResolvedValue();
+  mount();
+  const field = await vi.waitFor(() => {
+    const el = host.querySelector('textarea');
+    if (!el) throw new Error('not loaded');
+    return el;
+  });
+  expect(field.value).toBe('committing');
+  const commitBox = [...host.querySelectorAll('label')]
+    .find((l) => l.textContent?.includes('uncommitted'))
+    ?.querySelector('input');
+  commitBox?.click();
+  expect(host.querySelector('textarea')?.value).toBe('leaving behind');
+  button('Start cloud session')?.click();
+  await vi.waitFor(() => expect(startCloudHandoff).toHaveBeenCalled());
+  expect(vi.mocked(startCloudHandoff).mock.calls[0][1]).toMatchObject({
+    prompt: 'leaving behind',
+    commit: false,
+  });
 });

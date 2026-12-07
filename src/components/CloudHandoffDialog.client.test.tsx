@@ -69,6 +69,15 @@ it('names the task, since the cloud session has no conversation', () => {
   );
 });
 
+it('waits for the branch facts before it can start', async () => {
+  openDialog();
+  expect(button('Start cloud session')?.disabled).toBe(true);
+  button('Start cloud session')?.click();
+  await flush();
+  expect(button('Start cloud session')?.disabled).toBe(false);
+  expect(pushTask).not.toHaveBeenCalled();
+});
+
 it('marks the title with the Claude icon', () => {
   openDialog();
   expect(document.querySelector('h2 svg')).not.toBeNull();
@@ -76,6 +85,7 @@ it('marks the title with the Claude icon', () => {
 
 it('pushes the branch, then starts the cloud session and shows the task', async () => {
   const { onDone, showTask } = openDialog();
+  await flush();
   button('Start cloud session')?.click();
   await flush();
   expect(pushTask).toHaveBeenCalledWith('t1', expect.anything());
@@ -87,6 +97,7 @@ it('pushes the branch, then starts the cloud session and shows the task', async 
 it('starts nothing and shows the error when the push fails', async () => {
   vi.mocked(pushTask).mockRejectedValue(new Error('no upstream'));
   const { onDone } = openDialog();
+  await flush();
   button('Start cloud session')?.click();
   await flush();
   expect(startCloudSession).not.toHaveBeenCalled();
@@ -96,6 +107,7 @@ it('starts nothing and shows the error when the push fails', async () => {
 
 it('skips the push when unchecked', async () => {
   openDialog();
+  await flush();
   document.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
   button('Start cloud session')?.click();
   await flush();
@@ -107,6 +119,7 @@ it('starts nothing when cancelled while the push runs', async () => {
   let finishPush: () => void = () => undefined;
   vi.mocked(pushTask).mockReturnValue(new Promise<void>((resolve) => (finishPush = resolve)));
   openDialog();
+  await flush();
   button('Start cloud session')?.click();
   await flush();
   button('Cancel')?.click();
@@ -119,6 +132,7 @@ it('does not let a push from a cancelled attempt start the reopened one', async 
   let finishPush: () => void = () => undefined;
   vi.mocked(pushTask).mockReturnValue(new Promise<void>((resolve) => (finishPush = resolve)));
   openDialog();
+  await flush();
   button('Start cloud session')?.click();
   await flush();
   button('Cancel')?.click();
@@ -129,12 +143,22 @@ it('does not let a push from a cancelled attempt start the reopened one', async 
   expect(document.querySelector('textarea')).not.toBeNull();
 });
 
-function gitWithUncommitted(calls: string[] = [], commitError?: Error) {
+function gitWithUncommitted(calls: string[] = [], commitError?: Error, untracked = false) {
   vi.mocked(invoke).mockImplementation((channel: string) => {
     calls.push(channel);
     if (channel === IPC.CommitAll && commitError) return Promise.reject(commitError);
     if (channel === IPC.GetUncommittedChangedFiles)
-      return Promise.resolve([{ path: 'src/a.ts' }, { path: 'notes.md' }]);
+      return Promise.resolve(
+        untracked
+          ? [
+              { path: 'src/a.ts', status: 'M' },
+              { path: '.env.local', status: '?' },
+            ]
+          : [
+              { path: 'src/a.ts', status: 'M' },
+              { path: 'notes.md', status: 'M' },
+            ],
+      );
     if (channel === IPC.GetBranchCommits)
       return Promise.resolve([{ hash: 'h', message: 'feat: safari fix' }]);
     return Promise.resolve([]);
@@ -170,6 +194,18 @@ describe('uncommitted changes', () => {
     expect(calls.indexOf(IPC.CommitAll)).toBeGreaterThan(-1);
     expect(calls.indexOf(IPC.CommitAll)).toBeLessThan(calls.indexOf('push'));
     expect(startCloudSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves new files out unless the user ticks the commit', async () => {
+    gitWithUncommitted([], undefined, true);
+    openDialog();
+    await flush();
+    expect(document.body.textContent).toContain('(src/a.ts, .env.local), 1 of them new first');
+    expect(checkbox('uncommitted')?.checked).toBe(false);
+    expect(document.querySelector('textarea')?.value).toContain('not committed');
+    button('Start cloud session')?.click();
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
   });
 
   it('warns in the prompt when they stay behind', async () => {
