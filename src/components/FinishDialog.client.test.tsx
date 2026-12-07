@@ -2288,3 +2288,59 @@ describe('FinishDialog base upstream', () => {
     expect(button('Reset main to origin/main…')).toBeDefined();
   });
 });
+
+describe('FinishDialog memory proposals', () => {
+  const proposal = {
+    id: 'mem_00000000000000a1',
+    text: 'Tokens refresh five minutes early.',
+    summary: 'Tokens refresh early',
+    kind: 'fact',
+    status: 'proposed',
+    source: { kind: 'agent', taskId: 'parent', taskName: 'Parent' },
+    createdAt: new Date(0).toISOString(),
+  };
+
+  it('accepts ticked entries only once the merge succeeds', async () => {
+    setStore('projects', [{ id: 'project', name: 'Project', path: '/repo', color: '#fff' }]);
+    const original = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (channel: string, args?: Record<string, unknown>) =>
+      channel === IPC.MemoryRead
+        ? { entries: [proposal], staleness: {}, base: 'main' }
+        : original?.(channel, args),
+    );
+    onTestFinished(() => {
+      if (original) vi.mocked(invoke).mockImplementation(original);
+      setStore('projects', []);
+    });
+    vi.mocked(mergeTask).mockRejectedValueOnce(new Error('Merge conflict'));
+    const handlers = mount();
+    await flush();
+    await flush();
+
+    const box = [...document.querySelectorAll('label')]
+      .find((label) => label.textContent?.includes('Tokens refresh early'))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (!box) throw new Error('no proposal');
+    box.click();
+    confirmButton()?.click();
+    await flush();
+    const accepted = () =>
+      vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.MemoryChange);
+    expect(handlers.onClose).not.toHaveBeenCalled();
+    expect(accepted()).toEqual([]);
+
+    confirmButton()?.click();
+    await flush();
+    expect(handlers.onClose).toHaveBeenCalled();
+    expect(accepted()).toEqual([
+      [
+        IPC.MemoryChange,
+        {
+          projectId: 'project',
+          projectPath: '/repo',
+          change: { action: 'accept', id: proposal.id },
+        },
+      ],
+    ]);
+  });
+});

@@ -29,16 +29,41 @@ import { LibraryHeader } from './LibraryHeader';
 
 export interface ProjectMemory {
   view: Resource<MemoryView>;
+  /** The last view read, or undefined while the read fails: reading an errored resource throws. */
+  current: () => MemoryView | undefined;
   refetch: () => void;
+}
+
+/**
+ * Entries that did not change keep their object, so `<For>` keeps their cards,
+ * and an edit in progress or a "Copied" note survives another entry changing.
+ */
+export function reuseUnchangedEntries(
+  previous: readonly MemoryEntry[] | undefined,
+  next: MemoryEntry[],
+): MemoryEntry[] {
+  if (!previous?.length) return next;
+  const byId = new Map(previous.map((entry) => [entry.id, entry]));
+  return next.map((entry) => {
+    const old = byId.get(entry.id);
+    return old && JSON.stringify(old) === JSON.stringify(entry) ? old : entry;
+  });
 }
 
 /** A project's memory, reloaded whenever the main process reports a change. */
 export function createProjectMemory(project: () => Project): ProjectMemory {
   const [view, { refetch }] = createResource(
     () => ({ projectId: project().id, projectPath: project().path, revision: memoryRevision() }),
-    ({ projectId, projectPath }) => invoke<MemoryView>(IPC.MemoryRead, { projectId, projectPath }),
+    async ({ projectId, projectPath }, info: { value: MemoryView | undefined }) => {
+      const next = await invoke<MemoryView>(IPC.MemoryRead, { projectId, projectPath });
+      return { ...next, entries: reuseUnchangedEntries(info.value?.entries, next.entries) };
+    },
   );
-  return { view, refetch: () => void refetch() };
+  return {
+    view,
+    current: () => (view.error ? undefined : view.latest),
+    refetch: () => void refetch(),
+  };
 }
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
@@ -57,7 +82,7 @@ export function MemoryPanel(props: {
   memory: ProjectMemory;
   memoryNote?: string;
 }) {
-  const view = () => props.memory.view.latest;
+  const view = () => props.memory.current();
   const entries = () => view()?.entries ?? [];
   const byStatus = (status: MemoryEntry['status']) =>
     entries().filter((entry) => entry.status === status);
@@ -121,7 +146,16 @@ export function MemoryPanel(props: {
         <Show when={byStatus('proposed').length}>
           <MemorySection title="To review">
             <For each={byStatus('proposed')}>
-              {(entry) => <MemoryCard projectId={props.project.id} entry={entry} base={base()} />}
+              {(entry) => (
+                <MemoryCard
+                  projectId={props.project.id}
+                  entry={entry}
+                  base={base()}
+                  replaces={(entry.supersedes ?? []).map((id) =>
+                    entries().find((e) => e.id === id),
+                  )}
+                />
+              )}
             </For>
           </MemorySection>
         </Show>
@@ -275,12 +309,19 @@ async function guidanceFiles(projectPath: string): Promise<string[]> {
   return names.filter((_, i) => found[i]);
 }
 
+function replacedLabel(old: MemoryEntry | undefined): string {
+  if (!old) return 'an entry no longer in memory';
+  return old.status === 'active' ? old.summary : `${old.summary} (no longer active)`;
+}
+
 function MemoryCard(props: {
   projectId: string;
   entry: MemoryEntry;
   base: string;
   staleness?: MemoryStaleness;
   replacedBy?: MemoryEntry;
+  /** For a proposal: the entries accepting it replaces; undefined where one is gone. */
+  replaces?: (MemoryEntry | undefined)[];
   onReplace?: () => void;
 }) {
   const [editing, setEditing] = createSignal(false);
@@ -374,6 +415,11 @@ function MemoryCard(props: {
       <Show when={props.replacedBy}>
         {(next) => <p class="library-meta">Replaced by: {next().summary}</p>}
       </Show>
+      <Show when={props.replaces?.length}>
+        <p class="library-meta">
+          Replaces: {(props.replaces ?? []).map((old) => replacedLabel(old)).join('; ')}
+        </p>
+      </Show>
       <Show when={proposed() || active()}>
         <div class="library-actions">
           <Show
@@ -388,6 +434,21 @@ function MemoryCard(props: {
                   >
                     Accept
                   </button>
+                  <Show when={props.replaces?.length}>
+                    <button
+                      type="button"
+                      title="Add it to the memory and keep the entries it would replace"
+                      onClick={() =>
+                        void run({
+                          action: 'accept',
+                          id: props.entry.id,
+                          edits: { supersedes: [] },
+                        })
+                      }
+                    >
+                      Accept without replacing
+                    </button>
+                  </Show>
                 </Show>
                 <Show when={props.staleness?.state === 'changed'}>
                   <button

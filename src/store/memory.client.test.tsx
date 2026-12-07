@@ -69,3 +69,8 @@ it('adds nothing when the project turned it off, for hidden agents, or when read
   expect(await memoryForFirstPrompt('task-1')).toBe('');
   expect(mockInvoke).toHaveBeenCalledTimes(1);
 });
+
+it('sends the first prompt without memory when the read does not answer in time', async () => {
+  mockInvoke.mockImplementation(() => new Promise(() => {}));
+  expect(await memoryForFirstPrompt('task-1', 20)).toBe('');
+});

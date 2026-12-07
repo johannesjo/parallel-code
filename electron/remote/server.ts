@@ -52,7 +52,12 @@ import {
   parseConfidencePayload,
   type ConfidencePayload,
 } from '../shared/task-confidence.js';
-import { parseGitHubList, type GitHubCustomList } from '../shared/github-list.js';
+import {
+  isGitHubAgentTaskId,
+  parseGitHubList,
+  type GitHubCustomList,
+} from '../shared/github-list.js';
+import { DOCUMENT_AGENT_TASK_PREFIX } from '../shared/project-page-agents.js';
 import {
   CARD_PUBLISH_MAX_BYTES,
   parseCardPublishRequest,
@@ -599,6 +604,10 @@ async function canvasRequest(
     return ops.requestFinish(taskId, input);
   }
   if (route === 'memory') {
+    // The GitHub page's agent and a document workspace's agent change no code in
+    // the project, so they have nothing to record about it.
+    if (isGitHubAgentTaskId(taskId) || taskId.startsWith(DOCUMENT_AGENT_TASK_PREFIX))
+      throw httpError(403, 'Project memory is for tasks that work on the code.');
     if (req.method === 'GET') {
       if (!ops.readMemory) throw httpError(503, 'Project memory unavailable');
       return ops.readMemory(taskId);

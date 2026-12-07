@@ -1021,6 +1021,8 @@ export async function sendPrompt(
   if (isQueuedInitialPrompt) {
     const memory = await memoryForFirstPrompt(taskId);
     options.signal?.throwIfAborted();
+    // The task may have closed, or its agent exited, while the memory was read.
+    assertTaskCanReceiveInput(taskId, agentId);
     if (memory) effectiveText += `\n\n---\n${memory}`;
   }
 

@@ -172,6 +172,46 @@ describe('proposals and review', () => {
     expect(await readMemory(root, 'proj')).toHaveLength(1);
   });
 
+  it('accepts a proposal without the replacements it asked for, and only narrows them', async () => {
+    const march = await add('Release in March.');
+    const april = await add('Freeze in April.');
+    const proposal = await proposeMemory(
+      root,
+      'proj',
+      { text: 'Release in May.', kind: 'fact', supersedes: [march?.id] },
+      agent,
+    );
+    await expect(
+      changeMemory(
+        root,
+        'proj',
+        { action: 'accept', id: proposal.id, edits: { supersedes: [april?.id] } },
+        undefined,
+      ),
+    ).rejects.toThrow('does not replace');
+    await expect(
+      changeMemory(
+        root,
+        'proj',
+        { action: 'edit', id: proposal.id, edits: { supersedes: [] } },
+        undefined,
+      ),
+    ).rejects.toThrow('only on accepting');
+    const accepted = await changeMemory(
+      root,
+      'proj',
+      { action: 'accept', id: proposal.id, edits: { supersedes: [] } },
+      undefined,
+    );
+    expect(accepted).toMatchObject({ status: 'active' });
+    expect(accepted?.supersedes).toBeUndefined();
+    expect(countMemory(await readMemory(root, 'proj'))).toEqual({
+      proposed: 0,
+      active: 3,
+      total: 3,
+    });
+  });
+
   it('dismisses proposals, archives active entries and confirms them again', async () => {
     const proposal = await proposeMemory(root, 'proj', { text: 'Maybe.', kind: 'fact' }, agent);
     await changeMemory(root, 'proj', { action: 'dismiss', id: proposal.id }, undefined);
@@ -201,6 +241,27 @@ describe('proposals and review', () => {
       'project id',
     );
     expect(await fs.readdir(root)).toEqual([]);
+  });
+
+  it('keeps entries it cannot read in the file through later changes', async () => {
+    const dir = path.join(root, 'projects', 'proj');
+    await fs.mkdir(dir, { recursive: true });
+    const future = {
+      id: 'mem_00000000000000aa',
+      kind: 'preference',
+      text: 'From a newer version.',
+    };
+    await fs.writeFile(
+      path.join(dir, 'memory.json'),
+      JSON.stringify({ version: 1, entries: [future] }),
+    );
+    await add('Written now.');
+    expect(await readMemory(root, 'proj')).toMatchObject([{ text: 'Written now.' }]);
+    const file = JSON.parse(await fs.readFile(path.join(dir, 'memory.json'), 'utf8')) as {
+      entries: unknown[];
+    };
+    expect(file.entries).toContainEqual(future);
+    expect(file.entries).toHaveLength(2);
   });
 
   it('sets a corrupt memory file aside instead of overwriting it with nothing', async () => {

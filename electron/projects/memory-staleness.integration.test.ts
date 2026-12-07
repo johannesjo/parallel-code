@@ -137,3 +137,16 @@ it('leaves out proposed, superseded and archived entries', async () => {
   const archived = { ...entry(undefined), status: 'archived' as const };
   expect(await memoryStaleness(root, 'main', [proposed, archived])).toEqual({});
 });
+
+it('reads a cited path literally, never as a pattern', async () => {
+  const root = repo();
+  commit(root, 'src/[a]uth.ts', 'export {};\n');
+  const accepted = git(root, ['rev-parse', 'HEAD']);
+  // As a pattern, `src/[a]uth.ts` would match src/auth.ts, which changes here.
+  commit(root, 'src/auth.ts', 'export const ttl = 10;\n');
+  const cited = entry(['src/[a]uth.ts'], accepted);
+
+  expect(await memoryStaleness(root, 'main', [cited])).toEqual({
+    [cited.id]: { state: 'current' },
+  });
+});

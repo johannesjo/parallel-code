@@ -80,6 +80,13 @@ const DRAFT_NOTE = 'Marks the draft ready for review first.';
  * Cancel, Push, Merge (or Close task), so a typed Tab sequence lands on the same
  * button however far loading has got; pushing does not exclude merging later.
  */
+/** The memory proposals ticked when the main action ran, and their project. */
+interface Remembered {
+  projectId: string;
+  ids: readonly string[];
+}
+const noneRemembered: Remembered = { projectId: '', ids: [] };
+
 export function FinishDialog(props: FinishDialogProps) {
   const merge = createMergeState(props);
   let readinessAnchor: HTMLDivElement | undefined;
@@ -177,11 +184,13 @@ export function FinishDialog(props: FinishDialogProps) {
   const [closeAfterPrMerge, setCloseAfterPrMerge] = createSignal(true);
   // Memory proposals the user ticked; accepted when the main action runs.
   const [remember, setRemember] = createSignal<string[]>([]);
-  const acceptRemembered = () => {
-    const ids = remember();
+  /**
+   * Accepts the ticked proposals. Called only once the work landed: memory about
+   * a merge that failed would describe code the base branch does not have.
+   */
+  const acceptRemembered = ({ projectId, ids }: Remembered) => {
     if (!ids.length) return;
     setRemember([]);
-    const projectId = props.task.projectId;
     void Promise.all(ids.map((id) => changeMemory(projectId, { action: 'accept', id }))).catch(
       (error: unknown) =>
         showNotification(`Could not add to the project memory: ${errMessage(error)}`),
@@ -307,20 +316,28 @@ export function FinishDialog(props: FinishDialogProps) {
     if (merge.hasBranchMismatch()) return "The worktree is not on this task's branch.";
     return undefined;
   };
-  const mergeAndClose = async () => {
-    if (await merge.merge()) props.onClose();
+  const mergeAndClose = async (remembered: Remembered = noneRemembered) => {
+    if (!(await merge.merge())) return;
+    acceptRemembered(remembered);
+    props.onClose();
   };
   /** `asIs` merges the PR without the unpushed commits, so the task stays open for them. */
-  const mergePr = async (asIs = false) => {
+  const mergePr = async (asIs = false, remembered: Remembered = noneRemembered) => {
     const number = pr.number();
     const mergedHead = pr.pr()?.headRefOid;
     const outcome = await pr.merge();
     if (outcome === 'failed') return;
     if (outcome === 'queued') {
-      showNotification(`Merge requested for PR #${number}; GitHub has not merged it yet.`);
+      const waiting = remembered.ids.length
+        ? ' The ticked memory entries wait in the Library.'
+        : '';
+      showNotification(
+        `Merge requested for PR #${number}; GitHub has not merged it yet.${waiting}`,
+      );
       props.onClose();
       return;
     }
+    acceptRemembered(remembered);
     showNotification(`Merged PR #${number}`, { tone: 'success' });
     if (!asIs && !merge.requiresSeparateClose() && closeAfterPrMerge()) {
       const { id, worktreePath, branchName, baseBranch } = props.task;
@@ -333,12 +350,14 @@ export function FinishDialog(props: FinishDialogProps) {
     void pr.refetch();
   };
   const confirm = () => {
-    acceptRemembered();
+    // Read now: closing the dialog clears the ticks, and a merge's cleanup removes the task.
+    const remembered = { projectId: props.task.projectId, ids: remember() };
     if (landed()) {
+      acceptRemembered(remembered);
       props.onClose();
       props.onCloseTask();
-    } else if (pr.mode() === 'pr') void mergePr();
-    else void mergeAndClose();
+    } else if (pr.mode() === 'pr') void mergePr(false, remembered);
+    else void mergeAndClose(remembered);
   };
 
   // Judged from the dialog's own status: the panel's file list may not be mounted.

@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ErrorBoundary } from 'solid-js';
 import { render } from 'solid-js/web';
 import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import type { MemoryEntry, MemoryView } from '../../electron/shared/memory';
 import { setStore, store } from '../store/core';
-import { openLibrary } from '../store/library-page';
+import { openLibrary, setLibraryView } from '../store/library-page';
+import { bumpMemoryRevision } from '../store/memory';
 import { LibraryPage } from './LibraryPage';
 import { FinishMemoryProposals } from './FinishMemoryProposals';
 import type { Task } from '../store/types';
@@ -188,4 +190,78 @@ it('starts the Finish dialog’s proposals unticked and reports what is ticked',
   expect(host.textContent).toContain('Tokens refresh early');
   boxes[0]?.click();
   expect(onChange).toHaveBeenCalledWith([proposal.id]);
+});
+
+it('shows read failures inline instead of replacing the window', async () => {
+  const failed = new Error('EACCES: permission denied');
+  mockInvoke.mockImplementation((channel: string) => {
+    if (channel === IPC.MemoryRead || channel === IPC.LibraryList) return Promise.reject(failed);
+    return Promise.resolve(null);
+  });
+  openLibrary('proj', 'memory');
+  dispose = render(
+    () => (
+      <ErrorBoundary fallback={<p class="crashed">crashed</p>}>
+        <LibraryPage />
+      </ErrorBoundary>
+    ),
+    host,
+  );
+  await settle();
+  expect(host.querySelector('.crashed')).toBeNull();
+  expect(host.textContent).toContain('Could not read the memory: EACCES');
+
+  setLibraryView('tasks');
+  await settle();
+  expect(host.querySelector('.crashed')).toBeNull();
+  expect(host.textContent).toContain('Could not read the Library: EACCES');
+  expect(host.querySelector('.library-title small')?.textContent).toBe('0 finished tasks');
+});
+
+it('shows what a proposal replaces and accepts it without replacing', async () => {
+  const replacing = entry('5', {
+    status: 'proposed',
+    summary: 'Use the v3 API',
+    supersedes: [changed.id],
+    source: { kind: 'agent', taskId: 'task-1', taskName: 'Fix auth' },
+  });
+  view = { ...view, entries: [...view.entries, replacing] };
+  mountPage();
+  await settle();
+
+  expect(card('Use the v3 API')?.textContent).toContain('Replaces: Use the v2 API');
+  expect(button(card('Tokens refresh early'), 'Accept without replacing')).toBeUndefined();
+  button(card('Use the v3 API'), 'Accept without replacing')?.click();
+  await settle();
+  expect(mockInvoke).toHaveBeenCalledWith(IPC.MemoryChange, {
+    projectId: 'proj',
+    projectPath: '/repo',
+    change: { action: 'accept', id: replacing.id, edits: { supersedes: [] } },
+  });
+});
+
+it('keeps an edit in progress when another entry changes', async () => {
+  mountPage();
+  await settle();
+  const editing = card('Use the v2 API');
+  button(editing, 'Edit')?.click();
+  const textarea = editing?.querySelector<HTMLTextAreaElement>('textarea');
+  if (!textarea) throw new Error('no edit field');
+  textarea.value = 'Half-typed change';
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+
+  // Another entry is accepted elsewhere; the reread brings fresh objects for every entry.
+  view = {
+    ...view,
+    entries: view.entries.map((e) =>
+      e.id === proposal.id ? { ...e, status: 'active' } : structuredClone(e),
+    ),
+  };
+  bumpMemoryRevision();
+  await settle();
+
+  expect(host.querySelector<HTMLTextAreaElement>('.memory-card textarea')?.value).toBe(
+    'Half-typed change',
+  );
+  expect(host.querySelectorAll('.memory-section h3')[0]?.textContent).toBe('Active');
 });

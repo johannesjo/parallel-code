@@ -14,6 +14,7 @@ import {
   parseMemoryProposal,
   parseMemorySummary,
   parseMemoryText,
+  parseSupersedes,
   validateMemoryEntryId,
   type MemoryEntry,
   type MemoryKind,
@@ -33,7 +34,13 @@ const KINDS: readonly string[] = ['decision', 'constraint', 'fact'];
 
 interface MemoryFile {
   version: 1;
+  entries: unknown[];
+}
+
+/** What `load` read: the entries this version understands, and the rest, kept as they were. */
+interface LoadedMemory {
   entries: MemoryEntry[];
+  unknown: unknown[];
 }
 
 function memoryPaths(root: string, projectId: string): { dir: string; file: string } {
@@ -62,14 +69,22 @@ function isEntry(value: unknown): value is MemoryEntry {
   );
 }
 
-/** Entries on disk; malformed ones are dropped. Runs inside the queue. */
-async function load(file: string): Promise<MemoryEntry[]> {
+/**
+ * Entries on disk. One this version cannot read, such as one a newer version
+ * wrote or one damaged by hand, is left out of every view and change but kept
+ * in the file. Runs inside the queue.
+ */
+async function load(file: string): Promise<LoadedMemory> {
   const raw = (await readJsonFile(file)) as Partial<MemoryFile> | null;
-  return Array.isArray(raw?.entries) ? raw.entries.filter(isEntry) : [];
+  const all = Array.isArray(raw?.entries) ? raw.entries : [];
+  return { entries: all.filter(isEntry), unknown: all.filter((entry) => !isEntry(entry)) };
 }
 
-function save(file: string, entries: MemoryEntry[]): Promise<void> {
-  return writeJsonFile(file, { version: 1, entries } satisfies MemoryFile);
+function save(file: string, entries: MemoryEntry[], unknown: unknown[]): Promise<void> {
+  return writeJsonFile(file, {
+    version: 1,
+    entries: [...entries, ...unknown],
+  } satisfies MemoryFile);
 }
 
 function newId(): string {
@@ -129,19 +144,19 @@ function withQueue<T>(
 ): Promise<T> {
   const { dir, file } = memoryPaths(root, projectId);
   return queueProjectWork(dir, async () => {
-    const entries = await load(file);
+    const { entries, unknown } = await load(file);
     // Applied to a copy: a refused change leaves the file as it was.
     const draft = entries.map((entry) => structuredClone(entry));
     const result = work(draft);
     if (projectPath) await writeProjectMeta(dir, projectPath);
-    await save(file, draft);
+    await save(file, draft, unknown);
     return result;
   });
 }
 
 export async function readMemory(root: string, projectId: string): Promise<MemoryEntry[]> {
   const { dir, file } = memoryPaths(root, projectId);
-  return queueProjectWork(dir, () => load(file));
+  return queueProjectWork(dir, async () => (await load(file)).entries);
 }
 
 export function countMemory(entries: readonly MemoryEntry[]): {
@@ -210,6 +225,8 @@ export interface MemoryEdits {
   summary?: string;
   kind?: MemoryKind;
   citations?: string[];
+  /** Accepting only: which of the entries the proposal replaces it still replaces. */
+  supersedes?: string[];
 }
 
 function parseEdits(input: unknown): MemoryEdits {
@@ -222,6 +239,7 @@ function parseEdits(input: unknown): MemoryEdits {
   if (raw.summary !== undefined) edits.summary = parseMemorySummary(raw.summary);
   if (raw.kind !== undefined) edits.kind = parseMemoryKind(raw.kind);
   if (raw.citations !== undefined) edits.citations = parseCitations(raw.citations) ?? [];
+  if (raw.supersedes !== undefined) edits.supersedes = parseSupersedes(raw.supersedes) ?? [];
   return edits;
 }
 
@@ -233,6 +251,19 @@ function applyEdits(entry: MemoryEntry, edits: MemoryEdits): void {
     if (edits.citations.length) entry.citations = edits.citations;
     else delete entry.citations;
   }
+}
+
+/**
+ * The user accepts a proposal without some or all of the replacements it asked
+ * for. They can only narrow the list: nothing is replaced that the proposal did
+ * not name.
+ */
+function keepSupersedes(entry: MemoryEntry, keep: readonly string[]): void {
+  const asked = entry.supersedes ?? [];
+  const extra = keep.find((id) => !asked.includes(id));
+  if (extra) throw memoryError(`The proposal does not replace ${extra}.`);
+  if (keep.length) entry.supersedes = [...keep];
+  else delete entry.supersedes;
 }
 
 /** A user's review action. `commit` is the base head, recorded on whatever becomes active. */
@@ -288,6 +319,7 @@ export async function changeMemory(
     switch (change.action) {
       case 'accept':
         if (entry.status !== 'proposed') throw memoryError('Only a proposal can be accepted.', 409);
+        if (edits.supersedes) keepSupersedes(entry, edits.supersedes);
         applyEdits(entry, edits);
         if (edits.text !== undefined && edits.summary === undefined)
           entry.summary = defaultMemorySummary(entry.text);
@@ -296,6 +328,8 @@ export async function changeMemory(
       case 'edit':
         if (entry.status !== 'proposed' && entry.status !== 'active')
           throw memoryError('Only proposals and active entries can be edited.', 409);
+        if (edits.supersedes)
+          throw memoryError('What an entry replaces changes only on accepting.');
         applyEdits(entry, edits);
         checkActiveCap(entries);
         return entry;

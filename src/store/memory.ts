@@ -58,29 +58,45 @@ export function taskMemoryContext(taskId: string): TaskMemoryContext {
   };
 }
 
+/** How long the first prompt waits for the memory before it goes without. */
+const MEMORY_PROMPT_TIMEOUT_MS = 5000;
+
 /**
  * The block to append to a task's first prompt: active entries that pass the
  * staleness check. Empty when the project turned it off, the task is a hidden
  * page agent, or nothing is active. A failure sends the prompt without it.
  */
-export async function memoryForFirstPrompt(taskId: string): Promise<string> {
+export async function memoryForFirstPrompt(
+  taskId: string,
+  timeoutMs = MEMORY_PROMPT_TIMEOUT_MS,
+): Promise<string> {
   if (isHiddenAgentTaskId(taskId)) return '';
   const task = store.tasks[taskId];
   if (!task || !memoryInPrompts(task.projectId)) return '';
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const context = taskMemoryContext(taskId);
-    const entries = await invoke<MemoryEntry[]>(IPC.MemoryServed, {
+    const read = invoke<MemoryEntry[]>(IPC.MemoryServed, {
       projectId: context.projectId,
       projectPath: context.projectPath,
       ...(context.baseBranch && { baseBranch: context.baseBranch }),
     });
-    return memoryPromptBlock(entries);
+    // The staleness check runs git; a hung read must not hold the prompt back.
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`no answer within ${timeoutMs / 1000} seconds`)),
+        timeoutMs,
+      );
+    });
+    return memoryPromptBlock(await Promise.race([read, late]));
   } catch (err) {
     logWarn('memory', 'Sent the first prompt without project memory', {
       taskId,
       err: errMessage(err),
     });
     return '';
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -89,7 +105,11 @@ export type MemoryChangeRequest =
       action: 'add';
       entry: { text: string; kind: string; summary?: string; supersedes?: string[] };
     }
-  | { action: 'accept'; id: string; edits?: { text?: string; summary?: string; kind?: string } }
+  | {
+      action: 'accept';
+      id: string;
+      edits?: { text?: string; summary?: string; kind?: string; supersedes?: string[] };
+    }
   | { action: 'edit'; id: string; edits: { text?: string; summary?: string; kind?: string } }
   | { action: 'dismiss'; id: string }
   | { action: 'archive'; id: string }

@@ -21,11 +21,17 @@ function remember(key: string, value: MemoryStaleness): MemoryStaleness {
   return value;
 }
 
+/**
+ * Citations are paths, never patterns: without this a cited `*` or `:(glob)…`
+ * would match other files, and a deleted file could read as present.
+ */
+const gitEnv = { ...process.env, LC_ALL: 'C', GIT_LITERAL_PATHSPECS: '1' };
+
 /** Which of `paths` exist at `commit`; a cited folder counts as present. */
 async function present(root: string, commit: string, paths: string[]): Promise<Set<string>> {
   const { stdout } = await exec('git', ['ls-tree', '--name-only', '-z', commit, '--', ...paths], {
     cwd: root,
-    env: { ...process.env, LC_ALL: 'C' },
+    env: gitEnv,
   });
   return new Set(stdout.split('\0').filter(Boolean));
 }
@@ -34,6 +40,7 @@ async function changedSince(root: string, from: string, to: string, paths: strin
   try {
     await exec('git', ['diff', '--quiet', '--no-ext-diff', from, to, '--', ...paths], {
       cwd: root,
+      env: gitEnv,
     });
     return false;
   } catch (err) {

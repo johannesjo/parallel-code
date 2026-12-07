@@ -148,7 +148,7 @@ export function parseCitations(value: unknown): string[] | undefined {
   return paths.length ? paths : undefined;
 }
 
-function parseSupersedes(value: unknown): string[] | undefined {
+export function parseSupersedes(value: unknown): string[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw new Error('supersedes must be an array.');
   if (value.length > MEMORY_LIMITS.supersedes)

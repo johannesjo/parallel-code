@@ -52,7 +52,7 @@ function LibraryLayout(props: { project: Project }) {
   // Read here, not in the Memory view, so the tab can say how many proposals wait.
   const memory = createProjectMemory(() => props.project);
   const waiting = () => {
-    const view = memory.view.latest;
+    const view = memory.current();
     const count = view?.entries.filter((entry) => entry.status === 'proposed').length ?? 0;
     return count ? `${count} to review` : undefined;
   };
@@ -77,7 +77,9 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
     () => ({ projectId: props.project.id, revision: libraryRevision() }),
     ({ projectId }) => invoke<LibraryIndexEntry[]>(IPC.LibraryList, { projectId }),
   );
-  const shown = createMemo(() => searchLibrary(entries() ?? [], query()));
+  // Reading an errored resource throws, so every read goes through this.
+  const loaded = () => (entries.error ? undefined : entries.latest);
+  const shown = createMemo(() => searchLibrary(loaded() ?? [], query()));
   // The first match stays selected while typing narrows the list.
   const selected = createMemo(() => {
     const list = shown();
@@ -90,9 +92,9 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
         project={props.project}
         memoryNote={props.memoryNote}
         subtitle={
-          entries.loading && !entries.latest
+          entries.loading && !loaded()
             ? 'Loading…'
-            : `${entries.latest?.length ?? 0} finished task${entries.latest?.length === 1 ? '' : 's'}`
+            : `${loaded()?.length ?? 0} finished task${loaded()?.length === 1 ? '' : 's'}`
         }
       >
         <input
@@ -146,7 +148,7 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
                 </li>
               )}
             </For>
-            <Show when={entries.latest && shown().length === 0}>
+            <Show when={loaded() && shown().length === 0}>
               <li class="library-empty">
                 {query().trim()
                   ? 'Nothing matches.'
@@ -201,8 +203,9 @@ function LibraryDetail(props: {
     () => ({ projectId: props.projectId, itemId: props.entry.id }),
     (args) => invoke<LibraryItem | null>(IPC.LibraryRead, args),
   );
-  const planHtml = createHighlightedMarkdown(() => item()?.plan?.content);
-  const tour = createMemo(() => readTour(item()?.tour));
+  const loaded = () => (item.error ? undefined : item.latest);
+  const planHtml = createHighlightedMarkdown(() => loaded()?.plan?.content);
+  const tour = createMemo(() => readTour(loaded()?.tour));
   const [confirming, setConfirming] = createSignal(false);
   const [deleteError, setDeleteError] = createSignal('');
 
@@ -269,7 +272,7 @@ function LibraryDetail(props: {
       <Show when={item.error}>
         <p class="library-empty">Could not read this entry: {errMessage(item.error)}</p>
       </Show>
-      <Show when={item()}>
+      <Show when={loaded()}>
         {(it) => (
           <>
             <Show when={it().report}>

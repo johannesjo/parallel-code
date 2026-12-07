@@ -8,22 +8,35 @@ import { memoryRevision } from '../store/memory';
 import { getProject } from '../store/store';
 import type { Task } from '../store/types';
 
+interface Proposal {
+  entry: MemoryEntry;
+  /** Summaries of the entries accepting it would replace. */
+  replaces: string[];
+}
+
 /** The task's own memory proposals that wait for the user. */
 async function taskProposals(args: {
   projectId: string;
   projectPath: string;
   taskId: string;
-}): Promise<MemoryEntry[]> {
+}): Promise<Proposal[]> {
   const view = await invoke<MemoryView>(IPC.MemoryRead, {
     projectId: args.projectId,
     projectPath: args.projectPath,
   });
-  return view.entries.filter(
-    (entry) =>
-      entry.status === 'proposed' &&
-      entry.source.kind === 'agent' &&
-      entry.source.taskId === args.taskId,
-  );
+  return view.entries
+    .filter(
+      (entry) =>
+        entry.status === 'proposed' &&
+        entry.source.kind === 'agent' &&
+        entry.source.taskId === args.taskId,
+    )
+    .map((entry) => ({
+      entry,
+      replaces: (entry.supersedes ?? []).map(
+        (id) => view.entries.find((e) => e.id === id)?.summary ?? 'an entry no longer in memory',
+      ),
+    }));
 }
 
 /**
@@ -61,7 +74,7 @@ export function FinishMemoryProposals(props: {
           Remember for this project
         </div>
         <For each={list()}>
-          {(entry) => (
+          {({ entry, replaces }) => (
             <label
               style={{
                 display: 'flex',
@@ -80,12 +93,18 @@ export function FinishMemoryProposals(props: {
               <span>
                 <span style={{ 'font-weight': 600 }}>{entry.summary}</span>
                 <span style={{ display: 'block', color: theme.fgMuted }}>{entry.text}</span>
+                <Show when={replaces.length}>
+                  <span style={{ display: 'block', color: theme.fgMuted }}>
+                    Replaces: {replaces.join('; ')}
+                  </span>
+                </Show>
               </span>
             </label>
           )}
         </For>
         <p style={{ margin: '4px 0 0', color: theme.fgMuted }}>
-          Ticked entries join the project memory when you finish; the rest wait in the Library.
+          Ticked entries join the project memory once the work lands; the rest wait in the Library,
+          where a proposal can also be accepted without replacing anything.
         </p>
       </section>
     </Show>

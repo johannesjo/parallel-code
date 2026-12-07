@@ -144,3 +144,21 @@ it('tells the agent when the task has waited on too many proposals', async () =>
     client.proposeMemory('task-1', { text: 'One too many.', kind: 'fact' }),
   ).rejects.toThrow(/429.*proposals waiting/);
 });
+
+it('refuses the GitHub page agent and a document workspace agent', async () => {
+  for (const taskId of ['gh-agent-proj-a', 'doc-agent-proj-a']) {
+    vi.mocked(getAgentMeta).mockReturnValue({
+      taskId,
+      agentId: `${taskId}-agent`,
+      command: 'claude',
+      isShell: false,
+    });
+    const agentClient = new MCPClient(
+      `http://127.0.0.1:${server.port}`,
+      server.registerCanvasAgent(taskId, `${taskId}-agent`),
+    );
+    await expect(agentClient.readMemory(taskId)).rejects.toThrow('403');
+    await expect(agentClient.proposeMemory(taskId, proposal)).rejects.toThrow('403');
+  }
+  expect(resolveTask).not.toHaveBeenCalled();
+});
