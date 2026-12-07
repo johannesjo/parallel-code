@@ -703,3 +703,29 @@ it('confirms a delivered handoff briefly instead of keeping it', async () => {
   expect(host.querySelector('[aria-label="Task collaboration"]')).toBeNull();
   vi.useRealTimers();
 });
+
+it('lets the user stop and allow Project chat messages to a task it started', async () => {
+  setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  vi.mocked(invoke).mockImplementation(async (_channel, args) => {
+    if (args?.action === 'pause') state = { ...state, paused: args.paused === true };
+    if (args?.action === 'state') return state;
+    return {};
+  });
+  const summary = () => document.querySelector('.delegation-coordinator summary')?.textContent;
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await Promise.resolve();
+  expect(summary()).toBe('Project chat');
+  // Following is not coordinating: no subtask controls for a task without children.
+  expect(document.body.textContent).not.toContain('Subtask controls');
+  button('Stop coordinator messages')?.click();
+  await vi.waitFor(() => expect(summary()).toBe('Project chat · Messages stopped'));
+  expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+    action: 'pause',
+    taskId: 'parent',
+    paused: true,
+  });
+  expect(document.body.textContent).not.toContain('Subtask controls');
+  await vi.waitFor(() => expect(button('Allow coordinator messages')?.disabled).toBe(false));
+  button('Allow coordinator messages')?.click();
+  await vi.waitFor(() => expect(summary()).toBe('Project chat'));
+});

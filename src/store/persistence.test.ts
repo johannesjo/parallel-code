@@ -743,6 +743,37 @@ describe('completion report persistence', () => {
     }
   });
 
+  it('keeps who created a task across a restart, for active and collapsed tasks', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        taskOrder: ['task-1'],
+        collapsedTaskOrder: ['task-2'],
+        tasks: {
+          'task-1': { ...persistedTask(agentDef()), createdByTaskId: 'kanban-agent-project-1' },
+          'task-2': {
+            ...persistedTask(agentDef()),
+            id: 'task-2',
+            collapsed: true,
+            createdByTaskId: 'kanban-agent-project-1',
+          },
+        },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    for (const taskId of ['task-1', 'task-2'])
+      expect(store.tasks[taskId].createdByTaskId).toBe('kanban-agent-project-1');
+    await saveState();
+    const savedCall = [...mockInvoke.mock.calls]
+      .reverse()
+      .find(([channel]) => channel === IPC.SaveAppState);
+    const saved = JSON.parse(savedCall?.[1].json);
+    for (const taskId of ['task-1', 'task-2'])
+      expect(saved.tasks[taskId].createdByTaskId).toBe('kanban-agent-project-1');
+  });
+
   it.each([
     undefined,
     null,

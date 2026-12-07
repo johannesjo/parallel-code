@@ -13,6 +13,7 @@ import {
   type RemoteTransport,
 } from './remote-transport.js';
 import { DelegationService } from '../mcp/delegation.js';
+import type { CreatedTaskDetail } from '../shared/created-tasks.js';
 import type { CrossProjectReadRequest } from '../mcp/cross-project-reads.js';
 import type { Coordinator } from '../mcp/coordinator.js';
 import { removeCanvasConfig } from '../mcp/canvas-config.js';
@@ -39,6 +40,11 @@ export interface McpRuntimeOptions {
   ) => Promise<{ taskId: string; resumedSessionId: string | null }>;
   /** Asks the user whether a session may read another project; true allows. */
   confirmCrossProjectRead: (request: CrossProjectReadRequest) => Promise<boolean>;
+  /** The renderer knows lanes, PRs and Finish requests of the coordinator's tasks. */
+  createdTaskDetails: (request: {
+    coordinatorTaskId: string;
+    taskIds: string[];
+  }) => Promise<CreatedTaskDetail[]>;
 }
 
 export interface McpRuntime {
@@ -114,6 +120,7 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
     createIndependent: opts.createIndependentTask,
     importWorktree: opts.importWorktree,
     confirmCrossProjectRead: opts.confirmCrossProjectRead,
+    createdTaskDetails: opts.createdTaskDetails,
   });
 
   async function prepareDelegationParent(task: TaskAuthorityInput): Promise<void> {

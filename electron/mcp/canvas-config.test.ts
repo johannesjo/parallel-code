@@ -165,3 +165,11 @@ it('launches a page agent with arguments the MCP server reads back as the page p
   const [, ...serverArgs] = config.mcpServers['parallel-code'].args as string[];
   expect(parseArgs(serverArgs)).toMatchObject({ canvasOnly: false, sessionCapabilities });
 });
+
+it('launches the project coordinator with peer tools the MCP server reads back', () => {
+  const sessionCapabilities = { profile: 'page' as const, canCreate: true, peers: true };
+  const args = prepareCanvasMcpArgs({ ...options(), sessionCapabilities });
+  const config = JSON.parse(fs.readFileSync(args[1], 'utf8'));
+  const [, ...serverArgs] = config.mcpServers['parallel-code'].args as string[];
+  expect(parseArgs(serverArgs)).toMatchObject({ canvasOnly: false, sessionCapabilities });
+});

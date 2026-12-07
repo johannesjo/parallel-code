@@ -977,6 +977,14 @@ const PAGE_TOOLS: ToolDef[] = [
   IMPORT_WORKTREE_TOOL,
 ];
 
+/** The project coordinator's view of the tasks it created; the Kanban agent's only. */
+const LIST_CREATED_TASKS_TOOL: ToolDef = {
+  name: 'list_created_tasks',
+  description:
+    "List the open tasks you created with create_task, from the app's current state: name, Board lane, state (working, needs_user or idle), pull request link, whether a Finish request waits for the user, whether the user paused messages to it, and the agentId and sessionInstanceId that get_agent_output and send_agent_prompt need. Call it when you need status; it is cheap but not a wait.",
+  inputSchema: { type: 'object', properties: {} },
+};
+
 export function sessionInstructions(capabilities: SessionCapabilities): string {
   const guidance =
     capabilities.profile === 'ordinary'
@@ -985,7 +993,10 @@ export function sessionInstructions(capabilities: SessionCapabilities): string {
           : 'This launch cannot create Parallel Code tasks. Enable orchestration in Settings > Agents, then restart and resume the session. You may supervise existing children. ') +
         'Follow each child’s returned integrationPolicy. Review-policy children commit and call signal_done for user approval. Automatic-policy children commit, verify, and call land_self to merge and clean up through Parallel Code. Never directly merge or delete child worktrees. Use list_tasks and bounded wait_for_signal_done for progress; self-landed children leave the active list, so reconcile status and app completion summaries rather than expecting signal_done from them. Empty child lists end waiting. After timeout check status once and wait again while work remains; without a blocking wait leave at least 10 seconds between unchanged status checks. Idle and consumed completion events are not integration. Do not resend original assignments. If a wait lists stalled children, tell the user at once.'
       : capabilities.profile === 'page'
-        ? "Use create_task with relation 'independent' to create Parallel Code tasks, for example one per issue. Each starts from the main branch in its own worktree and inherits neither your conversation nor the checkout, so include the context it needs in its prompt. You cannot supervise, message or merge the tasks you create; the user reviews them."
+        ? "Use create_task with relation 'independent' to create Parallel Code tasks, for example one per issue. Each starts from the main branch in its own worktree and inherits neither your conversation nor the checkout, so include the context it needs in its prompt. " +
+          (capabilities.peers
+            ? 'You coordinate this project: list_created_tasks shows the tasks you created and the session IDs to reach them; get_agent_output reads one and send_agent_prompt asks it something. You reach no other tasks, and you cannot merge or close tasks; the user reviews and finishes them. Keep no state of your own: read status, memory and KANBAN.md when you need them.'
+            : 'You cannot supervise, message or merge the tasks you create; the user reviews them.')
         : capabilities.profile === 'child-review'
           ? 'Commit and verify your assigned work, then call signal_done. Your result requires user review before merging; do not call land_self. This is a child task and cannot create further Parallel Code tasks; direct creation requests to a top-level task.'
           : 'Commit and verify your assigned work before land_self. Use signal_done when manual review is needed. This is a child task and cannot create further Parallel Code tasks; direct creation requests to a top-level task.';
@@ -1066,7 +1077,10 @@ export function selectTools(
   if (capabilities) {
     const taskTools =
       capabilities.profile === 'page'
-        ? PAGE_TOOLS.filter(() => capabilities.canCreate)
+        ? [
+            ...PAGE_TOOLS.filter(() => capabilities.canCreate),
+            ...(capabilities.peers ? [LIST_CREATED_TASKS_TOOL] : []),
+          ]
         : capabilities.profile === 'ordinary'
           ? ORDINARY_TOOLS.filter(
               (tool) => !CREATION_TOOL_NAMES.has(tool.name) || capabilities.canCreate,

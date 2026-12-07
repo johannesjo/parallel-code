@@ -230,6 +230,7 @@ import {
 import { registerDocumentHandlers } from '../documents/register.js';
 import { registerProjectDataHandlers } from '../projects/register.js';
 import { createAgentMemoryOps } from '../projects/memory-agent.js';
+import { parseCreatedTaskDetails } from '../shared/created-tasks.js';
 import { registerVoiceHandlers } from '../voice/register.js';
 import { registerSuperProductivityHandlers } from '../super-productivity/register.js';
 import { registerGitHubHandlers } from '../github/register.js';
@@ -686,6 +687,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
       callRenderer<{ taskId: string; resumedSessionId: string | null }>(
         IPC.MCP_ImportWorktreeRequest,
         { ...request },
+      ),
+    createdTaskDetails: async (request) =>
+      parseCreatedTaskDetails(
+        await callRenderer<unknown>(IPC.MCP_CreatedTasksRequest, { ...request }),
+        request.taskIds,
       ),
     confirmCrossProjectRead: async (request) => {
       if (win.isDestroyed()) throw new Error('Desktop app is not available');

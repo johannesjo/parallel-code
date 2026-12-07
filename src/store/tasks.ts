@@ -350,6 +350,8 @@ export interface CreateTaskOptions {
   pullRequestNumber?: number;
   /** Claude web session to `--teleport` into on the agent's first launch. */
   teleport?: TeleportTarget;
+  /** The project-level agent creating it, which may then follow up on it. */
+  createdByTaskId?: string;
   skipPermissions?: boolean;
   dockerMode?: boolean;
   dockerSource?: DockerSource;
@@ -506,6 +508,7 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
     prUrl,
     autoMergeChildren: opts.autoMergeChildren,
     autoSendChildUpdates: opts.autoSendChildUpdates,
+    ...(opts.createdByTaskId && { createdByTaskId: opts.createdByTaskId }),
     propagateSkipPermissions:
       gitIsolation === 'worktree' ? (opts.propagateSkipPermissions ?? false) : undefined,
     maxConcurrentTasks: gitIsolation === 'worktree' ? effectiveMaxConcurrentTasks : undefined,

@@ -29,6 +29,8 @@ export interface TaskAuthorityInput {
   branchName: string;
   gitIsolation: 'worktree' | 'direct' | 'none';
   parentTaskId?: string;
+  /** The project-level agent that created this independent task and may follow up on it. */
+  createdByTaskId?: string;
   coordinatorMode?: boolean;
   autoMergeChildren?: boolean;
   autoSendChildUpdates?: boolean;

@@ -317,6 +317,35 @@ it('gives a page agent only independent task creation and worktree import beside
   expect(sessionInstructions(capabilities)).toContain("relation 'independent'");
 });
 
+it('gives the project coordinator its created-task list and peer tools, nothing that merges', () => {
+  const capabilities = { profile: 'page' as const, canCreate: true, peers: true };
+  const names = selectTools('kanban-agent-p1', '', false, capabilities).map((tool) => tool.name);
+  expect(names).toEqual(
+    expect.arrayContaining([
+      'create_task',
+      'import_worktree',
+      'list_created_tasks',
+      'list_agent_sessions',
+      'get_agent_output',
+      'send_agent_prompt',
+      'wait_for_agent_prompt',
+      'memory_read',
+      'memory_propose',
+    ]),
+  );
+  for (const forbidden of ['merge_task', 'close_task', 'land_self', 'send_prompt', 'list_tasks'])
+    expect(names).not.toContain(forbidden);
+  expect(sessionInstructions(capabilities)).toContain('list_created_tasks');
+  expect(sessionInstructions({ ...capabilities, peers: false })).toContain(
+    'You cannot supervise, message or merge',
+  );
+  expect(
+    selectTools('kanban-agent-p1', '', false, { ...capabilities, peers: false }).map(
+      (tool) => tool.name,
+    ),
+  ).not.toContain('list_created_tasks');
+});
+
 it('explains the canvases to every session that advertises canvas tools', () => {
   expect(hasCanvasTools('normal-task', '', true)).toBe(true);
   expect(hasCanvasTools('task-abc', '')).toBe(true);
@@ -586,6 +615,19 @@ describe('serverInstructions', () => {
     expect(text.startsWith(essential)).toBe(true);
     expect(essential.length).toBeLessThanOrEqual(CLIENT_LIMIT);
     expect(APP_TASK_INSTRUCTIONS).toContain('project page agent');
+  });
+
+  it("keeps the project coordinator's role and app guidance within the client limit", () => {
+    const sessionCapabilities = { profile: 'page' as const, canCreate: true, peers: true };
+    const text = serverInstructions({
+      taskId: 'kanban-agent-p1',
+      coordinatorId: '',
+      canvasOnly: false,
+      sessionCapabilities,
+    });
+    const essential = `${sessionInstructions(sessionCapabilities)}\n\n${APP_TASK_INSTRUCTIONS}`;
+    expect(text.startsWith(essential)).toBe(true);
+    expect(essential.length).toBeLessThanOrEqual(CLIENT_LIMIT);
   });
 
   it('leads with app guidance for sessions without capabilities', () => {

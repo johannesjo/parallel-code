@@ -451,6 +451,9 @@ export interface Task {
   propagateSkipPermissions?: boolean;
   maxConcurrentTasks?: number;
   coordinatedBy?: string;
+  /** The project-level agent (the Plan page's) that created this independent task and may
+   *  follow up on it; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
+  createdByTaskId?: string;
   controlledBy?: 'coordinator' | 'human';
   automationWriteInFlight?: boolean;
   mcpConfigPath?: string;
@@ -591,6 +594,9 @@ export interface PersistedTask {
   propagateSkipPermissions?: boolean;
   maxConcurrentTasks?: number;
   coordinatedBy?: string;
+  /** The project-level agent (the Plan page's) that created this independent task and may
+   *  follow up on it; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
+  createdByTaskId?: string;
   controlledBy?: 'coordinator' | 'human';
   mcpConfigPath?: string;
   preambleFileExistedBefore?: boolean;

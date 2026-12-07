@@ -14,7 +14,11 @@ import {
   type CrossProjectReadAccess,
   type CrossProjectReadRequest,
 } from './cross-project-reads.js';
-import { isProjectPageAgentTaskId } from '../shared/project-page-agents.js';
+import {
+  coordinatorFollows,
+  isKanbanAgentTaskId,
+  isProjectPageAgentTaskId,
+} from '../shared/project-page-agents.js';
 import {
   getAgentPromptReadiness,
   stripAnsi,
@@ -23,6 +27,7 @@ import {
 import { canConfigureCanvasMcp } from './canvas-config.js';
 import { validateBranchName } from './validation.js';
 import { isSessionId } from '../shared/session-record.js';
+import type { CreatedTaskDetail } from '../shared/created-tasks.js';
 import {
   clampIndependentTasksPerCreator,
   DEFAULT_INDEPENDENT_TASKS_PER_CREATOR,
@@ -228,6 +233,11 @@ export class DelegationService {
       ) => Promise<{ taskId: string; resumedSessionId: string | null }>;
       /** Asks the user; resolves true to allow. Agents never wait on it. */
       confirmCrossProjectRead: (request: CrossProjectReadRequest) => Promise<boolean>;
+      /** Asks the renderer for lane, state and PR of tasks the coordinator follows. */
+      createdTaskDetails?: (request: {
+        coordinatorTaskId: string;
+        taskIds: string[];
+      }) => Promise<CreatedTaskDetail[]>;
     },
   ) {
     this.orchestrationEnabled = options.orchestrationEnabled ?? true;
@@ -291,6 +301,7 @@ export class DelegationService {
       throw new DelegationError('Invalid task isolation');
     text(input.projectRoot, 'projectRoot', 16_384);
     text(input.worktreePath, 'worktreePath', 16_384);
+    if (input.createdByTaskId !== undefined) id(input.createdByTaskId, 'createdByTaskId');
     if (!Array.isArray(input.agentArgs) || input.agentArgs.some((arg) => typeof arg !== 'string'))
       throw new DelegationError('Invalid agent arguments');
     if (typeof input.agentCommand !== 'string') throw new DelegationError('Invalid agent command');
@@ -362,9 +373,15 @@ export class DelegationService {
   capabilities(taskId: string): SessionCapabilities | undefined {
     const task = this.tasks.get(taskId);
     if (!task || task.closed || task.closing) return undefined;
+    // The Kanban agent is the project coordinator: it follows up on the tasks it created
+    // through peer tools, and canContact keeps it to those.
     if (isCheckoutCreator(task))
       return this.orchestrationEnabled
-        ? { profile: 'page', canCreate: true, peers: false }
+        ? {
+            profile: 'page',
+            canCreate: true,
+            peers: isPageAgent(task) && isKanbanAgentTaskId(task.taskId),
+          }
         : undefined;
     if (task.gitIsolation !== 'worktree') return undefined;
     if (!this.orchestrationEnabled && !task.parentTaskId) return undefined;
@@ -568,11 +585,10 @@ export class DelegationService {
         throw new DelegationError('Request ID reused with a different assignment');
       return previous.promise;
     }
-    const prefix = `${creatorTaskId}:`;
-    const open = [...this.openIndependent.keys()].filter((k) => k.startsWith(prefix));
-    if (open.length >= this.maxIndependentPerCreator)
+    const open = this.openCreatedBy(creatorTaskId);
+    if (open >= this.maxIndependentPerCreator)
       throw new DelegationError(
-        `Independent task limit reached: ${open.length} independent tasks created by this task are still open, and each task may keep ${this.maxIndependentPerCreator} open. Close or merge one of them in the sidebar, or raise the limit in Settings > Agents`,
+        `Independent task limit reached: ${open} independent tasks created by this task are still open, and each task may keep ${this.maxIndependentPerCreator} open. Close or merge one of them in the sidebar, or raise the limit in Settings > Agents`,
       );
     // Building the worktree can take a while; a pause or disable meanwhile must still
     // stop the agent from starting, as the child path's launch guard does.
@@ -599,6 +615,64 @@ export class DelegationService {
       .finally(() => this.independentLaunches.delete(launchId));
     this.independentRequests.set(key, { payload, promise });
     return promise;
+  }
+
+  /**
+   * Open tasks counting against a creator's cap: registered tasks that record it as their
+   * creator, which survives a restart, plus launches in flight and created tasks not yet
+   * registered. Counted each time rather than rebuilt, so restore order cannot double-count.
+   */
+  private openCreatedBy(creatorTaskId: string): number {
+    let open = 0;
+    for (const task of this.tasks.values())
+      if (task.createdByTaskId === creatorTaskId && !task.closed) open++;
+    const prefix = `${creatorTaskId}:`;
+    for (const [key, created] of this.openIndependent) {
+      if (!key.startsWith(prefix)) continue;
+      // Registered with its creator recorded: already counted above.
+      if (created !== undefined && this.tasks.get(created)?.createdByTaskId === creatorTaskId)
+        continue;
+      open++;
+    }
+    return open;
+  }
+
+  /** The coordinator's view of what it started, from app state; it keeps none of its own. */
+  private async listCreatedTasks(caller: SessionCaller): Promise<unknown[]> {
+    const coordinator = this.requireTask(caller.taskId);
+    const followed = [...this.tasks.values()].filter(
+      (task) =>
+        !task.closed &&
+        !task.closing &&
+        task.projectId === coordinator.projectId &&
+        coordinatorFollows(coordinator.taskId, task),
+    );
+    if (!followed.length) return [];
+    const details = this.options.createdTaskDetails
+      ? await this.options.createdTaskDetails({
+          coordinatorTaskId: coordinator.taskId,
+          taskIds: followed.map((task) => task.taskId),
+        })
+      : [];
+    this.requireCaller(caller);
+    const sessions = this.options.sessions();
+    return followed.map((task) => {
+      const detail = details.find((d) => d.taskId === task.taskId);
+      return {
+        taskId: task.taskId,
+        name: detail?.name ?? task.name,
+        branchName: task.branchName,
+        lane: detail?.lane ?? 'unknown',
+        state: detail?.state ?? 'idle',
+        ...(detail?.prUrl && { prUrl: detail.prUrl }),
+        finishRequestPending: detail?.finishRequestPending ?? false,
+        // Paused delegation holds every message, the coordinator's included.
+        messagesPaused: task.delegationPaused === true,
+        sessions: sessions
+          .filter((s) => s.taskId === task.taskId && !getAgentMeta(s.agentId)?.isShell)
+          .map((s) => ({ agentId: s.agentId, sessionInstanceId: s.sessionInstanceId })),
+      };
+    });
   }
 
   /** Brings a worktree back as a top-level task the user reviews, open to the same sessions
@@ -683,6 +757,8 @@ export class DelegationService {
     if (caller.capabilities.profile === 'page') {
       if (name === 'create_task' && params.relation === 'independent')
         return this.createIndependent(task.taskId, params, caller);
+      if (name === 'list_created_tasks' && caller.capabilities.peers)
+        return this.listCreatedTasks(caller);
       throw new DelegationError(
         "A session working in the project checkout can only create tasks with relation 'independent'",
         403,
@@ -817,11 +893,13 @@ export class DelegationService {
       sender.closing ||
       target.closing ||
       sender.projectId !== target.projectId ||
-      // Page agents are registered only to create independent tasks, not to talk to peers.
-      isPageAgent(sender) ||
+      // No peer reaches a page agent; it works in the checkout the user shares.
       isPageAgent(target)
     )
       return false;
+    // A page agent reaches only the tasks it follows as project coordinator. The user asked
+    // it to run that work, so the project's peer access setting is not needed.
+    if (isPageAgent(sender)) return coordinatorFollows(senderId, target) && !target.parentTaskId;
     if (sender.parentTaskId) return sender.parentTaskId === targetId;
     if (target.parentTaskId === senderId) return true;
     return !target.parentTaskId && this.policies.get(sender.projectId)?.allowPeerAccess === true;

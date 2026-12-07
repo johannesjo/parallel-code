@@ -1,6 +1,6 @@
 # Project memory, library and coordinator plan
 
-Status: Being built. Done: step 0 (merge-tree fix), step 1 (Library), step 2 (overlap hints), step 3 (project memory). Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
+Status: Being built. Done: step 0 (merge-tree fix), step 1 (Library), step 2 (overlap hints), step 3 (project memory), step 4 (project coordinator, two parts deferred). Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
 
 Claude's redesigned Projects (beta since 2026-09-17) makes a project the unit of work: one coordinator chat routes work to parallel threads, every thread reads and writes one shared project memory, a Library keeps files and everything the threads produce, and projects can run scheduled tasks. Parallel Code already isolates work per task, sorts tasks by what they need on the Board, lets agents create tasks over MCP and keeps a project plan in `KANBAN.md`. What it lacks is anything that outlives a single task.
 
@@ -299,6 +299,18 @@ The planning agent's pane on the Plan page is the coordinator chat; no new page.
 - A separate agent or model per created task.
 - Blocking waits on owned tasks; polling `list_created_tasks` is enough for v1.
 - Reaching the coordinator from the phone (phase 2).
+
+### As built
+
+Where the build differs from the text above:
+
+- **Confirm tasks before they start is not built yet.** The coordinator starts tasks directly, as the planning agent did before, which the plan names as the default. Building it means a Plan-page home for suggestion cards and a second answer from `create_task`; it waits until someone asks for it.
+- **No merge-impact query for the coordinator yet.** Overlap shows in the Finish dialog, where the user decides; the coordinator gets memory (`memory_read`, `memory_propose`) but not a read-only overlap tool.
+- **Ownership is set for every creator**, not only the coordinator: `handleCreateIndependentTask` records `createdByTaskId` for any task that creates an independent one, so every creator's cap survives a restart. Only the Kanban agent follows its tasks (`coordinatorFollows`).
+- **The cap counts registered tasks plus launches not yet registered with their creator**, so a task registered during its own launch counts once.
+- **`list_created_tasks` returns** `taskId`, `name`, `branchName`, `lane` (the Board lane's title), `state` (`working`, `needs_user` or `idle`), `prUrl`, `finishRequestPending`, `messagesPaused` and `sessions` (agent and launch ids, shell panes left out). The main process picks the tasks; the renderer checks each is followed before it answers, and the main process parses the answer.
+- **Stop coordinator messages** is a "Project chat" section in the task's delegation panel, not a task-menu item: that panel is where peer messages and their pause already live. Pausing there does not show the subtask controls, which belong to tasks with children.
+- **No task reaches the coordinator**: following is one way, so `canContact` still refuses every page agent as a recipient.
 
 ### Tests
 
