@@ -248,7 +248,7 @@ export function fetchCloudHandoff(taskId: string): Promise<RemoteCloudHandoff> {
 /** Push the branch when asked, then start the cloud session on the desktop. Paired only. */
 export async function startCloudHandoff(
   taskId: string,
-  options: { prompt: string; push: boolean },
+  options: { prompt: string; push: boolean; commit: boolean },
 ): Promise<void> {
   const token = getPairedToken();
   if (!token) throw new ApiError('Not paired', 401);

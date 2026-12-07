@@ -120,10 +120,22 @@ export interface RemoteMergeReadiness {
 
 /**
  * Whether a task can continue in a claude.ai cloud session, with what the phone's
- * dialog shows: the desktop's default prompt and whether its branch can be pushed first.
+ * dialog shows: the desktop's default prompt, whether its branch can be pushed first,
+ * the uncommitted changes a push would leave behind unless committed, and the link of
+ * the task's last cloud session.
  */
 export type RemoteCloudHandoff =
-  | { available: true; prompt: string; branchName: string; canPush: boolean }
+  | {
+      available: true;
+      prompt: string;
+      branchName: string;
+      canPush: boolean;
+      /** Optional: desktops from before it was added leave it out. */
+      uncommitted?: { count: number; untracked: number; paths: string[] };
+      /** The prompt for each choice about the uncommitted changes; `prompt` is the default one. */
+      prompts?: { committing: string; leavingBehind: string };
+      sessionUrl?: string;
+    }
   | { available: false; reason: string };
 
 /** Metadata attached to a task's remote agent entry. */

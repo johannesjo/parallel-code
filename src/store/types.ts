@@ -366,6 +366,9 @@ export interface Task {
   dockerImage?: string;
   githubUrl?: string;
   prUrl?: string;
+  /** claude.ai session the latest cloud handoff started, read from its terminal.
+   *  Persisted: it is the only way back to that session after a restart. */
+  cloudSessionId?: string;
   superProductivity?: SuperProductivityLink;
   /** Absolute return time for a timed snooze, retained across app restarts. */
   snoozedUntil?: number;
@@ -547,6 +550,8 @@ export interface PersistedTask {
   dockerImage?: string;
   githubUrl?: string;
   prUrl?: string;
+  /** Validated on load. */
+  cloudSessionId?: unknown;
   /** Validated on load. */
   superProductivity?: unknown;
   savedInitialPrompt?: string;
