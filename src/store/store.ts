@@ -334,6 +334,9 @@ export {
   remoteControlStarted,
   runRemoteControl,
   cloudHandoffCommand,
+  cloudHandoffPromptFor,
+  cloudHandoffPromptWithGit,
+  hasUncommittedChanges,
   startCloudSession,
 } from './claude-cloud';
 export { answerCardChange, waitingCardChanges } from './card-config';

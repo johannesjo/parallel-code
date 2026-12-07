@@ -1,6 +1,8 @@
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, expect, it, vi } from 'vitest';
+import { IPC } from '../../electron/ipc/channels';
+import { invoke } from '../lib/ipc';
 import { pushTask, startCloudSession } from '../store/store';
 import type { Task } from '../store/types';
 import { CloudHandoffDialog } from './CloudHandoffDialog';
@@ -62,7 +64,7 @@ afterEach(() => {
 it('names the task, since the cloud session has no conversation', () => {
   openDialog();
   expect(document.querySelector('textarea')?.value).toBe(
-    'Continue this task: Fix login on Safari\nThe branch has the work so far.',
+    'Continue this task: Fix login on Safari\n\nThe branch has the work so far.',
   );
 });
 
@@ -124,4 +126,27 @@ it('does not let a push from a cancelled attempt start the reopened one', async 
   await flush();
   expect(startCloudSession).not.toHaveBeenCalled();
   expect(document.querySelector('textarea')).not.toBeNull();
+});
+
+it('commits uncommitted changes as a WIP commit before pushing', async () => {
+  const calls: string[] = [];
+  vi.mocked(invoke).mockImplementation((channel: string) => {
+    calls.push(channel);
+    return Promise.resolve(
+      channel === IPC.GetWorktreeStatus ? { has_uncommitted_changes: true } : [],
+    );
+  });
+  vi.mocked(pushTask).mockImplementation(() => {
+    calls.push('push');
+    return Promise.resolve();
+  });
+  openDialog();
+  await flush();
+  expect(document.body.textContent).toContain('WIP commit');
+  button('Start cloud session')?.click();
+  await flush();
+  expect(calls.indexOf(IPC.CommitAll)).toBeGreaterThan(-1);
+  expect(calls.indexOf(IPC.CommitAll)).toBeLessThan(calls.indexOf('push'));
+  expect(startCloudSession).toHaveBeenCalledTimes(1);
+  vi.mocked(invoke).mockImplementation(async () => ({}));
 });

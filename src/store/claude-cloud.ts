@@ -1,13 +1,18 @@
 /** Task actions that reach claude.ai: Remote Control for the running agent, and a cloud handoff. */
 
+import { IPC } from '../../electron/ipc/channels';
 import type { RemoteCloudHandoff } from '../../electron/remote/protocol';
+import type { ChangedFile, CommitInfo, WorktreeStatus } from '../ipc/types';
 import {
-  cloudHandoffPrompt,
+  buildCloudHandoffPrompt,
+  type CloudHandoffInput,
   cloudLaunchArgs,
   isClaudeCommand,
   remoteControlCommand,
 } from '../lib/claude-cloud';
-import { Channel } from '../lib/ipc';
+import { Channel, invoke } from '../lib/ipc';
+import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
+import { warn as logWarn } from '../lib/log';
 import { isAgentChat } from './agent-chat';
 import { setStore, store } from './core';
 import { pushTask, spawnProgramForTask, typeIntoAgent } from './tasks';
@@ -96,6 +101,69 @@ export function startCloudSession(taskId: string, prompt: string): void {
   });
 }
 
+/** What a handoff prompt can say about the task without asking git. */
+function taskHandoffInput(task: Task): CloudHandoffInput {
+  const history = (task.promptHistory ?? []).map((entry) => entry.text);
+  const goal = task.savedInitialPrompt ?? task.initialPrompt ?? history[0];
+  return {
+    taskName: task.name,
+    goal,
+    recentPrompts: history.length ? history : task.lastPrompt ? [task.lastPrompt] : [],
+    baseBranch: task.baseBranch,
+  };
+}
+
+/** The handoff prompt from the task alone; the phone has no git facts to wait for. */
+export function cloudHandoffPromptFor(task: Task): string {
+  return buildCloudHandoffPrompt(taskHandoffInput(task));
+}
+
+/** Whether the task's worktree has changes that are not committed, so a cloud clone lacks them. */
+export async function hasUncommittedChanges(task: Task): Promise<boolean> {
+  const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
+    worktreePath: task.worktreePath,
+    baseBranch: task.baseBranch,
+    forTaskClose: true,
+  }).catch((err: unknown) => {
+    logWarn('claude-cloud', 'Worktree status for the cloud handoff failed', { err: String(err) });
+    return undefined;
+  });
+  return status?.has_uncommitted_changes === true;
+}
+
+/**
+ * The handoff prompt with the branch's commits and changed files. Each fact that
+ * cannot be read is left out, so a git failure never blocks the handoff.
+ */
+export async function cloudHandoffPromptWithGit(
+  task: Task,
+  options: { uncommitted: boolean },
+): Promise<string> {
+  const baseBranch = getTaskDiffBaseBranch(task.gitIsolation, task.baseBranch);
+  const [commits, files] = await Promise.all([
+    task.gitIsolation === 'worktree'
+      ? invoke<CommitInfo[]>(IPC.GetBranchCommits, {
+          worktreePath: task.worktreePath,
+          baseBranch,
+        }).catch(() => [] as CommitInfo[])
+      : Promise.resolve([] as CommitInfo[]),
+    invoke<ChangedFile[]>(IPC.GetChangedFiles, {
+      worktreePath: task.worktreePath,
+      baseBranch,
+    }).catch(() => [] as ChangedFile[]),
+  ]);
+  return buildCloudHandoffPrompt({
+    ...taskHandoffInput(task),
+    commitSubjects: (Array.isArray(commits) ? commits : []).map((c) => c.message),
+    files: (Array.isArray(files) ? files : []).map((f) => ({
+      path: f.path,
+      added: f.lines_added,
+      removed: f.lines_removed,
+    })),
+    uncommitted: options.uncommitted,
+  });
+}
+
 /** Whether a phone may hand the task to the cloud, with what its dialog shows. */
 export function cloudHandoffForMobile(taskId: string): RemoteCloudHandoff {
   const task = store.tasks[taskId];
@@ -107,7 +175,7 @@ export function cloudHandoffForMobile(taskId: string): RemoteCloudHandoff {
     };
   return {
     available: true,
-    prompt: cloudHandoffPrompt(task.name),
+    prompt: cloudHandoffPromptFor(task),
     branchName: task.branchName,
     canPush: task.gitIsolation === 'worktree',
   };

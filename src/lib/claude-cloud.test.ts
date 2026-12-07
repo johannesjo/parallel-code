@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { cloudLaunchArgs, isClaudeCommand, remoteControlCommand } from './claude-cloud';
+import {
+  buildCloudHandoffPrompt,
+  cloudLaunchArgs,
+  isClaudeCommand,
+  remoteControlCommand,
+} from './claude-cloud';
 
 describe('isClaudeCommand', () => {
   it('matches the claude CLI by name or path', () => {
@@ -45,5 +50,44 @@ describe('cloudLaunchArgs', () => {
 
   it('keeps a prompt that starts with a dash from being read as a flag', () => {
     expect(cloudLaunchArgs('-v is broken')).toEqual(['--cloud=-v is broken']);
+  });
+});
+
+describe('buildCloudHandoffPrompt', () => {
+  it('names only the task when nothing else is known', () => {
+    expect(buildCloudHandoffPrompt({ taskName: ' Fix login ' })).toBe(
+      'Continue this task: Fix login\n\nThe branch has the work so far.',
+    );
+  });
+
+  it('carries the goal, recent instructions and branch state', () => {
+    const prompt = buildCloudHandoffPrompt({
+      taskName: 'Fix login',
+      goal: 'Make login work with SSO',
+      recentPrompts: ['Make login work with SSO', 'also add a test', 'run the linter'],
+      baseBranch: 'main',
+      commitSubjects: ['feat: sso'],
+      files: [{ path: 'src/login.ts', added: 10, removed: 2 }],
+      uncommitted: true,
+    });
+    expect(prompt).toContain('## Goal\nMake login work with SSO');
+    expect(prompt).toContain('- also add a test\n- run the linter');
+    expect(prompt).not.toMatch(/- Make login work with SSO/);
+    expect(prompt).toContain('(base: main)');
+    expect(prompt).toContain('- src/login.ts (+10 -2)');
+    expect(prompt).toContain('not committed');
+  });
+
+  it('caps listed files and total length', () => {
+    const files = Array.from({ length: 30 }, (_, i) => ({
+      path: `f${i}.ts`,
+      added: 1,
+      removed: 0,
+    }));
+    const prompt = buildCloudHandoffPrompt({ taskName: 't', files });
+    expect(prompt).toContain('… and 10 more');
+    expect(buildCloudHandoffPrompt({ taskName: 't', goal: 'x'.repeat(20000) }).length).toBeLessThan(
+      6100,
+    );
   });
 });

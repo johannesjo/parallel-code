@@ -118,7 +118,7 @@ describe('cloud handoff from a phone', () => {
     setup({ task: { branchName: 'task/fix-login', gitIsolation: 'worktree' } });
     expect(cloudHandoffForMobile('task-1')).toEqual({
       available: true,
-      prompt: 'Continue this task: Fix login\nThe branch has the work so far.',
+      prompt: 'Continue this task: Fix login\n\nThe branch has the work so far.',
       branchName: 'task/fix-login',
       canPush: true,
     });
