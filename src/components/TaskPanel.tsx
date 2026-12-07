@@ -612,7 +612,15 @@ function TaskPanelBody(props: TaskPanelProps) {
       if (!hidden) return;
       const panel = store.focusedPanel[props.task.id];
       if (!panel || !isSideColumnPanel(panel)) return;
-      if (props.isActive) {
+      // Move keyboard focus only when this task holds it: a click on the pill
+      // (inside the task), or focus dropped to the page because its pane just
+      // left the layout. Focus elsewhere, such as the sidebar, stays put.
+      const active = document.activeElement;
+      const holdsFocus =
+        !active ||
+        active === document.body ||
+        (active instanceof Node && mainRef?.contains(active));
+      if (props.isActive && holdsFocus) {
         setTaskFocusedPanel(props.task.id, 'ai-terminal');
       } else {
         recordTaskFocusedPanel(props.task.id, 'ai-terminal');

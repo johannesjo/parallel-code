@@ -1415,6 +1415,47 @@ it('moves focus out of the hidden side column when the task widens into the spli
   }
 });
 
+it('leaves keyboard focus outside the task when it widens into the split with the column hidden', () => {
+  const observers: ResizeObserverCallback[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        observers.push(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+  const sidebarButton = document.createElement('button');
+  try {
+    toggleFocusMode(true);
+    setTaskSideCollapsed(true);
+    mountEmptyTask();
+    setTaskFocusedPanel('task', 'notes');
+    // The user has moved keyboard focus to the sidebar.
+    document.body.append(sidebarButton);
+    sidebarButton.focus();
+    vi.mocked(setTaskFocusedPanel).mockClear();
+    vi.mocked(recordTaskFocusedPanel).mockClear();
+
+    width.mockReturnValue(1200);
+    for (const notify of observers) {
+      notify([{ contentRect: { width: 1200 } } as ResizeObserverEntry], {} as ResizeObserver);
+    }
+    expect(store.focusedPanel.task).toBe('ai-terminal');
+    expect(recordTaskFocusedPanel).toHaveBeenCalledWith('task', 'ai-terminal');
+    expect(setTaskFocusedPanel).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(sidebarButton);
+  } finally {
+    sidebarButton.remove();
+    width.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('preserves commit rows on unchanged polls and updates changed messages, order and length', async () => {
   vi.useFakeTimers();
   let commits: CommitInfo[] = [
