@@ -1783,13 +1783,15 @@ export function initMCPListeners(): () => void {
         });
       } else {
         // Fresh staging or re-stage after user's edited send — reset to clean state
-        // so the notification text appears and auto-fire can trigger.
+        // so the notification text appears and auto-fire can trigger. setStore
+        // merges into the old object, so the held count is cleared explicitly.
         setStore('tasks', evt.coordinatorTaskId, 'stagedNotification', {
           batchId: evt.batchId,
           notificationIds: evt.notificationIds,
           text: evt.text,
           autoFireAt: evt.autoFireAt,
           userEdited: false,
+          hiddenCompletionCount: undefined,
         });
       }
     }),
