@@ -1,6 +1,6 @@
 # Project memory, library and coordinator plan
 
-Status: Being built. Done: step 0 (merge-tree fix), step 1 (Library), step 2 (overlap hints), step 3 (project memory), step 4 (project coordinator, two parts deferred), step 5 (scheduled runs). Phase 1 is built. Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
+Status: Being built. Phase 1 is built: step 0 (merge-tree fix), step 1 (Library), step 2 (overlap hints), step 3 (project memory), step 4 (project coordinator), step 5 (scheduled runs). Phase 2 is being built from the **Phase 2 build plan** below. Written 2026-12-07; revised after two reviews against the code, a survey of prior art and a comparison with Claude Projects (see **Prior art**, **Phase 2** and **Review log**). A visual explainer of the same plan is in [projects-plan.html](projects-plan.html).
 
 Claude's redesigned Projects (beta since 2026-09-17) makes a project the unit of work: one coordinator chat routes work to parallel threads, every thread reads and writes one shared project memory, a Library keeps files and everything the threads produce, and projects can run scheduled tasks. Parallel Code already isolates work per task, sorts tasks by what they need on the Board, lets agents create tasks over MCP and keeps a project plan in `KANBAN.md`. What it lacks is anything that outlives a single task.
 
@@ -480,6 +480,63 @@ Tests: unit for the brief (follows the helper, includes memory, holds no termina
 | Two drivers on one task                 | Handover only by the user, with a label and **Take back**        |
 | A new path for prompt injection         | Only followed tasks; asking before handing over unattended tasks |
 | Only agents with the app's MCP tools    | Phase 1 features keep working with every agent                   |
+
+## Phase 2 build plan
+
+Written 2026-12-08 against the code as phase 1 left it. Phase 2 is built in the order below, one commit per step, each with its tests. The three parts phase 1 deferred (**Confirm tasks before they start**, the coordinator's read-only overlap query, restoring an archived memory entry) are built here too, with the layer they belong to.
+
+### Where Project chat's settings live
+
+One place: a **⋯** menu in Project chat's own header, beside its title. **Send task reports automatically**, **Keep Project chat running** and **Confirm tasks before they start** are ticks there; **Fresh Project chat…** and **Plan a goal…** are actions. They are per project and saved with the project (`Project.projectChat`), like `memoryInPrompts`. The project settings dialog stays about the repository.
+
+### Step 1: Project chat first
+
+- `Project.projectChat.closed` (stored only when true). Plan opens with Project chat unless the user closed it there; the toggle in Plan's heading is renamed **Project chat** and only opens or closes it. Planning a goal, which prefilled the planning prompt on every open, moves to **Plan a goal…** in the chat's menu and the empty board's **Create and plan with Project chat**.
+- The board's side panel (a task or a draft) still takes the chat's place while open, but that is not the user closing it: the chat comes back when the side panel closes. Only the toggle, the close button and the scrim record a close.
+- **Open Project chat** in the project menu opens Plan with the chat and focuses its prompt box; a new global shortcut (**Toggle Project chat**, ⌘/Ctrl+Shift+Y) does the same for the current project, and closes the chat when Plan already shows it.
+- Opening Plan therefore starts the planning agent's CLI when it is not running. Nothing is sent, so no turn is paid for; the comment in `createAgentPaneState` that forbade this changes with it.
+
+### Step 2: Memory index, "remember that…", restoring entries
+
+- `MEMORY_LIMITS.activeBytes` rises to 64 KB (what may be stored); `MEMORY_LIMITS.promptBytes` (8 KB) is what a first prompt carries in full. `memoryPromptBlock(entries, { tools })`:
+  - Within 8 KB: every entry in full, as in phase 1.
+  - Past it, with the app's MCP tools (`agent.canvasTools`, set when the session spawned; always for coordinator sub-tasks): constraints in full, newest first, while they fit in 8 KB, then one line per remaining entry, `- (kind) summary [mem_…]`, and a line saying `memory_read` with `ids` returns the full text.
+  - Past it, without the tools: constraints, then the other entries, each newest first, in full while they fit; the rest is left out.
+- `memory_read { ids? }` returns those entries only. Ids are looked up in the task's own project, so another project's id reads as not found; withheld, proposed and archived entries are never returned.
+- The Memory page's meter reads against 64 KB and, past 8 KB, says what new tasks get instead of everything.
+- **"Remember that…"**: a message the user sends by hand from the app's own prompt box (the task prompt box, Project chat's included, and the chat composer) that starts with "remember that" or "remember:" saves the rest as an active entry with source user, kind `constraint` when it says always, never, must, do not or only, else `fact`. A quiet notice confirms it with **Undo**, which removes the entry (a new `remove` change, allowed only for an active entry the user wrote that nothing replaced). The message is sent either way. A text the checks refuse, or a full memory, is reported and not saved. Auto-sent prompts, agents' text and the phone do not count.
+- **Restore** on an archived entry makes it active again, re-checking the cap and recording the current base head.
+
+### Step 3: Send to Project chat
+
+- `src/store/project-chat.ts` holds `sendToProjectChat(projectId, text, kind)`, modelled on `sendToDocumentAgent`: sent at once when Project chat is running and looks idle; held as its waiting instruction (`initialPrompt`, which the prompt box sends when the agent is ready) while it works; kept back while the prompt box holds a draft, a prefilled prompt or another waiting instruction. "Running" means its terminal is mounted and its session spawned; a session nothing renders cannot be read for readiness, so it counts as not running.
+- What cannot go out waits in a per-project **outbox**, persisted with app state and flushed oldest first whenever Project chat becomes able to take one. A newer report batch replaces an older one still waiting. Plan's heading shows a plain count beside the toggle ("Project chat · 2 waiting"), and the chat's header lists what waits with **Discard**.
+- **Task reports.** For tasks Project chat follows (`coordinatorFollows`), the renderer watches the Board state and records a report when a task finishes a turn (working → idle or ready), starts waiting on the user, exits, or opens a Finish request; plus the user's own answers to its proposals (started, dismissed) and hand-overs. A task reported idle is not reported idle again until it works again. Reports gather for 30 seconds per project, newest state per task, then become one batch: name, Board lane, state, PR link, the completion report's first sentence and the number of loose ends. Names and summaries are cleaned with the memory text checks, quoted, and the batch says they were written by the tasks' agents.
+- By default a batch is **staged**: it shows above Project chat's prompt box as "Task reports (2)" with **Send**, **Edit** (moves the text into the prompt box) and **Dismiss**, and Plan's heading counts it. A newer batch merges into a staged one that was not edited. With **Send task reports automatically**, batches go through `sendToProjectChat`.
+- **Scheduled prompts to Project chat.** A schedule gains `target: 'task' | 'project-chat'` (default task). A Project chat run hands its expanded prompt to `sendToProjectChat`, headed with the schedule's name; agent, permissions and Close if nothing changed do not apply and are hidden. The confirmation says the prompt goes to Project chat, which may start tasks, and waits in the outbox while Project chat is not running. A run is skipped while the previous run of the same schedule still waits. The target is part of the confirmed fingerprint.
+
+### Step 4: Project chat keeps running
+
+- A `ProjectChatHost` in the app root owns every project's Project chat terminal. Plan's chat pane only offers it a slot (`setProjectChatSlot`); the host renders the terminal into that slot, or, with **Keep Project chat running** on, into an off-screen container, or nowhere. One owner means the pane and the hidden copy can never mount the same session twice; moving between them remounts the terminal, which re-attaches to the running session as navigating away and back does today.
+- With the setting on, the host creates the planning agent's task once the agent list has loaded, so the CLI starts at launch. When its session exits, the host restarts it after a backoff (5 s, 30 s, 2 min, then 10 min; reset after 10 minutes of uptime). A restart resumes the conversation, except after a resume that exited again within 30 seconds, which starts fresh. Turning the setting off stops the restarts and unmounts the hidden terminal; the session itself is left alone, as leaving Plan leaves it today.
+- **Fresh Project chat…** asks first, then ends the session and starts a new one whose first prompt is a brief built from app state: the tasks it follows with their lane and state (the data of `list_created_tasks`, proposals included), the served memory block, the outbox and staged reports it has not seen, and a pointer to `KANBAN.md`. The brief ends by asking it to wait for the user. It is refused while the prompt box holds a draft or the terminal has unsent input, as **Implement in fresh session** is.
+
+### Step 5: Hand-over, confirmation, overlap for Project chat
+
+- **Hand to Project chat** in a task's menu (right-click on its card or row): sets `Task.handedToTaskId` to the planning agent's task, persisted and sent to the main process with a new `handOver` delegation action; `coordinatorFollows` accepts `createdByTaskId` or `handedToTaskId`. Top-level tasks only, not sub-tasks or page agents. A task that skips permissions asks first. The task header shows a plain "Project chat" label for every task it follows, and the delegation panel's Project chat section offers **Take back** for handed tasks beside **Stop coordinator messages**. Handing over and taking back are reported to Project chat. Handed tasks do not count against the creator cap. `list_created_tasks` says how each task came to be followed (`createdBy: 'project-chat' | 'user'`).
+- **Confirm tasks before they start**: with the tick on (pushed to the main process with the project's delegation policy), Project chat's `create_task` answers `awaiting_approval` with a proposal id instead of starting a task. The renderer keeps the proposal as a suggestion on the planning agent's task and shows it as a card above Project chat's prompt box with **Start**, **Edit first**, **Dismiss**, and **Start all** when there are several. A task started from a card is created like one Project chat started directly, with its `createdByTaskId`; a repeated request id returns the same proposal. `list_created_tasks` lists proposals still waiting.
+- **`merge_impact { taskId }`** for Project chat: for a task it follows, which other open tasks of the project merging it would newly break, as the Finish dialog's overlap check answers it. The renderer picks the candidates as it does for the dialog; the main process validates them and runs the same check.
+- **Cards for created tasks**: `create_task` takes an optional `card` (a card title on `KANBAN.md`); a created worktree task is linked to that card, and the board moves it to In progress, as a task started from the card would be.
+
+### Step 6: Project chat on the phone
+
+Built last, once the desktop layers work. A paired phone gets each project's Project chat as a pinned entry above its tasks, with the terminal text it already shows for tasks and a message box. Messages go through a new route that reaches only Project chat and hands the text to `sendToProjectChat`, so the phone follows the same rules: never over a draft, held while it works, outboxed while it is not running. Mobile (unpaired) tokens are refused, as they are for prompts today.
+
+### Choices made
+
+- **Project instructions in the app: not built.** `AGENTS.md` and `CLAUDE.md` are where instructions live, and **Copy as guidance** is the path for memory that proves durable.
+- **Who writes memory:** unchanged; agents propose, the user accepts, and only the user's own "remember that…" skips review.
+- **Merge-order suggestions:** none from the app. Project chat can call `merge_impact` and suggest an order itself; the user decides.
 
 ## Open questions
 
