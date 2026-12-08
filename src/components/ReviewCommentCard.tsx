@@ -102,7 +102,11 @@ export function ReviewCommentCard(props: ReviewCommentCardProps) {
                 e.preventDefault();
                 saveEdit();
               }
-              if (e.key === 'Escape') cancelEdit();
+              if (e.key === 'Escape') {
+                // Handled here: the viewer's dialog closes on an Escape nobody took.
+                e.preventDefault();
+                cancelEdit();
+              }
             }}
             onBlur={saveEdit}
             style={{

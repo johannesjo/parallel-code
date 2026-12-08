@@ -129,7 +129,11 @@ function SidebarAnnotationItem(props: {
                 e.preventDefault();
                 saveEdit();
               }
-              if (e.key === 'Escape') setEditing(false);
+              if (e.key === 'Escape') {
+                // Handled here: the viewer's dialog closes on an Escape nobody took.
+                e.preventDefault();
+                setEditing(false);
+              }
             }}
             onBlur={saveEdit}
             style={{
