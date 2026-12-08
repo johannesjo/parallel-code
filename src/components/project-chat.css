@@ -9,7 +9,7 @@
   flex-direction: column;
 }
 
-/* The project page beside its Project chat, or above it in a narrow window. */
+/* The project page with its Project chat on the left, or the page above its chat in a narrow window. */
 .project-page-split {
   display: flex;
   flex: 1;
@@ -27,9 +27,13 @@
   flex-shrink: 1 !important;
 }
 
-/* Stacked, the chat is divided from the page at its top, not its side. */
-.project-page-split.stacked .github-agent {
+/* Side by side, the chat sits on the left, so its divider is on its right
+   edge; stacked, it is divided from the page at its top instead. */
+.project-page-split .github-agent {
   border-left: none;
+}
+.project-page-split:not(.stacked) .github-agent {
+  border-right: 1px solid var(--border);
 }
 
 .project-page-split.stacked .resize-handle-v {

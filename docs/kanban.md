@@ -94,7 +94,7 @@ Plan opens with **Project chat** beside the board: the project's own agent, a
 separate hidden session (not the GitHub page's) in the project checkout. It
 edits `KANBAN.md` directly, and the plan highlights the cards that changed; it
 can also start tasks and follow up on the ones it started. A code project's
-page (Overview, History, Schedules, Memory) shows the same chat beside it,
+page (Overview, History, Schedules, Memory) shows the same chat on its left,
 always open, or below it in a narrow window. Opening Plan or the project page
 starts its CLI but sends nothing.
 

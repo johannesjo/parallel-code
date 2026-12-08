@@ -12,7 +12,7 @@ const ALWAYS_OPEN: AgentPaneState = { open: () => true, setOpen: () => undefined
 const STACK_BELOW_PX = 780;
 
 /**
- * The project page beside its Project chat. Side by side, the chat's column
+ * The project page with its Project chat on the left. Side by side, the chat's column
  * shares Plan's saved width, so moving between the two pages leaves it where
  * it was. Stacked, its height is saved on its own, so it leaves that width be.
  */
@@ -44,13 +44,14 @@ export function ProjectPageSplit(props: { project: Project; page: () => JSX.Elem
   };
   return (
     <div class="project-page-split" classList={{ stacked: stacked() }} ref={shell}>
-      {/* The same children either way, so switching keeps the chat's terminal. */}
+      {/* The same children, only reordered, so switching keeps the chat's terminal.
+          Stacked, the page comes first so its header stays at the top. */}
       <ResizablePanel
         direction={stacked() ? 'vertical' : 'horizontal'}
         persistKey={stacked() ? 'project-page-stacked' : 'kanban-agent'}
         class="github-page"
         absorberIds={['page']}
-        children={[page, chat]}
+        children={stacked() ? [page, chat] : [chat, page]}
       />
     </div>
   );

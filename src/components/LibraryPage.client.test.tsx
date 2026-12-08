@@ -91,9 +91,13 @@ afterEach(() => {
 const rows = () => [...host.querySelectorAll('.library-list li > button')];
 const chatPane = () => host.querySelector('aside[aria-label="Project chat"]');
 
-it("shows Project chat beside a code project's page", () => {
-  expect(host.querySelector('.library-page')).not.toBeNull();
-  expect(chatPane()).not.toBeNull();
+it("shows Project chat to the left of a code project's page", () => {
+  const page = host.querySelector('.library-page');
+  const chat = chatPane();
+  expect(page).not.toBeNull();
+  expect(chat).not.toBeNull();
+  // The chat's column comes first, so it sits left of the page.
+  expect(page && chat?.compareDocumentPosition(page)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
 it('moves Project chat below the page in a narrow window, keeping the same pane', () => {
@@ -119,6 +123,10 @@ it('moves Project chat below the page in a narrow window, keeping the same pane'
   expect(resized).toBeDefined();
   narrow(600);
   expect(host.querySelector('.project-page-split.stacked')).not.toBeNull();
+  // Below the page, so the page's header stays at the top of the window.
+  const page = host.querySelector('.library-page');
+  expect(page && chatPane()?.compareDocumentPosition(page)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  expect(chatPane()).toBe(pane);
   narrow(1000);
   expect(host.querySelector('.project-page-split.stacked')).toBeNull();
   // The same element: the chat's terminal is not remounted by the move.
