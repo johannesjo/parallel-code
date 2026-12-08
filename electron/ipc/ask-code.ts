@@ -8,6 +8,7 @@ import { validateCommand, ENV_BLOCK_LIST } from './pty.js';
 import { loadEnvFile } from './env-file.js';
 import { utf8Text } from './utf8-text.js';
 import { projectAgentEnv } from './project-env.js';
+import { neutralFolder, neutralFolderEnv, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { warn as logWarn } from '../log.js';
 import { defaultCodexEffort, defaultCodexModel, listCodexModels } from './codex-models.js';
 import {
@@ -214,6 +215,12 @@ function askAboutCodeClaude(
   const baseEnv = askCodeEnv(envFile, args.projectId);
   const reads = readsWorktree(args.purpose);
   const login = reads ? reviewLogin(baseEnv) : { args: [], env: baseEnv };
+  // In a folder a Docker agent writes, the settings Claude Code loads there
+  // (hooks, MCP servers, an API key helper) are the agent's to choose. A run
+  // that reads the worktree loads none (--restricted); one that answers from
+  // its prompt alone runs in the app's empty folder instead, with the user's
+  // own settings only.
+  const away = !reads && sandboxedWorktreeOf(cwd) !== null;
 
   const proc = spawn(
     'claude',
@@ -240,6 +247,7 @@ function askAboutCodeClaude(
       '--tools',
       reads ? 'Read,Grep,Glob' : '',
       ...(reads ? ['--restricted', '--strict-mcp-config', ...login.args] : []),
+      ...(away ? ['--setting-sources', 'user', '--strict-mcp-config'] : []),
       '--no-session-persistence',
       // A title replaces Claude Code's prompt: appended to it, the repository
       // context there (status, recent commits) leads Haiku to answer a vague
@@ -251,8 +259,8 @@ function askAboutCodeClaude(
       askCodeSystemPrompt(args.purpose),
     ],
     {
-      cwd,
-      env: login.env,
+      cwd: away ? neutralFolder() : cwd,
+      env: away ? { ...login.env, ...neutralFolderEnv() } : login.env,
       stdio: [isStructured ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       windowsHide: consult,
     },
@@ -384,6 +392,11 @@ function asText(value: unknown): string {
  * MCP servers and web search are switched off. shortcut: Codex has no flag for its own shell tool, so the
  * read-only sandbox is the ceiling here — drop the tool itself once the CLI
  * supports it.
+ *
+ * That sandbox lets the shell read any file on this computer, and Codex loads
+ * instructions and runs git where it starts. So in a folder a Docker agent
+ * writes, a run that answers from its prompt alone starts in the app's empty
+ * folder, and one that reads the worktree is refused.
  */
 function askAboutCodeCodex(
   args: AskCodeRequest,
@@ -391,6 +404,12 @@ function askAboutCodeCodex(
   registry: RequestRegistry<ChildProcess>,
 ): void {
   validateCommand('codex');
+  const away = sandboxedWorktreeOf(args.cwd) !== null;
+  if (away && readsWorktree(args.purpose)) {
+    throw new Error(
+      "Codex can read any file on this computer, so it does not read a Docker task's files. Choose Claude Code for this.",
+    );
+  }
   const consult = args.purpose === 'consult';
   // Named even when the reader picked none, so the model shown is the one that runs.
   // A consult runs the model the user's own Codex sessions use.
@@ -417,8 +436,11 @@ function askAboutCodeCodex(
       '-',
     ],
     {
-      cwd: args.cwd,
-      env: askCodeEnv(args.envFile, args.projectId),
+      cwd: away ? neutralFolder() : args.cwd,
+      env: {
+        ...askCodeEnv(args.envFile, args.projectId),
+        ...(away ? neutralFolderEnv() : {}),
+      },
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: consult,
     },

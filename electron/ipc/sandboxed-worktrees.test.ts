@@ -10,8 +10,11 @@ import {
   loadSandboxedWorktrees,
   markSandboxedCheckout,
   markSandboxedWorktree,
+  neutralFolder,
+  neutralFolderEnv,
   sandboxedGitArgs,
   sandboxedGitRun,
+  sandboxedToolEnv,
   sandboxedWorktreeOf,
 } from './sandboxed-worktrees.js';
 
@@ -336,6 +339,57 @@ describe('sandboxedGitArgs', () => {
     expect(sandboxedGitRun(['status'], worktree).env).toEqual(expected);
     expect(sandboxedGitRun(['status'], sub).env).toEqual(expected);
     expect(sandboxedGitRun(['status'], main).env).toBeNull();
+  });
+
+  it('gives a tool that runs git itself the same git dirs, and the settings as environment config', () => {
+    const { main, worktree } = linkedWorktree();
+    markSandboxedWorktree(worktree);
+    const mine = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'Me' };
+    const env = sandboxedToolEnv(worktree, mine) ?? {};
+    expect(env).toMatchObject(sandboxedGitRun(['status'], worktree).env ?? { missing: true });
+    // After the config the environment already holds, which stays as it was.
+    expect(env.GIT_CONFIG_COUNT).toBe(String(1 + SANDBOXED_GIT_CONFIG.length));
+    expect(env).not.toHaveProperty('GIT_CONFIG_KEY_0');
+    const given = SANDBOXED_GIT_CONFIG.map(
+      (_, i) => `${env[`GIT_CONFIG_KEY_${i + 1}`]}=${env[`GIT_CONFIG_VALUE_${i + 1}`]}`,
+    );
+    expect(given).toEqual([...SANDBOXED_GIT_CONFIG]);
+    // git reads them so.
+    const read = execFileSync('git', ['config', '--get', 'core.hooksPath'], {
+      cwd: worktree,
+      env: { ...process.env, ...mine, ...env },
+      encoding: 'utf8',
+    });
+    expect(read.trim()).toBe(os.devNull);
+    expect(sandboxedToolEnv(main, {})).toBeNull();
+    expect(sandboxedToolEnv(path.join(worktree, 'src'), {})).toMatchObject({
+      GIT_WORK_TREE: worktree,
+    });
+  });
+
+  it('refuses a tool where it refuses git', () => {
+    const { worktree } = linkedWorktree();
+    markSandboxedWorktree(worktree);
+    git(worktree, 'init', '-q', '--bare', 'fake');
+    fs.writeFileSync(path.join(worktree, '.git'), 'gitdir: ./fake\n');
+    expect(() => sandboxedToolEnv(worktree, {})).toThrow(/no longer leads/);
+  });
+
+  it("gives tools an empty folder of the app's own, above which git does not look", () => {
+    const folder = neutralFolder();
+    const dataFolder = path.dirname(journal);
+    expect(path.dirname(folder)).toBe(dataFolder);
+    expect(fs.readdirSync(folder)).toEqual([]);
+    expect(neutralFolderEnv()).toEqual({ GIT_CEILING_DIRECTORIES: dataFolder });
+    git(dataFolder, 'init', '-q');
+    expect(git(folder, 'rev-parse', '--show-toplevel').trim()).toBe(dataFolder);
+    expect(() =>
+      execFileSync('git', ['rev-parse', '--show-toplevel'], {
+        cwd: folder,
+        env: { ...process.env, ...neutralFolderEnv() },
+        stdio: 'pipe',
+      }),
+    ).toThrow(/not a git repository/);
   });
 
   it('keeps what it found when a worktree is marked again', () => {

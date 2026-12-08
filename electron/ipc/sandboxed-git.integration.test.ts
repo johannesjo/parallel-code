@@ -12,6 +12,8 @@ import {
   mergeTask,
   rebaseTask,
 } from './git.js';
+import { createPullRequest } from '../github/create-pull-request.js';
+import { runGh } from '../github/gh.js';
 import { exec, execFileSync as execFileSyncInRunner, spawnGit } from './git-exec.js';
 import { createWorktree } from './git-worktree.js';
 import { findNestedRepos, getChangedFilesWithNested } from './nested-repos.js';
@@ -20,7 +22,9 @@ import {
   loadSandboxedWorktrees,
   markSandboxedCheckout,
   markSandboxedWorktree,
+  neutralFolder,
   sandboxedGitRun,
+  sandboxedToolEnv,
   sandboxedWorktreeOf,
 } from './sandboxed-worktrees.js';
 
@@ -308,6 +312,81 @@ describe.skipIf(process.platform === 'win32')('git in a worktree a container can
     // Proof the setup bites: without the environment git follows the new pointer.
     execFileSync('git', run.args, { cwd: worktree, stdio: 'ignore' });
     expect(fs.readFileSync(log, 'utf8')).toContain('redirected');
+  });
+
+  /**
+   * A `gh` on PATH that runs git as gh does: 2.89 reads remotes and config;
+   * 2.45's `pr create` also asks `git status`. `pr create` records its
+   * arguments and folder; anything else reports the git dir its git found.
+   */
+  async function withFakeGh<T>(run: (record: string) => Promise<T>): Promise<T> {
+    const bin = tempDir();
+    const record = path.join(bin, 'gh.log');
+    fs.writeFileSync(
+      path.join(bin, 'gh'),
+      [
+        '#!/bin/sh',
+        `log=${record}`,
+        'git remote -v >/dev/null 2>&1',
+        "git config --get-regexp '^remote\\..*\\.gh-resolved$' >/dev/null 2>&1",
+        'case "$1 $2" in',
+        `  "repo view") echo '{"nameWithOwner":"acme/app","url":"https://github.com/acme/app"}' ;;`,
+        '  "pr create") cat >/dev/null; git status --porcelain >/dev/null 2>&1',
+        '    echo "$@" >> "$log"; pwd >> "$log"; echo https://github.com/acme/app/pull/7 ;;',
+        // As an agent could just after the check: point .git elsewhere while gh's git runs.
+        '  *) saved=$(cat .git); echo "gitdir: /nonexistent" > .git',
+        '    git status --porcelain >/dev/null 2>&1; git rev-parse --absolute-git-dir',
+        '    printf "%s\\n" "$saved" > .git ;;',
+        'esac',
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    const saved = process.env.PATH;
+    process.env.PATH = `${bin}${path.delimiter}${saved ?? ''}`;
+    try {
+      return await run(record);
+    } finally {
+      process.env.PATH = saved;
+    }
+  }
+
+  it("hands gh's git the recorded git dir and the settings, which a submodule's git also gets", async () => {
+    const { worktree, ran } = plantedWorktree();
+    markSandboxedWorktree(worktree);
+    const recorded = sandboxedToolEnv(worktree, process.env)?.GIT_DIR;
+    await withFakeGh(async () => {
+      expect((await runGh(['api', 'user'], worktree)).trim()).toBe(recorded);
+      const viaExec = await exec('gh', ['api', 'user'], { cwd: worktree });
+      expect(viaExec.stdout.trim()).toBe(recorded);
+    });
+    // git passed the settings on to the submodule's git: neither its fsmonitor nor its hooks
+    // ran. A plain `git status` still asks the submodule `.gitmodules` points it into, and so
+    // runs its filter; only a command-line option prevents that, which is why
+    // `gh pr create`, which runs one in gh 2.45, runs from an empty folder instead.
+    expect(ran()).not.toContain('fsmonitor');
+    expect(ran()).not.toContain('submodule-hook');
+    expect(ran()).toContain('filter');
+  });
+
+  it('opens a PR from a marked worktree with gh in an empty folder, told the repository', async () => {
+    const { worktree, ran } = plantedWorktree();
+    markSandboxedWorktree(worktree);
+    const created = await withFakeGh(async (record) => {
+      const result = await createPullRequest({
+        worktreePath: worktree,
+        head: 'task/x',
+        base: 'main',
+        title: 'Work',
+        body: 'Body',
+        draft: false,
+      });
+      return { result, record: fs.readFileSync(record, 'utf8').split('\n') };
+    });
+    expect(created.result).toEqual({ url: 'https://github.com/acme/app/pull/7', existed: false });
+    expect(created.record[0]).toContain('pr create --repo=github.com/acme/app --head task/x');
+    expect(created.record[1]).toBe(neutralFolder());
+    // gh's `git status` found no repository there, so nothing the agent planted ran.
+    expect(ran()).toEqual([]);
   });
 
   it('runs git in a subfolder of a marked worktree with the recorded git dirs', async () => {

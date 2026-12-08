@@ -3,7 +3,8 @@
 // agent could write, they add the options that keep git from running anything
 // the agent planted, give git the git dirs the worktree had before the agent
 // ran, and refuse when the worktree no longer leads to them (see
-// sandboxed-worktrees.ts).
+// sandboxed-worktrees.ts). gh, which runs git there itself, gets the same git
+// dirs and settings through its environment.
 
 import {
   execFile,
@@ -15,7 +16,7 @@ import {
 import { fileURLToPath } from 'url';
 import { promisify } from 'util';
 import { debug as logDebug } from '../log.js';
-import { sandboxedGitRun } from './sandboxed-worktrees.js';
+import { sandboxedGitRun, sandboxedToolEnv } from './sandboxed-worktrees.js';
 
 const _exec = promisify(execFile);
 
@@ -26,20 +27,31 @@ function cwdOf(options: unknown): string | undefined {
   return cwd instanceof URL ? fileURLToPath(cwd) : undefined;
 }
 
+/** The environment `options` set, or the app's when they set none. */
+function envOf(options: unknown): NodeJS.ProcessEnv {
+  const given: { env?: unknown } = typeof options === 'object' && options !== null ? options : {};
+  return typeof given.env === 'object' && given.env !== null
+    ? (given.env as NodeJS.ProcessEnv)
+    : process.env;
+}
+
 /** `options` with `env` added to its environment, or to the app's when it sets none. */
 function withEnv(options: unknown, env: Record<string, string>): object {
-  const given: { env?: unknown } = typeof options === 'object' && options !== null ? options : {};
-  const base = typeof given.env === 'object' && given.env !== null ? given.env : process.env;
-  return { ...given, env: { ...base, ...env } };
+  const given = typeof options === 'object' && options !== null ? options : {};
+  return { ...given, env: { ...envOf(options), ...env } };
 }
 
 /**
  * The arguments and options to run `cmd` with. A git command is traced (a
  * `debug` entry under category `git`, so verbose logs can reconstruct the
- * command stream) and hardened when it runs in a sandboxed worktree; that may
- * throw.
+ * command stream) and hardened when it runs in a sandboxed worktree, as is the
+ * git gh runs there; that may throw.
  */
 function prepare<O>(cmd: string, args: string[], options: O): [string[], O | object] {
+  if (cmd === 'gh') {
+    const env = sandboxedToolEnv(cwdOf(options) ?? process.cwd(), envOf(options));
+    return [args, env ? withEnv(options, env) : options];
+  }
   if (cmd !== 'git') return [args, options];
   logDebug('git', args.join(' '));
   const run = sandboxedGitRun(args, cwdOf(options));

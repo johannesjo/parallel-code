@@ -6,6 +6,7 @@
 import { execFile } from 'child_process';
 import { existsSync } from 'fs';
 import { promisify } from 'util';
+import { sandboxedToolEnv } from '../ipc/sandboxed-worktrees.js';
 import type { PrMergeable } from '../ipc/shared-types.js';
 
 const exec = promisify(execFile);
@@ -13,11 +14,27 @@ const exec = promisify(execFile);
 const GH_TIMEOUT_MS = 30_000;
 const GH_MAX_BUFFER = 8 * 1024 * 1024;
 
+/**
+ * The environment gh runs with: the app's and `extra`. gh runs git in its
+ * working folder to find the repository, and in a folder a Docker agent
+ * writes, that git gets the git dirs and settings the app's own git gets.
+ */
+function ghEnv(cwd: string | undefined, extra?: Record<string, string>): NodeJS.ProcessEnv {
+  const sandboxed = cwd === undefined ? null : sandboxedToolEnv(cwd, process.env);
+  return { ...process.env, ...sandboxed, ...extra };
+}
+
 /** Runs `gh` and returns stdout. Failures throw with a user-facing message. */
-export async function runGh(args: string[], cwd?: string, input?: string): Promise<string> {
+export async function runGh(
+  args: string[],
+  cwd?: string,
+  input?: string,
+  env?: Record<string, string>,
+): Promise<string> {
   try {
     const pending = exec('gh', args, {
       cwd,
+      env: ghEnv(cwd, env),
       timeout: GH_TIMEOUT_MS,
       maxBuffer: GH_MAX_BUFFER,
     });

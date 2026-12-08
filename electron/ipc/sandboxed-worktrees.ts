@@ -60,6 +60,8 @@ interface Mark {
 /** Marked folders, by resolved path. */
 const marked = new Map<string, Mark>();
 let journalPath: string | null = null;
+/** The folder `neutralFolder` made, once it has. */
+let neutral: string | null = null;
 
 const JOURNAL_VERSION = 1;
 
@@ -456,6 +458,7 @@ function dockerFoldersIn(stateJson: string | null): { worktrees: string[]; check
  */
 export function loadSandboxedWorktrees(file: string, savedStateJson: string | null): void {
   journalPath = file;
+  neutral = null;
   marked.clear();
   const listed = readJournal(file);
   const saved = dockerFoldersIn(savedStateJson);
@@ -570,4 +573,66 @@ export function sandboxedGitRun(args: string[], cwd: string | undefined): Sandbo
 /** The arguments `sandboxedGitRun` gives git. */
 export function sandboxedGitArgs(args: string[], cwd: string | undefined): string[] {
   return sandboxedGitRun(args, cwd).args;
+}
+
+/**
+ * The environment for a host tool that runs git itself in `cwd`, such as gh,
+ * or null outside marked folders. In one, the tool's git gets the git dirs and
+ * work tree the folder had when it was marked. It also gets the settings
+ * `SANDBOXED_GIT_CONFIG` holds, as environment config after any `env` sets;
+ * git passes those on to the git it runs in a submodule, the git dirs it does
+ * not. That leaves a plain `git status` asking a submodule about its files
+ * when `.gitmodules` says to, which only a command-line option prevents: run a
+ * tool that may do that in `neutralFolder()` instead. Throws as
+ * `sandboxedGitRun` does. The git dirs follow every git the tool runs, so it
+ * must not run git in another repository.
+ */
+export function sandboxedToolEnv(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): Record<string, string> | null {
+  if (marked.size === 0) return null;
+  const place = locate(cwd);
+  if (!place) return null;
+  const git = trustedGitDirsFor(place);
+  const given = env.GIT_CONFIG_COUNT ?? '';
+  const first = /^\d+$/.test(given) ? Number(given) : 0;
+  const config: Record<string, string> = {};
+  SANDBOXED_GIT_CONFIG.forEach((setting, i) => {
+    const eq = setting.indexOf('=');
+    config[`GIT_CONFIG_KEY_${first + i}`] = setting.slice(0, eq);
+    config[`GIT_CONFIG_VALUE_${first + i}`] = setting.slice(eq + 1);
+  });
+  return {
+    GIT_DIR: git.gitDir,
+    GIT_COMMON_DIR: git.commonDir,
+    GIT_WORK_TREE: git.workTree,
+    ...config,
+    GIT_CONFIG_COUNT: String(first + SANDBOXED_GIT_CONFIG.length),
+  };
+}
+
+/**
+ * An empty folder of the app's own, for a host tool to run in instead of a
+ * marked folder it does not need to read: there it finds no repository, and
+ * none of the settings, hooks or instructions the agent may have written. It
+ * sits beside the journal in the app's data folder, where no other user can
+ * plant any either. Run the tool with `neutralFolderEnv()` too.
+ */
+export function neutralFolder(): string {
+  if (neutral && fs.existsSync(neutral)) return neutral;
+  neutral = journalPath
+    ? path.join(path.dirname(journalPath), 'helper-cwd')
+    : fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-helper-'));
+  fs.mkdirSync(neutral, { recursive: true, mode: 0o700 });
+  return neutral;
+}
+
+/**
+ * Keeps git from looking for a repository above `neutralFolder()`. A home
+ * folder kept in git would otherwise be the repository git finds there, and
+ * a `git status` would scan all of it.
+ */
+export function neutralFolderEnv(): Record<string, string> {
+  return { GIT_CEILING_DIRECTORIES: path.dirname(neutralFolder()) };
 }
