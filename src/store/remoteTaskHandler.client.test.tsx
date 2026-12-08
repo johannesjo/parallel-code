@@ -788,3 +788,34 @@ it('rejects Fix CI requests for unknown tasks', async () => {
   }
   expect(sendPrompt).not.toHaveBeenCalled();
 });
+
+it('hands a paired phone’s message to Project chat, for a code project only', async () => {
+  setStore('projects', [
+    { id: 'project', name: 'Project', path: '/tmp/project', color: '' },
+    { id: 'notes', name: 'Notes', path: '/tmp/notes', color: '', kind: 'document' },
+  ]);
+  const reply = await phoneRequest(IPC.Remote_SendProjectChatRequest, {
+    projectId: 'project',
+    text: 'How far is the login fix?',
+  });
+  // Project chat is not open here, so the message waits in its outbox.
+  expect(reply).toMatchObject({
+    ok: true,
+    data: { status: 'waiting', reason: expect.stringContaining('not open') },
+  });
+  expect(store.projects[0]?.projectChatOutbox).toMatchObject([
+    { kind: 'phone', text: 'How far is the login fix?' },
+  ]);
+
+  for (const payload of [
+    { projectId: 'notes', text: 'Hi' },
+    { projectId: 'gone', text: 'Hi' },
+    { projectId: 'project', text: ' ' },
+  ]) {
+    vi.mocked(invoke).mockClear();
+    expect(await phoneRequest(IPC.Remote_SendProjectChatRequest, payload)).toMatchObject({
+      ok: false,
+    });
+  }
+  expect(store.projects[0]?.projectChatOutbox).toHaveLength(1);
+});

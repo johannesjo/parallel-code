@@ -218,6 +218,7 @@ export function App() {
                   <AgentDetail
                     agentId={agentId}
                     taskName={agent()?.taskName ?? ''}
+                    projectChat={agent()?.projectChat}
                     onBack={() => navigate('')}
                     onNeedsPairing={pairForTask}
                     onNextTask={openTask}

@@ -307,3 +307,59 @@ it('publishes the PR row and project icon the board card shows', () => {
   setStore('tasks', 'task', 'prBabysit', { attempts: 0 });
   expect(lastContext().pr).toEqual({ url, label: 'CI failed', kind: 'failed', babysit: true });
 });
+
+it('describes each project’s Project chat for the phone, apart from the board', () => {
+  const lastPayload = () =>
+    (vi.mocked(fireAndForget).mock.lastCall?.[1] ?? {}) as {
+      statuses: Record<string, string>;
+      contexts: Record<string, Record<string, unknown>>;
+    };
+  setStore('projects', [
+    { id: 'project', name: 'App', path: '/tmp', color: '#fff', icon: 'rocket' },
+    { id: 'docs', name: 'Notes', path: '/tmp/notes', color: '#000', kind: 'document' },
+  ]);
+  stop = startRemoteStatusSync();
+  // No Project chat yet: nothing to describe.
+  expect(Object.keys(lastPayload().contexts)).toEqual(['task']);
+
+  setStore('tasks', 'kanban-agent-project', {
+    id: 'kanban-agent-project',
+    name: 'App',
+    projectId: 'project',
+    branchName: '',
+    worktreePath: '/tmp',
+    agentIds: ['agent'],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+    gitIsolation: 'none',
+  });
+  setStore('tasks', 'doc-agent-docs', {
+    id: 'doc-agent-docs',
+    name: 'Notes',
+    projectId: 'docs',
+    branchName: '',
+    worktreePath: '/tmp/notes',
+    agentIds: [],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+    gitIsolation: 'none',
+  });
+  setStore('projects', 0, 'projectChatOutbox', [
+    { id: 'm1', kind: 'phone', text: 'Hi', createdAt: '2026-12-08T10:00:00.000Z' },
+  ]);
+  vi.advanceTimersByTime(2000);
+  const { statuses, contexts } = lastPayload();
+  expect(Object.keys(contexts).sort()).toEqual(['kanban-agent-project', 'task']);
+  expect(statuses['kanban-agent-project']).toBeDefined();
+  expect(contexts['kanban-agent-project']).toMatchObject({
+    taskName: 'Project chat',
+    projectName: 'App',
+    projectIcon: 'rocket',
+    agentName: 'Claude',
+    waiting: 1,
+  });
+  // Not on the board, so it has no lane.
+  expect(contexts['kanban-agent-project'].lane).toBeUndefined();
+});

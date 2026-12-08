@@ -10,6 +10,7 @@ import {
   PROJECT_CHAT_RETRY_MS,
   resetProjectChatSendState,
   sendToProjectChat,
+  sendToProjectChatFromPhone,
   startProjectChatOutbox,
 } from './project-chat-send';
 import type { Agent, Task } from './types';
@@ -210,5 +211,49 @@ describe('sendToProjectChat', () => {
     discardFromOutbox('proj', item.id);
     expect(outbox()).toEqual([]);
     expect(sendToProjectChat('gone', schedule('Triage'))).toBeNull();
+  });
+});
+
+describe('sendToProjectChatFromPhone', () => {
+  it('sends the user’s phone message as typed when Project chat can take it', () => {
+    setup();
+    markProjectChatRendered('proj');
+    expect(sendToProjectChatFromPhone('proj', 'How far is it?\nAnd the docs?')).toEqual({
+      status: 'sending',
+    });
+    // The user's own words: not the app's, so not marked as an app prompt.
+    expect(mocks.sendPrompt).toHaveBeenCalledWith(CHAT, CHAT, 'How far is it?\nAnd the docs?', {
+      appPrompt: false,
+    });
+  });
+
+  it('says why it waits, in words for someone away from the computer', async () => {
+    setup();
+    expect(sendToProjectChatFromPhone('proj', 'First')).toEqual({
+      status: 'waiting',
+      reason: expect.stringContaining('Keep Project chat running'),
+    });
+    markProjectChatRendered('proj');
+    mocks.idle.mockReturnValue(false);
+    expect(sendToProjectChatFromPhone('proj', 'Second').reason).toBe('Project chat is working.');
+    mocks.idle.mockReturnValue(true);
+    setStore('tasks', CHAT, 'promptDraft', 'half a thought');
+    expect(sendToProjectChatFromPhone('proj', 'Third').reason).toBe(
+      'A draft waits unsent in Project chat’s prompt box on your computer.',
+    );
+    expect(outbox().map((item) => item.kind)).toEqual(['phone', 'phone', 'phone']);
+    expect(mocks.sendPrompt).not.toHaveBeenCalled();
+    expect(() => sendToProjectChatFromPhone('gone', 'Hi')).toThrow('Project not found');
+  });
+
+  it('puts a message behind what already waits', () => {
+    setup();
+    sendToProjectChat('proj', schedule('Triage'));
+    markProjectChatRendered('proj');
+    // The schedule goes now; the phone message waits its turn behind it.
+    expect(sendToProjectChatFromPhone('proj', 'Hi')).toEqual({
+      status: 'waiting',
+      reason: 'Older messages go to Project chat first.',
+    });
   });
 });

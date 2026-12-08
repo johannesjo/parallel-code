@@ -204,6 +204,14 @@ wait for you. The old conversation stays in the session history. It is
 refused while the prompt box holds a draft, the terminal has unsent input, or
 a prompt still waits to go out.
 
+### Project chat on the phone
+
+A paired phone lists each project's Project chat above its tasks and can send
+it messages, which go to Project chat by the same rules as task reports and
+scheduled prompts: never over an unsent draft, after its current turn, and
+kept in its outbox while it is not running, where the desktop lists them as
+"From your phone". See [phone.md](phone.md#project-chat).
+
 ### Scheduled prompts to Project chat
 
 A schedule in the Library can send its prompt to Project chat instead of

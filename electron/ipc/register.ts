@@ -110,10 +110,12 @@ import type {
   RemoteCloseResult,
   RemoteCloudHandoff,
   RemoteMergeReadiness,
+  RemoteProjectChatSendResult,
   RemoteTaskContext,
   RemoteTaskDiff,
 } from '../remote/protocol.js';
 import { REMOTE_BOARD_LANES } from '../remote/protocol.js';
+import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { getUserDataDir } from '../user-data-dir.js';
 import {
@@ -2202,6 +2204,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
       return result;
     },
     getSuspendedTaskIds: (): string[] => [...suspendedTasks],
+    getProjectChatTaskIds: (): string[] => [...taskContext.keys()].filter(isKanbanAgentTaskId),
+    sendToProjectChatFromMobile: (req: { projectId: string; text: string }) =>
+      callRenderer<RemoteProjectChatSendResult>(IPC.Remote_SendProjectChatRequest, req),
   };
 
   const remoteServerOptions = (): Omit<
@@ -2259,6 +2264,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
             ci?: unknown;
             lane?: unknown;
             pr?: unknown;
+            waiting?: unknown;
           }
         >;
       },
@@ -2293,6 +2299,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
               ? (context.lane as RemoteBoardLane)
               : undefined,
             pr: sanitizeRemotePr(context.pr),
+            ...(typeof context.waiting === 'number' &&
+              Number.isInteger(context.waiting) &&
+              context.waiting > 0 && { waiting: Math.min(context.waiting, 99) }),
           });
         }
       }

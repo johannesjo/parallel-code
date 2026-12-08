@@ -23,6 +23,7 @@ import { newTaskGitDefaults } from './task-git-defaults';
 import { changeTaskSuggestions } from './task-suggestions';
 import { answerTaskProposalRequest, createTaskForAgent } from './task-proposals';
 import { projectChatMergeImpact } from './project-chat-merge-impact';
+import { sendToProjectChatFromPhone } from './project-chat-send';
 import { offerVisualization } from './visualization-offers';
 import { requestFinish } from './finish-requests';
 import { createdTaskDetails } from './created-tasks';
@@ -687,6 +688,26 @@ export function startRemoteTaskHandlers(): () => void {
         void handleStartCloudHandoff(data as StartCloudHandoffRequest);
     },
   );
+  // A paired phone's message for a project's Project chat; the main process checked the text.
+  const offProjectChat = window.electron.ipcRenderer.on(
+    IPC.Remote_SendProjectChatRequest,
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const req = data as RendererRequest & Record<string, unknown>;
+      try {
+        const { projectId, text } = req;
+        const project =
+          typeof projectId === 'string'
+            ? store.projects.find((p) => p.id === projectId)
+            : undefined;
+        if (!project || project.kind === 'document') throw new Error('Project not found');
+        if (typeof text !== 'string' || !text.trim()) throw new Error('The message is empty');
+        reply(req.reqId, true, sendToProjectChatFromPhone(project.id, text));
+      } catch (err) {
+        reply(req.reqId, false, undefined, errMessage(err));
+      }
+    },
+  );
   const offMerge = window.electron.ipcRenderer.on(IPC.Remote_MergeTaskRequest, (data: unknown) => {
     if (data && typeof data === 'object') void handleMergeTask(data as MergeTaskRequest);
   });
@@ -938,6 +959,7 @@ export function startRemoteTaskHandlers(): () => void {
     offSendFixCi();
     offGetCloud();
     offStartCloud();
+    offProjectChat();
     offMerge();
   };
 }

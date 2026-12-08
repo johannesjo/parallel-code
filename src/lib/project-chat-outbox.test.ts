@@ -108,6 +108,20 @@ describe('texts', () => {
     expect(outboxItemLabel(reports('r', [report('a'), report('b')]))).toBe('Task reports (2)');
   });
 
+  it('sends a phone message as the user typed it, and labels it by its opening', () => {
+    const phone: ProjectChatOutboxItem = {
+      id: 'm1',
+      kind: 'phone',
+      text: 'How far is the login fix?\nAnd the docs?',
+      createdAt: AT,
+    };
+    expect(outboxItemText(phone)).toBe('How far is the login fix?\nAnd the docs?');
+    expect(outboxItemLabel(phone)).toBe('From your phone: How far is the login fix? And the docs?');
+    expect(outboxItemLabel({ ...phone, text: 'word '.repeat(30) })).toMatch(
+      /^From your phone: (word ){11}word…$/,
+    );
+  });
+
   it('labels each event for the user', () => {
     expect(taskReportLabel(report('a', { name: 'Fix login', event: 'failed' }))).toBe(
       '“Fix login” stopped with an error',
@@ -126,9 +140,11 @@ describe('restoring', () => {
       { id: 'x', kind: 'other', createdAt: AT },
       reports('r1', [report('a'), { key: 'b' } as TaskReport]),
       reports('r2', []),
+      { id: 'm1', kind: 'phone', text: 'Hi', createdAt: AT },
+      { id: 'm2', kind: 'phone', text: '', createdAt: AT },
       'junk',
     ]);
-    expect(restored?.map((item) => item.id)).toEqual(['s1', 'r1']);
+    expect(restored?.map((item) => item.id)).toEqual(['s1', 'r1', 'm1']);
     expect(restored?.[1]).toMatchObject({ reports: [{ key: 'a' }] });
     expect(restoreProjectChatOutbox([])).toBeUndefined();
     expect(restoreProjectChatOutbox('nope')).toBeUndefined();

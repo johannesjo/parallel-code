@@ -116,6 +116,7 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.Remote_SendFixCiPromptRequest,
   IPC.Remote_GetCloudHandoffRequest,
   IPC.Remote_StartCloudHandoffRequest,
+  IPC.Remote_SendProjectChatRequest,
   IPC.Remote_MergeTaskRequest,
   IPC.Remote_SetNotesRequest,
   IPC.SuperProductivityOpenTaskRequested,

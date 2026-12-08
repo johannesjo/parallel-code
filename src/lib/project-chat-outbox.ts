@@ -1,5 +1,5 @@
-// What the app sends to Project chat on its own: task reports and scheduled
-// prompts. Pure helpers for their shapes, the text Project chat receives, and
+// What the app sends to Project chat on its own: task reports, scheduled
+// prompts and the user's messages from a paired phone. Pure helpers for their shapes, the text Project chat receives, and
 // restoring them from saved state; the store side is in
 // `src/store/project-chat-send.ts` and `src/store/project-chat-reports.ts`.
 
@@ -66,7 +66,9 @@ export type ProjectChatOutboxItem =
       name: string;
       text: string;
       createdAt: string;
-    };
+    }
+  /** The user's own message from a paired phone, sent as typed. */
+  | { id: string; kind: 'phone'; text: string; createdAt: string };
 
 export const PROJECT_CHAT_OUTBOX_LIMITS = {
   /** Items waiting per project; the oldest goes first past it. */
@@ -77,7 +79,7 @@ export const PROJECT_CHAT_OUTBOX_LIMITS = {
   summary: 300,
   lane: 60,
   prUrl: 2000,
-  /** A scheduled prompt, as long as the schedule editor allows. */
+  /** A scheduled prompt, as long as the schedule editor allows; a phone message is shorter. */
   text: 20_000,
 } as const;
 
@@ -168,6 +170,7 @@ export function taskReportsText(reports: readonly TaskReport[]): string {
 /** The message an outbox item becomes in Project chat. */
 export function outboxItemText(item: ProjectChatOutboxItem): string {
   if (item.kind === 'reports') return taskReportsText(item.reports);
+  if (item.kind === 'phone') return item.text;
   return `Scheduled prompt ${quote(item.name)}, sent by the app on the user’s schedule:\n\n${item.text}`;
 }
 
@@ -201,6 +204,10 @@ export function taskReportLabel(report: TaskReport): string {
 /** A short label for an outbox item, for the list of what waits. */
 export function outboxItemLabel(item: ProjectChatOutboxItem): string {
   if (item.kind === 'reports') return `Task reports (${item.reports.length})`;
+  if (item.kind === 'phone') {
+    const line = item.text.replace(/\s+/g, ' ').trim();
+    return `From your phone: ${line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line}`;
+  }
   return `Scheduled: ${item.name}`;
 }
 
@@ -276,6 +283,10 @@ function restoreOutboxItem(value: unknown): ProjectChatOutboxItem | null {
     const text = shortString(raw.text, PROJECT_CHAT_OUTBOX_LIMITS.text);
     if (!scheduleId || !name || !text) return null;
     return { id, kind: 'schedule', scheduleId, name, text, createdAt: raw.createdAt };
+  }
+  if (raw.kind === 'phone') {
+    const text = shortString(raw.text, PROJECT_CHAT_OUTBOX_LIMITS.text);
+    return text ? { id, kind: 'phone', text, createdAt: raw.createdAt } : null;
   }
   return null;
 }

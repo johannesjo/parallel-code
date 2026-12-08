@@ -1,5 +1,5 @@
-// What the app sends to Project chat on its own: task reports and scheduled
-// prompts. Each waits in the project's outbox, saved with the project, until
+// What the app sends to Project chat on its own: task reports, scheduled
+// prompts and the user's messages from a paired phone. Each waits in the project's outbox, saved with the project, until
 // Project chat can take it: its terminal is mounted (a session nothing renders
 // cannot be read for readiness), its agent runs and looks idle, and nothing of
 // the user's or of another automatic sender waits at its input. One item goes
@@ -8,6 +8,7 @@
 
 import { createSignal } from 'solid-js';
 import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
+import type { RemoteProjectChatSendResult } from '../../electron/remote/protocol';
 import { taskAgentOpensSessionPicker } from '../lib/agent-args';
 import { errMessage, warn } from '../lib/log';
 import {
@@ -197,6 +198,37 @@ export function sendToProjectChat(
   const sending = delivering.get(projectId);
   const rest = projectChatOutbox(projectId).filter((entry) => entry.id !== sending);
   return sending !== undefined && rest.length === 0 ? 'sending' : 'waiting';
+}
+
+// The desktop's reasons, as a phone away from the desktop reads them.
+const PHONE_REASONS: Record<string, string> = {
+  'Project chat is not open':
+    'Project chat is not open on your computer. Turn on Keep Project chat running there to reach it from your phone.',
+  'Your draft in the task prompt is unsent':
+    'A draft waits unsent in Project chat’s prompt box on your computer.',
+  'Unsent input in the task terminal': 'Unsent input waits in Project chat’s terminal.',
+  'A prefilled prompt is unsent': 'A prefilled prompt waits unsent in Project chat’s prompt box.',
+  'Waiting for the task prompt to send first': 'Another message waits to go to Project chat first.',
+};
+
+/**
+ * Hands the user's message from a paired phone to Project chat, by the same
+ * rules as everything else the app sends it, and says why it waits if it does.
+ */
+export function sendToProjectChatFromPhone(
+  projectId: string,
+  text: string,
+): RemoteProjectChatSendResult {
+  const outcome = sendToProjectChat(projectId, { kind: 'phone', text });
+  if (!outcome) throw new Error('Project not found');
+  if (outcome === 'sending') return { status: 'sending' };
+  const blocker = projectChatBlocker(projectId);
+  return {
+    status: 'waiting',
+    reason: blocker
+      ? (PHONE_REASONS[blocker] ?? `${blocker}.`)
+      : 'Older messages go to Project chat first.',
+  };
 }
 
 /** Sends what waits whenever Project chat can take it. Returns the stop function. */
