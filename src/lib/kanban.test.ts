@@ -173,6 +173,30 @@ kanban-plugin: board
     expect(board.columns[0].cards[0].depends).toEqual([`a${blanks}b`]);
   });
 
+  // Each heading once rescanned the preamble before it, each dependency, branch
+  // or related line rescanned the card's list so far, and writing a title
+  // rescanned a long run of blanks from each of them.
+  it(
+    'reads many headings and card fields, and writes long runs of blanks, in linear time',
+    { timeout: 10_000 },
+    () => {
+      const n = 100_000;
+      const fields = Array.from({ length: n }, (_, i) => [
+        `  depends: d${i}`,
+        `  branch: \`b${i}\``,
+        `  related: r${i}`,
+      ]).flat();
+      const board = parseKanban(
+        ['\n'.repeat(n), '# \n'.repeat(n), '## Column', '- Card', ...fields].join('\n'),
+      );
+      const card = board.columns[0].cards[0];
+      expect([card.depends.length, card.branches.length, card.related?.length]).toEqual([n, n, n]);
+      const blanks = ' '.repeat(200_000);
+      board.title = `a${blanks}b`;
+      expect(serializeKanban(board)).toContain(`# a${blanks}b\n`);
+    },
+  );
+
   it('parses the default board', () => {
     const board = parseKanban(DEFAULT_KANBAN_MARKDOWN);
     expect(board.columns.map((c) => c.title)).toEqual(['Backlog', 'In progress', 'Review', 'Done']);

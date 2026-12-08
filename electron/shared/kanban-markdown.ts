@@ -125,7 +125,9 @@ export function trimBlankLines(lines: string[]): string[] {
 }
 
 export function singleLine(text: string): string {
-  return text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+  // Tried only where a run of blanks starts: from every blank, a long run
+  // without a line break was rescanned to its end, quadratic in its length.
+  return text.replace(/(?<!\s)\s*[\r\n]+\s*/g, ' ').trim();
 }
 
 /** Leading whitespace width, a tab counting as four columns. */
@@ -229,10 +231,11 @@ function readCardBody(
   let top = Infinity;
   for (const line of lines) if (line.trim()) top = Math.min(top, indentOf(line));
   const literal = new Literal();
-  const branches: string[] = [];
-  const depends: string[] = [];
+  // Sets keep the first of each in order without rescanning the list per line.
+  const branches = new Set<string>();
+  const depends = new Set<string>();
   let group = '';
-  const related: string[] = [];
+  const related = new Set<string>();
   let issue = '';
   const extraIssues: string[] = [];
   const body: string[] = [];
@@ -245,12 +248,11 @@ function readCardBody(
       const theme = GROUP_RE.exec(text);
       const relation = RELATED_RE.exec(text);
       if (branch) {
-        if (!branches.includes(branch[1])) branches.push(branch[1]);
+        branches.add(branch[1]);
         continue;
       }
       if (dependency) {
-        const id = trimBlanksEnd(dependency[1]);
-        if (!depends.includes(id)) depends.push(id);
+        depends.add(trimBlanksEnd(dependency[1]));
         continue;
       }
       // A card has one theme; the last line wins, so a re-added line replaces
@@ -260,8 +262,7 @@ function readCardBody(
         continue;
       }
       if (relation) {
-        const id = trimBlanksEnd(relation[1]);
-        if (!related.includes(id)) related.push(id);
+        related.add(trimBlanksEnd(relation[1]));
         continue;
       }
       if (linked) {
@@ -275,10 +276,10 @@ function readCardBody(
   }
   return {
     body: trimBlankLines(body).join('\n'),
-    branches,
-    depends,
+    branches: [...branches],
+    depends: [...depends],
     ...(group ? { group } : {}),
-    ...(related.length ? { related } : {}),
+    ...(related.size ? { related: [...related] } : {}),
     issue,
     ...(extraIssues.length ? { extraIssues } : {}),
   };
@@ -304,6 +305,9 @@ export function parseKanban(markdown: string): KanbanBoard {
   type ColumnDraft = { title: string; notes: string[]; cards: KanbanCard[]; pending: string[] };
   type CardDraft = { title: string; done: boolean; lines: string[]; before: string[] };
   const preamble: string[] = [];
+  // Whether the preamble has text yet, kept as it grows: rescanning it for
+  // each heading line was quadratic on a board of blank lines and headings.
+  let preambleHasText = false;
   const columns: ColumnDraft[] = [];
   let column: ColumnDraft | null = null;
   let card: CardDraft | null = null;
@@ -325,8 +329,10 @@ export function parseKanban(markdown: string): KanbanBoard {
   /** Text that is not a card: the preamble, a column's notes, or between cards. */
   const note = (line: string) => {
     literal.feed(line);
-    if (!column) preamble.push(line);
-    else if (!column.cards.length && !card) column.notes.push(line);
+    if (!column) {
+      preamble.push(line);
+      if (line.trim()) preambleHasText = true;
+    } else if (!column.cards.length && !card) column.notes.push(line);
     else column.pending.push(line);
   };
 
@@ -385,8 +391,7 @@ export function parseKanban(markdown: string): KanbanBoard {
     }
     if (!column) {
       const title = BOARD_TITLE_RE.exec(line);
-      if (title && !board.title && !preamble.some((l) => l.trim()))
-        board.title = headingText(title[1]);
+      if (title && !board.title && !preambleHasText) board.title = headingText(title[1]);
       else note(line);
       continue;
     }
