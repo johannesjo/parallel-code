@@ -1,12 +1,14 @@
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
 import { IPC } from './channels.js';
 import type { Notify } from './notify.js';
 import { onPtyEvent, setRemoteHistory } from './pty.js';
 import { appendGitInfoExcludeBlock } from './git-exclude.js';
 import { loadAppState, saveAppState } from './persistence.js';
-import { getDockerMcpServerDestPath, hostMcpServerPath } from './mcp-paths.js';
+import {
+  copyMcpServerIntoMount,
+  getDockerMcpServerDestPath,
+  hostMcpServerPath,
+} from './mcp-paths.js';
 import {
   createRemoteTransport,
   type RemoteServerOptions,
@@ -132,8 +134,7 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
       ? getDockerMcpServerDestPath(task.worktreePath, task.projectRoot)
       : hostServerPath;
     if (task.dockerMode) {
-      fs.mkdirSync(path.dirname(serverPath), { recursive: true });
-      fs.copyFileSync(hostServerPath, serverPath);
+      copyMcpServerIntoMount(hostServerPath, serverPath);
       appendGitInfoExcludeBlock(
         task.worktreePath,
         '.parallel-code/',

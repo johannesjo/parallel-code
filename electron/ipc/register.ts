@@ -185,7 +185,11 @@ import { taskStartPoint } from './git-start-point.js';
 import { settleWorktreeIntents } from './worktree-intents.js';
 import { windowNotifier } from './window-notifier.js';
 import { createMcpRuntime } from './mcp-runtime.js';
-import { getDockerMcpServerDestPath, hostMcpServerPath } from './mcp-paths.js';
+import {
+  copyMcpServerIntoMount,
+  getDockerMcpServerDestPath,
+  hostMcpServerPath,
+} from './mcp-paths.js';
 import { listAgents } from './agents.js';
 import {
   saveAppState,
@@ -2676,8 +2680,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
       // All pure computation done. Now commit side effects: coordinator state mutations,
       // Docker filesystem writes, MCP config file writes.
       if (dockerMcpServerPath) {
-        fs.mkdirSync(path.dirname(dockerMcpServerPath), { recursive: true });
-        fs.copyFileSync(hostServerPath, dockerMcpServerPath); // nosemgrep: semgrep.copyfilesync-side-effect -- all pure computation (mcpConfig, mergedMcpJson) is done above; this is correctly ordered
+        // All pure computation (mcpConfig, mergedMcpJson) is done above.
+        copyMcpServerIntoMount(hostServerPath, dockerMcpServerPath);
         coordinator.setDockerContainerName(args.coordinatorTaskId, args.dockerContainerName ?? '');
         coordinator.setDockerImage(args.coordinatorTaskId, args.dockerImage ?? null);
         console.warn('[MCP] Docker mode: copied MCP server to', dockerMcpServerPath);
