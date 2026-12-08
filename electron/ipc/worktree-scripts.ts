@@ -182,7 +182,7 @@ export interface WorktreeScriptDeps {
  * 8.3 short names (`RUNNER~1`), which git never prints and the JS realpath
  * keeps; Windows paths also compare without regard to case.
  */
-function realpathOrResolve(p: string): string {
+export function realpathOrResolve(p: string): string {
   let resolved: string;
   try {
     resolved = fs.realpathSync.native(p);

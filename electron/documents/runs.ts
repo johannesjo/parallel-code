@@ -22,7 +22,8 @@ import {
   parseStatusV2,
   removeWorktree,
 } from '../ipc/git.js';
-import { parseWorktreeList, safeRealpath } from '../ipc/git-worktree.js';
+import { parseWorktreeList } from '../ipc/git-worktree.js';
+import { realpathOrResolve } from '../ipc/worktree-scripts.js';
 import { plainPatchArgs } from '../ipc/git-exec.js';
 import { mergeTrees } from '../ipc/git-merge-tree.js';
 import { git, gitCommit, gitOk } from './git.js';
@@ -721,10 +722,11 @@ async function prepareMainWorktree(
  * a task's worktree or another repository.
  */
 async function isDocumentWorktree(projectRoot: string, worktreePath: string): Promise<boolean> {
-  const real = safeRealpath(worktreePath);
+  // Git for Windows prints the long, correctly cased path, whatever the project's.
+  const real = realpathOrResolve(worktreePath);
   const listed = parseWorktreeList(await git(projectRoot, ['worktree', 'list', '--porcelain']));
   // The first entry is the main checkout.
-  const entry = listed.slice(1).find((item) => safeRealpath(item.path) === real);
+  const entry = listed.slice(1).find((item) => realpathOrResolve(item.path) === real);
   if (!entry) return false;
   const throughLink = [path.dirname(worktreePath), worktreePath].some((p) => {
     try {
