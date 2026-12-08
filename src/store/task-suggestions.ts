@@ -236,6 +236,10 @@ export function editTaskSuggestion(taskId: string, suggestionId: string): boolea
     name: suggestion.title,
     projectId: task.projectId,
     taskSuggestion: { taskId, suggestionId },
+    // A proposal from a plan card: the task created from the form is linked to it.
+    ...(suggestion.card !== undefined && {
+      kanban: { projectId: task.projectId, title: suggestion.card },
+    }),
   });
   toggleNewTaskPanel(true);
   return true;

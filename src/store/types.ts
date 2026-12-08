@@ -229,8 +229,9 @@ export interface Project {
 export interface KanbanNewTaskSource {
   projectId: string;
   title: string;
-  column: string;
-  ref: { column: number; card: number };
+  /** Where the card was when the task was started there; an agent names a card by title only. */
+  column?: string;
+  ref?: { column: number; card: number };
 }
 
 /** A Super Productivity task the New Task form was opened from. */

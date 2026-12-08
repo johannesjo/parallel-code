@@ -122,9 +122,15 @@ it('shows Project chat’s proposals as cards, with Start all once there are sev
 
   setStore('tasks', 'kanban-agent-proj', 'taskSuggestions', (list) => [
     ...(list ?? []),
-    proposal('suggestion_bbbbbbbb', 'Docs'),
+    { ...proposal('suggestion_bbbbbbbb', 'Docs'), card: 'Write the guide' },
   ]);
   expect(host.textContent).toContain('2 proposed tasks');
+  // A task from a plan card names the card.
+  expect(
+    host.querySelector(
+      '[aria-label="Proposed by Project chat for the card “Write the guide”: Docs"]',
+    ),
+  ).not.toBeNull();
   expect(button('Start all').disabled).toBe(false);
 
   // Dismissed: answered, so its card goes.

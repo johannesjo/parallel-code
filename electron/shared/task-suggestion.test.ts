@@ -135,6 +135,21 @@ describe('Project chat proposals', () => {
     expect(() => parseTaskProposalInput({ name: 'Fix', prompt: 'Do‮it' })).toThrow(
       'prompt must not contain control',
     );
+    expect(() => parseTaskProposalInput({ name: 'Fix', prompt: 'Do it', card: ' ' })).toThrow(
+      'card must not be empty',
+    );
+  });
+
+  it('keeps the plan card a proposal starts from, through saving too', () => {
+    expect(parseTaskProposalInput({ name: 'Fix', prompt: 'Do it', card: ' Login  flow ' })).toEqual(
+      { title: 'Fix', tldr: 'Do it', prompt: 'Do it', card: 'Login flow' },
+    );
+    expect(parseTaskProposalInput({ name: 'Fix', prompt: 'Do it' })).not.toHaveProperty('card');
+    const proposal = suggestion({ requestId: 'plan-1', card: 'Login flow' });
+    expect(restoreTaskSuggestions([proposal])).toEqual([proposal]);
+    expect(
+      restoreTaskSuggestions([{ ...proposal, card: 'x'.repeat(201) }])?.[0],
+    ).not.toHaveProperty('card');
   });
 
   it('keeps a proposal’s request id through saving, and drops one that is not an id', () => {

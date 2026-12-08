@@ -106,6 +106,10 @@ its CLI but sends nothing.
   Project chat** on a project without a plan, puts a planning prompt in its
   prompt box. An unsent draft there is never replaced, and an open new-task
   draft has to be created or closed before the chat takes its place.
+- A task it starts from a card on the plan is linked to that card, as starting
+  it with the card's play button would: its branch is recorded under the card
+  and the card moves to In progress. It names the card by its exact title, and
+  a title that is not on the plan is refused before anything starts.
 - Asked about merge order, it can check which other open tasks merging one of
   the tasks it follows would newly break, with the Finish dialog's check. No
   conflicting files does not mean a safe merge, and only you merge.
@@ -137,6 +141,10 @@ name, the opening of its prompt and, on request, the whole prompt:
   or branch; Project chat still follows the task you create from it.
 - **Dismiss** drops it. **Start all**, shown once several wait, starts them one
   after another.
+
+A proposal for a card on the plan names that card, and the task started from
+it is linked to the card. If the card has gone from the plan by then, the task
+still starts, unlinked, and a notice says so.
 
 Project chat hears which ones you started or dismissed, and its task list shows
 the cards still waiting. Asking again with the same request returns the same

@@ -982,13 +982,17 @@ const PAGE_CREATE_TASK_TOOL: ToolDef = {
     required: ['name', 'prompt', 'relation', 'requestId'],
   },
 };
-/** Only Project chat's tasks can wait for the user's confirmation. */
+/** Only Project chat's tasks can wait for the user's confirmation, or start from a plan card. */
 const PROJECT_CHAT_CREATE_TASK_TOOL: ToolDef = {
   ...PAGE_CREATE_TASK_TOOL,
   description: PAGE_CREATE_TASK_TOOL.description.replace(
     'The result reports only its taskId.',
-    'The result reports its taskId, or, while the user confirms tasks before they start, status awaiting_approval and a proposalId: then nothing starts until the user starts it, so do not create it again or do its work yourself. Keep names to 80 characters.',
+    'Pass card, the exact title of a card on KANBAN.md, to start the task from that card: it is linked to the card, and the board moves the card to In progress. The result reports its taskId, or, while the user confirms tasks before they start, status awaiting_approval and a proposalId: then nothing starts until the user starts it, so do not create it again or do its work yourself. Keep names to 80 characters.',
   ),
+  inputSchema: {
+    ...PAGE_CREATE_TASK_TOOL.inputSchema,
+    properties: { ...PAGE_CREATE_TASK_TOOL.inputSchema.properties, card: { type: 'string' } },
+  },
 };
 
 /** The project coordinator's view of the tasks it created; the Kanban agent's only. */

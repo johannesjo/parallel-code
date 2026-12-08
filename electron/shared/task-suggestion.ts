@@ -28,6 +28,8 @@ const ID = /^suggestion_[a-z0-9]{8}$/;
 const SAFE_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 /** A proposal's summary on its card: the opening of its prompt. */
 const PROPOSAL_SUMMARY = 240;
+/** As the main process checks create_task's card. */
+const CARD_TITLE_MAX = 200;
 /**
  * Control, bidi, zero-width and other invisible characters, including the tag
  * characters a model reads but a screen does not show (as `task-screens-answer.ts`
@@ -62,6 +64,8 @@ export interface TaskSuggestion extends TaskSuggestionInput {
   startedTaskId?: string;
   /** A proposal's create_task request id, so a repeated request finds this card. */
   requestId?: string;
+  /** The KANBAN.md card a proposal's task starts from, by title. */
+  card?: string;
 }
 
 export type TaskSuggestionRequest =
@@ -130,13 +134,24 @@ function proposalSummary(text: string): string {
 export function parseTaskProposalInput(value: {
   name: unknown;
   prompt: unknown;
-}): TaskSuggestionInput {
+  card?: unknown;
+}): TaskSuggestionInput & { card?: string } {
   const body = prompt(value.prompt);
   return {
     title: line(value.name, 'name', TASK_SUGGESTION_LIMITS.title),
     tldr: proposalSummary(body),
     prompt: body,
+    ...(value.card !== undefined && { card: line(value.card, 'card', CARD_TITLE_MAX) }),
   };
+}
+
+/** A saved proposal's card title, or undefined when it is not one. */
+function restoredCard(value: unknown): string | undefined {
+  try {
+    return value === undefined ? undefined : line(value, 'card', CARD_TITLE_MAX);
+  } catch {
+    return undefined;
+  }
 }
 
 export function isTaskProposalRequestId(value: unknown): value is string {
@@ -208,6 +223,7 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const record = raw as Record<string, unknown>;
     const { id, createdAt, status, answeredAt, startedTaskId, requestId } = record;
+    const card = restoredCard(record.card);
     if (!isTaskSuggestionId(id) || typeof createdAt !== 'number' || !Number.isFinite(createdAt))
       continue;
     if (!STATUSES.includes(status as TaskSuggestionStatus)) continue;
@@ -227,6 +243,7 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
         ...(typeof answeredAt === 'number' && Number.isFinite(answeredAt) && { answeredAt }),
         ...(typeof startedTaskId === 'string' && startedTaskId && { startedTaskId }),
         ...(isTaskProposalRequestId(requestId) && { requestId }),
+        ...(card && { card }),
       });
     } catch {
       // Not worth keeping: the agent can suggest it again.

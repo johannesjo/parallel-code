@@ -300,6 +300,59 @@ it('creates an agent-requested independent task with the creator agent and sandb
   expect(missing).toMatchObject({ ok: false, error: 'Creating task not found' });
 });
 
+it('starts Project chat’s task from a plan card only when the board has the card', async () => {
+  setStore('projects', [
+    { id: 'project', name: 'Project', path: '/tmp/project', color: '', defaultBaseBranch: 'main' },
+  ]);
+  setStore('agents', 'agent', {
+    id: 'agent',
+    taskId: 'task',
+    def: {
+      id: 'claude',
+      name: 'Claude',
+      command: 'claude',
+      args: [],
+      resume_args: [],
+      skip_permissions_args: [],
+      description: '',
+    },
+    resumed: false,
+    status: 'running',
+    exitCode: null,
+  });
+  let board = '# Kanban\n\n## Backlog\n\n- Login flow\n\n## In progress\n\n## Done\n';
+  vi.mocked(invoke).mockImplementation(async (channel: string, args?: unknown) => {
+    if (channel === IPC.GetGitignoredDirs) return [];
+    if (channel === IPC.ReadKanbanBoard) return board;
+    if (channel === IPC.WriteKanbanBoard) board = (args as { content: string }).content;
+    if (channel === IPC.CreateTask)
+      return { id: 'from-card', branch_name: 'task/login', worktree_path: '/tmp/login' };
+    return undefined;
+  });
+
+  const missing = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+    creatorTaskId: 'task',
+    name: 'Signup',
+    prompt: 'Build signup',
+    card: 'Signup flow',
+    launchId: 'launch-1',
+  });
+  expect(missing).toMatchObject({ ok: false, error: expect.stringContaining('No card titled') });
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.CreateTask, expect.anything());
+
+  vi.mocked(invoke).mockClear();
+  const reply = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+    creatorTaskId: 'task',
+    name: 'Login',
+    prompt: 'Fix the login flow',
+    card: 'Login flow',
+    launchId: 'launch-2',
+  });
+  expect(reply).toMatchObject({ ok: true, data: { taskId: 'from-card' } });
+  // Linked as starting it from the card would: its branch under the card, now In progress.
+  expect(board).toContain('## In progress\n\n- [ ] Login flow\n  branch: `task/login`');
+});
+
 it('brings an agent-requested worktree back as a background task resuming its session', async () => {
   const claude = {
     id: 'claude-code',

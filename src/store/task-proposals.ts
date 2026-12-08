@@ -21,6 +21,7 @@ import {
 import { PROJECT_CHAT_OUTBOX_LIMITS } from '../lib/project-chat-outbox';
 import { setStore, store } from './core';
 import { linkTaskToIssueReference } from './github-issue-link';
+import { hasKanbanCard, linkNewTaskToKanbanCard } from './kanban';
 import { showNotification } from './notification';
 import { openProjectChat, projectChatOnScreen } from './project-chat';
 import { reportToProjectChat } from './project-chat-reports';
@@ -64,16 +65,35 @@ function resultOf(proposal: TaskSuggestion): TaskProposalResult {
   return { status: 'dismissed', proposalId: proposal.id };
 }
 
-function propose(request: Extract<TaskProposalRequest, { action: 'propose' }>): TaskProposalResult {
+function sameRequest(creatorTaskId: string, requestId: string): TaskSuggestion | undefined {
+  return ownTask(creatorTaskId)?.taskSuggestions?.find((s) => s.requestId === requestId);
+}
+
+async function propose(
+  request: Extract<TaskProposalRequest, { action: 'propose' }>,
+): Promise<TaskProposalResult> {
   const creator = ownTask(request.creatorTaskId);
   if (!creator || !isKanbanAgentTaskId(creator.id)) throw new Error('Project chat not found.');
-  const same = creator.taskSuggestions?.find((s) => s.requestId === request.requestId);
+  const same = sameRequest(creator.id, request.requestId);
   if (same) return resultOf(same);
   const input = parseTaskProposalInput(request);
+  // Checked now, as a task started directly would be, so the agent can name the card again.
+  if (input.card !== undefined) {
+    if (!(await hasKanbanCard(creator.projectId, input.card)))
+      throw new Error(
+        `No card titled “${input.card}” on KANBAN.md; pass a card's exact title, or no card.`,
+      );
+    // The same request may have arrived again while the board was read.
+    const again = sameRequest(creator.id, request.requestId);
+    if (again) return resultOf(again);
+  }
   const waiting = taskProposals(creator.id);
   // A retry under a new request id finds the card already shown.
   const repeat = waiting.find(
-    (s) => s.title.toLowerCase() === input.title.toLowerCase() && s.prompt === input.prompt,
+    (s) =>
+      s.title.toLowerCase() === input.title.toLowerCase() &&
+      s.prompt === input.prompt &&
+      s.card === input.card,
   );
   if (repeat) return resultOf(repeat);
   if (waiting.length >= TASK_SUGGESTION_LIMITS.pending)
@@ -103,9 +123,9 @@ function propose(request: Extract<TaskProposalRequest, { action: 'propose' }>): 
 }
 
 /** Answers the main process for Project chat: leaves a proposal, or lists those waiting. */
-export function answerTaskProposalRequest(
+export async function answerTaskProposalRequest(
   request: TaskProposalRequest,
-): TaskProposalResult | WaitingTaskProposal[] {
+): Promise<TaskProposalResult | WaitingTaskProposal[]> {
   if (request.action === 'list')
     return taskProposals(request.creatorTaskId).map((p) => ({ proposalId: p.id, name: p.title }));
   return propose(request);
@@ -114,11 +134,13 @@ export function answerTaskProposalRequest(
 /**
  * Creates a task an agent asked for as the New Task dialog would, in the
  * creator's project with its agent and sandbox; the creator follows it. It
- * stays in the background, since the user did not ask for it directly.
+ * stays in the background, since the user did not ask for it directly. A task
+ * from a plan card is linked to it, as starting it from the card would; a card
+ * gone meanwhile leaves the task unlinked, and the user is told.
  */
 export async function createTaskForAgent(
   creator: Task,
-  request: { name: string; prompt: string },
+  request: { name: string; prompt: string; card?: string },
   launchGuard?: () => Promise<void>,
 ): Promise<string> {
   const project = store.projects.find((p) => p.id === creator.projectId);
@@ -144,6 +166,12 @@ export async function createTaskForAgent(
     ...(launchGuard && { launchGuard }),
   });
   void linkTaskToIssueReference(taskId, project.path, request.prompt);
+  if (request.card !== undefined)
+    await linkNewTaskToKanbanCard(
+      taskId,
+      { projectId: project.id, title: request.card },
+      project.id,
+    );
   return taskId;
 }
 
@@ -198,8 +226,12 @@ export function proposalCreatorFor(
 }
 
 async function startHeld(creator: Task, proposal: TaskSuggestion): Promise<string> {
-  const { id, title, prompt } = proposal;
-  const taskId = await createTaskForAgent(creator, { name: title, prompt });
+  const { id, title, prompt, card } = proposal;
+  const taskId = await createTaskForAgent(creator, {
+    name: title,
+    prompt,
+    ...(card !== undefined && { card }),
+  });
   markSuggestionStarted(creator.id, id, taskId);
   return taskId;
 }

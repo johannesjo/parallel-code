@@ -650,10 +650,16 @@ export class DelegationService {
         "Independent tasks start from the main branch; use relation 'child' with baseOnParent to build on your commits",
       );
     const requestId = id(params.requestId, 'requestId');
+    const card = params.card === undefined ? undefined : text(params.card, 'card');
+    if (card !== undefined && !isKanbanAgentTaskId(creatorTaskId))
+      throw new DelegationError('Only Project chat starts tasks from cards on KANBAN.md');
+    if (card !== undefined && /[\r\n]/.test(card))
+      throw new DelegationError('card must be one line: the title of a card on KANBAN.md');
     const request = {
       creatorTaskId,
       name: text(params.name, 'name'),
       prompt: text(params.prompt, 'prompt', MAX_PROMPT_BYTES),
+      ...(card !== undefined && { card }),
     };
     if (Buffer.byteLength(request.prompt) > MAX_PROMPT_BYTES)
       throw new DelegationError('Prompt too large');

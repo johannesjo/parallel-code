@@ -2787,6 +2787,50 @@ describe('project coordinator', () => {
       await expect(create(page, 'r1')).resolves.toMatchObject({ taskId: 'created' });
       await expect(create(session('lead'), 'r1')).resolves.toMatchObject({ taskId: 'created' });
       expect(taskProposals).not.toHaveBeenCalled();
+      // Nor does another agent start tasks from plan cards.
+      await expect(
+        service.callTool(page, 'create_task', {
+          requestId: 'r2',
+          relation: 'independent',
+          name: 'Fix auth',
+          prompt: 'Fix the login flow',
+          card: 'Login flow',
+        }),
+      ).rejects.toThrow('Only Project chat starts tasks from cards');
+    });
+
+    it('starts or proposes Project chat’s task from a plan card', async () => {
+      const lead = await coordinator();
+      const fromCard = (requestId: string, card: string) =>
+        service.callTool(lead, 'create_task', {
+          requestId,
+          relation: 'independent',
+          name: 'Fix auth',
+          prompt: 'Fix the login flow',
+          card,
+        });
+      createIndependent.mockResolvedValueOnce({ taskId: 'from-card' });
+      await expect(fromCard('r1', 'Login flow')).resolves.toEqual({
+        taskId: 'from-card',
+        relation: 'independent',
+      });
+      expect(createIndependent).toHaveBeenCalledWith(
+        expect.objectContaining({ creatorTaskId: coordinatorId, card: 'Login flow' }),
+      );
+      // The card is part of the assignment a request id stands for.
+      await expect(fromCard('r1', 'Signup flow')).rejects.toThrow('Request ID reused');
+
+      confirmTasks(true);
+      await expect(fromCard('r2', 'Login flow')).resolves.toMatchObject({
+        status: 'awaiting_approval',
+      });
+      expect(taskProposals).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'propose', requestId: 'r2', card: 'Login flow' }),
+      );
+      await expect(fromCard('r3', 'Login\nflow')).rejects.toMatchObject({
+        message: 'card must be one line: the title of a card on KANBAN.md',
+        statusCode: 400,
+      });
     });
 
     it('passes on why the app refused a proposal, and lets a retry try again', async () => {

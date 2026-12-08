@@ -73,6 +73,8 @@ export interface IndependentTaskRequest {
   creatorTaskId: string;
   name: string;
   prompt: string;
+  /** A card title on the project's KANBAN.md to link the task to, as starting it there would. */
+  card?: string;
   /** Pass to `assertIndependentLaunch` right before the agent starts. */
   launchId: string;
 }
@@ -82,7 +84,14 @@ export interface IndependentTaskRequest {
  * as a proposal card on Project chat's task, and a repeated request finds the same card.
  */
 export type TaskProposalRequest =
-  | { action: 'propose'; creatorTaskId: string; requestId: string; name: string; prompt: string }
+  | {
+      action: 'propose';
+      creatorTaskId: string;
+      requestId: string;
+      name: string;
+      prompt: string;
+      card?: string;
+    }
   /** The proposals still waiting, for list_created_tasks. */
   | { action: 'list'; creatorTaskId: string };
 

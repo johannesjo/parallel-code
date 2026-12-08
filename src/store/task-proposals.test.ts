@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockCreateTask, mockReport, mockNotify, chat } = vi.hoisted(() => ({
-  mockCreateTask: vi.fn(),
-  mockReport: vi.fn(),
-  mockNotify: vi.fn(),
-  chat: { onScreen: true, open: vi.fn() },
-}));
+const { mockCreateTask, mockReport, mockNotify, mockHasCard, mockLinkCard, chat } = vi.hoisted(
+  () => ({
+    mockCreateTask: vi.fn(),
+    mockReport: vi.fn(),
+    mockNotify: vi.fn(),
+    mockHasCard: vi.fn(),
+    mockLinkCard: vi.fn(),
+    chat: { onScreen: true, open: vi.fn() },
+  }),
+);
 vi.mock('./tasks', () => ({ createTask: mockCreateTask }));
 vi.mock('./navigation', () => ({ toggleNewTaskPanel: vi.fn() }));
 vi.mock('./task-git-defaults', () => ({
@@ -16,6 +20,7 @@ vi.mock('./task-git-defaults', () => ({
   })),
 }));
 vi.mock('./github-issue-link', () => ({ linkTaskToIssueReference: vi.fn() }));
+vi.mock('./kanban', () => ({ hasKanbanCard: mockHasCard, linkNewTaskToKanbanCard: mockLinkCard }));
 vi.mock('./project-chat-reports', () => ({ reportToProjectChat: mockReport }));
 vi.mock('./notification', () => ({ showNotification: mockNotify }));
 vi.mock('./project-chat', () => ({
@@ -40,20 +45,28 @@ import type { TaskProposalResult } from '../../electron/shared/delegation-types'
 
 const CHAT = 'kanban-agent-p1';
 
-function propose(requestId: string, name = 'Fix auth', prompt = 'Fix the login flow.') {
-  return answerTaskProposalRequest({
+async function propose(
+  requestId: string,
+  name = 'Fix auth',
+  prompt = 'Fix the login flow.',
+  card?: string,
+): Promise<TaskProposalResult> {
+  return (await answerTaskProposalRequest({
     action: 'propose',
     creatorTaskId: CHAT,
     requestId,
     name,
     prompt,
-  }) as TaskProposalResult;
+    ...(card !== undefined && { card }),
+  })) as TaskProposalResult;
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   chat.onScreen = true;
   mockCreateTask.mockResolvedValue('t2');
+  mockHasCard.mockResolvedValue(true);
+  mockLinkCard.mockResolvedValue(undefined);
   setStore('showNewTaskPanel', false);
   setStore('newTaskPrefillPrompt', null);
   setStore('projects', [{ id: 'p1', path: '/repo' } as Project]);
@@ -69,8 +82,8 @@ beforeEach(() => {
 });
 
 describe('proposing', () => {
-  it('leaves a card on Project chat’s task, and a repeat finds the same card', () => {
-    const first = propose('r1');
+  it('leaves a card on Project chat’s task, and a repeat finds the same card', async () => {
+    const first = await propose('r1');
     expect(first).toEqual({ status: 'awaiting_approval', proposalId: expect.any(String) });
     expect(taskProposals(CHAT)).toMatchObject([
       {
@@ -81,48 +94,50 @@ describe('proposing', () => {
         requestId: 'r1',
       },
     ]);
-    expect(propose('r1')).toEqual(first);
+    await expect(propose('r1')).resolves.toEqual(first);
     // A retry under a new request id, of the same task.
-    expect(propose('r2')).toEqual(first);
+    await expect(propose('r2')).resolves.toEqual(first);
     expect(taskProposals(CHAT)).toHaveLength(1);
-    expect(answerTaskProposalRequest({ action: 'list', creatorTaskId: CHAT })).toEqual([
-      { proposalId: first.proposalId, name: 'Fix auth' },
-    ]);
+    await expect(
+      answerTaskProposalRequest({ action: 'list', creatorTaskId: CHAT }),
+    ).resolves.toEqual([{ proposalId: first.proposalId, name: 'Fix auth' }]);
   });
 
   it('answers a repeat after the user answered with their answer', async () => {
-    const { proposalId } = propose('r1');
+    const { proposalId } = await propose('r1');
     await startTaskProposal(CHAT, proposalId);
-    expect(propose('r1')).toEqual({ status: 'started', proposalId, taskId: 't2' });
-    const other = propose('r3', 'Other task');
+    await expect(propose('r1')).resolves.toEqual({ status: 'started', proposalId, taskId: 't2' });
+    const other = await propose('r3', 'Other task');
     dismissTaskProposal(CHAT, other.proposalId);
-    expect(propose('r3', 'Other task')).toEqual({
+    await expect(propose('r3', 'Other task')).resolves.toEqual({
       status: 'dismissed',
       proposalId: other.proposalId,
     });
-    expect(answerTaskProposalRequest({ action: 'list', creatorTaskId: CHAT })).toEqual([]);
+    await expect(
+      answerTaskProposalRequest({ action: 'list', creatorTaskId: CHAT }),
+    ).resolves.toEqual([]);
   });
 
-  it('says so when Project chat is off screen, where the card would wait unseen', () => {
-    propose('r1');
+  it('says so when Project chat is off screen, where the card would wait unseen', async () => {
+    await propose('r1');
     expect(mockNotify).not.toHaveBeenCalled();
     chat.onScreen = false;
-    propose('r2', 'Docs');
+    await propose('r2', 'Docs');
     expect(mockNotify).toHaveBeenLastCalledWith('Project chat proposes 2 tasks', {
       action: { label: 'Open Project chat', run: expect.any(Function) },
     });
     mockNotify.mock.lastCall?.[1].action.run();
     expect(chat.open).toHaveBeenCalledWith('p1');
     // A repeat is not news.
-    propose('r2', 'Docs');
+    await propose('r2', 'Docs');
     expect(mockNotify).toHaveBeenCalledTimes(1);
   });
 
-  it('limits the cards waiting, and refuses for anything but Project chat', () => {
-    for (let i = 0; i < TASK_SUGGESTION_LIMITS.pending; i++) propose(`r${i}`, `Task ${i}`);
-    expect(() => propose('one-more', 'One more')).toThrow('proposals already wait');
+  it('limits the cards waiting, and refuses for anything but Project chat', async () => {
+    for (let i = 0; i < TASK_SUGGESTION_LIMITS.pending; i++) await propose(`r${i}`, `Task ${i}`);
+    await expect(propose('one-more', 'One more')).rejects.toThrow('proposals already wait');
     setStore('tasks', 'plain', { id: 'plain', projectId: 'p1', agentIds: [] } as unknown as Task);
-    expect(() =>
+    await expect(
       answerTaskProposalRequest({
         action: 'propose',
         creatorTaskId: 'plain',
@@ -130,13 +145,28 @@ describe('proposing', () => {
         name: 'Fix',
         prompt: 'Do it',
       }),
-    ).toThrow('Project chat not found');
+    ).rejects.toThrow('Project chat not found');
+  });
+
+  it('proposes a task from a plan card only when the board has that card', async () => {
+    mockHasCard.mockResolvedValueOnce(false);
+    await expect(propose('r1', 'Fix auth', 'Fix it.', 'Login flow')).rejects.toThrow(
+      'No card titled “Login flow” on KANBAN.md',
+    );
+    expect(mockHasCard).toHaveBeenCalledWith('p1', 'Login flow');
+    expect(taskProposals(CHAT)).toEqual([]);
+    // Named again once the card exists, under the same request id.
+    const { proposalId } = await propose('r1', 'Fix auth', 'Fix it.', 'Login flow');
+    expect(taskProposals(CHAT)).toMatchObject([{ id: proposalId, card: 'Login flow' }]);
+    // The same task for another card is another proposal.
+    const other = await propose('r2', 'Fix auth', 'Fix it.', 'Signup flow');
+    expect(other.proposalId).not.toBe(proposalId);
   });
 });
 
 describe('answering', () => {
   it('starts a proposal as Project chat would have, and tells Project chat', async () => {
-    const { proposalId } = propose('r1');
+    const { proposalId } = await propose('r1');
     await expect(startTaskProposal(CHAT, proposalId)).resolves.toBe('t2');
     expect(mockCreateTask).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -161,10 +191,17 @@ describe('answering', () => {
       at: expect.any(String),
     });
     await expect(startTaskProposal(CHAT, proposalId)).rejects.toThrow('no longer available');
+    expect(mockLinkCard).not.toHaveBeenCalled();
   });
 
-  it('dismisses a proposal and tells Project chat, but not one the user is starting', () => {
-    const { proposalId } = propose('r1');
+  it('links a task started from a card proposal to its card', async () => {
+    const { proposalId } = await propose('r1', 'Fix auth', 'Fix it.', 'Login flow');
+    await expect(startTaskProposal(CHAT, proposalId)).resolves.toBe('t2');
+    expect(mockLinkCard).toHaveBeenCalledWith('t2', { projectId: 'p1', title: 'Login flow' }, 'p1');
+  });
+
+  it('dismisses a proposal and tells Project chat, but not one the user is starting', async () => {
+    const { proposalId } = await propose('r1');
     const release = holdTaskSuggestion(proposalId);
     dismissTaskProposal(CHAT, proposalId);
     expect(taskProposals(CHAT)).toHaveLength(1);
@@ -181,9 +218,9 @@ describe('answering', () => {
   });
 
   it('starts every waiting card one after another, holding all of them meanwhile', async () => {
-    const a = propose('r1', 'First').proposalId;
-    const b = propose('r2', 'Second').proposalId;
-    const c = propose('r3', 'Third').proposalId;
+    const a = (await propose('r1', 'First')).proposalId;
+    const b = (await propose('r2', 'Second')).proposalId;
+    const c = (await propose('r3', 'Third')).proposalId;
     let finish: ((id: string) => void) | undefined;
     mockCreateTask.mockImplementationOnce(
       () => new Promise<string>((resolve) => (finish = resolve)),
@@ -203,8 +240,8 @@ describe('answering', () => {
     expect(taskProposals(CHAT).map((p) => p.id)).toEqual([b]);
   });
 
-  it('lets an edited proposal keep Project chat as its creator, in its own project only', () => {
-    const { proposalId } = propose('r1');
+  it('lets an edited proposal keep Project chat as its creator, in its own project only', async () => {
+    const { proposalId } = await propose('r1');
     const source = { taskId: CHAT, suggestionId: proposalId };
     expect(proposalCreatorFor(source, 'p1')).toBe(CHAT);
     expect(proposalCreatorFor(source, 'p2')).toBeUndefined();

@@ -360,14 +360,16 @@ it('offers merge_impact to Project chat only', () => {
   ).not.toContain('merge_impact');
 });
 
-it('tells only Project chat that its create_task may wait for the user', () => {
-  const description = (taskId: string, peers: boolean) =>
+it('tells only Project chat that its create_task may wait for the user, or start from a card', () => {
+  const tool = (taskId: string, peers: boolean) =>
     selectTools(taskId, '', false, { profile: 'page', canCreate: true, peers }).find(
-      (tool) => tool.name === 'create_task',
-    )?.description;
-  expect(description('kanban-agent-p1', true)).toContain('awaiting_approval');
-  expect(description('gh-agent-p1', false)).not.toContain('awaiting_approval');
-  expect(description('gh-agent-p1', false)).toContain('The result reports only its taskId.');
+      (t) => t.name === 'create_task',
+    );
+  expect(tool('kanban-agent-p1', true)?.description).toContain('awaiting_approval');
+  expect(tool('kanban-agent-p1', true)?.inputSchema.properties.card).toEqual({ type: 'string' });
+  expect(tool('gh-agent-p1', false)?.description).not.toContain('awaiting_approval');
+  expect(tool('gh-agent-p1', false)?.description).toContain('The result reports only its taskId.');
+  expect(tool('gh-agent-p1', false)?.inputSchema.properties.card).toBeUndefined();
 });
 
 it('explains the canvases to every session that advertises canvas tools', () => {

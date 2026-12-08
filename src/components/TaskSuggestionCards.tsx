@@ -80,7 +80,9 @@ function SuggestionCard(props: {
   const busy = () => isTaskSuggestionInHand(props.suggestion.id);
   return (
     <article class="task-suggestion" aria-label={`${props.label}: ${props.suggestion.title}`}>
-      <div class="task-suggestion-label">{props.label}</div>
+      <div class="task-suggestion-label" title={props.label}>
+        {props.label}
+      </div>
       <div class="task-suggestion-title">{props.suggestion.title}</div>
       <p class="task-suggestion-tldr">{props.suggestion.tldr}</p>
       <div class="task-suggestion-actions">
@@ -202,7 +204,11 @@ export function TaskProposalCards(props: { creatorTaskId: string }) {
         {(proposal) => (
           <SuggestionCard
             suggestion={proposal}
-            label="Proposed by Project chat"
+            label={
+              proposal.card === undefined
+                ? 'Proposed by Project chat'
+                : `Proposed by Project chat for the card “${proposal.card}”`
+            }
             startTitle={`Starts the task as Project chat asked, with ${agentNameOf(props.creatorTaskId)}, in the background`}
             open={expanded.isOpen(proposal.id)}
             onToggle={() => expanded.toggle(proposal.id)}

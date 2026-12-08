@@ -31,6 +31,10 @@
 .task-suggestion-label {
   color: var(--fg-subtle);
   font-size: 11px;
+  /* A plan card's title can be long; the whole label is its tooltip. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .task-suggestion-title {

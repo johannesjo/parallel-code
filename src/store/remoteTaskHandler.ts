@@ -39,7 +39,7 @@ import { cloudHandoffForMobile, startCloudHandoffFromMobile } from './claude-clo
 import { getVerifyCommand } from './verification';
 import { getPrChecks } from './pr-checks-state';
 import { loadFailedChecksPrompt } from './github';
-import { advanceKanbanCard } from './kanban';
+import { advanceKanbanCard, hasKanbanCard } from './kanban';
 import { buildMergeReadiness, type MergeReadinessCheck } from '../components/merge-readiness';
 import { taskPrUrl } from '../components/pr-actions';
 import { parseGitHubUrl } from '../lib/github-url';
@@ -55,7 +55,10 @@ import {
 import { reviewerWithModel } from '../lib/agent-handoff';
 import type { AgentDef, MergeStatus, WorktreeStatus } from '../ipc/types';
 import type { Task } from './types';
-import type { ImportWorktreeRequest as ImportWorktreeInput } from '../../electron/shared/delegation-types';
+import type {
+  ImportWorktreeRequest as ImportWorktreeInput,
+  TaskProposalRequest,
+} from '../../electron/shared/delegation-types';
 import type {
   RemoteAgentChoice,
   RemoteCloseResult,
@@ -78,6 +81,7 @@ interface CreateIndependentTaskRequest extends RendererRequest {
   creatorTaskId: string;
   name: string;
   prompt: string;
+  card?: string;
   launchId: string;
 }
 
@@ -235,9 +239,19 @@ async function handleCreateTask(req: CreateTaskRequest): Promise<void> {
 async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): Promise<void> {
   try {
     if (!isKnownTask(store.tasks, req.creatorTaskId)) throw new Error('Creating task not found');
+    const creator = store.tasks[req.creatorTaskId];
+    // Refused before anything starts, so the agent can name the card again.
+    if (typeof req.card === 'string' && !(await hasKanbanCard(creator.projectId, req.card)))
+      throw new Error(
+        `No card titled “${req.card}” on KANBAN.md; pass a card's exact title, or no card.`,
+      );
     const taskId = await createTaskForAgent(
-      store.tasks[req.creatorTaskId],
-      { name: req.name, prompt: req.prompt },
+      creator,
+      {
+        name: req.name,
+        prompt: req.prompt,
+        ...(typeof req.card === 'string' && { card: req.card }),
+      },
       // Building the worktree takes a while; the user may pause creation meanwhile.
       async () => {
         await delegationRequest({ action: 'assertIndependentLaunch', launchId: req.launchId });
@@ -249,26 +263,32 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
   }
 }
 
-function handleTaskProposal(req: RendererRequest & Record<string, unknown>): void {
+/** Project chat's create_task while the user confirms tasks first, or its list of what waits. */
+function proposalRequest(req: Record<string, unknown>): TaskProposalRequest {
+  const { action, creatorTaskId, requestId, name, prompt, card } = req;
+  if (typeof creatorTaskId !== 'string') throw new Error('Invalid proposal request');
+  if (action === 'list') return { action, creatorTaskId };
+  if (
+    action !== 'propose' ||
+    typeof requestId !== 'string' ||
+    typeof name !== 'string' ||
+    typeof prompt !== 'string' ||
+    (card !== undefined && typeof card !== 'string')
+  )
+    throw new Error('Invalid proposal request');
+  return {
+    action,
+    creatorTaskId,
+    requestId,
+    name,
+    prompt,
+    ...(card !== undefined && { card }),
+  };
+}
+
+async function handleTaskProposal(req: RendererRequest & Record<string, unknown>): Promise<void> {
   try {
-    const { action, creatorTaskId, requestId, name, prompt } = req;
-    if (typeof creatorTaskId !== 'string') throw new Error('Invalid proposal request');
-    if (action === 'list') {
-      reply(req.reqId, true, answerTaskProposalRequest({ action, creatorTaskId }));
-      return;
-    }
-    if (
-      action !== 'propose' ||
-      typeof requestId !== 'string' ||
-      typeof name !== 'string' ||
-      typeof prompt !== 'string'
-    )
-      throw new Error('Invalid proposal request');
-    reply(
-      req.reqId,
-      true,
-      answerTaskProposalRequest({ action, creatorTaskId, requestId, name, prompt }),
-    );
+    reply(req.reqId, true, await answerTaskProposalRequest(proposalRequest(req)));
   } catch (err) {
     reply(req.reqId, false, undefined, errMessage(err));
   }
@@ -589,7 +609,7 @@ export function startRemoteTaskHandlers(): () => void {
     IPC.MCP_TaskProposalRequest,
     (data: unknown) => {
       if (data && typeof data === 'object')
-        handleTaskProposal(data as RendererRequest & Record<string, unknown>);
+        void handleTaskProposal(data as RendererRequest & Record<string, unknown>);
     },
   );
   const offMergeImpact = window.electron.ipcRenderer.on(
