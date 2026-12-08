@@ -418,7 +418,9 @@ function ScheduleEditor(props: {
       return;
     }
     try {
-      saveSchedule(props.project.id, draft(), props.existing?.id);
+      // The schedule the editor opened on, even once it is gone: saving then
+      // says so, rather than bringing a deleted schedule back as a new one.
+      saveSchedule(props.project.id, draft(), existing?.id);
       props.onDone();
     } catch (err) {
       setError(errMessage(err));

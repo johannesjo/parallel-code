@@ -197,6 +197,26 @@ it('edits one schedule at a time, so a draft never saves over another', async ()
   expect(cardButton('Beta', 'Edit')?.disabled).toBe(false);
 });
 
+it('does not bring back a schedule deleted while its editor is open', async () => {
+  mount([saved('sched_00000001', 'Alpha'), saved('sched_00000002', 'Beta')]);
+  await settle();
+  cardButton('Alpha', 'Edit')?.click();
+  await settle();
+  type('Name', 'Alpha renamed');
+  cardButton('Alpha', 'Delete')?.click();
+  await settle();
+  cardButton('Alpha', 'Delete')?.click();
+  await settle();
+  expect(store.projects[0]?.schedules?.map((s) => s.name)).toEqual(['Beta']);
+
+  button('Save')?.click();
+  await settle();
+  expect(store.projects[0]?.schedules?.map((s) => s.name)).toEqual(['Beta']);
+  expect(host.querySelector('.schedule-editor')?.textContent).toContain(
+    'This schedule no longer exists.',
+  );
+});
+
 it('opens an unconfirmed schedule switched on from its toggle, ready to confirm', async () => {
   mount([saved('sched_00000001', 'Alpha')]);
   await settle();
