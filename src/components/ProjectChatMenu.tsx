@@ -1,6 +1,6 @@
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { confirm } from '../lib/dialog';
-import type { ProjectChatSetting } from '../lib/project-chat';
+import { projectChatSettingOn, type ProjectChatSetting } from '../lib/project-chat';
 import { triggerFocus } from '../store/focused-panel';
 import { prefillKanbanPlanPrompt } from '../store/kanban';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
@@ -60,17 +60,14 @@ export function ProjectChatHandoverStatus(props: { projectId: string }) {
 
 /** Project chat's own menu, beside its title: its per-project choices and actions. */
 export function ProjectChatMenu(props: { project: Project }) {
+  const on = (key: ProjectChatSetting) =>
+    projectChatSettingOn(projectChatSettings(props.project.id), key);
   const setting = (key: ProjectChatSetting, label: string, title: string): MoreMenuItem => ({
     label,
     title,
-    checked: projectChatSettings(props.project.id)[key] === true,
+    checked: on(key),
     toggle: true,
-    run: () =>
-      setProjectChatSetting(
-        props.project.id,
-        key,
-        projectChatSettings(props.project.id)[key] !== true,
-      ),
+    run: () => setProjectChatSetting(props.project.id, key, !on(key)),
   });
   const items = (): MoreMenuItem[] => [
     {

@@ -1,4 +1,5 @@
 import { Show, batch, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
+import { frontDeskFor } from '../store/project-chat-models';
 import { reconcile } from 'solid-js/store';
 import { Channel, invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
@@ -125,6 +126,8 @@ export function AgentChatView(props: {
       }
       const agent = store.agents[props.agentId];
       if (!agent) return;
+      // Project chat's front desk; other chats keep starting on the CLI's own model.
+      const frontDesk = frontDeskFor(props.task, agent.def);
       const result = await invoke<{ canvasTools?: boolean } | undefined>(IPC.AgentChat, {
         action: 'start',
         provider: provider(),
@@ -137,6 +140,8 @@ export function AgentChatView(props: {
         threadId: props.task[sessionKey()],
         skipPermissions: props.task.skipPermissions,
         permissionMode: props.task.chatPermissionMode,
+        model: frontDesk?.model || undefined,
+        effort: frontDesk?.effort || undefined,
         channelId: channel.id,
       });
       if (disposed || !store.agents[props.agentId]) return;

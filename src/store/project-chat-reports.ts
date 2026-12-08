@@ -24,6 +24,7 @@ import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
 import { triggerFocus } from './focused-panel';
 import { showNotification } from './notification';
+import { projectChatSettingOn } from '../lib/project-chat';
 import { projectChatSettings } from './project-chat';
 import { PROJECT_CHAT_OUTBOX_FULL, sendToProjectChat } from './project-chat-send';
 import { setPrefillPrompt } from './tasks';
@@ -152,7 +153,7 @@ function deliverReports(projectId: string, reports: TaskReport[]): void {
   // One stream: a batch staged before the setting was turned on goes with it. With
   // the outbox full, the batch stays staged in the tray, where the user sees it.
   if (
-    projectChatSettings(projectId).autoSendReports &&
+    projectChatSettingOn(projectChatSettings(projectId), 'autoSendReports') &&
     sendToProjectChat(projectId, { kind: 'reports', reports: merged }) !== 'full'
   ) {
     if (staged) setStaged(projectId, undefined);

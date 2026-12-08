@@ -7,6 +7,7 @@ import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { store } from './core';
 import { composerInputBlocker } from './delegation';
+import { projectChatStrategist } from './project-chat-models';
 import { runsInDocker } from './docker-task';
 
 const [consultsByTask, setConsultsByTask] = createStore<Record<string, ConsultView[] | undefined>>(
@@ -22,17 +23,35 @@ export function cancelConsult(taskId: string, consultId: string): Promise<unknow
   return invoke(IPC.ConsultRequest, { action: 'cancel', taskId, consultId });
 }
 
+/** Where a consult runs, and for Project chat who answers it with which model. */
+export interface ConsultContextReply {
+  cwd: string;
+  projectId: string;
+  envFile?: string;
+  provider?: ConsultAgent;
+  model?: string;
+  effort?: string;
+}
+
 /**
  * Where a consult for this task runs. Refuses when the user has not turned consults on,
  * or the task cannot host one: a Docker task's agent would read the host, a page agent
- * has no worktree.
+ * has no worktree. Project chat always may: its strategist answers, read-only in the
+ * project checkout, since a fast front desk needs someone to escalate to.
  */
-export function consultContext(
-  taskId: string,
-  agent: ConsultAgent,
-): { cwd: string; projectId: string; envFile?: string } {
-  if (!store.consultEnabled) throw new Error('Consults are turned off in Settings › Agents.');
+export function consultContext(taskId: string, agent: ConsultAgent): ConsultContextReply {
   const task = store.tasks[taskId];
+  const strategist = projectChatStrategist(taskId);
+  if (task && !task.closingStatus && strategist)
+    return {
+      cwd: task.worktreePath,
+      projectId: task.projectId,
+      envFile: askCodeEnvFile(strategist.agent, store.agentEnvFiles),
+      provider: strategist.agent,
+      model: strategist.model || undefined,
+      effort: strategist.effort || undefined,
+    };
+  if (!store.consultEnabled) throw new Error('Consults are turned off in Settings › Agents.');
   // A closing task's cleanup may already have run; nothing would stop a consult started now.
   if (!task || task.closingStatus || isHiddenAgentTaskId(taskId))
     throw new Error('This task cannot run consults.');

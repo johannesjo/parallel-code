@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { restoreProjectChatSettings, withProjectChatSetting } from './project-chat';
+import {
+  projectChatSettingOn,
+  restoreProjectChatSettings,
+  withProjectChatSetting,
+} from './project-chat';
 
 describe('restoreProjectChatSettings', () => {
   it('keeps only known choices that differ from their default', () => {
@@ -11,7 +15,7 @@ describe('restoreProjectChatSettings', () => {
         confirmTasks: false,
         unknown: true,
       }),
-    ).toEqual({ closed: true, confirmTasks: false });
+    ).toEqual({ closed: true, keepRunning: false, confirmTasks: false });
   });
 
   it('drops confirming tasks when it is on, its default', () => {
@@ -19,6 +23,13 @@ describe('restoreProjectChatSettings', () => {
     expect(restoreProjectChatSettings({ closed: true, confirmTasks: true })).toEqual({
       closed: true,
     });
+  });
+
+  it('drops sending reports and keeping Project chat running when they are on, their default', () => {
+    // Saved by a version where both were off by default: the same choice now.
+    expect(
+      restoreProjectChatSettings({ autoSendReports: true, keepRunning: true }),
+    ).toBeUndefined();
   });
 
   it('keeps the hidden setting offers across a restart', () => {
@@ -37,13 +48,13 @@ describe('restoreProjectChatSettings', () => {
 });
 
 describe('withProjectChatSetting', () => {
-  it('turns one choice on or off and drops the object once all are off', () => {
-    const on = withProjectChatSetting(undefined, 'keepRunning', true);
-    expect(on).toEqual({ keepRunning: true });
-    const both = withProjectChatSetting(on, 'closed', true);
-    expect(both).toEqual({ keepRunning: true, closed: true });
-    expect(on).toEqual({ keepRunning: true });
-    expect(withProjectChatSetting(both, 'keepRunning', false)).toEqual({ closed: true });
+  it('changes one choice and drops the object once all are back at their default', () => {
+    const off = withProjectChatSetting(undefined, 'keepRunning', false);
+    expect(off).toEqual({ keepRunning: false });
+    const both = withProjectChatSetting(off, 'closed', true);
+    expect(both).toEqual({ keepRunning: false, closed: true });
+    expect(off).toEqual({ keepRunning: false });
+    expect(withProjectChatSetting(both, 'keepRunning', true)).toEqual({ closed: true });
     expect(withProjectChatSetting({ closed: true }, 'closed', false)).toBeUndefined();
   });
 
@@ -51,5 +62,16 @@ describe('withProjectChatSetting', () => {
     const off = withProjectChatSetting(undefined, 'confirmTasks', false);
     expect(off).toEqual({ confirmTasks: false });
     expect(withProjectChatSetting(off, 'confirmTasks', true)).toBeUndefined();
+  });
+});
+
+describe('projectChatSettingOn', () => {
+  it('reads reports, keeping running and confirming as on, the rest as off, until changed', () => {
+    expect(projectChatSettingOn(undefined, 'autoSendReports')).toBe(true);
+    expect(projectChatSettingOn({}, 'keepRunning')).toBe(true);
+    expect(projectChatSettingOn({}, 'confirmTasks')).toBe(true);
+    expect(projectChatSettingOn({}, 'closed')).toBe(false);
+    expect(projectChatSettingOn({ keepRunning: false }, 'keepRunning')).toBe(false);
+    expect(projectChatSettingOn({ closed: true }, 'closed')).toBe(true);
   });
 });

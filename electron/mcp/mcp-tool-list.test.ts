@@ -667,6 +667,10 @@ describe('serverInstructions', () => {
     const essential = `${sessionInstructions(sessionCapabilities)}\n\n${APP_TASK_INSTRUCTIONS}`;
     expect(text.startsWith(essential)).toBe(true);
     expect(essential.length).toBeLessThanOrEqual(CLIENT_LIMIT);
+    // The fast front desk's brief: route, delegate depth, escalate on named triggers.
+    expect(essential).toContain('tasks read code and diffs');
+    expect(essential).toContain('Use consult, if listed,');
+    expect(essential).toContain('when told to think hard');
   });
 
   it('tells only the project coordinator to hand code changes to tasks', () => {

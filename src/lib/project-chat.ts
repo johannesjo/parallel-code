@@ -4,14 +4,14 @@
 
 /**
  * A project's Project chat choices. Each is stored only when it differs from
- * its default: off for all but `confirmTasks`.
+ * its default (see DEFAULTS); read one with `projectChatSettingOn`.
  */
 export interface ProjectChatSettings {
   /** The user closed Project chat on Plan; it shows again once they open it. */
   closed?: boolean;
-  /** Task report batches go to Project chat by themselves instead of waiting, staged. */
+  /** Task report batches go to Project chat by themselves instead of waiting, staged; on unless `false`. */
   autoSendReports?: boolean;
-  /** Its session starts with the app and is restarted after it exits. */
+  /** Its session starts with the app and is restarted after it exits; on unless `false`. */
   keepRunning?: boolean;
   /** Tasks it creates wait as cards until the user starts them; on unless `false`. */
   confirmTasks?: boolean;
@@ -27,8 +27,11 @@ export type ProjectChatSetting = keyof ProjectChatSettings;
 
 const DEFAULTS: Readonly<Record<ProjectChatSetting, boolean>> = {
   closed: false,
-  autoSendReports: false,
-  keepRunning: false,
+  // A coordinator that only hears of a finished task when the user forwards it
+  // cannot keep track, so reports go to it and it stays up. A setting saved
+  // before these defaults read `true` and so reads the same now.
+  autoSendReports: true,
+  keepRunning: true,
   // Project chat can start paid tasks on a phone message or a schedule, so it asks first.
   confirmTasks: true,
   autoSendHintHidden: false,
@@ -36,6 +39,14 @@ const DEFAULTS: Readonly<Record<ProjectChatSetting, boolean>> = {
   confirmTasksHintHidden: false,
 };
 const SETTINGS = Object.keys(DEFAULTS) as ProjectChatSetting[];
+
+/** Whether a choice is on: saved where it differs from its default, the default otherwise. */
+export function projectChatSettingOn(
+  settings: ProjectChatSettings | undefined,
+  key: ProjectChatSetting,
+): boolean {
+  return settings?.[key] ?? DEFAULTS[key];
+}
 
 /** Saved settings, keeping the choices that differ from their default; undefined when none does. */
 export function restoreProjectChatSettings(value: unknown): ProjectChatSettings | undefined {

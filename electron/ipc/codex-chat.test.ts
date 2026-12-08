@@ -42,8 +42,13 @@ function harness() {
   const chat = new CodexChat(proc as unknown as ChildProcessWithoutNullStreams, publish);
   const receive = (message: unknown) => proc.stdout.write(`${JSON.stringify(message)}\n`);
   const reply = (result: unknown) => receive({ id: messages[messages.length - 1]?.id, result });
-  async function start(threadId?: string, turns: unknown[] = [], skills: unknown[] = []) {
-    const ready = chat.start('/worktree', threadId);
+  async function start(
+    threadId?: string,
+    turns: unknown[] = [],
+    skills: unknown[] = [],
+    launch: { model?: string; effort?: string } = {},
+  ) {
+    const ready = chat.start('/worktree', threadId, false, launch);
     expect(messages[0]).toMatchObject({
       method: 'initialize',
       params: { clientInfo: { name: 'parallel_code' } },
@@ -593,6 +598,15 @@ describe('Codex chat app-server protocol', () => {
       h.chat.stop();
     },
   );
+
+  it("applies the launch's model and level over the thread's, as Project chat's front desk", async () => {
+    const h = harness();
+    await h.start('saved', [], [], { effort: 'low' });
+    expect(h.chat.state).toMatchObject({ model: 'model-a', reasoningEffort: 'low' });
+    const other = harness();
+    await other.start(undefined, [], [], { model: 'model-b', effort: 'medium' });
+    expect(other.chat.state).toMatchObject({ model: 'model-b', reasoningEffort: 'medium' });
+  });
 
   it('restores the resolved model and effort and applies a selection to subsequent turns', async () => {
     const h = harness();

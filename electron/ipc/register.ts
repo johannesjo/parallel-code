@@ -541,6 +541,9 @@ function createThrottledForwarder(
   };
 }
 
+/** A model name or id as CLIs take it, before it becomes a CLI argument. */
+const CHAT_MODEL = /^[A-Za-z0-9][\w.[\]-]{0,99}$/;
+
 export function registerAllHandlers(win: BrowserWindow): void {
   const notifyMemoryChanged = (projectId: string) => {
     if (!win.isDestroyed()) win.webContents.send(IPC.MemoryChanged, { projectId });
@@ -579,6 +582,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
       assertOptionalBoolean(args.skipPermissions, 'skipPermissions');
       if (args.permissionMode !== undefined && !isChatPermissionMode(args.permissionMode))
         throw new Error('Invalid permission mode.');
+      // Full ids such as claude-opus-5-5 come from an agent's own args, so no alias list here.
+      if (
+        args.model !== undefined &&
+        !(typeof args.model === 'string' && CHAT_MODEL.test(args.model))
+      )
+        throw new Error('Invalid chat model.');
+      if (args.effort !== undefined && !isAskCodeEffort(args.provider, args.effort))
+        throw new Error('Invalid reasoning effort.');
       assertString(args.channelId, 'channelId');
       validateUUID(args.channelId, 'channelId');
       const channel = `channel:${args.channelId}`;
@@ -596,6 +607,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
           threadId: args.threadId,
           skipPermissions: args.skipPermissions,
           permissionMode: args.permissionMode,
+          model: args.model,
+          effort: args.effort,
           env: buildPtySpawnEnv(
             {},
             args.envFile ? loadEnvFile(args.envFile) : {},

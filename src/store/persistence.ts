@@ -2,6 +2,7 @@ import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktre
 import { sanitizeRunCommands } from '../lib/run-commands';
 import { restoreSchedules } from '../lib/schedules';
 import { restoreProjectChatSettings } from '../lib/project-chat';
+import { restoreProjectChatModels } from '../lib/project-chat-models';
 import { restoreProjectChatOutbox, restoreStagedReports } from '../lib/project-chat-outbox';
 import { isPortBase } from '../lib/task-ports';
 import { isClaudeSessionId } from '../lib/claude-session-url';
@@ -991,6 +992,7 @@ export async function loadState(): Promise<void> {
     p.evidenceChecks = parseProjectChecks(p.evidenceChecks);
     p.schedules = restoreSchedules(p.schedules);
     p.projectChat = restoreProjectChatSettings(p.projectChat);
+    p.projectChatModels = restoreProjectChatModels(p.projectChatModels);
     p.projectChatOutbox = restoreProjectChatOutbox(p.projectChatOutbox);
     p.projectChatReports = restoreStagedReports(p.projectChatReports);
     p.agentEnv = sanitizeEnvVars(p.agentEnv);

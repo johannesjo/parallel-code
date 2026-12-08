@@ -4,7 +4,7 @@ import { render } from 'solid-js/web';
 import { produce } from 'solid-js/store';
 import { setStore } from '../store/core';
 import { resetProjectChatHostState } from '../store/project-chat-host';
-import type { Project } from '../store/types';
+import type { Project, Task } from '../store/types';
 import { ProjectChatHost, ProjectChatSlot } from './ProjectChatHost';
 
 const counts = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }));
@@ -39,8 +39,23 @@ const project = (keepRunning: boolean): Project => ({
   name: 'Acme',
   path: '/repo',
   color: '#fff',
-  ...(keepRunning && { projectChat: { keepRunning: true } }),
+  ...(!keepRunning && { projectChat: { keepRunning: false } }),
 });
+
+/** The task Project chat creates when it is first opened; a project is kept running only once it exists. */
+const openChatTask = () =>
+  setStore('tasks', 'kanban-agent-proj', {
+    id: 'kanban-agent-proj',
+    name: 'Acme',
+    projectId: 'proj',
+    gitIsolation: 'none',
+    branchName: '',
+    worktreePath: '/repo',
+    agentIds: [],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+  } as Task);
 
 let host: HTMLDivElement;
 let dispose: (() => void) | undefined;
@@ -76,7 +91,7 @@ beforeEach(() => {
   document.body.appendChild(host);
   setStore(
     produce((s) => {
-      s.projects = [project(false)];
+      s.projects = [project(true)];
       s.tasks = {};
     }),
   );
@@ -91,7 +106,12 @@ afterEach(() => {
 
 describe('ProjectChatHost', () => {
   it('renders nothing for a project Plan does not show and nothing keeps running', () => {
+    // Keep running is on by default, but Project chat was never opened here.
     mount();
+    expect(pane()).toBeNull();
+    openChatTask();
+    expect(inHolder()).toBe(true);
+    setStore('projects', [project(false)]);
     expect(pane()).toBeNull();
   });
 
@@ -107,7 +127,7 @@ describe('ProjectChatHost', () => {
   });
 
   it('keeps a kept-running chat mounted off screen, remounting it as it moves', () => {
-    setStore('projects', [project(true)]);
+    openChatTask();
     mount();
     expect(inHolder()).toBe(true);
     expect(pane()?.dataset.visible).toBe('false');
@@ -124,9 +144,10 @@ describe('ProjectChatHost', () => {
   });
 
   it('lets go of the off-screen chat once the setting is off', () => {
-    setStore('projects', [project(true)]);
+    openChatTask();
     mount();
-    setStore('projects', 0, { projectChat: undefined });
+    expect(inHolder()).toBe(true);
+    setStore('projects', 0, { projectChat: { keepRunning: false } });
     expect(pane()).toBeNull();
     expect(counts.unmounts).toBe(1);
   });

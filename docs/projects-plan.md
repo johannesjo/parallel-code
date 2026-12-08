@@ -316,7 +316,7 @@ The planning agent's pane on the Plan page is the coordinator chat; no new page.
 ### Deferred
 
 - Linking created tasks to `KANBAN.md` cards. It needs a new `create_task` field, and `linkNewTaskToKanbanCard` refuses tasks without a worktree (`kanban.ts:158`), while independent tasks follow project defaults and may run in the checkout (`remoteTaskHandler.ts:243`).
-- A separate agent or model per created task.
+- A separate agent or model per created task. (Project chat's own model is chosen per project; see As built.)
 - Blocking waits on owned tasks; polling `list_created_tasks` is enough for v1.
 - Reaching the coordinator from the phone (phase 2).
 
@@ -331,6 +331,8 @@ Where the build differs from the text above:
 - **`list_created_tasks` returns** `taskId`, `name`, `branchName`, `lane` (the Board lane's title), `state` (`working`, `needs_user` or `idle`), `prUrl`, `finishRequestPending`, `messagesPaused` and `sessions` (agent and launch ids, shell panes left out). The main process picks the tasks; the renderer checks each is followed before it answers, and the main process parses the answer.
 - **Stop Project chat messages** is a "Project chat" section in the task's delegation panel, not a task-menu item: that panel is where peer messages already live. It sets a hold of its own, persisted with the task, that keeps only the coordinator's messages waiting; messages from other senders go past them. It is not the delegation pause, which would also stop the task's sub-tasks and its own task creation.
 - **No task reaches the coordinator**: following is one way, so `canContact` still refuses every page agent as a recipient.
+- **A fast front desk and a strategist.** Project chat starts on a fast model so replies come quickly: Claude Code on Sonnet at low effort, Codex on its own default model at low reasoning; other agents run as configured. It answers, routes and tracks, and leaves code and diffs to tasks (its brief is in `sessionInstructions`). For harder calls (splitting a large goal, overlapping tasks, a task failing twice, architecture or merge order, or the user saying "think hard") it uses `consult`. Consults from Project chat work even with consults off in Settings, and the strategist answers them read-only in the project checkout: by default the front desk's provider at high effort (Claude Code on Opus), and any provider can be chosen per project. Both choices are made in the Project chat header (`projectChatModels` on the project) and apply from the next session. The model is applied at launch (`launchAgentDef`), in the terminal and in the chat view, not stored on the task. A chat-view Project chat has no consult tools, since its MCP is canvas-only.
+- **Reports and keep-running are on by default.** `autoSendReports` and `keepRunning` are stored only when turned off. Keep-running restarts Project chat only once its task exists, after the user first opens it; nothing launches for projects whose Project chat was never opened.
 
 ### Tests
 

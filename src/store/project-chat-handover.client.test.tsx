@@ -55,7 +55,16 @@ beforeEach(() => {
   vi.mocked(invoke).mockReset().mockResolvedValue({});
   setStore(
     produce((s) => {
-      s.projects = [{ id: 'proj', name: 'Acme', path: '/repo', color: '#fff' }];
+      // Automatic sending is on by default; these tests stage, so it starts off.
+      s.projects = [
+        {
+          id: 'proj',
+          name: 'Acme',
+          path: '/repo',
+          color: '#fff',
+          projectChat: { autoSendReports: false },
+        },
+      ];
       s.tasks = {
         mine: task('mine'),
         owned: task('owned', { createdByTaskId: CHAT }),

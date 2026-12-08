@@ -1,6 +1,7 @@
 import type { PrBabysit } from '../lib/pr-babysit';
 import type { ProjectIconId } from '../lib/project-icon';
 import type { ProjectChatSettings } from '../lib/project-chat';
+import type { ProjectChatModels } from '../lib/project-chat-models';
 import type { ProjectChatOutboxItem, StagedTaskReports } from '../lib/project-chat-outbox';
 import type { ProjectSchedule } from '../lib/schedules';
 import type { TeleportTarget } from '../lib/claude-session-url';
@@ -212,6 +213,8 @@ export interface Project {
   memoryInPrompts?: boolean;
   /** Project chat (the Plan page's coordinator); unset when every choice is the default. */
   projectChat?: ProjectChatSettings;
+  /** Project chat's front desk and strategist models; unset uses the defaults. */
+  projectChatModels?: ProjectChatModels;
   /** What waits until Project chat can take it, oldest first. */
   projectChatOutbox?: ProjectChatOutboxItem[];
   /** A task report batch waiting for the user above Project chat's prompt box. */

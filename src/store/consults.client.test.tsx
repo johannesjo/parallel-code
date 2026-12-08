@@ -7,7 +7,8 @@ import { invoke } from '../lib/ipc';
 import { ConsultStrip } from '../components/ConsultStrip';
 import { setStore } from './core';
 import { consultContext, startConsults } from './consults';
-import type { Agent, Task } from './types';
+import type { AgentDef } from '../ipc/types';
+import type { Agent, Project, Task } from './types';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('../lib/log', () => ({ warn: vi.fn(), errMessage: String }));
@@ -92,6 +93,28 @@ describe('consultContext', () => {
     setStore('tasks', task.id, 'closingStatus', undefined);
     setStore('tasks', task.id, 'dockerMode', true);
     expect(() => consultContext(task.id, 'codex')).toThrow('Docker');
+  });
+
+  it('lets Project chat consult its strategist even with the setting off', () => {
+    setStore('consultEnabled', false);
+    setStore('projects', [{ id: 'project', name: 'P', path: '/repo' } as Project]);
+    setStore('agentEnvFiles', {});
+    const def = { id: 'claude', command: 'claude', args: [] } as unknown as AgentDef;
+    setStore('tasks', 'kanban-agent-project', {
+      ...task,
+      id: 'kanban-agent-project',
+      worktreePath: '/repo',
+      agentIds: ['chat-agent'],
+    });
+    setStore('agents', 'chat-agent', { id: 'chat-agent', def } as Agent);
+    expect(consultContext('kanban-agent-project', 'codex')).toEqual({
+      cwd: '/repo',
+      projectId: 'project',
+      envFile: undefined,
+      provider: 'claude',
+      model: 'opus',
+      effort: 'high',
+    });
   });
 
   it('refuses for the sub-task of a Docker coordinator', () => {

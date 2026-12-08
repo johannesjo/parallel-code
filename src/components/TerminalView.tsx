@@ -1,4 +1,5 @@
 import { setStore } from '../store/core';
+import { isKanbanAgentTaskId } from '../documents/task-id';
 import type { SessionCapabilities } from '../../electron/shared/delegation-types';
 import {
   onMount,
@@ -1373,7 +1374,8 @@ export function TerminalView(props: TerminalViewProps) {
         dockerMountWorktreeParent: props.dockerMountWorktreeParent,
         shareDockerAgentAuth: store.shareDockerAgentAuth,
         // Only lists the tools; each consult checks the setting again when it starts.
-        consultTools: store.consultEnabled && !props.isShell,
+        // Project chat always gets its strategist to escalate to.
+        consultTools: (store.consultEnabled || isKanbanAgentTaskId(props.taskId)) && !props.isShell,
         attachExisting,
         onOutput,
       })

@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createSignal } from 'solid-js';
 import { produce } from 'solid-js/store';
 import type { AgentDef } from '../ipc/types';
 import { setStore, store } from './core';
@@ -12,13 +11,8 @@ import {
 } from './project-chat-host';
 import type { Agent, Project, Task } from './types';
 
-const [availability, setAvailability] = createSignal<'loading' | 'ready'>('loading');
-const mocks = vi.hoisted(() => ({ ensure: vi.fn(), restart: vi.fn() }));
+const mocks = vi.hoisted(() => ({ restart: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn() }));
-vi.mock('./github-agent', () => ({
-  githubAgentAvailability: () => availability(),
-  ensureProjectAgentTask: mocks.ensure,
-}));
 vi.mock('./agents', () => ({ restartAgent: mocks.restart }));
 vi.mock('./projects', async () => {
   const { store } = await import('./core');
@@ -39,7 +33,7 @@ const project = (id: string, keepRunning = true): Project => ({
   name: id,
   path: `/${id}`,
   color: '#fff',
-  ...(keepRunning && { projectChat: { keepRunning: true } }),
+  ...(!keepRunning && { projectChat: { keepRunning: false } }),
 });
 
 function addChat(taskId = CHAT, projectId = 'proj') {
@@ -79,10 +73,6 @@ let stop: (() => void) | undefined;
 
 beforeEach(() => {
   vi.useFakeTimers();
-  mocks.ensure.mockReset().mockImplementation((taskId: string, p: Project) => {
-    addChat(taskId, p.id);
-    return store.tasks[taskId];
-  });
   mocks.restart.mockReset().mockImplementation((agentId: string, resume: boolean) =>
     setStore('agents', agentId, (a) => ({
       status: 'running' as const,
@@ -91,7 +81,6 @@ beforeEach(() => {
       generation: a.generation + 1,
     })),
   );
-  setAvailability('ready');
   setStore(
     produce((s) => {
       s.projects = [project('proj')];
@@ -110,7 +99,15 @@ afterEach(() => {
 
 describe('the Project chat host', () => {
   it('hosts the projects Plan shows and those kept running', () => {
-    setStore('projects', [project('proj'), project('shown', false), project('neither', false)]);
+    // 'proj' keeps running by default and its Project chat task exists; 'unopened'
+    // keeps running by default too, but its Project chat was never opened.
+    addChat();
+    setStore('projects', [
+      project('proj'),
+      project('unopened'),
+      project('shown', false),
+      project('neither', false),
+    ]);
     const slot = document.createElement('div');
     const take = offerProjectChatSlot('shown', slot);
     expect(projectChatSlot('shown')).toBe(slot);
@@ -130,17 +127,18 @@ describe('the Project chat host', () => {
 });
 
 describe('the Project chat keeper', () => {
-  it('starts Project chat once the agent list has loaded, only where it is kept running', () => {
-    setAvailability('loading');
-    setStore('projects', [project('proj'), project('other', false)]);
+  it('creates no Project chat task at launch, and keeps running one whose task exists', () => {
+    addChat();
+    setStore('projects', [project('proj'), project('unopened')]);
     stop = startProjectChatKeeper();
-    expect(mocks.ensure).not.toHaveBeenCalled();
-    setAvailability('ready');
-    expect(mocks.ensure).toHaveBeenCalledTimes(1);
-    expect(mocks.ensure).toHaveBeenCalledWith(CHAT, expect.objectContaining({ id: 'proj' }));
-    // Its task exists now; a later change starts nothing more.
-    setStore('projects', 0, 'name', 'Renamed');
-    expect(mocks.ensure).toHaveBeenCalledTimes(1);
+    // Only the project whose Project chat was opened once has a task, and is kept.
+    expect(Object.keys(store.tasks)).toEqual([CHAT]);
+    expect(store.tasks['kanban-agent-unopened']).toBeUndefined();
+    expect(hostedProjectChatIds()).toEqual(['proj']);
+    exit();
+    vi.advanceTimersByTime(5_000);
+    expect(mocks.restart).toHaveBeenCalledTimes(1);
+    expect(mocks.restart).toHaveBeenCalledWith(CHAT, true);
   });
 
   it('restarts an exited session after a backoff, resuming its conversation', () => {
@@ -223,7 +221,7 @@ describe('the Project chat keeper', () => {
     addChat();
     stop = startProjectChatKeeper();
     exit();
-    setStore('projects', 0, { projectChat: undefined });
+    setStore('projects', 0, { projectChat: { keepRunning: false } });
     vi.advanceTimersByTime(600_000);
     expect(mocks.restart).not.toHaveBeenCalled();
     expect(agent()?.status).toBe('exited');

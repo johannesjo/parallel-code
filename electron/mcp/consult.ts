@@ -12,6 +12,11 @@ export interface ConsultContext {
   cwd: string;
   projectId?: string;
   envFile?: string;
+  /** Who answers instead of the agent asked for: Project chat's strategist. */
+  provider?: ConsultAgent;
+  /** Validated CLI model and level; the CLI's own defaults when unset. */
+  model?: string;
+  effort?: string;
 }
 
 export interface ConsultDeps {
@@ -30,6 +35,8 @@ export interface ConsultCaller {
 
 interface ConsultRecord extends ConsultView {
   requestId: string;
+  /** The agent the caller named; `agent` is who answers, which Project chat may change. */
+  asked: ConsultAgent;
   errorText: string;
 }
 
@@ -80,7 +87,7 @@ export class ConsultService {
     );
     if (existing) {
       // A retried call reads the first call's consult instead of starting another.
-      if (existing.agent !== agent || existing.question !== question)
+      if (existing.asked !== agent || existing.question !== question)
         throw new ConsultError('This requestId was already used for a different consult.', 409);
       return { consultId: existing.id, state: existing.state };
     }
@@ -90,6 +97,7 @@ export class ConsultService {
       taskId: caller.taskId,
       callerAgentId: caller.agentId,
       agent,
+      asked: agent,
       question,
       requestId,
       state: 'running',
@@ -105,8 +113,9 @@ export class ConsultService {
       if (this.records.get(record.id) !== record)
         throw new ConsultError('This task was closed.', 410);
       if (record.state !== 'running') return { consultId: record.id, state: record.state };
+      record.agent = context.provider ?? agent;
       this.deps.run(
-        { requestId: record.id, prompt: question, provider: agent, ...context },
+        { requestId: record.id, prompt: question, ...context, provider: record.agent },
         (msg) => this.onMessage(record, msg),
       );
     } catch (error) {

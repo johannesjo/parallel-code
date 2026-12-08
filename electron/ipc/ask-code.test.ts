@@ -603,11 +603,11 @@ describe('Codex code Q&A', () => {
 describe('consult runs', () => {
   afterEach(() => cancelConsult('consult-1'));
 
-  function consult(provider: 'claude' | 'codex') {
+  function consult(provider: 'claude' | 'codex', chosen: { model?: string; effort?: string } = {}) {
     const proc = mockProc();
     const send = vi.fn();
     runConsult(
-      { requestId: 'consult-1', prompt: 'Is this plan sound?', cwd: '/tmp', provider },
+      { requestId: 'consult-1', prompt: 'Is this plan sound?', cwd: '/tmp', provider, ...chosen },
       send,
     );
     const args = vi.mocked(spawn).mock.calls[0][1] as string[];
@@ -635,6 +635,21 @@ describe('consult runs', () => {
     expect(args).not.toContain('Is this plan sound?');
     expect(vi.mocked(proc.stdin.end).mock.calls[0][0]).toBe('Is this plan sound?');
     expect(args[args.indexOf('--append-system-prompt') + 1]).toContain('change nothing');
+  });
+
+  it("runs Project chat's strategist on the model and level it names", () => {
+    const claude = consult('claude', { model: 'opus', effort: 'high' }).args;
+    expect(claude.slice(claude.indexOf('--model'), claude.indexOf('--model') + 4)).toEqual([
+      '--model',
+      'opus',
+      '--effort',
+      'high',
+    ]);
+    cancelConsult('consult-1');
+    vi.mocked(spawn).mockClear();
+    const codex = consult('codex', { model: 'gpt-6.2-astra', effort: 'xhigh' }).args;
+    expect(codex[codex.indexOf('-m') + 1]).toBe('gpt-6.2-astra');
+    expect(codex).toContain('model_reasoning_effort="xhigh"');
   });
 
   it("answers with Codex's final message only, not its progress notes", () => {

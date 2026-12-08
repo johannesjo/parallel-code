@@ -62,7 +62,16 @@ beforeEach(() => {
   setCardStates({ owned: 'active', other: 'active' });
   setStore(
     produce((s) => {
-      s.projects = [{ id: 'proj', name: 'Acme', path: '/repo', color: '#fff' }];
+      // Automatic sending is on by default; these tests stage, so it starts off.
+      s.projects = [
+        {
+          id: 'proj',
+          name: 'Acme',
+          path: '/repo',
+          color: '#fff',
+          projectChat: { autoSendReports: false },
+        },
+      ];
       s.tasks = {
         [CHAT]: task(CHAT, { gitIsolation: 'none', createdByTaskId: undefined }),
         owned: task('owned', {
@@ -185,7 +194,8 @@ describe('the watcher', () => {
     setCardStates('owned', 'idle');
     await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
     expect(staged()).toBeDefined();
-    setStore('projects', 0, 'projectChat', { autoSendReports: true });
+    // Back to the default, which sends automatically.
+    setStore('projects', 0, 'projectChat', undefined);
     setCardStates('owned', 'error');
     await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
     // The staged batch went with it: one stream.
@@ -195,7 +205,8 @@ describe('the watcher', () => {
 
   it('keeps a batch staged in the tray while the outbox is full', async () => {
     setStore('projects', 0, 'projectChatOutbox', fullOutbox());
-    setStore('projects', 0, 'projectChat', { autoSendReports: true });
+    // Back to the default, which sends automatically.
+    setStore('projects', 0, 'projectChat', undefined);
     setCardStates('owned', 'error');
     await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
     expect(staged()?.reports.map((r) => r.event)).toEqual(['failed']);

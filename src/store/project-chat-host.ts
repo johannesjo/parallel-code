@@ -6,13 +6,13 @@
 // session as leaving Plan and coming back does. With the setting on, the
 // keeper below also starts the session at launch and restarts it when it exits.
 
-import { createEffect, createRoot, createSignal, on, untrack } from 'solid-js';
+import { createEffect, createRoot, createSignal, on } from 'solid-js';
 import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { planRestart, type ProjectChatRun } from '../lib/project-chat-restart';
 import { isAgentSuspended } from './agent-suspend';
 import { restartAgent } from './agents';
 import { store } from './core';
-import { ensureProjectAgentTask, githubAgentAvailability } from './github-agent';
+import { projectChatSettingOn } from '../lib/project-chat';
 import { projectChatSettings } from './project-chat';
 import { isPlannableProject } from './projects';
 
@@ -35,8 +35,17 @@ export function projectChatSlot(projectId: string): HTMLElement | undefined {
   return slots().get(projectId);
 }
 
+/**
+ * Kept running: the setting is on, its default, and Project chat was opened in
+ * this project once, which created its task. Without that, a default that is on
+ * would start a paid session for every project at launch.
+ */
 export function projectChatKeptRunning(projectId: string): boolean {
-  return projectChatSettings(projectId).keepRunning === true && isPlannableProject(projectId);
+  return (
+    projectChatSettingOn(projectChatSettings(projectId), 'keepRunning') &&
+    isPlannableProject(projectId) &&
+    !!store.tasks[kanbanAgentTaskId(projectId)]
+  );
 }
 
 /** The projects whose Project chat terminal the host renders: shown in a pane, or kept running. */
@@ -57,21 +66,13 @@ interface Kept {
 }
 
 /**
- * For projects that keep Project chat running: creates its task once the agent
- * list has loaded, so the host mounts its terminal and the CLI starts, and
- * restarts its session after an exit, with a backoff. Returns the stop function.
+ * For projects that keep Project chat running, whose task the host mounts so the
+ * CLI starts: restarts its session after an exit, with a backoff. Returns the
+ * stop function.
  */
 export function startProjectChatKeeper(): () => void {
   const kept = new Map<string, Kept>();
   const dispose = createRoot((disposeRoot) => {
-    createEffect(() => {
-      if (githubAgentAvailability() !== 'ready') return;
-      for (const project of store.projects) {
-        if (!projectChatKeptRunning(project.id)) continue;
-        const taskId = kanbanAgentTaskId(project.id);
-        if (!store.tasks[taskId]) untrack(() => ensureProjectAgentTask(taskId, project));
-      }
-    });
     createEffect(
       on(
         () =>

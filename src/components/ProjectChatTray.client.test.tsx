@@ -78,24 +78,35 @@ function hasButton(name: string): boolean {
 }
 
 it('offers to send task reports automatically, which sends this batch too', () => {
-  setStore('projects', 0, { projectChatOutbox: undefined });
+  // On by default, so the offer shows only where it was turned off.
+  setStore('projects', 0, {
+    projectChatOutbox: undefined,
+    projectChat: { autoSendReports: false },
+  });
   dispose = render(() => <ProjectChatTray projectId="proj" />, host);
   button('Always send automatically').click();
-  expect(store.projects[0]?.projectChat).toEqual({ autoSendReports: true });
+  // On is the default, so nothing is stored.
+  expect(store.projects[0]?.projectChat).toBeUndefined();
   expect(store.projects[0]?.projectChatReports).toBeUndefined();
   expect(store.projects[0]?.projectChatOutbox?.map((item) => item.kind)).toEqual(['reports']);
 });
 
 it('hides the automatic-sending offer for the project once dismissed, or once it is on', () => {
-  setStore('projects', 0, { projectChatOutbox: undefined });
+  setStore('projects', 0, {
+    projectChatOutbox: undefined,
+    projectChat: { autoSendReports: false },
+  });
   dispose = render(() => <ProjectChatTray projectId="proj" />, host);
   button('Hide “Always send automatically” for this project').click();
-  expect(store.projects[0]?.projectChat).toEqual({ autoSendHintHidden: true });
+  expect(store.projects[0]?.projectChat).toEqual({
+    autoSendReports: false,
+    autoSendHintHidden: true,
+  });
   expect(hasButton('Always send automatically')).toBe(false);
   // Still staged: hiding the offer leaves the batch alone.
   expect(store.projects[0]?.projectChatReports?.reports).toHaveLength(2);
 
-  setStore('projects', 0, { projectChat: { autoSendReports: true } });
+  setStore('projects', 0, 'projectChat', 'autoSendReports', undefined);
   expect(hasButton('Always send automatically')).toBe(false);
 });
 
@@ -109,7 +120,7 @@ function chatAgent(status: 'running' | 'exited'): void {
 }
 
 it('offers to keep Project chat running while the outbox waits for it to start', () => {
-  setStore('projects', 0, { projectChatReports: undefined });
+  setStore('projects', 0, { projectChatReports: undefined, projectChat: { keepRunning: false } });
   chatAgent('running');
   dispose = render(() => <ProjectChatTray projectId="proj" />, host);
   expect(hasButton('Keep Project chat running')).toBe(false);
@@ -118,16 +129,19 @@ it('offers to keep Project chat running while the outbox waits for it to start',
   setStore('agents', 'agent-chat', 'status', 'exited');
   expect(host.textContent).toContain('Waiting until Project chat runs again');
   button('Keep Project chat running').click();
-  expect(store.projects[0]?.projectChat).toEqual({ keepRunning: true });
+  expect(store.projects[0]?.projectChat).toBeUndefined();
   expect(hasButton('Keep Project chat running')).toBe(false);
 });
 
 it('hides the keep-running offer for the project once dismissed', () => {
-  setStore('projects', 0, { projectChatReports: undefined });
+  setStore('projects', 0, { projectChatReports: undefined, projectChat: { keepRunning: false } });
   chatAgent('exited');
   dispose = render(() => <ProjectChatTray projectId="proj" />, host);
   button('Hide “Keep Project chat running” for this project').click();
-  expect(store.projects[0]?.projectChat).toEqual({ keepRunningHintHidden: true });
+  expect(store.projects[0]?.projectChat).toEqual({
+    keepRunning: false,
+    keepRunningHintHidden: true,
+  });
   expect(hasButton('Keep Project chat running')).toBe(false);
 });
 

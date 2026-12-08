@@ -71,6 +71,7 @@ import { codexResumeId } from '../../electron/shared/codex-resume';
 import type { Agent, Task } from '../store/types';
 import type { AgentDef } from '../ipc/types';
 import type { PromptInputHandle } from './PromptInput';
+import { launchAgentDef } from '../store/project-chat-models';
 import { buildTaskAgentArgs, isResumeArgsFailure } from '../lib/agent-args';
 
 interface TaskAITerminalProps {
@@ -950,7 +951,7 @@ function AgentTerminalPane(props: {
                     }
                     command={a().def.command}
                     args={buildTaskAgentArgs(
-                      a().def,
+                      launchAgentDef(props.task, a().def),
                       props.task,
                       a().resumed,
                       a().id,

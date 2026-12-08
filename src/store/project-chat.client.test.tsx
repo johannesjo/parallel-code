@@ -80,11 +80,11 @@ afterEach(() => {
 });
 
 describe('Project chat settings', () => {
-  it('stores only the choices that are on, and nothing once all are off', () => {
-    setProjectChatSetting('p1', 'keepRunning', true);
-    setProjectChatClosed('p1', true);
-    expect(store.projects[0]).toMatchObject({ projectChat: { keepRunning: true, closed: true } });
+  it('stores only the choices that differ from their default, and nothing at the defaults', () => {
     setProjectChatSetting('p1', 'keepRunning', false);
+    setProjectChatClosed('p1', true);
+    expect(store.projects[0]).toMatchObject({ projectChat: { keepRunning: false, closed: true } });
+    setProjectChatSetting('p1', 'keepRunning', true);
     setProjectChatClosed('p1', false);
     expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
   });

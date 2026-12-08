@@ -21,6 +21,7 @@ import type { Project } from '../store/types';
 import { AgentPaneFallback, GitHubAgentPane, type AgentPaneState } from './GitHubAgentPane';
 import { HiddenAgentPane } from './HiddenAgentPane';
 import { ProjectChatHandoverStatus, ProjectChatMenu } from './ProjectChatMenu';
+import { ProjectChatModels } from './ProjectChatModels';
 import { writingHandover } from '../store/project-chat-fresh-handover';
 import { ProjectChatTray } from './ProjectChatTray';
 
@@ -91,7 +92,12 @@ export function ProjectChatPane(props: {
       taskId={kanbanAgentTaskId(projectId)}
       label="Project chat"
       title="Project chat"
-      actions={<ProjectChatMenu project={props.project} />}
+      actions={
+        <>
+          <ProjectChatModels projectId={projectId} />
+          <ProjectChatMenu project={props.project} />
+        </>
+      }
       body={<ProjectChatSlot projectId={projectId} />}
       hint={
         // Stacked over the hidden hint, so the header keeps its height.

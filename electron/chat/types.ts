@@ -45,4 +45,7 @@ export interface ChatStartOptions {
   permissionMode?: ChatPermissionMode;
   /** App-owned, task-scoped MCP configuration generated at session startup. */
   mcpArgs?: string[];
+  /** The model and reasoning level the session starts with; the CLI's own when unset. */
+  model?: string;
+  effort?: string;
 }

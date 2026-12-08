@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, on, Show, untrack, type Accessor } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
-import type { ProjectChatSetting } from '../lib/project-chat';
+import { projectChatSettingOn, type ProjectChatSetting } from '../lib/project-chat';
 import {
   changeProjectChatConfirmTasks,
   projectChatSettings,
@@ -22,10 +22,7 @@ import type { Task } from '../store/types';
 /** Whether the offer for `setting` may show: the setting is off and the user has not hidden it. */
 function offered(projectId: string, setting: ProjectChatSetting, hidden: ProjectChatSetting) {
   const settings = projectChatSettings(projectId);
-  // Confirming is on unless turned off; the other settings are off unless turned on.
-  const on =
-    setting === 'confirmTasks' ? settings.confirmTasks !== false : settings[setting] === true;
-  return !on && settings[hidden] !== true;
+  return !projectChatSettingOn(settings, setting) && settings[hidden] !== true;
 }
 
 function HintOffer(props: {

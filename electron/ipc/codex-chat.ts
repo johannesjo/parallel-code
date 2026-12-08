@@ -220,7 +220,12 @@ export class CodexChat {
     return () => this.observers.delete(listener);
   }
 
-  async start(cwd: string, threadId?: string, skipPermissions = false): Promise<void> {
+  async start(
+    cwd: string,
+    threadId?: string,
+    skipPermissions = false,
+    launch: { model?: string; effort?: string } = {},
+  ): Promise<void> {
     this.cwd = cwd;
     await this.rpc('initialize', {
       clientInfo: { name: 'parallel_code', title: 'Parallel Code', version: '2.0.0' },
@@ -240,8 +245,9 @@ export class CodexChat {
       }),
     );
     const thread = record(result.thread);
-    this.state.model = string(result.model) || undefined;
-    this.state.reasoningEffort = string(result.reasoningEffort) || undefined;
+    // Each turn sends the state's model and level, so a launch choice applies from the first.
+    this.state.model = launch.model || string(result.model) || undefined;
+    this.state.reasoningEffort = launch.effort || string(result.reasoningEffort) || undefined;
     if (this.stopped) throw new Error('Codex chat stopped while connecting.');
     this.state.threadId = string(thread.id);
     if (!this.state.threadId) throw new Error('Codex did not return a conversation ID.');

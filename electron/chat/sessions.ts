@@ -102,7 +102,11 @@ export async function startAgentChat(
         });
         const codex = new CodexChat(proc, publish);
         chat = codex;
-        start = () => codex.start(opts.cwd, opts.threadId, opts.skipPermissions);
+        start = () =>
+          codex.start(opts.cwd, opts.threadId, opts.skipPermissions, {
+            model: opts.model,
+            effort: opts.effort,
+          });
       }
       chats.set(opts.agentId, {
         provider: opts.provider,

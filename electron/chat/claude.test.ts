@@ -358,6 +358,12 @@ describe('Claude chat adapter', () => {
     expect(edit).toMatchObject({ text: 'String not found', activity: { status: 'failed' } });
   });
 
+  it("starts with the model and level the launch names, such as Project chat's front desk", async () => {
+    const h = harness([], undefined, { model: 'sonnet', effort: 'low' });
+    await h.chat.start();
+    expect(h.options()).toMatchObject({ model: 'sonnet', effort: 'low' });
+  });
+
   it('starts an explicit local session, preserves normal settings, and loads model capabilities', async () => {
     const h = harness();
     await h.chat.start();
@@ -372,6 +378,9 @@ describe('Claude chat adapter', () => {
     expect(h.options().permissionMode).toBe('auto');
     expect(h.options().allowDangerouslySkipPermissions).toBeUndefined();
     expect(h.options().sessionId).toBe(h.chat.state.threadId);
+    // Without a launch choice the CLI's own model and level apply.
+    expect(h.options()).not.toHaveProperty('model');
+    expect(h.options()).not.toHaveProperty('effort');
     expect(h.chat.state.models?.[0]).toMatchObject({
       model: 'claude-fixture',
       supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],

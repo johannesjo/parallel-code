@@ -2,6 +2,8 @@ import { ipcMain, type BrowserWindow } from 'electron';
 import { IPC } from '../ipc/channels.js';
 import { cancelConsult, runConsult } from '../ipc/ask-code.js';
 import { assertOptionalString, assertString, validatePath } from '../ipc/validate.js';
+import { isAskCodeEffort, isAskCodeModel } from '../shared/ask-code-models.js';
+import type { ConsultAgent } from '../shared/consult.js';
 import { ConsultError, ConsultService, type ConsultContext } from './consult.js';
 import { deliverConsultNotice } from './consult-notice.js';
 
@@ -11,14 +13,22 @@ type CallRenderer = <T>(
   timeoutMs?: number,
 ) => Promise<T>;
 
-function parseContext(value: unknown): ConsultContext {
+function parseContext(value: unknown, asked: ConsultAgent): ConsultContext {
   if (!value || typeof value !== 'object') throw new Error('Invalid consult context');
-  const { cwd, projectId, envFile } = value as Record<string, unknown>;
+  const { cwd, projectId, envFile, provider, model, effort } = value as Record<string, unknown>;
   validatePath(cwd, 'cwd');
   assertString(cwd, 'cwd');
   assertOptionalString(projectId, 'projectId');
   assertOptionalString(envFile, 'envFile');
-  return { cwd, projectId, envFile };
+  if (provider !== undefined && provider !== 'claude' && provider !== 'codex')
+    throw new Error('Invalid consult provider');
+  const answers = provider ?? asked;
+  // Both become CLI arguments.
+  if (model !== undefined && !isAskCodeModel(answers, model))
+    throw new Error('Invalid consult model');
+  if (effort !== undefined && !isAskCodeEffort(answers, effort))
+    throw new Error('Invalid consult effort');
+  return { cwd, projectId, envFile, provider, model, effort };
 }
 
 /**
@@ -33,12 +43,14 @@ export function registerConsultHandlers(
     run: runConsult,
     cancel: cancelConsult,
     resolve: async (taskId, agent) => {
-      // shortcut: Codex's read-only sandbox is unchecked on Windows — lift once verified there.
-      if (agent === 'codex' && process.platform === 'win32')
-        throw new Error('Codex consults are not available on Windows yet.');
-      return parseContext(
+      const context = parseContext(
         await callRenderer(IPC.MCP_ConsultContextRequest, { taskId, agent }, 10_000),
+        agent,
       );
+      // shortcut: Codex's read-only sandbox is unchecked on Windows — lift once verified there.
+      if ((context.provider ?? agent) === 'codex' && process.platform === 'win32')
+        throw new Error('Codex consults are not available on Windows yet.');
+      return context;
     },
     changed: (taskId, consults) => {
       if (!win.isDestroyed()) win.webContents.send(IPC.ConsultChanged, { taskId, consults });

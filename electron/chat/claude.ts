@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   CanUseTool,
+  EffortLevel,
   HookCallbackMatcher,
   HookEvent,
   PermissionResult,
@@ -211,6 +212,8 @@ export class ClaudeChat implements AgentChat {
         ...(resume ? { resume: sessionId } : { sessionId }),
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         settingSources: chatSettingSources(),
+        ...(this.opts.model ? { model: this.opts.model } : {}),
+        ...(this.opts.effort ? { effort: this.opts.effort as EffortLevel } : {}),
         includePartialMessages: true,
         extraArgs: {
           'replay-user-messages': null,

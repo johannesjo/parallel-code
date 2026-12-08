@@ -72,11 +72,14 @@ export interface ConsultRun {
   provider: 'claude' | 'codex';
   envFile?: string;
   projectId?: string;
+  /** Validated by the caller; the CLI's own default when unset. */
+  model?: string;
+  effort?: string;
 }
 
 /**
  * Runs a consult with the same CLI launch as a review, but with the CLI's own default
- * model, a consult's deadline, and no saved session (a saved Codex session would be the
+ * model unless one is given, a consult's deadline, and no saved session (a saved Codex session would be the
  * one the user's next Codex pane resumes). `send` gets the ask-code channel messages.
  */
 export function runConsult(run: ConsultRun, send: (msg: unknown) => void): void {
@@ -176,9 +179,13 @@ function askAboutCodeClaude(
       ...(isStructured ? [] : [prompt]),
       '--output-format',
       'text',
-      // A consult runs the model the user's own Claude sessions use; there is no level to show.
+      // A consult runs the model the user's own Claude sessions use, unless Project
+      // chat's strategist names one; there is no level to show.
       ...(consult
-        ? []
+        ? [
+            ...(args.model ? ['--model', args.model] : []),
+            ...(args.effort ? ['--effort', args.effort] : []),
+          ]
         : [
             '--model',
             args.model ?? ASK_CODE_MODELS.claude,
@@ -359,10 +366,10 @@ function askAboutCodeCodex(
   }
   const consult = args.purpose === 'consult';
   // Named even when the reader picked none, so the model shown is the one that runs.
-  // A consult runs the model the user's own Codex sessions use.
+  // A consult runs the model the user's own Codex sessions use, unless one is named.
   const listed = consult ? [] : listCodexModels();
-  const model = consult ? '' : args.model || defaultCodexModel(listed);
-  const effort = consult ? '' : args.effort || defaultCodexEffort(model, listed);
+  const model = consult ? (args.model ?? '') : args.model || defaultCodexModel(listed);
+  const effort = consult ? (args.effort ?? '') : args.effort || defaultCodexEffort(model, listed);
   const proc = spawn(
     'codex',
     [
