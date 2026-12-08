@@ -4,6 +4,7 @@ import fs from 'fs';
 import path from 'path';
 import { resolveUserShell } from '../user-shell.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
+import { utf8Text } from './utf8-text.js';
 
 /**
  * Per-project worktree scripts: setup, teardown, suspend and resume.
@@ -360,11 +361,12 @@ function spawnWorktreeScript(
       // Even if nothing ever reports an exit, the close or merge goes on.
       later(KILL_GRACE_MS * 2, () => finish(outcome(null, null)));
     });
-    const onChunk = (buf: Buffer) => {
-      outputTail = appendTail(outputTail, stripAnsi(buf.toString('utf8')));
+    const onText = (text: string) => {
+      outputTail = appendTail(outputTail, stripAnsi(text));
     };
-    child.stdout?.on('data', onChunk);
-    child.stderr?.on('data', onChunk);
+    // A decoder each: a character split between chunks stays whole.
+    child.stdout?.on('data', utf8Text(onText));
+    child.stderr?.on('data', utf8Text(onText));
     child.on('error', (err) =>
       finish({ status: 'error', exitCode: null, outputTail, message: err.message }),
     );
