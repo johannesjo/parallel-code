@@ -120,6 +120,26 @@ it('shows the files that appeared after a refused commit, leaving them out by de
   expect(commit?.checked).toBe(false);
 });
 
+it('keeps the form and the edited prompt when the reload after a failed start fails too', async () => {
+  vi.mocked(fetchCloudHandoff)
+    .mockResolvedValueOnce(AVAILABLE)
+    .mockRejectedValue(new TypeError('Failed to fetch'));
+  vi.mocked(startCloudHandoff).mockRejectedValue(new TypeError('Failed to fetch'));
+  mount();
+  const field = await vi.waitFor(() => {
+    const el = host.querySelector('textarea');
+    if (!el) throw new Error('prompt not loaded');
+    return el;
+  });
+  field.value = 'Finish the login tests.';
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  button('Start cloud session')?.click();
+  await vi.waitFor(() => expect(fetchCloudHandoff).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(button('Start cloud session')?.disabled).toBe(false));
+  expect(host.querySelector('textarea')?.value).toBe('Finish the login tests.');
+  expect(host.textContent?.split('Failed to fetch')).toHaveLength(2);
+});
+
 it('asks for a desktop update when the route is missing', async () => {
   vi.mocked(fetchCloudHandoff).mockRejectedValue(new ApiError('forbidden', 403));
   mount();

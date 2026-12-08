@@ -1,5 +1,6 @@
 import { createResource, createSignal, Show } from 'solid-js';
 import { uncommittedLabel } from '../lib/claude-cloud';
+import type { RemoteCloudHandoff } from '../../electron/remote/protocol';
 import { ApiError, fetchCloudHandoff, startCloudHandoff } from './api';
 
 /** Matches the desktop route's cap: the prompt becomes one command-line argument. */
@@ -20,7 +21,16 @@ function errorText(err: unknown): string {
 export function CloudHandoffDialog(props: { taskId: string; onClose: () => void }) {
   const [handoff, { refetch }] = createResource(
     () => props.taskId,
-    (id) => fetchCloudHandoff(id),
+    // A reload that fails keeps the facts the form was built from, and the form
+    // with them, so the user can try again; the failed start says what went wrong.
+    async (id, { value, refetching }): Promise<RemoteCloudHandoff> => {
+      try {
+        return await fetchCloudHandoff(id);
+      } catch (err) {
+        if (refetching && value) return value;
+        throw err;
+      }
+    },
   );
   const [text, setText] = createSignal<string>();
   const [push, setPush] = createSignal(true);
