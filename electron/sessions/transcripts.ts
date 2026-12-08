@@ -41,18 +41,32 @@ function asEpoch(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+/** Longest directory name Claude Code keeps whole; longer ones end in a hash. */
+const MAX_PROJECT_SLUG = 200;
+
+/** The 32-bit string hash Claude Code names long project directories with. */
+function stringHash(text: string): number {
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = ((hash << 5) - hash + text.charCodeAt(i)) | 0;
+  return hash;
+}
+
 /**
  * Directory name Claude Code gives a working directory under
- * `~/.claude/projects`: path separators and dots both become dashes, so
- * `/home/u/p/.worktrees/t` becomes `-home-u-p--worktrees-t`.
+ * `~/.claude/projects`: every character but an ASCII letter or digit becomes a
+ * dash, so `/home/u/p/.worktrees/t` becomes `-home-u-p--worktrees-t`, and a
+ * name past 200 characters is cut there and ends in a hash of the whole path.
+ * Ported from `@anthropic-ai/claude-agent-sdk` 0.3.274.
  *
- * Derived forward only, and used solely to pick a directory to look in. The
- * real rule is Claude's and undocumented, so a slug this gets wrong points at a
- * directory that does not exist and yields no sessions — never at the wrong
+ * Used solely to pick a directory to look in. A slug this gets wrong points at
+ * a directory that does not exist and yields no sessions — never at the wrong
  * ones, because `cwd` is then re-read from each transcript and compared.
  */
 export function claudeProjectSlug(cwd: string): string {
-  return cwd.replace(/[/.]/g, '-');
+  // Per UTF-16 unit, as Claude Code does: a character outside the BMP is two dashes.
+  const slug = cwd.replace(/[^a-zA-Z0-9]/g, '-');
+  if (slug.length <= MAX_PROJECT_SLUG) return slug;
+  return `${slug.slice(0, MAX_PROJECT_SLUG)}-${Math.abs(stringHash(cwd)).toString(36)}`;
 }
 
 /**
