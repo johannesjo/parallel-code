@@ -1,5 +1,5 @@
 import { render } from 'solid-js/web';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EditableText } from './EditableText';
 
 const disposers: Array<() => void> = [];
@@ -30,5 +30,28 @@ describe('EditableText', () => {
     expect(input?.style.fontSize).toBe('');
     expect(input?.style.fontFamily).toBe('');
     expect(input?.style.fontWeight).toBe('');
+  });
+
+  // Chromium fires blur on the input that closing the editor removes.
+  it.each([
+    ['Escape', []],
+    ['Enter', [['Renamed']]],
+  ])('commits once at most when %s closes the editor and blur follows', (key, commits) => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const onCommit = vi.fn();
+    disposers.push(
+      render(() => <EditableText value="Task title" onCommit={onCommit} />, container),
+    );
+
+    container.querySelector('span')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    const input = container.querySelector('input');
+    if (!input) throw new Error('Missing input');
+    input.value = 'Renamed';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    input.dispatchEvent(new FocusEvent('blur'));
+
+    expect(onCommit.mock.calls).toEqual(commits);
   });
 });
