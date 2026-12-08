@@ -9,6 +9,7 @@
 import fs from 'fs';
 import path from 'path';
 import { appendGitInfoExcludeBlock } from '../ipc/git-exclude.js';
+import { errMessage } from '../log.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { validateDocumentPath } from './runs.js';
 import type { SavedTourNote, SavedTourNotes, TourNotesFile } from './types.js';
@@ -96,18 +97,32 @@ function excludeFromGit(projectRoot: string): void {
   );
 }
 
-/** Every document's entry as the file has it. A map: a document may be named like a property of Object. */
+function unreadableFile(reason: string): Error {
+  return new Error(
+    `Tour notes are not saved while ${TOUR_NOTES_REL_PATH} cannot be read (${reason}). Fix or remove that file.`,
+  );
+}
+
+/**
+ * Every document's entry as the file has it. A map: a document may be named
+ * like a property of Object. Throws, as the comments do, rather than reading
+ * as empty when the file is there but cannot be read: every save rewrites the
+ * whole file, so an empty read would wipe the notes of every other document.
+ */
 function readDocuments(projectRoot: string): Map<string, unknown> {
+  let raw: unknown;
   try {
-    const raw = JSON.parse(fs.readFileSync(notesPath(projectRoot), 'utf-8')) as unknown;
-    const file = (raw && typeof raw === 'object' ? raw : {}) as Partial<TourNotesFile>;
-    const { documents } = file;
-    if (file.version !== 1 || !documents || typeof documents !== 'object') return new Map();
-    return Array.isArray(documents) ? new Map() : new Map(Object.entries(documents));
-  } catch {
-    // No file yet is the usual case; one that cannot be read holds no notes, as with the comments.
-    return new Map();
+    raw = JSON.parse(fs.readFileSync(notesPath(projectRoot), 'utf-8'));
+  } catch (err) {
+    // No file yet is the usual case.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return new Map();
+    throw unreadableFile(errMessage(err));
   }
+  const file = (raw && typeof raw === 'object' ? raw : {}) as Partial<TourNotesFile>;
+  const { documents } = file;
+  if (file.version !== 1 || !documents || typeof documents !== 'object' || Array.isArray(documents))
+    throw unreadableFile('unknown format');
+  return new Map(Object.entries(documents));
 }
 
 /** The notes saved for a document; null when it has none. */

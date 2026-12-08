@@ -91,14 +91,19 @@ const STALE: SavedTourNote = {
 /** The notes file, by document; and what the citation checker answers. */
 const disk = new Map<string, SavedTourNotes>();
 let held: (number | null)[] | Error = [];
+/** What the host answers when the notes file is there but cannot be read. */
+let unreadable: Error | null = null;
 type StoreArgs = { documentPath: string; saved: SavedTourNotes };
 const disposers: (() => void)[] = [];
 beforeEach(() => {
   disk.clear();
   held = [];
+  unreadable = null;
   vi.mocked(invoke).mockImplementation(((channel: IPC, args: StoreArgs) => {
     if (channel === IPC.LoadDocumentTourNotes)
-      return Promise.resolve(disk.get(args.documentPath) ?? null);
+      return unreadable
+        ? Promise.reject(unreadable)
+        : Promise.resolve(disk.get(args.documentPath) ?? null);
     if (channel === IPC.SaveDocumentTourNotes) {
       if (args.saved.notes.length > 0) disk.set(args.documentPath, structuredClone(args.saved));
       else disk.delete(args.documentPath);
@@ -424,6 +429,23 @@ describe('a saved note that names a file and line', () => {
   it('is left as it was saved, and not offered, when the file cannot be checked', async () => {
     seed([STALE]);
     held = new Error('The project folder is gone.');
+    const mounted = mount();
+    await play(mounted, TOUR);
+    expect(mounted.tour.notes()).toEqual([]);
+
+    button('Next').click();
+    button('Unclear in the doc').click();
+    await flush();
+    expect(mounted.tour.notes().map((note) => note.kind)).toEqual(['unclear']);
+    expect(saves()).toEqual([]);
+    expect(disk.get('docs/sync.md')?.notes).toEqual([STALE]);
+  });
+
+  // Every save rewrites the host's whole file: one saved over an unread file would wipe every document's notes.
+  it('is left as it was saved, and not offered, when the notes file cannot be read', async () => {
+    seed([STALE]);
+    held = [9];
+    unreadable = new Error('Tour notes are not saved while the file cannot be read.');
     const mounted = mount();
     await play(mounted, TOUR);
     expect(mounted.tour.notes()).toEqual([]);
