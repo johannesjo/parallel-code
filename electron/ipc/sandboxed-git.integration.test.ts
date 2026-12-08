@@ -129,17 +129,27 @@ function plantedWorktree(opts: { conflict?: boolean } = {}): Planted {
 
 /**
  * A task worktree whose branch and base both moved submodule `sub` to other
- * commits, with a repository the agent made at `sub` that says it is a
- * partial clone. Git merging the two would open it to compare the commits,
- * find them missing, and fetch them from its promisor remote, running the
- * upload-pack command its config names.
+ * commits, with a repository the agent made that says it is a partial clone:
+ * at `sub`, or under `modules/` in the worktree's own git dir, where git looks
+ * when `sub` holds none and which a sub-task's agent can write. Git merging
+ * the two would open it to compare the commits, find them missing, and fetch
+ * them from its promisor remote, running the upload-pack command its config
+ * names.
  */
-function promisorWorktree(): { worktree: string; ran: () => boolean } {
+function promisorWorktree(plantIn: 'worktree' | 'git dir' = 'worktree'): {
+  worktree: string;
+  ran: () => boolean;
+} {
   const root = tempDir();
   const main = path.join(root, 'main');
   const marker = path.join(root, 'upload-pack-ran');
   fs.mkdirSync(main);
   setupGit(main, 'init', '-q', '-b', 'main');
+  if (plantIn === 'git dir') {
+    const gitmodules = '[submodule "planted"]\n\tpath = sub\n\turl = ./nowhere\n';
+    fs.writeFileSync(path.join(main, '.gitmodules'), gitmodules);
+    setupGit(main, 'add', '.gitmodules');
+  }
   const moveSub = (cwd: string, digit: string) => {
     setupGit(cwd, 'update-index', '--add', '--cacheinfo', `160000,${digit.repeat(40)},sub`);
     setupGit(cwd, 'commit', '-qm', `sub at ${digit}`);
@@ -149,9 +159,11 @@ function promisorWorktree(): { worktree: string; ran: () => boolean } {
   setupGit(main, 'worktree', 'add', '-q', '-b', 'task/x', worktree);
   moveSub(main, '3');
   moveSub(worktree, '2');
-  const sub = path.join(worktree, 'sub');
+  const gitDir = git(worktree, 'rev-parse', '--absolute-git-dir').trim();
+  const sub =
+    plantIn === 'worktree' ? path.join(worktree, 'sub') : path.join(gitDir, 'modules', 'planted');
   fs.mkdirSync(sub, { recursive: true });
-  git(sub, 'init', '-q');
+  git(sub, 'init', '-q', ...(plantIn === 'git dir' ? ['--bare'] : []));
   git(sub, 'config', 'core.repositoryformatversion', '1');
   git(sub, 'config', 'extensions.partialClone', 'origin');
   git(sub, 'config', 'remote.origin.promisor', 'true');
@@ -425,12 +437,15 @@ describe.skipIf(process.platform === 'win32')('git in a worktree a container can
     expect(ran()).toEqual([]);
   });
 
-  it('runs the planted upload-pack when merging a submodule change in a worktree not marked', async () => {
-    const { worktree, ran } = promisorWorktree();
-    await mergeTrees(worktree, 'HEAD', 'main');
-    // Proof the setup bites: the test below would pass vacuously otherwise.
-    expect(ran()).toBe(true);
-  });
+  it.each(['worktree', 'git dir'] as const)(
+    'runs the upload-pack planted in the %s when merging a submodule change in a worktree not marked',
+    async (plantIn) => {
+      const { worktree, ran } = promisorWorktree(plantIn);
+      await mergeTrees(worktree, 'HEAD', 'main');
+      // Proof the setup bites: the tests below would pass vacuously otherwise.
+      expect(ran()).toBe(true);
+    },
+  );
 
   it('merges a submodule change both sides made without opening the repository the agent planted', async () => {
     const { worktree, ran } = promisorWorktree();
@@ -441,6 +456,20 @@ describe.skipIf(process.platform === 'win32')('git in a worktree a container can
     });
     const status = await checkMergeStatus(worktree, 'main');
     expect(status.conflicting_files).toEqual(['sub']);
+    await expect(rebaseWithoutTodo(worktree, 'main')).rejects.toBeInstanceOf(MergeConflictsError);
+    await expect(mergeWithoutStash(worktree, 'main', 'merge')).rejects.toBeInstanceOf(
+      MergeConflictsError,
+    );
+    expect(ran()).toBe(false);
+  });
+
+  it('merges a submodule change both sides made without opening a repository planted in the git dir', async () => {
+    const { worktree, ran } = promisorWorktree('git dir');
+    markSandboxedWorktree(worktree);
+    expect(await mergeTrees(worktree, 'HEAD', 'main')).toMatchObject({
+      kind: 'conflicts',
+      files: ['sub'],
+    });
     await expect(rebaseWithoutTodo(worktree, 'main')).rejects.toBeInstanceOf(MergeConflictsError);
     await expect(mergeWithoutStash(worktree, 'main', 'merge')).rejects.toBeInstanceOf(
       MergeConflictsError,

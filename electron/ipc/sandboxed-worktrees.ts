@@ -576,15 +576,23 @@ export function sandboxedGitRun(args: string[], cwd: string | undefined): Sandbo
   }
   // Last before the command, so they win over any the caller set.
   const settings = SANDBOXED_GIT_CONFIG.flatMap((setting) => ['-c', setting]);
-  // merge-tree reads no work tree, but to merge a change both sides made to a
-  // submodule it opens the repository at the submodule's path there, which the
-  // agent can make: one that says it is a partial clone fetches the commits it
-  // lacks by running the command its config names. In an empty folder it finds
-  // none, and reports the submodule as a conflict.
-  const workTree = name === 'merge-tree' ? neutralFolder() : git.workTree;
+  // merge-tree reads no work tree, index or HEAD, but to merge a change both
+  // sides made to a submodule it opens the submodule's repository: at its path
+  // in the work tree or, when that holds none, under `modules/` in the git dir.
+  // The agent can make either one, since a linked worktree's git dir, which a
+  // sub-task's agent writes, has a `modules/` of its own. One that says it is a
+  // partial clone fetches the commits it lacks by running the command its
+  // config names. Given an empty folder and the common dir, git finds only the
+  // main checkout's submodule repositories, which no container writes, and
+  // otherwise reports the submodule as a conflict.
+  const inMemory = name === 'merge-tree';
   return {
     args: [...args.slice(0, subcommand), ...settings, name, ...options, ...operands],
-    env: { GIT_DIR: git.gitDir, GIT_COMMON_DIR: git.commonDir, GIT_WORK_TREE: workTree },
+    env: {
+      GIT_DIR: inMemory ? git.commonDir : git.gitDir,
+      GIT_COMMON_DIR: git.commonDir,
+      GIT_WORK_TREE: inMemory ? neutralFolder() : git.workTree,
+    },
   };
 }
 
