@@ -257,7 +257,8 @@ export function commonDirNamed(gitDir: string): string | null {
 /**
  * Whether git in a linked worktree of the repository at `commonDir` reads the
  * worktree's `config.worktree`: when its config turns on
- * `extensions.worktreeConfig`. Anything but a plain "off" counts as on.
+ * `extensions.worktreeConfig`. Anything but a plain "off" counts as on, in
+ * any section; git reads it from this file alone, without its includes.
  */
 export function readsConfigWorktree(commonDir: string): boolean {
   let config: string;
@@ -268,6 +269,7 @@ export function readsConfigWorktree(commonDir: string): boolean {
   }
   return config
     .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*\[[^\]]*\]/, '')) // A key may follow its section's header.
     .some(
       (line) =>
         /^\s*worktreeconfig\b/i.test(line) &&

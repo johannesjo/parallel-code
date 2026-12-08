@@ -4,7 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { dockerGitMounts } from './docker-git-mounts.js';
-import { loadSandboxedWorktrees, markSandboxedWorktree } from './sandboxed-worktrees.js';
+import {
+  loadSandboxedWorktrees,
+  markSandboxedWorktree,
+  readsConfigWorktree,
+} from './sandboxed-worktrees.js';
 
 const made: string[] = [];
 
@@ -188,17 +192,56 @@ describe('dockerGitMounts', () => {
     expect(mounts).toEqual([ro(path.join(w.worktree, '.git')), ro(path.dirname(w.worktree))]);
   });
 
+  /** Gives files two names, as a disk that ignores case does. */
+  function ignoreCase(dir: string, ...names: string[]): void {
+    for (const name of names) fs.linkSync(path.join(dir, name), path.join(dir, name.toUpperCase()));
+  }
+
   it('mounts no git dir whose config.worktree git reads, on a disk that ignores case', () => {
     const w = linkedWorktree();
-    // Two names for one file, as `head` and `HEAD` are on such a disk.
-    fs.linkSync(path.join(w.gitDir, 'HEAD'), path.join(w.gitDir, 'head'));
-    expect(volumes(dockerGitMounts(w.worktree, true).args)).toContain(rw(w.gitDir));
+    const commonDir = path.join(w.main, '.git');
     git(w.main, 'config', 'extensions.worktreeConfig', 'true');
+    // A disk that tells names apart holds the read-only mount of the file.
+    expect(volumes(dockerGitMounts(w.worktree, true).args)).toContain(rw(w.gitDir));
+    ignoreCase(commonDir, 'config');
     const mounts = volumes(dockerGitMounts(w.worktree, true).args);
     expect(mounts).toEqual([ro(path.join(w.worktree, '.git')), ro(path.dirname(w.worktree))]);
-    // A disk that tells names apart holds the read-only mount of the file.
-    fs.rmSync(path.join(w.gitDir, 'head'));
-    expect(volumes(dockerGitMounts(w.worktree, true).args)).toContain(rw(w.gitDir));
+  });
+
+  it('still sees a disk that ignores case after a container removed files from the git dir', () => {
+    const w = linkedWorktree();
+    const commonDir = path.join(w.main, '.git');
+    git(w.main, 'config', '--add', 'extensions.worktreeConfig', 'true');
+    ignoreCase(commonDir, 'config');
+    // Written by an earlier container, the git dir may have lost any file.
+    for (const name of fs.readdirSync(w.gitDir)) {
+      if (['commondir', 'gitdir'].includes(name)) continue;
+      fs.rmSync(path.join(w.gitDir, name), { recursive: true, force: true });
+    }
+    const mounts = volumes(dockerGitMounts(w.worktree, true).args);
+    expect(mounts).toEqual([ro(path.join(w.worktree, '.git')), ro(path.dirname(w.worktree))]);
+  });
+
+  it.each([
+    ['on its own line', '[extensions]\n\tworktreeConfig = true\n', true],
+    ['after its section header', '[extensions] worktreeConfig = true\n', true],
+    ['right after its section header', '[Extensions]worktreeconfig\n', true],
+    ['set to false', '[extensions]\n\tworktreeConfig = false\n', false],
+    ['missing', '[core]\n\tbare = false\n', false],
+  ])('reads extensions.worktreeConfig %s as git does', (_name, config, on) => {
+    const dir = tempDir();
+    fs.writeFileSync(path.join(dir, 'config'), config);
+    const args = ['config', '--file', path.join(dir, 'config'), '--type=bool'];
+    // Exit code 1: not set.
+    const byGit = (() => {
+      try {
+        return git(dir, ...args, 'extensions.worktreeConfig').trim();
+      } catch {
+        return '';
+      }
+    })();
+    expect(byGit === 'true').toBe(on);
+    expect(readsConfigWorktree(dir)).toBe(on);
   });
 
   it('mounts no git dir held in a worktree a container already writes', () => {

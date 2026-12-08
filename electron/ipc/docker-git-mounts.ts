@@ -53,16 +53,25 @@ function linkedGitDirs(cwd: string, pointer: string): { gitDir: string; commonDi
 }
 
 /**
- * Whether names in `gitDir` match whatever their case, as on macOS and
- * Windows disks. There a read-only mount of one file in a writable folder
- * does not hold: the container reaches the file by another spelling.
+ * Whether names in the repository at `commonDir` match whatever their case,
+ * as on macOS and Windows disks. There a read-only mount of one file in a
+ * writable folder does not hold: the container reaches the file by another
+ * spelling. Asked of the repository's config, which no container writes: in
+ * a git dir one wrote, a file it removed would read as a disk that minds
+ * case. Unsure counts as yes.
  */
-function caseInsensitiveAt(gitDir: string): boolean {
+function caseInsensitiveAt(commonDir: string): boolean {
+  let lower: fs.Stats;
   try {
-    const [upper, lower] = ['HEAD', 'head'].map((name) => fs.statSync(path.join(gitDir, name)));
-    return upper.ino === lower.ino && upper.dev === lower.dev;
+    lower = fs.statSync(path.join(commonDir, 'config'));
   } catch {
-    return false;
+    return true;
+  }
+  try {
+    const upper = fs.statSync(path.join(commonDir, 'CONFIG'));
+    return upper.ino === lower.ino && upper.dev === lower.dev;
+  } catch (err) {
+    return (err as { code?: unknown }).code !== 'ENOENT';
   }
 }
 
@@ -76,7 +85,7 @@ function worktreeGitDirMounts(cwd: string, pointer: string): string[] {
   const { gitDir, commonDir } = dirs;
   // Host git reads config.worktree from the git dir the container writes, and
   // could read it just after the container rewrote it under another spelling.
-  if (readsConfigWorktree(commonDir) && caseInsensitiveAt(gitDir)) {
+  if (readsConfigWorktree(commonDir) && caseInsensitiveAt(commonDir)) {
     logWarn(
       'docker',
       'git dir not mounted: on this disk the container could rewrite its config.worktree',
