@@ -267,6 +267,15 @@ describe('ordinary delegation lifecycle', () => {
     expect(coordinator.controlMap.get(child.id)).toBe('human');
   });
 
+  it('leaves a child the user took over while stopped with them on resume', async () => {
+    const child = await create();
+    coordinator.markPromptDelivered(child.id);
+    coordinator.stopChildren('parent');
+    coordinator.setTaskControl(child.id, 'human');
+    coordinator.resumeChildren('parent');
+    expect(coordinator.controlMap.get(child.id)).toBe('human');
+  });
+
   it('keeps a child slot occupied while a secondary pane survives its primary', async () => {
     const child = await create();
     getExitHandler()(child.agentId, { exitCode: 0 });
