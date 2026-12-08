@@ -171,6 +171,36 @@ describe('dockerGitMounts', () => {
     expect(mounts).toEqual([ro(path.join(w.worktree, '.git')), ro(path.dirname(w.worktree))]);
   });
 
+  it.each([
+    [
+      'a pointer git would read with a leading space',
+      (w: { worktree: string; gitDir: string }) =>
+        fs.writeFileSync(path.join(w.worktree, '.git'), `gitdir:  ${w.gitDir}\n`),
+    ],
+    [
+      'a commondir git would read with leading spaces',
+      (w: { gitDir: string }) => fs.writeFileSync(path.join(w.gitDir, 'commondir'), '  ../..\n'),
+    ],
+  ])('reads %s as git does, and mounts no git dir', (_name, tamper) => {
+    const w = linkedWorktree();
+    tamper(w);
+    const mounts = volumes(dockerGitMounts(w.worktree, true).args);
+    expect(mounts).toEqual([ro(path.join(w.worktree, '.git')), ro(path.dirname(w.worktree))]);
+  });
+
+  it('mounts no git dir whose config.worktree git reads, on a disk that ignores case', () => {
+    const w = linkedWorktree();
+    // Two names for one file, as `head` and `HEAD` are on such a disk.
+    fs.linkSync(path.join(w.gitDir, 'HEAD'), path.join(w.gitDir, 'head'));
+    expect(volumes(dockerGitMounts(w.worktree, true).args)).toContain(rw(w.gitDir));
+    git(w.main, 'config', 'extensions.worktreeConfig', 'true');
+    const mounts = volumes(dockerGitMounts(w.worktree, true).args);
+    expect(mounts).toEqual([ro(path.join(w.worktree, '.git')), ro(path.dirname(w.worktree))]);
+    // A disk that tells names apart holds the read-only mount of the file.
+    fs.rmSync(path.join(w.gitDir, 'head'));
+    expect(volumes(dockerGitMounts(w.worktree, true).args)).toContain(rw(w.gitDir));
+  });
+
   it('mounts no git dir held in a worktree a container already writes', () => {
     const w = linkedWorktree();
     markSandboxedWorktree(w.main);

@@ -1,7 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import { errMessage, warn as logWarn } from '../log.js';
-import { WORKTREES_FOLDER, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
+import {
+  WORKTREES_FOLDER,
+  commonDirNamed,
+  gitFileTarget,
+  readsConfigWorktree,
+  sandboxedWorktreeOf,
+} from './sandboxed-worktrees.js';
 
 export interface DockerGitMounts {
   /** `-v` arguments for `docker run`. */
@@ -25,14 +31,17 @@ function sameOrInside(child: string, parent: string): boolean {
  */
 function linkedGitDirs(cwd: string, pointer: string): { gitDir: string; commonDir: string } | null {
   try {
-    const match = /^gitdir:[ \t]*(.+?)[ \t]*$/m.exec(fs.readFileSync(pointer, 'utf8'));
-    if (!match) return null;
-    const gitDir = fs.realpathSync(path.resolve(cwd, match[1]));
+    const target = gitFileTarget(pointer);
+    if (!target) return null;
+    const gitDir = fs.realpathSync(target);
     if (path.basename(path.dirname(gitDir)) !== 'worktrees') return null;
     const commonDir = path.dirname(path.dirname(gitDir));
-    const named = fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim();
-    if (fs.realpathSync(path.resolve(gitDir, named)) !== commonDir) return null;
-    const back = fs.readFileSync(path.join(gitDir, 'gitdir'), 'utf8').trim();
+    const named = commonDirNamed(gitDir);
+    if (named === null || fs.realpathSync(named) !== commonDir) return null;
+    // `git worktree` reads this back with trailing whitespace dropped.
+    const back = fs
+      .readFileSync(path.join(gitDir, 'gitdir'), 'utf8')
+      .replace(/[ \t\n\v\f\r]+$/, '');
     const realCwd = fs.realpathSync(cwd);
     if (fs.realpathSync(path.dirname(path.resolve(gitDir, back))) !== realCwd) return null;
     if (sameOrInside(commonDir, realCwd) || sandboxedWorktreeOf(commonDir)) return null;
@@ -40,6 +49,20 @@ function linkedGitDirs(cwd: string, pointer: string): { gitDir: string; commonDi
     return { gitDir, commonDir };
   } catch {
     return null;
+  }
+}
+
+/**
+ * Whether names in `gitDir` match whatever their case, as on macOS and
+ * Windows disks. There a read-only mount of one file in a writable folder
+ * does not hold: the container reaches the file by another spelling.
+ */
+function caseInsensitiveAt(gitDir: string): boolean {
+  try {
+    const [upper, lower] = ['HEAD', 'head'].map((name) => fs.statSync(path.join(gitDir, name)));
+    return upper.ino === lower.ino && upper.dev === lower.dev;
+  } catch {
+    return false;
   }
 }
 
@@ -51,6 +74,16 @@ function worktreeGitDirMounts(cwd: string, pointer: string): string[] {
     return [];
   }
   const { gitDir, commonDir } = dirs;
+  // Host git reads config.worktree from the git dir the container writes, and
+  // could read it just after the container rewrote it under another spelling.
+  if (readsConfigWorktree(commonDir) && caseInsensitiveAt(gitDir)) {
+    logWarn(
+      'docker',
+      'git dir not mounted: on this disk the container could rewrite its config.worktree',
+      { cwd },
+    );
+    return [];
+  }
   try {
     // Read when extensions.worktreeConfig is on: made, empty, so it can be held read-only.
     fs.writeFileSync(path.join(gitDir, 'config.worktree'), '', { flag: 'a' });

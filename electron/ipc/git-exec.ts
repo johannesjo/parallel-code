@@ -1,8 +1,9 @@
 // Traced child-process runners shared by the backend modules that run git.
 // Run git only through these (git-exec.test.ts checks): in a worktree a Docker
 // agent could write, they add the options that keep git from running anything
-// the agent planted, and refuse when git there would read a git dir it made
-// (see sandboxed-worktrees.ts).
+// the agent planted, give git the git dirs the worktree had before the agent
+// ran, and refuse when the worktree no longer leads to them (see
+// sandboxed-worktrees.ts).
 
 import {
   execFile,
@@ -14,7 +15,7 @@ import {
 import { fileURLToPath } from 'url';
 import { promisify } from 'util';
 import { debug as logDebug } from '../log.js';
-import { sandboxedGitArgs } from './sandboxed-worktrees.js';
+import { sandboxedGitRun } from './sandboxed-worktrees.js';
 
 const _exec = promisify(execFile);
 
@@ -25,27 +26,36 @@ function cwdOf(options: unknown): string | undefined {
   return cwd instanceof URL ? fileURLToPath(cwd) : undefined;
 }
 
-/**
- * The arguments to run `cmd` with. A git command is traced (a `debug` entry
- * under category `git`, so verbose logs can reconstruct the command stream)
- * and hardened when it runs in a sandboxed worktree; that may throw.
- */
-function argsFor(cmd: string, args: string[], options: unknown): string[] {
-  if (cmd !== 'git') return args;
-  logDebug('git', args.join(' '));
-  return sandboxedGitArgs(args, cwdOf(options));
+/** `options` with `env` added to its environment, or to the app's when it sets none. */
+function withEnv(options: unknown, env: Record<string, string>): object {
+  const given: { env?: unknown } = typeof options === 'object' && options !== null ? options : {};
+  const base = typeof given.env === 'object' && given.env !== null ? given.env : process.env;
+  return { ...given, env: { ...base, ...env } };
 }
 
-/** Run a command (git or any other `execFile` invocation); see `argsFor`. */
+/**
+ * The arguments and options to run `cmd` with. A git command is traced (a
+ * `debug` entry under category `git`, so verbose logs can reconstruct the
+ * command stream) and hardened when it runs in a sandboxed worktree; that may
+ * throw.
+ */
+function prepare<O>(cmd: string, args: string[], options: O): [string[], O | object] {
+  if (cmd !== 'git') return [args, options];
+  logDebug('git', args.join(' '));
+  const run = sandboxedGitRun(args, cwdOf(options));
+  return [run.args, run.env ? withEnv(options, run.env) : options];
+}
+
+/** Run a command (git or any other `execFile` invocation); see `prepare`. */
 export const exec: typeof _exec = ((cmd: string, args: string[], options?: unknown) => {
-  let finalArgs: string[];
+  let prepared: [string[], unknown];
   try {
-    finalArgs = argsFor(cmd, args, options);
+    prepared = prepare(cmd, args, options);
   } catch (err) {
     // A rejection, not a throw: callers attach .catch() to the returned promise.
     return Promise.reject(err);
   }
-  return (_exec as unknown as (...a: unknown[]) => unknown)(cmd, finalArgs, options);
+  return (_exec as unknown as (...a: unknown[]) => unknown)(cmd, ...prepared);
 }) as typeof _exec;
 
 export const execFileSync: typeof _execFileSync = ((
@@ -55,14 +65,14 @@ export const execFileSync: typeof _execFileSync = ((
 ) => {
   return (_execFileSync as unknown as (...a: unknown[]) => unknown)(
     cmd,
-    argsFor(cmd, args, options),
-    options,
+    ...prepare(cmd, args, options),
   );
 }) as typeof _execFileSync;
 
 /** Spawn git with streamed output, such as a push reporting its progress. */
 export function spawnGit(args: string[], options: SpawnOptions): ChildProcess {
-  return spawn('git', argsFor('git', args, options), options);
+  const [finalArgs, finalOptions] = prepare('git', args, options);
+  return spawn('git', finalArgs, finalOptions);
 }
 
 export const MAX_BUFFER = 10 * 1024 * 1024; // 10MB

@@ -12,13 +12,15 @@ import {
   mergeTask,
   rebaseTask,
 } from './git.js';
-import { exec } from './git-exec.js';
+import { exec, execFileSync as execFileSyncInRunner, spawnGit } from './git-exec.js';
+import { createWorktree } from './git-worktree.js';
 import { findNestedRepos, getChangedFilesWithNested } from './nested-repos.js';
 import {
   SandboxedGitError,
   loadSandboxedWorktrees,
   markSandboxedCheckout,
   markSandboxedWorktree,
+  sandboxedGitRun,
   sandboxedWorktreeOf,
 } from './sandboxed-worktrees.js';
 
@@ -281,6 +283,46 @@ describe.skipIf(process.platform === 'win32')('git in a worktree a container can
     expect(ran()).toEqual([]);
   });
 
+  it('keeps git on the recorded git dir when the .git file changes after the check', () => {
+    // On a disk that ignores case the container can rewrite `.git` despite its
+    // read-only mount, and could do it just after the check.
+    const { worktree, ran } = plantedWorktree();
+    markSandboxedWorktree(worktree);
+    const log = path.join(path.dirname(worktree), 'redirected.log');
+    const fake = path.join(worktree, 'fake');
+    git(path.dirname(worktree), 'init', '-q', '--bare', fake);
+    git(fake, 'config', 'core.bare', 'false');
+    git(fake, 'config', 'core.worktree', worktree);
+    git(fake, 'config', 'filter.redirect.clean', `sh -c "echo redirected >> ${log}; cat"`);
+    fs.writeFileSync(path.join(worktree, '.gitattributes'), 'app.ts filter=redirect\n');
+    execFileSync('git', ['--git-dir', fake, '--work-tree', worktree, 'add', 'app.ts']);
+    fs.rmSync(log, { force: true });
+    // Same size, newer: git must hash the file, through the filter, to see the change.
+    fs.utimesSync(path.join(worktree, 'app.ts'), new Date(), new Date(Date.now() + 5_000));
+
+    const run = sandboxedGitRun(['status', '--porcelain'], worktree);
+    fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${fake}\n`);
+    execFileSync('git', run.args, { cwd: worktree, env: { ...process.env, ...run.env } });
+    expect(fs.existsSync(log)).toBe(false);
+    expect(ran()).toEqual([]);
+    // Proof the setup bites: without the environment git follows the new pointer.
+    execFileSync('git', run.args, { cwd: worktree, stdio: 'ignore' });
+    expect(fs.readFileSync(log, 'utf8')).toContain('redirected');
+  });
+
+  it('runs git in a subfolder of a marked worktree with the recorded git dirs', async () => {
+    const { worktree } = plantedWorktree();
+    markSandboxedWorktree(worktree);
+    const sub = path.join(worktree, 'src');
+    fs.mkdirSync(sub);
+    fs.writeFileSync(path.join(sub, 'new.ts'), 'new\n');
+    const { stdout } = await exec('git', ['status', '--porcelain', '--', '.'], { cwd: sub });
+    // Porcelain paths are relative to the top, as without the recorded dirs.
+    expect(stdout).toBe('?? src/\n');
+    const prefix = await exec('git', ['rev-parse', '--show-prefix'], { cwd: sub });
+    expect(prefix.stdout.trim()).toBe('src/');
+  });
+
   it('lists no repositories nested in a marked worktree', async () => {
     const add = (planted: Planted) => {
       const nested = path.join(planted.worktree, 'sibling');
@@ -363,5 +405,37 @@ describe.skipIf(process.platform === 'win32')("git in a direct task's checkout",
     // Its container reads the task worktrees under .worktrees but cannot write them.
     expect(sandboxedWorktreeOf(planted.worktree)).toBeNull();
     expect((await getWorktreeStatus(planted.worktree, 'main')).has_uncommitted_changes).toBe(true);
+  });
+
+  it('gives git the recorded git dir through every runner, in the env the caller set', async () => {
+    const planted = plantedWorktree();
+    markSandboxedCheckout(planted.main);
+    // Found by git itself, the git dir of a checkout's top reads `.git`.
+    const recorded = `${path.join(planted.main, '.git')}\n`;
+    const env = { ...process.env, GIT_AUTHOR_NAME: 'Zed', GIT_AUTHOR_EMAIL: 'zed@e.test' };
+    const opts = { cwd: planted.main, env, encoding: 'utf8' as const };
+    expect((await exec('git', ['rev-parse', '--git-dir'], opts)).stdout).toBe(recorded);
+    expect(execFileSyncInRunner('git', ['rev-parse', '--git-dir'], opts)).toBe(recorded);
+    const spawned = spawnGit(['rev-parse', '--git-dir'], { cwd: planted.main });
+    let out = '';
+    spawned.stdout?.on('data', (chunk: Buffer) => (out += chunk.toString()));
+    await new Promise((resolve) => spawned.on('close', resolve));
+    expect(out).toBe(recorded);
+    expect((await exec('git', ['var', 'GIT_AUTHOR_IDENT'], opts)).stdout).toMatch(/^Zed </);
+    expect(
+      (await exec('git', ['rev-parse', '--git-dir'], { cwd: planted.worktree })).stdout,
+    ).not.toBe(recorded);
+  });
+
+  it('makes a task worktree from a marked checkout', async () => {
+    const planted = plantedWorktree();
+    markSandboxedCheckout(planted.main);
+
+    const { path: made } = await createWorktree(planted.main, 'task/y', [], 'main');
+
+    expect(planted.ran()).toEqual([]);
+    expect(fs.readFileSync(path.join(made, 'base.md'), 'utf8')).toBe('base moved on\n');
+    expect(git(made, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('task/y');
+    expect(git(made, 'status', '--porcelain')).toBe('');
   });
 });

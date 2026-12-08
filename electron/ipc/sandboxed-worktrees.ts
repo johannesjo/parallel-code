@@ -21,8 +21,10 @@ import { errMessage, warn as logWarn } from '../log.js';
  * agent's reach (docker-git-mounts.ts), and in a checkout also the task
  * worktrees under `.worktrees`. A read-only mount of a single file may not
  * hold on a case-insensitive host, where the container can reach the file by
- * another spelling, so before every command the folder's `.git` must still
- * lead to the git dir it had when the folder was marked.
+ * another spelling. So git runs with the git dirs and work tree the folder had
+ * when it was marked, given in its environment, and never reads the `.git`
+ * file or `commondir` that lead there; a folder whose `.git` no longer leads
+ * there is refused.
  *
  * A folder is marked when a Docker agent starts in it, and at startup for every
  * saved Docker task, so one an older version ran stays covered. A journal keeps
@@ -36,8 +38,10 @@ export const WORKTREES_FOLDER = '.worktrees';
 /** What a direct task's container mounts read-only in the checkout it otherwise writes. */
 const CHECKOUT_READ_ONLY = new Set(['.git', WORKTREES_FOLDER]);
 
-/** The git dir and common dir host git reads for a folder, by real path. */
+/** The git dirs and work tree host git uses for a folder, by real path. */
 interface GitDirs {
+  /** The top of the checkout, where its `.git` is. */
+  workTree: string;
   gitDir: string;
   commonDir: string;
   /** Digest of a linked worktree's `config.worktree`, which the git dir mount may expose. */
@@ -204,6 +208,61 @@ export function sandboxedWorktreeOf(dir: string): string | null {
   return locate(dir)?.folder ?? null;
 }
 
+/** `text` up to its first NUL, where git, reading it as a C string, stops. */
+function cString(text: string): string {
+  const nul = text.indexOf('\0');
+  return nul === -1 ? text : text.slice(0, nul);
+}
+
+/** `text` without the line ends after its last line, all git drops from these files. */
+function withoutLineEnds(text: string): string {
+  return text.replace(/[\r\n]+$/, '');
+}
+
+/**
+ * The git dir a `.git` file names, read as git reads it: the file must start
+ * with `gitdir: `, and the path is the rest of it but for line ends after it,
+ * relative to the file's folder. Null when git would find no path there.
+ */
+export function gitFileTarget(file: string): string | null {
+  const content = fs.readFileSync(file, 'utf8');
+  if (!cString(content).startsWith('gitdir: ')) return null;
+  const named = withoutLineEnds(content);
+  if (named.length < 'gitdir: x'.length) return null;
+  return path.resolve(path.dirname(file), cString(named.slice('gitdir: '.length)));
+}
+
+/**
+ * The common dir a git dir's `commondir` names, read as git reads it, or
+ * null when it has none.
+ */
+export function commonDirNamed(gitDir: string): string | null {
+  const file = path.join(gitDir, 'commondir');
+  if (!fs.existsSync(file)) return null;
+  return path.resolve(gitDir, cString(withoutLineEnds(fs.readFileSync(file, 'utf8'))));
+}
+
+/**
+ * Whether git in a linked worktree of the repository at `commonDir` reads the
+ * worktree's `config.worktree`: when its config turns on
+ * `extensions.worktreeConfig`. Anything but a plain "off" counts as on.
+ */
+export function readsConfigWorktree(commonDir: string): boolean {
+  let config: string;
+  try {
+    config = fs.readFileSync(path.join(commonDir, 'config'), 'utf8');
+  } catch {
+    return true;
+  }
+  return config
+    .split(/\r?\n/)
+    .some(
+      (line) =>
+        /^\s*worktreeconfig\b/i.test(line) &&
+        !/^\s*worktreeconfig\s*=\s*(false|no|off|0)\s*([;#].*)?$/i.test(line),
+    );
+}
+
 function configWorktreeDigest(gitDir: string, commonDir: string): string | null {
   // Only a linked worktree's git dir is ever mounted for a container to write.
   if (gitDir === commonDir) return null;
@@ -217,7 +276,7 @@ function configWorktreeDigest(gitDir: string, commonDir: string): string | null 
   }
 }
 
-/** The git dir and common dir git would use in `folder`, found as git finds them. */
+/** The git dirs and work tree git would use in `folder`, found as git finds them. */
 function gitDirsOf(folder: string): GitDirs {
   let top = folder;
   while (!fs.existsSync(path.join(top, '.git'))) {
@@ -231,20 +290,22 @@ function gitDirsOf(folder: string): GitDirs {
   if (stat.isDirectory()) {
     gitDir = realOrResolved(entry);
   } else if (stat.isFile()) {
-    const match = /^gitdir:[ \t]*(.+?)[ \t]*$/m.exec(fs.readFileSync(entry, 'utf8'));
-    if (!match) throw new SandboxedGitError(folder, `${entry} names no git dir`);
-    gitDir = realOrResolved(path.resolve(top, match[1]));
+    const target = gitFileTarget(entry);
+    if (!target) throw new SandboxedGitError(folder, `${entry} names no git dir`);
+    gitDir = realOrResolved(target);
   } else {
     throw new SandboxedGitError(folder, `${entry} is neither a file nor a directory`);
   }
   // Without a commondir the git dir is its own common dir, as in a main
   // checkout or one made with --separate-git-dir.
-  let commonDir = gitDir;
-  const commondirFile = path.join(gitDir, 'commondir');
-  if (fs.existsSync(commondirFile)) {
-    commonDir = realOrResolved(path.resolve(gitDir, fs.readFileSync(commondirFile, 'utf8').trim()));
-  }
-  return { gitDir, commonDir, configWorktree: configWorktreeDigest(gitDir, commonDir) };
+  const named = commonDirNamed(gitDir);
+  const commonDir = named === null ? gitDir : realOrResolved(named);
+  return {
+    workTree: realOrResolved(top),
+    gitDir,
+    commonDir,
+    configWorktree: configWorktreeDigest(gitDir, commonDir),
+  };
 }
 
 /** Throw unless neither git dir lies where a container could write it. */
@@ -318,10 +379,11 @@ function journalEntry(value: unknown): JournalEntry | null {
   if (typeof p !== 'string' || typeof checkout !== 'boolean') return null;
   if (git === null) return { path: p, checkout, git: null };
   if (typeof git !== 'object') return null;
-  const { gitDir, commonDir, configWorktree } = git as Record<string, unknown>;
-  if (typeof gitDir !== 'string' || typeof commonDir !== 'string') return null;
+  const { workTree, gitDir, commonDir, configWorktree } = git as Record<string, unknown>;
+  if (typeof workTree !== 'string' || typeof gitDir !== 'string') return null;
+  if (typeof commonDir !== 'string') return null;
   if (configWorktree !== null && typeof configWorktree !== 'string') return null;
-  return { path: p, checkout, git: { gitDir, commonDir, configWorktree } };
+  return { path: p, checkout, git: { workTree, gitDir, commonDir, configWorktree } };
 }
 
 function readJournal(file: string): JournalEntry[] {
@@ -426,12 +488,14 @@ function gitWorkingDir(args: readonly string[], cwd: string): { dir: string; sub
 }
 
 /**
- * Throw unless git would read only the git dirs the folder had when it was
- * marked, outside every folder a container wrote: no repository may sit
- * between the folder and the directory git runs in, and its `.git` and the
- * git dir's `commondir` must still lead where they did.
+ * The git dirs and work tree to run git with, those the folder had when it
+ * was marked. Throws unless they lie outside every folder a container wrote
+ * and the folder still leads to them: no repository may sit between the
+ * folder and the directory git runs in, and its `.git` and the git dir's
+ * `commondir` must lead where they did. Git, given these dirs, reads neither,
+ * so a change the check misses cannot redirect it.
  */
-function assertTrustedGitDir(place: Place): void {
+function trustedGitDirsFor(place: Place): GitDirs {
   const { folder, mark, base, rel } = place;
   let nested = base;
   for (const part of rel ? rel.split(path.sep) : []) {
@@ -444,27 +508,41 @@ function assertTrustedGitDir(place: Place): void {
     throw new SandboxedGitError(folder, 'its git dir failed the checks when it was marked');
   }
   const now = gitDirsOf(folder);
-  if (now.gitDir !== mark.git.gitDir || now.commonDir !== mark.git.commonDir) {
+  const was = mark.git;
+  if (
+    now.workTree !== was.workTree ||
+    now.gitDir !== was.gitDir ||
+    now.commonDir !== was.commonDir
+  ) {
     throw new SandboxedGitError(folder, 'its .git no longer leads to the git dir it had');
   }
-  if (now.configWorktree !== mark.git.configWorktree) {
+  if (now.configWorktree !== was.configWorktree && readsConfigWorktree(was.commonDir)) {
     throw new SandboxedGitError(folder, "its git dir's config.worktree changed");
   }
-  assertGitDirsOutside(folder, now);
+  assertGitDirsOutside(folder, was);
+  return was;
+}
+
+/** How to run a git command. */
+export interface SandboxedGitRun {
+  args: string[];
+  /** In a marked folder, the environment that gives git its git dirs and work tree. */
+  env: { GIT_DIR: string; GIT_COMMON_DIR: string; GIT_WORK_TREE: string } | null;
 }
 
 /**
- * The arguments to run git with: `args` itself, or, in a marked folder, with
+ * How to run git with `args` in `cwd`: as given, or, in a marked folder, with
  * the settings and options that keep git from running anything the agent
- * planted. Throws a `SandboxedGitError` when git there would read a git dir
- * the agent made, or for a command that runs git inside submodules anyway.
+ * planted, and with the git dirs and work tree the folder had when it was
+ * marked. Throws a `SandboxedGitError` when the folder no longer leads to
+ * those, or for a command that runs git inside submodules anyway.
  */
-export function sandboxedGitArgs(args: string[], cwd: string | undefined): string[] {
-  if (marked.size === 0) return args;
+export function sandboxedGitRun(args: string[], cwd: string | undefined): SandboxedGitRun {
+  if (marked.size === 0) return { args, env: null };
   const { dir, subcommand } = gitWorkingDir(args, cwd ?? process.cwd());
   const place = locate(dir);
-  if (!place) return args;
-  assertTrustedGitDir(place);
+  if (!place) return { args, env: null };
+  const git = trustedGitDirsFor(place);
   const name = args[subcommand] ?? '';
   const after = args.slice(subcommand + 1);
   // Options end at `--`; past it a pathspec may look like one.
@@ -483,5 +561,13 @@ export function sandboxedGitArgs(args: string[], cwd: string | undefined): strin
   }
   // Last before the command, so they win over any the caller set.
   const settings = SANDBOXED_GIT_CONFIG.flatMap((setting) => ['-c', setting]);
-  return [...args.slice(0, subcommand), ...settings, name, ...options, ...operands];
+  return {
+    args: [...args.slice(0, subcommand), ...settings, name, ...options, ...operands],
+    env: { GIT_DIR: git.gitDir, GIT_COMMON_DIR: git.commonDir, GIT_WORK_TREE: git.workTree },
+  };
+}
+
+/** The arguments `sandboxedGitRun` gives git. */
+export function sandboxedGitArgs(args: string[], cwd: string | undefined): string[] {
+  return sandboxedGitRun(args, cwd).args;
 }

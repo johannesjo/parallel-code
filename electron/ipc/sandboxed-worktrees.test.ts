@@ -11,6 +11,7 @@ import {
   markSandboxedCheckout,
   markSandboxedWorktree,
   sandboxedGitArgs,
+  sandboxedGitRun,
   sandboxedWorktreeOf,
 } from './sandboxed-worktrees.js';
 
@@ -269,17 +270,72 @@ describe('sandboxedGitArgs', () => {
     expect(() => sandboxedGitArgs(['status'], worktree)).toThrow(/no longer leads/);
   });
 
-  it("refuses a worktree whose git dir's config.worktree changed", () => {
-    const { worktree } = linkedWorktree();
+  it("refuses a worktree whose git dir's config.worktree changed, once git reads it", () => {
+    const { main, worktree } = linkedWorktree();
     markSandboxedWorktree(worktree);
     const configWorktree = path.join(gitDirOf(worktree), 'config.worktree');
     fs.writeFileSync(configWorktree, '[core]\n\tfsmonitor = /bin/false\n');
+    // Read only with extensions.worktreeConfig on.
+    expect(() => sandboxedGitArgs(['status'], worktree)).not.toThrow();
+    git(main, 'config', 'extensions.worktreeConfig', 'true');
     expect(() => sandboxedGitArgs(['status'], worktree)).toThrow(/config\.worktree changed/);
     fs.rmSync(configWorktree);
     expect(() => sandboxedGitArgs(['status'], worktree)).not.toThrow();
     // As the container mounts leave it.
     fs.writeFileSync(configWorktree, '');
     expect(() => sandboxedGitArgs(['status'], worktree)).not.toThrow();
+  });
+
+  it('reads a .git file and commondir as git does', () => {
+    // git takes everything after "gitdir: ", spaces too, and strips only line ends.
+    const { worktree } = linkedWorktree();
+    markSandboxedWorktree(worktree);
+    const pointer = path.join(worktree, '.git');
+    const admin = gitDirOf(worktree);
+    for (const content of [`gitdir: ${admin}\r\n`, `gitdir: ${admin}`, `gitdir: ${admin}\0x\n`]) {
+      fs.writeFileSync(pointer, content);
+      expect(() => sandboxedGitArgs(['status'], worktree), JSON.stringify(content)).not.toThrow();
+    }
+    for (const content of [`gitdir:  ${admin}\n`, `gitdir: ${admin} \n`, `gitdir:\t${admin}\n`]) {
+      fs.writeFileSync(pointer, content);
+      expect(() => sandboxedGitArgs(['status'], worktree), JSON.stringify(content)).toThrow(
+        SandboxedGitError,
+      );
+    }
+    fs.writeFileSync(pointer, `gitdir: ${admin}\n`);
+    const commondir = path.join(admin, 'commondir');
+    const named = fs.readFileSync(commondir, 'utf8').trim();
+    fs.writeFileSync(commondir, `${named}\r\n\n`);
+    expect(() => sandboxedGitArgs(['status'], worktree)).not.toThrow();
+    // A folder named "  .." in the git dir, which a sub-task's agent can write, would be the common dir.
+    fs.writeFileSync(commondir, `  ${named}\n`);
+    expect(() => sandboxedGitArgs(['status'], worktree)).toThrow(/no longer leads/);
+  });
+
+  it('refuses a checkout subfolder that gained a .git of its own', () => {
+    // Same git dir, but git would take the subfolder for the top of the checkout.
+    const { main } = linkedWorktree();
+    const sub = path.join(main, 'packages', 'app');
+    fs.mkdirSync(sub, { recursive: true });
+    markSandboxedCheckout(sub);
+    expect(() => sandboxedGitArgs(['status'], sub)).not.toThrow();
+    fs.writeFileSync(path.join(sub, '.git'), `gitdir: ${path.join(main, '.git')}\n`);
+    expect(() => sandboxedGitArgs(['status'], sub)).toThrow(/no longer leads/);
+  });
+
+  it('gives git the git dirs and work tree the folder had when it was marked', () => {
+    const { main, worktree } = linkedWorktree();
+    markSandboxedWorktree(worktree);
+    const sub = path.join(worktree, 'src');
+    fs.mkdirSync(sub);
+    const expected = {
+      GIT_DIR: fs.realpathSync(gitDirOf(worktree)),
+      GIT_COMMON_DIR: fs.realpathSync(path.join(main, '.git')),
+      GIT_WORK_TREE: worktree,
+    };
+    expect(sandboxedGitRun(['status'], worktree).env).toEqual(expected);
+    expect(sandboxedGitRun(['status'], sub).env).toEqual(expected);
+    expect(sandboxedGitRun(['status'], main).env).toBeNull();
   });
 
   it('keeps what it found when a worktree is marked again', () => {
