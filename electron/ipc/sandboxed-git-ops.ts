@@ -4,6 +4,7 @@
 // so the agent writes its config, and git run inside it runs what that config
 // names.
 
+import { isUtf8 } from 'buffer';
 import type { ChildProcess } from 'child_process';
 import { errMessage, warn as logWarn } from '../log.js';
 import { exec } from './git-exec.js';
@@ -229,6 +230,16 @@ interface Replayed {
 const REPLAYED_FORMAT = ['%m', '%H', '%P', '%T', '%an', '%ae', '%ad', '%B'].join('%x00');
 const REPLAYED_FIELDS = 8;
 
+/**
+ * A header field of a commit as text. `--encoding=UTF-8` converts a commit
+ * that names its encoding; one that names none git takes as UTF-8, though old
+ * tools wrote Latin-1 there, which `git rebase` copies byte for byte. Such a
+ * name is written back in UTF-8 rather than as replacement characters.
+ */
+function headerText(field: Buffer): string {
+  return isUtf8(field) ? field.toString('utf8') : field.toString('latin1');
+}
+
 function splitAtNul(output: Buffer): Buffer[] {
   const fields: Buffer[] = [];
   let start = 0;
@@ -273,7 +284,7 @@ async function commitsToReplay(cwd: string, onto: string, head: string): Promise
   for (let i = 0; i + REPLAYED_FIELDS < fields.length; i += REPLAYED_FIELDS) {
     const [mark, id, parent, tree, name, email, date] = fields
       .slice(i, i + REPLAYED_FIELDS - 1)
-      .map((field) => field.toString('utf8'));
+      .map(headerText);
     // A NUL in a message would shift every field after it.
     if (!OID.test(id) || !OID.test(tree) || (parent !== '' && !OID.test(parent))) {
       throw new Error('Unexpected output from git log');

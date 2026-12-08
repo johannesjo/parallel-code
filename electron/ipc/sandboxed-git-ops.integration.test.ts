@@ -312,6 +312,32 @@ describe.skipIf(process.platform === 'win32')('rebaseWithoutTodo', () => {
     expect(text('main..task')).toBe(text('main..by-git'));
   });
 
+  it('writes an author name stored in Latin-1 without an encoding back in UTF-8', async () => {
+    const repo = tempRepo();
+    commit(repo, 'base', { 'f.txt': 'a\n' });
+    git(repo, 'checkout', '-q', '-b', 'task');
+    fs.writeFileSync(path.join(repo, 'g.txt'), 'g\n');
+    git(repo, 'add', '--', 'g.txt');
+    const tree = git(repo, 'write-tree').trim();
+    const parent = git(repo, 'rev-parse', 'HEAD').trim();
+    const object = Buffer.concat([
+      Buffer.from(`tree ${tree}\nparent ${parent}\n`),
+      Buffer.from('author Zoë <zoe@example.test> 1600000000 +0000\n', 'latin1'),
+      Buffer.from('committer Ada <ada@example.test> 1600000000 +0000\n\nlatin1 author\n'),
+    ]);
+    const id = gitWithInput(repo, object, 'hash-object', '-t', 'commit', '-w', '--stdin').trim();
+    git(repo, 'update-ref', 'HEAD', id);
+    git(repo, 'checkout', '-q', 'main');
+    commit(repo, 'main', { 'f.txt': 'main\n' });
+    git(repo, 'checkout', '-q', 'task');
+
+    await rebaseWithoutTodo(repo, 'main');
+
+    expect(git(repo, 'log', '-1', '--format=%an <%ae> %ad|%s', '--date=raw', 'task')).toBe(
+      'Zoë <zoe@example.test> 1600000000 +0000|latin1 author\n',
+    );
+  });
+
   it('moves a file whose timestamp changed but not its content', async () => {
     const repo = diverged();
     const past = new Date('2001-01-01T00:00:00Z');
