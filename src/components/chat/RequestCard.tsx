@@ -34,6 +34,13 @@ const NEXT_KEYS = new Set(['ArrowDown', 'ArrowRight']);
 const PREVIOUS_KEYS = new Set(['ArrowUp', 'ArrowLeft']);
 
 /**
+ * Cards holding focus the app gave them rather than the user. Keys pressed then
+ * may have been meant for the composer, so Enter answers, as the hint says, but
+ * the Space after a typed word must not approve anything. Moving focus clears it.
+ */
+const placedFocus = new WeakSet<Element>();
+
+/**
  * Gives the keyboard to a request card's default choice so Enter alone answers it.
  * Questions have nothing safe to preselect, so they start on their first control.
  * Returns whether the card now holds focus.
@@ -44,7 +51,9 @@ export function focusRequestCard(card: Element | null | undefined): boolean {
     card.querySelector<HTMLElement>('.chat-request-default') ??
     card.querySelector<HTMLElement>('button, input')
   )?.focus();
-  return card.contains(getDeepActiveElement());
+  const holds = card.contains(getDeepActiveElement());
+  if (holds) placedFocus.add(card);
+  return holds;
 }
 
 /**
@@ -65,10 +74,7 @@ export function RequestCard(props: {
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal('');
   let card: HTMLElement | undefined;
-  // Whether the card still holds focus it took on its own. Keys pressed then may have
-  // been meant for the composer, so Enter answers, as the hint says, but the Space
-  // after a typed word must not approve anything. Moving focus clears it.
-  let tookFocus = false;
+  const userFocus = () => card && placedFocus.delete(card);
   const allowIsDefault = () => props.request.kind === 'approval' && !props.request.defaultToNo;
   // Only an approval can be remembered; an answer to a question is not a permission.
   const canRemember = () =>
@@ -86,7 +92,7 @@ export function RequestCard(props: {
         // Never pull the caret out of a half-written message — Enter there means "send
         // my message" — and never re-grab focus this card already holds.
         if (card?.contains(active) || holdsUnsentText(active)) return;
-        tookFocus = focusRequestCard(card);
+        focusRequestCard(card);
       },
     ),
   );
@@ -142,11 +148,16 @@ export function RequestCard(props: {
     if (props.request.kind === 'question') return '';
     return allowIsDefault() ? 'Enter allows once' : 'Enter declines';
   };
-  /** Swallows a Space on a button the card focused itself; returns whether it did. */
+  /** Swallows a Space on a button the app focused; returns whether it did. */
   const ignoreStraySpace = (event: KeyboardEvent): boolean => {
     if (event.key === 'Tab' || NEXT_KEYS.has(event.key) || PREVIOUS_KEYS.has(event.key))
-      tookFocus = false;
-    if (!tookFocus || event.key !== ' ' || !(event.target instanceof HTMLButtonElement))
+      userFocus();
+    if (
+      !card ||
+      !placedFocus.has(card) ||
+      event.key !== ' ' ||
+      !(event.target instanceof HTMLButtonElement)
+    )
       return false;
     event.preventDefault();
     return true;
@@ -185,9 +196,9 @@ export function RequestCard(props: {
       }}
       // A button clicks on Space's keyup, so that is swallowed as well.
       onKeyUp={ignoreStraySpace}
-      onPointerDown={() => (tookFocus = false)}
+      onPointerDown={userFocus}
       onFocusOut={(event) => {
-        if (!card?.contains(event.relatedTarget as Node | null)) tookFocus = false;
+        if (!card?.contains(event.relatedTarget as Node | null)) userFocus();
       }}
     >
       <strong>

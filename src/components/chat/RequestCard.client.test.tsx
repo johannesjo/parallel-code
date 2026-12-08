@@ -1,7 +1,7 @@
 import { render } from 'solid-js/web';
 import { Show, createSignal } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RequestCard } from './RequestCard';
+import { RequestCard, focusRequestCard } from './RequestCard';
 import type { ChatRequest } from '../../../electron/shared/agent-chat-types';
 
 let host: HTMLDivElement;
@@ -191,6 +191,23 @@ describe('approval card keyboard handling', () => {
     );
     expect(focused()).toBe('Decline');
     expect(space('keydown')).toBe(false);
+  });
+
+  it('ignores a stray Space on a choice the chat view focused, too', async () => {
+    // Switching to the task hands the keyboard to its pending request.
+    await show(approval(), false);
+    composer.focus();
+    expect(focusRequestCard(container.querySelector('.chat-request'))).toBe(true);
+    expect(focused()).toBe('Allow once');
+    const event = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    // Leaving the card ends it: a later visit by Tab is the user's own.
+    composer.focus();
+    button('Allow once')?.focus();
+    const later = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(later);
+    expect(later.defaultPrevented).toBe(false);
   });
 
   it('lets Space press a choice the user tabbed to', async () => {
