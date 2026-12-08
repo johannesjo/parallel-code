@@ -538,13 +538,18 @@ interface PtySpawnSpec {
   containerName: string | null;
 }
 
+/** The predictable name a Docker agent's container is stopped and cleaned up by. */
+function dockerContainerName(agentId: string): string {
+  return `parallel-code-${agentId.slice(0, 12)}`;
+}
+
 function buildPtySpawnSpec(
   args: SpawnAgentArgs,
   command: string,
   cwd: string,
   spawnEnv: Record<string, string>,
 ): PtySpawnSpec {
-  const containerName = args.dockerMode ? `parallel-code-${args.agentId.slice(0, 12)}` : null;
+  const containerName = args.dockerMode ? dockerContainerName(args.agentId) : null;
 
   if (!args.dockerMode) {
     return {
@@ -904,6 +909,11 @@ export async function spawnAgent(
   pendingSpawns.delete(args.agentId);
   cleanupExistingSession(args.agentId, existing);
   codexExitIds.delete(args.agentId);
+  if (args.dockerMode) {
+    await whilePending(args.agentId, () =>
+      removeDockerContainer(dockerContainerName(args.agentId)),
+    );
+  }
 
   // Docker skips project variables: values such as `~/.claude-work` name host
   // paths the container does not mount.
@@ -1728,6 +1738,18 @@ function buildDockerCredentialMounts(
 function stopDockerContainer(name: string): void {
   execFile('docker', ['stop', name], { timeout: 10_000 }, () => {
     // Intentionally ignore errors: container may not exist or may have already stopped.
+  });
+}
+
+/**
+ * Remove whatever container holds an agent's name before it launches again: one
+ * replaced just now, since killing its `docker run` client leaves it running, or
+ * one an app crash left behind. Either would fail the launch on the name, or
+ * keep the old agent working in the same worktree.
+ */
+function removeDockerContainer(name: string): Promise<void> {
+  return new Promise((resolve) => {
+    execFile('docker', ['rm', '-f', name], { timeout: 15_000 }, () => resolve());
   });
 }
 

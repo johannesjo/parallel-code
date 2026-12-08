@@ -16,6 +16,11 @@ const { mockExecFileSync, mockExecFile, mockChildProcessSpawn, mockPtySpawn, moc
     });
 
     const mockExecFile = vi.fn();
+    // Answers like a command that printed nothing; tests script other replies.
+    mockExecFile.mockImplementation((...args: unknown[]) => {
+      const callback = args[args.length - 1];
+      if (typeof callback === 'function') callback(null, '', '');
+    });
     const mockChildProcessSpawn = vi.fn(() => ({
       stdout: { on: vi.fn() },
       stderr: { on: vi.fn() },
@@ -2144,6 +2149,30 @@ describe('killAgent — Docker container lifecycle', () => {
     // (no random suffix) so we can always `docker stop` it by name.
     expect(expected.startsWith('parallel-code-')).toBe(true);
     expect(expected.length).toBe(14 + 12); // 'parallel-code-' + 12 chars
+  });
+
+  it('removes a container holding its name before each launch', async () => {
+    const agentId = nextAgentId();
+    const rmCalls = () =>
+      mockExecFile.mock.calls.flatMap((call, index) =>
+        call[0] === 'docker' && (call[1] as string[])[0] === 'rm'
+          ? [{ args: call[1], order: mockExecFile.mock.invocationCallOrder[index] ?? 0 }]
+          : [],
+      );
+
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+    // A relaunch kills only the old `docker run` client, which leaves its container running.
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+
+    const removals = rmCalls();
+    const launches = mockPtySpawn.mock.invocationCallOrder;
+    expect(removals.map((call) => call.args)).toEqual([
+      ['rm', '-f', `parallel-code-${agentId.slice(0, 12)}`],
+      ['rm', '-f', `parallel-code-${agentId.slice(0, 12)}`],
+    ]);
+    expect(removals[0].order).toBeLessThan(launches[0] ?? 0);
+    expect(removals[1].order).toBeGreaterThan(launches[0] ?? 0);
+    expect(removals[1].order).toBeLessThan(launches[1] ?? 0);
   });
 
   it('does not call docker stop for a non-Docker agent', async () => {
