@@ -19,6 +19,7 @@ import {
   type TaskSuggestion,
 } from '../../electron/shared/task-suggestion';
 import { PROJECT_CHAT_OUTBOX_LIMITS } from '../lib/project-chat-outbox';
+import { boardShowsProposals } from './board-chat';
 import { setStore, store } from './core';
 import { linkTaskToIssueReference } from './github-issue-link';
 import { hasKanbanCard, linkNewTaskToKanbanCard } from './kanban';
@@ -122,9 +123,9 @@ async function propose(
     requestId: request.requestId,
   };
   setStore('tasks', creator.id, 'taskSuggestions', (list) => [...(list ?? []), proposal]);
-  // Off screen, the card would wait unseen.
+  // Off screen, the card would wait unseen; the Board shows it in its Proposed lane.
   const projectId = creator.projectId;
-  if (!projectChatOnScreen(projectId)) {
+  if (!projectChatOnScreen(projectId) && !boardShowsProposals(projectId)) {
     const count = waiting.length + 1;
     showNotification(
       count === 1

@@ -29,6 +29,7 @@ import type { Agent, Task } from '../store/types';
 import { BoardSidePanelClose } from './BoardSidePanel';
 import { FocusModeTaskIndicators } from './FocusModeTaskIndicators';
 import { TaskBoard } from './TaskBoard';
+import { boardChatOpen, openBoardChat } from '../store/board-chat';
 import { WORKING_HOLD_MS } from './task-board-hold';
 import { TaskBoardControls } from './TaskBoardControls';
 import { WorkspaceControls } from './WorkspaceControls';
@@ -503,6 +504,24 @@ it('says why the board is empty', () => {
   search.value = '';
   search.dispatchEvent(new Event('input', { bubbles: true }));
   expect(host.querySelector('.task-board-empty strong')?.textContent).toBe('Start a task');
+});
+
+it("adds a Project chat that asks the user to Needs you, so the board isn't empty", () => {
+  setStore('tasks', 'kanban-agent-web', task('kanban-agent-web', 'Project chat'));
+  attention.force({ 'kanban-agent-web': 'needs_input' });
+  expect(cardNames('Needs you')).toEqual(['Fix login redirect', 'Project chat']);
+  expect(lane('Needs you')?.querySelector('.task-board-count')?.textContent).toBe('2');
+  setStore('taskOrder', []);
+  expect(host.querySelector('.task-board-empty')).toBeNull();
+  expect(cardNames('Needs you')).toEqual(['Project chat']);
+});
+
+it('closes the Project chat panel with the board, so it does not reopen with it', () => {
+  openBoardChat('web');
+  expect(boardChatOpen()).toBe(true);
+  dispose();
+  dispose = render(() => <Board />, host);
+  expect(boardChatOpen()).toBe(false);
 });
 
 it('starts an empty board with the first steps: a new task, or a project first', () => {

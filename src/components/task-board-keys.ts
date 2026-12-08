@@ -50,8 +50,8 @@ export function stepInGrid<T>(columns: T[][], current: T, move: BoardMove): T | 
 }
 
 const CARD = '.task-board-title';
-// Ideas aren't tasks: the keyboard and the side panel step past their lane.
-const LANE = '.task-board-lane:not(.lane-ideas)';
+// Ideas and proposals aren't tasks: the keyboard and the side panel step past their lanes.
+const LANE = '.task-board-lane:not(.lane-ideas):not(.lane-proposed)';
 
 function boardElement(): HTMLElement | null {
   return document.querySelector<HTMLElement>('.task-board');
@@ -100,9 +100,13 @@ function boardTaskColumns(): string[][] {
   );
 }
 
-/** The cards, the actions in the board's heading, or the filter in the title bar. */
+/**
+ * The cards, the actions in the board's heading, or the filter in the title
+ * bar; not the Project chat panel over the lanes, whose keys are the chat's.
+ */
 export function boardHasFocus(): boolean {
   const active = document.activeElement;
+  if (active?.closest('.board-chat-sheet')) return false;
   return !!boardElement()?.contains(active) || !!active?.closest('.task-board-search-box');
 }
 

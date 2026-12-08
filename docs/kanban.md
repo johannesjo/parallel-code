@@ -103,8 +103,9 @@ starts its CLI but sends nothing.
   takes the chat's place while it is open; the chat comes back when it closes.
 - **Project chat** in a project's menu, or **Toggle Project chat**
   (⌘/Ctrl+Shift+Y), opens Plan with the chat and focuses its prompt box; on the
-  project page, which already shows it, they only focus it. The shortcut closes
-  the chat when Plan already shows it.
+  project page, which already shows it, they only focus it, and on the
+  running-tasks Board they open it in the Board's panel (see below). The
+  shortcut closes the chat when Plan or the Board's panel already shows it.
 - **Plan a goal…** in the chat's own **⋯** menu, or **Create and plan with
   Project chat** on a project without a plan, puts a planning prompt in its
   prompt box. An unsent draft there is never replaced, and an open new-task
@@ -116,6 +117,35 @@ starts its CLI but sends nothing.
 - Asked about merge order, it can check which other open tasks merging one of
   the tasks it follows would newly break, with the Finish dialog's check. No
   conflicting files does not mean a safe merge, and only you merge.
+
+### Project chat on the Board
+
+The running-tasks Board has a bar under its lanes for working from it without
+switching to Plan. It shows no card per project; a project's chat shows up on
+the Board only when it needs you:
+
+- The bar names whose chat it is, with a picker: the project the Board's filter
+  shows, else the last one picked, else the first code project. A pick holds
+  until the filter changes. Beside it, plain text says what the chat is doing
+  and how many things wait to reach it.
+- **Ask Project chat…** in the bar, or ⌘/Ctrl+Shift+Y, opens that project's
+  chat in a panel over the lanes' right side, with the same prompt box, cards
+  and menu as on Plan, and focuses its prompt box. The shortcut, the panel's
+  close button or Escape (outside the terminal and fields) closes it, as does
+  leaving the Board. **Open Plan** in the panel's header switches to Plan for a
+  longer planning session.
+- A **Proposed** lane, first after Ideas, shows the tasks waiting for your OK
+  (see below) from every project the filter shows, under the project's name,
+  with the same **Start task**, **Edit first** and **Dismiss** buttons; the
+  chat open in the panel shows its own above its prompt box instead. The
+  lane is hidden while none wait, ignores the text filter, and the arrow keys
+  skip it as they skip Ideas. While the Board shows a project's proposals, no
+  notification announces them.
+- A chat stopped at a question or permission prompt, or with an error, adds a
+  **Project chat** card to Needs you; **Answer** opens it in the panel. The
+  text filter keeps it when it matches "Project chat" or the project's name. A
+  question asked only in its reply text, without a prompt that waits, adds no
+  card.
 
 ### Handing a task to Project chat
 

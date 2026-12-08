@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
 import type { Project } from '../store/types';
+import { boardChatShows, resetBoardChatState } from '../store/board-chat';
 import { libraryView } from '../store/library-page';
 import { projectMenuItems } from './project-menu';
 
@@ -68,12 +69,25 @@ it('opens the chosen view and dialogs', () => {
 
 it('opens Plan with Project chat, even after the user closed it there', () => {
   setStore('projects', [{ ...code, projectChat: { closed: true } }]);
+  // Off the running-tasks Board, which opens the chat in its own panel instead.
+  setStore('boardView', false);
   projectMenuItems(code, false, dialogs)
     .find((item) => item.label === 'Project chat')
     ?.run?.();
   expect(store.kanbanProjectId).toBe('code');
   expect(store.boardView).toBe(true);
   expect(store.projects[0].projectChat).toBeUndefined();
+});
+
+it("opens Project chat in the running-tasks Board's panel, staying on the Board", () => {
+  setStore('projects', [code]);
+  setStore('boardView', true);
+  projectMenuItems(code, false, dialogs)
+    .find((item) => item.label === 'Project chat')
+    ?.run?.();
+  expect(store.kanbanProjectId).toBeNull();
+  expect(boardChatShows('code')).toBe(true);
+  resetBoardChatState();
 });
 
 it('opens a blank new-task form for the project', () => {

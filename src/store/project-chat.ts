@@ -10,6 +10,7 @@ import {
   type ProjectChatSetting,
   type ProjectChatSettings,
 } from '../lib/project-chat';
+import { boardChatShows, openBoardChat, runningBoardShown, toggleBoardChat } from './board-chat';
 import { setStore, store } from './core';
 import { delegationRequest } from './delegation';
 import { triggerFocus } from './focused-panel';
@@ -105,9 +106,13 @@ function projectChatOnProjectPage(projectId: string): boolean {
   return store.libraryProjectId === projectId && isPlannableProject(projectId);
 }
 
-/** Whether Project chat is on screen now: on Plan, or on the project page. */
+/** Whether Project chat is on screen now: on Plan, the project page or the Board's chat panel. */
 export function projectChatOnScreen(projectId: string): boolean {
-  return projectChatShownOnPlan(projectId) || projectChatOnProjectPage(projectId);
+  return (
+    projectChatShownOnPlan(projectId) ||
+    projectChatOnProjectPage(projectId) ||
+    boardChatShows(projectId)
+  );
 }
 
 const promptKey = (projectId: string) => `${kanbanAgentTaskId(projectId)}:prompt`;
@@ -116,10 +121,15 @@ const promptKey = (projectId: string) => `${kanbanAgentTaskId(projectId)}:prompt
  * Opens the project's Plan with Project chat showing and its prompt box
  * focused. A task shown beside the board gives the chat its place; an open
  * new-task draft keeps it, since closing the draft would discard what was typed.
- * On the project page, which already shows the chat, it only focuses it.
+ * On the project page, which already shows the chat, it only focuses it; on
+ * the running-tasks Board it opens in the Board's chat panel, so the user stays there.
  */
 export function openProjectChat(projectId: string): boolean {
   if (!isPlannableProject(projectId)) return false;
+  if (runningBoardShown()) {
+    openBoardChat(projectId);
+    return true;
+  }
   if (projectChatOnProjectPage(projectId)) {
     triggerFocus(promptKey(projectId));
     return true;
@@ -157,8 +167,13 @@ function projectChatTargetProjectId(): string | null {
 /**
  * The shortcut: closes Project chat while Plan shows it, else opens it for the
  * project in context. The project page cannot close it, so there it focuses it.
+ * The running-tasks Board opens or closes its own chat panel instead.
  */
 export function toggleProjectChat(): void {
+  if (runningBoardShown()) {
+    toggleBoardChat();
+    return;
+  }
   const shown = store.kanbanProjectId;
   if (shown && projectChatShownOnPlan(shown)) {
     setProjectChatClosed(shown, true);

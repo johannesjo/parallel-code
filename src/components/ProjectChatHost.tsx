@@ -1,5 +1,14 @@
 import './project-chat.css';
-import { For, Show, createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js';
+import {
+  For,
+  Show,
+  createEffect,
+  createSignal,
+  onCleanup,
+  onMount,
+  untrack,
+  type JSX,
+} from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { setStore, store } from '../store/core';
 import {
@@ -72,7 +81,7 @@ function ProjectChatBody(props: { projectId: string; onScreen: boolean }) {
 export function ProjectChatPane(props: {
   project: Project;
   agentPane: AgentPaneState;
-  hint: string;
+  hint: JSX.Element;
 }) {
   const projectId = untrack(() => props.project.id);
   return (

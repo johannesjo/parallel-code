@@ -20,6 +20,7 @@ import {
   closeBoard,
   projectPageOpen,
 } from './store/project-pages';
+import { boardChatHasFocus, boardChatOpen, closeBoardChat } from './store/board-chat';
 import '@xterm/xterm/css/xterm.css';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
@@ -793,7 +794,8 @@ function App() {
         Array.from({ length: 9 }, (_, i) => [`jumpToTask:${i + 1}`, () => jumpToTask(i)]),
       ),
       closeShell: (e) => {
-        if (projectPageOpen()) return;
+        // The page's and the Board panel's Project chat is not the active task.
+        if (projectPageOpen() || boardChatHasFocus()) return;
         // Auto-repeat would walk through adjacent terminals or canvas tabs.
         if (e.repeat) return;
         const target = resolvePanelCloseTarget(store);
@@ -803,7 +805,7 @@ function App() {
         else triggerAction(`${target.taskId}:close-canvas-active-tab`);
       },
       closeTask: () => {
-        if (projectPageOpen()) return;
+        if (projectPageOpen() || boardChatHasFocus()) return;
         const id = store.activeTaskId;
         if (!id) return;
         if (store.terminals[id]) {
@@ -902,7 +904,9 @@ function App() {
         // before it. A draft in the side panel handles Escape itself.
         if (boardShown()) {
           if (store.showNewTaskPanel) return;
-          if (store.boardPeek) closeSidePanel();
+          // The Project chat panel over the lanes closes before the board.
+          if (boardChatOpen()) closeBoardChat();
+          else if (store.boardPeek) closeSidePanel();
           // A plan steps back to its project's running tasks before the board closes.
           else if (store.kanbanProjectId) withViewTransition(showPlanTasks);
           // closeBoard, not a toggle: the update runs a frame later, so a

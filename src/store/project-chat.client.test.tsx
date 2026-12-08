@@ -3,6 +3,7 @@ import { reconcile } from 'solid-js/store';
 import { setStore, store } from './core';
 import { triggerFocus } from './focused-panel';
 import { showNotification } from './notification';
+import { boardChatOpen, boardChatProjectId, resetBoardChatState } from './board-chat';
 import {
   openProjectChat,
   projectChatOnScreen,
@@ -36,6 +37,7 @@ vi.mock('./navigation', async () => {
 vi.mock('./projects', async () => {
   const { store } = await import('./core');
   return {
+    codeProjects: () => (store.projects as { documents?: boolean }[]).filter((p) => !p.documents),
     isPlannableProject: (id: string | null) =>
       (store.projects as { id: string; documents?: boolean }[]).some(
         (p) => p.id === id && !p.documents,
@@ -72,7 +74,10 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  resetBoardChatState();
+  vi.clearAllMocks();
+});
 
 describe('Project chat settings', () => {
   it('stores only the choices that are on, and nothing once all are off', () => {
@@ -100,13 +105,27 @@ describe('Project chat settings', () => {
 describe('openProjectChat', () => {
   it("opens the project's Plan with the chat, closing a task beside the board", async () => {
     setProjectChatClosed('p1', true);
-    setStore({ boardView: true, boardPeek: true } as never);
+    // Another project's Plan, not the running-tasks Board, which has its own panel.
+    setStore({ kanbanProjectId: 'p2', boardView: true, boardPeek: true } as never);
     expect(openProjectChat('p1')).toBe(true);
     expect(store.kanbanProjectId).toBe('p1');
     expect(store.boardPeek).toBe(false);
     expect(projectChatOnScreen('p1')).toBe(true);
     await flush();
     expect(triggerFocus).toHaveBeenCalledWith('kanban-agent-p1:prompt');
+  });
+
+  it('opens the chat in the panel on the running-tasks Board, staying there', async () => {
+    setStore({ boardView: true, boardPeek: true } as never);
+    expect(projectChatOnScreen('p2')).toBe(false);
+    expect(openProjectChat('p2')).toBe(true);
+    expect(store.kanbanProjectId).toBeNull();
+    expect(store.boardPeek).toBe(true);
+    expect(boardChatProjectId()).toBe('p2');
+    expect(projectChatOnScreen('p2')).toBe(true);
+    expect(projectChatOnScreen('p1')).toBe(false);
+    await flush();
+    expect(triggerFocus).toHaveBeenCalledWith('kanban-agent-p2:prompt');
   });
 
   it('keeps an open new-task draft, which the chat waits behind', async () => {
@@ -170,6 +189,17 @@ describe('toggleProjectChat', () => {
     expect(store.libraryProjectId).toBe('p1');
     expect(triggerFocus).toHaveBeenCalledTimes(2);
     expect(triggerFocus).toHaveBeenCalledWith('kanban-agent-p1:prompt');
+    expect(store.projects.some((p) => 'projectChat' in (p as object))).toBe(false);
+  });
+
+  it("opens and closes the running-tasks Board's panel, for the filtered project", () => {
+    setStore({ boardView: true, taskProjectFilter: 'p2' } as never);
+    toggleProjectChat();
+    expect(boardChatOpen()).toBe(true);
+    expect(projectChatOnScreen('p2')).toBe(true);
+    expect(store.kanbanProjectId).toBeNull();
+    toggleProjectChat();
+    expect(boardChatOpen()).toBe(false);
     expect(store.projects.some((p) => 'projectChat' in (p as object))).toBe(false);
   });
 
