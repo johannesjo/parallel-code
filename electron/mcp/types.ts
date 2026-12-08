@@ -101,6 +101,8 @@ export interface CoordinatorState {
   automaticNotifications?: boolean;
   paused?: boolean;
   launchEpoch?: number;
+  /** Children a stop took out of the coordinator's hands; resuming gives them back. */
+  stoppedChildIds?: Set<string>;
   taskId: string;
   lifecycle: CoordinatorLifecycle;
   projectId: string;

@@ -299,7 +299,9 @@ export class Coordinator implements CoordinatorInternals {
   }
 
   resumeChildren(parentId: string): void {
-    resumeChildren(this, parentId);
+    // The stop held every child for a person, which only this side knew:
+    // without giving them back, prompts to a restarted child would wait forever.
+    for (const taskId of resumeChildren(this, parentId)) this.setTaskControl(taskId, 'coordinator');
   }
 
   reserveChildRestart(taskId: string): (() => void) & { assertAllowed: () => void } {
