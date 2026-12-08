@@ -29,6 +29,8 @@
     "format:check": "prettier --check . --cache --cache-location node_modules/.cache/prettier/check-cache",
     "generate:android-looks": "node scripts/generate-android-looks.mjs",
     "check:android-looks": "node scripts/generate-android-looks.mjs --check",
+    "generate:android-icons": "node scripts/generate-android-project-icons.mjs",
+    "check:android-icons": "node scripts/generate-android-project-icons.mjs --check",
     "test": "npm run test:unit && npm run test:client",
     "test:unit": "vitest run",
     "test:client": "vitest run --config vitest.client.config.ts",
