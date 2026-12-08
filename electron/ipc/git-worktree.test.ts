@@ -918,6 +918,49 @@ describe('ensureClaudeSandboxFiles', () => {
     expect(fs.existsSync(path.join(worktreePath, '.claude', 'steps.json'))).toBe(false);
   });
 
+  it('removes links left by the old seeding but keeps links the repository holds', async () => {
+    const root = initRepository();
+    fs.mkdirSync(path.join(root, '.claude', 'commands'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'AGENTS.md'), '# rules\n');
+
+    const worktreePath = makeWorktreeDir();
+    const claudeDir = path.join(worktreePath, '.claude');
+    fs.mkdirSync(claudeDir);
+    fs.symlinkSync(path.join(root, '.claude', 'commands'), path.join(claudeDir, 'commands'));
+    fs.symlinkSync('../AGENTS.md', path.join(claudeDir, 'rules.md'));
+    await ensureClaudeSandboxFiles(worktreePath, root);
+
+    // The legacy link became a real directory seeded from the source.
+    expect(fs.lstatSync(path.join(claudeDir, 'commands')).isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(claudeDir, 'rules.md')).isSymbolicLink()).toBe(true);
+  });
+
+  it('keeps every link in the main checkout itself', async () => {
+    const root = initRepository();
+    fs.mkdirSync(path.join(root, '.claude'));
+    fs.symlinkSync('../AGENTS.md', path.join(root, '.claude', 'CLAUDE.md'));
+    await ensureClaudeSandboxFiles(root, root);
+    expect(fs.lstatSync(path.join(root, '.claude', 'CLAUDE.md')).isSymbolicLink()).toBe(true);
+  });
+
+  it('writes nothing through a linked .claude or a dangling settings link', async () => {
+    const root = initRepository();
+    const outside = makeWorktreeDir();
+    const linked = makeWorktreeDir();
+    fs.rmSync(linked, { recursive: true });
+    fs.mkdirSync(linked);
+    fs.symlinkSync(outside, path.join(linked, '.claude'));
+    await ensureClaudeSandboxFiles(linked, root);
+    expect(fs.readdirSync(outside)).toEqual([]);
+
+    const worktreePath = makeWorktreeDir();
+    fs.mkdirSync(path.join(worktreePath, '.claude'));
+    const target = path.join(outside, 'created-by-link');
+    fs.symlinkSync(target, path.join(worktreePath, '.claude', 'settings.json'));
+    await ensureClaudeSandboxFiles(worktreePath, root);
+    expect(fs.existsSync(target)).toBe(false);
+  });
+
   it('still seeds ordinary .claude/ entries (e.g. skills/) from the source', async () => {
     const root = initRepository();
     const sourceSkills = path.join(root, '.claude', 'skills');

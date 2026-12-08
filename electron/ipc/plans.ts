@@ -4,6 +4,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { Notify } from './notify.js';
 import { IPC } from './channels.js';
+import { atomicWriteFileSync } from '../mcp/atomic.js';
 
 interface PlanWatcher {
   fsWatchers: fs.FSWatcher[];
@@ -32,18 +33,41 @@ const DIR_POLL_INTERVAL = 3_000;
  * `startPlanWatcher` monitors both locations.
  */
 export function ensurePlansDirectory(worktreePath: string): void {
-  const settingsPath = path.join(worktreePath, '.claude', 'settings.local.json');
-  const plansDir = path.join(worktreePath, '.claude', 'plans');
+  const claudeDir = path.join(worktreePath, '.claude');
+  const settingsPath = path.join(claudeDir, 'settings.local.json');
+  const plansDir = path.join(claudeDir, 'plans');
+
+  // A repository, or an agent in a Docker sandbox, decides what these paths are.
+  // Writing through a link would overwrite whatever file it points at on the host.
+  if (isSymbolicLink(claudeDir) || isSymbolicLink(settingsPath)) {
+    console.warn('[plans] .claude/settings.local.json is behind a symbolic link; leaving it alone');
+    return;
+  }
 
   let settings: Record<string, unknown> = {};
+  let raw: string | undefined;
   try {
-    const raw = fs.readFileSync(settingsPath, 'utf-8');
-    settings = JSON.parse(raw) as Record<string, unknown>;
+    raw = fs.readFileSync(settingsPath, 'utf-8');
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn('[plans] settings.local.json is invalid, starting fresh:', e);
+      console.warn('[plans] Could not read settings.local.json; leaving it alone:', e);
+      return;
     }
-    // File doesn't exist or is invalid — start fresh
+  }
+  if (raw !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = undefined;
+    }
+    // Replacing a file being edited, or one that is merely malformed, would drop the
+    // user's permissions and hooks; Claude then keeps its default plans directory.
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      console.warn('[plans] settings.local.json is not a JSON object; leaving it alone');
+      return;
+    }
+    settings = parsed as Record<string, unknown>;
   }
 
   if (settings.plansDirectory === './.claude/plans') {
@@ -52,9 +76,17 @@ export function ensurePlansDirectory(worktreePath: string): void {
   }
 
   settings.plansDirectory = './.claude/plans';
-  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-  fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+  fs.mkdirSync(claudeDir, { recursive: true });
+  atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
   fs.mkdirSync(plansDir, { recursive: true });
+}
+
+function isSymbolicLink(filePath: string): boolean {
+  try {
+    return fs.lstatSync(filePath).isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 /** A plan file: its text, its name, and where it sits under the worktree. */
