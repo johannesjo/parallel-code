@@ -1084,6 +1084,7 @@ export function sessionInstructions(capabilities: SessionCapabilities): string {
  * (observed in 2.1.x; later versions deliver more), so role guidance must not trail the
  * generic app and canvas text (the canvas text is also sent with chat prompts that mention
  * a canvas). The confidence line already falls past 2048 for a top-level task with peers.
+ * Current versions cut at 4096, which the long canvas text crosses, so it goes last.
  */
 export function serverInstructions(options: {
   taskId: string;
@@ -1096,13 +1097,13 @@ export function serverInstructions(options: {
     ...(isGitHubAgentTaskId(taskId) ? [GITHUB_AGENT_INSTRUCTIONS] : []),
     ...(sessionCapabilities ? [sessionInstructions(sessionCapabilities)] : []),
     APP_TASK_INSTRUCTIONS,
-    ...(hasCanvasTools(taskId, coordinatorId, canvasOnly)
-      ? [CONFIDENCE_INSTRUCTIONS, CANVAS_INSTRUCTIONS]
-      : []),
+    ...(hasCanvasTools(taskId, coordinatorId, canvasOnly) ? [CONFIDENCE_INSTRUCTIONS] : []),
     ...(hasTaskSuggestionTools(taskId) ? [TASK_SUGGESTION_INSTRUCTIONS] : []),
     ...(hasFinishRequestTool(taskId, canvasOnly, sessionCapabilities)
       ? [FINISH_REQUEST_INSTRUCTIONS]
       : []),
+    // Last: chat prompts naming a canvas carry this text again, so losing its tail costs least.
+    ...(hasCanvasTools(taskId, coordinatorId, canvasOnly) ? [CANVAS_INSTRUCTIONS] : []),
   ].join('\n\n');
 }
 

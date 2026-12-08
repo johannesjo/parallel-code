@@ -728,6 +728,30 @@ describe('serverInstructions', () => {
     }
   });
 
+  it('keeps suggestion and finish guidance ahead of the canvas text, within the current cut', () => {
+    // Current Claude Code cuts instructions at 4096 characters (observed in a top-level
+    // task with peers). Past the cut, agents never learn request_finish and no Finish card
+    // appears; the canvas text may trail, as chat prompts naming a canvas carry it again.
+    const CURRENT_CLIENT_LIMIT = 4096;
+    for (const canCreate of [false, true]) {
+      for (const peers of [false, true]) {
+        const text = serverInstructions({
+          taskId: 'task',
+          coordinatorId: '',
+          canvasOnly: false,
+          sessionCapabilities: { profile: 'ordinary', canCreate, peers },
+        });
+        const canvasAt = text.indexOf(CANVAS_INSTRUCTIONS);
+        for (const line of [TASK_SUGGESTION_INSTRUCTIONS, FINISH_REQUEST_INSTRUCTIONS]) {
+          const at = text.indexOf(line);
+          expect(at).toBeGreaterThan(-1);
+          expect(at).toBeLessThan(canvasAt);
+          expect(at + line.length).toBeLessThanOrEqual(CURRENT_CLIENT_LIMIT);
+        }
+      }
+    }
+  });
+
   it('still includes app and canvas guidance', () => {
     const text = serverInstructions({ taskId: 'task', coordinatorId: '', canvasOnly: false });
     expect(text).toContain('create_task');
