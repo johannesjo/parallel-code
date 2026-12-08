@@ -45,3 +45,9 @@ it('names a missing file plainly', async () => {
   const file = path.join(dir, 'gone.png');
   await expect(readImageDataUrl(file)).rejects.toThrow(`File not found: ${file}`);
 });
+
+it('refuses an extension that names an Object.prototype member', async () => {
+  const file = path.join(dir, 'notes.constructor');
+  fs.writeFileSync(file, 'secret');
+  await expect(readImageDataUrl(file)).rejects.toThrow('Only image files can be viewed');
+});
