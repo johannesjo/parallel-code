@@ -87,7 +87,9 @@ describe('editorTarget', () => {
       path: 'C:\\w\\setup.js',
     });
     const notes = file(tempDir(), 'notes.md', 0o644);
-    expect(await editorTarget('open', notes, 'darwin')).toEqual({ path: fs.realpathSync(notes) });
+    expect(await editorTarget('open', notes, 'darwin')).toEqual({
+      path: fs.realpathSync.native(notes),
+    });
   });
 
   // `bash README.md` runs the readme as a script.
@@ -112,7 +114,7 @@ describe('editorTarget', () => {
       const notes = file(dir, 'notes.md', 0o644);
       fs.symlinkSync(notes, path.join(dir, 'link.md'));
       expect(await editorTarget('open', path.join(dir, 'link.md'), 'darwin')).toEqual({
-        path: fs.realpathSync(notes),
+        path: fs.realpathSync.native(notes),
       });
       fs.symlinkSync(path.join(dir, 'later.command'), path.join(dir, 'pending.md'));
       expect(await editorTarget('open', path.join(dir, 'pending.md'), 'darwin')).toEqual({
@@ -130,7 +132,7 @@ describe.skipIf(process.platform === 'win32')('defaultAppTarget', () => {
     fs.writeFileSync(notes, '# Notes\n');
     fs.symlinkSync(notes, path.join(dir, 'link.md'));
     expect(await defaultAppTarget(path.join(dir, 'link.md'), 'linux')).toEqual({
-      path: fs.realpathSync(notes),
+      path: fs.realpathSync.native(notes),
     });
   });
 
