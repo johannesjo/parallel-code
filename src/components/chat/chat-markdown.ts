@@ -1,9 +1,8 @@
-import DOMPurify from 'dompurify';
 import { Marked, type RendererObject, type Tokens } from 'marked';
 import { createEffect, createSignal, onCleanup, untrack } from 'solid-js';
 import { renderMarkdownWithHighlighting } from '../../lib/marked-shiki';
 import { tableScrollRenderer } from '../../lib/marked-table';
-import { SANITIZE_UNTRUSTED } from '../../lib/sanitize';
+import { sanitizeUntrustedMarkdown } from '../../lib/sanitize';
 import { warn, errMessage } from '../../lib/log';
 
 /** Where a link to a worktree file points; the chat view routes these to the editor. */
@@ -86,7 +85,7 @@ const plain = new Marked({ renderer: { ...chatRenderer, ...tableScrollRenderer }
 
 /** Synchronous and unhighlighted: cheap enough to run on every streamed frame. */
 export function renderChatMarkdown(markdown: string): string {
-  return DOMPurify.sanitize(plain.parse(markdown, { async: false }), SANITIZE_UNTRUSTED);
+  return sanitizeUntrustedMarkdown(plain.parse(markdown, { async: false }));
 }
 
 /** Streamed text changes every animation frame; re-parsing a long message that

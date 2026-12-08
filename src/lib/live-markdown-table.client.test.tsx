@@ -7,7 +7,11 @@ import { SANITIZE_UNTRUSTED } from './sanitize';
 // Under happy-dom, DOMPurify's output loses its first element's tags (the
 // table itself here); Chromium has no such quirk. A pass-through still shows
 // which policy the table is sanitized with.
-vi.mock('dompurify', () => ({ default: { sanitize: vi.fn((html: string) => html) } }));
+// Callable too: the Markdown sanitizer makes an instance of its own.
+vi.mock('dompurify', () => {
+  const purify = { sanitize: vi.fn((html: string) => html), addHook: () => {} };
+  return { default: Object.assign(() => purify, purify) };
+});
 
 const SOURCE =
   'Intro\n\n| Name | Note |\n|---|---|\n| a |  |\n| b | **bold** [x](https://e.x) |\n\nOutro';

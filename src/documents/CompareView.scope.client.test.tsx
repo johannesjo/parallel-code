@@ -10,7 +10,11 @@ const { invoke } = vi.hoisted(() => ({
 }));
 vi.mock('../lib/ipc', () => ({ invoke }));
 // Keep the paragraph wrapper that DOMPurify preserves in Chromium and happy-dom drops.
-vi.mock('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
+// Callable too: the Markdown sanitizer makes an instance of its own.
+vi.mock('dompurify', () => {
+  const purify = { sanitize: (html: string) => html, addHook: () => {} };
+  return { default: Object.assign(() => purify, purify) };
+});
 vi.mock('./store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./store')>()),
   acceptDocumentCandidate: vi.fn(async () => {}),

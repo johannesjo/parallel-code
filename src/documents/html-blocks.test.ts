@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 // DOMPurify needs a DOM; sanitization itself is its job, not this module's.
-vi.mock('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
+// Callable too: the Markdown sanitizer makes an instance of its own.
+vi.mock('dompurify', () => {
+  const purify = { sanitize: (html: string) => html, addHook: () => {} };
+  return { default: Object.assign(() => purify, purify) };
+});
 
 import { renderHtmlBlocks, scopePageCss } from './html-blocks';
 import { sectionRange } from './markdown-blocks';

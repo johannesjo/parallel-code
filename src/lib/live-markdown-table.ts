@@ -10,7 +10,6 @@
  * now, a wide row loses its column alignment. A rendered table scrolls inside
  * its own box instead, like tables in the rendered document views.
  */
-import DOMPurify from 'dompurify';
 import { Marked } from 'marked';
 import { syntaxTree } from '@codemirror/language';
 import {
@@ -23,7 +22,7 @@ import {
 } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, keymap, WidgetType } from '@codemirror/view';
 import { cellEnd } from './live-markdown-table-cells';
-import { SANITIZE_UNTRUSTED } from './sanitize';
+import { sanitizeUntrustedMarkdown } from './sanitize';
 
 // The widget builds the `.md-table-scroll` box itself (see marked-table.ts),
 // so the plain renderer is enough here.
@@ -65,9 +64,8 @@ class TableWidget extends WidgetType {
     dom.className = 'cm-md-table-widget';
     const scroll = document.createElement('div');
     scroll.className = 'md-table-scroll';
-    scroll.innerHTML = DOMPurify.sanitize(
+    scroll.innerHTML = sanitizeUntrustedMarkdown(
       tableMarked.parse(this.source, { async: false }) as string,
-      SANITIZE_UNTRUSTED,
     );
     dom.append(scroll);
     drawnFrom.set(dom, this.source);

@@ -3,7 +3,11 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../lib/shiki-highlighter', () => ({
   highlightLines: async (code: string) => code.split('\n').map((l) => `<span>${l}</span>`),
 }));
-vi.mock('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
+// Callable too: the Markdown sanitizer makes an instance of its own.
+vi.mock('dompurify', () => {
+  const purify = { sanitize: (html: string) => html, addHook: () => {} };
+  return { default: Object.assign(() => purify, purify) };
+});
 
 import { renderDocument } from './render-document';
 
