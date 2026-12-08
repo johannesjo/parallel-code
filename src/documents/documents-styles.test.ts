@@ -58,6 +58,13 @@ describe('page containment', () => {
     expect(rule('.docws-page-frame')).toMatch(/contain:\s*layout/);
     expect(rule('.docws-page-body')).not.toMatch(/contain:/);
   });
+
+  // A formatting context of its own would keep the body's margin apart from
+  // its first child's, so a page's first heading would sit lower than a browser puts it.
+  it('grows the body to hold its floats, as a browser lets its background cover them', () => {
+    expect(rule('.docws-page-body::after')).toMatch(/clear:\s*both/);
+    expect(rule('.docws-page-body')).not.toMatch(/display:|overflow:|contain:/);
+  });
 });
 
 /* The viewer carries the app's dialog prose classes, and that style has a

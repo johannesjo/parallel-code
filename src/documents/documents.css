@@ -827,6 +827,16 @@
   margin: 8px;
 }
 
+/* A browser paints the body's background over the whole canvas; here it
+   covers the body's box, so the body grows to hold its floats. Clearing them
+   after its content, rather than making it a formatting context of its own,
+   leaves its margins collapsing with its children's as a browser's do. */
+.docws-page-body::after {
+  content: '';
+  display: block;
+  clear: both;
+}
+
 /* The page's own elements are the blocks, so nothing here may move them:
    outlines mark hover, selection and changes without touching the layout. */
 .docws-page .doc-block {
