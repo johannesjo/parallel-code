@@ -165,6 +165,12 @@ New IPC: `GetMergeImpact { projectRoot, branchName, baseBranch, viaPullRequest?,
 - Uncommitted overlap reported as uncommitted only.
 - A merge through a PR is checked against origin's copy of the base.
 
+### As built
+
+- **The cheap filter counts a file against a directory** (`lib` in one task, `lib/x.txt` in the other) as shared, since git reports that as a file/directory conflict.
+- **A task whose branch could not be checked** still reports its uncommitted overlap, after "could not be checked".
+- **A base the merge check cannot compare with** (deleted, never fetched) reads as unknown, not as up to date; and the conflict banner offers "merge instead" only when the conflict check actually ran.
+
 ## 3. Project memory
 
 Notes, the reasoning graph and loose ends belong to one task and go with it. Task seven does not know why task three dropped an approach.

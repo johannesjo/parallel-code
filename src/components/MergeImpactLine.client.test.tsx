@@ -7,7 +7,7 @@ import type { MergeImpactResult } from '../../electron/ipc/shared-types';
 import { setStore } from '../store/core';
 import type { Task } from '../store/types';
 import { MergeImpactLine } from './MergeImpactLine';
-import { describeImpact, mergeImpactCandidates } from './merge-impact';
+import { describeImpact, impactTitle, mergeImpactCandidates } from './merge-impact';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: mockInvoke, Channel: vi.fn() }));
@@ -117,6 +117,41 @@ it('says only conflicts get the warning colour', () => {
     tail: ' has uncommitted changes in 1 file this changes',
     tone: 'plain',
   });
+});
+
+it('keeps uncommitted overlap on a task that could not be checked', () => {
+  const unknown = {
+    taskId: 'b',
+    newConflicts: [],
+    uncommittedOverlap: ['src/a.ts'],
+    unknown: 'task/b is not a commit',
+  };
+  expect(describeImpact(unknown).tail).toBe(
+    ' could not be checked; it has uncommitted changes in 1 file this changes',
+  );
+  expect(impactTitle(unknown)).toContain('src/a.ts');
+  expect(impactTitle(unknown)).toContain('task/b is not a commit');
+});
+
+it('shows a new check as checking, not the previous one’s error', async () => {
+  setTasks(task('a'), task('b'));
+  mockInvoke.mockImplementation((channel: string) => {
+    if (channel === IPC.GetMainBranch) return Promise.resolve('main');
+    if (channel === IPC.GetMergeImpact) return Promise.reject(new Error('git broke'));
+    return Promise.resolve(undefined);
+  });
+  mount();
+  await settle();
+  expect(host.textContent).toContain('Could not check other open tasks');
+  mockInvoke.mockImplementation((channel: string) => {
+    if (channel === IPC.GetMainBranch) return Promise.resolve('main');
+    if (channel === IPC.GetMergeImpact) return new Promise(() => {});
+    return Promise.resolve(undefined);
+  });
+  // Another open task changes what is checked.
+  setTasks(task('a'), task('b'), task('c'));
+  await settle();
+  expect(host.textContent).toContain('Checking other open tasks for conflicts');
 });
 
 it('shows nothing without other open tasks, and checks nothing', async () => {

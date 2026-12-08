@@ -977,6 +977,26 @@ describe('FinishDialog base sync', () => {
     );
   });
 
+  it('offers no merge instead when the merge check could not run', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return { conflicting_files: [], main_ahead_count: 1, conflicts_unknown: true };
+      if (channel === IPC.RebaseTask)
+        throw new Error(
+          'Rebase stopped on conflicts in src/a.ts and was undone; the branch is unchanged.',
+        );
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    mount({ task: task({ baseBranch: 'main' }) });
+    await flush();
+    button('Update branch')?.click();
+    await flush();
+    expect(document.body.textContent).toContain('Rebase stopped on conflicts');
+    // Nothing says a merge commit would go through: the check did not run.
+    expect(document.body.textContent).not.toContain('into the branch instead');
+  });
+
   it('offers no merge instead when a rebase fails for another reason', async () => {
     mockInvoke((channel) => {
       if (channel === IPC.GetBranchLog) return '';

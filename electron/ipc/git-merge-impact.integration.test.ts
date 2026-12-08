@@ -85,6 +85,20 @@ it('reports a conflict B gains on the same lines', async () => {
   });
 });
 
+it('reports a file/directory clash B gains, though no path is shared exactly', async () => {
+  const { root, worktree } = repo();
+  const a = worktree('a');
+  const b = worktree('b');
+  commit(a, 'lib', 'a file\n', 'a adds a file');
+  fs.mkdirSync(path.join(b, 'lib'));
+  commit(b, 'lib/x.txt', 'b\n', 'b adds a directory');
+
+  const result = await check(root, [{ name: 'b' }]);
+  expect(result.status).toBe('ok');
+  expect(result.impacts).toHaveLength(1);
+  expect(result.impacts[0]?.newConflicts.length).toBeGreaterThan(0);
+});
+
 it('does not blame A for a conflict B already has with the base', async () => {
   const { root, worktree } = repo();
   const a = worktree('a');

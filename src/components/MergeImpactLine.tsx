@@ -130,7 +130,8 @@ export function MergeImpactLine(props: {
     <Show when={candidates().length > 0 && !(loaded()?.checked === 0)}>
       <div class="merge-impact" style={{ 'margin-bottom': '20px', 'font-size': '13px' }}>
         <Switch fallback={<div style={muted}>Checking other open tasks for conflicts…</div>}>
-          <Match when={outcome.error as unknown}>
+          {/* Solid keeps the last error while the next check runs; that one is checking. */}
+          <Match when={!outcome.loading && (outcome.error as unknown)}>
             {(error) => (
               <div style={muted} title={errMessage(error())}>
                 Could not check other open tasks for conflicts.

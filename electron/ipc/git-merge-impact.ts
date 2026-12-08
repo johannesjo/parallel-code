@@ -145,6 +145,25 @@ export async function getMergeImpact(request: MergeImpactRequest): Promise<Merge
   return { status: 'ok', impacts };
 }
 
+/**
+ * Whether two changes can meet in a merge: the same path, or one side's file
+ * where the other has a directory (`lib` beside `lib/x.txt`), which git reports
+ * as a file/directory conflict.
+ */
+function sharesPath(files: readonly string[], touched: ReadonlySet<string>): boolean {
+  const ancestors = (file: string) => {
+    const dirs: string[] = [];
+    for (let i = file.indexOf('/'); i > 0; i = file.indexOf('/', i + 1))
+      dirs.push(file.slice(0, i));
+    return dirs;
+  };
+  const touchedDirs = new Set([...touched].flatMap(ancestors));
+  return files.some(
+    (file) =>
+      touched.has(file) || touchedDirs.has(file) || ancestors(file).some((dir) => touched.has(dir)),
+  );
+}
+
 async function candidateImpact(
   root: string,
   baseId: string,
@@ -180,10 +199,10 @@ async function candidateImpact(
       unknown: `${candidate.branch} is not a commit`,
     };
   }
-  // Cheap filter first: without a shared file, merging cannot add a conflict.
+  // Cheap filter first: without a shared path, merging cannot add a conflict.
   let shared = false;
   try {
-    shared = (await changedSince(root, baseId, candidateId)).some((file) => touched.has(file));
+    shared = sharesPath(await changedSince(root, baseId, candidateId), touched);
   } catch {
     shared = true;
   }
