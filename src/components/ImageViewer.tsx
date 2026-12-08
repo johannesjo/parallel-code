@@ -59,7 +59,7 @@ export function createImageViewer(): ImageViewer {
     request++;
     setShown(undefined);
   };
-  createViewerKeys(() => shown()?.status === 'ready', zoomKeys(zoom));
+  createViewerKeys(() => shown()?.status === 'ready', zoomKeys(zoom), zoom.element);
 
   return {
     show,
