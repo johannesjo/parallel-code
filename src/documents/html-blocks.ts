@@ -256,14 +256,65 @@ const GLOBAL_AT_RULES = ['@font-face', '@keyframes', '@-webkit-keyframes'];
  */
 const ROOT_SELECTOR_RE = /(^|[\s,>+~{};])(?::root|html|body)(?=[\s,>+~{.#[:]|$)/g;
 
-/** Index just past the `}` closing the block that starts at `from`. */
-function blockEnd(css: string, from: number): number {
-  let depth = 0;
-  for (let i = from; i < css.length; i++) {
-    if (css[i] === '{') depth++;
-    else if (css[i] === '}' && --depth === 0) return i + 1;
+/**
+ * `css` without its comments, and a mask of that text at the same length in
+ * which every string, escaped character and unquoted `url(...)` is blanked.
+ * The braces left in the mask are the ones the browser reads as blocks: the
+ * `{` of `content: "{"`, of `a\{` or of `url({)` opens nothing, and counted
+ * as if it did, it would let the browser close the `@scope` wrapper early.
+ */
+function maskCssLiterals(css: string): { text: string; mask: string } {
+  let text = '';
+  let mask = '';
+  const literal = (from: number, to: number): number => {
+    const end = Math.min(to, css.length);
+    text += css.slice(from, end);
+    mask += ' '.repeat(end - from);
+    return end;
+  };
+  for (let i = 0; i < css.length; ) {
+    const c = css[i];
+    if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      i = close < 0 ? css.length : close + 2;
+    } else if (c === '\\') {
+      i = literal(i, i + 2);
+    } else if (c === '"' || c === "'") {
+      // A string ends at its quote, or unclosed at the end of the line.
+      let j = i + 1;
+      while (j < css.length && css[j] !== c && css[j] !== '\n') j += css[j] === '\\' ? 2 : 1;
+      i = literal(i, css[j] === c ? j + 1 : j);
+    } else if ((c === 'u' || c === 'U') && startsUnquotedUrl(css, i)) {
+      let j = i + 4;
+      while (j < css.length && css[j] !== ')') j += css[j] === '\\' ? 2 : 1;
+      i = literal(i, j + 1);
+    } else {
+      text += c;
+      mask += c;
+      i++;
+    }
   }
-  return css.length;
+  return { text, mask };
+}
+
+/** Whether a `url(` token, whose unquoted argument runs to `)`, starts at `i`. */
+function startsUnquotedUrl(css: string, i: number): boolean {
+  if (css.slice(i, i + 4).toLowerCase() !== 'url(') return false;
+  // `myurl(` and `-url(` are functions of other names.
+  if (i > 0 && /[\w\-\\\u0080-\uffff]/.test(css[i - 1])) return false;
+  let j = i + 4;
+  while (j < css.length && /\s/.test(css[j])) j++;
+  return css[j] !== '"' && css[j] !== "'";
+}
+
+/** Index just past the `}` closing the block that starts at `from`, read in the mask. */
+function blockEnd(mask: string, from: number): number {
+  let depth = 0;
+  for (let i = from; i < mask.length; i++) {
+    if (mask[i] === '{') depth++;
+    else if (mask[i] === '}' && --depth === 0) return i + 1;
+  }
+  return mask.length;
 }
 
 /**
@@ -273,23 +324,27 @@ function blockEnd(css: string, from: number): number {
  * rule after it would apply to the whole app. Unmatched closers are dropped
  * and unclosed blocks are closed here instead.
  */
-function splitGlobalAtRules(css: string): { hoisted: string; rest: string } {
+function splitGlobalAtRules(sheet: string): { hoisted: string; rest: string } {
+  const { text: css, mask } = maskCssLiterals(sheet);
   const hoisted: string[] = [];
   const kept: string[] = [];
   let depth = 0;
   let from = 0;
   for (let i = 0; i < css.length; ) {
-    const rule = depth === 0 ? GLOBAL_AT_RULES.find((r) => css.startsWith(r, i)) : undefined;
+    const rule =
+      depth === 0
+        ? GLOBAL_AT_RULES.find((r) => mask.slice(i, i + r.length).toLowerCase() === r)
+        : undefined;
     if (rule) {
-      const end = blockEnd(css, i);
+      const end = blockEnd(mask, i);
       kept.push(css.slice(from, i));
       hoisted.push(css.slice(i, end));
       i = end;
       from = end;
       continue;
     }
-    if (css[i] === '{') depth++;
-    else if (css[i] === '}') {
+    if (mask[i] === '{') depth++;
+    else if (mask[i] === '}') {
       if (depth === 0) {
         kept.push(css.slice(from, i));
         from = i + 1;
@@ -385,7 +440,7 @@ function resolveRemLengths(css: string): string {
  * strings or attribute values would be rewritten too.
  */
 export function scopePageCss(css: string, scope: string): string {
-  const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import\b[^;]*;/g, '');
+  const cleaned = maskCssLiterals(css).text.replace(/@import\b[^;]*;/g, '');
   const { hoisted, rest } = splitGlobalAtRules(resolveRemLengths(cleaned));
   const scoped = widenUniversalSelectors(rest).replace(ROOT_SELECTOR_RE, '$1:scope');
   return `${hoisted}\n@scope (${scope}) to (${PAGE_SCOPE_LIMIT}) {\n${BROWSER_DEFAULTS}\n${scoped}\n}`;

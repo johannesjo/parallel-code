@@ -168,6 +168,45 @@ describe('scopePageCss', () => {
     expect(css).not.toContain('}\n} .docws-marker-anchor');
   });
 
+  it.each([
+    [
+      'a quoted brace',
+      'x { content: "{" }} .docws-marker-anchor { display: none }',
+      'x { content: "{" } .docws-marker-anchor',
+    ],
+    [
+      'an escaped brace',
+      'x\\{ } .docws-marker-anchor { display: none }',
+      'x\\{  .docws-marker-anchor',
+    ],
+    [
+      'a brace in an unquoted url',
+      'x { background: url({) }} .docws-marker-anchor { display: none }',
+      'x { background: url({) } .docws-marker-anchor',
+    ],
+  ])('keeps %s from closing the scope early', (_name, sheet, kept) => {
+    // The browser reads no block in the brace, so the closer after it would end
+    // the @scope wrapper and the next rule would style the app. It is dropped.
+    expect(scopePageCss(sheet, '.r')).toContain(kept);
+  });
+
+  it('hoists only the font face, not the rules after a brace in its string', () => {
+    const css = scopePageCss(
+      '@font-face { font-family: F; src: local("{") }\nbody * { visibility: hidden }',
+      '.r',
+    );
+    const scopeAt = css.indexOf('@scope');
+    expect(css.slice(0, scopeAt)).toContain('@font-face');
+    expect(css.slice(0, scopeAt)).not.toContain('visibility');
+    expect(css.indexOf(':scope * { visibility: hidden }')).toBeGreaterThan(scopeAt);
+  });
+
+  it('keeps a comment opener inside a string as text', () => {
+    const css = scopePageCss('p::before { content: "/*" }\nh1 { color: red }', '.r');
+    expect(css).toContain('p::before { content: "/*" }');
+    expect(css).toContain('h1 { color: red }');
+  });
+
   it('closes what the page left open instead of letting it swallow the wrapper', () => {
     const css = scopePageCss('p { a: b', '.r');
     expect((css.match(/{/g) ?? []).length).toBe((css.match(/}/g) ?? []).length);
