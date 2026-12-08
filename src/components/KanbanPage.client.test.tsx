@@ -10,6 +10,9 @@ import { getTaskAttentionState } from '../store/taskStatus';
 import { jumpToWaitingTask } from '../store/sidebar-attention';
 import { setPrefillPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
+import { confirm } from '../lib/dialog';
+import { showNotification } from '../store/notification';
+import { freshProjectChatBlocker, startFreshProjectChat } from '../store/project-chat-fresh';
 
 const disk = vi.hoisted(() => ({ text: null as string | null }));
 
@@ -49,7 +52,15 @@ vi.mock('../store/navigation', async () => {
   };
 });
 vi.mock('../store/projects', () => ({ getProjectPath: () => '/repo' }));
-vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
+vi.mock('../store/notification', () => ({
+  showNotification: vi.fn(),
+  NOTIFICATION_ERROR_MS: 8000,
+}));
+vi.mock('../lib/dialog', () => ({ confirm: vi.fn(async () => true) }));
+vi.mock('../store/project-chat-fresh', () => ({
+  freshProjectChatBlocker: vi.fn(() => null),
+  startFreshProjectChat: vi.fn(() => null),
+}));
 vi.mock('../store/keybindings', () => ({ shortcutHint: () => '' }));
 vi.mock('../store/focused-panel', () => ({
   triggerFocus: vi.fn(),
@@ -617,6 +628,55 @@ describe('KanbanPage', () => {
     on.click();
     await settle();
     expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
+  });
+
+  it('keeps Project chat running from that menu', async () => {
+    await mount();
+    button('Project chat menu').click();
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
+      (el) => el.querySelector('.chat-menu-label')?.textContent === 'Keep Project chat running',
+    );
+    if (!item) throw new Error('No keep running item');
+    expect(item.getAttribute('aria-checked')).toBe('false');
+    item.click();
+    await settle();
+    expect(store.projects[0]).toMatchObject({ projectChat: { keepRunning: true } });
+  });
+
+  async function freshProjectChat() {
+    button('Project chat menu').click();
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => el.querySelector('.chat-menu-label')?.textContent === 'Fresh Project chat…',
+    );
+    if (!item) throw new Error('No fresh Project chat item');
+    item.click();
+    await settle();
+  }
+
+  it('starts a fresh Project chat from that menu once the user agrees', async () => {
+    await mount();
+    vi.mocked(confirm).mockResolvedValueOnce(false);
+    await freshProjectChat();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(startFreshProjectChat).not.toHaveBeenCalled();
+    await freshProjectChat();
+    expect(startFreshProjectChat).toHaveBeenCalledWith('p1');
+  });
+
+  it('says why Project chat cannot start fresh, without asking first', async () => {
+    await mount();
+    vi.mocked(freshProjectChatBlocker).mockReturnValueOnce(
+      'Send or clear the text in the prompt box first; it would block the brief.',
+    );
+    await freshProjectChat();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(startFreshProjectChat).not.toHaveBeenCalled();
+    expect(showNotification).toHaveBeenCalledWith(
+      expect.stringContaining('prompt box'),
+      expect.objectContaining({ durationMs: 8000 }),
+    );
   });
 
   it('counts what waits for Project chat beside its toggle, keeping its place at zero', async () => {

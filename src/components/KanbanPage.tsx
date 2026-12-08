@@ -33,7 +33,7 @@ import { useCardMotion } from './task-board-motion';
 import { boardQuery, setBoardQuery } from './BoardSearch';
 import { MoreMenu } from './chat/MoreMenu';
 import { ProjectChatMenu } from './ProjectChatMenu';
-import { ProjectChatTray } from './ProjectChatTray';
+import { ProjectChatSlot } from './ProjectChatHost';
 import { ResizablePanel, type PanelChild } from './ResizablePanel';
 import {
   ChevronDownIcon,
@@ -196,7 +196,7 @@ function KanbanLayout(props: { project: Project }) {
         label="Project chat"
         title="Project chat"
         actions={<ProjectChatMenu project={props.project} />}
-        beforePrompt={<ProjectChatTray projectId={projectId} />}
+        body={<ProjectChatSlot projectId={projectId} />}
         hint="Works in the project checkout and edits KANBAN.md directly; the board follows. Ask it to break a goal into cards or start tasks; it can check on and message the tasks it starts."
       />
     ),

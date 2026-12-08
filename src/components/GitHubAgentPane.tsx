@@ -33,6 +33,22 @@ export function agentsLoadingText(): string {
     : 'Loading agents…';
 }
 
+/** What a page agent's pane shows until its task exists. */
+export function AgentPaneFallback() {
+  return (
+    <div class="github-issues-empty" role="status">
+      <Switch fallback={<p>{agentsLoadingText()}</p>}>
+        <Match when={githubAgentAvailability() === 'none'}>
+          <p>No agent is installed. Install a coding agent to ask for custom lists here.</p>
+        </Match>
+        <Match when={githubAgentAvailability() === 'ready'}>
+          <p>Starting the agent…</p>
+        </Match>
+      </Switch>
+    </div>
+  );
+}
+
 /** Mounted only while the pane is open, so starting here never happens behind a closed pane. */
 export function GitHubAgentPane(props: {
   project: Project;
@@ -44,8 +60,8 @@ export function GitHubAgentPane(props: {
   title?: string;
   /** Controls beside the title, such as the pane's own menu. */
   actions?: JSX.Element;
-  /** Above the prompt box, mounted exactly while the agent's terminal is. */
-  beforePrompt?: JSX.Element;
+  /** In place of the agent's terminal and prompt box, for an agent rendered elsewhere. */
+  body?: JSX.Element;
   /** Another page's own hidden agent; the GitHub page's by default. */
   taskId?: string;
 }) {
@@ -80,24 +96,15 @@ export function GitHubAgentPane(props: {
             'Ask for a list, such as “the most important issues this week, by priority, grouped by area”.'}
         </small>
       </header>
-      <HiddenAgentPane
-        task={store.tasks[taskId()]}
-        visible
-        fallback={
-          <div class="github-issues-empty" role="status">
-            <Switch fallback={<p>{agentsLoadingText()}</p>}>
-              <Match when={githubAgentAvailability() === 'none'}>
-                <p>No agent is installed. Install a coding agent to ask for custom lists here.</p>
-              </Match>
-              <Match when={githubAgentAvailability() === 'ready'}>
-                <p>Starting the agent…</p>
-              </Match>
-            </Switch>
-          </div>
-        }
-        onSelectAgent={(agentId) => setStore('tasks', taskId(), 'selectedAgentId', agentId)}
-        beforePrompt={props.beforePrompt}
-      />
+      {/* Read once: each read of a JSX prop builds a new copy of it. */}
+      {props.body ?? (
+        <HiddenAgentPane
+          task={store.tasks[taskId()]}
+          visible
+          fallback={<AgentPaneFallback />}
+          onSelectAgent={(agentId) => setStore('tasks', taskId(), 'selectedAgentId', agentId)}
+        />
+      )}
     </aside>
   );
 }

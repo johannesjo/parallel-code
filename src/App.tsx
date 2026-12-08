@@ -1,6 +1,7 @@
 import { GitHubIssuesPage } from './components/GitHubIssuesPage';
 import { LibraryPage } from './components/LibraryPage';
 import { KanbanPage } from './components/KanbanPage';
+import { ProjectChatHost } from './components/ProjectChatHost';
 import { TaskBoard } from './components/TaskBoard';
 import { openBesideBoard } from './components/board/TaskStatus';
 import { navigateBoard, navigateBoardTask } from './components/task-board-keys';
@@ -118,6 +119,7 @@ import { toggleGitHubIssues } from './store/github-issues-target';
 import { toggleProjectChat } from './store/project-chat';
 import { startProjectChatOutbox } from './store/project-chat-send';
 import { startProjectChatReports } from './store/project-chat-reports';
+import { startProjectChatKeeper } from './store/project-chat-host';
 import { isGitHubUrl } from './lib/github-url';
 import { isClaudeSessionUrl } from './lib/claude-session-url';
 import { withLinkScheme } from './lib/dropped-link';
@@ -687,6 +689,7 @@ function App() {
     const stopKanbanAutomation = startKanbanAutomation();
     const stopProjectChatOutbox = startProjectChatOutbox();
     const stopProjectChatReports = startProjectChatReports();
+    const stopProjectChatKeeper = startProjectChatKeeper();
     const stopPrChecksSubscription = startPrChecksSubscription();
     const stopPrBabysitWatcher = startPrBabysitWatcher();
     const stopAutoBabysitWatcher = startAutoBabysitWatcher();
@@ -962,6 +965,7 @@ function App() {
       stopKanbanAutomation();
       stopProjectChatOutbox();
       stopProjectChatReports();
+      stopProjectChatKeeper();
       stopPrChecksSubscription();
       stopPrBabysitWatcher();
       stopAutoBabysitWatcher();
@@ -1133,6 +1137,8 @@ function App() {
         <Show when={welcome()}>
           <WelcomeScreen />
         </Show>
+        {/* Renders Project chat into Plan's pane, or off screen while kept running. */}
+        <ProjectChatHost />
         {/* Hidden rather than unmounted, so startup sees the workspace it always has. */}
         <main
           style={{ flex: '1', display: bare() ? 'none' : 'flex', overflow: 'hidden' }}

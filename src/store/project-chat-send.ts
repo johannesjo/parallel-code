@@ -12,8 +12,10 @@ import { taskAgentOpensSessionPicker } from '../lib/agent-args';
 import { errMessage, warn } from '../lib/log';
 import {
   addToOutbox,
+  mergeReports,
   outboxItemText,
   type ProjectChatOutboxItem,
+  type TaskReport,
 } from '../lib/project-chat-outbox';
 import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
@@ -86,6 +88,10 @@ export function projectChatBlocker(projectId: string, now = Date.now()): string 
   return composerInputBlocker(task, true, now);
 }
 
+// Per project: the item a send is writing now, and when a failed send may retry.
+const delivering = new Map<string, string>();
+const retryAt = new Map<string, number>();
+
 function projectIndex(projectId: string): number {
   return store.projects.findIndex((p) => p.id === projectId);
 }
@@ -111,15 +117,34 @@ export function discardFromOutbox(projectId: string, itemId: string): void {
     );
 }
 
+/**
+ * Takes the report batches out of the outbox, merged, for a fresh session's
+ * brief; scheduled prompts stay for the new session. Not while one is being sent.
+ */
+export function takeOutboxReports(projectId: string): TaskReport[] {
+  if (delivering.has(projectId)) return [];
+  const items = projectChatOutbox(projectId);
+  let reports: TaskReport[] = [];
+  for (const item of items)
+    if (item.kind === 'reports') reports = mergeReports(reports, item.reports);
+  if (reports.length)
+    setOutbox(
+      projectId,
+      items.filter((item) => item.kind !== 'reports'),
+    );
+  return reports;
+}
+
+/** Whether an outbox item is being written to Project chat now. */
+export function projectChatDelivering(projectId: string): boolean {
+  return delivering.has(projectId);
+}
+
 /** What waits for Project chat or for the user: outbox items and a staged report batch. */
 export function projectChatWaitingCount(projectId: string): number {
   const project = store.projects.find((p) => p.id === projectId);
   return (project?.projectChatOutbox?.length ?? 0) + (project?.projectChatReports ? 1 : 0);
 }
-
-// Per project: the item a send is writing now, and when a failed send may retry.
-const delivering = new Map<string, string>();
-const retryAt = new Map<string, number>();
 
 function flushProject(projectId: string): void {
   const now = Date.now();

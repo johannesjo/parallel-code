@@ -126,15 +126,40 @@ then is left out.
   batches go to Project chat on their own.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
-  It also has to be on screen: the app can only tell an idle session from a
-  busy one while its terminal is mounted. Until then, what the app sends waits
-  in an outbox, listed above the prompt box with **Discard**, and goes out
-  oldest first, one per turn. Plan's heading shows how many things wait beside
-  the **Project chat** toggle.
+  Its terminal also has to be mounted, on Plan or kept running (below): the
+  app can only tell an idle session from a busy one while it is. Until then,
+  what the app sends waits in an outbox, listed above the prompt box with
+  **Discard**, and goes out oldest first, one per turn. Plan's heading shows
+  how many things wait beside the **Project chat** toggle.
 
 Task names and report summaries are written by the tasks' own agents. The app
 quotes them, strips control characters and marks the batch as reports to read,
 not instructions to follow.
+
+### Keeping Project chat running
+
+With **Keep Project chat running** ticked in the chat's **⋯** menu, the
+project's Project chat starts with the app and stays mounted off screen while
+Plan does not show it, so task reports and scheduled prompts reach it with Plan
+closed. When its session exits, the app starts it again after 5 seconds, then
+30 seconds, 2 minutes and 10 minutes for exits in a row; a run of 10 minutes
+starts the count over. A restart resumes the conversation, except after a
+resume that exited again within 30 seconds, which starts fresh. Unticking it
+stops the restarts and lets the chat go when Plan is closed; its session is
+left alone, as leaving Plan leaves it. Moving between Plan and off screen
+re-attaches the terminal to the running session.
+
+### Fresh Project chat
+
+**Fresh Project chat…** in the chat's **⋯** menu asks first, then ends the
+session, even mid-turn, and starts a new one. Its first prompt is a brief from
+the app: a pointer to `KANBAN.md`, the open tasks it follows with their lane,
+state and pull request, and the task reports it had not seen, which leave the
+tray and the outbox; scheduled prompts stay queued for the new session. The
+project memory follows, as after any first prompt, and the brief asks it to
+wait for you. The old conversation stays in the session history. It is
+refused while the prompt box holds a draft, the terminal has unsent input, or
+a prompt still waits to go out.
 
 ### Scheduled prompts to Project chat
 

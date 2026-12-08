@@ -1,3 +1,31 @@
+/* Plan's chat pane offers the app-root host this place for the terminal;
+   the host moves its body element between here and an off-screen holder. */
+.project-chat-slot,
+.project-chat-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Project chat kept running while Plan does not show it: mounted, so its
+   session keeps running and its output keeps arriving, but out of sight and
+   out of reach. The size gives the terminal room to lay out. */
+.project-chat-holders {
+  position: fixed;
+  top: 0;
+  left: -10000px;
+  pointer-events: none;
+}
+
+.project-chat-holder {
+  display: flex;
+  flex-direction: column;
+  width: 800px;
+  height: 600px;
+  visibility: hidden;
+}
+
 /* Project chat's tray above its prompt box, in the suggestion cards' style. */
 .project-chat-tray {
   /* The pane's prompt column has no height of its own to take half of. */
