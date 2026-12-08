@@ -64,20 +64,57 @@ export interface KanbanChecklistItem {
   line: number;
 }
 
-// Headings need a space before closing hashes, so `## C#` keeps its `#`.
-const COLUMN_RE = /^ {0,3}##(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
-const BOARD_TITLE_RE = /^ {0,3}#[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+// A heading's title is what follows its hashes, which `headingText` trims.
+// Patterns here avoid a lazy or repeated match next to `[ \t]*`: on a long run
+// of blanks that fails to match, those retry every split of the run.
+const COLUMN_RE = /^ {0,3}##(?:([ \t].*))?$/;
+const BOARD_TITLE_RE = /^ {0,3}#([ \t].*)$/;
 const CARD_RE = /^ ?[-*+](?:[ \t]+(?:\[([ xX])\](?=[ \t]|$))?[ \t]*(.*))?$/;
+// `.` stops at these, which is where CARD_RE would retry: no such line matches.
+const LINE_SEPARATOR_RE = /[\n\r\u2028\u2029]/;
 const THEMATIC_BREAK_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const FENCE_OPEN_RE = /^([ \t]*)(`{3,}|~{3,})(.*)$/;
 const FOOTER_RE = /^%%\s*kanban:settings/;
 // The app writes these exactly; prose that merely starts with "Branch:" stays prose.
 const BRANCH_RE = /^branch:[ \t]*`([^`\s]+)`[ \t]*$/;
-const DEPENDS_RE = /^depends:[ \t]*(\S.*?)[ \t]*$/;
-const GROUP_RE = /^group:[ \t]*(\S.*?)[ \t]*$/;
-const RELATED_RE = /^related:[ \t]*(\S.*?)[ \t]*$/;
+const DEPENDS_RE = /^depends:[ \t]*(\S.*)$/;
+const GROUP_RE = /^group:[ \t]*(\S.*)$/;
+const RELATED_RE = /^related:[ \t]*(\S.*)$/;
 const ISSUE_RE = /^issue:[ \t]*(https:\/\/github\.com\/\S+)[ \t]*$/;
 export const CHECKLIST_RE = /^([ \t]*[-*+][ \t]+\[)([ xX])(\][ \t]+)(.*)$/;
+
+const isBlank = (ch: string | undefined) => ch === ' ' || ch === '\t';
+
+/** `text` without trailing spaces and tabs (`trimEnd` takes any whitespace). */
+function trimBlanksEnd(text: string): string {
+  let end = text.length;
+  while (end > 0 && isBlank(text[end - 1])) end--;
+  return text.slice(0, end);
+}
+
+/**
+ * The title of an ATX heading from what follows its opening hashes: without
+ * the blanks around it, and without a closing run of hashes that a blank
+ * separates from the title, so `## C#` keeps its `#`.
+ */
+function headingText(rest: string): string {
+  let start = 0;
+  while (start < rest.length && isBlank(rest[start])) start++;
+  let end = rest.length;
+  while (end > start && isBlank(rest[end - 1])) end--;
+  let hashes = end;
+  while (hashes > start && rest[hashes - 1] === '#') hashes--;
+  if (hashes < end && hashes > start && isBlank(rest[hashes - 1])) {
+    end = hashes - 1;
+    while (end > start && isBlank(rest[end - 1])) end--;
+  }
+  return rest.slice(start, end);
+}
+
+/** A card's first line, `- [x] Title`: the box in [1], the title in [2]. */
+function cardLine(line: string): RegExpExecArray | null {
+  return LINE_SEPARATOR_RE.test(line) ? null : CARD_RE.exec(line);
+}
 
 export function trimBlankLines(lines: string[]): string[] {
   let start = 0;
@@ -188,7 +225,9 @@ function readCardBody(
   'body' | 'branches' | 'depends' | 'group' | 'related' | 'issue' | 'extraIssues'
 > {
   const lines = trimBlankLines(raw.map(stripCardIndent));
-  const top = Math.min(...lines.filter((l) => l.trim()).map(indentOf), Infinity);
+  // A loop, not Math.min(...): spreading a very long card overflows the stack.
+  let top = Infinity;
+  for (const line of lines) if (line.trim()) top = Math.min(top, indentOf(line));
   const literal = new Literal();
   const branches: string[] = [];
   const depends: string[] = [];
@@ -210,17 +249,19 @@ function readCardBody(
         continue;
       }
       if (dependency) {
-        if (!depends.includes(dependency[1])) depends.push(dependency[1]);
+        const id = trimBlanksEnd(dependency[1]);
+        if (!depends.includes(id)) depends.push(id);
         continue;
       }
       // A card has one theme; the last line wins, so a re-added line replaces
       // the old one and clearing the theme never brings an earlier one back.
       if (theme) {
-        group = theme[1];
+        group = trimBlanksEnd(theme[1]);
         continue;
       }
       if (relation) {
-        if (!related.includes(relation[1])) related.push(relation[1]);
+        const id = trimBlanksEnd(relation[1]);
+        if (!related.includes(id)) related.push(id);
         continue;
       }
       if (linked) {
@@ -309,7 +350,7 @@ export function parseKanban(markdown: string): KanbanBoard {
       const lazy =
         !cardLiteral.active &&
         previous.trim() !== '' &&
-        !CARD_RE.test(line) &&
+        !cardLine(line) &&
         !COLUMN_RE.test(line) &&
         !THEMATIC_BREAK_RE.test(line) &&
         !/^ {0,3}(#|>|```|~~~|<!--|%%)/.test(line);
@@ -333,17 +374,23 @@ export function parseKanban(markdown: string): KanbanBoard {
     }
     const heading = COLUMN_RE.exec(line);
     if (heading) {
-      column = { title: heading[1] ?? '', notes: [], cards: [], pending: [] };
+      column = {
+        title: heading[1] === undefined ? '' : headingText(heading[1]),
+        notes: [],
+        cards: [],
+        pending: [],
+      };
       columns.push(column);
       continue;
     }
     if (!column) {
       const title = BOARD_TITLE_RE.exec(line);
-      if (title && !board.title && !preamble.some((l) => l.trim())) board.title = title[1];
+      if (title && !board.title && !preamble.some((l) => l.trim()))
+        board.title = headingText(title[1]);
       else note(line);
       continue;
     }
-    const item = !THEMATIC_BREAK_RE.test(line) && CARD_RE.exec(line);
+    const item = !THEMATIC_BREAK_RE.test(line) && cardLine(line);
     if (item) {
       card = {
         title: (item[2] ?? '').trim(),
@@ -351,7 +398,8 @@ export function parseKanban(markdown: string): KanbanBoard {
         lines: [],
         before: column.cards.length ? column.pending : [],
       };
-      if (!column.cards.length) column.notes.push(...column.pending);
+      if (!column.cards.length)
+        for (const pendingLine of column.pending) column.notes.push(pendingLine);
       column.pending = [];
       continue;
     }

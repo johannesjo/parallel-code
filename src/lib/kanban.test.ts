@@ -137,6 +137,42 @@ kanban-plugin: board
     expect(parseKanban(out)).toEqual(board);
   });
 
+  it('reads headings and metadata with closing hashes and trailing blanks', () => {
+    const board = parseKanban(
+      [
+        '#  Plan  ##  ',
+        '## C# ##',
+        '- [x] Card',
+        '  depends: First card \t',
+        '  group:\tTheme  ',
+        '##  ##',
+      ].join('\n'),
+    );
+    expect(board.title).toBe('Plan');
+    expect(board.columns.map((c) => c.title)).toEqual(['C#', '##']);
+    expect(board.columns[0].cards[0]).toMatchObject({ depends: ['First card'], group: 'Theme' });
+  });
+
+  // Every pattern once retried each split of a long run of blanks, freezing
+  // the app on a board like this, and a huge card overflowed the stack.
+  it('parses long runs of blanks and very long cards in linear time', { timeout: 10_000 }, () => {
+    const blanks = ' '.repeat(200_000);
+    const board = parseKanban(
+      [
+        `# a${blanks}b`,
+        `## a${blanks}b`,
+        '- Card',
+        `  depends: a${blanks}b`,
+        `-${' '.repeat(5_000)}\u2028`,
+        '- Long card',
+        ...Array.from({ length: 200_000 }, (_, i) => `  line ${i}`),
+      ].join('\n'),
+    );
+    expect(board.title).toBe(`a${blanks}b`);
+    expect(board.columns[0].cards.map((c) => c.title)).toEqual(['Card', 'Long card']);
+    expect(board.columns[0].cards[0].depends).toEqual([`a${blanks}b`]);
+  });
+
   it('parses the default board', () => {
     const board = parseKanban(DEFAULT_KANBAN_MARKDOWN);
     expect(board.columns.map((c) => c.title)).toEqual(['Backlog', 'In progress', 'Review', 'Done']);
