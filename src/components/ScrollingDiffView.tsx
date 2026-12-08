@@ -33,6 +33,8 @@ interface ScrollingDiffViewProps {
   worktreePath: string;
   /** Captured tours must not fetch context from the live worktree. */
   allowContextExpansion?: boolean;
+  /** Why unchanged lines cannot be expanded, shown on each gap; "not captured" by default. */
+  contextNote?: string;
   /** Base branch for diff comparison (e.g. 'main', 'develop'). Undefined = auto-detect. */
   baseBranch?: string;
   searchQuery?: string;
@@ -324,6 +326,7 @@ async function loadContextLines(args: {
 
 function ContextGapView(props: {
   allowContextExpansion?: boolean;
+  contextNote?: string;
   range: ContextGapRange;
   lang: string;
   worktreePath: string;
@@ -438,8 +441,8 @@ function ContextGapView(props: {
           >
             {props.allowContextExpansion === false
               ? hiddenCount() !== null
-                ? `${hiddenCount()} lines not captured`
-                : 'Additional context not captured'
+                ? `${hiddenCount()} lines ${props.contextNote ?? 'not captured'}`
+                : `Additional context ${props.contextNote ?? 'not captured'}`
               : loading()
                 ? 'Loading...'
                 : hiddenCount() !== null
@@ -466,6 +469,7 @@ function ContextGapView(props: {
 
 function FileSection(props: {
   allowContextExpansion?: boolean;
+  contextNote?: string;
   file: FileDiff;
   worktreePath: string;
   baseBranch?: string;
@@ -656,6 +660,7 @@ function FileSection(props: {
             <Show when={props.file.hunks.length > 0 && props.file.status === 'M'}>
               <ContextGapView
                 allowContextExpansion={props.allowContextExpansion}
+                contextNote={props.contextNote}
                 range={{
                   startLine: 1,
                   endLine: props.file.hunks[0].newStart,
@@ -676,6 +681,7 @@ function FileSection(props: {
                   <Show when={hunkIdx() > 0 && props.file.status === 'M'}>
                     <ContextGapView
                       allowContextExpansion={props.allowContextExpansion}
+                      contextNote={props.contextNote}
                       range={{
                         startLine:
                           props.file.hunks[hunkIdx() - 1].newStart +
@@ -780,6 +786,7 @@ function FileSection(props: {
             <Show when={props.file.hunks.length > 0 && props.file.status === 'M'}>
               <ContextGapView
                 allowContextExpansion={props.allowContextExpansion}
+                contextNote={props.contextNote}
                 range={{
                   startLine:
                     props.file.hunks[props.file.hunks.length - 1].newStart +
@@ -1062,6 +1069,7 @@ export function ScrollingDiffView(props: ScrollingDiffViewProps) {
         {(file) => (
           <FileSection
             allowContextExpansion={props.allowContextExpansion}
+            contextNote={props.contextNote}
             file={file}
             worktreePath={props.worktreePath}
             baseBranch={props.baseBranch}

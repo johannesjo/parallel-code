@@ -584,3 +584,49 @@ it('leaves Ctrl+F to the task shown while its task is in the background', () => 
   setHidden(false);
   expect(find().defaultPrevented).toBe(true);
 });
+
+it.each([
+  { selectedCommit: 'abc123', channel: IPC.GetCommitDiffs, expands: false },
+  { selectedCommit: null, channel: IPC.GetAllFileDiffs, expands: true },
+] as const)(
+  'expands unchanged lines from the file on disk only for live changes: $selectedCommit',
+  async ({ selectedCommit, channel, expands }) => {
+    // One change at line 9 leaves eight unchanged lines above it, too many to show unasked.
+    const raw = 'diff --git a/first.ts b/first.ts\n@@ -9 +9 @@\n-old\n+new\n';
+    vi.mocked(invoke).mockImplementation(async (requested) =>
+      requested === channel
+        ? raw
+        : requested === IPC.GetFileDiff
+          ? { newContent: `${'TODAY\n'.repeat(8)}new\n` }
+          : undefined,
+    );
+    const host = document.createElement('div');
+    document.body.append(host);
+    dispose = render(
+      () => (
+        <DiffViewerDialog
+          tour={createChangeTour()}
+          scrollToFile="first.ts"
+          worktreePath="/repo"
+          taskId="task"
+          selectedCommit={selectedCommit}
+          onClose={() => {}}
+        />
+      ),
+      host,
+    );
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-line-type="add"]')).toHaveLength(1));
+    const gap = await vi.waitFor(() => {
+      const found = [...host.querySelectorAll('div')].find(
+        (el) => el.children.length === 0 && / lines (hidden|not shown)$/.test(el.textContent ?? ''),
+      );
+      if (!found) throw new Error('no gap row yet');
+      return found;
+    });
+    expect(gap.textContent).toBe(expands ? '8 lines hidden' : '8 lines not shown');
+    gap.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // A past commit's line numbers do not match today's file, so nothing is read from it.
+    expect(host.textContent?.includes('TODAY')).toBe(expands);
+  },
+);

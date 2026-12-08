@@ -28,7 +28,7 @@ import { countSearchMatches } from '../lib/diff-collapse';
 import { type QualityFindingProvider } from '../lib/quality-findings';
 import { windowChromeTopInset } from '../lib/platform';
 import { ScrollingDiffView } from './ScrollingDiffView';
-import { CommitNavBar, type CommitSelection } from './CommitNavBar';
+import { CommitNavBar, type CommitSelection, isCommitHashSelection } from './CommitNavBar';
 import {
   ReviewCommentsButton,
   ReviewFindingsRefreshButton,
@@ -681,7 +681,10 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
           <Show when={!loading() && !error()}>
             <ScrollingDiffView
               files={visibleFiles()}
-              allowContextExpansion={!tourOpen()}
+              // Unchanged lines are read from the file as it is now, which is not the
+              // file a single commit's diff numbers its lines against.
+              allowContextExpansion={!tourOpen() && !isCommitHashSelection(props.selectedCommit)}
+              contextNote={tourOpen() ? undefined : 'not shown'}
               scrollToPath={activeFilePath()}
               worktreePath={props.worktreePath}
               baseBranch={props.baseBranch}
