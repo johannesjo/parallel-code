@@ -221,6 +221,45 @@ describe('autosave snapshot includes new-task-default fields', () => {
   });
 });
 
+describe('autosave snapshot covers how a task is shown', () => {
+  // Each of these writes nothing else: missing from the snapshot, it is saved
+  // only when something unrelated changes, and lost if the app does not close cleanly.
+  it.each<[string, (taskId: string) => void]>([
+    ['switching the main agent to chat', (id) => setStore('tasks', id, 'mainAgentView', 'chat')],
+    ['selecting another agent', (id) => setStore('tasks', id, 'selectedAgentId', 'agent-2')],
+    ['adding a shell', (id) => setStore('tasks', id, 'shellAgentIds', ['shell-1'])],
+    ['handing the agent to a Codex chat', (id) => setStore('tasks', id, 'codexChatThreadId', 't1')],
+    [
+      'handing the agent to a Claude chat',
+      (id) => setStore('tasks', id, 'claudeChatSessionId', 's1'),
+    ],
+  ])('%s changes the snapshot', (_, change) => {
+    const taskId = 'autosave-view-task';
+    const task: Task = {
+      id: taskId,
+      name: taskId,
+      projectId: 'p1',
+      branchName: 'feature/view',
+      worktreePath: '/tmp/autosave-view-task',
+      agentIds: ['agent-1', 'agent-2'],
+      shellAgentIds: [],
+      notes: '',
+      lastPrompt: '',
+      gitIsolation: 'worktree',
+    };
+    setStore('tasks', taskId, task);
+    setStore('taskOrder', (order) => [...order, taskId]);
+    try {
+      const before = persistedSnapshot();
+      change(taskId);
+      expect(persistedSnapshot()).not.toBe(before);
+    } finally {
+      setStore('taskOrder', (order) => order.filter((id) => id !== taskId));
+      setStore('tasks', taskId, undefined as unknown as Task);
+    }
+  });
+});
+
 describe('autosave snapshot covers visualizations', () => {
   it('an added page, a given permission and the page shown each change the snapshot', () => {
     setStore({ visualizations: [], activeVisualizationId: null });

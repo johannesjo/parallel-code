@@ -13,8 +13,10 @@ function persistedTaskIds(): string[] {
 /** Build a snapshot string of all persisted fields except typed text. Using
  *  JSON.stringify creates a single reactive dependency on the serialized form —
  *  the effect only re-runs when a persisted value actually changes, instead of
- *  on every individual field mutation (cursor moves, panel resizes, etc.). */
-function structuralSnapshot(): string {
+ *  on every individual field mutation (cursor moves, panel resizes, etc.).
+ *  A setting saved but missing here is written only when something else
+ *  changes; its coverage test lists every such setting. */
+export function structuralSnapshot(): string {
   return JSON.stringify({
     projects: store.projects,
     lastProjectId: store.lastProjectId,
@@ -91,6 +93,16 @@ function structuralSnapshot(): string {
     lightThemeCustomId: store.lightThemeCustomId,
     darkThemePreset: store.darkThemePreset,
     darkThemeCustomId: store.darkThemeCustomId,
+    activeCustomThemeId: store.activeCustomThemeId,
+    showPromptInput: store.showPromptInput,
+    shellLayoutOverride: store.shellLayoutOverride,
+    fontSmoothing: store.fontSmoothing,
+    verboseLogging: store.verboseLogging,
+    dockerImage: store.dockerImage,
+    askCodeProvider: store.askCodeProvider,
+    askCodeModel: store.askCodeModel,
+    keybindingMigrationDismissed: store.keybindingMigrationDismissed,
+    documentFullWidth: store.documentFullWidth,
     tasks: Object.fromEntries(
       persistedTaskIds().map((id) => {
         const t = store.tasks[id];
@@ -155,6 +167,15 @@ function structuralSnapshot(): string {
             landedMetadata: t.landedMetadata,
             controlledBy: t.controlledBy,
             superProductivity: t.superProductivity,
+            // Switching between chat and terminal, or between agents and shells,
+            // writes only these.
+            mainAgentView: t.mainAgentView,
+            selectedAgentId: t.selectedAgentId,
+            shellCount: t.shellAgentIds.length,
+            claudeChatSessionId: t.claudeChatSessionId,
+            codexChatThreadId: t.codexChatThreadId,
+            codexChatHandoff: t.codexChatHandoff,
+            chatPermissionMode: t.chatPermissionMode,
           },
         ];
       }),
