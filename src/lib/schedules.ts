@@ -181,7 +181,10 @@ export function scheduleFingerprint(
 
 /** The prompt as sent: `{{lastRun}}` names the previous run, so a check can look at what is new. */
 export function expandSchedulePrompt(prompt: string, lastRunAt: string | undefined): string {
-  const last = lastRunAt && !Number.isNaN(Date.parse(lastRunAt)) ? lastRunAt : 'never';
+  // Re-formatted, not copied: a lenient date parser accepts text in parentheses,
+  // and the stored value is not part of what the user confirmed.
+  const time = lastRunAt ? Date.parse(lastRunAt) : NaN;
+  const last = Number.isNaN(time) ? 'never' : new Date(time).toISOString();
   return prompt.split('{{lastRun}}').join(last);
 }
 
@@ -213,8 +216,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** A time the app wrote: canonical ISO only, so nothing else rides along in it. */
 function optionalIso(value: unknown): string | undefined {
-  return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : undefined;
+  if (typeof value !== 'string') return undefined;
+  const time = Date.parse(value);
+  return !Number.isNaN(time) && new Date(time).toISOString() === value ? value : undefined;
 }
 
 export function parseSchedulePreset(value: unknown): SchedulePreset | null {
