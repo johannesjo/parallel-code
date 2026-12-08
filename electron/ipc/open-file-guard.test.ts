@@ -1,0 +1,63 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { opensAsProgram } from './open-file-guard.js';
+
+const directories: string[] = [];
+
+afterEach(() => {
+  for (const dir of directories.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'open-guard-'));
+  directories.push(dir);
+  return dir;
+}
+
+function file(dir: string, name: string, mode: number): string {
+  const filePath = path.join(dir, name);
+  fs.writeFileSync(filePath, '#!/bin/sh\necho hi\n');
+  fs.chmodSync(filePath, mode);
+  return filePath;
+}
+
+describe('opensAsProgram', () => {
+  it('refuses the types listed by extension, whether or not they exist', async () => {
+    expect(await opensAsProgram('/nowhere/install.sh', 'linux')).toBe(true);
+    expect(await opensAsProgram('/nowhere/notes.md', 'linux')).toBe(false);
+  });
+
+  describe.skipIf(process.platform === 'win32')('on macOS and Linux', () => {
+    it('refuses an executable file without an extension', async () => {
+      const dir = tempDir();
+      expect(await opensAsProgram(file(dir, 'gradlew', 0o755), 'darwin')).toBe(true);
+      expect(await opensAsProgram(file(dir, '.envrc', 0o700), 'linux')).toBe(true);
+      expect(await opensAsProgram(file(dir, 'configure.', 0o755), 'darwin')).toBe(true);
+    });
+
+    it('opens files that are not executable, or that an extension types', async () => {
+      const dir = tempDir();
+      expect(await opensAsProgram(file(dir, 'LICENSE', 0o644), 'darwin')).toBe(false);
+      expect(await opensAsProgram(file(dir, 'notes.md', 0o755), 'darwin')).toBe(false);
+      expect(await opensAsProgram(dir, 'darwin')).toBe(false);
+      expect(await opensAsProgram(path.join(dir, 'missing'), 'darwin')).toBe(false);
+    });
+
+    it('judges a link by the file it opens', async () => {
+      const dir = tempDir();
+      const program = file(dir, 'gradlew', 0o755);
+      const script = file(dir, 'build.sh', 0o644);
+      fs.symlinkSync(program, path.join(dir, 'notes.md'));
+      fs.symlinkSync(script, path.join(dir, 'readme.txt'));
+      expect(await opensAsProgram(path.join(dir, 'notes.md'), 'darwin')).toBe(true);
+      expect(await opensAsProgram(path.join(dir, 'readme.txt'), 'linux')).toBe(true);
+    });
+
+    it('leaves the executable bit to Windows, which ignores it', async () => {
+      const dir = tempDir();
+      expect(await opensAsProgram(file(dir, 'gradlew', 0o755), 'win32')).toBe(false);
+    });
+  });
+});

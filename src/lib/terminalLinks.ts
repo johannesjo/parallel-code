@@ -84,6 +84,9 @@ export function matchTerminalPaths(line: string): PathMatch[] {
     if (!text) continue;
     // Must contain a dot (file extension) to avoid matching plain directories.
     if (!text.includes('.')) continue;
+    // Windows reads `//host/share` as a network path: checking or opening one, as
+    // hovering a link joined across rows does, sends the user's credentials there.
+    if (terminalLinkFilePath(text).startsWith('//')) continue;
     matches.push({ index: match.index, text });
   }
   return matches;

@@ -186,6 +186,12 @@ describe('createTerminalHttpLinkHandler', () => {
 });
 
 describe('matchTerminalPaths', () => {
+  it('never links a network path', () => {
+    expect(matchTerminalPaths('see //attacker.example/share/x.txt now')).toEqual([]);
+    expect(matchTerminalPaths('open file:////attacker.example/share/x.txt')).toEqual([]);
+    expect(matchTerminalPaths('edit /tmp/x.txt')).toEqual([{ index: 5, text: '/tmp/x.txt' }]);
+  });
+
   it('matches absolute, relative, and bare paths with line:col suffixes', () => {
     expect(matchTerminalPaths('see /home/a/b.ts:42:10 now')).toEqual([
       { index: 4, text: '/home/a/b.ts:42:10' },

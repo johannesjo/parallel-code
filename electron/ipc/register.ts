@@ -30,7 +30,7 @@ import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
 import { setProjectWorktreeSettings } from './project-worktree.js';
 import { getResourceSnapshot } from './resources.js';
 import { editorLineArgs, spawnDetached, validateEditorCommand } from './open-file.js';
-import { isExecutablePath } from '../shared/executable-path.js';
+import { opensAsProgram } from './open-file-guard.js';
 import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
 import {
   spawnAgent,
@@ -1798,12 +1798,12 @@ export function registerAllHandlers(win: BrowserWindow): void {
   registerGitHubHandlers();
 
   // --- File links ---
-  ipcMain.handle(IPC.OpenPath, (_e, args) => {
+  ipcMain.handle(IPC.OpenPath, async (_e, args) => {
     assertString(args.filePath, 'filePath');
     const filePath = expandHome(args.filePath);
     validatePath(filePath, 'filePath');
-    // Block executable extensions to prevent accidental code execution
-    if (isExecutablePath(filePath, process.platform)) {
+    // The default app would run these instead of showing them.
+    if (await opensAsProgram(filePath)) {
       throw new Error('Cannot open executable files');
     }
     return shell.openPath(filePath);
@@ -2044,7 +2044,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const jump = Number.isInteger(line) && line > 0;
     // The default app would run a script instead of showing it, so a script
     // opens in the editor even without a line, and nowhere when there is none.
-    const executable = isExecutablePath(absolute, process.platform);
+    const executable = await opensAsProgram(absolute);
     if ((jump || executable) && args.editorCommand) {
       const cmd = validateEditorCommand(args.editorCommand);
       try {
