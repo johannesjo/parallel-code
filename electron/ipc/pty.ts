@@ -510,8 +510,9 @@ function resolveWorktreeGitDirMount(startPath: string): string[] {
         const match = content.match(/^gitdir:\s*(.+)$/m);
         if (!match) return [];
         // Walk up from the gitdir pointer until we find the dir containing objects/
-        // (the main .git dir). Avoids hard-coding a fixed number of levels.
-        let candidate = path.resolve(match[1].trim());
+        // (the main .git dir). Avoids hard-coding a fixed number of levels. A
+        // relative pointer (`git worktree add --relative-paths`) starts at `dir`.
+        let candidate = path.resolve(dir, match[1].trim());
         while (true) {
           if (fs.existsSync(path.join(candidate, 'objects'))) {
             return ['-v', `${candidate}:${candidate}`];

@@ -869,6 +869,30 @@ describe('spawnAgent docker mode', () => {
       );
     });
 
+    it('mounts the main git dir a relative worktree pointer names', async () => {
+      const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pty-gitdir-')));
+      try {
+        const worktree = path.join(repo, '.worktrees', 'task', 'child');
+        fs.mkdirSync(path.join(repo, '.git', 'objects'), { recursive: true });
+        fs.mkdirSync(path.join(repo, '.git', 'worktrees', 'child'), { recursive: true });
+        fs.mkdirSync(worktree, { recursive: true });
+        // What `git worktree add --relative-paths` writes.
+        fs.writeFileSync(path.join(worktree, '.git'), 'gitdir: ../../../.git/worktrees/child\n');
+
+        await spawnAgent(
+          createMockNotify(),
+          buildSpawnArgs({ cwd: worktree, dockerMountWorktreeParent: true }),
+        );
+
+        const mainGitDir = path.join(repo, '.git');
+        expect(getFlagValues(getLastSpawnCall().args, '-v')).toContain(
+          `${mainGitDir}:${mainGitDir}`,
+        );
+      } finally {
+        fs.rmSync(repo, { recursive: true, force: true });
+      }
+    });
+
     it('mounts dockerReadOnlyMounts read-only', async () => {
       await spawnAgent(
         createMockNotify(),
