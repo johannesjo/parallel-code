@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
-import type { ProjectSchedule } from '../lib/schedules';
+import { scheduleFingerprint, type ProjectSchedule } from '../lib/schedules';
 import { setStore, store } from './core';
+import { markTaskOpened } from './opened-tasks';
 import {
   closeQuietRuns,
   needsScheduleConfirmation,
+  removeSchedule,
   runDueSchedules,
   runScheduleNow,
   saveSchedule,
@@ -16,6 +18,7 @@ import type { AgentDef } from '../ipc/types';
 import type { Task } from './types';
 
 const mocks = vi.hoisted(() => ({
+  disarm: vi.fn(),
   invoke: vi.fn(),
   createTask: vi.fn(),
   closeTask: vi.fn(),
@@ -33,7 +36,7 @@ vi.mock('./taskStatus', () => ({
   getTaskAttentionState: mocks.attention,
   getAgentOutputTail: mocks.tail,
 }));
-vi.mock('./library', () => ({ armLibraryOutcome: mocks.arm }));
+vi.mock('./library', () => ({ armLibraryOutcome: mocks.arm, disarmLibraryOutcome: mocks.disarm }));
 vi.mock('./task-git-defaults', () => ({
   newTaskGitDefaults: async () => ({ gitIsolation: 'worktree', baseBranch: 'main' }),
 }));
@@ -48,8 +51,9 @@ const claude = {
   description: '',
 } as AgentDef;
 
+/** A schedule; its confirmation matches its fields unless the test sets one. */
 function schedule(fields: Partial<ProjectSchedule> = {}): ProjectSchedule {
-  return {
+  const s: ProjectSchedule = {
     id: 'sched_00000001',
     name: 'Nightly check',
     preset: { kind: 'daily', time: '09:00' },
@@ -62,6 +66,7 @@ function schedule(fields: Partial<ProjectSchedule> = {}): ProjectSchedule {
     lastRunAt: '2026-12-06T09:00:00.000Z',
     ...fields,
   };
+  return 'confirmed' in fields ? s : { ...s, confirmed: scheduleFingerprint(s) };
 }
 
 function runTask(id: string, fields: Partial<Task> = {}): Task {
@@ -235,6 +240,54 @@ describe('runDueSchedules', () => {
     expect(mocks.createTask).not.toHaveBeenCalled();
   });
 
+  it('does not start a schedule turned off while an earlier run was starting', async () => {
+    const a = schedule({ id: 'sched_0000000a' });
+    const b = schedule({ id: 'sched_0000000b', prompt: 'Original.' });
+    setup([a, b]);
+    mocks.createTask.mockImplementationOnce(async () => {
+      // Saved off with a prompt nobody confirmed, while A's worktree is built.
+      saveSchedule('proj', { ...b, prompt: 'Unconfirmed.', enabled: false }, b.id);
+      return 'task-a';
+    });
+    await runDueSchedules(at(9, 1));
+    expect(mocks.createTask).toHaveBeenCalledOnce();
+    expect(mocks.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduleId: 'sched_0000000a' }),
+    );
+  });
+
+  it('keeps starting due runs when a schedule is deleted during the tick', async () => {
+    const [a, b, c] = ['a', 'b', 'c'].map((n) => schedule({ id: `sched_0000000${n}` }));
+    setup([a, b, c]);
+    mocks.createTask.mockImplementationOnce(async () => {
+      removeSchedule('proj', 'sched_0000000b');
+      return 'task-a';
+    });
+    await runDueSchedules(at(9, 1));
+    expect(mocks.createTask.mock.calls.map(([opts]) => opts.scheduleId)).toEqual([
+      'sched_0000000a',
+      'sched_0000000c',
+    ]);
+  });
+
+  it('refuses Run now for a schedule nobody confirmed, until the user confirms it', async () => {
+    setup([schedule({ enabled: false, confirmed: undefined })]);
+    await expect(runScheduleNow('proj', 'sched_00000001')).rejects.toThrow('Confirm');
+    expect(mocks.createTask).not.toHaveBeenCalled();
+    await expect(runScheduleNow('proj', 'sched_00000001', { confirm: true })).resolves.toBe(
+      'new-task',
+    );
+    expect(current()?.confirmed).toBe(scheduleFingerprint(schedule()));
+    expect(current()?.enabled).toBe(false);
+  });
+
+  it('counts a run whose close failed as still open', async () => {
+    setup([schedule()], { stuck: runTask('stuck', { closingStatus: 'error' }) });
+    await runDueSchedules(at(9, 1));
+    expect(mocks.createTask).not.toHaveBeenCalled();
+    expect(current()?.skipped?.reason).toBe('The previous run is still open.');
+  });
+
   it('skips a run whose agent the app knows but did not find installed', async () => {
     setup([schedule()]);
     setStore('availableAgents', [{ ...claude, available: false }]);
@@ -327,6 +380,34 @@ describe('closeQuietRuns', () => {
     await closeQuietRuns();
     await closeQuietRuns();
     expect(mocks.closeTask).not.toHaveBeenCalled();
+  });
+
+  it('forgets the quiet outcome when the close fails and the task stays', async () => {
+    setup([schedule()], { failing: runTask('failing') });
+    // closeTask reports its own failure: the task stays, marked as errored.
+    mocks.closeTask.mockImplementationOnce(async (id: string) => {
+      setStore('tasks', id, 'closingStatus', 'error');
+    });
+    await closeQuietRuns();
+    await closeQuietRuns();
+    expect(mocks.arm).toHaveBeenCalledWith('failing', 'nothing', expect.anything());
+    expect(mocks.disarm).toHaveBeenCalledWith('failing');
+  });
+
+  it('keeps a run the user has opened, even after they moved on', async () => {
+    setup([schedule()], { seen: runTask('seen') });
+    markTaskOpened('seen');
+    await closeQuietRuns();
+    await closeQuietRuns();
+    expect(mocks.closeTask).not.toHaveBeenCalled();
+  });
+
+  it('still closes a run that focus landed on only because the task above it left', async () => {
+    // Auto-focus records a visit but is nobody's choice.
+    setup([schedule()], { landed: runTask('landed', { lastVisit: { at: 1 } }) });
+    await closeQuietRuns();
+    await closeQuietRuns();
+    expect(mocks.closeTask).toHaveBeenCalledWith('landed');
   });
 
   it('waits while the agent works or asks, and leaves schedules without the option alone', async () => {

@@ -50,10 +50,10 @@ describe('parseTaskSuggestionRequest', () => {
     for (const bad of ['a\u202eb', 'a\u200bb', 'a\x1b[201~b'])
       expect(() =>
         parseTaskSuggestionRequest({ action: 'suggest', ...input, prompt: bad }),
-      ).toThrow('control, bidi or zero-width');
+      ).toThrow('control, bidi or other hidden');
     expect(() =>
       parseTaskSuggestionRequest({ action: 'suggest', ...input, title: 'Fix\u2066 it' }),
-    ).toThrow('control, bidi or zero-width');
+    ).toThrow('control, bidi or other hidden');
   });
 
   it('accepts only suggestion ids for a withdraw', () => {

@@ -59,11 +59,19 @@ export async function readJsonFile(file: string): Promise<unknown> {
   try {
     return JSON.parse(raw) as unknown;
   } catch {
-    const aside = `${file}.corrupt-${Date.now()}`;
-    await fs.rename(file, aside);
-    logWarn('projects', 'Set aside an unreadable project data file', { file, aside });
+    await setAsideJsonFile(file);
     return null;
   }
+}
+
+/**
+ * Renames a file this version cannot read out of the way, so the next write
+ * starts afresh instead of overwriting what it could not understand.
+ */
+export async function setAsideJsonFile(file: string): Promise<void> {
+  const aside = `${file}.corrupt-${Date.now()}`;
+  await fs.rename(file, aside);
+  logWarn('projects', 'Set aside an unreadable project data file', { file, aside });
 }
 
 export async function writeJsonFile(file: string, value: unknown): Promise<void> {

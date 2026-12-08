@@ -690,7 +690,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
       ),
     createdTaskDetails: async (request) =>
       parseCreatedTaskDetails(
-        await callRenderer<unknown>(IPC.MCP_CreatedTasksRequest, { ...request }),
+        // A status read: a stalled renderer must not hold the coordinator for minutes.
+        await callRenderer<unknown>(IPC.MCP_CreatedTasksRequest, { ...request }, 10_000),
         request.taskIds,
       ),
     confirmCrossProjectRead: async (request) => {

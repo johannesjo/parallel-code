@@ -25,9 +25,10 @@ import {
 } from '../lib/schedules';
 import { agentsLoaded } from './agents';
 import { setStore, store } from './core';
-import { armLibraryOutcome } from './library';
+import { armLibraryOutcome, disarmLibraryOutcome } from './library';
 import { saveState } from './persistence';
 import { codeProjects } from './projects';
+import { wasTaskOpened } from './opened-tasks';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { pendingTaskSuggestions } from './task-suggestions';
 import { closeTask, createTask } from './tasks';
@@ -159,9 +160,17 @@ export function dismissMissedRun(projectId: string, scheduleId: string): void {
   updateSchedule(projectId, scheduleId, { missedAt: undefined });
 }
 
+/**
+ * Whether a task still holds its place: one whose close failed keeps its worktree,
+ * so it counts until it is gone.
+ */
+function stillOpen(task: Task): boolean {
+  return !task.closingStatus || task.closingStatus === 'error';
+}
+
 /** The open task a schedule started, if any; one schedule never has two. */
 export function openScheduledTask(scheduleId: string): Task | undefined {
-  return Object.values(store.tasks).find((t) => t.scheduleId === scheduleId && !t.closingStatus);
+  return Object.values(store.tasks).find((t) => t.scheduleId === scheduleId && stillOpen(t));
 }
 
 /**
@@ -173,7 +182,7 @@ const starting = new Map<string, string>();
 
 function openScheduledTaskCount(projectId: string): number {
   const open = Object.values(store.tasks).filter(
-    (t) => t.scheduleId && t.projectId === projectId && !t.closingStatus,
+    (t) => t.scheduleId && t.projectId === projectId && stillOpen(t),
   ).length;
   return open + [...starting.values()].filter((id) => id === projectId).length;
 }
@@ -197,6 +206,7 @@ function runBlocker(project: Project, schedule: ProjectSchedule): string | null 
  * Starts one run. `slot` is the run time a timer reached, or null for Run now.
  * Records the run and saves before creating the task, so a reload cannot start
  * the same run twice. Throws only for Run now, which reports to the user.
+ * Either way, it runs only what the user confirmed.
  */
 async function startRun(
   projectId: string,
@@ -206,7 +216,16 @@ async function startRun(
 ): Promise<string | null> {
   const project = store.projects.find((p) => p.id === projectId);
   const schedule = findSchedule(projectId, scheduleId);
-  if (!project || !schedule) throw new Error('This schedule no longer exists.');
+  if (!project || !schedule) {
+    if (!slot) throw new Error('This schedule no longer exists.');
+    return null;
+  }
+  // Only what the user confirmed runs, timed or not; `runDueSchedules` re-reads
+  // each schedule, so one turned off meanwhile never gets here.
+  if (schedule.confirmed !== scheduleFingerprint(schedule)) {
+    if (!slot) throw new Error('Confirm what this schedule does before running it.');
+    return null;
+  }
   // A one-off has run (or tried to) once it reached its time, or once the user ran it.
   const once: ScheduleChange = schedule.preset.kind === 'once' ? { enabled: false } : {};
   const timed: ScheduleChange = slot ? { lastSlotAt: slot.toISOString(), ...once } : {};
@@ -263,8 +282,18 @@ async function startRun(
   }
 }
 
-/** The user's Run now: also how a missed run is caught up. */
-export async function runScheduleNow(projectId: string, scheduleId: string): Promise<string> {
+/**
+ * The user's Run now: also how a missed run is caught up. A schedule nobody
+ * confirmed runs only with `confirm`, once the user saw what it does.
+ */
+export async function runScheduleNow(
+  projectId: string,
+  scheduleId: string,
+  options: { confirm?: boolean } = {},
+): Promise<string> {
+  const schedule = findSchedule(projectId, scheduleId);
+  if (options.confirm && schedule)
+    updateSchedule(projectId, scheduleId, { confirmed: scheduleFingerprint(schedule) });
   const taskId = await startRun(projectId, scheduleId, null, new Date());
   if (!taskId) throw new Error('The run did not start.');
   return taskId;
@@ -274,8 +303,11 @@ export async function runScheduleNow(projectId: string, scheduleId: string): Pro
 export async function runDueSchedules(now = new Date()): Promise<void> {
   if (!agentsLoaded()) return;
   for (const project of codeProjects()) {
-    for (const schedule of project.schedules ?? []) {
-      if (!schedule.enabled) continue;
+    // By id: starting a run waits for its worktree, and the user may edit,
+    // turn off or delete the schedules after it meanwhile.
+    for (const { id } of project.schedules ?? []) {
+      const schedule = findSchedule(project.id, id);
+      if (!schedule?.enabled) continue;
       const check = checkSchedule(schedule.preset, scheduleAnchor(schedule), now);
       if (check.kind === 'waiting') continue;
       if (check.kind === 'missed') {
@@ -299,15 +331,18 @@ const decided = new Set<string>();
 
 /**
  * The run's first turn is over: its prompt went out, the agent is idle without a
- * question, and nobody else wrote to it. Once the user writes to the task, looks
- * at it or types in it, it is theirs: a running shell or an unsent prompt, such
- * as one auto-send gave up on, keeps it open too.
+ * question, and nobody else wrote to it. Once the user writes to the task, opens
+ * it (now or earlier in this app run) or types in it, it is theirs: a
+ * running shell or an unsent prompt, such as one auto-send gave up on, keeps it
+ * open too.
  */
 function firstTurnEnded(task: Task): boolean {
   if (task.closingStatus || task.gitIsolation !== 'worktree' || task.initialPrompt !== undefined)
     return false;
   if (promptHistoryOf(task).length > 1) return false;
-  if (store.activeTaskId === task.id) return false;
+  // On screen, or opened earlier. Not a visit alone: focus lands on a run by
+  // itself when the task above it leaves.
+  if (store.activeTaskId === task.id || wasTaskOpened(task.id)) return false;
   if (task.promptDraft?.trim() || task.promptDraftActive || task.terminalInputPending) return false;
   return getTaskAttentionState(task.id) === 'idle';
 }
@@ -363,6 +398,10 @@ export async function closeQuietRuns(): Promise<void> {
       if (!current || !firstTurnEnded(current)) continue;
       armLibraryOutcome(task.id, 'nothing', { lastOutput: lastOutputLines(current) });
       await closeTask(task.id);
+      // closeTask reports a failure itself and keeps the task; whatever closes it
+      // later is not this quiet run's close.
+      const after = store.tasks[task.id];
+      if (after && after.closingStatus !== 'removing') disarmLibraryOutcome(task.id);
     } catch (err) {
       logWarn('schedules', 'Could not check a scheduled run for changes', {
         taskId: task.id,

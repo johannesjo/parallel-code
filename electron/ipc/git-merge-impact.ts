@@ -126,9 +126,9 @@ export async function getMergeImpact(request: MergeImpactRequest): Promise<Merge
     };
   }
 
-  let touched: Set<string>;
+  let touched: (file: string) => boolean;
   try {
-    touched = new Set(await changedSince(root, baseId, headId));
+    touched = pathMeets(await changedSince(root, baseId, headId));
   } catch (err) {
     return {
       status: 'unknown',
@@ -145,11 +145,29 @@ export async function getMergeImpact(request: MergeImpactRequest): Promise<Merge
   return { status: 'ok', impacts };
 }
 
+function ancestors(file: string): string[] {
+  const dirs: string[] = [];
+  for (let i = file.indexOf('/'); i > 0; i = file.indexOf('/', i + 1)) dirs.push(file.slice(0, i));
+  return dirs;
+}
+
+/**
+ * Whether a path can meet one of `changed` in a merge: the same path, or a file
+ * on one side where the other has a directory (`lib` beside `lib/x.txt`), which
+ * git reports as a file/directory conflict. Built once per check.
+ */
+function pathMeets(changed: readonly string[]): (file: string) => boolean {
+  const files = new Set(changed);
+  const dirs = new Set(changed.flatMap(ancestors));
+  return (file) =>
+    files.has(file) || dirs.has(file) || ancestors(file).some((dir) => files.has(dir));
+}
+
 async function candidateImpact(
   root: string,
   baseId: string,
   afterMerge: string,
-  touched: ReadonlySet<string>,
+  touched: (file: string) => boolean,
   candidate: MergeImpactCandidate,
 ): Promise<MergeImpact | null> {
   if (candidate.unusable !== undefined) {
@@ -163,9 +181,7 @@ async function candidateImpact(
   let uncommittedOverlap: string[] = [];
   if (candidate.worktreePath) {
     try {
-      uncommittedOverlap = (await uncommittedFiles(candidate.worktreePath)).filter((file) =>
-        touched.has(file),
-      );
+      uncommittedOverlap = (await uncommittedFiles(candidate.worktreePath)).filter(touched);
     } catch {
       /* a missing worktree has nothing uncommitted to report */
     }
@@ -180,10 +196,10 @@ async function candidateImpact(
       unknown: `${candidate.branch} is not a commit`,
     };
   }
-  // Cheap filter first: without a shared file, merging cannot add a conflict.
+  // Cheap filter first: without a shared path, merging cannot add a conflict.
   let shared = false;
   try {
-    shared = (await changedSince(root, baseId, candidateId)).some((file) => touched.has(file));
+    shared = (await changedSince(root, baseId, candidateId)).some(touched);
   } catch {
     shared = true;
   }

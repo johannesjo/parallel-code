@@ -61,19 +61,25 @@ export function RemoveProjectConfirm(props: RemoveProjectConfirmProps) {
   const taskCount = () => (props.projectId ? getProjectTaskCount(store, props.projectId) : 0);
   const [dataCount] = createResource(() => props.projectId, readProjectDataCount);
   // The dialog opens once the count is in, so its delete option does not push the
-  // buttons down under the cursor; a slow read opens it without the option.
+  // buttons down under the cursor; a slow read opens it without the option, and
+  // a count arriving after that is not shown in the dialog already open.
   const [waitedLong, setWaitedLong] = createSignal(false);
+  const [openedWithoutCount, setOpenedWithoutCount] = createSignal(false);
   createEffect(() => {
     setWaitedLong(false);
+    setOpenedWithoutCount(false);
     if (props.projectId === null) return;
-    const timer = setTimeout(() => setWaitedLong(true), COUNT_WAIT_MS);
+    const timer = setTimeout(() => {
+      setWaitedLong(true);
+      if (dataCount.loading) setOpenedWithoutCount(true);
+    }, COUNT_WAIT_MS);
     onCleanup(() => clearTimeout(timer));
   });
   const ready = () => !dataCount.loading || waitedLong();
   // Unticked: the Library and memory outlive the project unless the user says otherwise.
   const [deleteData, setDeleteData] = createSignal(false);
   // While a new count loads, the resource still holds the previous project's.
-  const count = () => (dataCount.loading ? undefined : dataCount());
+  const count = () => (dataCount.loading || openedWithoutCount() ? undefined : dataCount());
   const libraryItems = () => count()?.libraryItems ?? 0;
   const memoryEntries = () => count()?.memoryEntries ?? 0;
   const hasData = () => libraryItems() > 0 || memoryEntries() > 0;

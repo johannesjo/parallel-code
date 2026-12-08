@@ -24,7 +24,7 @@ import {
 } from '../store/delegation';
 import type { Task } from '../store/types';
 import { getCoordinatorChildren } from '../store/sidebar-order';
-import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
+import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { CheckIcon, CloseIcon, CommentIcon, CopyIcon, PlayIcon, StopIcon, SyncIcon } from './icons';
 
 export function DelegationPanel(props: {
@@ -86,7 +86,7 @@ export function DelegationPanel(props: {
     'Waiting for the recipient to be ready';
   const failures = () => state()?.messages.filter((m) => m.deliveryFailed) ?? [];
   // Started by the project coordinator, which may message it until the user stops that.
-  const followed = () => isKanbanAgentTaskId(props.task.createdByTaskId ?? null);
+  const followed = () => coordinatorFollows(kanbanAgentTaskId(props.task.projectId), props.task);
   const paused = () => props.task.delegationPaused === true || state()?.paused === true;
   const held = () =>
     props.task.coordinatorMessagesHeld === true || state()?.coordinatorMessagesHeld === true;

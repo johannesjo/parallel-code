@@ -474,8 +474,16 @@ async function checkBaseStatus(worktreePath: string, baseBranch?: string): Promi
       { cwd: worktreePath },
     );
     mainAheadCount = parseInt(stdout.trim(), 10) || 0;
-  } catch {
-    /* ignore */
+  } catch (err) {
+    // A base that cannot be counted against (deleted, never fetched) was not
+    // checked for conflicts either; it must not read as mergeable.
+    logDebug('git', `rev-list against ${mainBranch} failed in ${worktreePath}: ${err}`);
+    return {
+      main_ahead_count: 0,
+      conflicting_files: [],
+      conflicts_unknown: `could not compare with ${mainBranch}`,
+      base_branch: mainBranch,
+    };
   }
 
   if (mainAheadCount === 0) {

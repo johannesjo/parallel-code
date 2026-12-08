@@ -685,6 +685,63 @@ describe('delegation authority and creation', () => {
     await expect(create('full')).rejects.toThrow('Independent task limit reached');
   });
 
+  it('keeps counting a launch in flight when a restored task registers again', async () => {
+    await register('parent');
+    const caller = session('parent');
+    service.setMaxIndependentPerCreator(2);
+    // Restored after a restart: created by the parent, no launch on record.
+    await register('restored', { createdByTaskId: 'parent' });
+    let finish: (() => void) | undefined;
+    createIndependent.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ taskId: 'launched' }))),
+    );
+    const create = (requestId: string) =>
+      service.callTool(caller, 'create_task', {
+        requestId,
+        relation: 'independent',
+        name: 'Task',
+        prompt: 'Do it',
+      });
+    const inFlight = create('in-flight');
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    await expect(create('over')).rejects.toThrow('Independent task limit reached');
+    // A retried MCP start or a verify-command change registers it again.
+    await register('restored', { createdByTaskId: 'parent' });
+    await expect(create('still-over')).rejects.toThrow('Independent task limit reached');
+    finish?.();
+    await inFlight;
+  });
+
+  it('counts each task once when two launches register in reverse order', async () => {
+    await register('parent');
+    const caller = session('parent');
+    service.setMaxIndependentPerCreator(3);
+    const finishers: Record<string, () => void> = {};
+    createIndependent.mockImplementation(
+      ({ name }: { name: string }) =>
+        new Promise((resolve) => (finishers[name] = () => resolve({ taskId: name }))),
+    );
+    const create = (requestId: string, name: string) =>
+      service.callTool(caller, 'create_task', {
+        requestId,
+        relation: 'independent',
+        name,
+        prompt: 'Do it',
+      });
+    const a = create('a', 'ta');
+    const b = create('b', 'tb');
+    await vi.waitFor(() => expect(Object.keys(finishers)).toHaveLength(2));
+    await register('tb', { createdByTaskId: 'parent' });
+    await register('ta', { createdByTaskId: 'parent' });
+    finishers.ta?.();
+    await a;
+    // Two open, one free: ta and tb, with b's launch still answering.
+    createIndependent.mockResolvedValueOnce({ taskId: 'tc' });
+    await expect(create('c', 'tc')).resolves.toMatchObject({ taskId: 'tc' });
+    finishers.tb?.();
+    await b;
+  });
+
   it('holds independent tasks to the child byte limit and the launch pause', async () => {
     await register('parent');
     const caller = session('parent');

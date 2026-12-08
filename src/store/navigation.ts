@@ -3,6 +3,7 @@ import { matchesTaskProjectFilter } from './task-project-filter';
 import { batch } from 'solid-js';
 import { documentAgentTaskId, isProjectPageAgentTaskId } from '../documents/task-id';
 import { store, setStore } from './core';
+import { markTaskOpened } from './opened-tasks';
 import { info as logInfo } from '../lib/log';
 import {
   getTaskFocusedPanel,
@@ -88,6 +89,7 @@ export function setActiveTask(id: string, opts: { keepBoard?: boolean } = {}): v
   }
   setStore('activeTaskId', id);
   setStore('activeAgentId', activeAgentId);
+  markTaskOpened(id);
 }
 
 /** Activate a task from a click or tap into its column. Unlike `setActiveTask`,

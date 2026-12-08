@@ -135,6 +135,17 @@ it('reads a merge-tree that fails as unknown, never as clean', async () => {
   }
 });
 
+it('reads a base it cannot count commits against as unknown, never as clean', async () => {
+  const { worktree } = repo({ 'app.txt': 'one\n' });
+  commit(worktree, 'app.txt', 'task\n', 'task change');
+
+  // The base branch was deleted, or never fetched.
+  const status = await checkMergeStatus(worktree, 'gone');
+
+  expect(status.conflicting_files).toEqual([]);
+  expect(status.conflicts_unknown).toBeDefined();
+});
+
 it('reports conflicts through the merge status, with no unknown reason', async () => {
   const { root, worktree } = repo({ 'app.txt': 'one\n' });
   commit(worktree, 'app.txt', 'task\n', 'task change');

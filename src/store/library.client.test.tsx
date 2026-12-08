@@ -3,8 +3,10 @@ import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import { setStore } from './core';
 import {
+  allowLibrarySnapshot,
   armLibraryOutcome,
   buildLibrarySnapshot,
+  disarmLibraryOutcome,
   fireLibrarySnapshot,
   suppressLibrarySnapshot,
 } from './library';
@@ -131,4 +133,32 @@ it('records nothing for a suppressed task, once', () => {
 
   fireLibrarySnapshot('a');
   expect(recorded()).toBeDefined();
+});
+
+it('records a task once, not again while it animates out', () => {
+  setStore('tasks', 'a', task({ promptHistory: [{ text: 'Fix it' }] }));
+  fireLibrarySnapshot('a');
+  // The coordinator's close event arrives during the removal animation.
+  setStore('tasks', 'a', 'closingStatus', 'removing');
+  fireLibrarySnapshot('a');
+  const calls = mockInvoke.mock.calls.filter(([channel]) => channel === IPC.LibraryRecordSnapshot);
+  expect(calls).toHaveLength(1);
+});
+
+it('keeps a merge outcome through a project removal that kept the task', () => {
+  setStore('tasks', 'a', task({ promptHistory: [{ text: 'Fix it' }] }));
+  armLibraryOutcome('a', 'merged');
+  suppressLibrarySnapshot('a');
+  allowLibrarySnapshot('a');
+  fireLibrarySnapshot('a');
+  expect(recorded()).toMatchObject({ snapshot: expect.objectContaining({ outcome: 'merged' }) });
+});
+
+it('forgets an outcome armed for a close that did not happen', () => {
+  setStore('tasks', 'a', task({ promptHistory: [{ text: 'Fix it' }] }));
+  armLibraryOutcome('a', 'nothing', { lastOutput: ['nothing new'] });
+  disarmLibraryOutcome('a');
+  fireLibrarySnapshot('a');
+  expect(recorded()).toMatchObject({ snapshot: expect.objectContaining({ outcome: 'closed' }) });
+  expect(JSON.stringify(recorded())).not.toContain('nothing new');
 });
