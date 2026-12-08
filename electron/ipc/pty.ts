@@ -1883,8 +1883,10 @@ export function buildDockerImage(
     return activeBuild;
   }
 
+  let settled = false;
   const buildPromise = new Promise<{ ok: boolean; error?: string }>((resolve) => {
     const finish = (result: { ok: boolean; error?: string }) => {
+      settled = true;
       if (isDefaultBuild) {
         activeBuild = null;
       }
@@ -1935,7 +1937,9 @@ export function buildDockerImage(
     });
   });
 
-  if (isDefaultBuild) {
+  // A build that failed before starting (no Dockerfile) finished above; caching
+  // it would return that failure to every later build.
+  if (isDefaultBuild && !settled) {
     activeBuild = buildPromise;
   }
 
