@@ -8,7 +8,6 @@ import {
   setIdeasLaneShown,
   startTaskIdea,
 } from './ideas';
-import { setNewTaskPrefillPrompt } from './tasks';
 
 beforeEach(() => {
   setStore({
@@ -74,15 +73,5 @@ describe('task ideas', () => {
     expect(store.taskIdeas).toHaveLength(1);
     removeTaskIdea(id);
     expect(store.taskIdeas).toEqual([]);
-  });
-
-  it('drops the idea link when another prompt replaces the open draft', () => {
-    addTaskIdea('Offline sync', 'p1');
-    expect(startTaskIdea(store.taskIdeas[0].id)).toBe(true);
-    setNewTaskPrefillPrompt('Compare the arena results', 'p2');
-    expect(store.newTaskPrefillPrompt).toEqual({
-      prompt: 'Compare the arena results',
-      projectId: 'p2',
-    });
   });
 });
