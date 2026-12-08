@@ -202,7 +202,7 @@ export function InvestigationInspector(props: Props) {
       tabIndex={-1}
       aria-label="Selected record"
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
+        if (event.key === 'Escape' && !event.isComposing) {
           event.stopPropagation();
           props.onClose();
         }

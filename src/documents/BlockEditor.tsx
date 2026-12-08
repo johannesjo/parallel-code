@@ -125,6 +125,7 @@ export function BlockEditor(props: {
   // The dialog handles Escape itself; inline, the editor does. Caught on the
   // way down, as the live editor would otherwise insert a line on Mod-Enter.
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.isComposing) return;
     if (e.key === 'Escape' && props.inline) {
       e.stopPropagation();
       close();

@@ -74,7 +74,7 @@ export function ChatContext(props: {
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') props.onClose();
+              if (event.key === 'Escape' && !event.isComposing) props.onClose();
             }}
           />
           <Show when={!loading()} fallback={<p>Loading files…</p>}>
