@@ -2187,6 +2187,8 @@ describe('killAgent — Docker container lifecycle', () => {
       order.push(`${file} ${(args as string[]).join(' ')}`);
       (cb as () => void)();
     });
+    // Clear the first launch's calls so `order` and the call order line up.
+    mockExecFile.mockClear();
     mockPtySpawn.mockClear();
     let execCallOrder: number[] = [];
     try {
