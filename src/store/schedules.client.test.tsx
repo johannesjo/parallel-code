@@ -17,6 +17,7 @@ import type { AgentDef } from '../ipc/types';
 import type { Task } from './types';
 
 const mocks = vi.hoisted(() => ({
+  disarm: vi.fn(),
   invoke: vi.fn(),
   createTask: vi.fn(),
   closeTask: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock('./taskStatus', () => ({
   getTaskAttentionState: mocks.attention,
   getAgentOutputTail: mocks.tail,
 }));
-vi.mock('./library', () => ({ armLibraryOutcome: mocks.arm }));
+vi.mock('./library', () => ({ armLibraryOutcome: mocks.arm, disarmLibraryOutcome: mocks.disarm }));
 vi.mock('./task-git-defaults', () => ({
   newTaskGitDefaults: async () => ({ gitIsolation: 'worktree', baseBranch: 'main' }),
 }));
@@ -378,6 +379,18 @@ describe('closeQuietRuns', () => {
     await closeQuietRuns();
     await closeQuietRuns();
     expect(mocks.closeTask).not.toHaveBeenCalled();
+  });
+
+  it('forgets the quiet outcome when the close fails and the task stays', async () => {
+    setup([schedule()], { failing: runTask('failing') });
+    // closeTask reports its own failure: the task stays, marked as errored.
+    mocks.closeTask.mockImplementationOnce(async (id: string) => {
+      setStore('tasks', id, 'closingStatus', 'error');
+    });
+    await closeQuietRuns();
+    await closeQuietRuns();
+    expect(mocks.arm).toHaveBeenCalledWith('failing', 'nothing', expect.anything());
+    expect(mocks.disarm).toHaveBeenCalledWith('failing');
   });
 
   it('keeps a run the user has opened, even after they moved on', async () => {

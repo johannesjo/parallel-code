@@ -157,17 +157,21 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
             </Show>
           </ul>
           <div class="library-detail">
-            <Show when={selected()} keyed>
-              {(entry) => (
-                <LibraryDetail
-                  projectId={props.project.id}
-                  entry={entry}
-                  onDeleted={() => {
-                    setSelectedId(null);
-                    void refetch();
-                  }}
-                />
-              )}
+            {/* Keyed on the id: a reload brings new objects for the same entry, and
+                rebuilding would drop an open confirmation and read the entry again. */}
+            <Show when={selected()?.id} keyed>
+              <Show when={selected()}>
+                {(entry) => (
+                  <LibraryDetail
+                    projectId={props.project.id}
+                    entry={entry()}
+                    onDeleted={() => {
+                      setSelectedId(null);
+                      void refetch();
+                    }}
+                  />
+                )}
+              </Show>
             </Show>
           </div>
         </div>
@@ -199,8 +203,10 @@ function LibraryDetail(props: {
   entry: LibraryIndexEntry;
   onDeleted: () => void;
 }) {
+  // Through a memo of the id: the same entry from a reloaded list reads nothing again.
+  const itemId = createMemo(() => props.entry.id);
   const [item] = createResource(
-    () => ({ projectId: props.projectId, itemId: props.entry.id }),
+    () => ({ projectId: props.projectId, itemId: itemId() }),
     (args) => invoke<LibraryItem | null>(IPC.LibraryRead, args),
   );
   const loaded = () => (item.error ? undefined : item.latest);

@@ -102,3 +102,25 @@ it("never shows the previous project's Library count while the next one loads", 
   host.remove();
   vi.useRealTimers();
 });
+
+it('keeps a dialog that opened before the count arrived as it opened', async () => {
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockImplementation(
+    () => new Promise((resolve) => setTimeout(() => resolve({ libraryItems: 3 }), 400)),
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(
+    () => <RemoveProjectConfirm projectId="a" onDone={() => undefined} />,
+    host,
+  );
+  await vi.advanceTimersByTimeAsync(350);
+  expect(host.querySelector('.message')).not.toBeNull();
+  expect(host.querySelector('.message input')).toBeNull();
+  // The late count must not push the buttons down under the cursor.
+  await vi.advanceTimersByTimeAsync(150);
+  expect(host.querySelector('.message input')).toBeNull();
+  dispose();
+  host.remove();
+  vi.useRealTimers();
+});

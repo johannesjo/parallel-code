@@ -282,6 +282,10 @@ export function fitLibrarySnapshot(input: LibrarySnapshotInput): LibrarySnapshot
     prompts: prompts.map((p) => cutMarked(p, L.promptChars)),
   };
   if (input.agent !== undefined) snapshot.agent = cutMarked(input.agent, L.nameChars);
+  if (input.branch !== undefined) snapshot.branch = cutMarked(input.branch, L.refChars);
+  if (input.baseBranch !== undefined) snapshot.baseBranch = cutMarked(input.baseBranch, L.refChars);
+  // A cut link leads nowhere: one too long to keep is left out.
+  if (input.prUrl !== undefined && input.prUrl.length > L.urlChars) delete snapshot.prUrl;
   if (input.confidence) {
     snapshot.confidence = input.confidence
       .slice(0, L.confidenceScores)

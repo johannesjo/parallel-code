@@ -4,6 +4,7 @@ import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import type { LibraryIndexEntry, LibraryItem } from '../../electron/shared/library';
 import { setStore, store } from '../store/core';
+import { bumpLibraryRevision } from '../store/library-page';
 import { LibraryPage } from './LibraryPage';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
@@ -57,7 +58,8 @@ beforeEach(() => {
   mockInvoke.mockReset();
   let listed = [...entries];
   mockInvoke.mockImplementation((channel: string, args: { itemId?: string }) => {
-    if (channel === IPC.LibraryList) return Promise.resolve(listed);
+    // Fresh objects on every list, as IPC gives.
+    if (channel === IPC.LibraryList) return Promise.resolve(structuredClone(listed));
     if (channel === IPC.LibraryRead) {
       const entry = listed.find((e) => e.id === args.itemId);
       return Promise.resolve(entry ? item(entry) : null);
@@ -133,6 +135,23 @@ it('deletes an entry only after a second confirmation', async () => {
     itemId: entries[0].id,
   });
   expect(rows().map((row) => row.querySelector('b')?.textContent)).toEqual(['Fix auth']);
+});
+
+it('keeps the open entry as it is when the list reloads', async () => {
+  await settle();
+  const button = (label: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>('.library-actions button')].find(
+      (b) => b.textContent === label,
+    );
+  button('Delete…')?.click();
+  const reads = () => mockInvoke.mock.calls.filter(([channel]) => channel === IPC.LibraryRead);
+  const before = reads().length;
+  // Another task of the project closes.
+  bumpLibraryRevision();
+  await settle();
+  expect(button('Delete')).toBeDefined();
+  expect(reads()).toHaveLength(before);
+  expect(host.textContent).not.toContain('Loading…');
 });
 
 it('goes back to the tasks', async () => {

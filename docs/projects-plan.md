@@ -116,6 +116,14 @@ New IPC channels: `LibraryRecordSnapshot`, `LibraryList`, `LibraryRead`, `Librar
 - Unit: one snapshot per task from each removal path (desktop close, phone close, merge, `MCP_TaskClosed`); outcome "merged" only when armed; none on project removal; concurrent snapshots keep every entry; invalid ids refused before any filesystem call; a corrupt index is set aside, not overwritten.
 - Client: the Library list, grouping and search.
 
+### As built
+
+- **One snapshot per task**: a close event that arrives while the task animates out records nothing more. A merge's armed outcome survives a project removal that ended up keeping the task.
+- **A Close if nothing changed whose close fails** forgets its "Nothing to report" outcome, so a later close records what actually happened.
+- **Over-long fields are cut, not fatal**: a branch name is cut like a prompt; a PR link too long to keep is left out, since a cut link leads nowhere.
+- **The open entry stays as it is** when the list reloads (another task closing): an open delete confirmation is kept and the entry is not read again.
+- **The remove-project dialog** that opened before the count arrived (after 300 ms) stays without the delete option, so nothing moves under the cursor. Kept data that comes back with a re-added project also reloads an open Memory view.
+
 ## 2. Overlap hints
 
 The merge section already reports files both a branch and its base changed (`overlappingFiles`, `git-merge.ts:541`) and conflicts with the base. Nothing compares open tasks with each other.

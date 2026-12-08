@@ -25,7 +25,7 @@ import {
 } from '../lib/schedules';
 import { agentsLoaded } from './agents';
 import { setStore, store } from './core';
-import { armLibraryOutcome } from './library';
+import { armLibraryOutcome, disarmLibraryOutcome } from './library';
 import { saveState } from './persistence';
 import { codeProjects } from './projects';
 import { newTaskGitDefaults } from './task-git-defaults';
@@ -396,6 +396,10 @@ export async function closeQuietRuns(): Promise<void> {
       if (!current || !firstTurnEnded(current)) continue;
       armLibraryOutcome(task.id, 'nothing', { lastOutput: lastOutputLines(current) });
       await closeTask(task.id);
+      // closeTask reports a failure itself and keeps the task; whatever closes it
+      // later is not this quiet run's close.
+      if (store.tasks[task.id] && store.tasks[task.id]?.closingStatus !== 'removing')
+        disarmLibraryOutcome(task.id);
     } catch (err) {
       logWarn('schedules', 'Could not check a scheduled run for changes', {
         taskId: task.id,
