@@ -66,7 +66,8 @@ function toTaskSummary(value: unknown): SpTaskSummary | null {
 function toOtherDevice(status: unknown): string | null {
   if (!isRecord(status) || !isRecord(status.trackingOnOtherDevice)) return null;
   const label = status.trackingOnOtherDevice.deviceLabel;
-  return typeof label === 'string' && label.trim() ? label.trim() : null;
+  // A nameless device is still another device: never take its tracking over.
+  return typeof label === 'string' && label.trim() ? label.trim() : 'another device';
 }
 
 function toTaskDetail(value: unknown): SpTaskDetail | null {
@@ -226,6 +227,9 @@ export function createSpClient(deps: SpClientDeps) {
         request('GET', '/status'),
       ]);
       if (!current.ok) return current;
+      // Every supported build answers /status, so a failure is unknown, not
+      // "no other device": guessing would take over a phone's tracking.
+      if (!status.ok) return status;
       const currentTask = current.value === null ? null : toTaskSummary(current.value);
       // Unreadable is not "nothing tracked": that would take tracking over.
       if (current.value !== null && !currentTask) return failure('error', 'Unexpected task shape');
@@ -240,7 +244,7 @@ export function createSpClient(deps: SpClientDeps) {
           // A paused break is still a break; 'done' means it is over.
           isBreak:
             timer?.purpose === 'break' && (timer.status === 'running' || timer.status === 'paused'),
-          otherDevice: status.ok ? toOtherDevice(status.value) : null,
+          otherDevice: toOtherDevice(status.value),
         },
       };
     },

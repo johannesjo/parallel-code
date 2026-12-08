@@ -502,7 +502,8 @@ export async function trackTaskInSp(
  * Track a task just started from Super Productivity ("Start in Parallel
  * Code"). Starting it there asked for it, so this neither waits for focus to
  * settle on it here — a slow creation never takes focus, and the user often
- * goes straight back — nor defers to other work tracked there.
+ * goes straight back — nor defers to other work tracked there. Another
+ * device's tracking is different: the click was on this machine, so ask.
  */
 export async function trackTaskStartedFromSp(taskId: string): Promise<void> {
   const spTaskId = store.tasks[taskId]?.superProductivity?.taskId;
@@ -512,6 +513,15 @@ export async function trackTaskStartedFromSp(taskId: string): Promise<void> {
   // Already on it, or on one of its subtasks: starting it again would jump to its first open subtask.
   const current = tracking.value.current;
   if (current && (current.id === spTaskId || current.parentId === spTaskId)) return;
+  const otherDevice = tracking.value.otherDevice;
+  if (otherDevice) {
+    // Don't replace the banner of the task the user is on; focusing this one asks anyway.
+    const shown = spBanner();
+    if (!shown || shown.taskId === taskId || store.activeTaskId === taskId) {
+      setSpBanner({ taskId, reason: 'other_device', trackingTitle: otherDevice });
+    }
+    return;
+  }
   await trackTaskInSp(taskId, { keepMissing: true });
 }
 
