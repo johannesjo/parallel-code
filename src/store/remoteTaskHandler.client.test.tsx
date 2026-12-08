@@ -276,6 +276,7 @@ it('creates an agent-requested independent task with the creator agent and sandb
   expect(vi.mocked(invoke)).toHaveBeenCalledWith(IPC.DelegationRequest, {
     action: 'assertIndependentLaunch',
     launchId: 'launch-1',
+    taskId: 'sibling',
   });
   const sibling = store.tasks.sibling;
   expect(sibling).toMatchObject({
@@ -351,6 +352,41 @@ it('starts Project chat’s task from a plan card only when the board has the ca
   expect(reply).toMatchObject({ ok: true, data: { taskId: 'from-card' } });
   // Linked as starting it from the card would: its branch under the card, now In progress.
   expect(board).toContain('## In progress\n\n- [ ] Login flow\n  branch: `task/login`');
+});
+
+it('answers for a request Project chat proposed before a restart instead of starting it', async () => {
+  setStore('projects', [{ id: 'project', name: 'Project', path: '/tmp/project', color: '' }]);
+  const chat = 'kanban-agent-project';
+  setStore('tasks', chat, {
+    ...task,
+    id: chat,
+    taskSuggestions: [
+      {
+        id: 'suggestion_abcd1234',
+        title: 'Fix auth',
+        tldr: '',
+        prompt: '',
+        createdAt: 1,
+        status: 'dismissed',
+        answeredAt: 2,
+        requestId: 'r1',
+      },
+    ],
+  });
+  vi.mocked(invoke).mockClear();
+
+  const reply = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+    creatorTaskId: chat,
+    name: 'Fix auth',
+    prompt: 'Fix the login flow',
+    requestId: 'r1',
+    launchId: 'launch-1',
+  });
+  expect(reply).toMatchObject({
+    ok: true,
+    data: { proposal: { status: 'dismissed', proposalId: 'suggestion_abcd1234' } },
+  });
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.CreateTask, expect.anything());
 });
 
 it('brings an agent-requested worktree back as a background task resuming its session', async () => {

@@ -1849,7 +1849,9 @@ export function startRemoteServer(opts: {
             if (typeof text !== 'string') return jsonEnd(400, text);
             send({ projectId, text })
               .then((result) => jsonEnd(200, projectChatSendResult(result)))
-              .catch((err) => jsonEnd(500, { error: String(err) }));
+              .catch((err) =>
+                jsonEnd(500, { error: err instanceof Error ? err.message : String(err) }),
+              );
           })
           .catch(() => jsonEnd(400, { error: 'bad request' }));
         return;

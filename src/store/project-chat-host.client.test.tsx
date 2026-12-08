@@ -198,6 +198,27 @@ describe('the Project chat keeper', () => {
     expect(agent()?.generation).toBe(1);
   });
 
+  it('restarts a session the user restarted that exits before the planned restart', () => {
+    addChat();
+    stop = startProjectChatKeeper();
+    exit();
+    setStore('agents', CHAT, (a) => ({ status: 'running' as const, generation: a.generation + 1 }));
+    exit();
+    vi.advanceTimersByTime(600_000);
+    expect(mocks.restart).toHaveBeenCalledTimes(1);
+    expect(agent()).toMatchObject({ status: 'running', generation: 2 });
+  });
+
+  it('plans again when a newer session exits before it was seen running', () => {
+    addChat();
+    stop = startProjectChatKeeper();
+    exit();
+    setStore('agents', CHAT, (a) => ({ generation: a.generation + 1 }));
+    vi.advanceTimersByTime(600_000);
+    expect(mocks.restart).toHaveBeenCalledTimes(1);
+    expect(agent()).toMatchObject({ status: 'running', generation: 2 });
+  });
+
   it('stops restarting once the setting is off, leaving the session alone', () => {
     addChat();
     stop = startProjectChatKeeper();

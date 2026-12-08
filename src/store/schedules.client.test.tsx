@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
+import { PROJECT_CHAT_OUTBOX_LIMITS } from '../lib/project-chat-outbox';
 import { scheduleFingerprint, type ProjectSchedule } from '../lib/schedules';
 import { setStore, store } from './core';
 import { markTaskOpened } from './opened-tasks';
@@ -515,6 +516,26 @@ describe('Project chat runs', () => {
     expect(outbox()).toHaveLength(1);
     expect(current()?.skipped?.reason).toBe('The previous run still waits for Project chat.');
     await expect(runScheduleNow('proj', 'sched_00000001')).rejects.toThrow('still waits');
+  });
+
+  it('skips a run, rather than dropping a message, while the outbox is full', async () => {
+    setup([toChat()]);
+    const waiting = Array.from({ length: PROJECT_CHAT_OUTBOX_LIMITS.items }, (_, i) => ({
+      id: `phone-${i}`,
+      kind: 'phone' as const,
+      text: `Message ${i}`,
+      createdAt: at(8).toISOString(),
+    }));
+    setStore('projects', 0, 'projectChatOutbox', waiting);
+    await runDueSchedules(at(9, 2));
+    expect(outbox()).toEqual(waiting);
+    expect(current()).toMatchObject({
+      skipped: {
+        reason: `${PROJECT_CHAT_OUTBOX_LIMITS.items} messages already wait for Project chat.`,
+      },
+    });
+    expect(current()?.lastRunAt).not.toBe(at(9, 2).toISOString());
+    await expect(runScheduleNow('proj', 'sched_00000001')).rejects.toThrow('already wait');
   });
 
   it('runs now without an installed agent and says it went to Project chat', async () => {

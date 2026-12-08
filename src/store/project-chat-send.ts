@@ -15,6 +15,7 @@ import {
   addToOutbox,
   mergeReports,
   outboxItemText,
+  PROJECT_CHAT_OUTBOX_LIMITS,
   type ProjectChatOutboxItem,
   type TaskReport,
 } from '../lib/project-chat-outbox';
@@ -173,25 +174,33 @@ function flushProject(projectId: string): void {
     .finally(() => delivering.delete(projectId));
 }
 
+/** Why nothing more can join a project's outbox: it holds as much as it keeps. */
+export const PROJECT_CHAT_OUTBOX_FULL = `${PROJECT_CHAT_OUTBOX_LIMITS.items} messages already wait for Project chat.`;
+
+/** Whether a new item would find the project's outbox full; a report batch may still join one. */
+export function projectChatOutboxFull(projectId: string): boolean {
+  return projectChatOutbox(projectId).length >= PROJECT_CHAT_OUTBOX_LIMITS.items;
+}
+
 /**
  * Queues an item for Project chat and sends it at once when Project chat can
  * take it and nothing older waits. 'sending' when it is being written now,
- * 'waiting' when it waits in the outbox.
+ * 'waiting' when it waits in the outbox, 'full' when the outbox has no room
+ * and nothing was queued.
  */
 export function sendToProjectChat(
   projectId: string,
   item: NewProjectChatItem,
-): 'sending' | 'waiting' | null {
+): 'sending' | 'waiting' | 'full' | null {
   if (projectIndex(projectId) < 0) return null;
   const queued = {
     ...item,
     id: crypto.randomUUID(),
     createdAt: new Date().toISOString(),
   } as ProjectChatOutboxItem;
-  setOutbox(
-    projectId,
-    addToOutbox(projectChatOutbox(projectId), queued, delivering.get(projectId)),
-  );
+  const outbox = addToOutbox(projectChatOutbox(projectId), queued, delivering.get(projectId));
+  if (!outbox) return 'full';
+  setOutbox(projectId, outbox);
   flushProject(projectId);
   // Being written now only when it is all that is left: anything else in the
   // outbox is older (or the batch it joined) and goes first.
@@ -221,6 +230,10 @@ export function sendToProjectChatFromPhone(
 ): RemoteProjectChatSendResult {
   const outcome = sendToProjectChat(projectId, { kind: 'phone', text });
   if (!outcome) throw new Error('Project not found');
+  if (outcome === 'full')
+    throw new Error(
+      `${PROJECT_CHAT_OUTBOX_LIMITS.items} messages already wait for Project chat on your computer. Send this once some have gone.`,
+    );
   if (outcome === 'sending') return { status: 'sending' };
   const blocker = projectChatBlocker(projectId);
   return {

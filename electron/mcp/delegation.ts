@@ -29,7 +29,11 @@ import { canConfigureCanvasMcp } from './canvas-config.js';
 import { validateBranchName } from './validation.js';
 import { isSessionId } from '../shared/session-record.js';
 import type { CreatedTaskDetail } from '../shared/created-tasks.js';
-import { parseTaskProposalResult, parseWaitingTaskProposals } from '../shared/task-suggestion.js';
+import {
+  parseTaskProposalInput,
+  parseTaskProposalResult,
+  parseWaitingTaskProposals,
+} from '../shared/task-suggestion.js';
 import {
   clampIndependentTasksPerCreator,
   DEFAULT_INDEPENDENT_TASKS_PER_CREATOR,
@@ -46,6 +50,7 @@ import {
   killAgent,
 } from '../ipc/pty.js';
 import { deleteTask } from '../ipc/tasks.js';
+import { errMessage, warn as logWarn } from '../log.js';
 import { projectTeardownOptions } from '../ipc/project-worktree.js';
 import type {
   DelegateAssignment,
@@ -56,6 +61,7 @@ import type {
   DelegationState,
   ImportWorktreeRequest,
   IndependentTaskRequest,
+  IndependentTaskResult,
   IntegrationPolicy,
   PeerMessage,
   PeerSession,
@@ -217,7 +223,7 @@ export class DelegationService {
   /** Same keys as `requests`, so closing the creator forgets both. */
   private readonly independentRequests = new Map<
     string,
-    { payload: string; promise: Promise<CreatedIndependentTask> }
+    { payload: string; promise: Promise<CreatedIndependentTask | ProposedTask> }
   >();
   /** Same keys again → payload of each independent request held as a proposal. */
   private readonly proposalRequests = new Map<string, string>();
@@ -229,8 +235,8 @@ export class DelegationService {
   // Independent tasks are neither supervised nor counted against the child limit, so a
   // looping agent could otherwise start worktrees without end. Set in Settings > Agents.
   private maxIndependentPerCreator = DEFAULT_INDEPENDENT_TASKS_PER_CREATOR;
-  /** launchId → recheck, live while the renderer builds an independent task's worktree. */
-  private readonly independentLaunches = new Map<string, () => void>();
+  /** launchId → its request key and recheck, live while the renderer builds the worktree. */
+  private readonly independentLaunches = new Map<string, { key: string; recheck: () => void }>();
   private readonly attempts = new Map<string, DelegationAttempt>();
   private readonly messages = new Map<string, PeerMessage>();
   /** sessionInstanceId → requestId → request. Keeps a payload hash, not the prompt,
@@ -256,7 +262,7 @@ export class DelegationService {
       changed: (event: DelegationChanged) => void;
       persist: () => void;
       parentCreated?: (taskId: string) => void;
-      createIndependent: (request: IndependentTaskRequest) => Promise<{ taskId: string }>;
+      createIndependent: (request: IndependentTaskRequest) => Promise<IndependentTaskResult>;
       importWorktree: (
         request: ImportWorktreeRequest,
       ) => Promise<{ taskId: string; resumedSessionId: string | null }>;
@@ -391,26 +397,7 @@ export class DelegationService {
       delegationParent: previous?.delegationParent ?? input.delegationParent,
     };
     this.tasks.set(input.taskId, task);
-    // Only a first registration can be a launch's own: a restored task registering
-    // again (an MCP retry, a verify-command change) must not take a running launch's place.
-    if (!previous && task.createdByTaskId && !task.parentTaskId)
-      this.claimLaunch(task.createdByTaskId, task.taskId);
     if (task.delegationParent && !task.coordinatorMode) await this.options.prepareParent(task);
-  }
-
-  /**
-   * A created task registers before its launch resolves. Recording it on one of
-   * its creator's launches in flight keeps the cap from counting it twice, once
-   * as registered and once as in flight, in between.
-   */
-  private claimLaunch(creatorTaskId: string, taskId: string): void {
-    const prefix = `${creatorTaskId}:`;
-    let free: string | undefined;
-    for (const [key, created] of this.openIndependent) {
-      if (created === taskId) return;
-      if (free === undefined && created === undefined && key.startsWith(prefix)) free = key;
-    }
-    if (free !== undefined) this.openIndependent.set(free, taskId);
   }
 
   registerChild(child: CoordinatedTask): void {
@@ -482,9 +469,12 @@ export class DelegationService {
   }
 
   /** Closes waiting messages that their sender may no longer deliver, saying why. */
-  private closeUndeliverableMessages(reason: string): void {
+  private closeUndeliverableMessages(
+    reason: string,
+    among: (message: PeerMessage) => boolean = () => true,
+  ): void {
     for (const message of this.messages.values()) {
-      if (message.state === 'waiting' && !this.canDeliverMessage(message)) {
+      if (message.state === 'waiting' && among(message) && !this.canDeliverMessage(message)) {
         message.state = 'closed';
         message.reason = reason;
         this.messageChanged(message);
@@ -655,14 +645,19 @@ export class DelegationService {
       throw new DelegationError('Only Project chat starts tasks from cards on KANBAN.md');
     if (card !== undefined && /[\r\n]/.test(card))
       throw new DelegationError('card must be one line: the title of a card on KANBAN.md');
-    const request = {
-      creatorTaskId,
-      name: text(params.name, 'name'),
-      prompt: text(params.prompt, 'prompt', MAX_PROMPT_BYTES),
-      ...(card !== undefined && { card }),
-    };
-    if (Buffer.byteLength(request.prompt) > MAX_PROMPT_BYTES)
-      throw new DelegationError('Prompt too large');
+    let name = text(params.name, 'name');
+    let prompt = text(params.prompt, 'prompt', MAX_PROMPT_BYTES);
+    if (Buffer.byteLength(prompt) > MAX_PROMPT_BYTES) throw new DelegationError('Prompt too large');
+    if (isKanbanAgentTaskId(creatorTaskId)) {
+      // Project chat's request may wait as a proposal card, so it meets the card's rules
+      // either way: whether the user confirms tasks never decides whether it fails.
+      try {
+        ({ title: name, prompt } = parseTaskProposalInput({ name, prompt, card }));
+      } catch (error) {
+        throw new DelegationError(error instanceof Error ? error.message : String(error));
+      }
+    }
+    const request = { creatorTaskId, name, prompt, ...(card !== undefined && { card }) };
     const key = `${creatorTaskId}:${requestId}`;
     const payload = JSON.stringify(request);
     const previous = this.independentRequests.get(key);
@@ -687,25 +682,37 @@ export class DelegationService {
     // stop the agent from starting, as the child path's launch guard does.
     const epoch = this.orchestrationEpoch;
     const launchId = randomUUID();
-    this.independentLaunches.set(launchId, () => {
-      this.assertOrchestrationEnabled(epoch);
-      this.creationGuard(creatorTaskId, caller, true);
+    this.independentLaunches.set(launchId, {
+      key,
+      recheck: () => {
+        this.assertOrchestrationEnabled(epoch);
+        this.creationGuard(creatorTaskId, caller, true);
+      },
     });
     this.openIndependent.set(key, undefined);
     const promise = this.options
-      .createIndependent({ ...request, launchId })
-      .then(({ taskId }) => {
-        // Another launch may have claimed this task when it registered; it is this one's.
-        // Swap, not clear: whatever this launch's slot holds is then that launch's, so a
-        // task that registered here in turn keeps being counted once.
-        for (const [other, created] of this.openIndependent)
-          if (other !== key && created === taskId)
-            this.openIndependent.set(other, this.openIndependent.get(key));
+      .createIndependent({ ...request, requestId, launchId })
+      .then((created): CreatedIndependentTask | ProposedTask => {
+        if (!('taskId' in created)) {
+          // Proposed before a restart made this process forget it: the user's answer
+          // stands, and a retry asks where the card stands, as for any proposal.
+          this.openIndependent.delete(key);
+          this.independentRequests.delete(key);
+          this.proposalRequests.set(key, payload);
+          let result: TaskProposalResult;
+          try {
+            result = parseTaskProposalResult(created.proposal);
+          } catch (error) {
+            throw new DelegationError(error instanceof Error ? error.message : String(error));
+          }
+          return { ...result, relation: 'independent', message: PROPOSAL_MESSAGES[result.status] };
+        }
+        const { taskId } = created;
         // A task closed before its launch resolved never comes back to free the slot.
         if (this.openIndependent.has(key) && !this.tasks.get(taskId)?.closed)
           this.openIndependent.set(key, taskId);
         else this.openIndependent.delete(key);
-        return { taskId, relation: 'independent' as const };
+        return { taskId, relation: 'independent' };
       })
       .catch((error: unknown) => {
         this.openIndependent.delete(key);
@@ -782,10 +789,18 @@ export class DelegationService {
             taskIds: followed.map((task) => task.taskId),
           })
         : [],
-      this.options.taskProposals
+      // Only Project chat proposes. Its tasks still answer when its cards cannot be read.
+      this.options.taskProposals && isKanbanAgentTaskId(coordinator.taskId)
         ? this.options
             .taskProposals({ action: 'list', creatorTaskId: coordinator.taskId })
             .then(parseWaitingTaskProposals)
+            .catch((error: unknown) => {
+              logWarn('delegation', 'Listed created tasks without their proposals', {
+                taskId: coordinator.taskId,
+                err: errMessage(error),
+              });
+              return [];
+            })
         : [],
     ]);
     this.requireCaller(caller);
@@ -1607,9 +1622,17 @@ export class DelegationService {
         const to = request.to === null ? undefined : id(request.to, 'to');
         const refused = to === undefined ? null : handOverRefusal(task, task.parentTaskId, to);
         if (refused) throw new DelegationError(refused);
+        const from = task.handedToTaskId;
         task.handedToTaskId = to;
-        // Taken back: what Project chat queued for the task no longer goes.
-        if (to === undefined) this.closeUndeliverableMessages('The user took the task back');
+        // Taken back: what Project chat queued for the task, or the task for it, no longer
+        // goes. Other messages that cannot go now keep waiting, for reasons of their own.
+        if (to === undefined && from !== undefined)
+          this.closeUndeliverableMessages(
+            'The user took the task back',
+            ({ sender, recipient }) =>
+              (sender.taskId === from && recipient.taskId === task.taskId) ||
+              (sender.taskId === task.taskId && recipient.taskId === from),
+          );
         return { handedToTaskId: to ?? null };
       }
       case 'childLimit': {
@@ -1674,9 +1697,17 @@ export class DelegationService {
       case 'detachChild':
         return this.detachChild(id(request.taskId));
       case 'assertIndependentLaunch': {
-        const guard = this.independentLaunches.get(id(request.launchId, 'launchId'));
-        if (!guard) throw new DelegationError('Task creation was canceled', 403);
-        guard();
+        const launch = this.independentLaunches.get(id(request.launchId, 'launchId'));
+        if (!launch) throw new DelegationError('Task creation was canceled', 403);
+        launch.recheck();
+        // The task about to start is this launch's. Recorded before it registers, so the
+        // cap counts it once in between, and a task the user starts meanwhile from one of
+        // Project chat's proposals never takes the launch's place.
+        if (request.taskId !== undefined) {
+          const taskId = id(request.taskId, 'taskId');
+          if (this.openIndependent.has(launch.key) && !this.openIndependent.get(launch.key))
+            this.openIndependent.set(launch.key, taskId);
+        }
         return { ok: true };
       }
       default:

@@ -10,6 +10,7 @@ import {
   type MemoryEntry,
   type MemoryView,
 } from '../../electron/shared/memory';
+import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
@@ -73,7 +74,8 @@ const MEMORY_PROMPT_TIMEOUT_MS = 5000;
 /**
  * The block to append to a task's first prompt: active entries that pass the
  * staleness check. Empty when the project turned it off, the task is a hidden
- * page agent, or nothing is active. A failure sends the prompt without it.
+ * page agent other than Project chat, or nothing is active. A failure sends the
+ * prompt without it.
  * `tools`: the session has the app's MCP tools, so a large memory can go as an
  * index that `memory_read` expands (see `memoryPromptBlock`).
  */
@@ -81,7 +83,9 @@ export async function memoryForFirstPrompt(
   taskId: string,
   options: { tools: boolean; timeoutMs?: number },
 ): Promise<string> {
-  if (isHiddenAgentTaskId(taskId)) return '';
+  // Project chat carries the project's work, so it starts with the memory as a
+  // task does, a fresh session's brief included; the GitHub page agent does not.
+  if (isHiddenAgentTaskId(taskId) && !isKanbanAgentTaskId(taskId)) return '';
   const task = store.tasks[taskId];
   if (!task || !memoryInPrompts(task.projectId)) return '';
   const timeoutMs = options.timeoutMs ?? MEMORY_PROMPT_TIMEOUT_MS;

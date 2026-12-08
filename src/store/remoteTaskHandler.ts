@@ -21,7 +21,7 @@ import { delegationRequest } from './delegation';
 import { importWorktreeForAgent } from './agent-import-worktree';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { changeTaskSuggestions } from './task-suggestions';
-import { answerTaskProposalRequest, createTaskForAgent } from './task-proposals';
+import { answerTaskProposalRequest, createTaskForAgent, proposalResultFor } from './task-proposals';
 import { projectChatMergeImpact } from './project-chat-merge-impact';
 import { sendToProjectChatFromPhone } from './project-chat-send';
 import { offerVisualization } from './visualization-offers';
@@ -83,6 +83,7 @@ interface CreateIndependentTaskRequest extends RendererRequest {
   name: string;
   prompt: string;
   card?: string;
+  requestId?: string;
   launchId: string;
 }
 
@@ -241,6 +242,14 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
   try {
     if (!isKnownTask(store.tasks, req.creatorTaskId)) throw new Error('Creating task not found');
     const creator = store.tasks[req.creatorTaskId];
+    // Proposed before a restart made the main process forget it: the user's answer
+    // stands, so the request stays a proposal even with confirming turned off.
+    const proposed =
+      typeof req.requestId === 'string' ? proposalResultFor(creator.id, req.requestId) : undefined;
+    if (proposed) {
+      reply(req.reqId, true, { proposal: proposed });
+      return;
+    }
     // Refused before anything starts, so the agent can name the card again.
     if (typeof req.card === 'string' && !(await hasKanbanCard(creator.projectId, req.card)))
       throw new Error(
@@ -253,9 +262,14 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
         prompt: req.prompt,
         ...(typeof req.card === 'string' && { card: req.card }),
       },
-      // Building the worktree takes a while; the user may pause creation meanwhile.
-      async () => {
-        await delegationRequest({ action: 'assertIndependentLaunch', launchId: req.launchId });
+      // Building the worktree takes a while; the user may pause creation meanwhile. The
+      // task is named so that its creator's cap counts it as this launch's.
+      async (taskId) => {
+        await delegationRequest({
+          action: 'assertIndependentLaunch',
+          launchId: req.launchId,
+          taskId,
+        });
       },
     );
     reply(req.reqId, true, { taskId });

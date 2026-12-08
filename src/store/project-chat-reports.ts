@@ -23,8 +23,9 @@ import {
 import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
 import { triggerFocus } from './focused-panel';
+import { showNotification } from './notification';
 import { projectChatSettings } from './project-chat';
-import { sendToProjectChat } from './project-chat-send';
+import { PROJECT_CHAT_OUTBOX_FULL, sendToProjectChat } from './project-chat-send';
 import { setPrefillPrompt } from './tasks';
 import type { Task } from './types';
 
@@ -148,10 +149,13 @@ function deliverReports(projectId: string, reports: TaskReport[]): void {
   if (!store.projects.some((p) => p.id === projectId)) return;
   const staged = stagedTaskReports(projectId);
   const merged = staged ? mergeReports(staged.reports, reports) : reports;
-  if (projectChatSettings(projectId).autoSendReports) {
-    // One stream: a batch staged before the setting was turned on goes with it.
+  // One stream: a batch staged before the setting was turned on goes with it. With
+  // the outbox full, the batch stays staged in the tray, where the user sees it.
+  if (
+    projectChatSettings(projectId).autoSendReports &&
+    sendToProjectChat(projectId, { kind: 'reports', reports: merged }) !== 'full'
+  ) {
     if (staged) setStaged(projectId, undefined);
-    sendToProjectChat(projectId, { kind: 'reports', reports: merged });
     return;
   }
   setStaged(projectId, {
@@ -160,12 +164,18 @@ function deliverReports(projectId: string, reports: TaskReport[]): void {
   });
 }
 
-/** The staged batch's Send: through the outbox, so it waits while Project chat works. */
+/**
+ * The staged batch's Send: through the outbox, so it waits while Project chat
+ * works. With the outbox full, the batch stays staged and the user hears why.
+ */
 export function sendStagedReports(projectId: string): void {
   const staged = stagedTaskReports(projectId);
   if (!staged) return;
+  if (sendToProjectChat(projectId, { kind: 'reports', reports: staged.reports }) === 'full') {
+    showNotification(`${PROJECT_CHAT_OUTBOX_FULL} Send these reports once some have gone.`);
+    return;
+  }
   setStaged(projectId, undefined);
-  sendToProjectChat(projectId, { kind: 'reports', reports: staged.reports });
 }
 
 /**

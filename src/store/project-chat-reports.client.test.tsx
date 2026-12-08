@@ -12,6 +12,7 @@ import {
 } from './project-chat-reports';
 import { resetProjectChatSendState } from './project-chat-send';
 import type { Task } from './types';
+import { PROJECT_CHAT_OUTBOX_LIMITS, type ProjectChatOutboxItem } from '../lib/project-chat-outbox';
 
 const states = vi.hoisted(() => ({ get: (_id: string): string => 'idle' }));
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn() }));
@@ -45,6 +46,14 @@ function task(id: string, fields: Partial<Task> = {}): Task {
 }
 
 const staged = () => store.projects[0]?.projectChatReports;
+/** As many phone messages as the outbox keeps. */
+const fullOutbox = (): ProjectChatOutboxItem[] =>
+  Array.from({ length: PROJECT_CHAT_OUTBOX_LIMITS.items }, (_, i) => ({
+    id: `phone-${i}`,
+    kind: 'phone' as const,
+    text: `Message ${i}`,
+    createdAt: '2026-12-08T10:00:00.000Z',
+  }));
 const outbox = () => store.projects[0]?.projectChatOutbox ?? [];
 let stop: (() => void) | undefined;
 
@@ -183,6 +192,15 @@ describe('the watcher', () => {
     expect(staged()).toBeUndefined();
     expect(outbox()).toMatchObject([{ kind: 'reports', reports: [{ event: 'failed' }] }]);
   });
+
+  it('keeps a batch staged in the tray while the outbox is full', async () => {
+    setStore('projects', 0, 'projectChatOutbox', fullOutbox());
+    setStore('projects', 0, 'projectChat', { autoSendReports: true });
+    setCardStates('owned', 'error');
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(staged()?.reports.map((r) => r.event)).toEqual(['failed']);
+    expect(outbox().every((item) => item.kind === 'phone')).toBe(true);
+  });
 });
 
 describe('the staged batch', () => {
@@ -195,6 +213,13 @@ describe('the staged batch', () => {
     sendStagedReports('proj');
     expect(staged()).toBeUndefined();
     expect(outbox()).toMatchObject([{ kind: 'reports', reports: [{ key: 'task:owned' }] }]);
+  });
+
+  it('Send keeps it staged, and says why, while the outbox is full', () => {
+    setStore('projects', 0, 'projectChatOutbox', fullOutbox());
+    sendStagedReports('proj');
+    expect(staged()?.reports.map((r) => r.key)).toEqual(['task:owned']);
+    expect(store.notification).toContain('messages already wait for Project chat');
   });
 
   it('Edit moves it into the prompt box after a draft there', () => {

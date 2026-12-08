@@ -52,6 +52,8 @@ interface Kept {
   attempts: number;
   run?: ProjectChatRun & { generation: number };
   timer?: ReturnType<typeof setTimeout>;
+  /** The session generation the pending timer restarts. */
+  timerFor?: number;
 }
 
 /**
@@ -103,10 +105,21 @@ export function startProjectChatKeeper(): () => void {
               // A new session: how it started decides how it restarts.
               if (state.run?.generation !== generation)
                 state.run = { generation, startedAt: now, resumed: session.resumed };
+              // Started meanwhile (by the user, or a failed resume's own retry): the
+              // planned restart is moot, and this session's exit plans its own.
+              clearTimeout(state.timer);
+              state.timer = undefined;
               continue;
             }
-            // A suspended session waits for the user's Resume; one restart is enough.
-            if (session.suspended || state.timer) continue;
+            // A suspended session waits for the user's Resume.
+            if (session.suspended) continue;
+            // One restart per exit. A newer session can exit before the restart planned
+            // for an older one fires; that restart would find the generation changed and
+            // give up, so the newer exit plans in its place.
+            if (state.timer) {
+              if (state.timerFor === generation) continue;
+              clearTimeout(state.timer);
+            }
             const run =
               state.run?.generation === generation
                 ? state.run
@@ -114,6 +127,7 @@ export function startProjectChatKeeper(): () => void {
             const plan = planRestart(state.attempts, run, now);
             state.attempts = plan.attempts;
             const keep = state;
+            keep.timerFor = generation;
             keep.timer = setTimeout(() => {
               keep.timer = undefined;
               const agent = store.agents[agentId];

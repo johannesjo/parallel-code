@@ -115,6 +115,7 @@ import type {
   RemoteTaskDiff,
 } from '../remote/protocol.js';
 import { REMOTE_BOARD_LANES } from '../remote/protocol.js';
+import type { IndependentTaskResult } from '../shared/delegation-types.js';
 import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { getUserDataDir } from '../user-data-dir.js';
@@ -684,7 +685,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     rememberedDevicesPath: () => path.join(getUserDataDir(), 'paired-phones.json'),
     onCoordinatorLoaded: () => registerCoordinatorHandlers(),
     createIndependentTask: (request) =>
-      callRenderer<{ taskId: string }>(IPC.MCP_CreateIndependentTaskRequest, { ...request }),
+      callRenderer<IndependentTaskResult>(IPC.MCP_CreateIndependentTaskRequest, { ...request }),
     importWorktree: (request) =>
       callRenderer<{ taskId: string; resumedSessionId: string | null }>(
         IPC.MCP_ImportWorktreeRequest,

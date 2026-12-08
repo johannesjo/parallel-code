@@ -75,9 +75,18 @@ export interface IndependentTaskRequest {
   prompt: string;
   /** A card title on the project's KANBAN.md to link the task to, as starting it there would. */
   card?: string;
+  /** The agent's request ID: the renderer still knows a request Project chat proposed. */
+  requestId: string;
   /** Pass to `assertIndependentLaunch` right before the agent starts. */
   launchId: string;
 }
+
+/**
+ * The renderer's answer to an independent task request: the task it started or, for a
+ * request Project chat proposed before a restart made the main process forget it, where
+ * that proposal stands, which the main process parses.
+ */
+export type IndependentTaskResult = { taskId: string } | { proposal: unknown };
 
 /**
  * Project chat's create_task while the user confirms tasks first: the renderer keeps it
@@ -209,7 +218,7 @@ export type DelegationRequest =
   | { action: 'state'; taskId: string }
   | { action: 'closeParent'; taskId: string; deleteBranch?: boolean }
   | { action: 'detachChild'; taskId: string }
-  | { action: 'assertIndependentLaunch'; launchId: string };
+  | { action: 'assertIndependentLaunch'; launchId: string; taskId?: string };
 
 export interface DelegationState {
   attempts: DelegationAttempt[];

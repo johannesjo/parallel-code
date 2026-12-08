@@ -69,6 +69,20 @@ function sameRequest(creatorTaskId: string, requestId: string): TaskSuggestion |
   return ownTask(creatorTaskId)?.taskSuggestions?.find((s) => s.requestId === requestId);
 }
 
+/**
+ * Where Project chat's proposal for this request stands, if it made one: kept with the
+ * task, it outlives the main process's memory of the request. Answered proposals are
+ * kept as long as the newest answered suggestions are.
+ */
+export function proposalResultFor(
+  creatorTaskId: string,
+  requestId: string,
+): TaskProposalResult | undefined {
+  if (!isKanbanAgentTaskId(creatorTaskId)) return undefined;
+  const same = sameRequest(creatorTaskId, requestId);
+  return same ? resultOf(same) : undefined;
+}
+
 async function propose(
   request: Extract<TaskProposalRequest, { action: 'propose' }>,
 ): Promise<TaskProposalResult> {
@@ -141,7 +155,7 @@ export async function answerTaskProposalRequest(
 export async function createTaskForAgent(
   creator: Task,
   request: { name: string; prompt: string; card?: string },
-  launchGuard?: () => Promise<void>,
+  launchGuard?: (taskId: string) => Promise<void>,
 ): Promise<string> {
   const project = store.projects.find((p) => p.id === creator.projectId);
   if (!project) throw new Error('Project not found');

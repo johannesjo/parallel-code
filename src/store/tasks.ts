@@ -368,7 +368,7 @@ export interface CreateTaskOptions {
   activate?: boolean | (() => boolean);
   /** Runs once the worktree exists, before the task registers or its agent starts.
    *  A rejection removes the new worktree and fails the creation. */
-  launchGuard?: () => Promise<void>;
+  launchGuard?: (taskId: string) => Promise<void>;
 }
 
 /** Removes a worktree whose task was refused before it registered, then rethrows. */
@@ -464,7 +464,7 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
 
   if (opts.launchGuard) {
     try {
-      await opts.launchGuard();
+      await opts.launchGuard(taskId);
     } catch (err) {
       if (gitIsolation !== 'worktree') throw err;
       await refuseLaunch(err, {

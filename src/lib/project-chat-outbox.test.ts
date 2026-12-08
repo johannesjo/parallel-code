@@ -56,27 +56,33 @@ describe('mergeReports', () => {
 });
 
 describe('addToOutbox', () => {
+  const add = (...args: Parameters<typeof addToOutbox>): ProjectChatOutboxItem[] => {
+    const outbox = addToOutbox(...args);
+    if (!outbox) throw new Error('The outbox is full');
+    return outbox;
+  };
+
   it('merges a report batch into the one that waits, in its place', () => {
-    const outbox = addToOutbox(
-      [reports('r1', [report('a')]), scheduled],
-      reports('r2', [report('b')]),
-    );
+    const outbox = add([reports('r1', [report('a')]), scheduled], reports('r2', [report('b')]));
     expect(outbox.map((item) => item.id)).toEqual(['r1', 's1']);
     expect(outbox[0]).toMatchObject({ reports: [{ key: 'a' }, { key: 'b' }] });
   });
 
   it('never merges into the batch being sent, which would then go twice', () => {
-    const outbox = addToOutbox([reports('r1', [report('a')])], reports('r2', [report('b')]), 'r1');
+    const outbox = add([reports('r1', [report('a')])], reports('r2', [report('b')]), 'r1');
     expect(outbox.map((item) => item.id)).toEqual(['r1', 'r2']);
     expect(outbox[0]).toMatchObject({ reports: [{ key: 'a' }] });
   });
 
-  it('queues scheduled prompts one by one, dropping the oldest past the cap', () => {
+  it('refuses an item past the cap instead of dropping one its sender was told waits', () => {
     let outbox: ProjectChatOutboxItem[] = [];
-    for (let i = 0; i < PROJECT_CHAT_OUTBOX_LIMITS.items + 2; i++)
-      outbox = addToOutbox(outbox, { ...scheduled, id: `s${i}` });
-    expect(outbox).toHaveLength(PROJECT_CHAT_OUTBOX_LIMITS.items);
-    expect(outbox[0].id).toBe('s2');
+    for (let i = 0; i < PROJECT_CHAT_OUTBOX_LIMITS.items; i++)
+      outbox = add(outbox, { ...scheduled, id: `s${i}` });
+    expect(addToOutbox(outbox, { ...scheduled, id: 'late' })).toBeNull();
+    expect(addToOutbox(outbox, reports('r1', [report('a')]))).toBeNull();
+    // A batch that joins one already waiting takes no room of its own.
+    const full = [reports('r0', [report('a')]), ...outbox.slice(1)];
+    expect(add(full, reports('r1', [report('b')]))).toHaveLength(PROJECT_CHAT_OUTBOX_LIMITS.items);
   });
 });
 

@@ -158,6 +158,6 @@ describe('POST /api/mobile/project-chat', () => {
     send.mockRejectedValueOnce(new Error('Project not found'));
     const failed = await request('POST', paired, { projectId: 'gone', text: 'Hi' });
     expect(failed.status).toBe(500);
-    expect(failed.json).toEqual({ error: 'Error: Project not found' });
+    expect(failed.json).toEqual({ error: 'Project not found' });
   });
 });

@@ -71,7 +71,7 @@ export type ProjectChatOutboxItem =
   | { id: string; kind: 'phone'; text: string; createdAt: string };
 
 export const PROJECT_CHAT_OUTBOX_LIMITS = {
-  /** Items waiting per project; the oldest goes first past it. */
+  /** Items waiting per project. More are refused, never dropped: each sender was told it waits. */
   items: 20,
   /** Reports in one batch; the oldest go first past it. */
   reports: 50,
@@ -100,12 +100,13 @@ export function mergeReports(
  * Adds an item to a project's outbox. A report batch joins one still waiting,
  * in its place, so Project chat gets the newest state per task once instead of
  * every step; never the one being sent (`sendingId`), which would then go twice.
+ * Null when the outbox is full: every item in it is one its sender was told waits.
  */
 export function addToOutbox(
   outbox: readonly ProjectChatOutboxItem[] | undefined,
   item: ProjectChatOutboxItem,
   sendingId?: string,
-): ProjectChatOutboxItem[] {
+): ProjectChatOutboxItem[] | null {
   const items = [...(outbox ?? [])];
   if (item.kind === 'reports') {
     const waiting = items.findIndex((entry) => entry.kind === 'reports' && entry.id !== sendingId);
@@ -115,8 +116,9 @@ export function addToOutbox(
       return items;
     }
   }
+  if (items.length >= PROJECT_CHAT_OUTBOX_LIMITS.items) return null;
   items.push(item);
-  return items.slice(-PROJECT_CHAT_OUTBOX_LIMITS.items);
+  return items;
 }
 
 const quote = (text: string) => `“${text}”`;

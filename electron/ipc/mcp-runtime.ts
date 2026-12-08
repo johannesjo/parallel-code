@@ -21,6 +21,7 @@ import { getMCPRemoteServerUrl } from '../mcp/config.js';
 import type {
   ImportWorktreeRequest,
   IndependentTaskRequest,
+  IndependentTaskResult,
   TaskAuthorityInput,
   TaskProposalRequest,
 } from '../shared/delegation-types.js';
@@ -34,7 +35,7 @@ export interface McpRuntimeOptions {
   /** Runs once, when the coordinator first loads; its IPC handlers are registered here. */
   onCoordinatorLoaded: () => void;
   /** The renderer owns top-level task creation, so independent tasks are created there. */
-  createIndependentTask: (request: IndependentTaskRequest) => Promise<{ taskId: string }>;
+  createIndependentTask: (request: IndependentTaskRequest) => Promise<IndependentTaskResult>;
   /** Imports run in the renderer too: it alone knows which worktrees are already tasks. */
   importWorktree: (
     request: ImportWorktreeRequest,

@@ -40,6 +40,7 @@ beforeEach(() => {
         'task-1': { id: 'task-1', name: 'Fix auth', projectId: 'proj', baseBranch: 'dev' } as Task,
         'task-2': { id: 'task-2', name: 'Write', projectId: 'docs' } as Task,
         'kanban-agent-proj': { id: 'kanban-agent-proj', name: 'Plan', projectId: 'proj' } as Task,
+        'gh-agent-proj': { id: 'gh-agent-proj', name: 'GitHub', projectId: 'proj' } as Task,
       };
     }),
   );
@@ -75,8 +76,14 @@ it('builds the first-prompt block from the served entries, against the task’s 
   });
 });
 
-it('adds nothing when the project turned it off, for hidden agents, or when reading fails', async () => {
-  expect(await memoryForFirstPrompt('kanban-agent-proj', { tools: true })).toBe('');
+it('gives Project chat the memory too, a fresh session’s brief included', async () => {
+  expect(await memoryForFirstPrompt('kanban-agent-proj', { tools: false })).toContain(
+    '- (decision) Use the v2 API.',
+  );
+});
+
+it('adds nothing when the project turned it off, for page agents, or when reading fails', async () => {
+  expect(await memoryForFirstPrompt('gh-agent-proj', { tools: true })).toBe('');
   setMemoryInPrompts('proj', false);
   expect(await memoryForFirstPrompt('task-1', { tools: true })).toBe('');
   // Sub-tasks start in the main process, which needs the setting too.

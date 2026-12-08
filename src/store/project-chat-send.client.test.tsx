@@ -14,6 +14,7 @@ import {
   startProjectChatOutbox,
 } from './project-chat-send';
 import type { Agent, Task } from './types';
+import { PROJECT_CHAT_OUTBOX_LIMITS } from '../lib/project-chat-outbox';
 
 const mocks = vi.hoisted(() => ({
   sendPrompt: vi.fn(),
@@ -255,5 +256,17 @@ describe('sendToProjectChatFromPhone', () => {
       status: 'waiting',
       reason: 'Older messages go to Project chat first.',
     });
+  });
+
+  it('refuses a message once the outbox is full, never dropping one that waits', () => {
+    setup();
+    for (let i = 0; i < PROJECT_CHAT_OUTBOX_LIMITS.items; i++)
+      sendToProjectChatFromPhone('proj', `Message ${i}`);
+    expect(sendToProjectChat('proj', schedule('Triage'))).toBe('full');
+    expect(() => sendToProjectChatFromPhone('proj', 'One more')).toThrow(
+      `${PROJECT_CHAT_OUTBOX_LIMITS.items} messages already wait for Project chat on your computer.`,
+    );
+    expect(outbox()).toHaveLength(PROJECT_CHAT_OUTBOX_LIMITS.items);
+    expect(outbox()[0]).toMatchObject({ kind: 'phone', text: 'Message 0' });
   });
 });

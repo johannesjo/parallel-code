@@ -31,7 +31,12 @@ import { codeProjects } from './projects';
 import { wasTaskOpened } from './opened-tasks';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { pendingTaskSuggestions } from './task-suggestions';
-import { projectChatOutbox, sendToProjectChat } from './project-chat-send';
+import {
+  PROJECT_CHAT_OUTBOX_FULL,
+  projectChatOutbox,
+  projectChatOutboxFull,
+  sendToProjectChat,
+} from './project-chat-send';
 import { closeTask, createTask } from './tasks';
 import { getAgentOutputTail, getTaskAttentionState } from './taskStatus';
 import type { Project, Task } from './types';
@@ -216,10 +221,11 @@ export function scheduleRunWaiting(projectId: string, scheduleId: string): boole
 
 /** Why a run cannot start now, or null. */
 function runBlocker(project: Project, schedule: ProjectSchedule): string | null {
-  if (schedule.target === 'project-chat')
-    return scheduleRunWaiting(project.id, schedule.id)
-      ? 'The previous run still waits for Project chat.'
-      : null;
+  if (schedule.target === 'project-chat') {
+    if (scheduleRunWaiting(project.id, schedule.id))
+      return 'The previous run still waits for Project chat.';
+    return projectChatOutboxFull(project.id) ? PROJECT_CHAT_OUTBOX_FULL : null;
+  }
   if (!installedAgent(schedule.agentId)) return 'Its agent is not installed.';
   if (starting.has(schedule.id)) return 'A run is already starting.';
   if (openScheduledTask(schedule.id)) return 'The previous run is still open.';
@@ -273,8 +279,10 @@ async function startRun(
       name: schedule.name,
       text: expandSchedulePrompt(schedule.prompt, schedule.lastRunAt),
     });
-    if (!projectChat) {
-      if (!slot) throw new Error('The project is no longer open.');
+    // Checked above, with no await since: the outbox cannot have filled meanwhile.
+    if (!projectChat || projectChat === 'full') {
+      if (!slot)
+        throw new Error(projectChat ? PROJECT_CHAT_OUTBOX_FULL : 'The project is no longer open.');
       return null;
     }
     updateSchedule(projectId, scheduleId, {
