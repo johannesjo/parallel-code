@@ -85,7 +85,8 @@ export function Dialog(props: DialogProps) {
   createEffect(() => {
     if (!shown()) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      // Escape also cancels an input method's composition, which is not a close.
+      if (e.key !== 'Escape' || e.isComposing) return;
       if (!isTopmost(dialogId)) return;
       // Solid delegates its handlers to document too, where stopPropagation
       // cannot reach this listener: an Escape a control inside already took

@@ -239,6 +239,43 @@ describe('PromptInput draft persistence', () => {
   });
 });
 
+describe('PromptInput typing around a send', () => {
+  it('keeps what was typed while the prompt went out', async () => {
+    let finishSend = (): void => {};
+    vi.mocked(sendPrompt).mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishSend = resolve)),
+    );
+    storeMock.tasks = { 'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'send me' } };
+    const textarea = mount('task-1');
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await waitFor(() => vi.mocked(sendPrompt).mock.calls.length > 0);
+    textarea.value = 'send me and the next one';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    finishSend();
+
+    await waitFor(() => textarea.value !== 'send me and the next one');
+    expect(vi.mocked(sendPrompt).mock.calls[0]?.[2]).toBe('send me');
+    expect(textarea.value).toBe('and the next one');
+  });
+
+  it('does not send on the Enter that confirms an input method composition', async () => {
+    vi.mocked(sendPrompt).mockClear();
+    storeMock.tasks = {
+      'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'にほんご' },
+    };
+    const textarea = mount('task-1');
+
+    textarea.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(sendPrompt).not.toHaveBeenCalled();
+    expect(textarea.value).toBe('にほんご');
+  });
+});
+
 describe('PromptInput failed send', () => {
   it('tells the user the send failed and keeps their text to retry', async () => {
     vi.mocked(sendPrompt).mockRejectedValueOnce(

@@ -351,7 +351,7 @@ export function AgentHandoffComposer(props: {
       aria-labelledby={titleId}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !sending()) {
+        if (e.key === 'Escape' && !e.isComposing && !sending()) {
           e.stopPropagation();
           props.onClose();
         }

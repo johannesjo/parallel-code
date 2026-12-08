@@ -915,7 +915,8 @@ export function PromptInput(props: PromptInputProps) {
       cleanupAutoSend = undefined;
     }
 
-    const val = text().trim();
+    const sentText = text();
+    const val = sentText.trim();
     if (!val && mode === 'auto') return;
     if (mode === 'manual') markTaskUserActivity(props.taskId);
     const initialPromptSnapshot = props.initialPrompt?.trim();
@@ -1025,7 +1026,11 @@ export function PromptInput(props: PromptInputProps) {
         }).catch(() => {});
       }
       props.onSend?.(val);
-      setText('');
+      // The box stays editable while the prompt goes out: whatever was typed
+      // meanwhile is the next message, so only what was sent goes.
+      const current = untrack(text);
+      setText(current.startsWith(sentText) ? current.slice(sentText.length).trimStart() : current);
+      setTaskPromptDraftActive(props.taskId, hasUserPromptDraft());
       // A box shown only for a staged draft or a queued plan goes once it is
       // sent, back to the terminal-only layout the user chose in Settings. The
       // reveal ends with the send whatever the setting, so turning the setting
@@ -1123,7 +1128,8 @@ export function PromptInput(props: PromptInputProps) {
             setTaskPromptDraftActive(props.taskId, hasUserPromptDraft());
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            // Enter also confirms an input method's composition, which is not a send.
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
               handleSend();
             }

@@ -137,6 +137,8 @@ export function BranchCombobox(props: BranchComboboxProps) {
   onMount(() => {
     const el = inputRef;
     const handler = (e: KeyboardEvent) => {
+      // An input method uses these keys to pick and confirm its candidates.
+      if (e.isComposing) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
         keyboardNav = true;
