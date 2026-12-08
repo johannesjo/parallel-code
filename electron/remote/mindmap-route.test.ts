@@ -93,6 +93,12 @@ const offerVisualization = vi.fn(async (_taskId: string, offer: VisualizationOff
   name: offer.name,
   message: 'Nothing was added yet.',
 }));
+const consult = vi.fn(
+  async (_taskId: string, _agentId: string, _body: unknown): Promise<unknown> => ({
+    consultId: 'c1',
+    state: 'running',
+  }),
+);
 const requestFinish = vi.fn(async (_taskId: string, _input: FinishRequestInput) => ({
   status: 'waiting' as const,
   message: 'Nothing is merged yet.',
@@ -143,6 +149,7 @@ beforeEach(async () => {
     publishGitHubList,
     offerVisualization,
     requestFinish,
+    consult,
   });
   token = server.registerCanvasAgent('task-1', 'agent-1');
   client = new MCPClient(`http://127.0.0.1:${server.port}`, token);
@@ -405,6 +412,40 @@ it('requests a finish only for the calling top-level task, without a target', as
   const child = new MCPClient(url, server.subtaskToken, undefined, 'child-secret');
   await expect(child.requestFinish('child-1', input)).rejects.toThrow('403');
   expect(requestFinish).toHaveBeenCalledTimes(1);
+});
+
+it("consults only for the calling agent's own task, and passes on the service's status", async () => {
+  const body = { action: 'start', agent: 'codex', question: 'Sound?', requestId: 'r1' };
+  await expect(client.consult('task-1', body)).resolves.toEqual({
+    consultId: 'c1',
+    state: 'running',
+  });
+  // The caller is the token's own agent, never one named in the request.
+  expect(consult).toHaveBeenCalledWith('task-1', 'agent-1', body);
+  await expect(client.consult('task-2', body)).rejects.toThrow('403');
+  const endpoint = `http://127.0.0.1:${server.port}/api/consults/task-1`;
+  const get = await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } });
+  expect(get.status).toBe(405);
+  // Coordinator and sub-task tokens are shared across tasks: no terminal to notify.
+  coordinator = {
+    isRegisteredCoordinator: (id: string) => id === 'coordinator-1',
+    getTaskDoneToken: (id: string) => (id === 'child-1' ? 'child-secret' : undefined),
+  } as unknown as Coordinator;
+  const url = `http://127.0.0.1:${server.port}`;
+  const parent = new MCPClient(url, server.token, 'coordinator-1');
+  await expect(parent.consult('coordinator-1', body)).rejects.toThrow('403');
+  const child = new MCPClient(url, server.subtaskToken, undefined, 'child-secret');
+  await expect(child.consult('child-1', body)).rejects.toThrow('403');
+  expect(consult).toHaveBeenCalledTimes(1);
+  consult.mockRejectedValueOnce(
+    Object.assign(new Error('This task already has 2 consults running.'), { status: 429 }),
+  );
+  const busy = await fetch(endpoint, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  expect(busy.status).toBe(429);
 });
 
 it('publishes a tour for the owning task only and validates the payload', async () => {

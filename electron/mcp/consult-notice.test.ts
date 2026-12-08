@@ -1,0 +1,122 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../ipc/pty.js', () => ({
+  getAgentPromptSnapshot: vi.fn(),
+  getAgentInputBlocker: vi.fn(),
+  writeAgentPrompt: vi.fn(),
+}));
+vi.mock('../shared/prompt-detect.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../shared/prompt-detect.js')>()),
+  getAgentPromptReadiness: vi.fn(),
+}));
+vi.mock('../log.js', () => ({ warn: vi.fn() }));
+
+import { getAgentInputBlocker, getAgentPromptSnapshot, writeAgentPrompt } from '../ipc/pty.js';
+import { getAgentPromptReadiness } from '../shared/prompt-detect.js';
+import { deliverConsultNotice } from './consult-notice.js';
+import type { ConsultService } from './consult.js';
+import { consultNoticeText } from '../shared/consult.js';
+
+const NOTICE = { agentId: 'a1', text: '[Parallel Code] Codex answered your consult c1.' };
+
+function service(): ConsultService {
+  let pending = true;
+  return {
+    pendingNotice: vi.fn(() => (pending ? NOTICE : null)),
+    setNotice: vi.fn(() => {
+      pending = false;
+    }),
+  } as unknown as ConsultService;
+}
+
+function readyTerminal(ready = true) {
+  vi.mocked(getAgentPromptSnapshot).mockReturnValue({
+    text: '> ',
+    bracketedPaste: true,
+    alternateScreen: false,
+  });
+  vi.mocked(getAgentPromptReadiness).mockReturnValue(
+    ready
+      ? { ready: true, reason: 'ready', tail: '> ' }
+      : { ready: false, reason: 'busy', tail: '' },
+  );
+  vi.mocked(getAgentInputBlocker).mockReturnValue(null);
+}
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('consultNoticeText', () => {
+  it('types a failure reason without escape sequences or line breaks', () => {
+    const text = consultNoticeText({
+      id: 'c1',
+      agent: 'codex',
+      state: 'failed',
+      error: '\x1b[31mError:\x1b[0m bad\x1b[201~\rnext\x07',
+    });
+    expect(text).toBe('[Parallel Code] Your consult c1 with Codex failed: Error: bad next');
+  });
+});
+
+describe('deliverConsultNotice', () => {
+  it('types the notice only after the prompt stayed ready for 1.5 seconds', async () => {
+    const s = service();
+    readyTerminal();
+    vi.mocked(writeAgentPrompt).mockResolvedValue(true);
+    await deliverConsultNotice(s, 'c-ready', 0);
+    await deliverConsultNotice(s, 'c-ready', 1_000);
+    expect(writeAgentPrompt).not.toHaveBeenCalled();
+    await deliverConsultNotice(s, 'c-ready', 1_500);
+    expect(writeAgentPrompt).toHaveBeenCalledWith(
+      'a1',
+      NOTICE.text,
+      expect.any(Function),
+      expect.any(Function),
+    );
+    expect(s.setNotice).toHaveBeenCalledWith('c-ready', 'delivered');
+  });
+
+  it('restarts the wait when the agent gets busy again', async () => {
+    const s = service();
+    readyTerminal();
+    await deliverConsultNotice(s, 'c-busy', 0);
+    readyTerminal(false);
+    await deliverConsultNotice(s, 'c-busy', 1_000);
+    readyTerminal();
+    await deliverConsultNotice(s, 'c-busy', 2_000);
+    await deliverConsultNotice(s, 'c-busy', 3_000);
+    expect(writeAgentPrompt).not.toHaveBeenCalled();
+  });
+
+  it('starts the wait again after polls stopped, as while the user had a draft', async () => {
+    const s = service();
+    readyTerminal();
+    await deliverConsultNotice(s, 'c-gap', 0);
+    await deliverConsultNotice(s, 'c-gap', 500);
+    await deliverConsultNotice(s, 'c-gap', 5_000);
+    expect(writeAgentPrompt).not.toHaveBeenCalled();
+    await deliverConsultNotice(s, 'c-gap', 5_500);
+    await deliverConsultNotice(s, 'c-gap', 6_000);
+    await deliverConsultNotice(s, 'c-gap', 6_500);
+    expect(writeAgentPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the notice when the asking session has ended', async () => {
+    const s = service();
+    vi.mocked(getAgentPromptSnapshot).mockReturnValue(null);
+    await deliverConsultNotice(s, 'c-gone', 0);
+    expect(s.setNotice).toHaveBeenCalledWith('c-gone', 'dropped');
+  });
+
+  it('marks a write that threw as failed and never retries it', async () => {
+    const s = service();
+    readyTerminal();
+    vi.mocked(writeAgentPrompt).mockRejectedValue(new Error('terminal changed'));
+    await deliverConsultNotice(s, 'c-fail', 0);
+    await deliverConsultNotice(s, 'c-fail', 1_000);
+    await deliverConsultNotice(s, 'c-fail', 2_000);
+    expect(s.setNotice).toHaveBeenCalledWith('c-fail', 'failed');
+    await deliverConsultNotice(s, 'c-fail', 4_000);
+    await deliverConsultNotice(s, 'c-fail', 6_000);
+    expect(writeAgentPrompt).toHaveBeenCalledTimes(1);
+  });
+});

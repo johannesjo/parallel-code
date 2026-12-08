@@ -103,6 +103,7 @@ export function TaskSwitcher(props: {
   }
 
   function handleKeyDown(e: KeyboardEvent): void {
+    if (e.isComposing) return;
     const count = matches().length;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();

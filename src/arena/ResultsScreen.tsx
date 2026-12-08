@@ -27,7 +27,14 @@ import { saveArenaHistory } from './persistence';
 import { formatDuration } from './utils';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
-import { store, toggleNewTaskPanel, toggleArena, setNewTaskPrefillPrompt } from '../store/store';
+import {
+  store,
+  toggleNewTaskPanel,
+  toggleArena,
+  setNewTaskPrefillPrompt,
+  showNotification,
+} from '../store/store';
+import { DRAFT_OPEN_MESSAGE } from '../store/navigation';
 import type { ArenaMatch } from './types';
 import type { ChangedFile } from '../ipc/types';
 
@@ -121,6 +128,13 @@ export function ResultsScreen() {
       `Read the changed files from each worktree and compare the approaches. ` +
       `Focus on correctness, code quality, and trade-offs between them.`;
 
+    // An open draft keeps its own prompt and links; the prompt would be lost.
+    // Show that draft instead of leaving it hidden behind the arena.
+    if (store.showNewTaskPanel) {
+      toggleArena(false);
+      showNotification(DRAFT_OPEN_MESSAGE);
+      return;
+    }
     const projectId = store.projects.find((p) => p.path === arenaStore.cwd)?.id ?? null;
     setNewTaskPrefillPrompt(fullPrompt, projectId);
     toggleArena(false);

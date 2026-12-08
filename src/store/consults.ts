@@ -1,0 +1,108 @@
+import { createStore, reconcile } from 'solid-js/store';
+import { IPC } from '../../electron/ipc/channels';
+import { askCodeEnvFile } from '../../electron/shared/ask-code-models';
+import type { ConsultAgent, ConsultView } from '../../electron/shared/consult';
+import { isHiddenAgentTaskId } from '../documents/task-id';
+import { invoke } from '../lib/ipc';
+import { errMessage, warn as logWarn } from '../lib/log';
+import { store } from './core';
+import { composerInputBlocker } from './delegation';
+
+const [consultsByTask, setConsultsByTask] = createStore<Record<string, ConsultView[] | undefined>>(
+  {},
+);
+
+/** The task's consults, newest last, as the main process reports them. */
+export function taskConsults(taskId: string): ConsultView[] {
+  return consultsByTask[taskId] ?? [];
+}
+
+export function cancelConsult(taskId: string, consultId: string): Promise<unknown> {
+  return invoke(IPC.ConsultRequest, { action: 'cancel', taskId, consultId });
+}
+
+/**
+ * Where a consult for this task runs. Refuses when the user has not turned consults on,
+ * or the task cannot host one: a Docker task's agent would read the host, a page agent
+ * has no worktree.
+ */
+export function consultContext(
+  taskId: string,
+  agent: ConsultAgent,
+): { cwd: string; projectId: string; envFile?: string } {
+  if (!store.consultEnabled) throw new Error('Consults are turned off in Settings › Agents.');
+  const task = store.tasks[taskId];
+  // A closing task's cleanup may already have run; nothing would stop a consult started now.
+  if (!task || task.closingStatus || isHiddenAgentTaskId(taskId))
+    throw new Error('This task cannot run consults.');
+  if (task.dockerMode) throw new Error('Consults are not available in Docker tasks.');
+  return {
+    cwd: task.worktreePath,
+    projectId: task.projectId,
+    envFile: askCodeEnvFile(agent, store.agentEnvFiles),
+  };
+}
+
+// Why the notice must wait in the renderer, or null. Main checks the terminal itself.
+function noticeBlocker(consult: ConsultView): string | null {
+  const task = store.tasks[consult.taskId];
+  if (!task || !store.agents[consult.callerAgentId]) return null;
+  return composerInputBlocker(task, task.agentIds[0] === consult.callerAgentId);
+}
+
+const DELIVERY_INTERVAL_MS = 500;
+
+function deliverPendingNotices(inFlight: Set<string>): void {
+  for (const consults of Object.values(consultsByTask)) {
+    for (const consult of consults ?? []) {
+      if (consult.notice !== 'pending' || inFlight.has(consult.id) || noticeBlocker(consult))
+        continue;
+      inFlight.add(consult.id);
+      void invoke(IPC.ConsultRequest, { action: 'deliver', consultId: consult.id })
+        .catch((error: unknown) =>
+          logWarn('consult', 'Consult notice delivery failed', {
+            consultId: consult.id,
+            err: errMessage(error),
+          }),
+        )
+        .finally(() => inFlight.delete(consult.id));
+    }
+  }
+}
+
+function replyToMain(reqId: string, ok: boolean, data?: unknown, error?: string): void {
+  invoke(IPC.Remote_RendererReply, { reqId, ok, data, error }).catch((err: unknown) =>
+    logWarn('consult', 'Consult context reply failed', { err: errMessage(err) }),
+  );
+}
+
+/** Call once at app start: mirrors consult state, answers context requests, delivers notices. */
+export function startConsults(): () => void {
+  const offChanged = window.electron.ipcRenderer.on(IPC.ConsultChanged, (data: unknown) => {
+    const { taskId, consults } = (data ?? {}) as { taskId?: unknown; consults?: unknown };
+    if (typeof taskId !== 'string' || !Array.isArray(consults)) return;
+    if (consults.length) setConsultsByTask(taskId, reconcile(consults as ConsultView[]));
+    else setConsultsByTask(taskId, undefined);
+  });
+  const offContext = window.electron.ipcRenderer.on(
+    IPC.MCP_ConsultContextRequest,
+    (data: unknown) => {
+      const { reqId, taskId, agent } = (data ?? {}) as Record<string, unknown>;
+      if (typeof reqId !== 'string') return;
+      try {
+        if (typeof taskId !== 'string' || (agent !== 'claude' && agent !== 'codex'))
+          throw new Error('Invalid consult context request');
+        replyToMain(reqId, true, consultContext(taskId, agent));
+      } catch (error) {
+        replyToMain(reqId, false, undefined, errMessage(error));
+      }
+    },
+  );
+  const inFlight = new Set<string>();
+  const timer = setInterval(() => deliverPendingNotices(inFlight), DELIVERY_INTERVAL_MS);
+  return () => {
+    offChanged();
+    offContext();
+    clearInterval(timer);
+  };
+}

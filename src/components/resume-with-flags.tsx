@@ -53,7 +53,7 @@ export function createResumeWithFlags(agentId: () => string): {
               ref={(el) => requestAnimationFrame(() => el.focus())}
               onInput={(e) => setDraft(e.currentTarget.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') submit();
+                if (e.key === 'Enter' && !e.isComposing) submit();
               }}
               style={{
                 padding: '8px 10px',

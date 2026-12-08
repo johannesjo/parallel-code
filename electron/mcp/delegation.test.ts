@@ -350,6 +350,22 @@ describe('delegation authority and creation', () => {
     expect(service.getTask('parent')?.projectRoot).toBe('/repo');
   });
 
+  it('accepts a worktree that git lists by a path other than its real path', async () => {
+    worktrees.set('/external/child', '/repo');
+    const git = mocks.git.getMockImplementation();
+    // Git lists the worktree through a symlinked parent (or with forward slashes on Windows).
+    mocks.git.mockImplementation(
+      async (command: string, args: string[], options: { cwd: string }) =>
+        args[0] === 'worktree'
+          ? { stdout: 'worktree /link/child\0HEAD abc\0', stderr: '' }
+          : git?.(command, args, options),
+    );
+    mocks.realpath.mockImplementation(async (value: string) =>
+      value === '/link/child' ? '/external/child' : value,
+    );
+    await expect(service.register(task('child'))).resolves.toBeUndefined();
+  });
+
   it('never creates authority from a live session alone', async () => {
     const caller = session('unregistered');
     await expect(service.callTool(caller, 'list_tasks', {})).rejects.toThrow('unavailable');

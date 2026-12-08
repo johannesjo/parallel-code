@@ -299,5 +299,8 @@
   "MCP_MemoryContextRequest": "mcp_memory_context_request",
   "MCP_CreatedTasksRequest": "mcp_created_tasks_request",
   "MCP_TaskProposalRequest": "mcp_task_proposal_request",
-  "MCP_MergeImpactRequest": "mcp_merge_impact_request"
+  "MCP_MergeImpactRequest": "mcp_merge_impact_request",
+  "MCP_ConsultContextRequest": "mcp_consult_context_request",
+  "ConsultRequest": "consult_request",
+  "ConsultChanged": "consult_changed"
 }

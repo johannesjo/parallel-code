@@ -89,7 +89,7 @@ export function TranscriptSearch(props: {
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') close();
+              if (event.key === 'Escape' && !event.isComposing) close();
             }}
           />
           <Show when={needle()}>

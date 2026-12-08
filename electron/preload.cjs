@@ -304,6 +304,9 @@ const ALLOWED_CHANNELS = new Set([
   'mcp_created_tasks_request',
   'mcp_task_proposal_request',
   'mcp_merge_impact_request',
+  'mcp_consult_context_request',
+  'consult_request',
+  'consult_changed',
 ]);
 
 function isAllowedChannel(channel) {

@@ -232,8 +232,9 @@ describe('openQuickEdit', () => {
     onQuickEditWarning(() => {});
   });
 
-  // Creating a symlink needs extra rights on Windows.
-  it.skipIf(process.platform === 'win32')(
+  // Root reads any file, and Windows chmod only toggles read-only, so the spec
+  // cannot be made unreadable there.
+  it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     'reports a failing sync once until it works again, even as the error changes',
     async () => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -242,16 +243,8 @@ describe('openQuickEdit', () => {
       const record = `${target.projectRoot}.synced`;
       const heard = vi.fn();
       onQuickEditWarning(heard);
-      // A link to itself cannot be read even by root, who reads a file whatever its mode.
-      const content = fs.readFileSync(spec);
-      const unreadable = () => {
-        fs.rmSync(spec);
-        fs.symlinkSync(path.basename(spec), spec);
-      };
-      const readable = () => {
-        fs.rmSync(spec, { force: true });
-        fs.writeFileSync(spec, content);
-      };
+      const unreadable = () => fs.chmodSync(spec, 0o000);
+      const readable = () => fs.chmodSync(spec, 0o644);
       const recordIsFolder = () => {
         fs.rmSync(record);
         fs.mkdirSync(record);

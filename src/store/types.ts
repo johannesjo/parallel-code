@@ -748,6 +748,7 @@ export interface PersistedState {
   editorCommand?: string;
   dockerImage?: string;
   shareDockerAgentAuth?: boolean;
+  consultEnabled?: boolean;
   askCodeProvider?: AskCodeProvider;
   askCodeModel?: string;
   askCodeEffort?: Partial<Record<AskCodeProvider, string>>;
@@ -933,6 +934,8 @@ export interface AppStore {
   dockerImage: string;
   dockerAvailable: boolean;
   shareDockerAgentAuth: boolean;
+  /** Agents may consult Claude Code or Codex through Parallel Code; off by default. */
+  consultEnabled: boolean;
   askCodeProvider: AskCodeProvider;
   /** CLI model alias or slug used for code Q&A and tours; empty lets the CLI choose. */
   askCodeModel: string;
@@ -969,7 +972,7 @@ export interface AppStore {
   /** Persisted: start the remote (Connect Phone) server automatically on launch. */
   autoStartRemoteAccess: boolean;
   githubIssuesProjectId: string | null;
-  /** Project whose Library page covers the task area. */
+  /** Project whose page (overview, Library, memory, schedules) covers the task area. */
   libraryProjectId: string | null;
   /** Label the next issue browser session starts filtered by; consumed when the page opens. */
   githubIssuesLabel: string | null;

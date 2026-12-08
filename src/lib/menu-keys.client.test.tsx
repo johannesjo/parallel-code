@@ -34,6 +34,17 @@ describe('handleMenuKeyDown', () => {
     expect(document.activeElement?.textContent).toBe('one');
   });
 
+  it('starts from the first or last item when focus is on the menu itself', () => {
+    const { menu, press } = mountMenu();
+    menu.tabIndex = -1;
+    menu.focus();
+    press('ArrowUp');
+    expect(document.activeElement?.textContent).toBe('three');
+    menu.focus();
+    press('ArrowDown');
+    expect(document.activeElement?.textContent).toBe('one');
+  });
+
   it('closes on Escape and marks the press handled', () => {
     const { menu, close } = mountMenu();
     (menu.firstElementChild as HTMLElement).focus();

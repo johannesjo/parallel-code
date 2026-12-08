@@ -34,14 +34,13 @@ const isAlive = (pid: number) => {
     return false;
   }
   if (process.platform !== 'linux') return true;
-  // A killed server stays a zombie until its parent reaps it. One that outlived the CLI
-  // belongs to PID 1, which in a container may reap late or never; a zombie has ended.
   try {
+    // A killed orphan stays a zombie until init reaps it, which a container's
+    // init may never do; it has stopped all the same.
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    const state = stat.charAt(stat.lastIndexOf(')') + 2);
-    return state !== 'Z' && state !== 'X';
+    return stat.charAt(stat.lastIndexOf(')') + 2) !== 'Z';
   } catch {
-    // Reaped since the check above.
+    // Gone since the check above.
     return false;
   }
 };

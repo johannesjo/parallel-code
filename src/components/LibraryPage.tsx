@@ -1,6 +1,7 @@
-// A project's Library: one snapshot of every task that left it, newest first,
-// searchable by prompt and summary text, not only by name; and the project
-// memory, which new tasks carry in their first prompt.
+// A project's page: its overview; the Library, one snapshot of every task that
+// left it, newest first, searchable by prompt and summary text, not only by
+// name; the project memory, which new tasks carry in their first prompt; and
+// its schedules.
 
 import {
   For,
@@ -14,6 +15,7 @@ import {
 } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import {
+  outcomeLabel,
   searchLibrary,
   type LibraryIndexEntry,
   type LibraryItem,
@@ -24,11 +26,17 @@ import { createHighlightedMarkdown } from '../lib/marked-shiki';
 import { parseAgentTour, type UnderstandingTour } from '../lib/understanding-tour';
 import type { AgentTourPayload } from '../../electron/shared/agent-tour';
 import { store } from '../store/core';
-import { libraryRevision, libraryView } from '../store/library-page';
+import {
+  libraryEntryId as selectedId,
+  libraryRevision,
+  libraryView,
+  setLibraryEntryId as setSelectedId,
+} from '../store/library-page';
 import type { Project } from '../store/types';
 import { SyncIcon } from './icons';
 import { LibraryHeader } from './LibraryHeader';
 import { MemoryPanel, createProjectMemory } from './MemoryPanel';
+import { ProjectOverview } from './ProjectOverview';
 import { SchedulesPanel } from './SchedulesPanel';
 import './library.css';
 
@@ -43,11 +51,6 @@ export function LibraryPage() {
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
-function outcomeLabel(entry: Pick<LibraryIndexEntry, 'outcome'>): string {
-  if (entry.outcome === 'merged') return 'Merged';
-  return entry.outcome === 'nothing' ? 'Nothing to report' : 'Closed';
-}
-
 function LibraryLayout(props: { project: Project }) {
   // Read here, not in the Memory view, so the tab can say how many proposals wait.
   const memory = createProjectMemory(() => props.project);
@@ -58,21 +61,24 @@ function LibraryLayout(props: { project: Project }) {
   };
   return (
     <section class="library-page" aria-labelledby="library-title">
-      <Switch fallback={<FinishedTasks project={props.project} memoryNote={waiting()} />}>
+      <LibraryHeader project={props.project} memoryNote={waiting()} />
+      <Switch fallback={<FinishedTasks project={props.project} />}>
+        <Match when={libraryView() === 'overview'}>
+          <ProjectOverview project={props.project} memory={memory} />
+        </Match>
         <Match when={libraryView() === 'memory'}>
-          <MemoryPanel project={props.project} memory={memory} memoryNote={waiting()} />
+          <MemoryPanel project={props.project} memory={memory} />
         </Match>
         <Match when={libraryView() === 'schedules'}>
-          <SchedulesPanel project={props.project} memoryNote={waiting()} />
+          <SchedulesPanel project={props.project} />
         </Match>
       </Switch>
     </section>
   );
 }
 
-function FinishedTasks(props: { project: Project; memoryNote?: string }) {
+function FinishedTasks(props: { project: Project }) {
   const [query, setQuery] = createSignal('');
-  const [selectedId, setSelectedId] = createSignal<string | null>(null);
   const [entries, { refetch }] = createResource(
     () => ({ projectId: props.project.id, revision: libraryRevision() }),
     ({ projectId }) => invoke<LibraryIndexEntry[]>(IPC.LibraryList, { projectId }),
@@ -87,16 +93,18 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
   });
 
   return (
-    <>
-      <LibraryHeader
-        project={props.project}
-        memoryNote={props.memoryNote}
-        subtitle={
-          entries.loading && !loaded()
+    <div
+      class="library-tasks"
+      id="library-view"
+      role="tabpanel"
+      aria-labelledby="library-tab-tasks"
+    >
+      <div class="library-toolbar">
+        <small class="library-count">
+          {entries.loading && !loaded()
             ? 'Loading…'
-            : `${loaded()?.length ?? 0} finished task${loaded()?.length === 1 ? '' : 's'}`
-        }
-      >
+            : `${loaded()?.length ?? 0} finished task${loaded()?.length === 1 ? '' : 's'}`}
+        </small>
         <input
           type="search"
           name="search"
@@ -107,6 +115,7 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
         />
         <button
           type="button"
+          class="library-icon-button"
           aria-label="Refresh"
           title="Refresh"
           disabled={entries.loading}
@@ -114,19 +123,15 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
         >
           <SyncIcon />
         </button>
-      </LibraryHeader>
+      </div>
       <Show
         when={!entries.error}
         fallback={
           <p class="library-empty">Could not read the Library: {errMessage(entries.error)}</p>
         }
       >
-        <div
-          class="library-body"
-          id="library-view"
-          role="tabpanel"
-          aria-labelledby="library-tab-tasks"
-        >
+        {/* With nothing in the Library there is nothing to show beside the list. */}
+        <div class="library-body" classList={{ 'library-body-empty': loaded()?.length === 0 }}>
           <ul class="library-list" aria-label="Finished tasks">
             <For each={shown()}>
               {(entry) => (
@@ -138,7 +143,7 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
                   >
                     <b>{entry.name}</b>
                     <small>
-                      {outcomeLabel(entry)} · {dateFormat.format(entry.closedAt)}
+                      {outcomeLabel(entry.outcome)} · {dateFormat.format(entry.closedAt)}
                       {entry.agent ? ` · ${entry.agent}` : ''}
                     </small>
                     <Show when={entry.summary ?? entry.prompts[0]}>
@@ -176,7 +181,7 @@ function FinishedTasks(props: { project: Project; memoryNote?: string }) {
           </div>
         </div>
       </Show>
-    </>
+    </div>
   );
 }
 
@@ -229,7 +234,7 @@ function LibraryDetail(props: {
       <header>
         <h2 id="library-item-title">{props.entry.name}</h2>
         <p class="library-meta">
-          {outcomeLabel(props.entry)} {dateFormat.format(props.entry.closedAt)}
+          {outcomeLabel(props.entry.outcome)} · {dateFormat.format(props.entry.closedAt)}
           <Show when={props.entry.agent}> · {props.entry.agent}</Show>
           <Show when={props.entry.branch}>
             {' '}

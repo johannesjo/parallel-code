@@ -37,6 +37,7 @@ import type { LandSelfInput } from './types.js';
 import type { SessionCapabilities, SessionProfile } from '../shared/delegation-types.js';
 import { parseSignalDoneInput } from '../shared/completion-report.js';
 import { toolOutputSchemas } from './tool-output-schemas.js';
+import { CONSULT_TOOLS, isConsultTool } from './consult-tools.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -103,15 +104,31 @@ export interface MCPToolHandlerContext {
   coordinatorId: string;
   canvasOnly?: boolean;
   sessionCapabilities?: SessionCapabilities;
+  /** Launched with --consult-tools: the user turned consults on for this session. */
+  consultTools?: boolean;
   /** Aborted when the MCP client cancels this tool call. */
   signal?: AbortSignal;
 }
 
 export async function handleMCPToolCall(
-  { client, taskId, coordinatorId, canvasOnly, sessionCapabilities, signal }: MCPToolHandlerContext,
+  {
+    client,
+    taskId,
+    coordinatorId,
+    canvasOnly,
+    sessionCapabilities,
+    consultTools,
+    signal,
+  }: MCPToolHandlerContext,
   name: string,
   params: unknown,
 ) {
+  // Outside selectTools: consults depend on a user setting, not on the session's role.
+  if (isConsultTool(name)) {
+    if (!consultTools || !taskId)
+      return toolError(`Error: '${name}' is not available to this session.`);
+    return handleConsultTool(client, taskId, name, params);
+  }
   const canvasTool = [
     'mindmap_read',
     'mindmap_update',
@@ -463,11 +480,28 @@ export async function handleMCPToolCall(
   }
 }
 
+async function handleConsultTool(client: MCPClient, taskId: string, name: string, params: unknown) {
+  try {
+    if (!params || typeof params !== 'object' || Array.isArray(params))
+      throw new Error('Tool arguments must be an object.');
+    const p = params as Record<string, unknown>;
+    const body =
+      name === 'consult'
+        ? { action: 'start', agent: p.agent, question: p.question, requestId: p.requestId }
+        : { action: name === 'consult_result' ? 'result' : 'cancel', consultId: p.consultId };
+    const result = await client.consult(taskId, body);
+    return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+  } catch (error) {
+    return toolError(`Error: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 export function parseArgs(argv: string[]): {
   url: string;
   taskId: string;
   coordinatorId: string;
   canvasOnly: boolean;
+  consultTools: boolean;
   tokenFile: string;
   sessionCapabilities?: SessionCapabilities;
 } {
@@ -475,6 +509,7 @@ export function parseArgs(argv: string[]): {
   let canCreate = false;
   let peers = false;
   let canvasOnly = false;
+  let consultTools = false;
   let url = '';
   let tokenFile = ''; // set for Codex: its inline config cannot carry the token privately
   let taskId = ''; // set for sub-tasks: enables signal_done
@@ -496,6 +531,8 @@ export function parseArgs(argv: string[]): {
       peers = true;
     } else if (argv[i] === '--canvas-only') {
       canvasOnly = true;
+    } else if (argv[i] === '--consult-tools') {
+      consultTools = true;
     } else if (argv[i] === '--url' && argv[i + 1]) {
       url = argv[++i];
     } else if (argv[i] === '--task-id' && argv[i + 1]) {
@@ -517,6 +554,7 @@ export function parseArgs(argv: string[]): {
     taskId,
     coordinatorId,
     canvasOnly,
+    consultTools,
     tokenFile,
     ...(profile ? { sessionCapabilities: { profile, canCreate, peers } } : {}),
   };
@@ -540,9 +578,8 @@ export function readTokenFile(file: string): string {
 }
 
 async function main(): Promise<void> {
-  const { url, taskId, coordinatorId, canvasOnly, tokenFile, sessionCapabilities } = parseArgs(
-    process.argv.slice(2),
-  );
+  const { url, taskId, coordinatorId, canvasOnly, consultTools, tokenFile, sessionCapabilities } =
+    parseArgs(process.argv.slice(2));
   const token = tokenFile ? readTokenFile(tokenFile) : (process.env.PARALLEL_CODE_MCP_TOKEN ?? '');
   const doneToken = process.env.PARALLEL_CODE_MCP_DONE_TOKEN || undefined;
 
@@ -577,13 +614,22 @@ async function main(): Promise<void> {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    return { tools: selectTools(taskId, coordinatorId, canvasOnly, sessionCapabilities) };
+    const tools = selectTools(taskId, coordinatorId, canvasOnly, sessionCapabilities);
+    return { tools: consultTools && taskId ? [...tools, ...CONSULT_TOOLS] : tools };
   });
 
   server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { name, arguments: params } = request.params;
     return handleMCPToolCall(
-      { client, taskId, coordinatorId, canvasOnly, sessionCapabilities, signal: extra.signal },
+      {
+        client,
+        taskId,
+        coordinatorId,
+        canvasOnly,
+        sessionCapabilities,
+        consultTools,
+        signal: extra.signal,
+      },
       name,
       params,
     );

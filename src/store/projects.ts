@@ -488,11 +488,13 @@ export async function relinkProject(projectId: string): Promise<boolean> {
   );
 
   if (exists) {
-    setStore('missingProjectIds', (prev: Record<string, true>) => {
-      const next = { ...prev };
-      delete next[projectId];
-      return next;
-    });
+    // A returned copy would be merged into the old object, keeping the key.
+    setStore(
+      'missingProjectIds',
+      produce((missing) => {
+        delete missing[projectId];
+      }),
+    );
   }
   return exists;
 }

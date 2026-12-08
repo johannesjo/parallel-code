@@ -850,9 +850,10 @@ export function ReasoningGraph(props: Props) {
     if (!open) afterRender(() => fallbackControl?.focus());
   }
   function sectionKeydown(event: KeyboardEvent) {
-    if (overlay()) return;
+    // A key that ends an IME conversion belongs to the field converting.
+    if (overlay() || event.isComposing) return;
     const inField = !!(event.target as Element).closest('input, textarea');
-    if (!event.isComposing && !inField && (event.ctrlKey || event.metaKey)) {
+    if (!inField && (event.ctrlKey || event.metaKey)) {
       if (event.key.toLowerCase() !== 'z') return;
       event.preventDefault();
       event.stopPropagation();

@@ -1,12 +1,16 @@
 import { createEffect, onCleanup, useContext } from 'solid-js';
-import { DialogsHiddenContext } from './dialog-stack';
+import { DialogsHiddenContext, isUnderAnotherDialog } from './dialog-stack';
 
 /**
  * Reactive primitive that binds Arrow / Page / Home / End keys to scroll
  * a container element while a dialog is open.  Skips events originating
- * from input elements so typing isn't affected. A dialog hidden with its
- * background task leaves the keys to the task shown.
+ * from input elements so typing isn't affected, keys a control inside
+ * already handled, and keys while another dialog is on top. A dialog hidden
+ * with its background task leaves the keys to the task shown.
  */
+const isDialogPanel = (target: EventTarget | null) =>
+  target instanceof Element && target.getAttribute('role') === 'dialog';
+
 export function createDialogScroll(
   getScrollEl: () => HTMLElement | undefined,
   isActive: () => boolean,
@@ -15,10 +19,14 @@ export function createDialogScroll(
   createEffect(() => {
     if (!isActive() || hidden()) return;
     const handler = (e: KeyboardEvent) => {
+      // A control inside already used the key, e.g. to move a list's selection.
+      // The focused panel's own handler marks the key too, but scrolls nothing
+      // in a viewer, so that one still scrolls here.
+      if (e.defaultPrevented && !isDialogPanel(e.target)) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const el = getScrollEl();
-      if (!el) return;
+      if (!el || isUnderAnotherDialog(el)) return;
 
       const step = 40;
       const page = Math.max(100, el.clientHeight - 40);

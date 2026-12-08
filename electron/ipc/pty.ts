@@ -904,6 +904,12 @@ export async function spawnAgent(
   pendingSpawns.delete(args.agentId);
   cleanupExistingSession(args.agentId, existing);
   codexExitIds.delete(args.agentId);
+  // Killing the `docker run -it` client leaves its container running under the
+  // name this launch reuses, so `docker run --name` would fail: remove it first.
+  const staleContainer = existing?.containerName;
+  if (staleContainer) {
+    await whilePending(args.agentId, () => removeDockerContainer(staleContainer));
+  }
 
   // Docker skips project variables: values such as `~/.claude-work` name host
   // paths the container does not mount.
@@ -1726,6 +1732,16 @@ function stopDockerContainer(name: string): void {
   });
 }
 
+/** Stops and removes a container, resolving once its name is free again. */
+function removeDockerContainer(name: string): Promise<void> {
+  return new Promise((resolve) => {
+    execFile('docker', ['rm', '-f', name], { timeout: 10_000 }, () => {
+      // Errors are ignored: the container may already be gone.
+      resolve();
+    });
+  });
+}
+
 /** Check if Docker is available on the system. */
 export async function isDockerAvailable(): Promise<boolean> {
   return new Promise((resolve) => {
@@ -1867,8 +1883,10 @@ export function buildDockerImage(
     return activeBuild;
   }
 
+  let settled = false;
   const buildPromise = new Promise<{ ok: boolean; error?: string }>((resolve) => {
     const finish = (result: { ok: boolean; error?: string }) => {
+      settled = true;
       if (isDefaultBuild) {
         activeBuild = null;
       }
@@ -1919,7 +1937,9 @@ export function buildDockerImage(
     });
   });
 
-  if (isDefaultBuild) {
+  // A build that failed before starting (no Dockerfile) finished above; caching
+  // it would return that failure to every later build.
+  if (isDefaultBuild && !settled) {
     activeBuild = buildPromise;
   }
 

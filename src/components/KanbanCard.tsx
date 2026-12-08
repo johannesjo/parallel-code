@@ -463,7 +463,7 @@ export function KanbanCardEditor(props: {
         value={title()}
         onInput={(e) => setTitle(e.currentTarget.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey) {
+          if (e.key === 'Enter' && !e.isComposing && !e.metaKey && !e.ctrlKey) {
             e.preventDefault();
             bodyRef?.focus();
           }

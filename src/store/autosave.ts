@@ -86,11 +86,21 @@ function structuralSnapshot(): string {
     lastIdeaProjectId: store.lastIdeaProjectId,
     autoStartRemoteAccess: store.autoStartRemoteAccess,
     shareDockerAgentAuth: store.shareDockerAgentAuth,
+    consultEnabled: store.consultEnabled,
     appearanceMode: store.appearanceMode,
     lightThemePreset: store.lightThemePreset,
     lightThemeCustomId: store.lightThemeCustomId,
     darkThemePreset: store.darkThemePreset,
     darkThemeCustomId: store.darkThemeCustomId,
+    activeCustomThemeId: store.activeCustomThemeId,
+    showPromptInput: store.showPromptInput,
+    shellLayoutOverride: store.shellLayoutOverride,
+    fontSmoothing: store.fontSmoothing,
+    verboseLogging: store.verboseLogging,
+    dockerImage: store.dockerImage,
+    askCodeProvider: store.askCodeProvider,
+    askCodeModel: store.askCodeModel,
+    documentFullWidth: store.documentFullWidth,
     tasks: Object.fromEntries(
       persistedTaskIds().map((id) => {
         const t = store.tasks[id];
@@ -155,6 +165,7 @@ function structuralSnapshot(): string {
             landedMetadata: t.landedMetadata,
             controlledBy: t.controlledBy,
             superProductivity: t.superProductivity,
+            cloudSessionId: t.cloudSessionId,
           },
         ];
       }),

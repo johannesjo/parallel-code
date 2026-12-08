@@ -118,6 +118,7 @@ New IPC channels: `LibraryRecordSnapshot`, `LibraryList`, `LibraryRead`, `Librar
 
 ### As built
 
+- **The project page opens on an Overview**, a tab beside Library, Memory and Schedules, as the one entry point to the project's features: open tasks grouped as the Board groups them, memory proposals waiting, each schedule's next or missed run, and the latest finished tasks, each leading to its own page; Plan and GitHub issues are one click away. A click on a code project's sidebar row opens it, as a document project's row opens its workspace; right-click (and a project whose folder is missing) still opens the menu. The page is titled with the project's name, and the Finished tasks tab is now called Library.
 - **One snapshot per task**: a close event that arrives while the task animates out records nothing more. A merge's armed outcome survives a project removal that ended up keeping the task.
 - **A Close if nothing changed whose close fails** forgets its "Nothing to report" outcome, so a later close records what actually happened.
 - **Over-long fields are cut, not fatal**: a branch name is cut like a prompt; a PR link too long to keep is left out, since a cut link leads nowhere.

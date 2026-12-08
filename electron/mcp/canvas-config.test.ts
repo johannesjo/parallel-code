@@ -76,6 +76,17 @@ it('configures a task-scoped MCP without changing project config and restricts c
   );
 });
 
+it('offers the consult tools only when asked and never in Docker', () => {
+  const serverArgs = (extra: Partial<Parameters<typeof prepareCanvasMcpArgs>[0]>) => {
+    const args = prepareCanvasMcpArgs({ ...options(), ...extra });
+    return JSON.parse(fs.readFileSync(args[1], 'utf8')).mcpServers['parallel-code']
+      .args as string[];
+  };
+  expect(serverArgs({})).not.toContain('--consult-tools');
+  expect(serverArgs({ consultTools: true })).toContain('--consult-tools');
+  expect(serverArgs({ consultTools: true, dockerMode: true })).not.toContain('--consult-tools');
+});
+
 it('puts Docker configs and the server inside the task mount', () => {
   const args = prepareCanvasMcpArgs({ ...options(), dockerMode: true });
   expect(args[1]).toBe(path.join(directory, '.parallel-code', `parallel-code-canvas-${id}.json`));

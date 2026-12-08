@@ -447,6 +447,20 @@ describe('heartbeat', () => {
   });
 });
 
+describe('malformed frames', () => {
+  it('closes a connection whose frame is over the size limit, without an uncaught error', async () => {
+    // No token needed: frames are read before any auth message.
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve);
+      ws.once('error', reject);
+    });
+    const closed = waitForClose(ws);
+    ws.send('x'.repeat(64 * 1024 + 1));
+    expect(await closed).toBe(1009);
+  });
+});
+
 describe('paired token over WebSocket', () => {
   it('forwards input to the agent PTY', async () => {
     const ws = await connectAndAuth(await pair());

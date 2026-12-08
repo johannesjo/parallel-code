@@ -99,6 +99,7 @@ export const [store, setStore] = createStore<AppStore>({
   dockerImage: 'parallel-code-agent:latest',
   dockerAvailable: false,
   shareDockerAgentAuth: false,
+  consultEnabled: false,
   askCodeProvider: 'claude',
   askCodeModel: 'sonnet',
   askCodeEffort: {},
