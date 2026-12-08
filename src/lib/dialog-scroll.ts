@@ -1,5 +1,5 @@
 import { createEffect, onCleanup, useContext } from 'solid-js';
-import { DialogsHiddenContext } from './dialog-stack';
+import { DialogsHiddenContext, isUnderAnotherDialog } from './dialog-stack';
 
 /**
  * Reactive primitive that binds Arrow / Page / Home / End keys to scroll
@@ -21,8 +21,7 @@ export function createDialogScroll(
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const el = getScrollEl();
-      // Only the topmost dialog is aria-modal; one opened over this one keeps the keys.
-      if (!el?.closest('[aria-modal="true"]')) return;
+      if (!el || isUnderAnotherDialog(el)) return;
 
       const step = 40;
       const page = Math.max(100, el.clientHeight - 40);
