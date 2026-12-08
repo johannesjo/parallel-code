@@ -23,6 +23,11 @@ vi.mock('electron', () => ({
   BrowserWindow: {},
   Notification: {},
 }));
+vi.mock('./pty.js', async (original) => ({
+  ...(await original<typeof import('./pty.js')>()),
+  // Chat startup resolves its command in PATH; CI has no agent CLI installed.
+  validateCommand: vi.fn(),
+}));
 
 afterEach(() => {
   handlers.clear();

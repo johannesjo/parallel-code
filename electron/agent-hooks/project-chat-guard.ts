@@ -39,7 +39,8 @@ export function projectChatEditRefusal(
         ? fields.notebook_path
         : '';
   if (typeof target !== 'string' || !path.isAbsolute(target)) return PROJECT_CHAT_EDIT_REFUSAL;
-  const board = path.join(projectRoot, BOARD_FILE);
+  // Resolve both sides so a drive-less root matches on Windows, where resolve adds the drive.
+  const board = path.resolve(projectRoot, BOARD_FILE);
   return path.resolve(target) === board ? null : PROJECT_CHAT_EDIT_REFUSAL;
 }
 
