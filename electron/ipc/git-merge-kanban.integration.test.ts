@@ -276,3 +276,21 @@ it('still refuses to merge with staged board changes', async () => {
   );
   expect(board(root)).toBe(LOCAL);
 });
+
+it('treats a deleted board as the user’s own change, not an edit to set aside', async () => {
+  const root = repo();
+  run(root, ['checkout', 'task/a']);
+  fs.writeFileSync(path.join(root, 'feature.txt'), 'work\n');
+  run(root, ['add', '.']);
+  run(root, ['commit', '-m', 'work']);
+  run(root, ['checkout', 'main']);
+  fs.rmSync(path.join(root, 'KANBAN.md'));
+  await expect(mergeTask(root, 'task/a', true, 'Squash', false, 'main')).rejects.toThrow(
+    /uncommitted changes/,
+  );
+  // Allowed to, the merge sets the deletion aside with any other change.
+  await mergeTask(root, 'task/a', true, 'Squash', false, 'main', undefined, undefined, true);
+  expect(fs.existsSync(path.join(root, 'feature.txt'))).toBe(true);
+  expect(fs.existsSync(path.join(root, 'KANBAN.md'))).toBe(false);
+  expect(run(root, ['status', '--porcelain']).trim()).toBe('D KANBAN.md');
+});

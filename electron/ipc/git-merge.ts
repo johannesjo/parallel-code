@@ -62,11 +62,12 @@ async function computeBranchDiffStats(
 
 /**
  * Unstaged edits to the project's Kanban board, which the app makes as tasks
- * move: ` M KANBAN.md` or `?? KANBAN.md`. Staged or conflicted states are not
- * the app's doing and are left to block a merge like any other change.
+ * move: ` M KANBAN.md` or `?? KANBAN.md`. Staged or conflicted states, and a
+ * deleted board or one turned into a link, are not the app's doing and are
+ * left to block a merge like any other change.
  */
 function isUnstagedKanbanLine(line: string): boolean {
-  return (line[0] === ' ' || line[0] === '?') && line.slice(3) === KANBAN_FILE;
+  return (line.startsWith(' M ') || line.startsWith('?? ')) && line.slice(3) === KANBAN_FILE;
 }
 
 /** Uncommitted changes that block a merge: all of them except unstaged board edits. */

@@ -14,5 +14,8 @@ describe('merge clean-tree guard', () => {
     expect(blockingStatusLines('A  KANBAN.md\n')).toEqual(['A  KANBAN.md']);
     expect(blockingStatusLines('UU KANBAN.md\n')).toEqual(['UU KANBAN.md']);
     expect(blockingStatusLines('R  a.md -> KANBAN.md\n')).toEqual(['R  a.md -> KANBAN.md']);
+    // The app never deletes the board or replaces it with a link.
+    expect(blockingStatusLines(' D KANBAN.md\n')).toEqual([' D KANBAN.md']);
+    expect(blockingStatusLines(' T KANBAN.md\n')).toEqual([' T KANBAN.md']);
   });
 });
