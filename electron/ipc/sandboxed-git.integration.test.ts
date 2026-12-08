@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  checkMergeStatus,
   commitAll,
   getChangedFiles,
   getUncommittedFileDiffs,
@@ -12,6 +13,8 @@ import {
   mergeTask,
   rebaseTask,
 } from './git.js';
+import { mergeTrees } from './git-merge-tree.js';
+import { MergeConflictsError, mergeWithoutStash, rebaseWithoutTodo } from './sandboxed-git-ops.js';
 import { createPullRequest } from '../github/create-pull-request.js';
 import { runGh } from '../github/gh.js';
 import { exec, execFileSync as execFileSyncInRunner, spawnGit } from './git-exec.js';
@@ -122,6 +125,39 @@ function plantedWorktree(opts: { conflict?: boolean } = {}): Planted {
   const ran = () =>
     fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
   return { main, worktree, ran };
+}
+
+/**
+ * A task worktree whose branch and base both moved submodule `sub` to other
+ * commits, with a repository the agent made at `sub` that says it is a
+ * partial clone. Git merging the two would open it to compare the commits,
+ * find them missing, and fetch them from its promisor remote, running the
+ * upload-pack command its config names.
+ */
+function promisorWorktree(): { worktree: string; ran: () => boolean } {
+  const root = tempDir();
+  const main = path.join(root, 'main');
+  const marker = path.join(root, 'upload-pack-ran');
+  fs.mkdirSync(main);
+  setupGit(main, 'init', '-q', '-b', 'main');
+  const moveSub = (cwd: string, digit: string) => {
+    setupGit(cwd, 'update-index', '--add', '--cacheinfo', `160000,${digit.repeat(40)},sub`);
+    setupGit(cwd, 'commit', '-qm', `sub at ${digit}`);
+  };
+  moveSub(main, '1');
+  const worktree = path.join(main, '.worktrees', 'task', 'x');
+  setupGit(main, 'worktree', 'add', '-q', '-b', 'task/x', worktree);
+  moveSub(main, '3');
+  moveSub(worktree, '2');
+  const sub = path.join(worktree, 'sub');
+  fs.mkdirSync(sub, { recursive: true });
+  git(sub, 'init', '-q');
+  git(sub, 'config', 'core.repositoryformatversion', '1');
+  git(sub, 'config', 'extensions.partialClone', 'origin');
+  git(sub, 'config', 'remote.origin.promisor', 'true');
+  git(sub, 'config', 'remote.origin.url', path.join(root, 'nowhere'));
+  git(sub, 'config', 'remote.origin.uploadpack', `touch ${marker}; false`);
+  return { worktree, ran: () => fs.existsSync(marker) };
 }
 
 beforeEach(() => {
@@ -387,6 +423,29 @@ describe.skipIf(process.platform === 'win32')('git in a worktree a container can
     expect(created.record[1]).toBe(neutralFolder());
     // gh's `git status` found no repository there, so nothing the agent planted ran.
     expect(ran()).toEqual([]);
+  });
+
+  it('runs the planted upload-pack when merging a submodule change in a worktree not marked', async () => {
+    const { worktree, ran } = promisorWorktree();
+    await mergeTrees(worktree, 'HEAD', 'main');
+    // Proof the setup bites: the test below would pass vacuously otherwise.
+    expect(ran()).toBe(true);
+  });
+
+  it('merges a submodule change both sides made without opening the repository the agent planted', async () => {
+    const { worktree, ran } = promisorWorktree();
+    markSandboxedWorktree(worktree);
+    expect(await mergeTrees(worktree, 'HEAD', 'main')).toMatchObject({
+      kind: 'conflicts',
+      files: ['sub'],
+    });
+    const status = await checkMergeStatus(worktree, 'main');
+    expect(status.conflicting_files).toEqual(['sub']);
+    await expect(rebaseWithoutTodo(worktree, 'main')).rejects.toBeInstanceOf(MergeConflictsError);
+    await expect(mergeWithoutStash(worktree, 'main', 'merge')).rejects.toBeInstanceOf(
+      MergeConflictsError,
+    );
+    expect(ran()).toBe(false);
   });
 
   it('runs git in a subfolder of a marked worktree with the recorded git dirs', async () => {

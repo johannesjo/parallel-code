@@ -106,10 +106,12 @@ const SAFE_STASH = new Set(['list', 'show']);
  * Why a command must not run in a marked folder, or null. These run git
  * inside a submodule however it is configured: `add`, `stash`, `merge` (which
  * stashes first), an autostash, `rm` and `mv` of a submodule, submodule
- * recursion. Or they act on state in the worktree's git dir, which a sub-task's
- * agent can write: a rebase reads its todo list back from there to run it, and
- * a resumed sequencer its state. `sandboxed-git-ops.ts` has the replacements
- * the app uses there.
+ * recursion. A merge in the work tree (cherry-pick, revert, `am --3way`,
+ * `checkout --merge`) opens the repository at a submodule's path when both
+ * sides changed the submodule. Or they act on state in the worktree's git dir,
+ * which a sub-task's agent can write: a rebase reads its todo list back from
+ * there to run it, and a resumed sequencer its state. `sandboxed-git-ops.ts`
+ * has the replacements the app uses there.
  */
 function refusal(subcommand: string, options: readonly string[]): string | null {
   const has = (...flags: string[]) => options.some((o) => flags.includes(o));
@@ -139,9 +141,17 @@ function refusal(subcommand: string, options: readonly string[]): string | null 
       return '`git rebase` runs the todo list it reads back from the git dir, which the agent can write';
     case 'cherry-pick':
     case 'revert':
+      return `\`git ${subcommand}\` merges, and merging a change to a submodule opens the repository at its path, which the agent can make`;
     case 'am':
-      return has('--abort', '--continue', '--skip')
-        ? `\`git ${subcommand}\` would resume state in the git dir, which the agent can write`
+      if (has('--abort', '--continue', '--skip'))
+        return '`git am` would resume state in the git dir, which the agent can write';
+      return has('-3', '--3way')
+        ? '`git am --3way` merges, and merging a change to a submodule opens the repository at its path, which the agent can make'
+        : null;
+    case 'checkout':
+    case 'switch':
+      return has('-m', '--merge')
+        ? `\`git ${subcommand} --merge\` merges, and merging a change to a submodule opens the repository at its path, which the agent can make`
         : null;
     default:
       return null;
@@ -564,9 +574,15 @@ export function sandboxedGitRun(args: string[], cwd: string | undefined): Sandbo
   }
   // Last before the command, so they win over any the caller set.
   const settings = SANDBOXED_GIT_CONFIG.flatMap((setting) => ['-c', setting]);
+  // merge-tree reads no work tree, but to merge a change both sides made to a
+  // submodule it opens the repository at the submodule's path there, which the
+  // agent can make: one that says it is a partial clone fetches the commits it
+  // lacks by running the command its config names. In an empty folder it finds
+  // none, and reports the submodule as a conflict.
+  const workTree = name === 'merge-tree' ? neutralFolder() : git.workTree;
   return {
     args: [...args.slice(0, subcommand), ...settings, name, ...options, ...operands],
-    env: { GIT_DIR: git.gitDir, GIT_COMMON_DIR: git.commonDir, GIT_WORK_TREE: git.workTree },
+    env: { GIT_DIR: git.gitDir, GIT_COMMON_DIR: git.commonDir, GIT_WORK_TREE: workTree },
   };
 }
 
