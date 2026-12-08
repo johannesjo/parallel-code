@@ -273,6 +273,30 @@ describe('check cards that run by themselves', () => {
     },
   );
 
+  // Tasks of their own, which no earlier run left state for.
+  const dockerTask = (id: string, over: Partial<Task>) =>
+    setStore('tasks', id, { ...(store.tasks.t1 as Task), id, cards: {}, ...over });
+
+  it('never run by themselves in a Docker task, though Run still works', async () => {
+    passed();
+    withTrigger('after-turn');
+    dockerTask('d1', { dockerMode: true });
+    await runFinishCheckCards('d1');
+    await runAfterTurnCheckCards('d1', DIFF);
+    expect(ran()).toBe(false);
+    await runCheckCard('d1', CARD.id);
+    expect(ran()).toBe(true);
+  });
+
+  it('never run by themselves in a sub-task of a Docker coordinator', async () => {
+    passed();
+    withTrigger('finish');
+    dockerTask('c1', { dockerMode: true });
+    dockerTask('s1', { coordinatedBy: 'c1' });
+    await runFinishCheckCards('s1');
+    expect(ran()).toBe(false);
+  });
+
   it('leave a run that is already going alone', async () => {
     withTrigger('finish');
     let finish: (value: CardCheckResult) => void = () => undefined;

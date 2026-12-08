@@ -214,6 +214,10 @@ export function CardSourceFields(props: DraftProps) {
                 <For each={CHECK_TRIGGERS}>{(t) => <option value={t.id}>{t.label}</option>}</For>
               </select>
             </label>
+            <p class="card-editor-hint">
+              In a Docker task it runs only on demand: it runs on this computer, on files the agent
+              wrote.
+            </p>
             <Show when={check().mode === 'json'}>
               <p class="card-editor-hint">
                 The command writes one JSON object, keyed by slot id, to the file named by

@@ -18,6 +18,7 @@ import { getTaskChecks } from './check-suite-state';
 import { storeCardRun } from './card-values';
 import { enabledCards } from './cards';
 import { store } from './core';
+import { runsInDocker } from './docker-task';
 import { isLiveTask, noteCodeFingerprint, readTaskDiff } from './task-diff';
 import { areTaskAgentsSettled } from './taskStatus';
 import type { Task } from './types';
@@ -142,7 +143,9 @@ export async function runCheckCard(
 /**
  * Runs a card's check unless a run is going or its last result was made from
  * this diff and nothing changed under it: checks can take minutes, so an
- * automatic run repeats none of that work.
+ * automatic run repeats none of that work. Never in a Docker task: the check
+ * runs on this computer, on files the task's agent wrote, so it runs there
+ * only when asked, as the check suite's checks do.
  */
 async function runUnlessCurrent(
   taskId: string,
@@ -153,7 +156,8 @@ async function runUnlessCurrent(
   const task = store.tasks[taskId];
   const card = store.cardDefinitions.find((entry) => entry.id === cardId);
   const check = cardCheck(taskId, cardId);
-  if (!isLiveTask(task) || !card || !check || getCheckCardRun(taskId, cardId).running) return;
+  if (!isLiveTask(task) || runsInDocker(task) || !card || !check) return;
+  if (getCheckCardRun(taskId, cardId).running) return;
   const diff = rawDiff ?? (await readTaskDiff(task));
   if (diff === undefined || (trigger === 'after-turn' && !areTaskAgentsSettled(taskId))) return;
   const run = getCheckCardRun(taskId, cardId);
