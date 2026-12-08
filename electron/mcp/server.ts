@@ -16,7 +16,11 @@ import { parseCardPublishRequest } from '../shared/card-publish.js';
 import { parseCardConfigChange } from '../shared/card-config.js';
 import { parsePrDraft } from '../shared/pr-draft.js';
 import { parseFinishItems } from '../shared/finish-items.js';
-import { parseMemoryProposal } from '../shared/memory.js';
+import {
+  parseMemoryProposal,
+  parseMemoryReadInput,
+  selectMemoryEntries,
+} from '../shared/memory.js';
 import { parseTaskSuggestionRequest } from '../shared/task-suggestion.js';
 import { parseVisualizationOffer } from '../shared/visualization.js';
 import { parseFinishRequest } from '../shared/finish-request.js';
@@ -277,8 +281,16 @@ export async function handleMCPToolCall(
       }
       case 'memory_read': {
         if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const { ids } = parseMemoryReadInput(params);
         const result = await client.readMemory(taskId);
-        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(selectMemoryEntries(result.entries, ids), null, 2),
+            },
+          ],
+        };
       }
       case 'memory_propose': {
         if (!taskId) throw new Error('A task-scoped MCP session is required.');

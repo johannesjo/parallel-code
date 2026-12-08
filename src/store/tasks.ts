@@ -1027,7 +1027,10 @@ export async function sendPrompt(
   // The task's first prompt carries the project memory after the request. Only the
   // agent sees it: initialPrompt, the prompt history and the task name keep `text`.
   if (isFirstTaskPrompt) {
-    const memory = await memoryForFirstPrompt(taskId);
+    // canvasTools: the session got the app's MCP server, memory_read included.
+    const memory = await memoryForFirstPrompt(taskId, {
+      tools: store.agents[agentId]?.canvasTools === true,
+    });
     options.signal?.throwIfAborted();
     // The task may have closed, or its agent exited, while the memory was read.
     assertTaskCanReceiveInput(taskId, agentId);

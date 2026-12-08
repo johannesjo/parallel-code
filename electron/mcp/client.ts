@@ -12,7 +12,7 @@ import type { GitHubCustomList } from '../shared/github-list.js';
 import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
 import type { VisualizationOffer, VisualizationOfferResult } from '../shared/visualization.js';
 import type { FinishRequestInput, FinishRequestResult } from '../shared/finish-request.js';
-import type { MemoryProposalInput } from '../shared/memory.js';
+import type { AgentMemoryEntry, MemoryProposalInput } from '../shared/memory.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
 import { randomUUID } from 'crypto';
@@ -292,8 +292,13 @@ export class MCPClient {
     return this.taskOwnerRequest('POST', `/api/github-lists/${encodeURIComponent(taskId)}`, list);
   }
 
-  async readMemory(taskId: string): Promise<unknown> {
-    return this.taskOwnerRequest('GET', `/api/memory/${encodeURIComponent(taskId)}`);
+  async readMemory(taskId: string): Promise<{ entries: AgentMemoryEntry[] }> {
+    const result = await this.taskOwnerRequest<{ entries?: unknown }>(
+      'GET',
+      `/api/memory/${encodeURIComponent(taskId)}`,
+    );
+    if (!Array.isArray(result?.entries)) throw new Error('The app sent no memory entries.');
+    return { entries: result.entries as AgentMemoryEntry[] };
   }
 
   async proposeMemory(taskId: string, input: MemoryProposalInput): Promise<unknown> {

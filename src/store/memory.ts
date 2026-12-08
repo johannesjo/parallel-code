@@ -4,11 +4,17 @@
 
 import { createSignal } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
-import { memoryPromptBlock, type MemoryEntry, type MemoryView } from '../../electron/shared/memory';
+import {
+  memoryPromptBlock,
+  parseRememberedNote,
+  type MemoryEntry,
+  type MemoryView,
+} from '../../electron/shared/memory';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { setStore, store } from './core';
+import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
 import { syncProjectWorktreeSettings } from './projects';
 
 // Bumped whenever the main process reports a change, so open views reload.
@@ -68,14 +74,17 @@ const MEMORY_PROMPT_TIMEOUT_MS = 5000;
  * The block to append to a task's first prompt: active entries that pass the
  * staleness check. Empty when the project turned it off, the task is a hidden
  * page agent, or nothing is active. A failure sends the prompt without it.
+ * `tools`: the session has the app's MCP tools, so a large memory can go as an
+ * index that `memory_read` expands (see `memoryPromptBlock`).
  */
 export async function memoryForFirstPrompt(
   taskId: string,
-  timeoutMs = MEMORY_PROMPT_TIMEOUT_MS,
+  options: { tools: boolean; timeoutMs?: number },
 ): Promise<string> {
   if (isHiddenAgentTaskId(taskId)) return '';
   const task = store.tasks[taskId];
   if (!task || !memoryInPrompts(task.projectId)) return '';
+  const timeoutMs = options.timeoutMs ?? MEMORY_PROMPT_TIMEOUT_MS;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const context = taskMemoryContext(taskId);
@@ -91,7 +100,7 @@ export async function memoryForFirstPrompt(
         timeoutMs,
       );
     });
-    return memoryPromptBlock(await Promise.race([read, late]));
+    return memoryPromptBlock(await Promise.race([read, late]), { tools: options.tools });
   } catch (err) {
     logWarn('memory', 'Sent the first prompt without project memory', {
       taskId,
@@ -107,6 +116,8 @@ export type MemoryChangeRequest =
   | {
       action: 'add';
       entry: { text: string; kind: string; summary?: string; supersedes?: string[] };
+      /** Adds nothing, returning null, when an active entry already says the same. */
+      ifNew?: boolean;
     }
   | {
       action: 'accept';
@@ -116,7 +127,9 @@ export type MemoryChangeRequest =
   | { action: 'edit'; id: string; edits: { text?: string; summary?: string; kind?: string } }
   | { action: 'dismiss'; id: string }
   | { action: 'archive'; id: string }
-  | { action: 'reconfirm'; id: string };
+  | { action: 'restore'; id: string }
+  | { action: 'reconfirm'; id: string }
+  | { action: 'remove'; id: string };
 
 /** Applies a review action; the main process reports the change back, which reloads views. */
 export async function changeMemory(
@@ -130,6 +143,51 @@ export async function changeMemory(
     projectPath: project.path,
     change,
   });
+}
+
+/** How long the notice of a remembered note stays up, so its Undo can be reached. */
+const REMEMBERED_NOTICE_MS = 8000;
+
+/**
+ * "Remember that…": a message the user sent by hand from one of the app's own
+ * prompt boxes that starts with "remember that" or "remember:" saves the rest
+ * of its first line to the task's project memory, active at once since the
+ * user wrote it. The message itself was sent as usual. A quiet notice offers
+ * Undo; a note the checks refuse, or a full memory, is reported and not saved.
+ */
+export async function rememberFromPrompt(taskId: string, sent: string): Promise<void> {
+  const note = parseRememberedNote(sent);
+  if (!note) return;
+  const task = store.tasks[taskId];
+  const project = task && store.projects.find((p) => p.id === task.projectId);
+  // A document workspace has no memory: the message was just a message there.
+  if (!project || project.kind === 'document') return;
+  try {
+    const entry = await changeMemory(project.id, {
+      action: 'add',
+      entry: { text: note.text, kind: note.kind },
+      ifNew: true,
+    });
+    if (!entry) {
+      showNotification('Already in project memory');
+      return;
+    }
+    showNotification(`Remembered as a ${note.kind}: ${entry.summary}`, {
+      durationMs: REMEMBERED_NOTICE_MS,
+      action: { label: 'Undo', run: () => void forgetRemembered(project.id, entry.id) },
+    });
+  } catch (err) {
+    showNotification(`Not remembered: ${errMessage(err)}`, { durationMs: NOTIFICATION_ERROR_MS });
+  }
+}
+
+async function forgetRemembered(projectId: string, entryId: string): Promise<void> {
+  try {
+    await changeMemory(projectId, { action: 'remove', id: entryId });
+    showNotification('Removed from project memory');
+  } catch (err) {
+    showNotification(`Could not undo: ${errMessage(err)}`, { durationMs: NOTIFICATION_ERROR_MS });
+  }
 }
 
 /**

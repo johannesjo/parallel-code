@@ -12,8 +12,14 @@ export const MEMORY_LIMITS = {
   citations: 5,
   citationPath: 300,
   supersedes: 5,
-  /** Active entries' text in total, in UTF-8 bytes. */
-  activeBytes: 8 * 1024,
+  /** Active entries' text in total, in UTF-8 bytes: what the memory may hold. */
+  activeBytes: 64 * 1024,
+  /** Entry text a first prompt carries in full; past it, see `memoryPromptBlock`. */
+  promptBytes: 8 * 1024,
+  /** The one-line index of the entries a first prompt does not carry in full. */
+  indexBytes: 8 * 1024,
+  /** Entries `memory_read` returns by id in one call. */
+  readIds: 50,
   pendingPerTask: 5,
   pendingPerProject: 30,
   /** A full proposal as JSON, with room for escaping. */
@@ -68,6 +74,16 @@ export type MemoryStaleness =
 
 export function isServed(staleness: MemoryStaleness | undefined): boolean {
   return staleness?.state !== 'removed' && staleness?.state !== 'unmerged';
+}
+
+/** An entry as `memory_read` gives it to an agent. */
+export interface AgentMemoryEntry {
+  id: string;
+  kind: string;
+  summary: string;
+  text: string;
+  citations?: string[];
+  note?: string;
 }
 
 /** What the Memory page reads: every entry, and the staleness of the active ones. */
@@ -194,17 +210,140 @@ export function activeMemoryBytes(entries: readonly MemoryEntry[]): number {
     .reduce((sum, entry) => sum + utf8Bytes(entry.text), 0);
 }
 
+/** What a first prompt's memory block reads of an entry. */
+export type PromptMemoryEntry = Pick<
+  MemoryEntry,
+  'id' | 'kind' | 'text' | 'summary' | 'createdAt' | 'acceptedAt'
+>;
+
+const PROMPT_INTRO =
+  'Project notes the user accepted earlier. They record decisions, constraints and facts from earlier tasks; the request above takes precedence where they differ.';
+
+const fullLine = (entry: PromptMemoryEntry) => `- (${entry.kind}) ${entry.text}`;
+const indexLine = (entry: PromptMemoryEntry) => `- (${entry.kind}) ${entry.summary} [${entry.id}]`;
+
+/** Most recently accepted or confirmed first; ties keep their order. */
+function newestFirst(entries: readonly PromptMemoryEntry[]): PromptMemoryEntry[] {
+  const time = (entry: PromptMemoryEntry) => Date.parse(entry.acceptedAt ?? entry.createdAt) || 0;
+  return [...entries].sort((a, b) => time(b) - time(a));
+}
+
+/** The entries, in order, whose text fits in `budget` bytes; one that does not is skipped. */
+function packText(entries: readonly PromptMemoryEntry[], budget: number): PromptMemoryEntry[] {
+  let used = 0;
+  return entries.filter((entry) => {
+    const bytes = utf8Bytes(entry.text);
+    if (used + bytes > budget) return false;
+    used += bytes;
+    return true;
+  });
+}
+
+/** The leading entries whose index lines fit in `budget` bytes: the newest, in order. */
+function leadingIndex(entries: readonly PromptMemoryEntry[], budget: number): PromptMemoryEntry[] {
+  let used = 0;
+  const listed: PromptMemoryEntry[] = [];
+  for (const entry of entries) {
+    used += utf8Bytes(indexLine(entry)) + 1;
+    if (used > budget) break;
+    listed.push(entry);
+  }
+  return listed;
+}
+
+const notes = (n: number) => `${n} ${n === 1 ? 'note' : 'notes'}`;
+
 /**
  * The block appended to a new task's first prompt, after the request, as the
  * canvas guidance is. Accepted entries are the user's own words, so they are
  * framed as the user's notes, not as untrusted text, and they never override
  * the request.
+ *
+ * Within `MEMORY_LIMITS.promptBytes` every entry goes in full. Past it, an agent
+ * with the app's tools (`tools`) gets the newest constraints in full and a line
+ * per other entry, which `memory_read` expands by id; one without them gets the
+ * constraints and then the other entries, newest first, as far as they fit.
  */
-export function memoryPromptBlock(entries: readonly Pick<MemoryEntry, 'kind' | 'text'>[]): string {
+export function memoryPromptBlock(
+  entries: readonly PromptMemoryEntry[],
+  options: { tools: boolean },
+): string {
   if (!entries.length) return '';
-  const lines = entries.map((entry) => `- (${entry.kind}) ${entry.text}`);
+  const total = entries.reduce((sum, entry) => sum + utf8Bytes(entry.text), 0);
+  if (total <= MEMORY_LIMITS.promptBytes)
+    return [PROMPT_INTRO, ...entries.map(fullLine)].join('\n');
+  const constraints = newestFirst(entries.filter((entry) => entry.kind === 'constraint'));
+  const others = newestFirst(entries.filter((entry) => entry.kind !== 'constraint'));
+  if (!options.tools) {
+    const full = packText([...constraints, ...others], MEMORY_LIMITS.promptBytes);
+    const left = entries.length - full.length;
+    return [
+      PROMPT_INTRO,
+      ...full.map(fullLine),
+      ...(left ? [`(${notes(left)} more left out to keep this short.)`] : []),
+    ].join('\n');
+  }
+  const full = packText(constraints, MEMORY_LIMITS.promptBytes);
+  const inFull = new Set(full.map((entry) => entry.id));
+  const rest = newestFirst(entries.filter((entry) => !inFull.has(entry.id)));
+  const listed = leadingIndex(rest, MEMORY_LIMITS.indexBytes);
+  const unlisted = rest.length - listed.length;
   return [
-    'Project notes the user accepted earlier. They record decisions, constraints and facts from earlier tasks; the request above takes precedence where they differ.',
-    ...lines,
+    PROMPT_INTRO,
+    ...full.map(fullLine),
+    'More notes, one line each, newest first. When one bears on your work, read its full text with memory_read, passing its id in ids:',
+    ...listed.map(indexLine),
+    ...(unlisted
+      ? [`- …and ${notes(unlisted)} older; memory_read without ids returns every note.`]
+      : []),
   ].join('\n');
+}
+
+/** Validates `memory_read`'s input: optional ids of entries to return in full. */
+export function parseMemoryReadInput(input: unknown): { ids?: string[] } {
+  if (input === undefined || input === null) return {};
+  if (typeof input !== 'object' || Array.isArray(input))
+    throw new Error('memory_read takes an object.');
+  const raw = (input as Record<string, unknown>).ids;
+  if (raw === undefined) return {};
+  if (!Array.isArray(raw)) throw new Error('ids must be an array.');
+  if (raw.length > MEMORY_LIMITS.readIds)
+    throw new Error(`ids must name at most ${MEMORY_LIMITS.readIds} entries.`);
+  return { ids: [...new Set(raw.map((id) => validateMemoryEntryId(id, 'ids')))] };
+}
+
+/**
+ * Narrows what `memory_read` returns to the entries asked for by id. Only the
+ * task's own served entries are looked in, so an id from another project, or
+ * of an entry that is withheld, proposed or archived, reads as not found.
+ */
+export function selectMemoryEntries<T extends { id: string }>(
+  entries: readonly T[],
+  ids: readonly string[] | undefined,
+): { entries: T[]; notFound?: string[] } {
+  if (!ids) return { entries: [...entries] };
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const found = ids.flatMap((id) => byId.get(id) ?? []);
+  const notFound = ids.filter((id) => !byId.has(id));
+  return { entries: found, ...(notFound.length > 0 && { notFound }) };
+}
+
+/** A note the user wrote in a prompt: "remember that …" or "remember: …". */
+export interface RememberedNote {
+  text: string;
+  kind: 'constraint' | 'fact';
+}
+
+const REMEMBER = /^\s*remember(?:\s+that\b[ \t]*:?|[ \t]*:)[ \t]*([^\r\n]*)/i;
+const RULE_WORDS = /\b(?:always|never|must|mustn't|do not|don't|only)\b/i;
+
+/**
+ * The note in a message that starts with "remember that" or "remember:": the
+ * rest of its first line, a constraint when it states a rule, else a fact.
+ * Null for any other message. The text is checked as any entry is when saved.
+ */
+export function parseRememberedNote(message: string): RememberedNote | null {
+  const text = REMEMBER.exec(message)?.[1]?.trim();
+  if (!text) return null;
+  return { text, kind: RULE_WORDS.test(text) ? 'constraint' : 'fact' };
 }
