@@ -23,6 +23,7 @@ import {
   invalidateDiffBaseCache,
 } from './git-diff-base.js';
 import { getBranchWorktreePath, removeWorktree, withWorktreeLock } from './git-worktree.js';
+import { utf8Text } from './utf8-text.js';
 import {
   baseUpstreamDivergence,
   conflictSourcesNote,
@@ -794,21 +795,21 @@ export function pushTask(
 
     const send = (msg: string) => notify(`channel:${channelId}`, msg);
 
-    proc.stdout?.on('data', (chunk: Buffer) => {
-      send(chunk.toString('utf8'));
-    });
+    proc.stdout?.on('data', utf8Text(send));
 
     // Only the last line is used for error messages — cap the buffer to avoid
     // unbounded growth from verbose git push output (progress, LFS, etc.).
     let stderrBuf = '';
-    proc.stderr?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
-      stderrBuf += text;
-      if (stderrBuf.length > STDERR_CAP) {
-        stderrBuf = stderrBuf.slice(-STDERR_CAP);
-      }
-      send(text);
-    });
+    proc.stderr?.on(
+      'data',
+      utf8Text((text) => {
+        stderrBuf += text;
+        if (stderrBuf.length > STDERR_CAP) {
+          stderrBuf = stderrBuf.slice(-STDERR_CAP);
+        }
+        send(text);
+      }),
+    );
 
     let settled = false;
     proc.on('close', (code, signal) => {

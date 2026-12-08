@@ -5,6 +5,7 @@ import { join } from 'path';
 import type { BrowserWindow } from 'electron';
 import { validateCommand, ENV_BLOCK_LIST } from './pty.js';
 import { loadEnvFile } from './env-file.js';
+import { utf8Text } from './utf8-text.js';
 import { projectAgentEnv } from './project-env.js';
 import { warn as logWarn } from '../log.js';
 import { defaultCodexEffort, defaultCodexModel, listCodexModels } from './codex-models.js';
@@ -212,13 +213,15 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
     askCodeTimeoutMs(args.purpose),
   );
 
-  proc.stdout?.on('data', (chunk: Buffer) => {
-    send({ type: 'chunk', text: chunk.toString('utf8') });
-  });
+  proc.stdout?.on(
+    'data',
+    utf8Text((text) => send({ type: 'chunk', text })),
+  );
 
-  proc.stderr?.on('data', (chunk: Buffer) => {
-    send({ type: 'error', text: chunk.toString('utf8') });
-  });
+  proc.stderr?.on(
+    'data',
+    utf8Text((text) => send({ type: 'error', text })),
+  );
 
   proc.on('close', (code) => {
     session.cleanup();
@@ -347,13 +350,17 @@ function askAboutCodeCodex(args: AskCodeRequest, send: (msg: unknown) => void): 
   );
   const parser = new CodexJsonl();
 
-  proc.stdout?.on('data', (chunk: Buffer) => {
-    for (const message of parser.push(chunk.toString('utf8'))) send(message);
-  });
+  proc.stdout?.on(
+    'data',
+    utf8Text((text) => {
+      for (const message of parser.push(text)) send(message);
+    }),
+  );
 
-  proc.stderr?.on('data', (chunk: Buffer) => {
-    send({ type: 'error', text: chunk.toString('utf8') });
-  });
+  proc.stderr?.on(
+    'data',
+    utf8Text((text) => send({ type: 'error', text })),
+  );
 
   proc.on('close', (code) => {
     for (const message of parser.flush()) send(message);

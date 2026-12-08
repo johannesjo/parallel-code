@@ -3,6 +3,7 @@ import { existsSync } from 'fs';
 import { promisify } from 'util';
 import { resolveUserShell } from '../user-shell.js';
 import { buildScriptInvocation } from './worktree-scripts.js';
+import { utf8Text } from './utf8-text.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
 import { HELD_RUN_MESSAGE, pendingVerificationRun } from '../shared/verification-run.js';
 import type { VerificationRun, VerificationRunStatus } from './shared-types.js';
@@ -236,13 +237,13 @@ function watchCommand(
       signal.removeEventListener('abort', onAbort);
       resolve({ ...reason, exitCode, outputTail });
     };
-    const onChunk = (buf: Buffer) => {
-      const text = stripAnsi(buf.toString('utf8'));
+    const onChunk = (chunk: string) => {
+      const text = stripAnsi(chunk);
       outputTail = appendTail(outputTail, text);
       request.onOutput?.(text);
     };
-    child.stdout?.on('data', onChunk);
-    child.stderr?.on('data', onChunk);
+    child.stdout?.on('data', utf8Text(onChunk));
+    child.stderr?.on('data', utf8Text(onChunk));
     if (signal.aborted) onAbort();
     else signal.addEventListener('abort', onAbort, { once: true });
     child.on('error', (err) => finish(null, { status: 'error', message: err.message }));

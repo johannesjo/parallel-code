@@ -47,6 +47,7 @@ import {
   startSessionRecording,
 } from '../agent-hooks/session-recorder.js';
 import { debug as logDebug, warn as logWarn } from '../log.js';
+import { utf8Text } from './utf8-text.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1931,8 +1932,8 @@ export function buildDockerImage(
       },
     );
 
-    proc.stdout?.on('data', (chunk: Buffer) => send(chunk.toString('utf8')));
-    proc.stderr?.on('data', (chunk: Buffer) => send(chunk.toString('utf8')));
+    proc.stdout?.on('data', utf8Text(send));
+    proc.stderr?.on('data', utf8Text(send));
 
     proc.on('error', (err) => {
       finish({ ok: false, error: err.message });

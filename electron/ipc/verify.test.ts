@@ -62,6 +62,20 @@ describe('verification runner', () => {
     expect(run.finishedAt).not.toBeNull();
   });
 
+  it('keeps a character whole when the output splits it between two writes', async () => {
+    const chunks: string[] = [];
+    const run = await runner().start({
+      key: 'utf8',
+      worktreePath: tmpDir(),
+      // é is the two bytes \303\251: the pause has them arrive as two chunks.
+      command: "printf 'caf\\303'; sleep 0.2; printf '\\251\\n'",
+      onOutput: (chunk) => chunks.push(chunk),
+    });
+
+    expect(chunks.join('')).toBe('café\n');
+    expect(run.outputTail).toContain('café');
+  });
+
   it('runs a low-priority command, and the processes it forks, at a lower priority', async () => {
     const base = os.getPriority();
     const run = await runner().start({

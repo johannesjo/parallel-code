@@ -315,6 +315,31 @@ describe('Claude code Q&A model', () => {
   });
 });
 
+describe('Claude code Q&A output', () => {
+  it('keeps every character whole, however the output is cut into chunks', () => {
+    const proc = mockProc();
+    const send = vi.fn();
+    const win = { isDestroyed: () => false, webContents: { send } } as unknown as BrowserWindow;
+    askAboutCode(win, {
+      requestId: 'claude-utf8',
+      channelId: 'test',
+      prompt: 'Explain this code',
+      cwd: '/tmp',
+      provider: 'claude',
+    });
+    try {
+      const answer = Buffer.from('Ça marche — 日本語 👍');
+      for (let i = 0; i < answer.length; i++) proc.stdout.emit('data', answer.subarray(i, i + 1));
+      const chunks = send.mock.calls
+        .map(([, message]) => message)
+        .filter((message) => message.type === 'chunk');
+      expect(chunks.map((message) => message.text).join('')).toBe('Ça marche — 日本語 👍');
+    } finally {
+      cancelAskAboutCode('claude-utf8');
+    }
+  });
+});
+
 describe('askCodeEnv', () => {
   afterEach(() => {
     setProjectAgentEnv('project-1', {});
@@ -448,6 +473,19 @@ describe('Codex code Q&A', () => {
       { type: 'chunk', text: 'second half' },
       { type: 'error', text: 'rate limited' },
       { type: 'done', exitCode: 0 },
+    ]);
+  });
+
+  it('keeps a character whole when the output splits it between two chunks', () => {
+    const { proc, send } = start();
+    const line = Buffer.from(
+      '{"type":"item.completed","item":{"type":"agent_message","text":"café"}}\n',
+    );
+    const cut = line.indexOf(Buffer.from('é')) + 1;
+    proc.stdout.emit('data', line.subarray(0, cut));
+    proc.stdout.emit('data', line.subarray(cut));
+    expect(send.mock.calls.map(([, message]) => message)).toEqual([
+      { type: 'chunk', text: 'café' },
     ]);
   });
 
