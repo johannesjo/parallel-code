@@ -396,7 +396,7 @@ export function FinishDialog(props: FinishDialogProps) {
 
   // Screens of a change with no commits would show nothing; a past capture stays reachable.
   const screensShown = () =>
-    (canCaptureScreens() && !tourDisabled()) || !!taskScreens(props.task.id);
+    (canCaptureScreens(props.task) && !tourDisabled()) || !!taskScreens(props.task.id);
   const retroBox = () => (
     <RetroButton
       task={props.task}
