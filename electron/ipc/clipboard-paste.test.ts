@@ -61,13 +61,25 @@ describe('resolveClipboardPaste', () => {
 
     expect(result).toEqual({
       kind: 'image',
-      path: expect.stringMatching(/parallel-code-clipboard\.png$/),
+      path: expect.stringMatching(/parallel-code-clipboard-[\w-]+\.png$/),
     });
     expect(createFromBuffer).toHaveBeenCalledWith(Buffer.from([1, 2]));
-    expect(writeFile).toHaveBeenCalledWith(
-      expect.stringMatching(/parallel-code-clipboard\.png$/),
-      png,
-    );
+    expect(writeFile).toHaveBeenCalledWith(result.kind === 'image' && result.path, png, {
+      flag: 'wx',
+    });
+  });
+
+  // An agent reads the path when it gets to it: by then the next paste may have happened.
+  it('gives each pasted image a file of its own', async () => {
+    createFromBuffer.mockReturnValue({ isEmpty: () => false, toPNG: () => Buffer.from('png') });
+    read.mockResolvedValue([item({ 'image/png': 'png' })]);
+
+    const first = await resolveClipboardPaste();
+    const second = await resolveClipboardPaste();
+
+    expect(first.kind === 'image' && second.kind === 'image').toBe(true);
+    expect(first).not.toEqual(second);
+    expect(new Set(writeFile.mock.calls.map((call: unknown[]) => call[0])).size).toBe(2);
   });
 
   it('returns text when there is no file and the image is undecodable', async () => {
