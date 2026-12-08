@@ -179,6 +179,42 @@ describe('document workspace lifecycle', () => {
     }
   });
 
+  it('refuses a document worktree path that links back into the checkout', async () => {
+    const linkedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-link-'));
+    try {
+      git(linkedRoot, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(linkedRoot, 'spec.md'), DOC);
+      // Committed in the document worktree's place, aimed at the checkout itself.
+      fs.mkdirSync(path.join(linkedRoot, '.worktrees'));
+      fs.symlinkSync('..', path.join(linkedRoot, '.worktrees', 'parallel-doc-main'));
+      git(linkedRoot, 'add', '-f', '.');
+      git(linkedRoot, 'commit', '-q', '-m', 'initial');
+      fs.writeFileSync(path.join(linkedRoot, 'unsaved.txt'), 'precious\n');
+
+      await expect(
+        dispatchDocumentRun(win, {
+          projectRoot: linkedRoot,
+          documentPath: 'spec.md',
+          instruction: 'Revise the passage.',
+          scope: { wholeDocument: true },
+          candidates: [
+            {
+              id: 'main',
+              label: 'A',
+              agentId: 'claude-code',
+              agentName: 'Fake Claude',
+              command: fakeAgent,
+              isMain: true,
+            },
+          ],
+        }),
+      ).rejects.toThrow("is not this repository's document worktree");
+      expect(fs.readFileSync(path.join(linkedRoot, 'unsaved.txt'), 'utf8')).toBe('precious\n');
+    } finally {
+      fs.rmSync(linkedRoot, { recursive: true, force: true });
+    }
+  });
+
   it('lists the markdown a ready repository offers', async () => {
     expect(await inspectDocumentFolder(root)).toMatchObject({
       isRepo: true,

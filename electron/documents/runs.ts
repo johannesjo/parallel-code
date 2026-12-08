@@ -22,6 +22,7 @@ import {
   parseStatusV2,
   removeWorktree,
 } from '../ipc/git.js';
+import { parseWorktreeList, safeRealpath } from '../ipc/git-worktree.js';
 import { git, gitCommit, gitOk } from './git.js';
 import { buildHeadlessLaunch, createHeadlessParser } from './agents.js';
 import { buildDocumentPrompt, parseDocumentRationale, type MergeCandidateInput } from './prompt.js';
@@ -691,6 +692,11 @@ async function prepareMainWorktree(
     await git(projectRoot, ['worktree', 'add', '-b', branch, worktreePath, baseSha]);
     return worktreePath;
   }
+  if (!(await isDocumentWorktree(projectRoot, worktreePath))) {
+    throw new Error(
+      `${MAIN_WORKTREE_DIR} is not this repository's document worktree. Remove it and try again.`,
+    );
+  }
   const previous = await currentBranch(worktreePath);
   await git(worktreePath, ['reset', '--hard', '-q']);
   await git(worktreePath, ['clean', '-fdq']);
@@ -704,6 +710,30 @@ async function prepareMainWorktree(
     }
   }
   return worktreePath;
+}
+
+/**
+ * Whether Git records `worktreePath` as one of this repository's linked
+ * worktrees, and the document one. The reset and clean that reuse it discard
+ * work, and a link committed in its place could aim them at the main checkout,
+ * a task's worktree or another repository.
+ */
+async function isDocumentWorktree(projectRoot: string, worktreePath: string): Promise<boolean> {
+  const real = safeRealpath(worktreePath);
+  const listed = parseWorktreeList(await git(projectRoot, ['worktree', 'list', '--porcelain']));
+  // The first entry is the main checkout.
+  const entry = listed.slice(1).find((item) => safeRealpath(item.path) === real);
+  if (!entry) return false;
+  const throughLink = [path.dirname(worktreePath), worktreePath].some((p) => {
+    try {
+      return fs.lstatSync(p).isSymbolicLink();
+    } catch {
+      return false;
+    }
+  });
+  // A `.worktrees` the user moved to another disk is fine, but only for a worktree
+  // on a document branch: anything else reached through a link is someone else's.
+  return !throughLink || (entry.branchName !== null && BRANCH_RE.test(entry.branchName));
 }
 
 async function prepareAlternateWorktree(
