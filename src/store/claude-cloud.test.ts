@@ -203,7 +203,7 @@ describe('committing for a handoff', () => {
 
   it('commits nothing when the agent already committed everything', async () => {
     gitFacts({});
-    expect(await commitForCloudHandoff(setup({ task: { worktreePath: '/wt' } }))).toBe(false);
+    expect(await commitForCloudHandoff(setup({ task: { worktreePath: '/wt' } }), [])).toBe(false);
     expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
   });
 
@@ -213,8 +213,34 @@ describe('committing for a handoff', () => {
         ? Promise.reject(new Error('husky - pre-commit hook exited with code 1'))
         : Promise.resolve([{ path: 'a.ts', status: 'M' }]),
     );
-    await expect(commitForCloudHandoff(setup({}))).rejects.toThrow(
+    await expect(commitForCloudHandoff(setup({}), [])).rejects.toThrow(
       'pre-commit hook exited with code 1. Commit the changes yourself, or untick the commit',
+    );
+  });
+
+  it('never commits a new file the user was not shown', async () => {
+    const task = setup({ task: { worktreePath: '/wt' } });
+    invoke.mockImplementation((channel: string) =>
+      Promise.resolve(
+        channel === IPC.GetUncommittedChangedFiles
+          ? [
+              { path: 'a.ts', status: 'M' },
+              { path: 'seen.md', status: '?' },
+              { path: '.env.local', status: '?' },
+            ]
+          : [],
+      ),
+    );
+
+    await expect(commitForCloudHandoff(task, ['seen.md'])).rejects.toThrow(
+      'New file .env.local appeared since this opened',
+    );
+    expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
+
+    expect(await commitForCloudHandoff(task, ['seen.md', '.env.local'])).toBe(true);
+    expect(invoke).toHaveBeenCalledWith(
+      IPC.CommitAll,
+      expect.objectContaining({ worktreePath: '/wt' }),
     );
   });
 });
@@ -279,6 +305,20 @@ describe('cloud handoff from a phone', () => {
       IPC.CommitAll,
       expect.objectContaining({ worktreePath: '/wt' }),
     );
+  });
+
+  it('never commits a new file that appeared after the phone was shown the handoff', async () => {
+    setup({ task: { gitIsolation: 'worktree', worktreePath: '/wt' } });
+    gitFacts({ uncommitted: ['a.ts'] });
+    await cloudHandoffForMobile('task-1');
+    gitFacts({ uncommitted: ['a.ts', 'new-secret.env'] });
+
+    await expect(
+      startCloudHandoffFromMobile('task-1', { prompt: 'Go', push: true, commit: true }),
+    ).rejects.toThrow('New file new-secret.env appeared since this opened');
+    expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
+    expect(pushTask).not.toHaveBeenCalled();
+    expect(spawnProgramForTask).not.toHaveBeenCalled();
   });
 
   it('starts nothing when the commit is refused', async () => {

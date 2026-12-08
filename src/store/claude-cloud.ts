@@ -145,6 +145,8 @@ export interface CloudHandoffFacts {
   input: CloudHandoffInput;
   /** Changes not committed in the worktree, which a cloud clone from GitHub lacks. */
   uncommitted: UncommittedSummary;
+  /** Every untracked file shown, which is all a handoff's commit may add. */
+  untrackedPaths: string[];
 }
 
 /** Uncommitted changes, with a few paths to name in the dialog. */
@@ -209,6 +211,7 @@ export async function loadCloudHandoffFacts(task: Task): Promise<CloudHandoffFac
       })),
     },
     uncommitted: summarizeUncommitted(uncommitted),
+    untrackedPaths: uncommitted.filter((f) => f.status === '?').map((f) => f.path),
   };
 }
 
@@ -231,24 +234,46 @@ export function cloudHandoffPrompt(facts: CloudHandoffFacts, leftBehind: boolean
   });
 }
 
+/** Files that appeared since a handoff was shown: committing them would publish them unseen. */
+export class NewFilesSinceShownError extends Error {}
+
 /**
  * Commits every change in the worktree, untracked files included, so the cloud clone
  * gets them once pushed. Reads the worktree again first: the agent may have committed
- * since the dialog opened, and committing nothing would fail. The repository's own
- * commit hooks run, and may refuse it. Resolves whether a commit was made.
+ * since the dialog opened, and committing nothing would fail. Refuses when an untracked
+ * file appeared beyond `shownUntracked`, the ones the user saw, since the push would
+ * publish it unseen. The repository's own commit hooks run, and may refuse it.
+ * Resolves whether a commit was made.
  */
-export async function commitForCloudHandoff(task: Task): Promise<boolean> {
+export async function commitForCloudHandoff(
+  task: Task,
+  shownUntracked: readonly string[],
+): Promise<boolean> {
+  const failed = (err: unknown) =>
+    new Error(
+      `${errMessage(err)}. Commit the changes yourself, or untick the commit to leave them behind.`,
+    );
+  const current = await readUncommitted(task).catch((err: unknown) => {
+    throw failed(err);
+  });
+  if (current.length === 0) return false;
+  const shown = new Set(shownUntracked);
+  const appeared = current.filter((f) => f.status === '?' && !shown.has(f.path)).map((f) => f.path);
+  if (appeared.length > 0) {
+    const named = appeared.slice(0, NAMED_UNCOMMITTED_PATHS).join(', ');
+    const more = appeared.length > NAMED_UNCOMMITTED_PATHS ? ', …' : '';
+    throw new NewFilesSinceShownError(
+      `${appeared.length === 1 ? `New file ${named}` : `${appeared.length} new files (${named}${more})`} appeared since this opened. Look them over before a push publishes them.`,
+    );
+  }
   try {
-    if ((await readUncommitted(task)).length === 0) return false;
     await invoke(IPC.CommitAll, {
       worktreePath: task.worktreePath,
       message: CLOUD_HANDOFF_COMMIT_MESSAGE,
     });
     return true;
   } catch (err) {
-    throw new Error(
-      `${errMessage(err)}. Commit the changes yourself, or untick the commit to leave them behind.`,
-    );
+    throw failed(err);
   }
 }
 
@@ -262,6 +287,7 @@ export async function cloudHandoffForMobile(taskId: string): Promise<RemoteCloud
       reason: 'Only Claude Code tasks outside Docker can continue in the cloud.',
     };
   const facts = await loadCloudHandoffFacts(task);
+  shownToPhone.set(taskId, facts.untrackedPaths);
   const canPush = task.gitIsolation === 'worktree';
   const sessionId = bringBackCloudSessionId(task);
   const prompts = {
@@ -279,6 +305,9 @@ export async function cloudHandoffForMobile(taskId: string): Promise<RemoteCloud
     ...(sessionId && { sessionUrl: claudeSessionUrl(sessionId) }),
   };
 }
+
+/** The untracked files each task's phone handoff last showed, all its commit may add. */
+const shownToPhone = new Map<string, string[]>();
 
 /** Tasks whose phone handoff is under way, so a retry after a slow push starts no second session. */
 const handoffsInFlight = new Set<string>();
@@ -298,7 +327,7 @@ export async function startCloudHandoffFromMobile(
   handoffsInFlight.add(taskId);
   try {
     if (options.push && task.gitIsolation === 'worktree') {
-      if (options.commit) await commitForCloudHandoff(task);
+      if (options.commit) await commitForCloudHandoff(task, shownToPhone.get(taskId) ?? []);
       // Nobody reads the push output on the phone; the error message carries a failure.
       const channel = new Channel<string>();
       try {

@@ -196,6 +196,23 @@ describe('uncommitted changes', () => {
     expect(startCloudSession).toHaveBeenCalledTimes(1);
   });
 
+  it('stops for new files that appeared since it opened, and shows them unticked', async () => {
+    gitWithUncommitted();
+    openDialog();
+    await flush();
+    expect(checkbox('uncommitted')?.checked).toBe(true);
+    vi.mocked(pushTask).mockClear();
+    gitWithUncommitted([], undefined, true);
+    button('Start cloud session')?.click();
+    await flush();
+    expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
+    expect(pushTask).not.toHaveBeenCalled();
+    expect(startCloudSession).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('New file .env.local appeared since this opened');
+    expect(document.body.textContent).toContain('(src/a.ts, .env.local), 1 of them new first');
+    expect(checkbox('uncommitted')?.checked).toBe(false);
+  });
+
   it('leaves new files out unless the user ticks the commit', async () => {
     gitWithUncommitted([], undefined, true);
     openDialog();

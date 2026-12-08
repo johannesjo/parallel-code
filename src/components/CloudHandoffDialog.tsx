@@ -8,6 +8,7 @@ import {
   commitForCloudHandoff,
   commitsByDefault,
   loadCloudHandoffFacts,
+  NewFilesSinceShownError,
   startCloudSession,
 } from '../store/store';
 import { theme } from '../lib/theme';
@@ -100,9 +101,16 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
     if (commitsChanges()) {
       setCommitting(true);
       try {
-        await commitForCloudHandoff(props.task);
+        await commitForCloudHandoff(props.task, facts()?.untrackedPaths ?? []);
       } catch (err) {
         setCommitError(errMessage(err));
+        // Show the new files, with the commit unticked again as for any new files.
+        if (err instanceof NewFilesSinceShownError) {
+          const loaded = await loadCloudHandoffFacts(props.task);
+          if (mine !== attempt) return;
+          setCommit(commitsByDefault(loaded.uncommitted));
+          setFacts(loaded);
+        }
         return;
       } finally {
         setCommitting(false);

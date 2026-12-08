@@ -342,6 +342,7 @@ export {
   commitForCloudHandoff,
   commitsByDefault,
   loadCloudHandoffFacts,
+  NewFilesSinceShownError,
   startCloudSession,
 } from './claude-cloud';
 export { answerCardChange, waitingCardChanges } from './card-config';
