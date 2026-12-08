@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type {
   CanUseTool,
+  HookCallbackMatcher,
+  HookEvent,
   PermissionResult,
   PermissionUpdate,
   Query,
@@ -26,6 +28,10 @@ import {
 } from './describe.js';
 import { runShellCommand, type ShellRun } from './shell-command.js';
 import { appliedDiffs, proposedDiffs } from './claude-diffs.js';
+import {
+  PROJECT_CHAT_GUARD_MATCHER,
+  projectChatEditRefusal,
+} from '../agent-hooks/project-chat-guard.js';
 import { chatSettingSources, launchPermissionMode, settingsDefaultMode } from './settings-mode.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 
@@ -66,6 +72,29 @@ const contentText = (value: unknown): string =>
 
 /** How long a view switch waits for the CLI to finish shutting down. */
 const RELEASE_TIMEOUT_MS = 5000;
+
+/**
+ * Project chat's edit guard for the chat view. A PreToolUse hook, unlike canUseTool,
+ * also runs for edits the permission mode approves without asking.
+ */
+function projectChatGuardHooks(
+  taskId: string | undefined,
+  projectRoot: string,
+): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+  const guard: HookCallbackMatcher['hooks'][number] = async (input) => {
+    if (input.hook_event_name !== 'PreToolUse') return {};
+    const reason = projectChatEditRefusal(taskId, input.tool_input, projectRoot);
+    if (!reason) return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      },
+    };
+  };
+  return { PreToolUse: [{ matcher: PROJECT_CHAT_GUARD_MATCHER, hooks: [guard] }] };
+}
 
 /** Owns one local Claude Code session. The SDK and binary own authentication and execution. */
 export class ClaudeChat implements AgentChat {
@@ -193,6 +222,7 @@ export class ClaudeChat implements AgentChat {
         permissionMode,
         ...(this.opts.skipPermissions ? { allowDangerouslySkipPermissions: true } : {}),
         canUseTool: this.canUseTool,
+        hooks: projectChatGuardHooks(this.opts.taskId, this.opts.cwd),
         // Diagnostics can include private tool arguments once a session is running.
         // Keep the launch output only, and never forward the rest to the UI or log.
         stderr: (line) => {

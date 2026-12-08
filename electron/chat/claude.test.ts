@@ -795,6 +795,30 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.items[1].text.match(/Test failed/g)).toHaveLength(1);
   });
 
+  it("refuses Project chat's code edits even when its permission mode allows them", async () => {
+    const run = async (taskId: string, file: string) => {
+      const h = harness([], undefined, { taskId });
+      await h.chat.start();
+      const [group] = h.options().hooks?.PreToolUse ?? [];
+      expect(group.matcher).toBe('Edit|Write|MultiEdit|NotebookEdit');
+      const input = {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Edit',
+        tool_input: { file_path: file },
+        tool_use_id: 'tool',
+        session_id: 's',
+        transcript_path: '/t',
+        cwd: '/worktree',
+      } as const;
+      return group.hooks[0](input, 'tool', { signal: new AbortController().signal });
+    };
+    expect(await run('kanban-agent-p1', '/worktree/src/a.ts')).toMatchObject({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' },
+    });
+    expect(await run('kanban-agent-p1', '/worktree/KANBAN.md')).toEqual({});
+    expect(await run('task-1', '/worktree/src/a.ts')).toEqual({});
+  });
+
   it('waits for explicit approval, returns the exact input, and clears aborted requests', async () => {
     const h = harness();
     await h.chat.start();

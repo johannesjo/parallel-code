@@ -1,6 +1,6 @@
 import { isGitHubAgentTaskId } from './github-list.js';
 
-const KANBAN_AGENT_PREFIX = 'kanban-agent-';
+export const KANBAN_AGENT_PREFIX = 'kanban-agent-';
 /** A document workspace's agent; shared with the MCP server, which shows it no task cards. */
 export const DOCUMENT_AGENT_TASK_PREFIX = 'doc-agent-';
 
