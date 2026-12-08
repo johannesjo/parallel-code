@@ -1123,7 +1123,8 @@ export function PromptInput(props: PromptInputProps) {
             setTaskPromptDraftActive(props.taskId, hasUserPromptDraft());
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            // Enter that confirms an IME conversion must not send the prompt.
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
               handleSend();
             }
