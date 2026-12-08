@@ -36,6 +36,7 @@ export {
   rebaseTask,
   resetBaseToUpstream,
   setAsideKanbanEdits,
+  worktreeCleanupWarning,
 } from './git-merge.js';
 export {
   createWorktree,

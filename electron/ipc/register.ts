@@ -164,6 +164,7 @@ import {
   worktreePathFor,
   removeWorktree,
   removeWorktreeLocked,
+  worktreeCleanupWarning,
   isGitRepo,
   getBranches,
   checkoutBranch,
@@ -1282,14 +1283,19 @@ export function registerAllHandlers(win: BrowserWindow): void {
           ...buildWorktreeScriptEnv({ projectRoot, worktreePath: target, branchName }),
         },
       });
-      await removeWorktreeLocked(projectRoot, branchName, true, worktreePath);
+      // The merge has landed: a failed removal is a warning, like the script's.
+      const cleanupWarning = await removeWorktreeLocked(
+        projectRoot,
+        branchName,
+        true,
+        worktreePath,
+      ).then(
+        () => undefined,
+        (err: unknown) => worktreeCleanupWarning(target, branchName, err),
+      );
       const teardownWarning = describeWorktreeScriptFailure('Teardown', teardown);
-      if (teardownWarning) {
-        result = {
-          ...result,
-          warning: result.warning ? `${result.warning} ${teardownWarning}` : teardownWarning,
-        };
-      }
+      const warning = [result.warning, teardownWarning, cleanupWarning].filter(Boolean).join(' ');
+      if (warning) result = { ...result, warning };
     }
     // The merge already happened; failing to tell the parent must not report it as failed.
     await delegation

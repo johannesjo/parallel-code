@@ -228,6 +228,25 @@ function gitErrorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/**
+ * What tells the user a landed merge left its task's worktree or branch in
+ * place: the merge stands, so this is a warning, not an error.
+ */
+export function worktreeCleanupWarning(worktreePath: string, branch: string, e: unknown): string {
+  return `The task's worktree ${worktreePath} and branch ${branch} could not be removed: ${gitErrorText(e)}`;
+}
+
+/** `git checkout` arguments that return to the current HEAD: its branch, or its commit when detached. */
+async function checkoutArgsForHead(cwd: string): Promise<string[] | null> {
+  const branch = await getCurrentBranchName(cwd).catch(() => null);
+  if (branch) return [branch];
+  const sha = await exec('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd }).then(
+    ({ stdout }) => stdout.trim(),
+    () => '',
+  );
+  return sha ? ['--detach', sha] : null;
+}
+
 /** Files left unmerged by a stopped merge or rebase; read before aborting it. */
 async function conflictedFiles(cwd: string): Promise<string[]> {
   try {
@@ -634,10 +653,9 @@ export async function mergeTask(
     let warning: string | undefined;
     try {
       if (local.files.length) restoreLocal = await setAsideLocalChanges(mergeRoot, branchName);
-      // Capture the current branch BEFORE any checkout so we can restore it afterward.
-      const originalBranch = targetWorktree
-        ? null
-        : await getCurrentBranchName(projectRoot).catch(() => null);
+      // Capture the current branch, or commit when detached, BEFORE any
+      // checkout so we can restore it afterward.
+      const originalHead = targetWorktree ? null : await checkoutArgsForHead(projectRoot);
 
       if (!targetWorktree) {
         // Need to checkout the target branch in the main repo
@@ -645,12 +663,12 @@ export async function mergeTask(
       }
 
       const restoreBranch = async () => {
-        if (originalBranch) {
+        if (originalHead) {
           try {
-            await exec('git', ['checkout', originalBranch], { cwd: projectRoot });
+            await exec('git', ['checkout', ...originalHead], { cwd: projectRoot });
           } catch (e) {
             branchRestoreFailed = true;
-            console.warn(`Failed to restore branch '${originalBranch}':`, e);
+            console.warn(`Failed to restore '${originalHead.join(' ')}':`, e);
           }
         }
       };
@@ -721,24 +739,32 @@ export async function mergeTask(
 
       invalidateDiffBaseCache();
 
+      // The merge has landed: a failed cleanup leaves the worktree behind, it
+      // does not undo the merge, and the checkout still goes back below.
+      let cleanupWarning: string | undefined;
       if (cleanup) {
-        await removeWorktree(projectRoot, branchName, true, worktreePath);
+        try {
+          await removeWorktree(projectRoot, branchName, true, worktreePath);
+        } catch (e) {
+          console.warn('Worktree cleanup failed after merge:', e);
+          cleanupWarning = worktreeCleanupWarning(checkWorktreePath, branchName, e);
+        }
       }
 
       await restoreBranch();
 
       result = { main_branch: mainBranch, lines_added: linesAdded, lines_removed: linesRemoved };
+      warning = cleanupWarning;
     } catch (e) {
       // The merge error alone would leave the user unaware their changes sit in a stash.
-      // A merge can land and a later step (worktree cleanup) still fail.
       const kept = [await putBack(), await putBoardBack()].filter(Boolean).join(' ');
       if (kept) throw new Error(`${e instanceof Error ? e.message : String(e)} ${kept}`);
       throw e;
     } finally {
       // After restoreBranch: the changes go back onto the commit they were made on.
-      if (!restored) warning = await putBack();
+      const localWarning = restored ? undefined : await putBack();
       const boardWarning = boardRestored ? undefined : await putBoardBack();
-      if (boardWarning) warning = warning ? `${warning} ${boardWarning}` : boardWarning;
+      warning = [warning, localWarning, boardWarning].filter(Boolean).join(' ') || undefined;
     }
     return warning ? { ...result, warning } : result;
   });

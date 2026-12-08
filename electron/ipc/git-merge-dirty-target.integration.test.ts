@@ -157,3 +157,42 @@ it('sees overlap in paths git quotes', async () => {
     mergeTask(root, 'task/a', false, null, false, 'main', worktree, undefined, true),
   ).rejects.toThrow(/my notes\.txt/);
 });
+
+it('returns a detached checkout to its commit with its changes', async () => {
+  const { root, worktree } = repo();
+  run(root, ['checkout', '--detach']);
+  const head = run(root, ['rev-parse', 'HEAD']);
+  dirty(root);
+  await mergeTask(root, 'task/a', false, null, false, 'main', worktree, undefined, true);
+  expect(() => run(root, ['symbolic-ref', '-q', 'HEAD'])).toThrow();
+  expect(run(root, ['rev-parse', 'HEAD'])).toBe(head);
+  expect(run(root, ['show', 'main:feature.txt'])).toBe('work\n');
+  expectDirtyKept(root);
+});
+
+it('keeps a landed merge whose cleanup fails, back on the branch the changes belong to', async () => {
+  const { root, worktree } = repo();
+  run(root, ['checkout', '-b', 'other']);
+  dirty(root);
+  // A held ref lock makes deleting the merged branch fail after the merge.
+  const lock = path.join(root, '.git', 'refs', 'heads', 'task', 'a.lock');
+  fs.writeFileSync(lock, '');
+  const result = await mergeTask(
+    root,
+    'task/a',
+    true,
+    'Squash',
+    true,
+    'main',
+    worktree,
+    undefined,
+    true,
+  );
+  expect(result.warning).toMatch(
+    /^The task's worktree .+ and branch task\/a could not be removed: /,
+  );
+  expect(run(root, ['log', '-1', '--format=%s', 'main']).trim()).toBe('Squash');
+  expect(run(root, ['symbolic-ref', '--short', 'HEAD']).trim()).toBe('other');
+  expectDirtyKept(root);
+  fs.rmSync(lock);
+});

@@ -157,6 +157,43 @@ it.skipIf(process.platform === 'win32')(
   },
 );
 
+it.skipIf(process.platform === 'win32')(
+  'reports a landed merge whose worktree removal fails after teardown',
+  async () => {
+    const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-merge-remove-'));
+    tempDirs.push(projectRoot);
+    const worktreePath = path.join(projectRoot, '.worktrees', 'task', 'x');
+    const gitCmd = (args: string[]) =>
+      execFileSync('git', args, { cwd: projectRoot, stdio: 'ignore' });
+    gitCmd(['init', '--quiet', '--initial-branch=main']);
+    gitCmd(['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m', 'init']);
+    gitCmd(['worktree', 'add', '-b', 'task/x', worktreePath]);
+    vi.spyOn(DelegationService.prototype, 'assertDirectMergeAllowed').mockResolvedValue();
+    const recorded = vi.spyOn(DelegationService.prototype, 'recordDirectMerge').mockResolvedValue();
+    vi.spyOn(git, 'mergeTask').mockResolvedValue({
+      main_branch: 'main',
+      lines_added: 1,
+      lines_removed: 0,
+    });
+    vi.spyOn(git, 'removeWorktreeLocked').mockRejectedValue(new Error('EBUSY: resource busy'));
+
+    const result = await handlers.get(IPC.MergeTask)?.(undefined, {
+      projectRoot,
+      branchName: 'task/x',
+      worktreePath,
+      squash: false,
+      cleanup: true,
+      teardownScript: 'true',
+    });
+
+    expect(result).toMatchObject({
+      main_branch: 'main',
+      warning: `The task's worktree ${worktreePath} and branch task/x could not be removed: EBUSY: resource busy`,
+    });
+    expect(recorded).toHaveBeenCalledWith(projectRoot, 'task/x');
+  },
+);
+
 it('keeps the merge-time cleanup path unchanged without a teardown script', async () => {
   vi.spyOn(DelegationService.prototype, 'assertDirectMergeAllowed').mockResolvedValue();
   vi.spyOn(DelegationService.prototype, 'recordDirectMerge').mockResolvedValue();
