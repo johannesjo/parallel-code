@@ -2146,6 +2146,27 @@ describe('killAgent — Docker container lifecycle', () => {
     expect(expected.length).toBe(14 + 12); // 'parallel-code-' + 12 chars
   });
 
+  it('removes the old container before a same-id relaunch reuses its name', async () => {
+    const agentId = nextAgentId();
+    const containerName = `parallel-code-${agentId.slice(0, 12)}`;
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+    const order: string[] = [];
+    mockExecFile.mockImplementation((file, args, _options, cb) => {
+      order.push(`${file} ${(args as string[]).join(' ')}`);
+      (cb as () => void)();
+    });
+    mockPtySpawn.mockClear();
+    try {
+      await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+    } finally {
+      mockExecFile.mockReset();
+    }
+
+    expect(order).toContain(`docker rm -f ${containerName}`);
+    expect(mockPtySpawn).toHaveBeenCalledOnce();
+    expect(getFlagValues(getLastSpawnCall().args, '--name')).toEqual([containerName]);
+  });
+
   it('does not call docker stop for a non-Docker agent', async () => {
     const agentId = nextAgentId();
     await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId, dockerMode: false }));

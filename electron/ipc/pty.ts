@@ -904,6 +904,12 @@ export async function spawnAgent(
   pendingSpawns.delete(args.agentId);
   cleanupExistingSession(args.agentId, existing);
   codexExitIds.delete(args.agentId);
+  // Killing the `docker run -it` client leaves its container running under the
+  // name this launch reuses, so `docker run --name` would fail: remove it first.
+  const staleContainer = existing?.containerName;
+  if (staleContainer) {
+    await whilePending(args.agentId, () => removeDockerContainer(staleContainer));
+  }
 
   // Docker skips project variables: values such as `~/.claude-work` name host
   // paths the container does not mount.
@@ -1723,6 +1729,16 @@ function buildDockerCredentialMounts(
 function stopDockerContainer(name: string): void {
   execFile('docker', ['stop', name], { timeout: 10_000 }, () => {
     // Intentionally ignore errors: container may not exist or may have already stopped.
+  });
+}
+
+/** Stops and removes a container, resolving once its name is free again. */
+function removeDockerContainer(name: string): Promise<void> {
+  return new Promise((resolve) => {
+    execFile('docker', ['rm', '-f', name], { timeout: 10_000 }, () => {
+      // Errors are ignored: the container may already be gone.
+      resolve();
+    });
   });
 }
 
