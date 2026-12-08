@@ -8,6 +8,9 @@ import { DialogsHiddenContext, isUnderAnotherDialog } from './dialog-stack';
  * already handled, and keys while another dialog is on top. A dialog hidden
  * with its background task leaves the keys to the task shown.
  */
+const isDialogPanel = (target: EventTarget | null) =>
+  target instanceof Element && target.getAttribute('role') === 'dialog';
+
 export function createDialogScroll(
   getScrollEl: () => HTMLElement | undefined,
   isActive: () => boolean,
@@ -17,7 +20,9 @@ export function createDialogScroll(
     if (!isActive() || hidden()) return;
     const handler = (e: KeyboardEvent) => {
       // A control inside already used the key, e.g. to move a list's selection.
-      if (e.defaultPrevented) return;
+      // The focused panel's own handler marks the key too, but scrolls nothing
+      // in a viewer, so that one still scrolls here.
+      if (e.defaultPrevented && !isDialogPanel(e.target)) return;
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       const el = getScrollEl();
