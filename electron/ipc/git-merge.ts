@@ -98,10 +98,13 @@ async function boardIsFile(root: string): Promise<boolean> {
 /**
  * The board's bytes, read through one descriptor that refuses a link and does
  * not wait on a FIFO, with the type checked on that same descriptor: a link
- * swapped in after `boardIsFile` is never read through. Null when the board is
- * not a regular file, or is gone.
+ * swapped in after `boardIsFile` is never read through. Windows has no flag
+ * that refuses a link, so the descriptor must also be the very file lstat
+ * found. Null when the board is not a regular file, or is gone.
  */
 async function readBoardIfFile(target: string): Promise<Buffer | null> {
+  const entry = await fs.promises.lstat(target).catch(() => null);
+  if (!entry?.isFile()) return null;
   let handle: fs.promises.FileHandle;
   try {
     handle = await fs.promises.open(
@@ -114,7 +117,9 @@ async function readBoardIfFile(target: string): Promise<Buffer | null> {
     throw err;
   }
   try {
-    return (await handle.stat()).isFile() ? await handle.readFile() : null;
+    const stat = await handle.stat();
+    const same = stat.isFile() && stat.dev === entry.dev && stat.ino === entry.ino;
+    return same ? await handle.readFile() : null;
   } finally {
     await handle.close();
   }
