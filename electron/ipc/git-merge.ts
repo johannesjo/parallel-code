@@ -935,6 +935,16 @@ async function hasMergeCommits(worktreePath: string, mainBranch: string): Promis
     );
     return stdout.trim() !== '';
   } catch {
+    // A base that is gone, not merge commits, is then the reason to stop.
+    const baseExists = await exec(
+      'git',
+      ['rev-parse', '--verify', '--quiet', `${mainBranch}^{commit}`],
+      { cwd: worktreePath },
+    ).then(
+      () => true,
+      () => false,
+    );
+    if (!baseExists) throw new Error(`The base branch ${mainBranch} was not found.`);
     // Unknown: never risk dropping them.
     return true;
   }

@@ -119,6 +119,13 @@ describe('rebaseTask', () => {
     expect(readFileSync(join(child, 'base.txt'), 'utf8')).toBe('local edit\n');
   });
 
+  it('says the base is gone rather than blaming merge commits', async () => {
+    const { child } = fixture({ file: 'result.txt', content: 'task work\n' });
+    await expect(rebaseTask(child, 'deleted-base')).rejects.toThrow(
+      'The base branch deleted-base was not found.',
+    );
+  });
+
   it('names the conflicting files when the rebase stops', async () => {
     const { child } = fixture({ file: 'base.txt', content: 'task edit\n' });
     const before = git(child, 'rev-parse', 'HEAD');
