@@ -40,28 +40,37 @@ export async function readImageDataUrl(filePath: string): Promise<string> {
  * refuses a network one before anything opens it.
  */
 async function followLocalLinks(filePath: string): Promise<string> {
-  let current = path.resolve(filePath);
+  const start = path.resolve(filePath);
+  let resolved = path.parse(start).root;
+  // Names still to walk. A link's target goes in front of them as written, so
+  // its `..` leaves the folder the names before it led to, links followed, as
+  // the OS reads it.
+  const pending = pathNames(start.slice(resolved.length));
   let links = 0;
-  for (;;) {
-    if (NETWORK_PATH.test(current)) throw new Error(NETWORK_REFUSAL);
-    const { root } = path.parse(current);
-    const names = current.slice(root.length).split(path.sep).filter(Boolean);
-    let resolved = root;
-    let target: string | undefined;
-    let rest: string[] = [];
-    for (const [index, name] of names.entries()) {
-      const next = path.join(resolved, name);
-      if (!(await fs.promises.lstat(next)).isSymbolicLink()) {
-        resolved = next;
-        continue;
-      }
-      if (++links > MAX_LINKS) throw new Error('Too many links in the image path');
-      target = await fs.promises.readlink(next);
-      if (NETWORK_PATH.test(target)) throw new Error(NETWORK_REFUSAL);
-      rest = names.slice(index + 1);
-      break;
+  for (let name = pending.shift(); name !== undefined; name = pending.shift()) {
+    if (name === '.') continue;
+    if (name === '..') {
+      resolved = path.dirname(resolved);
+      continue;
     }
-    if (target === undefined) return resolved;
-    current = path.resolve(resolved, target, ...rest);
+    const next = path.join(resolved, name);
+    if (!(await fs.promises.lstat(next)).isSymbolicLink()) {
+      resolved = next;
+      continue;
+    }
+    if (++links > MAX_LINKS) throw new Error('Too many links in the image path');
+    const target = await fs.promises.readlink(next);
+    if (NETWORK_PATH.test(target)) throw new Error(NETWORK_REFUSAL);
+    const { root } = path.parse(target);
+    // An absolute target starts again at its root; on Windows, a root without
+    // a drive is on the link's drive.
+    if (root) resolved = path.resolve(resolved, root);
+    pending.unshift(...pathNames(target.slice(root.length)));
   }
+  return resolved;
+}
+
+/** The names in a path, split where the platform splits it. */
+function pathNames(p: string): string[] {
+  return p.split(process.platform === 'win32' ? /[\\/]/ : '/').filter(Boolean);
 }

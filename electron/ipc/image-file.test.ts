@@ -89,6 +89,18 @@ describe.skipIf(process.platform === 'win32')('links', () => {
     );
   });
 
+  it("applies a link's .. to where the link before it leads, as the OS does", async () => {
+    fs.mkdirSync(path.join(dir, 'real', 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'real', 'pic.png'), Buffer.from([1, 2, 3]));
+    // What reading `shots/..` as text instead would find.
+    fs.writeFileSync(path.join(dir, 'pic.png'), Buffer.from([9]));
+    fs.symlinkSync(path.join('real', 'sub'), path.join(dir, 'shots'));
+    fs.symlinkSync('shots/../pic.png', path.join(dir, 'latest.png'));
+    await expect(readImageDataUrl(path.join(dir, 'latest.png'))).resolves.toBe(
+      'data:image/png;base64,AQID',
+    );
+  });
+
   it('names the file plainly when a link dangles', async () => {
     const link = path.join(dir, 'pic.png');
     fs.symlinkSync('gone.png', link);
