@@ -14,7 +14,8 @@ import { setStore, store } from './core';
 import { delegationRequest } from './delegation';
 import { triggerFocus } from './focused-panel';
 import { openKanban, planViewProjectId } from './kanban';
-import { showNotification } from './notification';
+import { errMessage } from '../lib/log';
+import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
 import { boardShown, boardSidePanelOpen, closeBoardSidePanel } from './project-pages';
 import { delegationPolicy, isPlannableProject } from './projects';
 
@@ -49,6 +50,35 @@ export async function setProjectChatConfirmTasks(projectId: string, on: boolean)
     policy: { ...delegationPolicy(project), confirmTasks: on },
   });
   setProjectChatSetting(projectId, 'confirmTasks', on);
+}
+
+/** `setProjectChatConfirmTasks` for a click: a refusal is shown, not thrown. */
+export function changeProjectChatConfirmTasks(projectId: string, on: boolean): void {
+  setProjectChatConfirmTasks(projectId, on).catch((error: unknown) =>
+    showNotification(`Could not change confirming tasks: ${errMessage(error)}`, {
+      durationMs: NOTIFICATION_ERROR_MS,
+    }),
+  );
+}
+
+/**
+ * Whether the user started the task from one of Project chat's proposal cards,
+ * which stay after confirming is turned off, rather than Project chat itself.
+ */
+export function startedFromProjectChatCard(projectId: string, taskId: string): boolean {
+  const cards = store.tasks[kanbanAgentTaskId(projectId)]?.taskSuggestions ?? [];
+  return cards.some((card) => card.startedTaskId === taskId);
+}
+
+/** The open tasks Project chat created, not ones the user handed it. */
+export function projectChatCreatedTaskIds(projectId: string): string[] {
+  const chatTaskId = kanbanAgentTaskId(projectId);
+  return Object.values(store.tasks)
+    .filter(
+      (task) =>
+        task.projectId === projectId && task.createdByTaskId === chatTaskId && !task.closingStatus,
+    )
+    .map((task) => task.id);
 }
 
 /**

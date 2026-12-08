@@ -21,6 +21,15 @@ describe('restoreProjectChatSettings', () => {
     });
   });
 
+  it('keeps the hidden setting offers across a restart', () => {
+    const hidden = {
+      autoSendHintHidden: true,
+      keepRunningHintHidden: true,
+      confirmTasksHintHidden: true,
+    };
+    expect(restoreProjectChatSettings(JSON.parse(JSON.stringify(hidden)))).toEqual(hidden);
+  });
+
   it('reads nothing from a missing or malformed value', () => {
     for (const value of [undefined, null, 'closed', 1, [], [true], {}, { closed: false }])
       expect(restoreProjectChatSettings(value)).toBeUndefined();

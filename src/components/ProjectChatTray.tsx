@@ -15,6 +15,13 @@ import {
   projectChatOutbox,
 } from '../store/project-chat-send';
 import { taskProposals } from '../store/task-proposals';
+import {
+  AutoSendHint,
+  ConfirmTasksHint,
+  createConfirmHintTask,
+  KeepRunningHint,
+  outboxWaitsForStart,
+} from './ProjectChatHints';
 import { TaskProposalCards } from './TaskSuggestionCards';
 
 /**
@@ -30,9 +37,15 @@ export function ProjectChatTray(props: { projectId: string }) {
   const chatTaskId = () => kanbanAgentTaskId(props.projectId);
   const staged = () => stagedTaskReports(props.projectId);
   const outbox = () => projectChatOutbox(props.projectId);
+  const startedTask = createConfirmHintTask(untrack(() => props.projectId));
   return (
-    <Show when={taskProposals(chatTaskId()).length > 0 || staged() || outbox().length > 0}>
+    <Show
+      when={
+        taskProposals(chatTaskId()).length > 0 || staged() || outbox().length > 0 || startedTask()
+      }
+    >
       <section class="task-suggestions project-chat-tray" aria-label="For Project chat">
+        <ConfirmTasksHint projectId={props.projectId} task={startedTask()} />
         <TaskProposalCards creatorTaskId={chatTaskId()} />
         <Show when={staged()}>
           {(batch) => (
@@ -66,14 +79,20 @@ export function ProjectChatTray(props: { projectId: string }) {
                 >
                   Dismiss
                 </button>
+                <AutoSendHint projectId={props.projectId} />
               </div>
             </article>
           )}
         </Show>
         <Show when={outbox().length > 0}>
           <article class="task-suggestion" aria-label="Waiting for Project chat">
-            <div class="task-suggestion-label">
-              Waiting until Project chat is idle and its prompt box is empty
+            <div class="task-suggestion-label project-chat-tray-head">
+              <span>
+                {outboxWaitsForStart(props.projectId)
+                  ? 'Waiting until Project chat runs again'
+                  : 'Waiting until Project chat is idle and its prompt box is empty'}
+              </span>
+              <KeepRunningHint projectId={props.projectId} />
             </div>
             <ul class="project-chat-tray-list">
               <For each={outbox()}>

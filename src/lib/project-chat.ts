@@ -15,6 +15,12 @@ export interface ProjectChatSettings {
   keepRunning?: boolean;
   /** Tasks it creates wait as cards until the user starts them; on unless `false`. */
   confirmTasks?: boolean;
+  /** The user hid the tray's offer to send task reports automatically. */
+  autoSendHintHidden?: boolean;
+  /** The user hid the tray's offer to keep Project chat running. */
+  keepRunningHintHidden?: boolean;
+  /** The user hid the tray's offer to confirm tasks before they start. */
+  confirmTasksHintHidden?: boolean;
 }
 
 export type ProjectChatSetting = keyof ProjectChatSettings;
@@ -25,6 +31,9 @@ const DEFAULTS: Readonly<Record<ProjectChatSetting, boolean>> = {
   keepRunning: false,
   // Project chat can start paid tasks on a phone message or a schedule, so it asks first.
   confirmTasks: true,
+  autoSendHintHidden: false,
+  keepRunningHintHidden: false,
+  confirmTasksHintHidden: false,
 };
 const SETTINGS = Object.keys(DEFAULTS) as ProjectChatSetting[];
 

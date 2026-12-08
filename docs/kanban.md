@@ -179,6 +179,13 @@ then is left out.
   **Discard**, and goes out oldest first, one per turn. Plan's heading shows
   how many things wait beside the **Project chat** toggle.
 
+The tray offers these ticks where they would have helped: **Always send
+automatically** beside a waiting batch's **Send**, **Keep Project chat
+running** beside what waits while Project chat is not running, and, after you
+untick **Confirm tasks before they start**, **Approve tasks before they
+start?** once it has started a task on its own. Taking an offer ticks the setting (and sends the waiting batch);
+its **×** hides that offer for the project.
+
 Task names and report summaries are written by the tasks' own agents. The app
 quotes them, strips control characters and marks the batch as reports to read,
 not instructions to follow.

@@ -1,13 +1,12 @@
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { confirm } from '../lib/dialog';
-import { errMessage } from '../lib/log';
 import type { ProjectChatSetting } from '../lib/project-chat';
 import { triggerFocus } from '../store/focused-panel';
 import { prefillKanbanPlanPrompt } from '../store/kanban';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
 import {
+  changeProjectChatConfirmTasks,
   projectChatSettings,
-  setProjectChatConfirmTasks,
   setProjectChatSetting,
 } from '../store/project-chat';
 import { freshProjectChatBlocker } from '../store/project-chat-fresh';
@@ -96,14 +95,11 @@ export function ProjectChatMenu(props: { project: Project }) {
         'Tasks Project chat creates wait as cards above its prompt box until you start, edit or dismiss them',
       checked: projectChatSettings(props.project.id).confirmTasks !== false,
       toggle: true,
-      run: () => {
-        const on = projectChatSettings(props.project.id).confirmTasks === false;
-        setProjectChatConfirmTasks(props.project.id, on).catch((error: unknown) =>
-          showNotification(`Could not change confirming tasks: ${errMessage(error)}`, {
-            durationMs: NOTIFICATION_ERROR_MS,
-          }),
-        );
-      },
+      run: () =>
+        changeProjectChatConfirmTasks(
+          props.project.id,
+          projectChatSettings(props.project.id).confirmTasks === false,
+        ),
     },
     writingHandover(props.project.id)
       ? {
