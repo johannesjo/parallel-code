@@ -3,10 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MergeConflictsError, rebaseWithoutTodo } from './sandboxed-git-ops.js';
+import { MergeConflictsError, mergeWithoutStash, rebaseWithoutTodo } from './sandboxed-git-ops.js';
 
-// The rebase the app runs where a Docker agent could write the git dir must
-// come out as `git rebase` would, without ever writing a todo list there.
+// The rebase and merge the app runs where a Docker agent could write the git
+// dir must come out as `git rebase` and `git merge` would, without ever writing
+// a todo list there or stashing.
 
 const made: string[] = [];
 
@@ -14,9 +15,14 @@ afterEach(() => {
   for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function tempRepo(): string {
+function tempDir(): string {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'replay-')));
   made.push(dir);
+  return dir;
+}
+
+function tempRepo(): string {
+  const dir = tempDir();
   git(dir, 'init', '-q', '-b', 'main');
   // The replay commits with the repository's identity, as `git rebase` would.
   git(dir, 'config', 'user.name', IDENTITY.GIT_COMMITTER_NAME);
@@ -33,10 +39,15 @@ const IDENTITY = {
 };
 
 function git(cwd: string, ...args: string[]): string {
+  return gitWithInput(cwd, '', ...args);
+}
+
+function gitWithInput(cwd: string, input: string | Buffer, ...args: string[]): string {
   return execFileSync('git', ['-c', `core.hooksPath=${os.devNull}`, ...args], {
     cwd,
     encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
+    input,
+    maxBuffer: 16 * 1024 * 1024,
     env: { ...process.env, ...IDENTITY, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull },
   });
 }
@@ -74,6 +85,57 @@ function commit(
 /** What a rebase must keep of each commit it replays. */
 function replayed(cwd: string, range: string): string {
   return git(cwd, 'log', '-z', '--date=raw', '--format=%T %an <%ae> %ad%n%B', range);
+}
+
+function subjects(cwd: string, range: string): string[] {
+  return git(cwd, 'log', '--format=%s', range).trim().split('\n');
+}
+
+/** Rebases a copy of `task` onto `main` with git itself, as branch `by-git`. */
+function rebaseByGit(cwd: string): void {
+  git(cwd, 'branch', 'by-git', 'task');
+  git(cwd, 'checkout', '-q', 'by-git');
+  git(cwd, 'rebase', '-q', 'main');
+  git(cwd, 'checkout', '-q', 'task');
+}
+
+/** A task branch and main, each with a commit since `base`; main changes f.txt. */
+function diverged(): string {
+  const repo = tempRepo();
+  commit(repo, 'base', { 'f.txt': 'a\n' });
+  git(repo, 'checkout', '-q', '-b', 'task');
+  commit(repo, 'task', { 'g.txt': 'g\n' });
+  git(repo, 'checkout', '-q', 'main');
+  commit(repo, 'main', { 'f.txt': 'main\n' });
+  git(repo, 'checkout', '-q', 'task');
+  return repo;
+}
+
+/** Commits what is staged with `message` as it is, which `git commit` would tidy. */
+function commitAsIs(cwd: string, message: string | Buffer): void {
+  const tree = git(cwd, 'write-tree').trim();
+  const id = gitWithInput(cwd, message, 'commit-tree', tree, '-p', 'HEAD', '-F', '-').trim();
+  git(cwd, 'update-ref', 'HEAD', id);
+}
+
+/** A `gpg.program` that signs anything, so a test can see git asked for a signature. */
+function fakeGpg(): string {
+  const program = path.join(tempDir(), 'gpg');
+  const script = [
+    '#!/bin/sh',
+    'cat >/dev/null',
+    "printf '\\n[GNUPG:] SIG_CREATED D 22 8 00 0 X\\n' >&2",
+    "printf '%s\\n' '-----BEGIN PGP SIGNATURE-----' fake '-----END PGP SIGNATURE-----'",
+  ];
+  fs.writeFileSync(program, `${script.join('\n')}\n`, { mode: 0o755 });
+  return program;
+}
+
+function signed(cwd: string, range: string): boolean[] {
+  return git(cwd, 'log', '--format=%H', range)
+    .trim()
+    .split('\n')
+    .map((id) => git(cwd, 'cat-file', 'commit', id).includes('\ngpgsig '));
 }
 
 describe.skipIf(process.platform === 'win32')('rebaseWithoutTodo', () => {
@@ -174,5 +236,169 @@ describe.skipIf(process.platform === 'win32')('rebaseWithoutTodo', () => {
 
     expect(git(repo, 'rev-parse', 'HEAD')).toBe(before);
     expect(fs.readFileSync(path.join(repo, 'new.txt'), 'utf8')).toBe('untracked\n');
+  });
+
+  it('keeps a commit that started empty though main has an empty commit too', async () => {
+    const repo = tempRepo();
+    commit(repo, 'base', { 'f.txt': 'a\n' });
+    git(repo, 'checkout', '-q', '-b', 'task');
+    commit(repo, 'task started empty', {});
+    commit(repo, 'task', { 'g.txt': 'g\n' });
+    git(repo, 'checkout', '-q', 'main');
+    // The same change as the task's empty commit: none.
+    commit(repo, 'main started empty', {});
+    commit(repo, 'main', { 'f.txt': 'main\n' });
+    git(repo, 'checkout', '-q', 'task');
+    rebaseByGit(repo);
+
+    await rebaseWithoutTodo(repo, 'main');
+
+    expect(subjects(repo, 'main..task')).toEqual(['task', 'task started empty']);
+    expect(replayed(repo, 'main..task')).toBe(replayed(repo, 'main..by-git'));
+  });
+
+  it('keeps messages byte for byte: empty, with no final newline, and too long for an argument', async () => {
+    const repo = tempRepo();
+    commit(repo, 'base', { 'f.txt': 'a\n' });
+    git(repo, 'checkout', '-q', '-b', 'task');
+    const messages = ['', 'no final newline', `long\n\n${'x'.repeat(300_000)}\n`];
+    messages.forEach((message, i) => {
+      fs.writeFileSync(path.join(repo, `${i}.txt`), `${i}\n`);
+      git(repo, 'add', '--', `${i}.txt`);
+      commitAsIs(repo, message);
+    });
+    git(repo, 'checkout', '-q', 'main');
+    commit(repo, 'main', { 'f.txt': 'main\n' });
+    git(repo, 'checkout', '-q', 'task');
+    rebaseByGit(repo);
+
+    await rebaseWithoutTodo(repo, 'main');
+
+    expect(git(repo, 'log', '--reverse', '-z', '--format=%B', 'main..task').split('\0')).toEqual([
+      ...messages,
+      '',
+    ]);
+    expect(replayed(repo, 'main..task')).toBe(replayed(repo, 'main..by-git'));
+  });
+
+  it('keeps the text of a commit in another encoding', async () => {
+    const repo = tempRepo();
+    git(repo, 'config', 'i18n.commitEncoding', 'ISO-8859-1');
+    commit(repo, 'base', { 'f.txt': 'a\n' });
+    git(repo, 'checkout', '-q', '-b', 'task');
+    fs.writeFileSync(path.join(repo, 'g.txt'), 'g\n');
+    git(repo, 'add', '--', 'g.txt');
+    const tree = git(repo, 'write-tree').trim();
+    const parent = git(repo, 'rev-parse', 'HEAD').trim();
+    const latin1 = (text: string) => Buffer.from(text, 'latin1');
+    const object = Buffer.concat([
+      Buffer.from(`tree ${tree}\nparent ${parent}\n`),
+      latin1('author Zoë <zoe@example.test> 1600000000 +0000\n'),
+      Buffer.from('committer Ada <ada@example.test> 1600000000 +0000\n'),
+      Buffer.from('encoding ISO-8859-1\n\n'),
+      latin1('Café au lait\n'),
+    ]);
+    const id = gitWithInput(repo, object, 'hash-object', '-t', 'commit', '-w', '--stdin').trim();
+    git(repo, 'update-ref', 'HEAD', id);
+    git(repo, 'checkout', '-q', 'main');
+    commit(repo, 'main', { 'f.txt': 'main\n' });
+    git(repo, 'checkout', '-q', 'task');
+    rebaseByGit(repo);
+
+    await rebaseWithoutTodo(repo, 'main');
+
+    const text = (range: string) => git(repo, 'log', '--encoding=UTF-8', '--format=%an %B', range);
+    expect(text('main..task')).toBe('Zoë Café au lait\n\n');
+    expect(text('main..task')).toBe(text('main..by-git'));
+  });
+
+  it('moves a file whose timestamp changed but not its content', async () => {
+    const repo = diverged();
+    const past = new Date('2001-01-01T00:00:00Z');
+    fs.utimesSync(path.join(repo, 'f.txt'), past, past);
+
+    await rebaseWithoutTodo(repo, 'main');
+
+    expect(fs.readFileSync(path.join(repo, 'f.txt'), 'utf8')).toBe('main\n');
+    expect(git(repo, 'status', '--porcelain')).toBe('');
+  });
+
+  it('signs the commits it writes when commit.gpgSign is set, as git rebase does', async () => {
+    const repo = diverged();
+    commit(repo, 'task again', { 'h.txt': 'h\n' });
+    git(repo, 'config', 'gpg.program', fakeGpg());
+    git(repo, 'config', 'commit.gpgSign', 'true');
+    rebaseByGit(repo);
+
+    await rebaseWithoutTodo(repo, 'main');
+
+    expect(signed(repo, 'main..task')).toEqual([true, true]);
+    expect(signed(repo, 'main..by-git')).toEqual([true, true]);
+  });
+
+  it('records where HEAD was in ORIG_HEAD, replacing a link there rather than following it', async () => {
+    const repo = diverged();
+    const before = git(repo, 'rev-parse', 'HEAD');
+    const main = git(repo, 'rev-parse', 'main');
+    // An agent that can write the git dir could make ORIG_HEAD lead to a branch.
+    fs.writeFileSync(path.join(repo, '.git', 'ORIG_HEAD'), 'ref: refs/heads/main\n');
+
+    await rebaseWithoutTodo(repo, 'main');
+
+    expect(git(repo, 'rev-parse', 'ORIG_HEAD')).toBe(before);
+    expect(git(repo, 'rev-parse', 'main')).toBe(main);
+  });
+
+  it('puts the files back when it cannot move the branch', async () => {
+    const repo = diverged();
+    const before = git(repo, 'rev-parse', 'HEAD');
+    fs.writeFileSync(path.join(repo, '.git', 'refs', 'heads', 'task.lock'), '');
+
+    await expect(rebaseWithoutTodo(repo, 'main')).rejects.toThrow(/task\.lock/);
+
+    expect(git(repo, 'rev-parse', 'HEAD')).toBe(before);
+    expect(fs.readFileSync(path.join(repo, 'f.txt'), 'utf8')).toBe('a\n');
+    expect(git(repo, 'status', '--porcelain')).toBe('');
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('mergeWithoutStash', () => {
+  it('writes the merge commit git merge writes, signed and recorded in ORIG_HEAD', async () => {
+    const repo = diverged();
+    git(repo, 'checkout', '-q', 'main');
+    git(repo, 'config', 'gpg.program', fakeGpg());
+    git(repo, 'config', 'commit.gpgSign', 'true');
+    git(repo, 'branch', 'by-git');
+    git(repo, 'checkout', '-q', 'by-git');
+    git(repo, 'merge', '-q', '--no-edit', 'task');
+    git(repo, 'checkout', '-q', 'main');
+    const before = git(repo, 'rev-parse', 'HEAD').trim();
+    const task = git(repo, 'rev-parse', 'task').trim();
+
+    await mergeWithoutStash(repo, 'task', 'merge');
+
+    expect(git(repo, 'log', '-1', '--format=%P%n%B', 'main')).toBe(
+      `${before} ${task}\nMerge branch 'task' into main\n\n`,
+    );
+    expect(git(repo, 'rev-parse', 'main^{tree}')).toBe(git(repo, 'rev-parse', 'by-git^{tree}'));
+    expect(signed(repo, 'main^!')).toEqual([true]);
+    expect(git(repo, 'rev-parse', 'ORIG_HEAD').trim()).toBe(before);
+    expect(git(repo, 'status', '--porcelain')).toBe('');
+  });
+
+  it('squashes into a checkout whose file changed its timestamp but not its content', async () => {
+    const repo = tempRepo();
+    commit(repo, 'base', { 'f.txt': 'a\n', 'g.txt': 'g\n' });
+    git(repo, 'checkout', '-q', '-b', 'task');
+    commit(repo, 'task', { 'f.txt': 'task\n' });
+    git(repo, 'checkout', '-q', 'main');
+    commit(repo, 'main', { 'g.txt': 'main\n' });
+    const past = new Date('2001-01-01T00:00:00Z');
+    fs.utimesSync(path.join(repo, 'f.txt'), past, past);
+
+    await mergeWithoutStash(repo, 'task', 'squash');
+
+    expect(git(repo, 'status', '--porcelain')).toBe('M  f.txt\n');
+    expect(fs.readFileSync(path.join(repo, 'f.txt'), 'utf8')).toBe('task\n');
   });
 });
