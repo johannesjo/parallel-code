@@ -857,6 +857,11 @@ describe('spawnAgent docker mode', () => {
       const gitDir = path.join(repo, '.git', 'worktrees', name);
       fs.mkdirSync(path.join(repo, '.git', 'objects'), { recursive: true });
       fs.mkdirSync(path.join(repo, '.git', 'refs'), { recursive: true });
+      // Every repository has one; without it the mounts can't tell whether the disk ignores case.
+      fs.writeFileSync(
+        path.join(repo, '.git', 'config'),
+        '[core]\n\trepositoryformatversion = 0\n',
+      );
       fs.mkdirSync(gitDir, { recursive: true });
       fs.mkdirSync(worktree, { recursive: true });
       fs.writeFileSync(path.join(gitDir, 'commondir'), '../..\n');
