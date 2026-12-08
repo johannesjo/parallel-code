@@ -3,6 +3,9 @@ import { createStore } from 'solid-js/store';
 import {
   store,
   getProject,
+  dockerImageOf,
+  dockerMountsWorktreeParent,
+  runsInDocker,
   spawnShellForTask,
   runBookmarkInTask,
   closeShell,
@@ -391,8 +394,10 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                       })
                     }
                     findBareFile={(name) => findBareFile(name, props.task)}
-                    dockerMode={props.task.dockerMode}
-                    dockerImage={props.task.dockerImage}
+                    // As the task's agent runs: a sub-task's in its coordinator's container.
+                    dockerMode={runsInDocker(props.task)}
+                    dockerImage={dockerImageOf(props.task)}
+                    dockerMountWorktreeParent={dockerMountsWorktreeParent(props.task)}
                     initialCommand={initialCommand}
                     shellScript={setupScript ?? runScript}
                     env={setupScript || runScript ? setupEnv() : undefined}

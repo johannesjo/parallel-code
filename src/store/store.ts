@@ -19,7 +19,7 @@ export {
   PROJECT_COLORS,
 } from './projects';
 export { removeProjectWithTasks } from './project-cleanup';
-export { runsInDocker } from './docker-task';
+export { dockerImageOf, dockerMountsWorktreeParent, runsInDocker } from './docker-task';
 export { setAutoBabysit } from './pr-auto-babysit';
 export {
   loadAgents,

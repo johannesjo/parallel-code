@@ -8,6 +8,7 @@ import { stageTaskPrompt } from '../store/staged-prompt';
 import { IPC } from '../../electron/ipc/channels';
 import type { FileLinkMenu } from './file-link-menu';
 import { forgetRunShells, setPendingRunScript } from '../store/runs';
+import { setStore } from '../store/core';
 
 const { terminalProps, setShellLayoutOverride, invoke } = vi.hoisted(() => ({
   terminalProps: [] as Record<string, unknown>[],
@@ -15,7 +16,8 @@ const { terminalProps, setShellLayoutOverride, invoke } = vi.hoisted(() => ({
   invoke: vi.fn(),
 }));
 
-vi.mock('../store/store', () => ({
+vi.mock('../store/store', async () => ({
+  ...(await vi.importActual<typeof import('../store/docker-task')>('../store/docker-task')),
   store: {
     focusMode: false,
     taskSplitMode: {},
@@ -173,6 +175,34 @@ describe('TaskShellSection', () => {
     );
 
     expect(terminalProps[0]?.onEditAsDocument).toBe(editAsDocument);
+  });
+
+  it('starts a shell where the task’s agent runs: in its coordinator’s container for a sub-task', () => {
+    setStore('tasks', 'coordinator', {
+      id: 'coordinator',
+      dockerMode: true,
+      dockerImage: 'coordinator-image',
+    } as Task);
+    const container = document.createElement('div');
+    document.body.append(container);
+    const subTask = { ...makeTask(['shell-1']), coordinatedBy: 'coordinator' };
+    disposers.push(render(() => <TaskShellSection task={subTask} isActive />, container));
+
+    expect(terminalProps[0]).toMatchObject({
+      dockerMode: true,
+      dockerImage: 'coordinator-image',
+      dockerMountWorktreeParent: true,
+    });
+  });
+
+  it('starts a shell on this computer for a task that runs there', () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(() => <TaskShellSection task={makeTask(['shell-1'])} isActive />, container),
+    );
+
+    expect(terminalProps[0]).toMatchObject({ dockerMode: false, dockerMountWorktreeParent: false });
   });
 
   it("adds the shell's whole output to the task's agent prompt", () => {

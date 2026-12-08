@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { setStore } from './core';
-import { runsInDocker } from './docker-task';
+import { dockerImageOf, dockerMountsWorktreeParent, runsInDocker } from './docker-task';
 import type { Task } from './types';
 
 const task = (fields: Partial<Task>) => ({ id: 't', name: 'Task', ...fields }) as Task;
@@ -13,5 +13,19 @@ describe('runsInDocker', () => {
     expect(runsInDocker(task({}))).toBe(false);
     expect(runsInDocker(task({ coordinatedBy: 'in-docker' }))).toBe(true);
     expect(runsInDocker(task({ coordinatedBy: 'on-host' }))).toBe(false);
+  });
+});
+
+describe('dockerImageOf and dockerMountsWorktreeParent', () => {
+  it('give a sub-task its coordinator’s image and mounts', () => {
+    setStore('tasks', 'coord', task({ id: 'coord', dockerMode: true, dockerImage: 'img' }));
+    expect(dockerImageOf(task({ dockerMode: true, dockerImage: 'own' }))).toBe('own');
+    expect(dockerImageOf(task({ dockerImage: 'unused' }))).toBeUndefined();
+    expect(dockerImageOf(task({ coordinatedBy: 'coord' }))).toBe('img');
+    expect(dockerMountsWorktreeParent(task({ dockerMode: true }))).toBe(false);
+    expect(dockerMountsWorktreeParent(task({ dockerMode: true, coordinatorMode: true }))).toBe(
+      true,
+    );
+    expect(dockerMountsWorktreeParent(task({ coordinatedBy: 'coord' }))).toBe(true);
   });
 });

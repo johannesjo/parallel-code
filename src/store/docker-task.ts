@@ -12,3 +12,20 @@ export function runsInDocker(task: Task): boolean {
     task.dockerMode || (task.coordinatedBy && store.tasks[task.coordinatedBy]?.dockerMode),
   );
 }
+
+/** The image a task's agent runs in: its own, or for a sub-task its coordinator's. */
+export function dockerImageOf(task: Task): string | undefined {
+  if (task.dockerMode) return task.dockerImage;
+  return task.coordinatedBy ? store.tasks[task.coordinatedBy]?.dockerImage : undefined;
+}
+
+/**
+ * Whether a task's container also mounts the folder its worktree is in, where
+ * a Docker coordinator's sub-task worktrees sit beside its own.
+ */
+export function dockerMountsWorktreeParent(task: Task): boolean {
+  return Boolean(
+    (task.coordinatorMode && task.dockerMode) ||
+    (task.coordinatedBy && store.tasks[task.coordinatedBy]?.dockerMode),
+  );
+}

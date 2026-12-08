@@ -25,6 +25,8 @@ import {
   retryTeleportInRepo,
   toggleAITerminalLayout,
   runsInDocker,
+  dockerImageOf,
+  dockerMountsWorktreeParent,
 } from '../store/store';
 import { markDirty } from '../lib/terminalFitManager';
 import { forgetAgentOutput, isAgentAskingQuestion, isAgentSettled } from '../store/taskStatus';
@@ -957,20 +959,8 @@ function AgentTerminalPane(props: {
                     cwd={props.task.worktreePath}
                     envFile={store.agentEnvFiles[a().def.id]}
                     dockerMode={runsInDocker(props.task)}
-                    dockerImage={
-                      props.task.dockerMode
-                        ? props.task.dockerImage
-                        : props.task.coordinatedBy
-                          ? store.tasks[props.task.coordinatedBy]?.dockerImage
-                          : undefined
-                    }
-                    dockerMountWorktreeParent={
-                      (props.task.coordinatorMode && props.task.dockerMode) ||
-                      Boolean(
-                        props.task.coordinatedBy &&
-                        store.tasks[props.task.coordinatedBy]?.dockerMode,
-                      )
-                    }
+                    dockerImage={dockerImageOf(props.task)}
+                    dockerMountWorktreeParent={dockerMountsWorktreeParent(props.task)}
                     attachExisting={a().attachExisting}
                     preserveSessionOnCleanup
                     onExit={(code) => {
