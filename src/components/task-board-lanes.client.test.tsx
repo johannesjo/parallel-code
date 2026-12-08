@@ -14,7 +14,7 @@ import {
 } from '../store/pr-checks-state';
 import { awaitsOpenPr } from '../store/task-prs';
 import type { Task } from '../store/types';
-import { boardLaneOf } from './task-board-lanes';
+import { boardLaneOf, subtaskWaitLabel } from './task-board-lanes';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
 
@@ -216,4 +216,57 @@ it('keeps a merged task in pull request until git status says what is left', () 
   markTaskPrsDetected('task-1');
   setPrChecks('task-1', checks({ overall: 'none', merged: true, headSha: 'a'.repeat(40) }));
   expect(boardLaneOf(merged)).toBe('pr');
+});
+
+it('keeps a coordinator in Working while a subtask works, back to Stopped after', () => {
+  const coordinator = { ...task, id: 'coord', coordinatorMode: true } as Task;
+  const child = { ...task, id: 'child', coordinatedBy: 'coord' } as Task;
+  setStore('tasks', reconcile({ coord: coordinator, child }));
+  expect(boardLaneOf(store.tasks.coord)).toBe('stopped');
+  expect(subtaskWaitLabel(store.tasks.coord)).toBe('');
+
+  setStore('tasks', 'child', 'reviewStatus', { state: 'running', startedAt: 1 });
+  expect(boardLaneOf(store.tasks.coord)).toBe('working');
+  expect(subtaskWaitLabel(store.tasks.coord)).toBe('Waiting on 1 subtask');
+
+  // A subtask being closed no longer works for its coordinator.
+  setStore('tasks', 'child', 'closingStatus', 'closing');
+  expect(boardLaneOf(store.tasks.coord)).toBe('stopped');
+});
+
+it('keeps a coordinator whose own agent needs you in Needs you, subtasks working or not', () => {
+  const coordinator = { ...task, id: 'coord', needsReview: true } as Task;
+  const child = {
+    ...task,
+    id: 'child',
+    coordinatedBy: 'coord',
+    reviewStatus: { state: 'running', startedAt: 1 },
+  } as Task;
+  setStore('tasks', reconcile({ coord: coordinator, child }));
+  expect(boardLaneOf(store.tasks.coord)).toBe('needs');
+  expect(subtaskWaitLabel(store.tasks.coord)).toBe('');
+});
+
+it('counts a subtask whose own subtask works, and names several in the plural', () => {
+  const coordinator = { ...task, id: 'coord' } as Task;
+  const child = { ...task, id: 'child', coordinatedBy: 'coord' } as Task;
+  const grandchild = {
+    ...task,
+    id: 'grandchild',
+    coordinatedBy: 'child',
+    reviewStatus: { state: 'running', startedAt: 1 },
+  } as Task;
+  setStore('tasks', reconcile({ coord: coordinator, child, grandchild }));
+  expect(subtaskWaitLabel(store.tasks.coord)).toBe('Waiting on 1 subtask');
+
+  const sibling = { ...grandchild, id: 'sibling', coordinatedBy: 'coord' } as Task;
+  setStore('tasks', 'sibling', sibling);
+  expect(subtaskWaitLabel(store.tasks.coord)).toBe('Waiting on 2 subtasks');
+});
+
+it('survives tasks that coordinate each other', () => {
+  const a = { ...task, id: 'a', coordinatedBy: 'b' } as Task;
+  const b = { ...task, id: 'b', coordinatedBy: 'a' } as Task;
+  setStore('tasks', reconcile({ a, b }));
+  expect(boardLaneOf(store.tasks.a)).toBe('stopped');
 });

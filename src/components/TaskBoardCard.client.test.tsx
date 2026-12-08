@@ -292,6 +292,19 @@ it('marks a subtask', () => {
   expect(card()?.classList.contains('subtask')).toBe(true);
 });
 
+it('says a coordinator waits on its working subtasks instead of naming its branch', () => {
+  const line = () => container.querySelector('.task-board-activity');
+  expect(line()?.textContent).toContain('one');
+  setStore('tasks', 'kid', {
+    ...task,
+    id: 'kid',
+    coordinatedBy: 'one',
+    reviewStatus: { state: 'running', startedAt: 1 },
+  });
+  expect(line()?.textContent).toContain('Waiting on 1 subtask');
+  expect(line()?.classList.contains('busy')).toBe(true);
+});
+
 it('offers Merge, opening Finish, on a ready card without a pull request', () => {
   dispose();
   dispose = render(() => <TaskBoardCard task={store.tasks.one} lane="ready" />, container);

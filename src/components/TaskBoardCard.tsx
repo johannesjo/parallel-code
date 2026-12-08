@@ -19,7 +19,12 @@ import { activityLine, agentName, boardNow, stateLabel } from './board/task-stat
 import { ASK_ACTION, AskRow, TaskGlyph, TaskLine, TaskPr, openBeside } from './board/TaskStatus';
 import { openPromptPeek } from './PromptPeek';
 import { focusBoardCard } from './task-board-keys';
-import { boardCheckLabel, boardTaskState, type BoardLaneId } from './task-board-lanes';
+import {
+  boardCheckLabel,
+  boardTaskState,
+  subtaskWaitLabel,
+  type BoardLaneId,
+} from './task-board-lanes';
 import { createTaskContextMenu } from './task-context-menu';
 import { pendingTaskSuggestions } from '../store/task-suggestions';
 
@@ -125,7 +130,10 @@ export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
   const closeErrorText = () =>
     props.task.closingStatus === 'error' ? props.task.closingError : undefined;
   // Names the cause of a card's spinner where its activity goes, so no row reflows.
-  const busy = () => checking() || (isTaskTerminalBusy(props.task.id) ? 'Terminal busy' : '');
+  const busy = () =>
+    checking() ||
+    subtaskWaitLabel(props.task) ||
+    (isTaskTerminalBusy(props.task.id) ? 'Terminal busy' : '');
   const activityText = () => {
     if (closing()) return 'Closing…';
     // Spelled out on the card, not only in a tooltip, so keyboard users see why.

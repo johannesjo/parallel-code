@@ -57,6 +57,41 @@ export function boardCheckLabel(task: Task): string {
   return finishCheckLabel(task);
 }
 
+/** Whether a task, or a subtask under it, is at work: an agent or a Finish check runs. */
+function isFamilyWorking(task: Task, seen: Set<string>): boolean {
+  if (task.closingStatus) return false;
+  if (boardTaskState(task) === 'active' || boardCheckLabel(task) !== '') return true;
+  return workingSubtaskCount(task, seen) > 0;
+}
+
+/** How many of a coordinator's open subtasks are at work. `seen` stops a
+ *  `coordinatedBy` cycle from bad persisted data recursing forever. */
+function workingSubtaskCount(task: Task, seen = new Set<string>()): number {
+  seen.add(task.id);
+  return Object.values(store.tasks).filter(
+    (child) =>
+      child?.coordinatedBy === task.id &&
+      !seen.has(child.id) &&
+      !isHiddenAgentTaskId(child.id) &&
+      isFamilyWorking(child, seen),
+  ).length;
+}
+
+/**
+ * "Waiting on 2 subtasks" while a coordinator has nothing of its own going on
+ * but its subtasks work; '' otherwise. The app prompts the coordinator again
+ * with their results, so it waits on them, not on you.
+ */
+export function subtaskWaitLabel(task: Task): string {
+  if (task.closingStatus) return '';
+  const state = boardTaskState(task);
+  if (state !== 'idle' && state !== 'ready') return '';
+  if (boardCheckLabel(task) !== '') return '';
+  const count = workingSubtaskCount(task);
+  if (count === 0) return '';
+  return `Waiting on ${count} subtask${count === 1 ? '' : 's'}`;
+}
+
 /** Where a task sits on the board: the first of these checks that claims it. */
 export function boardLaneOf(task: Task): BoardLaneId {
   // A close that failed leaves a worktree behind until someone retries.
@@ -75,7 +110,7 @@ export function boardLaneOf(task: Task): BoardLaneId {
   // Minimized tasks never wake, so they join the snoozed ones only while
   // nothing needs you; otherwise a question would wait unseen in the rail.
   if (task.collapsed) return 'snoozed';
-  if (state === 'active' || checking) return 'working';
+  if (state === 'active' || checking || subtaskWaitLabel(task)) return 'working';
   // Additional PRs count too, e.g. one in a nested repository with none in the task's own.
   const checks = taskPrsChecks(task);
   // A source link alone may point to the PR this task reviews on a separate branch.
