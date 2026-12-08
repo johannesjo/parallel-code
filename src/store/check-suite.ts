@@ -19,6 +19,7 @@ import {
   setCheckSuiteUi as setUi,
   updateCheckSuite,
 } from './check-suite-state';
+import { runsInDocker } from './docker-task';
 import { saveState } from './persistence';
 import { stageTaskPrompt } from './staged-prompt';
 import {
@@ -169,7 +170,7 @@ export async function runCheckSuite(
     : checks;
   const plan = planChecks({
     checks: planned,
-    dockerMode: Boolean(task.dockerMode),
+    dockerMode: runsInDocker(task),
     flags: scan.flags,
     dirty: scan.dirty,
     truncated: scan.truncated,

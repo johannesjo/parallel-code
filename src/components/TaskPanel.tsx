@@ -34,6 +34,7 @@ import {
   setDocTourCards,
   setAgentTourFocus,
   isTaskPromptInputShown,
+  runsInDocker,
 } from '../store/store';
 import { markFeatureHintSeen } from '../store/onboarding';
 import { useFocusRegistration } from '../lib/focus-registration';
@@ -1431,7 +1432,7 @@ function TaskPanelBody(props: TaskPanelProps) {
             devQualityFindingProvider ??
             // Linting runs the worktree's ESLint and its config on the host. A Docker
             // task's agent writes both, so like its checks this never runs unasked.
-            (props.task.dockerMode ? undefined : eslintQualityFindingProvider)
+            (runsInDocker(props.task) ? undefined : eslintQualityFindingProvider)
           }
         />
       </Show>

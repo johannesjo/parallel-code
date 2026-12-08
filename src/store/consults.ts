@@ -7,6 +7,7 @@ import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { store } from './core';
 import { composerInputBlocker } from './delegation';
+import { runsInDocker } from './docker-task';
 
 const [consultsByTask, setConsultsByTask] = createStore<Record<string, ConsultView[] | undefined>>(
   {},
@@ -35,7 +36,7 @@ export function consultContext(
   // A closing task's cleanup may already have run; nothing would stop a consult started now.
   if (!task || task.closingStatus || isHiddenAgentTaskId(taskId))
     throw new Error('This task cannot run consults.');
-  if (task.dockerMode) throw new Error('Consults are not available in Docker tasks.');
+  if (runsInDocker(task)) throw new Error('Consults are not available in Docker tasks.');
   return {
     cwd: task.worktreePath,
     projectId: task.projectId,

@@ -93,6 +93,12 @@ describe('consultContext', () => {
     setStore('tasks', task.id, 'dockerMode', true);
     expect(() => consultContext(task.id, 'codex')).toThrow('Docker');
   });
+
+  it('refuses for the sub-task of a Docker coordinator', () => {
+    setStore('tasks', 'coordinator', { ...task, id: 'coordinator', dockerMode: true });
+    setStore('tasks', task.id, 'coordinatedBy', 'coordinator');
+    expect(() => consultContext(task.id, 'codex')).toThrow('Docker');
+  });
 });
 
 describe('consult notices', () => {

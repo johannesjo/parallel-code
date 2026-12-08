@@ -24,6 +24,7 @@ import { invoke } from '../lib/ipc';
 import { warn as logWarn } from '../lib/log';
 import { getTaskChecks } from './check-suite-state';
 import { store, setStore } from './core';
+import { runsInDocker } from './docker-task';
 import { getPullRequestDetails } from './github';
 import { searchTaskPrs } from './pr-checks';
 import { taskPrUrl } from './task-prs';
@@ -106,7 +107,7 @@ function verifyHeld(task: Task, scan: ChangeScan): CheckSkipReason | undefined {
   if (!check) return undefined;
   return planChecks({
     checks: [check],
-    dockerMode: Boolean(task.dockerMode),
+    dockerMode: runsInDocker(task),
     dirty: scan.dirty,
     truncated: scan.truncated,
     flags: scan.flags,
