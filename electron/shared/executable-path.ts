@@ -6,8 +6,12 @@ export function isExecutablePath(filePath: string): boolean {
   return EXECUTABLE_RE.test(filePath.replace(/\/+$/, ''));
 }
 
-/** Types Windows runs when opened: Script Host, mshta, msiexec, control panel and the like. */
-const WINDOWS_RUNS_RE = /\.(com|scr|pif|cpl|msi|msp|hta|js|jse|vbs|vbe|wsf|wsh|lnk|reg|jar)$/i;
+/**
+ * Types Windows runs when opened: Script Host, mshta, msiexec, control panel,
+ * and Python, whose installer makes running its scripts the default.
+ */
+const WINDOWS_RUNS_RE =
+  /\.(com|scr|pif|cpl|msi|msp|hta|js|jse|vbs|vbe|wsf|wsh|lnk|reg|jar|py|pyw)$/i;
 
 /**
  * Files the default app on `platform` would run rather than show. Wider than
