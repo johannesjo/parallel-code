@@ -15,6 +15,7 @@ import { createdTaskDetails } from './created-tasks';
 import { saveState } from './persistence';
 import { dismissStagedReports, stagedTaskReports } from './project-chat-reports';
 import { projectChatDelivering, takeOutboxReports } from './project-chat-send';
+import { taskProposals } from './task-proposals';
 
 /**
  * Why Project chat cannot start fresh now, or null. The brief goes out as the
@@ -61,6 +62,11 @@ export function startFreshProjectChat(projectId: string): string | null {
       tasks: createdTaskDetails(taskId, followed).map((detail) => ({
         ...detail,
         handedOver: store.tasks[detail.taskId]?.createdByTaskId !== taskId,
+      })),
+      // So the new session does not propose them again in other words.
+      proposals: taskProposals(taskId).map(({ title, card }) => ({
+        title,
+        ...(card !== undefined && { card }),
       })),
       reports,
     });

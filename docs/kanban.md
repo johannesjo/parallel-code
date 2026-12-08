@@ -197,12 +197,13 @@ re-attaches the terminal to the running session.
 **Fresh Project chat…** in the chat's **⋯** menu asks first, then ends the
 session, even mid-turn, and starts a new one. Its first prompt is a brief from
 the app: a pointer to `KANBAN.md`, the open tasks it follows with their lane,
-state and pull request, and the task reports it had not seen, which leave the
-tray and the outbox; scheduled prompts stay queued for the new session. The
-project memory follows, as after any first prompt, and the brief asks it to
-wait for you. The old conversation stays in the session history. It is
-refused while the prompt box holds a draft, the terminal has unsent input, or
-a prompt still waits to go out.
+state and pull request, its proposals still waiting for you, and the task
+reports it had not seen, which leave the tray and the outbox; scheduled prompts
+and phone messages stay queued for the new session. The project memory
+follows, as after any first prompt, and the brief asks it to wait for you. The
+old conversation stays in the session history. It is refused while the prompt
+box holds a draft, the terminal has unsent input, or a prompt still waits to go
+out.
 
 ### Project chat on the phone
 

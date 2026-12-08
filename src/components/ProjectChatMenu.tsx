@@ -28,7 +28,7 @@ async function startFresh(projectId: string): Promise<void> {
     return;
   }
   const ok = await confirm(
-    'This ends Project chat’s session, even mid-turn, and starts a new one. Its first prompt is a brief from the app: the tasks it follows, the reports it has not seen, and the project memory. The old conversation stays in the session history.',
+    'This ends Project chat’s session, even mid-turn, and starts a new one. Its first prompt is a brief from the app: the tasks it follows, its proposals still waiting for you, the reports it has not seen, and the project memory. The old conversation stays in the session history.',
     { title: 'Start a fresh Project chat?', okLabel: 'Start fresh' },
   );
   if (!ok) return;

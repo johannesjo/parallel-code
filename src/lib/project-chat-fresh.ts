@@ -18,6 +18,12 @@ const STATES: Record<CreatedTaskDetail['state'], string> = {
 /** A task it follows, and whether the user handed it over rather than it starting the task. */
 export type BriefTask = CreatedTaskDetail & { handedOver?: boolean };
 
+/** A task it proposed that waits for the user to start or dismiss. */
+export interface BriefProposal {
+  title: string;
+  card?: string;
+}
+
 function taskLine(task: BriefTask): string {
   const name = quotableText(task.name, PROJECT_CHAT_OUTBOX_LIMITS.name) || 'Untitled task';
   const parts = [`- “${name}” (task ${task.taskId}), ${task.lane}, ${STATES[task.state]}.`];
@@ -28,13 +34,20 @@ function taskLine(task: BriefTask): string {
   return parts.join(' ');
 }
 
+function proposalLine(proposal: BriefProposal): string {
+  const title = quotableText(proposal.title, PROJECT_CHAT_OUTBOX_LIMITS.name) || 'Untitled task';
+  const card = proposal.card && quotableText(proposal.card, PROJECT_CHAT_OUTBOX_LIMITS.name);
+  return `- “${title}”${card ? ` for the card “${card}”` : ''}.`;
+}
+
 /**
  * The brief: what the session is, where the board is, the tasks it follows,
- * and the reports the old session had not seen. The memory block follows it,
- * as it follows any first prompt.
+ * its proposals still waiting for the user, and the reports the old session
+ * had not seen. The memory block follows it, as it follows any first prompt.
  */
 export function freshProjectChatBrief(input: {
   tasks: readonly BriefTask[];
+  proposals: readonly BriefProposal[];
   reports: readonly TaskReport[];
 }): string {
   const lines = [
@@ -51,6 +64,12 @@ export function freshProjectChatBrief(input: {
   } else {
     lines.push('You follow no open tasks.');
   }
+  if (input.proposals.length)
+    lines.push(
+      '',
+      'Tasks you proposed that still wait for the user to start or dismiss. Do not propose them again; list_created_tasks shows them until the user answers.',
+      ...input.proposals.map(proposalLine),
+    );
   if (input.reports.length) lines.push('', taskReportsText(input.reports));
   lines.push(
     '',

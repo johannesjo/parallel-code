@@ -145,6 +145,29 @@ describe('startFreshProjectChat', () => {
     expect(mocks.save).toHaveBeenCalled();
   });
 
+  it('lists its proposals still waiting in the brief, not the ones answered', () => {
+    const proposal = (id: string, status: 'pending' | 'dismissed', title: string) => ({
+      id,
+      title,
+      tldr: '',
+      prompt: status === 'pending' ? 'Do it' : '',
+      createdAt: 1,
+      status,
+      requestId: `r-${id}`,
+    });
+    setup({
+      taskSuggestions: [
+        proposal('suggestion_00000001', 'pending', 'Fix auth'),
+        proposal('suggestion_00000002', 'dismissed', 'Drop the cache'),
+      ],
+    });
+    expect(startFreshProjectChat('proj')).toBeNull();
+    const brief = store.tasks[CHAT]?.initialPrompt ?? '';
+    expect(brief).toContain('Do not propose them again');
+    expect(brief).toContain('- “Fix auth”.');
+    expect(brief).not.toContain('Drop the cache');
+  });
+
   it('puts the reports it had not seen into the brief, keeping scheduled prompts queued', () => {
     setStore('projects', 0, {
       projectChatOutbox: [
