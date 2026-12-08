@@ -26,9 +26,9 @@ const SAFE_LINK = /^(?:https?:|mailto:|#)/i;
 const BREAK = /^<br\s*\/?>$/i;
 
 const chatRenderer: RendererObject = {
-  // Agent text is untrusted, and the sanitizer keeps `style`, `id` and `data-*`,
-  // enough to lay a fake control over the app. Raw HTML shows as the text it is;
-  // only a line break, common in tables, still breaks the line.
+  // Agent text is untrusted: even sanitized, its markup could pass for the app's
+  // own text or controls. Raw HTML shows as the text it is; only a line break,
+  // common in tables, still breaks the line.
   html(token: Tokens.HTML | Tokens.Tag) {
     const text = token.text.trim();
     if (BREAK.test(text)) return '<br>';

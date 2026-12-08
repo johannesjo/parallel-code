@@ -105,7 +105,7 @@ describe('chat markdown', () => {
   it('renders an unclosed code fence mid-stream without swallowing earlier text', () => {
     const html = renderChatMarkdown('Run this:\n\n```sh\nnpm test');
     expect(html).toContain('Run this:');
-    expect(html).toContain('<code class="language-sh">npm test');
+    expect(html).toMatch(/<pre><code[^>]*>npm test/);
   });
 
   it('shows raw HTML from the agent as text, keeping only line breaks', () => {

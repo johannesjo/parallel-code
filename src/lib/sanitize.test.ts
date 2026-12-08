@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { textOnlyStyle } from './sanitize';
+import { markdownClasses, textOnlyStyle } from './sanitize';
 
 describe('textOnlyStyle', () => {
   it('keeps the colour spans code highlighting is made of', () => {
@@ -27,5 +27,15 @@ describe('textOnlyStyle', () => {
 
   it('does not read a property name spelled with escapes as a colour', () => {
     expect(textOnlyStyle('\\63 olor: red; \\70 osition: fixed')).toBe('');
+  });
+});
+
+describe('markdownClasses', () => {
+  it("keeps the renderers' own classes and drops the app's", () => {
+    expect(markdownClasses('dialog-overlay mermaid-lightbox shiki-block')).toBe('shiki-block');
+    expect(markdownClasses(' mermaid-block\tmd-table-scroll ')).toBe(
+      'mermaid-block md-table-scroll',
+    );
+    expect(markdownClasses('viz-overlay task-board language-sh')).toBe('');
   });
 });
