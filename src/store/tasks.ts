@@ -8,7 +8,7 @@ import {
   startPeerMessageDelivery,
 } from './delegation';
 import type { IntegrationPolicy } from '../../electron/shared/delegation-types';
-import { produce } from 'solid-js/store';
+import { produce, reconcile } from 'solid-js/store';
 import { isAgentChat, reopenClaudeChatInTerminal, supportsAgentChat } from './agent-chat';
 import { refreshBranchFacts } from './app-facts';
 import { invoke, Channel } from '../lib/ipc';
@@ -1552,7 +1552,9 @@ export function setNewTaskDropUrl(url: string): void {
 }
 
 export function setNewTaskPrefillPrompt(prompt: string, projectId: string | null): void {
-  setStore('newTaskPrefillPrompt', { prompt, projectId });
+  // Replaces an open draft's prefill rather than merging into it, which would
+  // keep its card, issue or idea links and base branch.
+  setStore('newTaskPrefillPrompt', reconcile({ prompt, projectId }));
 }
 
 // --- MCP coordinator event listeners ---
