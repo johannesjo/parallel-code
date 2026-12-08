@@ -124,7 +124,7 @@ describe('autosave snapshot includes new-task-default fields', () => {
     }
   });
 
-  it('a Super Productivity link changes the snapshot', () => {
+  it('a Super Productivity or cloud session link changes the snapshot', () => {
     // Links are made in the background (first focus, title sync); if they were
     // left out, a crash before the next unrelated save would lose the link and
     // the next focus would create a duplicate task over there.
@@ -148,7 +148,11 @@ describe('autosave snapshot includes new-task-default fields', () => {
       const linked = persistedSnapshot();
       expect(linked).not.toBe(before);
       setStore('tasks', taskId, 'superProductivity', 'syncedTitle', 'y');
-      expect(persistedSnapshot()).not.toBe(linked);
+      const synced = persistedSnapshot();
+      expect(synced).not.toBe(linked);
+      // A cloud session link is made in the background as well.
+      setStore('tasks', taskId, 'cloudSessionId', 'session-1');
+      expect(persistedSnapshot()).not.toBe(synced);
     } finally {
       setStore('taskOrder', (order) => order.filter((id) => id !== taskId));
       setStore('tasks', taskId, undefined as unknown as Task);

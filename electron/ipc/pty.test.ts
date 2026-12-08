@@ -2188,14 +2188,19 @@ describe('killAgent — Docker container lifecycle', () => {
       (cb as () => void)();
     });
     mockPtySpawn.mockClear();
+    let execCallOrder: number[] = [];
     try {
       await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+      execCallOrder = [...mockExecFile.mock.invocationCallOrder];
     } finally {
       mockExecFile.mockReset();
     }
 
-    expect(order).toContain(`docker rm -f ${containerName}`);
+    const removal = order.indexOf(`docker rm -f ${containerName}`);
+    expect(removal).toBeGreaterThanOrEqual(0);
     expect(mockPtySpawn).toHaveBeenCalledOnce();
+    // Removed before the new `docker run --name` starts, which would clash with it.
+    expect(execCallOrder[removal]).toBeLessThan(mockPtySpawn.mock.invocationCallOrder[0] ?? 0);
     expect(getFlagValues(getLastSpawnCall().args, '--name')).toEqual([containerName]);
   });
 
