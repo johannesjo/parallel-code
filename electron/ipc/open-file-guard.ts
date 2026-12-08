@@ -48,11 +48,8 @@ function hasExtension(filePath: string): boolean {
   return /.\.[^.]+$/.test(path.basename(filePath).replace(/[. ]+$/, ''));
 }
 
-/**
- * Commands that hand a file to the OS default app, or run it. Set as the
- * editor, they would run the executables the app refuses to open itself.
- */
-const RUNNERS = new Set([
+/** Commands that hand a file to the OS default app, which may run it. */
+const OPENERS = new Set([
   'open',
   'xdg-open',
   'gio',
@@ -66,6 +63,10 @@ const RUNNERS = new Set([
   'explorer',
   'rundll32',
   'start',
+]);
+
+/** Shells and script hosts: whatever file they are given, they run. */
+const INTERPRETERS = new Set([
   'cmd',
   'powershell',
   'pwsh',
@@ -75,20 +76,28 @@ const RUNNERS = new Set([
   'sh',
   'bash',
   'zsh',
+  'dash',
+  'ksh',
+  'fish',
+  'osascript',
 ]);
 
 /**
- * Whether opening `filePath` with `editorCommand`, a single executable, would
- * run it: an executable file, given to a command that runs what it opens.
+ * What `editorCommand`, a single executable, may be given to open `filePath`.
+ * An editor gets the path as it is. A command that hands it to the OS default
+ * app gets what `defaultAppTarget` allows: the file it checked, never an
+ * executable. A shell or script host would run any file, so it gets none.
  */
-export async function editorWouldRun(
+export async function editorTarget(
   editorCommand: string,
   filePath: string,
   platform: NodeJS.Platform = process.platform,
-): Promise<boolean> {
+): Promise<{ path: string } | { refused: string }> {
   const name = path
     .basename(editorCommand.replace(/\\/g, '/'))
     .replace(/\.(exe|com|cmd|bat)$/i, '')
     .toLowerCase();
-  return RUNNERS.has(name) && (await opensAsProgram(filePath, platform));
+  if (INTERPRETERS.has(name))
+    return { refused: 'The editor setting names a program that runs files' };
+  return OPENERS.has(name) ? defaultAppTarget(filePath, platform) : { path: filePath };
 }

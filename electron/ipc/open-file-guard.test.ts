@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { defaultAppTarget, editorWouldRun, opensAsProgram } from './open-file-guard.js';
+import { defaultAppTarget, editorTarget, opensAsProgram } from './open-file-guard.js';
 
 const directories: string[] = [];
 
@@ -62,19 +62,64 @@ describe('opensAsProgram', () => {
   });
 });
 
-describe('editorWouldRun', () => {
-  it('refuses an executable to a command that runs what it opens', async () => {
-    expect(await editorWouldRun('open', '/w/install.command', 'darwin')).toBe(true);
-    expect(await editorWouldRun('/usr/bin/xdg-open', '/w/install.sh', 'linux')).toBe(true);
-    expect(await editorWouldRun('C:/Windows/explorer.exe', 'C:\\w\\setup.js', 'win32')).toBe(true);
-    expect(await editorWouldRun('open', '/Applications/Foo.app/', 'darwin')).toBe(true);
+describe('editorTarget', () => {
+  const refused = { refused: 'Cannot open executable files' };
+
+  it('refuses an executable to a command that hands it to the default app', async () => {
+    const dir = tempDir();
+    expect(await editorTarget('open', file(dir, 'install.command', 0o644), 'darwin')).toEqual(
+      refused,
+    );
+    expect(
+      await editorTarget('/usr/bin/xdg-open', file(dir, 'install.sh', 0o644), 'linux'),
+    ).toEqual(refused);
+    expect(
+      await editorTarget('C:/Windows/explorer.exe', file(dir, 'setup.js', 0o644), 'win32'),
+    ).toEqual(refused);
+    const bundle = path.join(dir, 'Foo.app');
+    fs.mkdirSync(bundle);
+    expect(await editorTarget('open', bundle, 'darwin')).toEqual(refused);
   });
 
-  it('lets an editor open an executable, and an opener a document', async () => {
-    expect(await editorWouldRun('code', '/w/install.sh', 'linux')).toBe(false);
-    expect(await editorWouldRun('C:/Tools/Code.exe', 'C:\\w\\setup.js', 'win32')).toBe(false);
-    expect(await editorWouldRun('open', '/w/notes.md', 'darwin')).toBe(false);
+  it('gives an editor the path as it is, and an opener the document it checked', async () => {
+    expect(await editorTarget('code', '/w/install.sh', 'linux')).toEqual({ path: '/w/install.sh' });
+    expect(await editorTarget('C:/Tools/Code.exe', 'C:\\w\\setup.js', 'win32')).toEqual({
+      path: 'C:\\w\\setup.js',
+    });
+    const notes = file(tempDir(), 'notes.md', 0o644);
+    expect(await editorTarget('open', notes, 'darwin')).toEqual({ path: fs.realpathSync(notes) });
   });
+
+  // `bash README.md` runs the readme as a script.
+  it('refuses every file to a shell or script host', async () => {
+    const notes = file(tempDir(), 'notes.md', 0o644);
+    for (const shell of [
+      'bash',
+      '/bin/zsh',
+      'C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
+    ]) {
+      expect(await editorTarget(shell, notes, 'linux')).toEqual({
+        refused: 'The editor setting names a program that runs files',
+      });
+    }
+  });
+
+  // Links need privileges Windows test runners lack.
+  it.skipIf(process.platform === 'win32')(
+    'gives an opener what a link names, and nothing for a link to nothing',
+    async () => {
+      const dir = tempDir();
+      const notes = file(dir, 'notes.md', 0o644);
+      fs.symlinkSync(notes, path.join(dir, 'link.md'));
+      expect(await editorTarget('open', path.join(dir, 'link.md'), 'darwin')).toEqual({
+        path: fs.realpathSync(notes),
+      });
+      fs.symlinkSync(path.join(dir, 'later.command'), path.join(dir, 'pending.md'));
+      expect(await editorTarget('open', path.join(dir, 'pending.md'), 'darwin')).toEqual({
+        refused: 'File not found',
+      });
+    },
+  );
 });
 
 // Links need privileges Windows test runners lack.

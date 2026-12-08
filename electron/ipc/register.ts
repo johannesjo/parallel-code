@@ -30,7 +30,7 @@ import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
 import { setProjectWorktreeSettings } from './project-worktree.js';
 import { getResourceSnapshot } from './resources.js';
 import { editorLineArgs, spawnDetached, validateEditorCommand } from './open-file.js';
-import { defaultAppTarget, editorWouldRun, opensAsProgram } from './open-file-guard.js';
+import { defaultAppTarget, editorTarget, opensAsProgram } from './open-file-guard.js';
 import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
 import {
   spawnAgent,
@@ -2062,10 +2062,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const executable = await opensAsProgram(absolute);
     if ((jump || executable) && args.editorCommand) {
       const cmd = validateEditorCommand(args.editorCommand);
-      // An editor set to `open` or `xdg-open` would run it all the same.
-      if (await editorWouldRun(cmd, absolute)) return 'Cannot open executable files';
+      // An editor set to `open`, `xdg-open` or a shell would run it all the same.
+      const target = await editorTarget(cmd, absolute);
+      if ('refused' in target) return target.refused;
       try {
-        await spawnDetached(cmd, jump ? editorLineArgs(cmd, absolute, line) : [absolute]);
+        await spawnDetached(cmd, jump ? editorLineArgs(cmd, target.path, line) : [target.path]);
         return '';
       } catch (err) {
         logWarn('shell', 'Editor launch failed', {
@@ -2088,8 +2089,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
     validatePath(target, 'worktreePath');
     const cmd = validateEditorCommand(args.editorCommand);
     // A macOS app bundle is a folder, which `open` would launch.
-    if (await editorWouldRun(cmd, target)) throw new Error('Cannot open executable files');
-    return spawnDetached(cmd, [target]);
+    const opened = await editorTarget(cmd, target);
+    if ('refused' in opened) throw new Error(opened.refused);
+    return spawnDetached(cmd, [opened.path]);
   });
 
   // --- Mobile task-creation bridge (paired phones) ---
