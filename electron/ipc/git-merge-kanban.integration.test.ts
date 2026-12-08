@@ -230,7 +230,7 @@ it('keeps the local board and warns when the branch deleted it', async () => {
 // Root removes read-only folders, and Windows chmod does not make a folder
 // read-only, so the failing removal cannot be set up there.
 it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
-  'names the board in the error when cleanup fails after a clashing merge',
+  'names the board in the warning when cleanup fails after a clashing merge',
   async () => {
     const root = boardRepo(BASE_BOARD.replace('Card A', 'Card A, renamed'));
     const worktree = path.join(root, '.worktrees', 'task', 'a');
@@ -241,9 +241,11 @@ it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     fs.writeFileSync(path.join(locked, 'file'), 'x');
     fs.chmodSync(locked, 0o555);
     try {
-      await expect(mergeTask(root, 'task/a', false, null, true, 'main', worktree)).rejects.toThrow(
-        /KANBAN\.md/,
-      );
+      // A landed merge whose cleanup fails is a warning, not an error, so the
+      // board note must survive alongside the cleanup failure.
+      const result = await mergeTask(root, 'task/a', false, null, true, 'main', worktree);
+      expect(result.warning).toMatch(/could not be removed/);
+      expect(result.warning).toMatch(/KANBAN\.md/);
     } finally {
       fs.chmodSync(locked, 0o755);
     }
