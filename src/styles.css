@@ -4593,7 +4593,10 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   width: 100%;
 }
 
-.settings-theme-grid > div:hover .preset-clone-btn {
+/* Keyboard focus on the card or its action shows the action, as hovering does:
+   a focused button nobody can see is no use. */
+.settings-theme-grid > div:hover .preset-clone-btn,
+.settings-theme-grid > div:has(:focus-visible) .preset-clone-btn {
   opacity: 1 !important;
 }
 
