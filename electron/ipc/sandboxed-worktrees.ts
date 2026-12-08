@@ -255,6 +255,13 @@ export function commonDirNamed(gitDir: string): string | null {
 }
 
 /**
+ * The section headers a line starts with. A key may follow its section's
+ * header on the same line, and so may other headers: git reads a lone CR as a
+ * space, and a quoted subsection name may hold a `]`.
+ */
+const SECTION_HEADERS = /^(?:\s*\[(?:"(?:[^"\\]|\\.)*"|[^\]"])*\])+/;
+
+/**
  * Whether git in a linked worktree of the repository at `commonDir` reads the
  * worktree's `config.worktree`: when its config turns on
  * `extensions.worktreeConfig`. Anything but a plain "off" counts as on, in
@@ -268,8 +275,9 @@ export function readsConfigWorktree(commonDir: string): boolean {
     return true;
   }
   return config
-    .split(/\r?\n/)
-    .map((line) => line.replace(/^\s*\[[^\]]*\]/, '')) // A key may follow its section's header.
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/\r/g, ' ').replace(SECTION_HEADERS, ''))
     .some(
       (line) =>
         /^\s*worktreeconfig\b/i.test(line) &&

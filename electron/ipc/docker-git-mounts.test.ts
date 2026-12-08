@@ -226,6 +226,18 @@ describe('dockerGitMounts', () => {
     ['on its own line', '[extensions]\n\tworktreeConfig = true\n', true],
     ['after its section header', '[extensions] worktreeConfig = true\n', true],
     ['right after its section header', '[Extensions]worktreeconfig\n', true],
+    ['after two section headers', '[core] [extensions] worktreeConfig = true\n', true],
+    ['after headers a lone CR separates', '[core]\r[extensions]\rworktreeConfig = true\n', true],
+    [
+      'after a subsection named with a ]',
+      '[remote "a]b"] [extensions] worktreeConfig = true\n',
+      true,
+    ],
+    [
+      'set to false, commented, in CRLF lines',
+      '[extensions]\r\n\tworktreeConfig = false ; x\r\n',
+      false,
+    ],
     ['set to false', '[extensions]\n\tworktreeConfig = false\n', false],
     ['missing', '[core]\n\tbare = false\n', false],
   ])('reads extensions.worktreeConfig %s as git does', (_name, config, on) => {
