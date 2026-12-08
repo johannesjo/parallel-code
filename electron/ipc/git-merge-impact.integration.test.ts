@@ -135,6 +135,20 @@ it('reports no conflict for different hunks of the same file', async () => {
   expect(await check(root, [{ name: 'b' }])).toEqual({ status: 'ok', impacts: [] });
 });
 
+it('reports an uncommitted file under a path this task makes a file', async () => {
+  const { root, worktree } = repo();
+  const a = worktree('a');
+  const b = worktree('b');
+  commit(a, 'lib', 'a file\n', 'a adds a file');
+  fs.mkdirSync(path.join(b, 'lib'));
+  fs.writeFileSync(path.join(b, 'lib', 'x.txt'), 'b\n');
+
+  const result = await check(root, [{ name: 'b', dir: b }]);
+  expect(result.impacts).toEqual([
+    { taskId: 'b', newConflicts: [], uncommittedOverlap: ['lib/x.txt'] },
+  ]);
+});
+
 it('reports uncommitted overlap as uncommitted only', async () => {
   const { root, worktree } = repo();
   const a = worktree('a');

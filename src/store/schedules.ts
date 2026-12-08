@@ -28,6 +28,7 @@ import { setStore, store } from './core';
 import { armLibraryOutcome, disarmLibraryOutcome } from './library';
 import { saveState } from './persistence';
 import { codeProjects } from './projects';
+import { wasTaskOpened } from './opened-tasks';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { pendingTaskSuggestions } from './task-suggestions';
 import { closeTask, createTask } from './tasks';
@@ -219,9 +220,8 @@ async function startRun(
     if (!slot) throw new Error('This schedule no longer exists.');
     return null;
   }
-  // A timed run reads the schedule as it is now: an earlier run of the same tick
-  // may have waited long enough for the user to turn this one off or edit it.
-  if (slot && !schedule.enabled) return null;
+  // Only what the user confirmed runs, timed or not; `runDueSchedules` re-reads
+  // each schedule, so one turned off meanwhile never gets here.
   if (schedule.confirmed !== scheduleFingerprint(schedule)) {
     if (!slot) throw new Error('Confirm what this schedule does before running it.');
     return null;
@@ -332,7 +332,7 @@ const decided = new Set<string>();
 /**
  * The run's first turn is over: its prompt went out, the agent is idle without a
  * question, and nobody else wrote to it. Once the user writes to the task, opens
- * it (now or before, as its recorded visit shows) or types in it, it is theirs: a
+ * it (now or earlier in this app run) or types in it, it is theirs: a
  * running shell or an unsent prompt, such as one auto-send gave up on, keeps it
  * open too.
  */
@@ -340,7 +340,9 @@ function firstTurnEnded(task: Task): boolean {
   if (task.closingStatus || task.gitIsolation !== 'worktree' || task.initialPrompt !== undefined)
     return false;
   if (promptHistoryOf(task).length > 1) return false;
-  if (store.activeTaskId === task.id || task.lastVisit) return false;
+  // On screen, or opened earlier. Not a visit alone: focus lands on a run by
+  // itself when the task above it leaves.
+  if (store.activeTaskId === task.id || wasTaskOpened(task.id)) return false;
   if (task.promptDraft?.trim() || task.promptDraftActive || task.terminalInputPending) return false;
   return getTaskAttentionState(task.id) === 'idle';
 }
@@ -398,8 +400,8 @@ export async function closeQuietRuns(): Promise<void> {
       await closeTask(task.id);
       // closeTask reports a failure itself and keeps the task; whatever closes it
       // later is not this quiet run's close.
-      if (store.tasks[task.id] && store.tasks[task.id]?.closingStatus !== 'removing')
-        disarmLibraryOutcome(task.id);
+      const after = store.tasks[task.id];
+      if (after && after.closingStatus !== 'removing') disarmLibraryOutcome(task.id);
     } catch (err) {
       logWarn('schedules', 'Could not check a scheduled run for changes', {
         taskId: task.id,

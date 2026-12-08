@@ -146,8 +146,8 @@ export async function acceptProposals(projectId: string, ids: readonly string[])
   const failures: string[] = [];
   for (const id of ids) {
     const proposal = view.entries.find((e) => e.id === id);
-    // Dismissed, accepted or edited away on the Memory page meanwhile: the user
-    // already decided there, so the merge does not report it as a failure.
+    // Dismissed or accepted on the Memory page meanwhile: the user already
+    // decided there, so the merge does not report it as a failure.
     if (proposal?.status !== 'proposed') continue;
     const asked = proposal.supersedes ?? [];
     const kept = asked.filter((target) => active.has(target));

@@ -313,6 +313,9 @@ describe('proposals and review', () => {
     const dir = path.join(root, 'projects', 'proj');
     await fs.mkdir(dir, { recursive: true });
     await fs.writeFile(path.join(dir, 'memory.json'), JSON.stringify({ version: 2, notes: ['x'] }));
+    // A read leaves it where it is: starting a task must not move it.
+    expect(await readMemory(root, 'proj')).toEqual([]);
+    expect(await fs.readFile(path.join(dir, 'memory.json'), 'utf8')).toContain('notes');
     await add('Written now.');
     const aside = (await fs.readdir(dir)).find((name) => name.startsWith('memory.json.corrupt-'));
     expect(aside).toBeDefined();

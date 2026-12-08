@@ -175,7 +175,7 @@ New IPC: `GetMergeImpact { projectRoot, branchName, baseBranch, viaPullRequest?,
 
 ### As built
 
-- **The cheap filter counts a file against a directory** (`lib` in one task, `lib/x.txt` in the other) as shared, since git reports that as a file/directory conflict.
+- **A file against a directory counts as shared** (`lib` in one task, `lib/x.txt` in the other), both in the cheap filter before the merge check and for uncommitted overlap, since git reports that as a file/directory conflict.
 - **A task whose branch could not be checked** still reports its uncommitted overlap, after "could not be checked".
 - **A base the merge check cannot compare with** (deleted, never fetched) reads as unknown, not as up to date; and the conflict banner offers "merge instead" only when the conflict check actually ran.
 
@@ -274,8 +274,8 @@ Where the build differs from the text above:
 - **Finish dialog proposals are accepted when the main action runs** (Merge, Merge on GitHub or Close task), not when ticked; unticked ones wait in the Library.
 - **Text is one paragraph**: whitespace collapses, since each entry is one bullet in a prompt. Besides controls and bidi marks, the check refuses invisible characters a model still reads, such as Unicode tag characters, the word joiner and soft hyphens, so an accepted entry cannot carry text the user never saw; task suggestions share the check. Entry ids are `mem_` and 16 hex digits.
 - **New text re-derives a derived summary** on Accept or Edit; a summary the agent or the user wrote stays.
-- **Ticked Finish proposals the user already decided on** in the Memory page (dismissed, accepted or edited away) are skipped, not reported as failures after the merge.
-- **A memory file without an entry list** is set aside like an unreadable one, not replaced by the next change.
+- **Ticked Finish proposals the user already decided on** in the Memory page (dismissed or accepted there) are skipped, not reported as failures after the merge.
+- **A memory file without an entry list** reads as empty and stays where it is; the next change sets it aside before writing, instead of replacing it.
 - **Who gets the tools**: every task session, the Kanban agent included (it plans the project's work); not the GitHub page or document agents, and not legacy coordinators without a task id.
 - **Staleness base**: the task's base branch for its first prompt and `memory_read`; the project's main branch on the Memory page. A cited file that arrived on the base after acceptance reads as **Cited code changed**, so the user confirms the entry once the code exists.
 - **Copy as guidance** checks which of `AGENTS.md` and `CLAUDE.md` the project has and names those.
@@ -406,8 +406,8 @@ Where the build differs from the text above:
 - **Run now** also catches up a missed run. It refuses while the schedule's previous run is open or the project already has 5 open scheduled tasks, as a timed run would. It starts only what the user confirmed: for a schedule whose agent, permissions or prompt nobody confirmed (saved off, or edited by hand), it first shows what the run does, with **Confirm and run**.
 - **A missed one-off turns off too**, and keeps its Run now.
 - **Docker**: projects have no Docker default, so runs start on this computer; the confirmation says so.
-- **Close if nothing changed** applies to worktree tasks only, and only while nobody else wrote to the task (one prompt in its history). "First turn ended" is two checks a minute apart that find the task idle: no question, no busy shell, not a task the user has opened (now or earlier), and no unsent prompt or terminal typing, which also covers a first prompt auto-send gave up on. "Nothing changed" needs a status that was read: a head commit, and commits ahead counted against a resolved base, never inferred. The Library keeps the run as **Nothing to report** with its prompt and the last 40 lines of agent output.
-- **Runs still starting count** towards "the previous run is still open" and the project cap, since a task reaches the store only once its worktree is built; so does a run whose close failed, since its worktree is still there. A timed run re-reads its schedule before it starts, so one turned off, edited or deleted while an earlier run of the same tick was starting does not run.
+- **Close if nothing changed** applies to worktree tasks only, and only while nobody else wrote to the task (one prompt in its history). "First turn ended" is two checks a minute apart that find the task idle: no question, no busy shell, not a task the user has opened (now, or earlier in this app run; focus that lands on it because the task above it left does not count), and no unsent prompt or terminal typing, which also covers a first prompt auto-send gave up on. "Nothing changed" needs a status that was read: a head commit, and commits ahead counted against a resolved base, never inferred. The Library keeps the run as **Nothing to report** with its prompt and the last 40 lines of agent output.
+- **Runs still starting count** towards "the previous run is still open" and the project cap, since a task reaches the store only once its worktree is built; so does a run whose close failed, since its worktree is still there. A timed run re-reads its schedule before it starts, so one turned off, deleted or left unconfirmed by an edit while an earlier run of the same tick was starting does not run.
 - **A one-off cannot be turned on for a time already past**, and Run now turns it off. A failed start leaves `{{lastRun}}` on the last run that did start.
 - **A saved schedule restores off** unless its confirmation matches its agent, permissions and prompt.
 - **The "Scheduled" label** sits in the Board card's meta row, after the agent's name.

@@ -3,6 +3,7 @@ import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import { scheduleFingerprint, type ProjectSchedule } from '../lib/schedules';
 import { setStore, store } from './core';
+import { markTaskOpened } from './opened-tasks';
 import {
   closeQuietRuns,
   needsScheduleConfirmation,
@@ -394,10 +395,19 @@ describe('closeQuietRuns', () => {
   });
 
   it('keeps a run the user has opened, even after they moved on', async () => {
-    setup([schedule()], { seen: runTask('seen', { lastVisit: { at: 1 } }) });
+    setup([schedule()], { seen: runTask('seen') });
+    markTaskOpened('seen');
     await closeQuietRuns();
     await closeQuietRuns();
     expect(mocks.closeTask).not.toHaveBeenCalled();
+  });
+
+  it('still closes a run that focus landed on only because the task above it left', async () => {
+    // Auto-focus records a visit but is nobody's choice.
+    setup([schedule()], { landed: runTask('landed', { lastVisit: { at: 1 } }) });
+    await closeQuietRuns();
+    await closeQuietRuns();
+    expect(mocks.closeTask).toHaveBeenCalledWith('landed');
   });
 
   it('waits while the agent works or asks, and leaves schedules without the option alone', async () => {
