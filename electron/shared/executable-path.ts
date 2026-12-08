@@ -32,6 +32,9 @@ const EVERYWHERE = new Set([
   'rpm',
   'snap',
   'flatpakref',
+  // Visual Studio extensions, and Windows troubleshooting packs, which run their scripts.
+  'vsix',
+  'diagcab',
   // Windows programs, control-panel items and console snap-ins.
   'pif',
   'scr',
@@ -52,19 +55,39 @@ const EVERYWHERE = new Set([
   'fileloc',
   'webloc',
   'inetloc',
-  // Registry imports, and Java archives, which Java runs when it is installed.
+  // Registry imports; Java archives and Web Start files, which Java runs when it is installed.
   'reg',
   'jar',
+  'jnlp',
+  // Compiled help, which runs the scripts in it, and Excel add-ins, which Excel loads.
+  'chm',
+  'xll',
 ]);
 
 /**
  * Elsewhere these are source files, or for `.com` configs named after a
  * domain, that open in an editor; refusing them there would only lose the click.
+ * The rest are Windows files that launch something: an app install, a sandbox
+ * with its logon command, a remote desktop session, or Explorer reaching out
+ * to a share named in a theme, a library or a search location.
  */
-const WINDOWS_ONLY = new Set(['js', 'com', 'ps1']);
+const WINDOWS_ONLY = new Set([
+  'js',
+  'com',
+  'ps1',
+  'appinstaller',
+  'wsb',
+  'rdp',
+  'theme',
+  'themepack',
+  'library-ms',
+  'search-ms',
+  'searchconnector-ms',
+]);
 
-/** The Python launchers of Windows and macOS run a script they open; Linux shows it. */
-const PYTHON = new Set(['py', 'pyw', 'pyz', 'pyzw']);
+/** The Python launchers of Windows and macOS run a script they open, compiled
+ *  or not; Linux shows it. */
+const PYTHON = new Set(['py', 'pyw', 'pyz', 'pyzw', 'pyc', 'pyo']);
 
 /**
  * Files the OS default app would run rather than show, so nothing opens them

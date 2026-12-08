@@ -31,6 +31,19 @@ describe('isExecutablePath', () => {
     expect(isExecutablePath('/w/example.com', 'linux')).toBe(false);
   });
 
+  it('flags installers, packs and add-ins that run code once opened', () => {
+    for (const platform of PLATFORMS)
+      for (const name of ['a.vsix', 'a.diagcab', 'a.jnlp', 'a.chm', 'a.xll'])
+        expect(isExecutablePath(`/w/${name}`, platform)).toBe(true);
+    for (const name of ['a.appinstaller', 'a.wsb', 'a.rdp', 'a.theme', 'a.searchconnector-ms']) {
+      expect(isExecutablePath(`C:\\w\\${name}`, 'win32')).toBe(true);
+      // Text a developer may read anywhere else.
+      expect(isExecutablePath(`/w/${name}`, 'linux')).toBe(false);
+    }
+    expect(isExecutablePath('C:\\w\\cache.pyc', 'win32')).toBe(true);
+    expect(isExecutablePath('/w/cache.pyc', 'linux')).toBe(false);
+  });
+
   it('ignores case and the trailing dots and spaces Windows drops', () => {
     expect(isExecutablePath('C:\\w\\SETUP.JS', 'win32')).toBe(true);
     expect(isExecutablePath('C:\\w\\setup.js.', 'win32')).toBe(true);
