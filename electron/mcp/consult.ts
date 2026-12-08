@@ -168,7 +168,7 @@ export class ConsultService {
   list(taskId: string): ConsultView[] {
     return [...this.records.values()]
       .filter((r) => r.taskId === taskId)
-      .map(({ requestId: _requestId, errorText: _errorText, ...view }) => view);
+      .map(({ requestId: _requestId, errorText: _errorText, asked: _asked, ...view }) => view);
   }
 
   /** The notice line to type into the asking agent, or null when none is due. */

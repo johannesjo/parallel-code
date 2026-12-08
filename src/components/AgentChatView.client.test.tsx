@@ -520,6 +520,28 @@ describe('Codex chat view', () => {
     expect(task().codexChatThreadId).toBe('saved-thread');
   });
 
+  it('starts Project chat on its front desk model and leaves other chats on their own', async () => {
+    setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
+    setStore('agents', 'agent-1', 'def', 'command', 'claude');
+    setStore('agents', 'agent-1', 'def', 'args', ['--model', 'opus', '--effort', 'xhigh']);
+    setStore('tasks', 'kanban-agent-p1', { ...task(), id: 'kanban-agent-p1', projectId: 'p1' });
+    const start = () =>
+      mocks.invoke.mock.calls.find(
+        (call) => call[0] === IPC.AgentChat && (call[1] as { action: string }).action === 'start',
+      )?.[1];
+    dispose = render(
+      () => <AgentChatView task={store.tasks['kanban-agent-p1']} agentId="agent-1" active />,
+      container,
+    );
+    await tick();
+    expect(start()).toMatchObject({ model: 'sonnet', effort: 'low' });
+    dispose();
+    mocks.invoke.mockClear();
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    expect(start()).toMatchObject({ model: undefined, effort: undefined });
+  });
+
   it('remembers a Claude conversation that so far holds only ! commands', async () => {
     setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
     setStore('agents', 'agent-1', 'def', 'command', 'claude');
