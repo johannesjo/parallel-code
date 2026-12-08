@@ -683,8 +683,12 @@ export async function mergeTask(
       } else {
         // A base that moved on since the task branched would get a merge commit;
         // replaying the task onto it first keeps the base's history linear.
-        // Without a worktree there is nowhere to rebase, so it merges as before.
-        let rebased = fs.existsSync(checkWorktreePath);
+        // Without a worktree there is nowhere to rebase, so it merges as before,
+        // and so does a task with merge commits: a rebase drops them, and with
+        // them any fix or conflict resolution made inside one.
+        let rebased =
+          fs.existsSync(checkWorktreePath) &&
+          !(await hasMergeCommits(checkWorktreePath, mainBranch));
         if (rebased) {
           let failed: Awaited<ReturnType<typeof syncWithBaseUnlocked>>;
           try {
@@ -810,12 +814,22 @@ export function pushTask(
 async function syncWithBase(
   worktreePath: string,
   baseBranch: string | undefined,
-  operation: 'rebase' | 'merge',
+  requested: 'rebase' | 'merge',
+  /** What a rebase does about merge commits the task holds: refuse, or merge instead. */
+  ifMerged: 'refuse' | 'merge' = 'refuse',
 ): Promise<void> {
   const lockKey = await detectRepoLockKey(worktreePath).catch(() => worktreePath);
 
   return withWorktreeLock(lockKey, async () => {
     const mainBranch = baseBranch ?? (await detectMainBranch(worktreePath));
+    let operation = requested;
+    if (operation === 'rebase' && (await hasMergeCommits(worktreePath, mainBranch))) {
+      if (ifMerged === 'refuse')
+        throw new Error(
+          `This branch has merge commits, which a rebase would drop along with any change made in them. Merge ${mainBranch} in instead.`,
+        );
+      operation = 'merge';
+    }
     const failed = await syncWithBaseUnlocked(worktreePath, mainBranch, operation);
     if (!failed) return;
     const label = operation === 'merge' ? 'Merge' : 'Rebase';
@@ -830,6 +844,21 @@ async function syncWithBase(
         : `${label} failed: ${gitErrorText(failed.error)}`,
     );
   });
+}
+
+/** Whether HEAD holds merge commits `mainBranch` lacks, which a rebase would drop. */
+async function hasMergeCommits(worktreePath: string, mainBranch: string): Promise<boolean> {
+  try {
+    const { stdout } = await exec(
+      'git',
+      ['rev-list', '--merges', '-n', '1', `${mainBranch}..HEAD`, '--'],
+      { cwd: worktreePath },
+    );
+    return stdout.trim() !== '';
+  } catch {
+    // Unknown: never risk dropping them.
+    return true;
+  }
 }
 
 /**
@@ -901,8 +930,16 @@ export async function resetBaseToUpstream(
   });
 }
 
-export function rebaseTask(worktreePath: string, baseBranch?: string): Promise<void> {
-  return syncWithBase(worktreePath, baseBranch, 'rebase');
+/**
+ * Replays the task onto its base. A task that holds merge commits is refused,
+ * since a rebase drops them; `mergeIfMerged` merges the base in instead.
+ */
+export function rebaseTask(
+  worktreePath: string,
+  baseBranch?: string,
+  opts?: { mergeIfMerged?: boolean },
+): Promise<void> {
+  return syncWithBase(worktreePath, baseBranch, 'rebase', opts?.mergeIfMerged ? 'merge' : 'refuse');
 }
 
 /** Like `rebaseTask`, but keeps the branch history and adds a merge commit. */

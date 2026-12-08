@@ -152,7 +152,11 @@ export class CoordinatorLanding {
     const baseBranch = task.baseBranch ?? (await getMainBranch(task.projectRoot));
     for (let attempt = 1; attempt <= LANDING_VERIFY_ATTEMPTS; attempt++) {
       assertAllowed();
-      await this.escalateOnError(task, () => rebaseTask(worktreePath, baseBranch));
+      // A task that merged its base before keeps those merge commits: the base is
+      // merged in again rather than rebased onto, which would drop them.
+      await this.escalateOnError(task, () =>
+        rebaseTask(worktreePath, baseBranch, { mergeIfMerged: true }),
+      );
       await this.runLandingVerification(task, worktreePath, command);
       const settled = await this.escalateOnError(task, () =>
         containsBranch(worktreePath, baseBranch),

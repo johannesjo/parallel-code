@@ -1787,7 +1787,7 @@ describe('Coordinator land_self', () => {
 
       await coordinator.landSelf('task-1', { verification, summary: 'done' });
 
-      expect(mockRebaseTask).toHaveBeenCalledWith('/tmp/test', 'main');
+      expect(mockRebaseTask).toHaveBeenCalledWith('/tmp/test', 'main', { mergeIfMerged: true });
       expect(mockRebaseTask.mock.invocationCallOrder[0]).toBeLessThan(
         mockVerifyStart.mock.invocationCallOrder[0] ?? 0,
       );
