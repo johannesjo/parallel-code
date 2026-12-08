@@ -8,8 +8,10 @@ import { KANBAN_AGENT_PREFIX, isKanbanAgentTaskId } from '../shared/project-page
  * root, is the one file it edits itself.
  *
  * shortcut: only Claude Code's file-editing tools are refused. A shell command can still
- * write files, and Project chat running another agent (Codex, Gemini) or in Docker is not
- * guarded; the server instructions are the only guard there. Upgrade path: run Project
+ * write files, and the terminal guard is skipped wherever the app's hook settings are: in
+ * Docker, for another agent (Codex, Gemini) or a wrapper command, when the user passes their
+ * own --settings, or when the hook server failed to start. The server instructions are the
+ * only guard there. Upgrade path: run Project
  * chat's shell in a read-only sandbox, and add Codex's own hook.
  */
 
