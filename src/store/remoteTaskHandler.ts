@@ -22,6 +22,7 @@ import { importWorktreeForAgent } from './agent-import-worktree';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { changeTaskSuggestions } from './task-suggestions';
 import { answerTaskProposalRequest, createTaskForAgent } from './task-proposals';
+import { projectChatMergeImpact } from './project-chat-merge-impact';
 import { offerVisualization } from './visualization-offers';
 import { requestFinish } from './finish-requests';
 import { createdTaskDetails } from './created-tasks';
@@ -591,6 +592,21 @@ export function startRemoteTaskHandlers(): () => void {
         handleTaskProposal(data as RendererRequest & Record<string, unknown>);
     },
   );
+  const offMergeImpact = window.electron.ipcRenderer.on(
+    IPC.MCP_MergeImpactRequest,
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const req = data as RendererRequest & { coordinatorTaskId: unknown; taskId: unknown };
+      if (typeof req.coordinatorTaskId !== 'string' || typeof req.taskId !== 'string') {
+        reply(req.reqId, false, undefined, 'Invalid merge impact request');
+        return;
+      }
+      projectChatMergeImpact(req.coordinatorTaskId, req.taskId).then(
+        (result) => reply(req.reqId, true, result),
+        (error: unknown) => reply(req.reqId, false, undefined, errMessage(error)),
+      );
+    },
+  );
   const offImportWorktree = window.electron.ipcRenderer.on(
     IPC.MCP_ImportWorktreeRequest,
     (data: unknown) => {
@@ -866,6 +882,7 @@ export function startRemoteTaskHandlers(): () => void {
   // Changes made by agents, or by this window through the main process, reload open views.
   const offMemoryChanged = listenForMemoryChanges();
   return () => {
+    offMergeImpact();
     offTaskProposal();
     offCreatedTasks();
     offMemoryContext();

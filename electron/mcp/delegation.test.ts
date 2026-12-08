@@ -2640,6 +2640,42 @@ describe('project coordinator', () => {
     ).rejects.toMatchObject({ statusCode: 403 });
   });
 
+  it('checks the merge impact of a task it follows, and of no other', async () => {
+    const mergeImpact = vi.fn(async () => ({ taskId: 'owned', impacts: [] }));
+    service = new DelegationService({
+      coordinator: async () => core as unknown as Coordinator,
+      currentCoordinator: () => core as unknown as Coordinator,
+      prepareParent,
+      sessions: () => sessions,
+      changed,
+      persist,
+      createIndependent,
+      importWorktree,
+      confirmCrossProjectRead,
+      mergeImpact,
+    });
+    const lead = await coordinator();
+    await register('owned', { createdByTaskId: coordinatorId });
+    await register('other');
+    await register('direct', { createdByTaskId: coordinatorId, gitIsolation: 'direct' });
+
+    await expect(service.callTool(lead, 'merge_impact', { taskId: 'owned' })).resolves.toEqual({
+      taskId: 'owned',
+      impacts: [],
+    });
+    expect(mergeImpact).toHaveBeenCalledWith({ coordinatorTaskId: coordinatorId, taskId: 'owned' });
+    await expect(service.callTool(lead, 'merge_impact', { taskId: 'other' })).rejects.toMatchObject(
+      { statusCode: 403 },
+    );
+    await expect(service.callTool(lead, 'merge_impact', { taskId: 'direct' })).rejects.toThrow(
+      'no branch of its own',
+    );
+    await expect(
+      service.callTool(session('other', 'second'), 'merge_impact', { taskId: 'owned' }),
+    ).rejects.toThrow();
+    expect(mergeImpact).toHaveBeenCalledTimes(1);
+  });
+
   describe('confirming tasks first', () => {
     const proposalId = 'suggestion_abcd1234';
     let taskProposals: Mock<(request: TaskProposalRequest) => Promise<unknown>>;

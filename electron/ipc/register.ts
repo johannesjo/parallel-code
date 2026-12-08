@@ -697,6 +697,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
     // Only a card to add or read, so a stalled renderer gets no long wait either.
     taskProposals: (request) =>
       callRenderer<unknown>(IPC.MCP_TaskProposalRequest, { ...request }, 10_000),
+    // Up to 30 in-memory merges in a large repository can take a while.
+    mergeImpact: (request) =>
+      callRenderer<unknown>(IPC.MCP_MergeImpactRequest, { ...request }, 60_000),
     confirmCrossProjectRead: async (request) => {
       if (win.isDestroyed()) throw new Error('Desktop app is not available');
       const { response } = await dialog.showMessageBox(win, {

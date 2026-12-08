@@ -48,6 +48,8 @@ export interface McpRuntimeOptions {
   }) => Promise<CreatedTaskDetail[]>;
   /** Project chat's proposals wait as cards in the renderer, which answers for them. */
   taskProposals: (request: TaskProposalRequest) => Promise<unknown>;
+  /** The renderer picks merge-impact candidates as the Finish dialog does. */
+  mergeImpact: (request: { coordinatorTaskId: string; taskId: string }) => Promise<unknown>;
 }
 
 export interface McpRuntime {
@@ -125,6 +127,7 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
     confirmCrossProjectRead: opts.confirmCrossProjectRead,
     createdTaskDetails: opts.createdTaskDetails,
     taskProposals: opts.taskProposals,
+    mergeImpact: opts.mergeImpact,
   });
 
   async function prepareDelegationParent(task: TaskAuthorityInput): Promise<void> {

@@ -106,6 +106,9 @@ its CLI but sends nothing.
   Project chat** on a project without a plan, puts a planning prompt in its
   prompt box. An unsent draft there is never replaced, and an open new-task
   draft has to be created or closed before the chat takes its place.
+- Asked about merge order, it can check which other open tasks merging one of
+  the tasks it follows would newly break, with the Finish dialog's check. No
+  conflicting files does not mean a safe merge, and only you merge.
 
 ### Handing a task to Project chat
 

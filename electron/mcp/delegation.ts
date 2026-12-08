@@ -269,6 +269,11 @@ export class DelegationService {
       }) => Promise<CreatedTaskDetail[]>;
       /** The renderer keeps Project chat's proposals; it answers for them unchecked. */
       taskProposals?: (request: TaskProposalRequest) => Promise<unknown>;
+      /**
+       * Asks the renderer, which picks the candidates as the Finish dialog does, for the
+       * merge impact of a task the coordinator follows; the main process runs the check.
+       */
+      mergeImpact?: (request: { coordinatorTaskId: string; taskId: string }) => Promise<unknown>;
     },
   ) {
     this.orchestrationEnabled = options.orchestrationEnabled ?? true;
@@ -804,6 +809,38 @@ export class DelegationService {
     ];
   }
 
+  /** Which other open tasks merging a task the coordinator follows would newly break. */
+  private async mergeImpact(
+    caller: SessionCaller,
+    params: Record<string, unknown>,
+  ): Promise<unknown> {
+    const coordinator = this.requireTask(caller.taskId);
+    const taskId = id(params.taskId, 'taskId');
+    const task = this.tasks.get(taskId);
+    if (
+      !task ||
+      task.closed ||
+      task.closing ||
+      task.parentTaskId ||
+      task.projectId !== coordinator.projectId ||
+      !coordinatorFollows(coordinator.taskId, task)
+    )
+      throw new DelegationError(
+        'merge_impact checks only an open task you follow; list_created_tasks shows them',
+        403,
+      );
+    if (task.gitIsolation !== 'worktree')
+      throw new DelegationError('This task has no branch of its own to merge');
+    if (!this.options.mergeImpact)
+      throw new DelegationError('Merge impact checks are unavailable', 503);
+    const result = await this.options.mergeImpact({
+      coordinatorTaskId: coordinator.taskId,
+      taskId,
+    });
+    this.requireCaller(caller);
+    return result;
+  }
+
   /** Brings a worktree back as a top-level task the user reviews, open to the same sessions
    *  as independent tasks. The renderer checks the path is one of the creator's project's
    *  worktrees, since only it knows which ones are already tracked. */
@@ -888,6 +925,8 @@ export class DelegationService {
         return this.createIndependent(task.taskId, params, caller);
       if (name === 'list_created_tasks' && caller.capabilities.peers)
         return this.listCreatedTasks(caller);
+      if (name === 'merge_impact' && caller.capabilities.peers)
+        return this.mergeImpact(caller, params);
       throw new DelegationError(
         "A session working in the project checkout can only create tasks with relation 'independent'",
         403,
