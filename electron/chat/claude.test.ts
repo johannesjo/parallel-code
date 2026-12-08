@@ -509,6 +509,32 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.status).toBe('ready');
   });
 
+  it('sends only the streamed message while a reply streams, then the full state', async () => {
+    const h = harness();
+    const observed: unknown[] = [];
+    h.chat.observe((state) => observed.push(state));
+    await h.chat.start();
+    const input = await h.send();
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'reply' } },
+    });
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hi' } },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(h.publish.mock.lastCall?.[0]).toMatchObject({
+      patch: true,
+      items: [{ id: 'reply:0', kind: 'assistant', text: 'Hi' }],
+      itemIds: [input.uuid, 'reply:0'],
+    });
+    // The phone keeps receiving whole states.
+    expect(observed[observed.length - 1]).toBe(h.chat.state);
+    await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    expect(h.publish.mock.lastCall?.[0]).toBe(h.chat.state);
+  });
+
   it('matches streamed text to a reply the CLI splits into one message per block', async () => {
     const h = harness();
     await h.chat.start();

@@ -1,6 +1,11 @@
 import { Show, batch, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
+import {
+  applyChatStatePatch,
+  isChatStatePatch,
+  type ChatStateMessage,
+} from '../../electron/shared/chat-patch';
 import { frontDeskFor } from '../store/project-chat-models';
-import { reconcile } from 'solid-js/store';
+import { reconcile, unwrap } from 'solid-js/store';
 import { Channel, invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import {
@@ -60,9 +65,14 @@ export function AgentChatView(props: {
   let root: HTMLDivElement | undefined;
   let disposed = false;
   const [connecting, setConnecting] = createSignal<'starting' | 'sending-initial'>();
-  const channel = new Channel<AgentChatState>();
-  channel.onmessage = (next) => {
+  const channel = new Channel<ChatStateMessage>();
+  channel.onmessage = (message) => {
     if (disposed || !store.agents[props.agentId]) return;
+    const next = isChatStatePatch(message)
+      ? applyChatStatePatch(unwrap(store.agents[props.agentId]?.chatState), message)
+      : message;
+    // A patch on a state this view no longer has: the backend's next full state repairs it.
+    if (!next) return;
     batch(() => {
       if (next.printedPrUrl) noteAgentPrUrl(props.agentId, props.task.id, next.printedPrUrl);
       // A `!` command starts a conversation as surely as a message does.

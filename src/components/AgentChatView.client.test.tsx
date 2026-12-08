@@ -1,4 +1,5 @@
 import { render } from 'solid-js/web';
+import type { ChatStateMessage } from '../../electron/shared/chat-patch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentChatView } from './AgentChatView';
 import type { ChatProps } from './chat/ChatView';
@@ -20,7 +21,7 @@ const mocks = vi.hoisted(() => ({
   setTaskFocusedPanel: vi.fn(),
   registerFocusFn: vi.fn<(key: string, fn: () => void) => void>(),
   channel: undefined as
-    | { onmessage: ((state: AgentChatState) => void) | null; dispose: () => void }
+    | { onmessage: ((state: ChatStateMessage) => void) | null; dispose: () => void }
     | undefined,
 }));
 vi.mock('../lib/ipc', () => ({
@@ -447,6 +448,23 @@ describe('Codex chat view', () => {
     ).toHaveLength(1);
     release();
     await vi.waitFor(() => expect(mocks.chatProps?.disabled).toBe(false));
+  });
+
+  it('applies a streamed patch to the conversation it already shows', async () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    const question = { id: 'u', kind: 'user' as const, text: 'Why?' };
+    mocks.channel?.onmessage?.(state({ status: 'working', items: [question] }));
+    mocks.channel?.onmessage?.({
+      patch: true,
+      state: { status: 'working', threadId: 'thread-1', requests: [] },
+      items: [{ id: 'a', kind: 'assistant', text: 'Because' }],
+      itemIds: ['u', 'a'],
+    });
+    expect(mocks.chatProps?.state.items).toEqual([
+      question,
+      { id: 'a', kind: 'assistant', text: 'Because' },
+    ]);
   });
 
   it('displays the effective permission mode even when the saved preference differs', async () => {

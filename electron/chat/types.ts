@@ -5,9 +5,11 @@ import type {
   ChatPermissionMode,
 } from '../shared/agent-chat-types.js';
 
+import type { ChatStateMessage } from '../shared/chat-patch.js';
 export interface AgentChat {
   readonly state: AgentChatState;
-  subscribe(publish: (state: AgentChatState) => void): void;
+  /** Receives full states, and item patches while a reply streams. */
+  subscribe(publish: (state: ChatStateMessage) => void): void;
   observe(listener: (state: AgentChatState) => void): () => void;
   send(text: string, images?: ChatImage[]): Promise<void>;
   interrupt(): Promise<void>;

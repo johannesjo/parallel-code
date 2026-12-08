@@ -34,6 +34,7 @@ import {
   projectChatEditRefusal,
 } from '../agent-hooks/project-chat-guard.js';
 import { chatSettingSources, launchPermissionMode, settingsDefaultMode } from './settings-mode.js';
+import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 
 type ClaudeSDK = Pick<
@@ -133,6 +134,8 @@ export class ClaudeChat implements AgentChat {
   /** The item each complete text block landed on, so a repeat lands there too. */
   private shownText = new Map<string, string>();
   private publishTimer?: ReturnType<typeof setTimeout>;
+  /** Items changed since the last state sent; a streaming tick sends only these. */
+  private changedItems = new Set<string>();
   /** Launch output only: before the first prompt it cannot contain tool arguments. */
   private launchDiagnostics: string[] = [];
   private connecting = true;
@@ -146,7 +149,7 @@ export class ClaudeChat implements AgentChat {
   constructor(
     private sdk: ClaudeSDK | undefined,
     private opts: ChatStartOptions,
-    private sendState: (state: AgentChatState) => void,
+    private sendState: (state: ChatStateMessage) => void,
   ) {}
 
   async start(): Promise<void> {
@@ -276,7 +279,7 @@ export class ClaudeChat implements AgentChat {
       'Your settings use bypassPermissions, which chat does not turn on by itself. This chat uses Auto instead; switch the task to skip permissions to run without prompts.';
   }
 
-  subscribe(publish: (state: AgentChatState) => void): void {
+  subscribe(publish: (state: ChatStateMessage) => void): void {
     this.sendState = publish;
     this.publish();
   }
@@ -446,7 +449,7 @@ export class ClaudeChat implements AgentChat {
       env: this.opts.env,
       onOutput: () => {
         shown(stripAnsi(run.output()));
-        if (!this.publishTimer) this.publishTimer = setTimeout(() => this.publish(), 50);
+        this.schedulePatch();
       },
     });
     this.shell = run;
@@ -645,16 +648,30 @@ export class ClaudeChat implements AgentChat {
   }
   private settleActivities(): void {
     for (const item of this.state.items)
-      if (item.activity?.status === 'running')
+      if (item.activity?.status === 'running') {
         item.activity = { ...item.activity, status: 'interrupted' };
+        this.changedItems.add(item.id);
+      }
   }
   private publish(): void {
     if (this.publishTimer) clearTimeout(this.publishTimer);
     this.publishTimer = undefined;
+    this.changedItems.clear();
     this.sendState(this.state);
     for (const listener of this.observers) listener(this.state);
   }
+  /** Coalesces streamed output; the renderer gets only the items that changed. */
+  private schedulePatch(): void {
+    this.publishTimer ??= setTimeout(() => {
+      this.publishTimer = undefined;
+      const patch = chatStatePatch(this.state, this.changedItems);
+      this.changedItems.clear();
+      this.sendState(patch);
+      for (const listener of this.observers) listener(this.state);
+    }, 50);
+  }
   private upsert(item: ChatItem): void {
+    this.changedItems.add(item.id);
     const index = this.state.items.findIndex((existing) => existing.id === item.id);
     if (index < 0) this.state.items.push(item);
     else this.state.items[index] = item;
@@ -813,7 +830,7 @@ export class ClaudeChat implements AgentChat {
           kind: 'assistant',
           text: (item?.text ?? '') + string(record(event.delta).text),
         });
-        if (!this.publishTimer) this.publishTimer = setTimeout(() => this.publish(), 50);
+        this.schedulePatch();
         return;
       }
     } else if (message.type === 'assistant' || message.type === 'user') {
