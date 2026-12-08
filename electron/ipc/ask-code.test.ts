@@ -265,6 +265,8 @@ describe('Claude code Q&A model', () => {
       const [, args, options] = calls[calls.length - 1] ?? [];
       return { args: args as string[], env: (options as { env: Record<string, string> }).env };
     };
+    // Every run inherits the app's own environment, which may set this variable itself.
+    vi.stubEnv('ANTHROPIC_BASE_URL', undefined);
     try {
       expect(run('review').args).not.toContain('--settings');
       writeFileSync(
@@ -287,6 +289,7 @@ describe('Claude code Q&A model', () => {
       expect(plain.args).not.toContain('--settings');
       expect(plain.env.ANTHROPIC_BASE_URL).toBeUndefined();
     } finally {
+      vi.unstubAllEnvs();
       vi.mocked(loadEnvFile).mockReturnValue({});
       rmSync(dir, { recursive: true, force: true });
     }

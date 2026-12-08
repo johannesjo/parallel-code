@@ -29,9 +29,19 @@ const run = () => start().result;
 const isAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     // ESRCH: the process is gone.
+    return false;
+  }
+  if (process.platform !== 'linux') return true;
+  // A killed server stays a zombie until its parent reaps it. One that outlived the CLI
+  // belongs to PID 1, which in a container may reap late or never; a zombie has ended.
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const state = stat.charAt(stat.lastIndexOf(')') + 2);
+    return state !== 'Z' && state !== 'X';
+  } catch {
+    // Reaped since the check above.
     return false;
   }
 };
