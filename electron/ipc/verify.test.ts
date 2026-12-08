@@ -313,6 +313,41 @@ describe('verification runner', () => {
     ]);
   });
 
+  it.each([
+    ['C:\\Windows\\System32\\cmd.exe', ['/d', '/s', '/c', '"npm test"']],
+    [
+      'pwsh.exe',
+      [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "$ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true\nnpm test",
+      ],
+    ],
+  ])('runs the check through %s in its own syntax on Windows', async (shell, args) => {
+    // cmd.exe given `-c` would read the closed stdin and exit 0: a pass that ran nothing.
+    const calls: { file: string; args: readonly string[] }[] = [];
+    const spawnImpl = ((file: string, spawnArgs: readonly string[]) => {
+      calls.push({ file, args: spawnArgs });
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      });
+      setImmediate(() => child.emit('close', 1, null));
+      return child;
+    }) as unknown as typeof spawn;
+
+    const run = await createVerificationRunner({ shell, platform: 'win32', spawnImpl }).start({
+      key: 't1',
+      worktreePath: tmpDir(),
+      command: 'npm test',
+    });
+
+    expect(run.status).toBe('failed');
+    expect(calls).toEqual([{ file: shell, args }]);
+  });
+
   it('names a missing worktree instead of blaming the shell', async () => {
     const run = await runner().start({
       key: 't1',
