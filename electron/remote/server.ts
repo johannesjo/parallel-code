@@ -2423,6 +2423,9 @@ export function startRemoteServer(opts: {
     clientSubs.set(ws, new Map());
     clientWants.set(ws, new Set());
     ws.on('pong', () => awaitingPong.delete(ws));
+    // A malformed or oversized frame makes ws emit 'error' on the socket, then
+    // close it; with no listener that would throw in the main process.
+    ws.on('error', (err) => warn('remote', 'WebSocket client error', { err: err.message }));
     if (opts.chats)
       clientChats.set(
         ws,
