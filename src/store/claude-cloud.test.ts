@@ -1,22 +1,35 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { typeIntoAgent, spawnProgramForTask, pushTask } = vi.hoisted(() => ({
-  typeIntoAgent: vi.fn(() => Promise.resolve()),
-  spawnProgramForTask: vi.fn(() => 'shell-1'),
-  pushTask: vi.fn(() => Promise.resolve()),
-}));
+const { typeIntoAgent, spawnProgramForTask, pushTask, invoke, openTeleportTask } = vi.hoisted(
+  () => ({
+    openTeleportTask: vi.fn(),
+    typeIntoAgent: vi.fn(() => Promise.resolve()),
+    spawnProgramForTask: vi.fn(() => 'shell-1'),
+    pushTask: vi.fn(() => Promise.resolve()),
+    invoke: vi.fn((_channel: string, _args?: unknown): Promise<unknown> => Promise.resolve([])),
+  }),
+);
 vi.mock('./tasks', () => ({ typeIntoAgent, spawnProgramForTask, pushTask }));
+vi.mock('./navigation', () => ({ openTeleportTask }));
 vi.mock('../lib/ipc', () => ({
+  invoke,
   Channel: class {
     dispose = vi.fn();
   },
 }));
 
 import { produce } from 'solid-js/store';
+import { IPC } from '../../electron/ipc/channels';
+import { noteCloudTerminalOutput } from './cloud-session-links';
 import { setStore, store } from './core';
 import {
+  bringBackCloudSession,
+  bringBackCloudSessionId,
   cloudHandoffCommand,
   cloudHandoffForMobile,
+  cloudHandoffPrompt,
+  commitForCloudHandoff,
+  loadCloudHandoffFacts,
   remoteControlAgent,
   runRemoteControl,
   startCloudHandoffFromMobile,
@@ -105,6 +118,105 @@ describe('cloud handoff', () => {
       envFile: 'CLAUDE_CONFIG_DIR=/home/me/.claude-work',
     });
   });
+
+  it('keeps the session link the cloud terminal prints, and only from that terminal', () => {
+    setup({});
+    startCloudSession('task-1', 'Keep going');
+    const link = 'View it at https://claude.ai/code/session_01AbC-d_9xxxxxxxxxxxxxxxxx\r\n';
+    noteCloudTerminalOutput('other-shell', { tail: link, chunk: link });
+    expect(store.tasks['task-1'].cloudSessionId).toBeUndefined();
+    noteCloudTerminalOutput('shell-1', { tail: link, chunk: link });
+    expect(store.tasks['task-1'].cloudSessionId).toBe('session_01AbC-d_9xxxxxxxxxxxxxxxxx');
+  });
+});
+
+describe('bringing a cloud session back', () => {
+  beforeEach(() => {
+    openTeleportTask.mockClear();
+    spawnProgramForTask.mockClear();
+  });
+
+  it('opens a new task of the same project that teleports the recorded session', () => {
+    setup({ task: { cloudSessionId: 'session_abc', projectId: 'p1' } });
+    bringBackCloudSession('task-1');
+    expect(openTeleportTask).toHaveBeenCalledWith('session_abc', 'p1');
+    expect(spawnProgramForTask).not.toHaveBeenCalled();
+  });
+
+  it('is offered only once a session was recorded', () => {
+    expect(bringBackCloudSessionId(setup({}))).toBeNull();
+    bringBackCloudSession('task-1');
+    expect(openTeleportTask).not.toHaveBeenCalled();
+    expect(bringBackCloudSessionId(setup({ task: { cloudSessionId: 'session_a' } }))).toBe(
+      'session_a',
+    );
+  });
+});
+
+function gitFacts(facts: { uncommitted?: string[]; commits?: string[]; files?: string[] }) {
+  invoke.mockImplementation((channel: string) => {
+    if (channel === IPC.GetUncommittedChangedFiles)
+      return Promise.resolve(
+        (facts.uncommitted ?? []).map((path) => ({
+          path,
+          status: path.startsWith('new-') ? '?' : 'M',
+        })),
+      );
+    if (channel === IPC.GetBranchCommits)
+      return Promise.resolve((facts.commits ?? []).map((message) => ({ hash: 'h', message })));
+    if (channel === IPC.GetChangedFiles)
+      return Promise.resolve(
+        (facts.files ?? []).map((path) => ({ path, lines_added: 1, lines_removed: 0 })),
+      );
+    return Promise.resolve(undefined);
+  });
+}
+
+describe('handoff facts', () => {
+  beforeEach(() => {
+    invoke.mockReset();
+  });
+
+  it('reads the branch and the uncommitted changes into the prompt', async () => {
+    gitFacts({ uncommitted: ['a.ts', 'b.ts'], commits: ['feat: sso'], files: ['src/x.ts'] });
+    const facts = await loadCloudHandoffFacts(setup({ task: { gitIsolation: 'worktree' } }));
+    expect(facts.uncommitted).toEqual({ count: 2, untracked: 0, paths: ['a.ts', 'b.ts'] });
+    expect(cloudHandoffPrompt(facts, false)).toContain('- feat: sso');
+    expect(cloudHandoffPrompt(facts, false)).not.toContain('not committed');
+    expect(cloudHandoffPrompt(facts, true)).toContain('not committed');
+  });
+
+  it('leaves out what git cannot tell, without failing', async () => {
+    invoke.mockImplementation(() => Promise.reject(new Error('not a git repository')));
+    const facts = await loadCloudHandoffFacts(setup({ task: { gitIsolation: 'worktree' } }));
+    expect(facts.uncommitted.count).toBe(0);
+    expect(cloudHandoffPrompt(facts, true)).toBe(
+      'Continue this task: Fix login\n\nThe branch has the work so far.',
+    );
+  });
+});
+
+describe('committing for a handoff', () => {
+  beforeEach(() => {
+    invoke.mockReset();
+  });
+
+  it('commits nothing when the agent already committed everything', async () => {
+    gitFacts({});
+    expect(await commitForCloudHandoff(setup({ task: { worktreePath: '/wt' } }))).toBe(false);
+    expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
+  });
+
+  it('says how to go on when the commit fails', async () => {
+    invoke.mockImplementation((channel: string) =>
+      channel === IPC.CommitAll
+        ? Promise.reject(new Error('husky - pre-commit hook exited with code 1'))
+        : Promise.resolve([{ path: 'a.ts', status: 'M' }]),
+    );
+    await expect(commitForCloudHandoff(setup({}))).rejects.toThrow(
+      'pre-commit hook exited with code 1. Commit the changes yourself, or untick the commit',
+    );
+  });
 });
 
 describe('cloud handoff from a phone', () => {
@@ -112,22 +224,83 @@ describe('cloud handoff from a phone', () => {
     spawnProgramForTask.mockClear();
     pushTask.mockReset();
     pushTask.mockResolvedValue(undefined);
+    invoke.mockReset();
+    gitFacts({});
   });
 
-  it('offers the default prompt and a push for a worktree Claude task', () => {
-    setup({ task: { branchName: 'task/fix-login', gitIsolation: 'worktree' } });
-    expect(cloudHandoffForMobile('task-1')).toEqual({
+  it('offers the default prompt and a push for a worktree Claude task', async () => {
+    setup({
+      task: { branchName: 'task/fix-login', gitIsolation: 'worktree', cloudSessionId: 'session_a' },
+    });
+    const plain = 'Continue this task: Fix login\n\nThe branch has the work so far.';
+    expect(await cloudHandoffForMobile('task-1')).toEqual({
       available: true,
-      prompt: 'Continue this task: Fix login\nThe branch has the work so far.',
+      prompt: plain,
+      prompts: { committing: plain, leavingBehind: plain },
       branchName: 'task/fix-login',
       canPush: true,
+      uncommitted: { count: 0, untracked: 0, paths: [] },
+      sessionUrl: 'https://claude.ai/code/session_a',
     });
   });
 
-  it('says why another agent or a missing task cannot continue in the cloud', () => {
+  it('leaves new files out by default, so the default prompt warns', async () => {
+    setup({ task: { gitIsolation: 'worktree' } });
+    gitFacts({ uncommitted: ['a.ts', 'new-secret.env'] });
+    const handoff = await cloudHandoffForMobile('task-1');
+    if (!handoff.available) throw new Error('unavailable');
+    expect(handoff.uncommitted).toMatchObject({ count: 2, untracked: 1 });
+    expect(handoff.prompt).toBe(handoff.prompts?.leavingBehind);
+    expect(handoff.prompts?.leavingBehind).toContain('not committed');
+    expect(handoff.prompts?.committing).not.toContain('not committed');
+  });
+
+  it('says why another agent or a missing task cannot continue in the cloud', async () => {
     setup({ command: 'codex' });
-    expect(cloudHandoffForMobile('task-1').available).toBe(false);
-    expect(cloudHandoffForMobile('missing').available).toBe(false);
+    expect((await cloudHandoffForMobile('task-1')).available).toBe(false);
+    expect((await cloudHandoffForMobile('missing')).available).toBe(false);
+  });
+
+  it('commits the uncommitted changes before the push when asked', async () => {
+    setup({ task: { gitIsolation: 'worktree', worktreePath: '/wt' } });
+    const order: string[] = [];
+    invoke.mockImplementation((channel: string) => {
+      order.push(channel);
+      return Promise.resolve(channel === IPC.GetUncommittedChangedFiles ? [{ path: 'a.ts' }] : []);
+    });
+    pushTask.mockImplementation(() => {
+      order.push('push');
+      return Promise.resolve();
+    });
+    await startCloudHandoffFromMobile('task-1', { prompt: 'Go', push: true, commit: true });
+    expect(order.indexOf(IPC.CommitAll)).toBeGreaterThan(-1);
+    expect(order.indexOf(IPC.CommitAll)).toBeLessThan(order.indexOf('push'));
+    expect(invoke).toHaveBeenCalledWith(
+      IPC.CommitAll,
+      expect.objectContaining({ worktreePath: '/wt' }),
+    );
+  });
+
+  it('starts nothing when the commit is refused', async () => {
+    setup({ task: { gitIsolation: 'worktree', worktreePath: '/wt' } });
+    invoke.mockImplementation((channel: string) =>
+      channel === IPC.CommitAll
+        ? Promise.reject(new Error('commit-msg hook failed'))
+        : Promise.resolve(channel === IPC.GetUncommittedChangedFiles ? [{ path: 'a.ts' }] : []),
+    );
+    await expect(
+      startCloudHandoffFromMobile('task-1', { prompt: 'Go', push: true, commit: true }),
+    ).rejects.toThrow('commit-msg hook failed');
+    expect(pushTask).not.toHaveBeenCalled();
+    expect(spawnProgramForTask).not.toHaveBeenCalled();
+  });
+
+  it('does not commit when nothing is uncommitted or the phone did not ask', async () => {
+    setup({ task: { gitIsolation: 'worktree', worktreePath: '/wt' } });
+    await startCloudHandoffFromMobile('task-1', { prompt: 'Go', push: true, commit: true });
+    gitFacts({ uncommitted: ['a.ts'] });
+    await startCloudHandoffFromMobile('task-1', { prompt: 'Go', push: true, commit: false });
+    expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
   });
 
   it('pushes the branch before starting the session', async () => {

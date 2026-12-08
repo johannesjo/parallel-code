@@ -333,7 +333,15 @@ export {
   remoteControlBlocker,
   remoteControlStarted,
   runRemoteControl,
+  bringBackCloudSession,
+  bringBackCloudSessionId,
   cloudHandoffCommand,
+  type CloudHandoffFacts,
+  cloudHandoffPrompt,
+  cloudHandoffPromptFor,
+  commitForCloudHandoff,
+  commitsByDefault,
+  loadCloudHandoffFacts,
   startCloudSession,
 } from './claude-cloud';
 export { answerCardChange, waitingCardChanges } from './card-config';

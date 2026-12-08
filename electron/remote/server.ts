@@ -1199,7 +1199,12 @@ export function startRemoteServer(opts: {
   /** Whether a task can continue in a cloud session, with its default prompt (renderer-backed). */
   getCloudHandoff?: (taskId: string) => Promise<RemoteCloudHandoff>;
   /** Optionally push, then start a cloud session for a paired phone (renderer-backed). */
-  startCloudHandoff?: (req: { taskId: string; prompt: string; push: boolean }) => Promise<void>;
+  startCloudHandoff?: (req: {
+    taskId: string;
+    prompt: string;
+    push: boolean;
+    commit: boolean;
+  }) => Promise<void>;
   /** Merge a task on behalf of a paired phone (renderer-backed). */
   mergeTaskFromMobile?: (req: {
     taskId: string;
@@ -1998,7 +2003,14 @@ export function startRemoteServer(opts: {
               return jsonEnd(400, { error: 'prompt must be a non-empty string' });
             if (typeof body.push !== 'boolean')
               return jsonEnd(400, { error: 'push must be a boolean' });
-            return startCloudHandoff({ taskId, prompt: body.prompt, push: body.push }).then(
+            if (body.commit !== undefined && typeof body.commit !== 'boolean')
+              return jsonEnd(400, { error: 'commit must be a boolean' });
+            return startCloudHandoff({
+              taskId,
+              prompt: body.prompt,
+              push: body.push,
+              commit: body.commit === true,
+            }).then(
               () => jsonEnd(200, { ok: true }),
               (err: unknown) => jsonEnd(500, { error: String(err) }),
             );

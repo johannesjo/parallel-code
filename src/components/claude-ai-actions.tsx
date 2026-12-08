@@ -1,6 +1,9 @@
 import type { JSX } from 'solid-js';
 import { warn as logWarn } from '../lib/log';
+import { claudeSessionUrl } from '../lib/claude-session-url';
 import {
+  bringBackCloudSession,
+  bringBackCloudSessionId,
   cloudHandoffCommand,
   remoteControlAgent,
   remoteControlBlocker,
@@ -21,7 +24,8 @@ export interface ClaudeAiAction {
 
 /**
  * Hands the task to claude.ai: Remote Control for its running Claude agent, or a
- * cloud session. Remote Control belongs only in the agent terminal's menu.
+ * cloud session; once a cloud session ran, opens it or brings it back here. Remote
+ * Control belongs only in the agent terminal's menu.
  */
 export function claudeAiActions(
   task: Task,
@@ -54,5 +58,27 @@ export function claudeAiActions(
     title: 'Starts a Claude Code session on claude.ai from this branch.',
     run: actions.confirmCloudHandoff,
   };
-  return [...(agent ? [remoteControl] : []), ...(cloudHandoffCommand(task) ? [cloud] : [])];
+  const sessionId = bringBackCloudSessionId(task);
+  const cloudSession: ClaudeAiAction[] = sessionId
+    ? [
+        {
+          label: 'Open cloud session',
+          icon: () => <ClaudeIcon size={14} />,
+          title: "Opens the task's last cloud session on claude.ai.",
+          run: () => window.open(claudeSessionUrl(sessionId), '_blank'),
+        },
+        {
+          label: 'Continue cloud session here…',
+          icon: () => <ClaudeIcon size={14} />,
+          title:
+            'Opens a new task that teleports the cloud session to this computer, in a worktree of its own.',
+          run: () => bringBackCloudSession(task.id),
+        },
+      ]
+    : [];
+  return [
+    ...(agent ? [remoteControl] : []),
+    ...(cloudHandoffCommand(task) ? [cloud] : []),
+    ...cloudSession,
+  ];
 }

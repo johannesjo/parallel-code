@@ -2074,7 +2074,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
     { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
   >();
 
-  function callRenderer<T>(channel: IPC, payload: Record<string, unknown>): Promise<T> {
+  function callRenderer<T>(
+    channel: IPC,
+    payload: Record<string, unknown>,
+    timeoutMs = 120_000,
+  ): Promise<T> {
     const reqId = crypto.randomUUID();
     return new Promise<T>((resolve, reject) => {
       if (win.isDestroyed()) {
@@ -2088,7 +2092,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       const timer = setTimeout(() => {
         pendingRemoteRequests.delete(reqId);
         reject(new Error('Desktop app did not respond'));
-      }, 120_000);
+      }, timeoutMs);
       pendingRemoteRequests.set(reqId, { resolve: resolve as (v: unknown) => void, reject, timer });
       win.webContents.send(channel, { reqId, ...payload });
     });
@@ -2173,8 +2177,12 @@ export function registerAllHandlers(win: BrowserWindow): void {
       ),
     getCloudHandoff: (taskId: string) =>
       callRenderer<RemoteCloudHandoff>(IPC.Remote_GetCloudHandoffRequest, { taskId }),
-    startCloudHandoff: (req: { taskId: string; prompt: string; push: boolean }) =>
-      callRenderer<{ ok: boolean }>(IPC.Remote_StartCloudHandoffRequest, req).then(() => {}),
+    startCloudHandoff: (req: { taskId: string; prompt: string; push: boolean; commit: boolean }) =>
+      // The commit and push run the repository's hooks, which can take minutes; a timeout
+      // while they still run would invite a retry that starts a second session.
+      callRenderer<{ ok: boolean }>(IPC.Remote_StartCloudHandoffRequest, req, 15 * 60_000).then(
+        () => {},
+      ),
     mergeTaskFromMobile: (req: { taskId: string; squash: boolean; cleanup: boolean }) =>
       callRenderer<{ ok: boolean }>(IPC.Remote_MergeTaskRequest, req).then(() => {}),
     getTaskAttention: (taskId: string): RemoteAttentionState => taskAttention.get(taskId) ?? 'idle',

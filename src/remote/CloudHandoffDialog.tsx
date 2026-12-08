@@ -1,4 +1,5 @@
 import { createResource, createSignal, Show } from 'solid-js';
+import { uncommittedLabel } from '../lib/claude-cloud';
 import { ApiError, fetchCloudHandoff, startCloudHandoff } from './api';
 
 /** Matches the desktop route's cap: the prompt becomes one command-line argument. */
@@ -23,6 +24,8 @@ export function CloudHandoffDialog(props: { taskId: string; onClose: () => void 
   );
   const [text, setText] = createSignal<string>();
   const [push, setPush] = createSignal(true);
+  // Undefined until the user picks: the desktop's default, which leaves new files out.
+  const [commitChoice, setCommit] = createSignal<boolean>();
   const [busy, setBusy] = createSignal(false);
   const [started, setStarted] = createSignal(false);
   const [error, setError] = createSignal('');
@@ -36,7 +39,21 @@ export function CloudHandoffDialog(props: { taskId: string; onClose: () => void 
     const value = loaded();
     return value && !value.available ? value.reason : undefined;
   };
-  const prompt = () => text() ?? ready()?.prompt ?? '';
+  /** Uncommitted changes the push would leave behind unless committed first. */
+  const uncommitted = () => {
+    const info = ready();
+    return info?.canPush && push() && info.uncommitted?.count ? info.uncommitted : undefined;
+  };
+  const commit = () => commitChoice() ?? (ready()?.uncommitted?.untracked ?? 0) === 0;
+  // Until the user edits it, the prompt says whether the uncommitted changes stay behind.
+  const prompt = () => {
+    const edited = text();
+    if (edited !== undefined) return edited;
+    const info = ready();
+    if (!info) return '';
+    if (!info.prompts || !info.uncommitted?.count) return info.prompt;
+    return uncommitted() && commit() ? info.prompts.committing : info.prompts.leavingBehind;
+  };
 
   async function start() {
     const info = ready();
@@ -44,7 +61,11 @@ export function CloudHandoffDialog(props: { taskId: string; onClose: () => void 
     setBusy(true);
     setError('');
     try {
-      await startCloudHandoff(props.taskId, { prompt: prompt(), push: info.canPush && push() });
+      await startCloudHandoff(props.taskId, {
+        prompt: prompt(),
+        push: info.canPush && push(),
+        commit: !!uncommitted() && commit(),
+      });
       setStarted(true);
     } catch (err) {
       setError(errorText(err));
@@ -100,6 +121,28 @@ export function CloudHandoffDialog(props: { taskId: string; onClose: () => void 
                   />
                   Push {info().branchName} to origin first
                 </label>
+              </Show>
+              <Show when={uncommitted()}>
+                {(changes) => (
+                  <label class="mobile-dialog-option">
+                    <input
+                      type="checkbox"
+                      checked={commit()}
+                      disabled={busy()}
+                      onChange={(e) => setCommit(e.currentTarget.checked)}
+                    />
+                    Commit {uncommittedLabel(changes())} first
+                  </label>
+                )}
+              </Show>
+              <Show when={info().sessionUrl}>
+                {(url) => (
+                  <p class="muted">
+                    <a href={url()} target="_blank" rel="noopener noreferrer">
+                      Open the last cloud session
+                    </a>
+                  </p>
+                )}
               </Show>
             </>
           )}
