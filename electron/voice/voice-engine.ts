@@ -45,7 +45,12 @@ function loadSpeaker() {
       maxNumSentences: 1,
     });
     return { tts, pronounce };
-  })();
+  })().catch((err: unknown) => {
+    // Loaded afresh on the next request: a failed load must not fail every
+    // request after it, and each request keeps the engine from idling out.
+    speaker = null;
+    throw err;
+  });
   return speaker;
 }
 
