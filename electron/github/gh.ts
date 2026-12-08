@@ -21,7 +21,12 @@ export async function runGh(args: string[], cwd?: string, input?: string): Promi
       timeout: GH_TIMEOUT_MS,
       maxBuffer: GH_MAX_BUFFER,
     });
-    if (input !== undefined) pending.child.stdin?.end(input);
+    if (input !== undefined) {
+      // gh can exit before reading, e.g. when logged out: the write then fails
+      // with EPIPE, which would throw uncaught. gh's exit reports the failure.
+      pending.child.stdin?.on('error', () => undefined);
+      pending.child.stdin?.end(input);
+    }
     const { stdout } = await pending;
     return stdout;
   } catch (err) {
