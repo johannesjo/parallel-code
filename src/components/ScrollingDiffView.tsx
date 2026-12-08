@@ -5,6 +5,7 @@ import { sf } from '../lib/fontScale';
 import { getStatusColor } from '../lib/status-colors';
 import { openFileInEditor } from '../lib/shell';
 import { highlightLines, detectLang } from '../lib/shiki-highlighter';
+import { highlightSearchInHtml } from '../lib/diff-search-highlight';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import type { FileDiff, Hunk, DiffLine } from '../lib/unified-diff-parser';
@@ -134,27 +135,7 @@ function highlightSearchMatches(text: string, query: string | undefined): JSX.El
   return <>{parts}</>;
 }
 
-function highlightSearchInHtml(html: string, query: string | undefined): string {
-  if (!query || query.length === 0) return html;
-  const lowerQuery = query.toLowerCase();
-  // Split HTML into tags and text segments, only replace in text segments
-  return html.replace(/([^<>]+)|(<[^>]*>)/g, (_match, text, tag) => {
-    if (tag) return tag; // keep HTML tags unchanged
-    const segment: string = text; // guaranteed defined since one of text/tag always matches
-    const lowerText = segment.toLowerCase();
-    let result = '';
-    let lastIdx = 0;
-    let idx = lowerText.indexOf(lowerQuery);
-    while (idx !== -1) {
-      result += segment.slice(lastIdx, idx);
-      result += `<mark style="background:${SEARCH_HIGHLIGHT_BG};color:inherit;border-radius:2px">${segment.slice(idx, idx + query.length)}</mark>`;
-      lastIdx = idx + query.length;
-      idx = lowerText.indexOf(lowerQuery, lastIdx);
-    }
-    result += segment.slice(lastIdx);
-    return result;
-  });
-}
+const SEARCH_MARK_OPEN = `<mark style="background:${SEARCH_HIGHLIGHT_BG};color:inherit;border-radius:2px">`;
 
 // ---------------------------------------------------------------------------
 // Sub-components
@@ -231,7 +212,11 @@ function DiffLineView(props: {
             'padding-right': '8px',
           }}
           // eslint-disable-next-line solid/no-innerhtml -- HTML from our own Shiki highlighter, safe
-          innerHTML={highlightSearchInHtml(props.highlightedHtml, props.searchQuery)}
+          innerHTML={highlightSearchInHtml(
+            props.highlightedHtml,
+            props.searchQuery,
+            SEARCH_MARK_OPEN,
+          )}
         />
       ) : (
         <span
