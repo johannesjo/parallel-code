@@ -542,9 +542,12 @@
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
+  /* As specific as the pulses they stop, which a plainer selector would lose to. */
   .investigation-working-label[data-working],
   .investigation-working-label i,
-  .investigation-graph-wrap .investigation-node {
+  .investigation-graph-wrap .investigation-node,
+  .investigation-node-shell[data-fresh='true'] .investigation-node,
+  .investigation-node-shell[data-emphasis='working'] .investigation-node {
     animation: none;
   }
   .investigation-graph-wrap .investigation-node,

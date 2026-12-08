@@ -465,7 +465,8 @@
   animation: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .investigation-current-work .investigation-work-dot {
+  /* As specific as the active pulse, which a plainer selector would lose to. */
+  .investigation-current-work[data-active='true'] .investigation-work-dot {
     animation: none;
   }
 }
