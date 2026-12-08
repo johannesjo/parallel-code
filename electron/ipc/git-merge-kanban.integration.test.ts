@@ -1,7 +1,7 @@
 // Integration test against real git: unstaged edits to the project's Kanban
 // board (KANBAN.md), which the app makes as tasks move, survive every merge
 // outcome, including the `reset --hard` that recovers a failed squash merge.
-import { it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
@@ -293,4 +293,63 @@ it('treats a deleted board as the user’s own change, not an edit to set aside'
   expect(fs.existsSync(path.join(root, 'feature.txt'))).toBe(true);
   expect(fs.existsSync(path.join(root, 'KANBAN.md'))).toBe(false);
   expect(run(root, ['status', '--porcelain']).trim()).toBe('D KANBAN.md');
+});
+
+/** A task branch with one new file, and main checked out again. */
+function commitTaskWork(root: string): void {
+  run(root, ['checkout', 'task/a']);
+  fs.writeFileSync(path.join(root, 'feature.txt'), 'work\n');
+  run(root, ['add', '.']);
+  run(root, ['commit', '-m', 'work']);
+  run(root, ['checkout', 'main']);
+}
+
+// An agent can turn the board into a link to any file on the host. Read through
+// and written back as the board, that file's text would land in the worktree.
+describe.skipIf(process.platform === 'win32')('a board that is a link', () => {
+  it.each([
+    ['a file outside the repo', true],
+    ['nothing (dangling)', false],
+  ])('stays a link to %s and blocks like any other change', async (_label, exists) => {
+    const root = repo();
+    run(root, ['rm', '-q', 'KANBAN.md']);
+    run(root, ['commit', '-m', 'no board']);
+    run(root, ['branch', '-f', 'task/a']);
+    commitTaskWork(root);
+    const secret = path.join(base, `secret-${path.basename(root)}.txt`);
+    if (exists) fs.writeFileSync(secret, 'host secret\n');
+    const link = path.join(root, 'KANBAN.md');
+    fs.symlinkSync(secret, link);
+    await expect(mergeTask(root, 'task/a', false, null, false, 'main')).rejects.toThrow(
+      /uncommitted changes/,
+    );
+    // Allowed to, the merge goes ahead and leaves the link alone.
+    await mergeTask(root, 'task/a', false, null, false, 'main', undefined, undefined, true);
+    expect(fs.existsSync(path.join(root, 'feature.txt'))).toBe(true);
+    expect(fs.lstatSync(link).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(link)).toBe(secret);
+  });
+
+  it('keeps a committed link pointed where the user pointed it', async () => {
+    const root = repo();
+    run(root, ['rm', '-q', 'KANBAN.md']);
+    fs.symlinkSync('README.md', path.join(root, 'KANBAN.md'));
+    run(root, ['add', 'KANBAN.md']);
+    run(root, ['commit', '-m', 'board is a link']);
+    run(root, ['branch', '-f', 'task/a']);
+    commitTaskWork(root);
+    const secret = path.join(base, `secret-${path.basename(root)}.txt`);
+    fs.writeFileSync(secret, 'host secret\n');
+    const link = path.join(root, 'KANBAN.md');
+    fs.rmSync(link);
+    fs.symlinkSync(secret, link);
+    expect(run(root, ['status', '--porcelain']).trim()).toBe('M KANBAN.md');
+    await expect(mergeTask(root, 'task/a', true, 'Squash', false, 'main')).rejects.toThrow(
+      /uncommitted changes/,
+    );
+    await mergeTask(root, 'task/a', true, 'Squash', false, 'main', undefined, undefined, true);
+    expect(fs.existsSync(path.join(root, 'feature.txt'))).toBe(true);
+    expect(fs.readlinkSync(link)).toBe(secret);
+    expect(run(root, ['show', 'HEAD:KANBAN.md'])).toBe('README.md');
+  });
 });

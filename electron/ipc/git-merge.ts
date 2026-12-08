@@ -65,15 +65,59 @@ async function computeBranchDiffStats(
  * Unstaged edits to the project's Kanban board, which the app makes as tasks
  * move: ` M KANBAN.md` or `?? KANBAN.md`. Staged or conflicted states, and a
  * deleted board or one turned into a link, are not the app's doing and are
- * left to block a merge like any other change.
+ * left to block a merge like any other change. So is a board that is not a
+ * regular file, though its status line reads the same: see `boardIsFile`.
  */
 function isUnstagedKanbanLine(line: string): boolean {
   return (line.startsWith(' M ') || line.startsWith('?? ')) && line.slice(3) === KANBAN_FILE;
 }
 
-/** Uncommitted changes that block a merge: all of them except unstaged board edits. */
-export function blockingStatusLines(porcelain: string): string[] {
-  return porcelain.split('\n').filter((line) => line.trim() && !isUnstagedKanbanLine(line));
+/**
+ * Uncommitted changes that block a merge: all of them except unstaged board
+ * edits, which block too when the board is not a regular file.
+ */
+export function blockingStatusLines(porcelain: string, boardIsFile = true): string[] {
+  return porcelain
+    .split('\n')
+    .filter((line) => line.trim() && !(boardIsFile && isUnstagedKanbanLine(line)));
+}
+
+/**
+ * Whether the board is a regular file, as the app only ever writes it. A link
+ * (an agent may plant one pointing anywhere on the host), a FIFO or anything
+ * else is left in place and blocks a merge like any other change, so the merge
+ * never reads through it or writes the board over it.
+ */
+async function boardIsFile(root: string): Promise<boolean> {
+  return fs.promises.lstat(path.join(root, KANBAN_FILE)).then(
+    (stat) => stat.isFile(),
+    () => false,
+  );
+}
+
+/**
+ * The board's bytes, read through one descriptor that refuses a link and does
+ * not wait on a FIFO, with the type checked on that same descriptor: a link
+ * swapped in after `boardIsFile` is never read through. Null when the board is
+ * not a regular file, or is gone.
+ */
+async function readBoardIfFile(target: string): Promise<Buffer | null> {
+  let handle: fs.promises.FileHandle;
+  try {
+    handle = await fs.promises.open(
+      target,
+      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+    );
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ELOOP') return null;
+    throw err;
+  }
+  try {
+    return (await handle.stat()).isFile() ? await handle.readFile() : null;
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -150,7 +194,9 @@ export async function setAsideKanbanEdits(
   const line = porcelain.split('\n').find(isUnstagedKanbanLine);
   if (!line) return async () => undefined;
   const target = path.join(mergeRoot, KANBAN_FILE);
-  const saved = await fs.promises.readFile(target);
+  const saved = await readBoardIfFile(target);
+  // Not a regular file: not the app's edit, so it stays where it is.
+  if (!saved) return async () => undefined;
   const base = await committedBoard(mergeRoot);
   if (line.startsWith('??')) await fs.promises.unlink(target);
   else await exec('git', ['checkout', '--', KANBAN_FILE], { cwd: mergeRoot });
@@ -205,7 +251,8 @@ async function uncommittedOverlap(
     ['--no-optional-locks', 'status', '--porcelain', '-uall'],
     { cwd },
   );
-  const files = statusPaths(blockingStatusLines(porcelain));
+  const board = porcelain.split('\n').some(isUnstagedKanbanLine);
+  const files = statusPaths(blockingStatusLines(porcelain, !board || (await boardIsFile(cwd))));
   if (!files.length) return { files, overlap: [], porcelain };
   // -z: unquoted paths, as statusPaths returns them.
   const { stdout } = await exec(
