@@ -1529,7 +1529,8 @@ export function uncollapseTask(taskId: string, options: { activate?: boolean } =
 export function matchProject(repoName: string): string | null {
   const lower = repoName.toLowerCase();
   for (const project of store.projects) {
-    const basename = project.path.split('/').pop() ?? '';
+    // Windows paths separate with backslashes.
+    const basename = project.path.split(/[\\/]/).filter(Boolean).pop() ?? '';
     if (basename.toLowerCase() === lower) return project.id;
   }
   return null;
