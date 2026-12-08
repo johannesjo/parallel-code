@@ -282,6 +282,9 @@ async function killRunningBattleAgents(): Promise<void> {
 export async function resetForNewMatch(): Promise<void> {
   await killRunningBattleAgents();
   await cleanupBattleWorktrees();
+  // Closing the arena on a past match lands here, and what that look covered is
+  // gone now: a later look must not bring it back over a newer battle.
+  coveredByHistoryView = null;
   setState('savedMatchId', null);
   setState('phase', 'config');
   setState('battle', []);
@@ -294,6 +297,7 @@ export async function resetForNewMatch(): Promise<void> {
 export async function resetForRematch(): Promise<void> {
   await killRunningBattleAgents();
   await cleanupBattleWorktrees();
+  coveredByHistoryView = null;
   setState('savedMatchId', null);
   setState('phase', 'config');
   setState('battle', []);

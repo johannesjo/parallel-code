@@ -113,6 +113,18 @@ describe('looking at a past match', () => {
     expect(arenaStore.savedMatchId).toBe('fresh');
   });
 
+  it('forgets what a look covered once the arena closes on it', async () => {
+    store.setPrompt('first setup');
+    store.loadBattleFromHistory(pastMatch('old'));
+    // Closing the arena resets it for a new match.
+    await store.resetForNewMatch();
+    store.setPrompt('second setup');
+    store.loadBattleFromHistory(pastMatch('older'));
+    store.returnToHistory();
+    expect(arenaStore.prompt).toBe('second setup');
+    expect(arenaStore.savedMatchId).toBeNull();
+  });
+
   it('restores what was there before the first of several matches', () => {
     store.setPrompt('new prompt');
     store.loadBattleFromHistory(pastMatch('old'));
