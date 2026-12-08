@@ -73,6 +73,7 @@ export function EditableText(props: EditableTextProps) {
         value={draft()}
         onInput={(e) => setDraft(e.currentTarget.value)}
         onKeyDown={(e) => {
+          if (e.isComposing) return;
           if (e.key === 'Enter') commit();
           if (e.key === 'Escape') cancel();
         }}

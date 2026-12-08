@@ -1812,6 +1812,7 @@ function InlineField(props: {
       }}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (e.isComposing) return;
         if (e.key === 'Escape') {
           e.preventDefault();
           done = true;

@@ -277,6 +277,7 @@ export function ConfigScreen() {
             value={presetName()}
             onInput={(e) => setPresetName(e.currentTarget.value)}
             onKeyDown={(e) => {
+              if (e.isComposing) return;
               if (e.key === 'Enter') handleSavePreset();
               if (e.key === 'Escape') setShowPresetSave(false);
             }}

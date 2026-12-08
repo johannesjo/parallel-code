@@ -54,4 +54,21 @@ describe('EditableText', () => {
 
     expect(onCommit.mock.calls).toEqual(commits);
   });
+
+  it('keeps editing through an Enter or Escape that ends an IME conversion', () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const onCommit = vi.fn();
+    disposers.push(
+      render(() => <EditableText value="Task title" onCommit={onCommit} />, container),
+    );
+
+    container.querySelector('span')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    const input = container.querySelector('input');
+    for (const key of ['Enter', 'Escape'])
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true }));
+
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(container.querySelector('input')).toBe(input);
+  });
 });
