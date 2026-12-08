@@ -69,6 +69,39 @@ export function textOnlyStyle(style: string): string {
     .join(';');
 }
 
+/** What SANITIZE_NAMED_PROPS puts before every id in rendered Markdown, unless it is there already. */
+export const MARKDOWN_ID_PREFIX = 'user-content-';
+const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+const LOCAL_URL_RE = /url\(\s*['"]?#/gi;
+
+function prefixedId(id: string): string {
+  return id.startsWith(MARKDOWN_ID_PREFIX) ? id : MARKDOWN_ID_PREFIX + id;
+}
+
+/**
+ * `value` with an inline SVG's references to its own parts, such as
+ * `marker-end="url(#arrow)"` or a text path's `href="#curve"`, moved under the
+ * prefix the ids they name get. A link's `#anchor` keeps its text:
+ * `findAnchorTarget` looks under the prefix as well as for heading slugs.
+ */
+export function followPrefixedIds(
+  element: Pick<Element, 'namespaceURI' | 'localName'>,
+  attribute: string,
+  value: string,
+): string {
+  if (element.namespaceURI !== SVG_NAMESPACE) return value;
+  if (attribute === 'href' || attribute === 'xlink:href') {
+    return element.localName !== 'a' && value.startsWith('#')
+      ? `#${prefixedId(value.slice(1))}`
+      : value;
+  }
+  return value.replace(LOCAL_URL_RE, (start: string, offset: number) =>
+    value.startsWith(MARKDOWN_ID_PREFIX, offset + start.length)
+      ? start
+      : start + MARKDOWN_ID_PREFIX,
+  );
+}
+
 /** The classes in `value` that the Markdown renderers write themselves, or ''. */
 export function markdownClasses(value: string): string {
   return value
@@ -87,10 +120,13 @@ export function sanitizeUntrustedMarkdown(html: string): string {
   if (!markdownPurifier) {
     // Its own instance, so the HTML pages of document workspaces keep their layout styles.
     markdownPurifier = DOMPurify(typeof window === 'undefined' ? undefined : window);
-    markdownPurifier.addHook('uponSanitizeAttribute', (_node, data) => {
+    markdownPurifier.addHook('uponSanitizeAttribute', (node, data) => {
       if (data.attrName === 'style') data.attrValue = textOnlyStyle(data.attrValue);
       else if (data.attrName === 'class') data.attrValue = markdownClasses(data.attrValue);
-      else return;
+      else {
+        data.attrValue = followPrefixedIds(node, data.attrName, data.attrValue);
+        return;
+      }
       if (!data.attrValue) data.keepAttr = false;
     });
   }

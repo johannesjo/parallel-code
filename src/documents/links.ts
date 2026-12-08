@@ -1,3 +1,5 @@
+import { MARKDOWN_ID_PREFIX } from '../lib/sanitize';
+
 /**
  * What a link in a rendered document points at. Links are the seam between
  * documents in one project, so a relative target opens inside the workspace
@@ -77,11 +79,14 @@ export function headingSlug(text: string): string {
 
 /**
  * The element `anchor` names inside a rendered document: an element with
- * that id, or a heading whose slug matches.
+ * that id, rendered Markdown's prefixed form of it, or a heading whose slug
+ * matches.
  */
 export function findAnchorTarget(container: ParentNode, anchor: string): HTMLElement | null {
-  const byId = container.querySelector<HTMLElement>(`[id="${CSS.escape(anchor)}"]`);
-  if (byId) return byId;
+  for (const id of [anchor, MARKDOWN_ID_PREFIX + anchor]) {
+    const byId = container.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`);
+    if (byId) return byId;
+  }
   const wanted = anchor.toLowerCase();
   for (const heading of container.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')) {
     if (headingSlug(heading.textContent ?? '') === wanted) return heading;
