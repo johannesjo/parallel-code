@@ -304,13 +304,19 @@ async function closeTaskWarnings(task: Task): Promise<string[]> {
   const coordinatorWarning = getCoordinatorCloseWarning(task.id);
   if (coordinatorWarning) warnings.push(coordinatorWarning);
   if (task.gitIsolation === 'worktree' && !task.externalWorktree) {
+    // The same check as the desktop's close dialog: against the task's own
+    // base, counting untracked files and actual commits ahead.
     const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
       worktreePath: task.worktreePath,
+      baseBranch: task.baseBranch,
+      forTaskClose: true,
     });
     if (status.has_uncommitted_changes)
       warnings.push('There are uncommitted changes that will be permanently lost.');
-    if (status.has_committed_changes)
-      warnings.push('This branch has commits that have not been merged into main.');
+    if (status.has_commits_ahead ?? status.has_committed_changes)
+      warnings.push(
+        `This branch has commits that have not been merged into ${status.base_branch ?? 'its base branch'}.`,
+      );
   }
   return warnings;
 }

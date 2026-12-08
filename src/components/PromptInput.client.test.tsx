@@ -181,6 +181,24 @@ describe('PromptInput draft persistence', () => {
     expect(textarea.value).toBe('');
   });
 
+  it('keeps the prompt when Enter confirms an IME conversion', async () => {
+    storeMock.tasks = { 'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: '日本' } };
+    const textarea = mount('task-1');
+
+    const confirm = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+      isComposing: true,
+    });
+    textarea.dispatchEvent(confirm);
+    await Promise.resolve();
+
+    expect(confirm.defaultPrevented).toBe(false);
+    expect(textarea.value).toBe('日本');
+    expect(setTaskPromptDraft).not.toHaveBeenCalledWith('task-1', '');
+  });
+
   it('hides a prompt box shown only for a staged draft once it is sent', async () => {
     storeMock.showPromptInput = false;
     storeMock.tasks = {

@@ -26,7 +26,12 @@ function taggedOnLinux(entry: string): number[] {
 
 function taggedOnMac(entry: string): number[] {
   // `-e` appends each process's environment to its command line.
-  const out = execFileSync('ps', ['-axeww', '-o', 'pid=,command='], { encoding: 'utf8' });
+  // Every process's environment easily passes the default 1 MiB buffer, and
+  // a failed scan leaves the run's servers running.
+  const out = execFileSync('ps', ['-axeww', '-o', 'pid=,command='], {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
   return out
     .split('\n')
     .filter((line) => line.split(' ').includes(entry))

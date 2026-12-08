@@ -125,7 +125,7 @@ export function QuickEditChip(props: QuickEditChipProps) {
             value={folder()}
             onInput={(e) => setFolder(e.currentTarget.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void move();
+              if (e.key === 'Enter' && !e.isComposing) void move();
             }}
           />
           <button

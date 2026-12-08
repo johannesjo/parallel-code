@@ -79,13 +79,15 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
     () => props.taskId,
     (id) => fetchMergeReadiness(id),
   );
+  // Reading an errored resource throws, so only read it once it has loaded.
+  const loaded = () => (readiness.state === 'ready' ? readiness() : undefined);
 
   const copy = () =>
-    OVERALL_COPY[readiness()?.readiness.overall ?? 'checking'] ?? OVERALL_COPY.checking;
-  const canMerge = () => readiness()?.canMerge === true;
-  const baseBranch = () => readiness()?.baseBranch || 'the base branch';
+    OVERALL_COPY[loaded()?.readiness.overall ?? 'checking'] ?? OVERALL_COPY.checking;
+  const canMerge = () => loaded()?.canMerge === true;
+  const baseBranch = () => loaded()?.baseBranch || 'the base branch';
   const closeCopy = () => {
-    const deleteBranch = readiness()?.deleteBranchOnClose;
+    const deleteBranch = loaded()?.deleteBranchOnClose;
     if (deleteBranch === true) {
       return 'This stops the agent and deletes its worktree and branch. Commits that are not merged are lost.';
     }
@@ -167,7 +169,7 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
             </p>
           </Show>
 
-          <Show when={readiness()}>
+          <Show when={loaded()}>
             {(data) => (
               <section
                 class={`mobile-readiness mobile-readiness-${statusClass(data().readiness.overall)}`}

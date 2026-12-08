@@ -6,6 +6,7 @@ import { listWorktreeSessions } from '../store/sessions';
 
 // Reactive like the real store, so an import can change which worktrees count as tracked.
 interface MockStore {
+  lastAgentId: string | null;
   taskOrder: string[];
   tasks: Record<string, { projectId: string; worktreePath: string }>;
 }
@@ -16,6 +17,7 @@ vi.mock('../store/store', async () => {
   const { createStore, produce } = await import('solid-js/store');
   const [store, setStore] = createStore({
     availableAgents: [{ id: 'agent', name: 'Agent', command: 'claude' }],
+    lastAgentId: null as string | null,
     taskOrder: ['tracked'],
     collapsedTaskOrder: [] as string[],
     tasks: { tracked: { projectId: 'project', worktreePath: '/repo/tracked' } } as Record<
@@ -236,4 +238,44 @@ it("keeps each worktree's session choice when importing several at once", async 
     '/repo/one-newest',
     '/repo/two-older',
   ]);
+});
+
+it('keeps importing when an import remembers the chosen agent', async () => {
+  let finishFirst: (() => void) | undefined;
+  // Like the real store: creating the task records the agent as the last one used.
+  vi.mocked(createImportedTask).mockImplementation(async ({ worktree }) => {
+    storeMock.setStore((s) => {
+      s.lastAgentId = 'agent';
+    });
+    if (worktree.path === '/repo/three')
+      await new Promise<void>((resolve) => (finishFirst = resolve));
+    return worktree.path;
+  });
+  const onClose = vi.fn();
+  dispose = render(
+    () => (
+      <ImportWorktreesDialog
+        open
+        onClose={onClose}
+        project={{ id: 'project', name: 'Project', path: '/repo', color: '#fff' }}
+        initialCandidates={['/repo/three', '/repo/four'].map((path) => ({
+          path,
+          branch_name: path,
+          has_committed_changes: false,
+          has_uncommitted_changes: false,
+          app_created: false,
+        }))}
+      />
+    ),
+    document.body,
+  );
+  await vi.waitFor(() => expect(button('Import 2 worktrees').disabled).toBe(false));
+  button('Import 2 worktrees').click();
+  await vi.waitFor(() => expect(finishFirst).toBeDefined());
+
+  // The dialog must not reload and offer the same worktrees again mid-import.
+  expect(button('Select all').disabled).toBe(true);
+  finishFirst?.();
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  expect(vi.mocked(createImportedTask)).toHaveBeenCalledTimes(2);
 });

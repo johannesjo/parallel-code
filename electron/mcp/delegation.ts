@@ -143,6 +143,21 @@ function isCheckoutCreator(task: Authority): boolean {
   return isPageAgent(task) || (task.gitIsolation === 'direct' && !task.parentTaskId);
 }
 
+/**
+ * Whether `git worktree list --porcelain -z` output names `realPath`. Git prints
+ * each path as recorded, which need not be canonical (forward slashes on
+ * Windows, a symlinked parent), so listed paths are compared by real path.
+ */
+async function listsWorktree(listing: string, realPath: string): Promise<boolean> {
+  const listed = listing
+    .split('\0')
+    .filter((line) => line.startsWith('worktree '))
+    .map((line) => line.slice('worktree '.length));
+  if (listed.includes(realPath)) return true;
+  const real = await Promise.all(listed.map((path) => realpath(path).catch(() => null)));
+  return real.includes(realPath);
+}
+
 export class DelegationError extends Error {
   constructor(
     message: string,
@@ -319,7 +334,7 @@ export class DelegationService {
         realpath(resolve(projectRoot, projectCommon)),
         realpath(resolve(worktreePath, taskCommon)),
       ]);
-      if (a !== b || !worktrees.split('\0').includes(`worktree ${worktreePath}`))
+      if (a !== b || !(await listsWorktree(worktrees, worktreePath)))
         throw new DelegationError('Task is not a worktree of this project');
       validateBranchName(input.branchName, 'branchName');
     }

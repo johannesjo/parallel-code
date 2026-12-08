@@ -68,7 +68,12 @@ export function isGitHubUrl(text: string): boolean {
 /** Find the first GitHub URL embedded in a string (e.g. a prompt). */
 export function extractGitHubUrl(text: string): string | null {
   const matches = text.match(/https?:\/\/[^\s)>\]"']+/gi) ?? [];
-  return matches.find((url) => parseGitHubUrl(url) !== null) ?? null;
+  return (
+    matches
+      // Punctuation after a URL ends the sentence, not the URL: "Fix …/issues/42."
+      .map((url) => url.replace(/[.,;:!?]+$/, ''))
+      .find((url) => parseGitHubUrl(url) !== null) ?? null
+  );
 }
 
 /** Issue numbers are only unique within a repository; ignore URL decoration when linking. */

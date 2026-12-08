@@ -30,7 +30,7 @@ import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
 import { setProjectWorktreeSettings } from './project-worktree.js';
 import { getResourceSnapshot } from './resources.js';
 import { editorLineArgs, spawnDetached, validateEditorCommand } from './open-file.js';
-import { isExecutablePath } from '../shared/executable-path.js';
+import { runsWhenOpened } from '../shared/executable-path.js';
 import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
 import {
   spawnAgent,
@@ -1799,7 +1799,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const filePath = expandHome(args.filePath);
     validatePath(filePath, 'filePath');
     // Block executable extensions to prevent accidental code execution
-    if (isExecutablePath(filePath)) {
+    if (runsWhenOpened(filePath, process.platform)) {
       throw new Error('Cannot open executable files');
     }
     return shell.openPath(filePath);
@@ -2049,7 +2049,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       }
     }
     // The default app would run a script instead of showing it.
-    if (isExecutablePath(absolute)) return 'Cannot open executable files';
+    if (runsWhenOpened(absolute, process.platform)) return 'Cannot open executable files';
     return shell.openPath(absolute);
   });
 
@@ -2594,13 +2594,21 @@ export function registerAllHandlers(win: BrowserWindow): void {
           } catch (e) {
             throw new Error(`Failed to read ${worktreeMcpPath}: ${String(e)}`);
           }
+          let parsed: unknown;
           try {
-            existingMcpContent = JSON.parse(rawContent) as Record<string, unknown>;
+            parsed = JSON.parse(rawContent);
           } catch {
             throw new Error(
               `${worktreeMcpPath} contains invalid JSON — fix or remove it before starting the coordinator`,
             );
           }
+          // `null` or an array parses, but the merge below needs an object.
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            throw new Error(
+              `${worktreeMcpPath} must hold a JSON object — fix or remove it before starting the coordinator`,
+            );
+          }
+          existingMcpContent = parsed as Record<string, unknown>;
         }
       }
 

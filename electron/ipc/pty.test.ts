@@ -2121,6 +2121,38 @@ describe('buildDockerImage', () => {
   });
 });
 
+describe('buildDockerImage default image', () => {
+  it('tries again after a build that found no Dockerfile', async () => {
+    const exists = vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+    try {
+      await expect(buildDockerImage(createMockNotify(), 'channel:build')).resolves.toEqual({
+        ok: false,
+        error: 'Dockerfile not found',
+      });
+    } finally {
+      exists.mockRestore();
+    }
+    mockChildProcessSpawn.mockClear();
+
+    const retry = buildDockerImage(createMockNotify(), 'channel:build');
+
+    expect(mockChildProcessSpawn).toHaveBeenCalledWith(
+      'docker',
+      expect.arrayContaining(['build']),
+      expect.anything(),
+    );
+    // End the build so later tests start their own.
+    const proc = mockChildProcessSpawn.mock.results[0]?.value as {
+      on: ReturnType<typeof vi.fn>;
+    };
+    const close = proc.on.mock.calls.find(([event]) => event === 'close')?.[1] as (
+      code: number,
+    ) => void;
+    close(0);
+    await expect(retry).resolves.toEqual({ ok: true });
+  });
+});
+
 describe('killAgent — Docker container lifecycle', () => {
   it('calls docker stop with the predictable container name when agent is killed', async () => {
     const agentId = nextAgentId();
@@ -2144,6 +2176,34 @@ describe('killAgent — Docker container lifecycle', () => {
     // (no random suffix) so we can always `docker stop` it by name.
     expect(expected.startsWith('parallel-code-')).toBe(true);
     expect(expected.length).toBe(14 + 12); // 'parallel-code-' + 12 chars
+  });
+
+  it('removes the old container before a same-id relaunch reuses its name', async () => {
+    const agentId = nextAgentId();
+    const containerName = `parallel-code-${agentId.slice(0, 12)}`;
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+    const order: string[] = [];
+    mockExecFile.mockImplementation((file, args, _options, cb) => {
+      order.push(`${file} ${(args as string[]).join(' ')}`);
+      (cb as () => void)();
+    });
+    // Clear the first launch's calls so `order` and the call order line up.
+    mockExecFile.mockClear();
+    mockPtySpawn.mockClear();
+    let execCallOrder: number[] = [];
+    try {
+      await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+      execCallOrder = [...mockExecFile.mock.invocationCallOrder];
+    } finally {
+      mockExecFile.mockReset();
+    }
+
+    const removal = order.indexOf(`docker rm -f ${containerName}`);
+    expect(removal).toBeGreaterThanOrEqual(0);
+    expect(mockPtySpawn).toHaveBeenCalledOnce();
+    // Removed before the new `docker run --name` starts, which would clash with it.
+    expect(execCallOrder[removal]).toBeLessThan(mockPtySpawn.mock.invocationCallOrder[0] ?? 0);
+    expect(getFlagValues(getLastSpawnCall().args, '--name')).toEqual([containerName]);
   });
 
   it('does not call docker stop for a non-Docker agent', async () => {

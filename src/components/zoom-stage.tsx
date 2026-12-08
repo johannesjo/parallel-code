@@ -8,13 +8,22 @@ import {
   type ZoomView,
 } from '../lib/zoom-pan';
 import { IconButton } from './IconButton';
-import { DialogsHiddenContext } from '../lib/dialog-stack';
+import { DialogsHiddenContext, isUnderAnotherDialog } from '../lib/dialog-stack';
+import { isTypingTarget } from '../lib/tour-keys';
 
 const WHEEL_STEP = 1.1;
 const KEY_STEP = 1.25;
 
-/** Runs a handler for plain key presses while the viewer is open; modified keys stay app shortcuts. */
-export function createViewerKeys(open: () => boolean, keys: Record<string, () => void>) {
+/**
+ * Runs a handler for plain key presses while the viewer is open; modified keys
+ * stay app shortcuts. `within`, an element of the viewer, lets a dialog opened
+ * over it keep the keys.
+ */
+export function createViewerKeys(
+  open: () => boolean,
+  keys: Record<string, () => void>,
+  within?: () => Element | undefined,
+) {
   // A viewer left open in a background task must not take the keys of the one on screen.
   const hidden = useContext(DialogsHiddenContext);
   createEffect(() => {
@@ -22,6 +31,10 @@ export function createViewerKeys(open: () => boolean, keys: Record<string, () =>
     const handler = (e: KeyboardEvent) => {
       const run = keys[e.key];
       if (!run || e.metaKey || e.ctrlKey || e.altKey) return;
+      // A "0" or "-" typed into a field, as in Settings opened over the viewer,
+      // belongs to the field; so does a key a control already used.
+      if (e.defaultPrevented || isTypingTarget(e.target)) return;
+      if (e.target instanceof HTMLSelectElement || isUnderAnotherDialog(within?.())) return;
       e.preventDefault();
       run();
     };
@@ -80,7 +93,7 @@ export function createZoomPan() {
       update((v) => (v.scale === 1 ? zoomAt(v, 2, pointFrom(e)) : FIT_VIEW)),
   };
   const zoomBy = (factor: number) => update((v) => zoomAt(v, factor));
-  return { view, reset: () => setView(FIT_VIEW), zoomBy, stage: handlers };
+  return { view, reset: () => setView(FIT_VIEW), zoomBy, stage: handlers, element: () => stage };
 }
 
 /** The keys every viewer zooms with: + and = in, − out, 0 back to fit. */

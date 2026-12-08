@@ -110,6 +110,8 @@ export function createHighlightedMarkdown(source: () => string | undefined): () 
   createEffect(() => {
     const content = source();
     if (!content) {
+      // Also outdates a render still running, which would put the old text back.
+      generation++;
       setHtml('');
       return;
     }

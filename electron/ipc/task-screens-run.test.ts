@@ -29,9 +29,18 @@ const run = () => start().result;
 const isAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     // ESRCH: the process is gone.
+    return false;
+  }
+  if (process.platform !== 'linux') return true;
+  try {
+    // A killed orphan stays a zombie until init reaps it, which a container's
+    // init may never do; it has stopped all the same.
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat.charAt(stat.lastIndexOf(')') + 2) !== 'Z';
+  } catch {
+    // Gone since the check above.
     return false;
   }
 };

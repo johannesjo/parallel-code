@@ -24,14 +24,26 @@ export function analyzeDiff(
   input: DiffFileInput[],
 ): Pick<ChangeScan, 'files' | 'flags' | 'truncated'> {
   const files = input.map((f) => ({ ...f, role: classifyPath(f.path) }));
-  const flags: ScanFlag[] = files
-    .filter((f) => f.role === 'execution-surface')
-    .map((f) => ({
-      id: `execution-surface-changed:${f.path}`,
-      rule: 'execution-surface-changed',
-      file: f.path,
-      detail: 'Changes how checks run or what they run against.',
-    }));
+  // A rename out of the execution surface removes that file, as a deletion does.
+  const surfacePath = (f: (typeof files)[number]) =>
+    f.role === 'execution-surface'
+      ? f.path
+      : f.oldPath && classifyPath(f.oldPath) === 'execution-surface'
+        ? f.oldPath
+        : undefined;
+  const flags: ScanFlag[] = files.flatMap((f) => {
+    const file = surfacePath(f);
+    return file
+      ? [
+          {
+            id: `execution-surface-changed:${file}`,
+            rule: 'execution-surface-changed',
+            file,
+            detail: 'Changes how checks run or what they run against.',
+          },
+        ]
+      : [];
+  });
   const cut = { value: false };
   return {
     files: cap(files, CHECK_SUITE_LIMITS.maxFiles, cut),
