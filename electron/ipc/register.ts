@@ -30,7 +30,7 @@ import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
 import { setProjectWorktreeSettings } from './project-worktree.js';
 import { getResourceSnapshot } from './resources.js';
 import { editorLineArgs, spawnDetached, validateEditorCommand } from './open-file.js';
-import { opensAsProgram } from './open-file-guard.js';
+import { editorWouldRun, opensAsProgram } from './open-file-guard.js';
 import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
 import {
   spawnAgent,
@@ -2064,6 +2064,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const executable = await opensAsProgram(absolute);
     if ((jump || executable) && args.editorCommand) {
       const cmd = validateEditorCommand(args.editorCommand);
+      // An editor set to `open` or `xdg-open` would run it all the same.
+      if (await editorWouldRun(cmd, absolute)) return 'Cannot open executable files';
       try {
         await spawnDetached(cmd, jump ? editorLineArgs(cmd, absolute, line) : [absolute]);
         return '';
@@ -2082,11 +2084,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
     await openExternalHttpUrl(args.url);
   });
 
-  ipcMain.handle(IPC.ShellOpenInEditor, (_e, args) => {
+  ipcMain.handle(IPC.ShellOpenInEditor, async (_e, args) => {
     assertString(args.worktreePath, 'worktreePath');
     const target = expandHome(args.worktreePath);
     validatePath(target, 'worktreePath');
-    return spawnDetached(validateEditorCommand(args.editorCommand), [target]);
+    const cmd = validateEditorCommand(args.editorCommand);
+    // A macOS app bundle is a folder, which `open` would launch.
+    if (await editorWouldRun(cmd, target)) throw new Error('Cannot open executable files');
+    return spawnDetached(cmd, [target]);
   });
 
   // --- Mobile task-creation bridge (paired phones) ---

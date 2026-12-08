@@ -27,3 +27,48 @@ export async function opensAsProgram(
 function hasExtension(filePath: string): boolean {
   return /.\.[^.]+$/.test(path.basename(filePath).replace(/[. ]+$/, ''));
 }
+
+/**
+ * Commands that hand a file to the OS default app, or run it. Set as the
+ * editor, they would run the executables the app refuses to open itself.
+ */
+const RUNNERS = new Set([
+  'open',
+  'xdg-open',
+  'gio',
+  'gnome-open',
+  'kde-open',
+  'kde-open5',
+  'kde-open6',
+  'exo-open',
+  'mimeopen',
+  'wslview',
+  'explorer',
+  'rundll32',
+  'start',
+  'cmd',
+  'powershell',
+  'pwsh',
+  'wscript',
+  'cscript',
+  'mshta',
+  'sh',
+  'bash',
+  'zsh',
+]);
+
+/**
+ * Whether opening `filePath` with `editorCommand`, a single executable, would
+ * run it: an executable file, given to a command that runs what it opens.
+ */
+export async function editorWouldRun(
+  editorCommand: string,
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
+  const name = path
+    .basename(editorCommand.replace(/\\/g, '/'))
+    .replace(/\.(exe|com|cmd|bat)$/i, '')
+    .toLowerCase();
+  return RUNNERS.has(name) && (await opensAsProgram(filePath, platform));
+}

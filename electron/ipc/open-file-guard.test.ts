@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { opensAsProgram } from './open-file-guard.js';
+import { editorWouldRun, opensAsProgram } from './open-file-guard.js';
 
 const directories: string[] = [];
 
@@ -59,5 +59,20 @@ describe('opensAsProgram', () => {
       const dir = tempDir();
       expect(await opensAsProgram(file(dir, 'gradlew', 0o755), 'win32')).toBe(false);
     });
+  });
+});
+
+describe('editorWouldRun', () => {
+  it('refuses an executable to a command that runs what it opens', async () => {
+    expect(await editorWouldRun('open', '/w/install.command', 'darwin')).toBe(true);
+    expect(await editorWouldRun('/usr/bin/xdg-open', '/w/install.sh', 'linux')).toBe(true);
+    expect(await editorWouldRun('C:/Windows/explorer.exe', 'C:\\w\\setup.js', 'win32')).toBe(true);
+    expect(await editorWouldRun('open', '/Applications/Foo.app/', 'darwin')).toBe(true);
+  });
+
+  it('lets an editor open an executable, and an opener a document', async () => {
+    expect(await editorWouldRun('code', '/w/install.sh', 'linux')).toBe(false);
+    expect(await editorWouldRun('C:/Tools/Code.exe', 'C:\\w\\setup.js', 'win32')).toBe(false);
+    expect(await editorWouldRun('open', '/w/notes.md', 'darwin')).toBe(false);
   });
 });
