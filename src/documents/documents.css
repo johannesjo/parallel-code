@@ -816,6 +816,9 @@
 /* The body margin a browser starts from; the page's own body rules replace it. */
 .docws-page-body {
   margin: 8px;
+  /* A page's fixed and absolute elements are placed in this box, which the
+     viewer's scroll area clips: a page cannot lay anything over the app. */
+  contain: layout;
 }
 
 /* The page's own elements are the blocks, so nothing here may move them:
