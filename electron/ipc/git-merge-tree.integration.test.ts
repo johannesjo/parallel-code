@@ -124,12 +124,12 @@ it('reads a merge-tree that fails as unknown, never as clean', async () => {
   try {
     expect(await mergeTrees(root, 'task/a', 'main')).toEqual({
       kind: 'unknown',
-      reason: 'usage: git merge-tree <base-tree> <branch1> <branch2>',
+      reason: 'this needs Git 2.38 or later',
     });
 
     const status = await checkMergeStatus(worktree, 'main');
     expect(status.conflicting_files).toEqual([]);
-    expect(status.conflicts_unknown).toBe('usage: git merge-tree <base-tree> <branch1> <branch2>');
+    expect(status.conflicts_unknown).toBe('this needs Git 2.38 or later');
   } finally {
     failMergeTree.on = false;
   }

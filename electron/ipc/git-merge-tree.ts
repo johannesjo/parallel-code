@@ -34,6 +34,8 @@ function failureReason(err: unknown): string {
   if (typeof err !== 'object' || err === null) return String(err);
   const { code, stderr } = err as { code?: unknown; stderr?: unknown };
   const first = typeof stderr === 'string' ? stderr.trim().split('\n')[0] : '';
+  // Git before 2.38 has only the three-tree merge-tree, so it prints its usage.
+  if (first.startsWith('usage: git merge-tree <base-tree>')) return 'this needs Git 2.38 or later';
   if (first) return first;
   if (code === 'ENOENT') return 'git was not found';
   if (typeof code === 'number') return `git exited with code ${code}`;
