@@ -23,6 +23,7 @@ import {
   removeWorktree,
 } from '../ipc/git.js';
 import { parseWorktreeList, safeRealpath } from '../ipc/git-worktree.js';
+import { plainPatchArgs } from '../ipc/git-exec.js';
 import { git, gitCommit, gitOk } from './git.js';
 import { buildHeadlessLaunch, createHeadlessParser } from './agents.js';
 import { buildDocumentPrompt, parseDocumentRationale, type MergeCandidateInput } from './prompt.js';
@@ -831,6 +832,7 @@ async function mergeInputs(
       throw new Error(`Candidate ${id} has no completed proposal to merge.`);
     const diff = await git(projectRoot, [
       'diff',
+      ...plainPatchArgs(),
       `${sourceRun.baseSha}..${candidate.commitSha}`,
       '--',
       sourceRun.documentPath,
@@ -950,7 +952,14 @@ async function finalizeCandidate(
       return;
     }
 
-    const diffU0 = await git(worktreePath, ['diff', '-U0', 'HEAD', '--', docPath]);
+    const diffU0 = await git(worktreePath, [
+      'diff',
+      '-U0',
+      ...plainPatchArgs(),
+      'HEAD',
+      '--',
+      docPath,
+    ]);
     const strayHunks = countOutOfScopeHunks(diffU0, run.scope);
     if (strayHunks > 0) candidate.outOfScopeHunks = strayHunks;
 
@@ -1268,6 +1277,7 @@ export async function dispatchDocumentRun(
         if (spec.sessionId && spec.sessionLastSha && spec.sessionLastSha !== baseSha) {
           catchUpDiff = await git(projectRoot, [
             'diff',
+            ...plainPatchArgs(),
             `${spec.sessionLastSha}..${baseSha}`,
             '--',
             documentPath,
@@ -1679,13 +1689,25 @@ export async function getDocumentDiff(
   documentPath: string,
 ): Promise<string> {
   try {
-    return await git(projectRoot, ['diff', '-U3', `${from}..${to}`, '--', documentPath]);
+    return await git(projectRoot, [
+      'diff',
+      '-U3',
+      ...plainPatchArgs(),
+      `${from}..${to}`,
+      '--',
+      documentPath,
+    ]);
   } catch {
     // `<sha>^` does not exist for a root commit; the whole file is its change.
     if (!from.endsWith('^')) return '';
-    return git(projectRoot, ['diff', '-U3', `${EMPTY_TREE}..${to}`, '--', documentPath]).catch(
-      () => '',
-    );
+    return git(projectRoot, [
+      'diff',
+      '-U3',
+      ...plainPatchArgs(),
+      `${EMPTY_TREE}..${to}`,
+      '--',
+      documentPath,
+    ]).catch(() => '');
   }
 }
 

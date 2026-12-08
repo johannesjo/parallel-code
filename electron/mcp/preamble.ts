@@ -5,6 +5,7 @@ import { writeFileSync, readFileSync, existsSync, unlinkSync } from 'fs';
 import { readFile as fsReadFile, unlink as fsUnlink, lstat as fsLstat } from 'fs/promises';
 import { atomicWriteFile } from './atomic.js';
 import { info as logInfo, warn as logWarn } from '../log.js';
+import { plainPatchArgs } from '../ipc/git-exec.js';
 import { join } from 'path';
 import os from 'os';
 
@@ -314,7 +315,14 @@ export async function buildNormalizedPreambleFileDiff(
     writeFileSync(tmpNorm, normalizedContent);
     let diffOut = '';
     try {
-      const { stdout } = await execAsync('git', ['diff', '--no-index', '-U3', tmpBase, tmpNorm]);
+      const { stdout } = await execAsync('git', [
+        'diff',
+        '--no-index',
+        '-U3',
+        ...plainPatchArgs(),
+        tmpBase,
+        tmpNorm,
+      ]);
       diffOut = stdout;
     } catch (e: unknown) {
       const err = e as { stdout?: string; code?: number };

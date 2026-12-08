@@ -26,3 +26,20 @@ export const execFileSync: typeof _execFileSync = ((
 }) as typeof _execFileSync;
 
 export const MAX_BUFFER = 10 * 1024 * 1024; // 10MB
+
+/**
+ * `git diff` options for the plain unified patch the diff parsers read,
+ * whatever the user's Git config says: `diff.noprefix` and
+ * `diff.mnemonicPrefix` change the `a/` and `b/` path prefixes,
+ * `color.ui = always` adds escape codes, and `diff.external` (difftastic, for
+ * one) replaces the patch altogether. `pathPrefix` shows every path under that
+ * directory, for a repo nested in a task's worktree.
+ */
+export function plainPatchArgs(pathPrefix = ''): string[] {
+  return [
+    '--no-color',
+    '--no-ext-diff',
+    `--src-prefix=a/${pathPrefix}`,
+    `--dst-prefix=b/${pathPrefix}`,
+  ];
+}

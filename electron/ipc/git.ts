@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { debug as logDebug } from '../log.js';
-import { exec, MAX_BUFFER } from './git-exec.js';
+import { exec, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
 import { originBranchState } from './git-origin-branch.js';
 import {
   detectDiffBase,
@@ -450,11 +450,6 @@ export async function getDiffBaseSha(worktreePath: string, baseBranch?: string):
   return diffBase.sha;
 }
 
-/** `git diff` options that show paths under `pathPrefix`, for a repo nested in a task's worktree. */
-function diffPathPrefixArgs(pathPrefix: string): string[] {
-  return pathPrefix ? [`--src-prefix=a/${pathPrefix}`, `--dst-prefix=b/${pathPrefix}`] : [];
-}
-
 export async function getAllFileDiffs(
   worktreePath: string,
   baseBranch?: string,
@@ -473,7 +468,7 @@ export async function getAllFileDiffs(
   try {
     const { stdout } = await exec(
       'git',
-      [...NO_INDEX_REFRESH, 'diff', '-U3', ...diffPathPrefixArgs(pathPrefix), diffBase.sha],
+      [...NO_INDEX_REFRESH, 'diff', '-U3', ...plainPatchArgs(pathPrefix), diffBase.sha],
       { cwd: worktreePath, maxBuffer: MAX_BUFFER },
     );
     combinedDiff = stdout;
@@ -499,7 +494,7 @@ export async function getUncommittedFileDiffs(
   try {
     const { stdout } = await exec(
       'git',
-      [...NO_INDEX_REFRESH, 'diff', '-U3', ...diffPathPrefixArgs(pathPrefix), headHash],
+      [...NO_INDEX_REFRESH, 'diff', '-U3', ...plainPatchArgs(pathPrefix), headHash],
       { cwd: worktreePath, maxBuffer: MAX_BUFFER },
     );
     combinedDiff = stdout;
@@ -551,7 +546,7 @@ export async function getAllFileDiffsFromBranch(
 ): Promise<string> {
   const diffRange = await detectOneWayDiffRange(projectRoot, branchName, baseBranch);
   try {
-    const { stdout } = await exec('git', ['diff', '-U3', diffRange], {
+    const { stdout } = await exec('git', ['diff', '-U3', ...plainPatchArgs(), diffRange], {
       cwd: projectRoot,
       maxBuffer: MAX_BUFFER,
     });
@@ -683,7 +678,7 @@ export async function getFileDiff(
   let diff = '';
   try {
     const diffRange = oneWayDiffRange(diffBase, headHash);
-    const { stdout } = await exec('git', ['diff', diffRange, '--', filePath], {
+    const { stdout } = await exec('git', ['diff', ...plainPatchArgs(), diffRange, '--', filePath], {
       cwd: worktreePath,
       maxBuffer: MAX_BUFFER,
     });
@@ -988,7 +983,7 @@ export async function getFileDiffFromBranch(
 
   let diff = '';
   try {
-    const { stdout } = await exec('git', ['diff', diffRange, '--', filePath], {
+    const { stdout } = await exec('git', ['diff', ...plainPatchArgs(), diffRange, '--', filePath], {
       cwd: projectRoot,
       maxBuffer: MAX_BUFFER,
     });
@@ -1160,18 +1155,26 @@ export async function getCommitChangedFiles(
 
 export async function getCommitDiffs(worktreePath: string, commitHash: string): Promise<string> {
   try {
-    const { stdout } = await exec('git', ['diff', '-U3', `${commitHash}^..${commitHash}`], {
-      cwd: worktreePath,
-      maxBuffer: MAX_BUFFER,
-    });
+    const { stdout } = await exec(
+      'git',
+      ['diff', '-U3', ...plainPatchArgs(), `${commitHash}^..${commitHash}`],
+      {
+        cwd: worktreePath,
+        maxBuffer: MAX_BUFFER,
+      },
+    );
     return stdout;
   } catch {
     // Likely the initial commit (no parent). Diff against the empty tree.
     try {
-      const { stdout } = await exec('git', ['diff', '-U3', `${EMPTY_TREE}..${commitHash}`], {
-        cwd: worktreePath,
-        maxBuffer: MAX_BUFFER,
-      });
+      const { stdout } = await exec(
+        'git',
+        ['diff', '-U3', ...plainPatchArgs(), `${EMPTY_TREE}..${commitHash}`],
+        {
+          cwd: worktreePath,
+          maxBuffer: MAX_BUFFER,
+        },
+      );
       return stdout;
     } catch (err) {
       logDebug('git', `getCommitDiffs failed for ${commitHash} in ${worktreePath}: ${err}`);
