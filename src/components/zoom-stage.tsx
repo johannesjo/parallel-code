@@ -9,6 +9,7 @@ import {
 } from '../lib/zoom-pan';
 import { IconButton } from './IconButton';
 import { DialogsHiddenContext } from '../lib/dialog-stack';
+import { isTypingTarget } from '../lib/tour-keys';
 
 const WHEEL_STEP = 1.1;
 const KEY_STEP = 1.25;
@@ -22,6 +23,9 @@ export function createViewerKeys(open: () => boolean, keys: Record<string, () =>
     const handler = (e: KeyboardEvent) => {
       const run = keys[e.key];
       if (!run || e.metaKey || e.ctrlKey || e.altKey) return;
+      // A "0" or "-" typed into a field, as in Settings opened over the viewer,
+      // belongs to the field; so does a key a control already used.
+      if (e.defaultPrevented || isTypingTarget(e.target)) return;
       e.preventDefault();
       run();
     };

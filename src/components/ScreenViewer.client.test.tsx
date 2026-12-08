@@ -78,6 +78,19 @@ describe('ScreenViewer', () => {
     expect(zoomLabel()).toBe('100%');
   });
 
+  it('leaves keys typed into a field to the field', () => {
+    mount(0);
+    const field = document.createElement('input');
+    document.body.append(field);
+    for (const key of ['ArrowRight', '+', '0']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      field.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(shown()).toBe('Login, before');
+    expect(zoomLabel()).toBe('100%');
+  });
+
   it('closes on Escape', () => {
     const { index } = mount(1);
     press('Escape');
