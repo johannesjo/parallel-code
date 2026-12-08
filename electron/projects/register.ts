@@ -92,16 +92,19 @@ export function registerProjectDataHandlers(
     notifyMemoryChanged(context.projectId);
     return entry;
   });
-  ipcMain.handle(IPC.ProjectDataReattach, (_e, args: IpcArgs) => {
+  ipcMain.handle(IPC.ProjectDataReattach, async (_e, args: IpcArgs) => {
     const projectId = projectIdArg(args);
     validatePath(args.projectPath, 'projectPath');
     assertStringArray(args.currentProjectIds, 'currentProjectIds');
-    return reattachProjectData(
+    const restored = await reattachProjectData(
       getUserDataDir(),
       projectId,
       args.projectPath as string,
       args.currentProjectIds,
     );
+    // The memory came back with the Library; a Memory view already open shows it.
+    if (restored) notifyMemoryChanged(projectId);
+    return restored;
   });
   ipcMain.handle(IPC.ProjectDataDelete, async (_e, args: IpcArgs) => {
     const projectId = projectIdArg(args);

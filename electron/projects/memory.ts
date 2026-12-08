@@ -25,6 +25,7 @@ import {
   projectDataDir,
   queueProjectWork,
   readJsonFile,
+  setAsideJsonFile,
   writeJsonFile,
   writeProjectMeta,
 } from './storage.js';
@@ -41,6 +42,8 @@ interface MemoryFile {
 interface LoadedMemory {
   entries: MemoryEntry[];
   unknown: unknown[];
+  /** Parsed but not a memory file this version knows; set aside before a write. */
+  foreign?: boolean;
 }
 
 function memoryPaths(root: string, projectId: string): { dir: string; file: string } {
@@ -76,7 +79,11 @@ function isEntry(value: unknown): value is MemoryEntry {
  */
 async function load(file: string): Promise<LoadedMemory> {
   const raw = (await readJsonFile(file)) as Partial<MemoryFile> | null;
-  const all = Array.isArray(raw?.entries) ? raw.entries : [];
+  // Parsed but without an entry list: not a memory file this version knows. Read
+  // as empty and left alone; only a change sets it aside, just before it writes.
+  if (raw !== null && !Array.isArray(raw?.entries))
+    return { entries: [], unknown: [], foreign: true };
+  const all = raw?.entries ?? [];
   return { entries: all.filter(isEntry), unknown: all.filter((entry) => !isEntry(entry)) };
 }
 
@@ -144,11 +151,13 @@ function withQueue<T>(
 ): Promise<T> {
   const { dir, file } = memoryPaths(root, projectId);
   return queueProjectWork(dir, async () => {
-    const { entries, unknown } = await load(file);
+    const { entries, unknown, foreign } = await load(file);
     // Applied to a copy: a refused change leaves the file as it was.
     const draft = entries.map((entry) => structuredClone(entry));
     const result = work(draft);
     if (projectPath) await writeProjectMeta(dir, projectPath);
+    // Kept beside the new file rather than replaced by it.
+    if (foreign) await setAsideJsonFile(file);
     await save(file, draft, unknown);
     return result;
   });
@@ -243,7 +252,18 @@ function parseEdits(input: unknown): MemoryEdits {
   return edits;
 }
 
+/**
+ * New text without a new summary re-derives one that was derived from the old
+ * text, so the list does not keep showing what the entry no longer says; a
+ * summary somebody wrote survives a reworded text.
+ */
 function applyEdits(entry: MemoryEntry, edits: MemoryEdits): void {
+  if (
+    edits.text !== undefined &&
+    edits.summary === undefined &&
+    entry.summary === defaultMemorySummary(entry.text)
+  )
+    entry.summary = defaultMemorySummary(edits.text);
   if (edits.text !== undefined) entry.text = edits.text;
   if (edits.summary !== undefined) entry.summary = edits.summary;
   if (edits.kind !== undefined) entry.kind = edits.kind;
@@ -321,8 +341,6 @@ export async function changeMemory(
         if (entry.status !== 'proposed') throw memoryError('Only a proposal can be accepted.', 409);
         if (edits.supersedes) keepSupersedes(entry, edits.supersedes);
         applyEdits(entry, edits);
-        if (edits.text !== undefined && edits.summary === undefined)
-          entry.summary = defaultMemorySummary(entry.text);
         activate(entries, entry, commit);
         return entry;
       case 'edit':

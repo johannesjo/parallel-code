@@ -2225,6 +2225,19 @@ describe('sendPrompt', () => {
     vi.mocked(memoryForFirstPrompt).mockResolvedValue('');
   });
 
+  it("leaves memory out of a sub-task's prompts: main sent it with the assignment", async () => {
+    mockAgents['agent-1'] = { status: 'running' };
+    mockTasks['task-1'].agentIds = ['agent-1'];
+    mockTasks['task-1'].initialPrompt = undefined;
+    mockTasks['task-1'].coordinatedBy = 'coord-1';
+    try {
+      await sendPrompt('task-1', 'agent-1', 'Also handle retries');
+      expect(memoryForFirstPrompt).not.toHaveBeenCalled();
+    } finally {
+      mockTasks['task-1'].coordinatedBy = undefined;
+    }
+  });
+
   it('appends project memory when the queued prompt was edited before sending', async () => {
     mockAgents['agent-1'] = { status: 'running' };
     mockTasks['task-1'].agentIds = ['agent-1'];

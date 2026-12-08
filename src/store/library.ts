@@ -33,10 +33,18 @@ export function armLibraryOutcome(
   armedOutcomes.set(taskId, { outcome, ...extras });
 }
 
-/** The task leaves without a snapshot, as when its project is removed. */
+/** Undoes `armLibraryOutcome` for a task that did not leave after all. */
+export function disarmLibraryOutcome(taskId: string): void {
+  armedOutcomes.delete(taskId);
+}
+
+/**
+ * The task leaves without a snapshot, as when its project is removed. An armed
+ * outcome stays: a removal that keeps the project lets a merge in flight finish
+ * and record as merged, and a snapshot that is suppressed consumes it anyway.
+ */
 export function suppressLibrarySnapshot(taskId: string): void {
   suppressed.add(taskId);
-  armedOutcomes.delete(taskId);
 }
 
 /** Undoes `suppressLibrarySnapshot` for a task that did not leave after all. */
@@ -122,7 +130,9 @@ export function fireLibrarySnapshot(taskId: string): void {
   armedOutcomes.delete(taskId);
   if (suppressed.delete(taskId)) return;
   const task = store.tasks[taskId];
-  if (!task) return;
+  // Already recorded as it started to leave; a close event arriving during the
+  // removal animation must not record it again.
+  if (!task || task.closingStatus === 'removing') return;
   const outcome = armed?.outcome ?? (isLandedTaskState(task.landingState) ? 'merged' : 'closed');
   const snapshot = buildLibrarySnapshot(task, outcome);
   if (armed?.lastOutput?.length) snapshot.lastOutput = armed.lastOutput;

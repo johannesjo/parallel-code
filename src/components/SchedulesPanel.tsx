@@ -10,6 +10,7 @@ import {
   nextRunAfter,
   scheduleAnchor,
   scheduleDraftError,
+  scheduleFingerprint,
   weekdayName,
   type ProjectSchedule,
   type SchedulePreset,
@@ -141,10 +142,18 @@ function ScheduleCard(props: {
     }
   }
 
-  const runNow = () => {
+  // Run now starts what the user confirmed; anything else first shows what it does.
+  const [confirmingRun, setConfirmingRun] = createSignal(false);
+  const runNow = (confirm = false) => {
+    if (!confirm && props.schedule.confirmed !== scheduleFingerprint(props.schedule)) {
+      setError('');
+      setConfirmingRun(true);
+      return;
+    }
+    setConfirmingRun(false);
     const projectId = props.project.id;
     const scheduleId = props.schedule.id;
-    void act(() => runScheduleNow(projectId, scheduleId));
+    void act(() => runScheduleNow(projectId, scheduleId, { confirm }));
   };
 
   return (
@@ -165,7 +174,7 @@ function ScheduleCard(props: {
         {(at) => (
           <div class="memory-row">
             <span>Missed the run at {formatTime(at())}: the app was closed or asleep.</span>
-            <button type="button" disabled={busy()} onClick={runNow}>
+            <button type="button" disabled={busy()} onClick={() => runNow()}>
               Run now
             </button>
             <button
@@ -216,7 +225,7 @@ function ScheduleCard(props: {
             type="button"
             disabled={busy() || !!open()}
             title={open() ? 'The previous run is still open' : undefined}
-            onClick={runNow}
+            onClick={() => runNow()}
           >
             Run now
           </button>
@@ -249,6 +258,22 @@ function ScheduleCard(props: {
           {error()}
         </span>
       </div>
+      <Show when={confirmingRun()}>
+        <ScheduleConfirmation project={props.project} draft={props.schedule} next={null} runNow />
+        <div class="memory-row">
+          <button
+            type="button"
+            class="schedule-confirm-action"
+            disabled={busy()}
+            onClick={() => runNow(true)}
+          >
+            Confirm and run
+          </button>
+          <button type="button" onClick={() => setConfirmingRun(false)}>
+            Cancel
+          </button>
+        </div>
+      </Show>
     </article>
   );
 }
@@ -517,6 +542,8 @@ function ScheduleConfirmation(props: {
   project: Project;
   draft: ScheduleDraft;
   next: Date | null;
+  /** Shown for one run now, not for the schedule's timing. */
+  runNow?: boolean;
 }): JSX.Element {
   const where = () =>
     props.project.isGitRepo === false
@@ -525,8 +552,11 @@ function ScheduleConfirmation(props: {
   return (
     <section class="schedule-confirmation" aria-label="What this schedule does">
       <p>
-        {props.next ? `From ${formatTime(props.next)}, ` : ''}
-        {describePreset(props.draft.preset).replace(/^./, (c) => c.toLowerCase())}, it starts a{' '}
+        {props.runNow
+          ? 'Now it starts a '
+          : `${props.next ? `From ${formatTime(props.next)}, ` : ''}${describePreset(
+              props.draft.preset,
+            ).replace(/^./, (c) => c.toLowerCase())}, it starts a `}
         {agentLabel(props.draft.agentId)} task {where()}, on this computer rather than in Docker.
         Each run starts a paid agent session.
       </p>
@@ -534,7 +564,7 @@ function ScheduleConfirmation(props: {
         {props.draft.skipPermissions
           ? 'Permission prompts are skipped, so the run works unattended, including commands and file changes the agent decides on.'
           : 'The run stops at its first permission prompt and waits until you answer it.'}
-        {props.draft.closeIfUnchanged
+        {props.draft.closeIfUnchanged && props.project.isGitRepo !== false
           ? ' A run that changes nothing in the repository closes itself, and the Library keeps its prompt and last output.'
           : ''}
       </p>

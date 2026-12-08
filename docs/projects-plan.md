@@ -116,6 +116,14 @@ New IPC channels: `LibraryRecordSnapshot`, `LibraryList`, `LibraryRead`, `Librar
 - Unit: one snapshot per task from each removal path (desktop close, phone close, merge, `MCP_TaskClosed`); outcome "merged" only when armed; none on project removal; concurrent snapshots keep every entry; invalid ids refused before any filesystem call; a corrupt index is set aside, not overwritten.
 - Client: the Library list, grouping and search.
 
+### As built
+
+- **One snapshot per task**: a close event that arrives while the task animates out records nothing more. A merge's armed outcome survives a project removal that ended up keeping the task.
+- **A Close if nothing changed whose close fails** forgets its "Nothing to report" outcome, so a later close records what actually happened.
+- **Over-long fields are cut, not fatal**: a branch name is cut like a prompt; a PR link too long to keep is left out, since a cut link leads nowhere.
+- **The open entry stays as it is** when the list reloads (another task closing): an open delete confirmation is kept and the entry is not read again.
+- **The remove-project dialog** that opened before the count arrived (after 300 ms) stays without the delete option, so nothing moves under the cursor. Kept data that comes back with a re-added project also reloads an open Memory view.
+
 ## 2. Overlap hints
 
 The merge section already reports files both a branch and its base changed (`overlappingFiles`, `git-merge.ts:541`) and conflicts with the base. Nothing compares open tasks with each other.
@@ -164,6 +172,12 @@ New IPC: `GetMergeImpact { projectRoot, branchName, baseBranch, viaPullRequest?,
 - Same file, different hunks: no conflict.
 - Uncommitted overlap reported as uncommitted only.
 - A merge through a PR is checked against origin's copy of the base.
+
+### As built
+
+- **A file against a directory counts as shared** (`lib` in one task, `lib/x.txt` in the other), both in the cheap filter before the merge check and for uncommitted overlap, since git reports that as a file/directory conflict.
+- **A task whose branch could not be checked** still reports its uncommitted overlap, after "could not be checked".
+- **A base the merge check cannot compare with** (deleted, never fetched) reads as unknown, not as up to date; and the conflict banner offers "merge instead" only when the conflict check actually ran.
 
 ## 3. Project memory
 
@@ -256,9 +270,12 @@ Where the build differs from the text above:
 
 - **Memory is a view of the Library page**, not a page of its own: one place for what the project knows, as Claude Projects keeps knowledge in one place, and no second page to thread through every store module. The project menu's **Memory** item opens it; its tab says how many proposals wait ("Memory · 2 to review"). Nothing is added to the sidebar row.
 - **The block goes after the request**, as the canvas guidance does, framed as "the request above takes precedence". Prepended, it would hide the prompt's opening from the check that confirms the agent received it (`src/components/prompt-verify.ts`).
-- **"First prompt"** is the queued prompt (a plan handoff queues one again for its fresh session) or, if none was queued, whatever first reaches the task's first pane: an edited, dropped or typed request. Other panes do not get the block. Coordinator sub-tasks and delegation attempts get their first prompt from the main process (`electron/mcp/coordinator/task-creation.ts`), which appends the block there; the renderer pushes the project's setting to main with its other sub-task settings.
+- **"First prompt"** is the queued prompt (a plan handoff queues one again for its fresh session) or, if none was queued, whatever first reaches the task's first pane: an edited, dropped or typed request. Other panes do not get the block. Coordinator sub-tasks and delegation attempts get their first prompt from the main process (`electron/mcp/coordinator/task-creation.ts`), which appends the block there; the renderer pushes the project's setting to main with its other sub-task settings. The renderer's copy of that prompt, which it shows, keeps in the Library and searches for an issue link, has no block, and the renderer adds none to a sub-task's later prompts. A sub-task restored before its assignment went out gets it without the block.
 - **Finish dialog proposals are accepted when the main action runs** (Merge, Merge on GitHub or Close task), not when ticked; unticked ones wait in the Library.
-- **Text is one paragraph**: whitespace collapses, since each entry is one bullet in a prompt. Entry ids are `mem_` and 16 hex digits.
+- **Text is one paragraph**: whitespace collapses, since each entry is one bullet in a prompt. Besides controls and bidi marks, the check refuses invisible characters a model still reads, such as Unicode tag characters, the word joiner and soft hyphens, so an accepted entry cannot carry text the user never saw; task suggestions share the check. Entry ids are `mem_` and 16 hex digits.
+- **New text re-derives a derived summary** on Accept or Edit; a summary the agent or the user wrote stays.
+- **Ticked Finish proposals the user already decided on** in the Memory page (dismissed or accepted there) are skipped, not reported as failures after the merge.
+- **A memory file without an entry list** reads as empty and stays where it is; the next change sets it aside before writing, instead of replacing it.
 - **Who gets the tools**: every task session, the Kanban agent included (it plans the project's work); not the GitHub page or document agents, and not legacy coordinators without a task id.
 - **Staleness base**: the task's base branch for its first prompt and `memory_read`; the project's main branch on the Memory page. A cited file that arrived on the base after acceptance reads as **Cited code changed**, so the user confirms the entry once the code exists.
 - **Copy as guidance** checks which of `AGENTS.md` and `CLAUDE.md` the project has and names those.
@@ -308,7 +325,7 @@ Where the build differs from the text above:
 - **Confirm tasks before they start is not built yet.** The coordinator starts tasks directly, as the planning agent did before, which the plan names as the default. Building it means a Plan-page home for suggestion cards and a second answer from `create_task`; it waits until someone asks for it.
 - **No merge-impact query for the coordinator yet.** Overlap shows in the Finish dialog, where the user decides; the coordinator gets memory (`memory_read`, `memory_propose`) but not a read-only overlap tool.
 - **Ownership is set for every creator**, not only the coordinator: `handleCreateIndependentTask` records `createdByTaskId` for any task that creates an independent one, so every creator's cap survives a restart. Only the Kanban agent follows its tasks (`coordinatorFollows`).
-- **The cap counts registered tasks plus launches not yet registered with their creator**, so a task registered during its own launch counts once: on registering, it is recorded on one of its creator's launches in flight. Sub-tasks do not inherit their parent's creator, so they neither count against the cap nor appear in `list_created_tasks`.
+- **The cap counts registered tasks plus launches not yet registered with their creator**, so a task registered during its own launch counts once: on its first registration, it is recorded on one of its creator's launches in flight, and a launch that finds its task recorded on another launch swaps places with it. A task registering again (an MCP retry, a verify-command change) claims nothing. Sub-tasks do not inherit their parent's creator, so they neither count against the cap nor appear in `list_created_tasks`.
 - **`list_created_tasks` returns** `taskId`, `name`, `branchName`, `lane` (the Board lane's title), `state` (`working`, `needs_user` or `idle`), `prUrl`, `finishRequestPending`, `messagesPaused` and `sessions` (agent and launch ids, shell panes left out). The main process picks the tasks; the renderer checks each is followed before it answers, and the main process parses the answer.
 - **Stop coordinator messages** is a "Project chat" section in the task's delegation panel, not a task-menu item: that panel is where peer messages already live. It sets a hold of its own, persisted with the task, that keeps only the coordinator's messages waiting; messages from other senders go past them. It is not the delegation pause, which would also stop the task's sub-tasks and its own task creation.
 - **No task reaches the coordinator**: following is one way, so `canContact` still refuses every page agent as a recipient.
@@ -386,11 +403,11 @@ Where the build differs from the text above:
 - **Schedules are a third view of the Library page**, beside Finished tasks and Memory, opened from the project menu's **Schedules** item. Its tab says how many runs were missed ("Schedules · 1 missed"), in the same plain way the Memory tab counts proposals.
 - **More fields than the model above.** `activeSince` (runs count from when a schedule was created, turned on or retimed, so none starts the moment it is saved), `lastSlotAt` (the latest run time handled, so a skipped or missed one is not retried every minute), `skipped` (why the latest run did not start) and `confirmed` (a fingerprint of the agent, permissions and prompt the user confirmed). Code: `src/lib/schedules.ts` (time arithmetic, validation, templates) and `src/store/schedules.ts` (runner and edits).
 - **`{{lastRun}}` in a prompt** becomes the previous run's time, so "issues opened since the last run" works; the triage template uses it.
-- **Run now** also catches up a missed run. It refuses while the schedule's previous run is open or the project already has 5 open scheduled tasks, as a timed run would.
+- **Run now** also catches up a missed run. It refuses while the schedule's previous run is open or the project already has 5 open scheduled tasks, as a timed run would. It starts only what the user confirmed: for a schedule whose agent, permissions or prompt nobody confirmed (saved off, or edited by hand), it first shows what the run does, with **Confirm and run**.
 - **A missed one-off turns off too**, and keeps its Run now.
 - **Docker**: projects have no Docker default, so runs start on this computer; the confirmation says so.
-- **Close if nothing changed** applies to worktree tasks only, and only while nobody else wrote to the task (one prompt in its history). "First turn ended" is two checks a minute apart that find the task idle: no question, no busy shell, not the task on screen, and no unsent prompt or terminal typing, which also covers a first prompt auto-send gave up on. "Nothing changed" needs a status that was read: a head commit, and commits ahead counted against a resolved base, never inferred. The Library keeps the run as **Nothing to report** with its prompt and the last 40 lines of agent output.
-- **Runs still starting count** towards "the previous run is still open" and the project cap, since a task reaches the store only once its worktree is built.
+- **Close if nothing changed** applies to worktree tasks only, and only while nobody else wrote to the task (one prompt in its history). "First turn ended" is two checks a minute apart that find the task idle: no question, no busy shell, not a task the user has opened (now, or earlier in this app run; focus that lands on it because the task above it left does not count), and no unsent prompt or terminal typing, which also covers a first prompt auto-send gave up on. "Nothing changed" needs a status that was read: a head commit, and commits ahead counted against a resolved base, never inferred. The Library keeps the run as **Nothing to report** with its prompt and the last 40 lines of agent output.
+- **Runs still starting count** towards "the previous run is still open" and the project cap, since a task reaches the store only once its worktree is built; so does a run whose close failed, since its worktree is still there. A timed run re-reads its schedule before it starts, so one turned off, deleted or left unconfirmed by an edit while an earlier run of the same tick was starting does not run.
 - **A one-off cannot be turned on for a time already past**, and Run now turns it off. A failed start leaves `{{lastRun}}` on the last run that did start.
 - **A saved schedule restores off** unless its confirmation matches its agent, permissions and prompt.
 - **The "Scheduled" label** sits in the Board card's meta row, after the agent's name.

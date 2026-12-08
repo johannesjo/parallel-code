@@ -9,8 +9,13 @@ import { LibraryPage } from './LibraryPage';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: mockInvoke, Channel: vi.fn() }));
-vi.mock('../store/tasks', () => ({ createTask: vi.fn(), closeTask: vi.fn() }));
+const { mockCreateTask } = vi.hoisted(() => ({ mockCreateTask: vi.fn() }));
+vi.mock('../store/tasks', () => ({ createTask: mockCreateTask, closeTask: vi.fn() }));
 vi.mock('../store/persistence', () => ({ saveState: vi.fn() }));
+vi.mock('../store/agents', () => ({ agentsLoaded: () => true }));
+vi.mock('../store/task-git-defaults', () => ({
+  newTaskGitDefaults: async () => ({ gitIsolation: 'worktree' }),
+}));
 
 const claude = {
   id: 'claude',
@@ -127,6 +132,34 @@ it('keeps a missed run in the list with Run now, and names it on the tab', async
   await settle();
   expect(store.projects[0]?.schedules?.[0]?.missedAt).toBeUndefined();
   expect(host.querySelector('#library-tab-schedules')?.textContent).toBe('Schedules');
+});
+
+it('shows what Run now does for a schedule nobody confirmed, and runs only once confirmed', async () => {
+  mockCreateTask.mockResolvedValue('new-task');
+  mount([
+    {
+      id: 'sched_00000001',
+      name: 'Hand-written',
+      preset: { kind: 'daily', time: '09:00' },
+      prompt: 'Delete the build cache.',
+      agentId: 'claude',
+      skipPermissions: true,
+      closeIfUnchanged: false,
+      enabled: false,
+      activeSince: '2026-12-01T00:00:00.000Z',
+    },
+  ]);
+  await settle();
+  button('Run now')?.click();
+  await settle();
+  expect(mockCreateTask).not.toHaveBeenCalled();
+  expect(confirmation()).toContain('Now it starts a');
+  expect(confirmation()).toContain('Permission prompts are skipped');
+  button('Confirm and run')?.click();
+  await settle();
+  expect(mockCreateTask).toHaveBeenCalledOnce();
+  expect(store.projects[0]?.schedules?.[0]?.confirmed).toBeDefined();
+  expect(confirmation()).toBe('');
 });
 
 function saved(id: string, name: string, fields: Partial<ProjectSchedule> = {}): ProjectSchedule {

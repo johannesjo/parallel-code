@@ -231,6 +231,18 @@ describe('fitLibrarySnapshot', () => {
     expect(fitted.looseEnds?.[0]).toHaveLength(LIBRARY_LIMITS.itemChars);
   });
 
+  it('cuts an over-long branch and drops an over-long PR link instead of losing the entry', () => {
+    const fitted = fitLibrarySnapshot({
+      ...base,
+      branch: `task/${'b'.repeat(400)}`,
+      baseBranch: 'm'.repeat(400),
+      prUrl: `https://example.com/${'p'.repeat(3000)}`,
+    });
+    expect(() => parseLibrarySnapshot(fitted)).not.toThrow();
+    expect(fitted.branch).toHaveLength(LIBRARY_LIMITS.refChars);
+    expect(fitted.prUrl).toBeUndefined();
+  });
+
   it('leaves a snapshot within the limits as it was', () => {
     expect(fitLibrarySnapshot(base)).toEqual(base);
   });

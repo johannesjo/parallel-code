@@ -58,12 +58,17 @@ export interface ImpactSentence {
 
 /** One task's line: `lead`, its name, then `tail`. */
 export function describeImpact(impact: MergeImpact): ImpactSentence {
-  if (impact.unknown !== undefined) {
-    return { lead: '', tail: ' could not be checked', tone: 'muted' };
-  }
   const uncommitted = impact.uncommittedOverlap.length
     ? `uncommitted changes in ${count(impact.uncommittedOverlap.length, 'file')} this changes`
     : '';
+  // Its branch could not be checked, but its worktree still can be.
+  if (impact.unknown !== undefined) {
+    return {
+      lead: '',
+      tail: ` could not be checked${uncommitted && `; it has ${uncommitted}`}`,
+      tone: 'muted',
+    };
+  }
   if (impact.newConflicts.length) {
     const conflicts = count(impact.newConflicts.length, 'new conflict');
     return {
@@ -77,8 +82,7 @@ export function describeImpact(impact: MergeImpact): ImpactSentence {
 
 /** The hover text: file names, or why the check failed. */
 export function impactTitle(impact: MergeImpact): string {
-  if (impact.unknown !== undefined) return impact.unknown;
-  const lines: string[] = [];
+  const lines: string[] = impact.unknown !== undefined ? [impact.unknown] : [];
   if (impact.newConflicts.length) lines.push('Conflicts:', ...impact.newConflicts);
   if (impact.uncommittedOverlap.length) {
     lines.push('Uncommitted, not yet checked for conflicts:', ...impact.uncommittedOverlap);

@@ -59,6 +59,7 @@ import {
   setActiveTask,
 } from './navigation';
 import { isPanelFocused, scheduleTaskFocus } from './focused-panel';
+import { wasTaskOpened } from './opened-tasks';
 import { reorderTaskInTileOrder } from './tasks';
 
 beforeEach(() => {
@@ -246,6 +247,8 @@ describe('activateTaskFromPointer', () => {
   it('setActiveTask leaves sidebarFocused set (keyboard jumps rely on it)', () => {
     setActiveTask('task-2');
     expect(mockStore.activeTaskId).toBe('task-2');
+    // The user chose it, which a scheduled run's Close if nothing changed respects.
+    expect(wasTaskOpened('task-2')).toBe(true);
     expect(isPanelFocused('task-2', panel)).toBe(false);
   });
 
