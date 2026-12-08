@@ -669,6 +669,17 @@ describe('serverInstructions', () => {
     expect(essential.length).toBeLessThanOrEqual(CLIENT_LIMIT);
   });
 
+  it('tells only the project coordinator to hand code changes to tasks', () => {
+    const rule = 'Never change code in this session';
+    expect(sessionInstructions({ profile: 'page', canCreate: true, peers: true })).toContain(rule);
+    expect(sessionInstructions({ profile: 'page', canCreate: true, peers: false })).not.toContain(
+      rule,
+    );
+    expect(
+      sessionInstructions({ profile: 'ordinary', canCreate: true, peers: true }),
+    ).not.toContain(rule);
+  });
+
   it('leads with app guidance for sessions without capabilities', () => {
     for (const [taskId, coordinatorId, canvasOnly] of [
       ['', 'coordinator', false],
