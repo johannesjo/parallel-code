@@ -404,6 +404,15 @@ describe('independent attention reasons', () => {
     expect(computeAttentionEntries()).toEqual([]);
   });
 
+  it('counts the tasks Project chat created or was handed as its children', () => {
+    seedReview();
+    mockStore.tasks['task-1'].createdByTaskId = 'kanban-agent-p1';
+    expect(getChildAttentionSummary('kanban-agent-p1')).toBe('1 need attention');
+    mockStore.tasks['task-1'].createdByTaskId = undefined;
+    mockStore.tasks['task-1'].handedToTaskId = 'kanban-agent-p1';
+    expect(getChildAttentionSummary('kanban-agent-p1')).toBe('1 need attention');
+  });
+
   it('counts distinct children and independent working tasks, with failed launches separate', () => {
     seedReview();
     mockStore.tasks['task-1'].coordinatedBy = 'parent';

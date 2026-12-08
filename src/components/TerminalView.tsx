@@ -61,6 +61,7 @@ import { hasTerminalUserActivity, nextTerminalInputPending } from '../lib/termin
 import { isEditableDocumentPath } from '../lib/document-path';
 import {
   computeTerminalLinks,
+  computeThreadLinks,
   createTerminalHttpLinkHandler,
   knownTerminalLinkTargets,
   lookUpTerminalLink,
@@ -69,7 +70,9 @@ import {
   type TerminalLinkLookups,
   type TerminalLinkTarget,
   terminalLinkLine,
+  type ThreadLink,
 } from '../lib/terminalLinks';
+import { agentThreads, openThread } from '../store/agent-threads';
 import { trackPrintWidths } from '../lib/terminalPrintWidths';
 import { recordSharedWebglContextLoss, WEBGL_REATTACH_DELAY_MS } from '../lib/webglContextLoss';
 import { isTerminalPaneOnScreen, WEBGL_DETACH_DELAY_MS } from '../lib/terminalPaneVisibility';
@@ -637,19 +640,38 @@ export function TerminalView(props: TerminalViewProps) {
           return;
         }
         const links = computeTerminalLinks(term.buffer.active, y - 1, printWidths);
+        // Mentions of the tasks this terminal's agent started open those tasks.
+        const threadLinks = computeThreadLinks(
+          term.buffer.active,
+          y - 1,
+          agentThreads(taskId),
+          links,
+        ).map(toThreadLink);
         const known = knownTerminalLinkTargets(links, resolveLinkPath);
         if (known) {
-          callback(known.map(toXtermLink));
+          callback([...known.map(toXtermLink), ...threadLinks]);
           return;
         }
         // shortcut: a reply that lands after the pointer moved rows can replace that
         // row's links until the next move; xterm can't cancel a reply, so caching
         // lookups to answer synchronously is the fix if that shows.
         void Promise.all(links.map((link) => lookUpTerminalLink(link, linkLookups))).then((found) =>
-          callback(found.flat().map(toXtermLink)),
+          callback([...found.flat().map(toXtermLink), ...threadLinks]),
         );
       },
     });
+
+    /** A plain click opens the task, as a thread link does in a chat; a drag
+     *  that ends on the name was a selection, not a choice. */
+    function toThreadLink(link: ThreadLink): ILink {
+      return {
+        range: link.range,
+        text: link.text,
+        activate() {
+          if (!term?.hasSelection()) openThread(link.taskId);
+        },
+      };
+    }
 
     function toXtermLink({ link, target }: TerminalLinkTarget): ILink {
       if (link.kind !== 'url') return toFileLink(link, target);

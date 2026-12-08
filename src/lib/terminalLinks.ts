@@ -1,5 +1,6 @@
 import { joinedLineAt, type JoinedLine, type TerminalBuffer } from './terminalLinkRows';
 import type { PrintWidths } from './terminalPrintWidths';
+import { findThreadMentions, type ThreadRef } from './thread-mentions';
 
 export interface TerminalLinkMouseEvent {
   ctrlKey: boolean;
@@ -162,15 +163,54 @@ interface FoundLink {
 
 function linksIn(line: JoinedLine): FoundLink[] {
   return matchLinks(line.text).map(({ index, text, kind }) => {
-    const first = line.cells[index];
-    const last = line.cells[index + text.length - 1];
-    const range = {
-      start: { x: first.start + 1, y: first.row + 1 },
-      end: { x: last.end, y: last.row + 1 },
-    };
+    const range = rangeIn(line, index, text.length);
     const crossesHardBreak = line.hardBreaks.some((b) => b > index && b < index + text.length);
     return { link: { text, kind, range }, crossesHardBreak };
   });
+}
+
+/** The buffer cells `length` units of `line.text` from `index` occupy. */
+function rangeIn(line: JoinedLine, index: number, length: number): TerminalLinkRange {
+  const first = line.cells[index];
+  const last = line.cells[index + length - 1];
+  return {
+    start: { x: first.start + 1, y: first.row + 1 },
+    end: { x: last.end, y: last.row + 1 },
+  };
+}
+
+/** A mention of one of the agent's threads, which opens that task. */
+export interface ThreadLink {
+  text: string;
+  taskId: string;
+  range: TerminalLinkRange;
+}
+
+/**
+ * Mentions of `threads` around buffer row `row` (0-based), across rows xterm
+ * wrapped. Leaves out any that overlap `others`, the row's URL and path links,
+ * so one click never means two things.
+ */
+export function computeThreadLinks(
+  buffer: TerminalBuffer,
+  row: number,
+  threads: readonly ThreadRef[],
+  others: readonly { range: TerminalLinkRange }[] = [],
+): ThreadLink[] {
+  if (!threads.length) return [];
+  // shortcut: `others` still holds path candidates a later lookup rejects, so a
+  // name containing a path-like part ("update docs/readme") never links; filtering
+  // after the lookups would link it.
+  // shortcut: rows join only where one token crosses them, so a name wrapped at
+  // a space links on neither row; joining whole wrapped lines would link it.
+  const line = joinedLineAt(buffer, row, false);
+  return findThreadMentions(line.text, threads)
+    .map(({ index, length, taskId }) => ({
+      text: line.text.slice(index, index + length),
+      taskId,
+      range: rangeIn(line, index, length),
+    }))
+    .filter((link) => !others.some((other) => overlaps(other.range, link.range)));
 }
 
 function overlaps(a: TerminalLinkRange, b: TerminalLinkRange): boolean {

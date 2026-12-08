@@ -1,7 +1,7 @@
 import './Delegation.css';
 import { For, Show, createMemo, createSignal, createUniqueId, onMount } from 'solid-js';
 import { store, activateTaskFromPointer, getTaskDotStatus, showNotification } from '../store/store';
-import { getCoordinatorChildren } from '../store/sidebar-order';
+import { agentThreads } from '../store/agent-threads';
 import { getChildAttentionSummary } from '../store/sidebar-attention';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
@@ -14,7 +14,10 @@ import { Dialog } from './Dialog';
 import { ChevronDownIcon, ChevronRightIcon, CloseIcon, StopIcon, SyncIcon } from './icons';
 
 interface SubTaskStripProps {
+  /** Its threads are listed: see isThreadOf. */
   coordinatorTaskId: string;
+  /** Names the list; Project chat's tasks are not its subtasks. */
+  label?: string;
 }
 
 interface MCPLogEntry {
@@ -143,12 +146,8 @@ export function SubTaskStrip(props: SubTaskStripProps) {
   const [showLogs, setShowLogs] = createSignal(false);
   const summary = createMemo(() => getChildAttentionSummary(props.coordinatorTaskId));
 
-  const subTasks = createMemo(() => {
-    // Archived (collapsed) children live in the sidebar's archived group, not here.
-    return getCoordinatorChildren(props.coordinatorTaskId)
-      .active.map((id) => store.tasks[id])
-      .filter(Boolean);
-  });
+  // Archived (collapsed) children live in the sidebar's archived group, not here.
+  const subTasks = createMemo(() => agentThreads(props.coordinatorTaskId));
 
   // `urgent` tones get a tinted chip; plain merged work stays neutral.
   const taskTone = (
@@ -222,7 +221,7 @@ export function SubTaskStrip(props: SubTaskStripProps) {
                 <Show when={expanded()} fallback={<ChevronRightIcon size={12} />}>
                   <ChevronDownIcon size={12} />
                 </Show>
-                Subtasks ({subTasks().length})
+                {props.label ?? 'Subtasks'} ({subTasks().length})
               </button>
             </Show>
             <Show when={summary()}>

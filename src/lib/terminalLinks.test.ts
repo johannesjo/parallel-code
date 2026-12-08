@@ -2,6 +2,7 @@ import headless from '@xterm/headless';
 import { describe, expect, it, vi } from 'vitest';
 import {
   computeTerminalLinks as computeLinks,
+  computeThreadLinks,
   createTerminalHttpLinkHandler,
   lookUpTerminalLink,
   type TerminalLink,
@@ -779,5 +780,26 @@ describe('lookUpTerminalLink', () => {
   it('drops a bare name that is not found', async () => {
     const link: TerminalLink = { text: 'missing.md', kind: 'bare', range };
     expect(await lookUpTerminalLink(link, lookups([]))).toEqual([]);
+  });
+});
+
+describe('computeThreadLinks', () => {
+  const threads = [{ id: 'task-1', name: 'Login fix' }];
+
+  it('links a task name to its task', () => {
+    const buffer = makeBuffer([{ text: 'Started Login fix' }]);
+    expect(computeThreadLinks(buffer, 0, threads)).toEqual([
+      {
+        text: 'Login fix',
+        taskId: 'task-1',
+        range: { start: { x: 9, y: 1 }, end: { x: 17, y: 1 } },
+      },
+    ]);
+  });
+
+  it('leaves out a mention that overlaps another link', () => {
+    const buffer = makeBuffer([{ text: 'see Login fix' }]);
+    const path = { range: { start: { x: 5, y: 1 }, end: { x: 9, y: 1 } } };
+    expect(computeThreadLinks(buffer, 0, threads, [path])).toEqual([]);
   });
 });

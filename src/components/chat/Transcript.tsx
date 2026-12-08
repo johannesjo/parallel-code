@@ -200,6 +200,7 @@ function TranscriptEntry(
           items={run()}
           onReview={props.onReview}
           onOpenFile={props.onOpenFile}
+          threadsIn={props.threadsIn}
           // Only the newest tour is held, so only the run that published it opens it.
           onOpenTour={
             props.latestTour && run().includes(props.latestTour) ? props.onOpenTour : undefined

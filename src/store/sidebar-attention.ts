@@ -13,6 +13,7 @@ import {
   shellPanelIndex,
 } from './focused-panel';
 import { setActiveTask } from './navigation';
+import { isThreadOf } from './agent-threads';
 import { uncollapseTask } from './tasks';
 import { awaitsOpenPr } from './task-prs';
 import { isPrBabysat } from './pr-babysit';
@@ -191,7 +192,8 @@ export function getChildAttentionSummary(parentTaskId: string): string {
     const task = store.tasks[taskId];
     // Archived children sit in the sidebar's folded group, not the strip this summarises.
     if (
-      task?.coordinatedBy !== parentTaskId ||
+      !task ||
+      !isThreadOf(parentTaskId, task) ||
       task.collapsed ||
       task.closingStatus === 'closing' ||
       task.closingStatus === 'removing'

@@ -1229,6 +1229,33 @@ it('offers a published tour beside the tool run that published it', async () => 
   expect(container.textContent).not.toContain('Open tour');
 });
 
+it('links the task a tool run started beside that run', async () => {
+  const open = vi.fn();
+  const call = {
+    id: 'c',
+    kind: 'tool' as const,
+    text: '"id": "t1"',
+    activity: {
+      type: 'tool' as const,
+      label: 'mcp__parallel-code__create_task',
+      status: 'completed' as const,
+    },
+  };
+  await update({
+    state: { ...props.state, items: [call] },
+    threadsIn: (items) =>
+      // Frames reach the view cloned, so the run is found by id.
+      items.some((item) => item.id === call.id)
+        ? [{ taskId: 't1', name: 'Fix login', status: 'Waiting for input', urgent: true, open }]
+        : [],
+  });
+  const link = button('↳ Fix login· Waiting for input');
+  expect(link.closest('details')).toBeNull();
+  expect(link.hasAttribute('data-urgent')).toBe(true);
+  await act(() => link.click());
+  expect(open).toHaveBeenCalledOnce();
+});
+
 it('leaves a settled, highlighted answer alone while the agent works on', async () => {
   const answer = { id: 'a', kind: 'assistant' as const, text: 'Run:\n\n```ts\nconst a = 1;\n```' };
   await update({ state: { ...props.state, items: [...props.state.items, answer] } });

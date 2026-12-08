@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createEffect, createMemo, on } from 'solid-js';
+import { For, Index, Match, Show, Switch, createEffect, createMemo, on } from 'solid-js';
 import type { ChatItem } from '../../../electron/shared/agent-chat-types';
 import { DiffStat, DiffView } from './DiffView';
 import { ChevronRightIcon, DiffIcon } from '../icons';
@@ -18,6 +18,19 @@ export interface ActivityActions {
   onOpenFile?: (path: string) => void;
   /** Opens the tour the agent published; omitted when this run did not publish it. */
   onOpenTour?: () => void;
+  /** The tasks a run of tool calls started, which its group links to. */
+  threadsIn?: (items: readonly ChatItem[]) => ChatThread[];
+}
+
+/** A task the agent started, shown as a link where the agent started it. */
+export interface ChatThread {
+  taskId: string;
+  name: string;
+  /** Where the task stands, in a word or two. */
+  status: string;
+  /** It waits for the user, so the link may draw the eye. */
+  urgent: boolean;
+  open: () => void;
 }
 
 /** A command line above its output, as a terminal shows it. */
@@ -227,6 +240,20 @@ export function ActivityGroup(props: ActivityActions & { items: ChatItem[] }) {
           Open tour ↗
         </button>
       </Show>
+      {/* Index: a status change rebuilds the list's objects, but keeps each button. */}
+      <Index each={props.threadsIn?.(props.items) ?? []}>
+        {(thread) => (
+          <button
+            class="chat-review chat-thread"
+            data-urgent={thread().urgent ? '' : undefined}
+            title={`Open the task ${thread().name}`}
+            onClick={() => thread().open()}
+          >
+            ↳ <span class="chat-thread-name">{thread().name}</span>
+            <span class="chat-thread-status">· {thread().status}</span>
+          </button>
+        )}
+      </Index>
     </div>
   );
 }

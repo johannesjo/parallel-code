@@ -24,6 +24,7 @@ import { ProjectChatHandoverStatus, ProjectChatMenu } from './ProjectChatMenu';
 import { ProjectChatModels } from './ProjectChatModels';
 import { writingHandover } from '../store/project-chat-fresh-handover';
 import { ProjectChatTray } from './ProjectChatTray';
+import { SubTaskStrip } from './SubTaskStrip';
 
 /**
  * In the app root: the one owner of every Project chat terminal. Each renders
@@ -68,13 +69,17 @@ function HostedProjectChat(props: { projectId: string }) {
 function ProjectChatBody(props: { projectId: string; onScreen: boolean }) {
   const taskId = kanbanAgentTaskId(untrack(() => props.projectId));
   return (
-    <HiddenAgentPane
-      task={store.tasks[taskId]}
-      visible={props.onScreen}
-      fallback={<AgentPaneFallback />}
-      onSelectAgent={(agentId) => setStore('tasks', taskId, 'selectedAgentId', agentId)}
-      beforePrompt={<ProjectChatTray projectId={props.projectId} />}
-    />
+    <>
+      {/* The tasks it started, as a task's own strip lists its subtasks. */}
+      <SubTaskStrip coordinatorTaskId={taskId} label="Tasks" />
+      <HiddenAgentPane
+        task={store.tasks[taskId]}
+        visible={props.onScreen}
+        fallback={<AgentPaneFallback />}
+        onSelectAgent={(agentId) => setStore('tasks', taskId, 'selectedAgentId', agentId)}
+        beforePrompt={<ProjectChatTray projectId={props.projectId} />}
+      />
+    </>
   );
 }
 

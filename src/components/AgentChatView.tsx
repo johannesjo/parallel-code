@@ -34,6 +34,7 @@ import { openCanvasDocument } from '../store/canvas';
 import { isMarkdownPath } from '../lib/canvas-tabs';
 import { isImagePath } from '../../electron/shared/image-file';
 import { ChatView, type ChatActions, type ChatProps } from './chat/ChatView';
+import { chatThreadsIn } from './agent-chat-threads';
 import { SyncIcon } from './icons';
 import { createImageViewer } from './ImageViewer';
 import type { ChangedFile } from '../ipc/types';
@@ -401,6 +402,7 @@ export function AgentChatView(props: {
               onReview={props.onReview ? reviewFile : undefined}
               // The published tour is runtime state; after a restart there is none to open.
               onOpenTour={props.task.agentTour ? props.onOpenTour : undefined}
+              threadsIn={(items) => chatThreadsIn(props.task.id, items)}
               permissionMode={current().permissionMode ?? props.task.chatPermissionMode}
               permissionsDisabled={props.task.skipPermissions}
               onPermissionMode={provider() === 'claude' ? selectPermissionMode : undefined}
