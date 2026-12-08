@@ -110,7 +110,7 @@ export function atomicWriteFileSync(
  *  Uses FileHandle.chmod after open to set the exact mode, bypassing the process umask. */
 export async function atomicWriteFile(
   filePath: string,
-  data: string,
+  data: string | Buffer,
   options?: { mode?: number },
 ): Promise<void> {
   const mode = await resolveModeAsync(filePath, options?.mode);

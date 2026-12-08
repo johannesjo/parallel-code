@@ -122,6 +122,30 @@ describe('sub-task preamble injection', () => {
     }
   });
 
+  it('keeps the bytes of an instruction file that is not UTF-8', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'parallel-code-preamble-test-'));
+    const agentsPath = join(dir, 'AGENTS.md');
+    // "Café rules" in Latin-1: 0xE9 alone is not valid UTF-8.
+    const latin1 = Buffer.from('Caf\u00e9 rules\n', 'latin1');
+    try {
+      writeFileSync(agentsPath, latin1);
+      const opts = { worktreePath: dir, agentCommand: 'codex', queue: new Map() };
+      const injected = await injectSubTaskPreamble(opts);
+      // The block itself stays readable UTF-8.
+      expect(readFileSync(agentsPath, 'utf8')).toContain(SUB_TASK_MODE_PREAMBLE);
+      expect(readFileSync(agentsPath).subarray(0, latin1.length)).toEqual(latin1);
+
+      await stripPreambleFromBranch({ worktreePath: dir, preambleFileExistedBefore: true });
+      expect(readFileSync(agentsPath)).toEqual(latin1);
+
+      await injectSubTaskPreamble(opts);
+      await restoreSubTaskPreambleInjection(injected);
+      expect(readFileSync(agentsPath)).toEqual(latin1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('restore removes a file it created and tolerates it being gone', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'parallel-code-preamble-test-'));
     try {
