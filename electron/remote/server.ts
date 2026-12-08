@@ -5,7 +5,7 @@ import { existsSync, readFile, readFileSync, rmSync, statSync } from 'fs';
 import { join, resolve, relative, extname, isAbsolute, dirname } from 'path';
 import { WebSocketServer, WebSocket } from 'ws';
 import { randomBytes, randomInt, timingSafeEqual, createHash, createHmac } from 'crypto';
-import { networkInterfaces } from 'os';
+import { networkInterfaces, type NetworkInterfaceInfo } from 'os';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { warn } from '../log.js';
 import { createMobilePush, parsePushSubscription } from './push.js';
@@ -282,7 +282,10 @@ interface RemoteServer {
   readonly listening: boolean;
   /** Enable remembered phones only when the desktop explicitly enables remote access. */
   enableRememberedDevices: (filePath: string) => void;
-  /** Revoke remembered phones while the server keeps running for canvas agents. */
+  /**
+   * Revoke every phone credential, paired tokens and the QR code's view-only token,
+   * while the server keeps running for canvas agents.
+   */
   forgetRememberedDevices: () => void;
   /** The token a coordinator's agent authenticates with; it is valid only with that task ID. */
   coordinatorTokenFor: (coordinatorTaskId: string) => string;
@@ -321,27 +324,46 @@ export type MobileTaskRequest = {
 };
 
 /**
- * Detect available network IPs (WiFi and Tailscale). `lan` lists every local
+ * Host-only bridges for containers and VMs, which a phone can never reach. Case
+ * matters: Windows' "vEthernet" adapters can carry the real LAN.
+ */
+const VIRTUAL_INTERFACE =
+  /^(docker\d|br-|veth|virbr|vmnet|vboxnet|podman|cni|flannel|cali|lxcbr|lxdbr)/;
+/** 172.16.0.0/12: Docker's default pool, but also many office networks. */
+const PRIVATE_172 = /^172\.(1[6-9]|2\d|3[01])\./;
+
+/**
+ * Pick the phone-reachable IPs (WiFi and Tailscale). `lan` lists every local
  * address: a desktop on Wi-Fi and Ethernet has one per interface, and the phone
  * needs the others when the one it saved goes away.
  */
-function getNetworkIps(): { wifi: string | null; tailscale: string | null; lan: string[] } {
-  const nets = networkInterfaces();
+export function pickNetworkIps(nets: NodeJS.Dict<NetworkInterfaceInfo[]>): {
+  wifi: string | null;
+  tailscale: string | null;
+  lan: string[];
+} {
   let tailscale: string | null = null;
   const lan: string[] = [];
+  // Container networks can also sit on interfaces named otherwise (WSL's vEthernet,
+  // for one), so a 172.16/12 address comes last rather than first.
+  const lastResort: string[] = [];
 
-  for (const addrs of Object.values(nets)) {
+  for (const [name, addrs] of Object.entries(nets)) {
+    if (VIRTUAL_INTERFACE.test(name)) continue;
     for (const addr of addrs ?? []) {
       if (addr.family !== 'IPv4' || addr.internal) continue;
-      if (addr.address.startsWith('100.')) {
-        tailscale ??= addr.address;
-      } else if (!addr.address.startsWith('172.')) {
-        lan.push(addr.address);
-      }
+      if (addr.address.startsWith('100.')) tailscale ??= addr.address;
+      else if (PRIVATE_172.test(addr.address)) lastResort.push(addr.address);
+      else lan.push(addr.address);
     }
   }
+  lan.push(...lastResort);
 
   return { wifi: lan[0] ?? null, tailscale, lan };
+}
+
+function getNetworkIps(): { wifi: string | null; tailscale: string | null; lan: string[] } {
+  return pickNetworkIps(networkInterfaces());
 }
 
 /** Build the agent list, deduplicated by taskId (keeps main agent per task). */
@@ -1255,7 +1277,8 @@ export function startRemoteServer(opts: {
   };
   const token = randomBytes(24).toString('base64url');
   const subtaskToken = randomBytes(24).toString('base64url');
-  const mobileToken = randomBytes(24).toString('base64url');
+  // Rotated when phones are disconnected while canvas agents keep the server running.
+  let mobileToken = randomBytes(24).toString('base64url');
   const ips = getNetworkIps();
 
   const canvasAgents = new Map<
@@ -1290,7 +1313,7 @@ export function startRemoteServer(opts: {
     });
   const tokenBuf = Buffer.from(token);
   const subtaskTokenBuf = Buffer.from(subtaskToken);
-  const mobileTokenBuf = Buffer.from(mobileToken);
+  let mobileTokenBuf = Buffer.from(mobileToken);
 
   // Keep at most eight phones. Only hashes persist; bearer credentials stay on the phones.
   // Eviction rejects future authentication; existing sockets stay open until reconnect.
@@ -1367,6 +1390,16 @@ export function startRemoteServer(opts: {
     }
   }
 
+  /** End every phone's access while the server keeps running for canvas agents. */
+  function disconnectPhones(): void {
+    revokePairedDevices();
+    // The QR code's view-only token too: enabling remote access again must not revive
+    // a link shared before the disconnect.
+    mobileToken = randomBytes(24).toString('base64url');
+    mobileTokenBuf = Buffer.from(mobileToken);
+    for (const [client, type] of clientTokenTypes) if (type === 'mobile') client.terminate();
+  }
+
   // At most one pending PIN at a time — a fresh mint replaces any prior one.
   let pairing: { pinBuf: Buffer; expiresAt: number; attemptsLeft: number } | null = null;
   let stopping = false;
@@ -1389,14 +1422,26 @@ export function startRemoteServer(opts: {
     return null;
   }
 
+  /**
+   * The request's path and query, or null when its target cannot be parsed
+   * (`//`, say), which would otherwise throw out of the handler before auth.
+   * Routing needs no Host, and a client can send any Host.
+   */
+  function requestUrl(req: IncomingMessage): URL | null {
+    try {
+      return new URL(req.url ?? '/', 'http://localhost');
+    } catch {
+      return null;
+    }
+  }
+
   /** Query-string tokens leak into logs and history, so only the legacy WebSocket URL
    *  handshake may use them; every /api/* route requires the Authorization header. */
   function extractRawToken(req: IncomingMessage, allowQuery = false): string | null {
     const auth = req.headers.authorization;
     if (auth?.startsWith('Bearer ')) return auth.slice(7);
     if (!allowQuery) return null;
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-    return url.searchParams.get('token');
+    return requestUrl(req)?.searchParams.get('token') ?? null;
   }
 
   function classifyToken(req: IncomingMessage): TokenClass | null {
@@ -1469,7 +1514,12 @@ export function startRemoteServer(opts: {
   };
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    const url = requestUrl(req);
+    if (!url) {
+      res.writeHead(400, SECURITY_HEADERS);
+      res.end();
+      return;
+    }
 
     // --- API routes (require auth) ---
     if (url.pathname.startsWith('/api/')) {
@@ -1496,6 +1546,9 @@ export function startRemoteServer(opts: {
         res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json' });
         res.end(JSON.stringify(body));
       };
+      // Authentication happens before the body arrives. A phone forgotten, or a server
+      // stopped, while its body was still uploading must not act on that token.
+      const stillPaired = () => !stopping && classifyCandidate(rawToken) === 'paired';
 
       const mapMatch = url.pathname.match(
         /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests|memory)\/([^/]+)$/,
@@ -1700,6 +1753,7 @@ export function startRemoteServer(opts: {
           if (!createTask) return jsonEnd(503, { error: 'task creation unavailable' });
           readJsonBody(req)
             .then((body) => {
+              if (!stillPaired()) return jsonEnd(401, { error: 'Phone disconnected' });
               const rawName = typeof body.name === 'string' ? body.name : '';
               // Strip control chars so a task name can't inject terminal/log escapes.
               // eslint-disable-next-line no-control-regex
@@ -1783,6 +1837,7 @@ export function startRemoteServer(opts: {
         }
         readJsonBody(req)
           .then((body) => {
+            if (!stillPaired()) return jsonEnd(401, { error: 'Phone disconnected' });
             if (body.force !== undefined && typeof body.force !== 'boolean')
               return jsonEnd(400, { error: 'force must be a boolean' });
             closeTask(taskId, body.force === true)
@@ -1842,6 +1897,7 @@ export function startRemoteServer(opts: {
           // a full-size note; the exact limit is enforced on the decoded string.
           readJsonBody(req, MAX_NOTES_BYTES * 2 + 4096)
             .then((body) => {
+              if (!stillPaired()) return jsonEnd(401, { error: 'Phone disconnected' });
               if (typeof body.notes !== 'string')
                 return jsonEnd(400, { error: 'notes must be a string' });
               if (Buffer.byteLength(body.notes, 'utf8') > MAX_NOTES_BYTES)
@@ -1903,6 +1959,7 @@ export function startRemoteServer(opts: {
         }
         readJsonBody(req)
           .then((body) => {
+            if (!stillPaired()) return jsonEnd(401, { error: 'Phone disconnected' });
             if (body.squash !== undefined && typeof body.squash !== 'boolean')
               return jsonEnd(400, { error: 'squash must be a boolean' });
             if (body.cleanup !== undefined && typeof body.cleanup !== 'boolean')
@@ -1950,6 +2007,7 @@ export function startRemoteServer(opts: {
         }
         readJsonBody(req, FIX_CI_MAX_BODY_BYTES)
           .then((body) => {
+            if (!stillPaired()) return jsonEnd(401, { error: 'Phone disconnected' });
             if (
               typeof body.prompt !== 'string' ||
               !body.prompt.trim() ||
@@ -1995,6 +2053,7 @@ export function startRemoteServer(opts: {
         }
         readJsonBody(req)
           .then((body) => {
+            if (!stillPaired()) return jsonEnd(401, { error: 'Phone disconnected' });
             if (
               typeof body.prompt !== 'string' ||
               !body.prompt.trim() ||
@@ -2283,6 +2342,7 @@ export function startRemoteServer(opts: {
   // A phone on a slow link cannot drain a full conversation every frame interval;
   // past this backlog, chat frames wait rather than pile up in the send buffer.
   const SOCKET_BACKLOG_BYTES = 1024 * 1024;
+  const MAX_AGENT_SUBSCRIPTIONS = 256;
 
   /**
    * Stream an agent's terminal to a phone, starting from its rendered snapshot.
@@ -2420,6 +2480,12 @@ export function startRemoteServer(opts: {
   heartbeat.unref();
 
   wss.on('connection', (ws, req) => {
+    // ws reports a frame it rejects (too large, invalid UTF-8, unmasked) as an
+    // 'error' event, which throws out of the main process with no listener.
+    ws.on('error', (err) => {
+      warn('remote', 'Phone socket error', { error: err.message });
+      ws.terminate();
+    });
     clientSubs.set(ws, new Map());
     clientWants.set(ws, new Set());
     ws.on('pong', () => awaitingPong.delete(ws));
@@ -2447,9 +2513,11 @@ export function startRemoteServer(opts: {
       // 4001: the phone treats 4001 as "my token is stale" and discards it,
       // which a slow network must not trigger.
       const authTimer = setTimeout(() => {
-        if (!authenticatedClients.has(ws)) {
-          ws.close(4002, 'Auth timeout');
-        }
+        if (authenticatedClients.has(ws)) return;
+        ws.close(4002, 'Auth timeout');
+        // A client that never answers the close frame would hold one of the ten
+        // connection slots for ws's 30 s closing timeout.
+        setTimeout(() => ws.terminate(), 1_000).unref();
       }, 5_000);
       authTimers.set(ws, authTimer);
     }
@@ -2655,7 +2723,11 @@ export function startRemoteServer(opts: {
           break;
 
         case 'subscribe': {
-          clientWants.get(ws)?.add(msg.agentId);
+          const wants = clientWants.get(ws);
+          // Wants outlive their agents, so cap them: a phone streams a handful of agents, and
+          // any string is accepted as an id.
+          if (!wants || (wants.size >= MAX_AGENT_SUBSCRIPTIONS && !wants.has(msg.agentId))) break;
+          wants.add(msg.agentId);
           if (clientSubs.get(ws)?.has(msg.agentId)) break;
           streamAgent(ws, msg.agentId);
           break;
@@ -2712,7 +2784,7 @@ export function startRemoteServer(opts: {
   // url embeds the mobileToken — a view-only credential (see the WS write
   // gate above), so it is safe to surface in the UI and the QR code.
   // Coordinator token never leaves the main process.
-  const url = `http://${primaryIp}:${opts.port}?token=${mobileToken}`;
+  const phoneUrl = () => `http://${primaryIp}:${opts.port}?token=${mobileToken}`;
   /** Re-detects IPs each call so newly connected interfaces (e.g. Tailscale) are picked up. */
   function networkBaseUrls(): Omit<AddressesMessage, 'type'> {
     const cur = getNetworkIps();
@@ -2750,7 +2822,9 @@ export function startRemoteServer(opts: {
     coordinatorTokenFor,
     token,
     subtaskToken,
-    mobileToken,
+    get mobileToken() {
+      return mobileToken;
+    },
     port: opts.port,
     get bindHost() {
       return bindHost;
@@ -2801,7 +2875,9 @@ export function startRemoteServer(opts: {
         rebinding = undefined;
       }
     },
-    url,
+    get url() {
+      return phoneUrl();
+    },
     /** Re-detect network IPs so newly connected interfaces (e.g. Tailscale) are picked up. */
     get wifiUrl() {
       const { wifi } = networkBaseUrls();
@@ -2814,7 +2890,7 @@ export function startRemoteServer(opts: {
     connectedClients: () => authenticatedClients.size,
     generatePairingPin,
     enableRememberedDevices,
-    forgetRememberedDevices: revokePairedDevices,
+    forgetRememberedDevices: disconnectPhones,
     stop: (forgetDevices = false) => {
       if (forgetDevices) revokePairedDevices();
       // server.close() drains pending HTTP bodies. They must not mint new

@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import WebSocket from 'ws';
 import http from 'node:http';
+import net from 'node:net';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -346,6 +347,44 @@ describe('agent respawned under the same ID', () => {
     expect(pty.subscribeToAgentRendered).not.toHaveBeenCalled();
     expect(seen).toEqual([]);
     ws.close();
+  });
+  it('stops recording new agents past the cap, keeping the ones it has', async () => {
+    const ws = await connectAndAuth(mobileToken);
+    for (let i = 0; i < 300; i++)
+      ws.send(JSON.stringify({ type: 'subscribe', agentId: `agent-${i}` }));
+    // Messages are handled in order; one more for a recorded agent settles the rest.
+    ws.send(JSON.stringify({ type: 'subscribe', agentId: 'agent-0' }));
+    await vi.waitFor(() => expect(pty.subscribeToAgentRendered).toHaveBeenCalledTimes(257));
+    expect(pty.subscribeToAgentRendered).not.toHaveBeenCalledWith(
+      'agent-256',
+      expect.anything(),
+      expect.anything(),
+    );
+
+    vi.mocked(pty.subscribeToAgentRendered).mockClear();
+    ptyListeners.get('spawn')?.('agent-299');
+    expect(pty.subscribeToAgentRendered).not.toHaveBeenCalled();
+    ptyListeners.get('spawn')?.('agent-255');
+    expect(pty.subscribeToAgentRendered).toHaveBeenCalledWith(
+      'agent-255',
+      expect.any(Function),
+      expect.objectContaining({ onOutput: expect.any(Function) }),
+    );
+    ws.close();
+  });
+});
+
+describe('disconnecting phones while canvas agents keep the server running', () => {
+  it('closes view-only sockets and retires the QR code token', async () => {
+    const ws = await connectAndAuth(mobileToken);
+    const closed = waitForClose(ws);
+    srv.forgetRememberedDevices();
+    await closed;
+    expect(srv.mobileToken).not.toBe(mobileToken);
+    expect(srv.url).toContain(`token=${srv.mobileToken}`);
+    await expect(connectAndAuth(mobileToken)).rejects.toThrow('closed before auth ack: 4001');
+    const fresh = await connectAndAuth(srv.mobileToken);
+    fresh.close();
   });
 });
 
@@ -970,5 +1009,40 @@ describe('rebind', () => {
     // The stop path releases PTY subscriptions; a second stop from afterEach is harmless.
     for (const subscription of vi.mocked(pty.onPtyEvent).mock.results)
       expect(subscription.value).toHaveBeenCalled();
+  });
+});
+
+describe('malformed requests', () => {
+  /** Sends a request line and Host no well-behaved client would; resolves the raw response. */
+  function rawRequest(target: string, host: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const socket = net.connect(port, '127.0.0.1', () => {
+        socket.write(`GET ${target} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+      });
+      let response = '';
+      socket.on('data', (chunk) => (response += String(chunk)));
+      socket.on('end', () => resolve(response));
+      socket.on('error', reject);
+    });
+  }
+
+  it('answers an unparsable request target with 400 instead of throwing before auth', async () => {
+    expect(await rawRequest('//', '127.0.0.1')).toMatch(/^HTTP\/1\.1 400 /);
+  });
+
+  it('routes by path alone, so a Host the URL parser rejects cannot throw', async () => {
+    expect(await rawRequest('/api/agents', 'x:abc')).toMatch(/^HTTP\/1\.1 401 /);
+    const ws = await connectAndAuth(mobileToken, { Host: 'x:abc' });
+    ws.close();
+  });
+
+  it('drops a socket whose frame ws rejects instead of throwing out of main', async () => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+    await new Promise((resolve) => ws.on('open', resolve));
+    const closed = waitForClose(ws);
+    ws.send('x'.repeat(70 * 1024));
+    await closed;
+    // The server is still up for everyone else.
+    (await connectAndAuth(mobileToken)).close();
   });
 });

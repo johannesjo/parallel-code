@@ -24,8 +24,13 @@ vi.mock('./protocol.js', () => ({
 }));
 
 const pty = await import('../ipc/pty.js');
-const { requireOwnedTask, readCoordinatorBody, buildAgentList, withSuspendedTasks } =
-  await import('./server.js');
+const {
+  requireOwnedTask,
+  readCoordinatorBody,
+  buildAgentList,
+  withSuspendedTasks,
+  pickNetworkIps,
+} = await import('./server.js');
 
 type FakeRequest = EventEmitter & { destroy: ReturnType<typeof vi.fn> };
 
@@ -234,5 +239,36 @@ describe('withSuspendedTasks', () => {
 
   it('keeps the live entry of a task whose suspension is out of date', () => {
     expect(withSuspendedTasks([running], ['task-1'], describeTask)).toEqual([running]);
+  });
+});
+
+describe('pickNetworkIps', () => {
+  const v4 = (address: string) => [
+    { family: 'IPv4' as const, address, internal: false, netmask: '', mac: '', cidr: null },
+  ];
+
+  it('skips container bridges by name but keeps an office LAN on 172.16/12', () => {
+    expect(
+      pickNetworkIps({
+        docker0: v4('172.17.0.1'),
+        'br-0123abcd': v4('172.18.0.1'),
+        eth0: v4('172.20.4.7'),
+        tailscale0: v4('100.101.102.103'),
+      }),
+    ).toEqual({ wifi: '172.20.4.7', tailscale: '100.101.102.103', lan: ['172.20.4.7'] });
+  });
+
+  it('prefers other addresses to a 172.16/12 one, and keeps public 172 addresses', () => {
+    expect(
+      pickNetworkIps({
+        'vEthernet (WSL)': v4('172.25.96.1'),
+        'Wi-Fi': v4('192.168.1.20'),
+        eth1: v4('172.5.0.9'),
+      }),
+    ).toEqual({
+      wifi: '192.168.1.20',
+      tailscale: null,
+      lan: ['192.168.1.20', '172.5.0.9', '172.25.96.1'],
+    });
   });
 });
