@@ -23,7 +23,7 @@ export const SANITIZE_UNTRUSTED = {
  * modal flags, and ids under a prefix of their own; nor does it open a dialog.
  */
 const MARKDOWN_CLASSES = new Set(['shiki-block', 'mermaid-block', 'md-table-scroll']);
-const SANITIZE_MARKDOWN = {
+export const SANITIZE_MARKDOWN = {
   ...SANITIZE_UNTRUSTED,
   ADD_ATTR: [...SANITIZE_UNTRUSTED.ADD_ATTR, 'data-mermaid'],
   ALLOW_DATA_ATTR: false,

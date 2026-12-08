@@ -2,7 +2,7 @@ import { EditorView } from '@codemirror/view';
 import DOMPurify from 'dompurify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCanvasEditor, type CanvasEditor } from './live-markdown';
-import { SANITIZE_UNTRUSTED } from './sanitize';
+import { SANITIZE_MARKDOWN } from './sanitize';
 
 // Under happy-dom, DOMPurify's output loses its first element's tags (the
 // table itself here); Chromium has no such quirk. A pass-through still shows
@@ -66,7 +66,7 @@ describe('live markdown tables', () => {
     ]);
     expect(widget?.querySelector('td strong')?.textContent).toBe('bold');
     expect(root.querySelector('.cm-content')?.textContent).not.toContain('|---|');
-    expect(DOMPurify.sanitize).toHaveBeenCalledWith(expect.any(String), SANITIZE_UNTRUSTED);
+    expect(DOMPurify.sanitize).toHaveBeenCalledWith(expect.any(String), SANITIZE_MARKDOWN);
   });
 
   it('renders a table that holds the caret until the editor is in use', async () => {
