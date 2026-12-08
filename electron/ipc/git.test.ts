@@ -39,6 +39,7 @@ vi.mock('child_process', () => {
 vi.mock('fs', async () => {
   const actual = await vi.importActual<typeof import('fs')>('fs');
   const mockStat = vi.fn().mockRejectedValue(new Error('ENOENT'));
+  const mockLstat = vi.fn().mockRejectedValue(new Error('ENOENT'));
   const mockReadFile = vi.fn().mockRejectedValue(new Error('ENOENT'));
   const mockOpen = vi.fn().mockRejectedValue(new Error('ENOENT'));
   const mockRealpath = vi.fn().mockImplementation((p: string) => Promise.resolve(p));
@@ -49,6 +50,7 @@ vi.mock('fs', async () => {
       promises: {
         ...actual.promises,
         stat: mockStat,
+        lstat: mockLstat,
         readFile: mockReadFile,
         open: mockOpen,
         realpath: mockRealpath,
@@ -1087,10 +1089,11 @@ describe('getFileDiff (worktree-based, merge-base diff)', () => {
       }),
     );
 
-    vi.mocked(fs.promises.stat).mockResolvedValueOnce({
+    vi.mocked(fs.promises.lstat).mockResolvedValueOnce({
       isFile: () => true,
+      isSymbolicLink: () => false,
       size: 100,
-    } as unknown as Awaited<ReturnType<typeof fs.promises.stat>>);
+    } as unknown as Awaited<ReturnType<typeof fs.promises.lstat>>);
     vi.mocked(fs.promises.readFile).mockResolvedValueOnce('committed new content');
 
     const result = await getFileDiff(uniqueWorktreePath(), 'src/app.ts', 'main');
@@ -1111,10 +1114,11 @@ describe('getFileDiff (worktree-based, merge-base diff)', () => {
       }),
     );
 
-    vi.mocked(fs.promises.stat).mockResolvedValueOnce({
+    vi.mocked(fs.promises.lstat).mockResolvedValueOnce({
       isFile: () => true,
+      isSymbolicLink: () => false,
       size: 100,
-    } as unknown as Awaited<ReturnType<typeof fs.promises.stat>>);
+    } as unknown as Awaited<ReturnType<typeof fs.promises.lstat>>);
     vi.mocked(fs.promises.readFile).mockResolvedValueOnce('brand new content');
 
     const result = await getFileDiff(uniqueWorktreePath(), 'new-file.ts', 'main');
@@ -1192,10 +1196,11 @@ describe('getFileDiff (worktree-based, merge-base diff)', () => {
       }),
     );
 
-    vi.mocked(fs.promises.stat).mockResolvedValueOnce({
+    vi.mocked(fs.promises.lstat).mockResolvedValueOnce({
       isFile: () => true,
+      isSymbolicLink: () => false,
       size: 100,
-    } as unknown as Awaited<ReturnType<typeof fs.promises.stat>>);
+    } as unknown as Awaited<ReturnType<typeof fs.promises.lstat>>);
     vi.mocked(fs.promises.readFile).mockResolvedValueOnce('disk content with local edits');
 
     const result = await getFileDiff(uniqueWorktreePath(), 'file.ts', 'main');
@@ -1213,10 +1218,11 @@ describe('getFileDiff (worktree-based, merge-base diff)', () => {
       }),
     );
 
-    vi.mocked(fs.promises.stat).mockResolvedValueOnce({
+    vi.mocked(fs.promises.lstat).mockResolvedValueOnce({
       isFile: () => true,
+      isSymbolicLink: () => false,
       size: 100,
-    } as unknown as Awaited<ReturnType<typeof fs.promises.stat>>);
+    } as unknown as Awaited<ReturnType<typeof fs.promises.lstat>>);
     vi.mocked(fs.promises.readFile).mockResolvedValueOnce('one\ntwo\n');
     vi.mocked(fs.promises.open).mockResolvedValueOnce({
       read: vi.fn(async (buffer: Buffer) => {
@@ -1292,10 +1298,11 @@ describe('getUncommittedChangedFiles', () => {
         untrackedFiles: 'new-file.ts\0',
       }),
     );
-    vi.mocked(fs.promises.stat).mockResolvedValueOnce({
+    vi.mocked(fs.promises.lstat).mockResolvedValueOnce({
       isFile: () => true,
+      isSymbolicLink: () => false,
       size: 100,
-    } as unknown as Awaited<ReturnType<typeof fs.promises.stat>>);
+    } as unknown as Awaited<ReturnType<typeof fs.promises.lstat>>);
     vi.mocked(fs.promises.readFile).mockResolvedValueOnce(Buffer.from('one\ntwo\n'));
 
     const files = await getUncommittedChangedFiles(uniqueWorktreePath());

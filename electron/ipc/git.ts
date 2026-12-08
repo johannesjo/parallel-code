@@ -213,7 +213,8 @@ const NEWLINE = 0x0a;
 
 export async function countReadableTextLines(filePath: string): Promise<number> {
   try {
-    const stat = await fs.promises.stat(filePath);
+    // lstat: an untracked link would otherwise count, and read, the file it points at.
+    const stat = await fs.promises.lstat(filePath);
     if (!stat.isFile() || stat.size >= MAX_BUFFER) return 0;
     const cached = lineCountCache.get(filePath);
     if (
@@ -370,7 +371,24 @@ async function buildUntrackedPseudoDiffs(worktreePath: string, pathPrefix = ''):
     const oldPath = diffHeaderPath('a/' + pathPrefix + filePath);
     const newPath = diffHeaderPath('b/' + pathPrefix + filePath);
     try {
-      const stat = await fs.promises.stat(fullPath);
+      const stat = await fs.promises.lstat(fullPath);
+      if (stat.isSymbolicLink()) {
+        // Shown as Git stores a link, by its target: reading through it would put
+        // whatever file it points at, outside the worktree too, into the diff.
+        const target = await fs.promises.readlink(fullPath);
+        parts.push(
+          [
+            `diff --git ${oldPath} ${newPath}`,
+            'new file mode 120000',
+            '--- /dev/null',
+            `+++ ${newPath}`,
+            '@@ -0,0 +1 @@',
+            `+${target}`,
+            '\\ No newline at end of file',
+          ].join('\n') + '\n',
+        );
+        continue;
+      }
       if (!stat.isFile() || stat.size >= MAX_BUFFER) continue;
       if (await isBinaryFile(fullPath)) {
         parts.push(
@@ -563,6 +581,17 @@ export async function readDiffSource(worktreePath: string, filePath: string): Pr
   return fs.promises.readFile(target, 'utf8');
 }
 
+/** Whether a directory between the worktree and `filePath` is a link. */
+async function hasLinkedParent(worktreePath: string, filePath: string): Promise<boolean> {
+  for (let dir = path.dirname(filePath); dir !== '.'; dir = path.dirname(dir)) {
+    if (path.dirname(dir) === dir) return true;
+    // A directory that can't be read leaves nothing to read below it either.
+    const stat = await fs.promises.lstat(path.join(worktreePath, dir)).catch(() => null);
+    if (stat?.isSymbolicLink()) return true;
+  }
+  return false;
+}
+
 export async function getFileDiff(
   worktreePath: string,
   filePath: string,
@@ -607,9 +636,19 @@ export async function getFileDiff(
   // Read disk content
   const fullPath = path.join(worktreePath, filePath);
   let diskContent = '';
+  let diskIsLink = false;
   try {
-    const stat = await fs.promises.stat(fullPath);
-    if (stat.isFile()) {
+    const stat = await fs.promises.lstat(fullPath);
+    if (await hasLinkedParent(worktreePath, filePath)) {
+      // A directory swapped for a link: Git counts the file as deleted, and reading
+      // through the link would show whatever it points at, outside the worktree too.
+    } else if (stat.isSymbolicLink()) {
+      // Git's content for a link is its target; `git show` gives the same for HEAD.
+      fileExistsOnDisk = true;
+      diskIsLink = true;
+      diskContent = await fs.promises.readlink(fullPath);
+      fileContentReadable = true;
+    } else if (stat.isFile()) {
       fileExistsOnDisk = true;
       if (stat.size < MAX_BUFFER) {
         diskContent = await fs.promises.readFile(fullPath, 'utf8');
@@ -656,7 +695,8 @@ export async function getFileDiff(
   // Untracked/uncommitted file with no committed diff — build pseudo-diff from disk content
   // Only when content was actually readable (skip for files exceeding MAX_BUFFER)
   if (!diff && fileExistsOnDisk && !oldContent && fileContentReadable) {
-    if (await isBinaryFile(fullPath)) {
+    // Opening a link would read, or wait on, whatever it points at.
+    if (!diskIsLink && (await isBinaryFile(fullPath))) {
       diff = `Binary files /dev/null and b/${filePath} differ`;
     } else {
       const lines = splitContentLines(newContent);

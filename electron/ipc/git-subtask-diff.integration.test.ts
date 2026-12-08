@@ -728,3 +728,58 @@ it('reads tracked project configuration and skips paths outside the worktree', a
   expect(await readDiffSource(root, '.parallel/config.ts')).toBe('project settings');
   expect(await readDiffSource(root, '../other.ts')).toBe('');
 });
+
+it.skipIf(process.platform === 'win32')(
+  'shows an untracked link by its target and never reads the file it points at',
+  async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'diff-outside-'));
+    directories.push(outside);
+    writeFileSync(join(outside, 'id_rsa'), 'PRIVATE KEY\n');
+    const root = mkdtempSync(join(tmpdir(), 'diff-link-'));
+    directories.push(root);
+    git(root, 'init', '-b', 'main');
+    git(root, 'config', 'user.email', 'test@example.test');
+    git(root, 'config', 'user.name', 'Test');
+    git(root, 'config', 'commit.gpgsign', 'false');
+    commitFile(root, 'base.txt', 'base\n');
+    symlinkSync(join(outside, 'id_rsa'), join(root, 'leak'));
+
+    const all = await getAllFileDiffs(root, 'main');
+    expect(all).toContain('new file mode 120000');
+    expect(all).toContain(`+${join(outside, 'id_rsa')}`);
+    expect(all).not.toContain('PRIVATE KEY');
+
+    const one = await getFileDiff(root, 'leak', 'main');
+    expect(JSON.stringify(one)).not.toContain('PRIVATE KEY');
+    expect(one.newContent).toBe(join(outside, 'id_rsa'));
+    expect(one.diff).toContain(`+${join(outside, 'id_rsa')}`);
+
+    const files = await getChangedFiles(root, 'main');
+    expect(files.find((file) => file.path === 'leak')).toMatchObject({ lines_added: 0 });
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'treats a file under a directory swapped for a link as deleted, not as what the link reaches',
+  async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'diff-outside-'));
+    directories.push(outside);
+    writeFileSync(join(outside, 'id_rsa'), 'PRIVATE KEY\n');
+    const root = mkdtempSync(join(tmpdir(), 'diff-link-'));
+    directories.push(root);
+    git(root, 'init', '-b', 'main');
+    git(root, 'config', 'user.email', 'test@example.test');
+    git(root, 'config', 'user.name', 'Test');
+    git(root, 'config', 'commit.gpgsign', 'false');
+    commitFile(root, 'base.txt', 'base\n');
+    git(root, 'checkout', '-b', 'task');
+    mkdirSync(join(root, 'keys'));
+    commitFile(root, 'keys/id_rsa', 'committed\n');
+    rmSync(join(root, 'keys'), { recursive: true });
+    symlinkSync(outside, join(root, 'keys'));
+
+    const result = await getFileDiff(root, 'keys/id_rsa', 'main');
+    expect(JSON.stringify(result)).not.toContain('PRIVATE KEY');
+    expect(result.newContent).toBe('');
+  },
+);
