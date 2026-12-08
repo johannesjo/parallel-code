@@ -1,5 +1,6 @@
 import { isExecutablePath } from '../../electron/shared/executable-path';
 import { editAsDocument } from '../documents/store';
+import { platform } from '../lib/platform';
 import { openFileInEditor, revealItemInDir } from '../lib/shell';
 import { store } from '../store/store';
 import type { MoreMenuItem } from './chat/MoreMenu';
@@ -69,7 +70,7 @@ function diskItems(opts: ChangedFileMenuOptions): MoreMenuItem[] {
             ]
           : []),
         // The default app would run a script, so those only open in the editor.
-        ...(isExecutablePath(opts.path)
+        ...(isExecutablePath(opts.path, platform)
           ? []
           : [
               {

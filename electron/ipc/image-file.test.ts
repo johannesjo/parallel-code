@@ -45,3 +45,9 @@ it('names a missing file plainly', async () => {
   const file = path.join(dir, 'gone.png');
   await expect(readImageDataUrl(file)).rejects.toThrow(`File not found: ${file}`);
 });
+
+it('never touches a network path, which Windows would connect to', async () => {
+  for (const file of ['//evil.example/share/x.png', '/\\evil.example\\share\\x.png']) {
+    await expect(readImageDataUrl(file)).rejects.toThrow('network paths');
+  }
+});

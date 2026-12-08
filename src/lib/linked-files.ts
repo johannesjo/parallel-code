@@ -9,10 +9,11 @@ import { fileLinkKind } from './file-kind';
 import { matchLinkTargets, terminalLinkFilePath } from './terminalLinks';
 
 /**
- * A network path (`//host/share`, `\\host\share`): reading one, as a preview
+ * A network path (`//host/share`, `\\host\share`, or any mix such as
+ * `/\host\share`, since Windows takes either slash): reading one, as a preview
  * does unasked, makes Windows connect to that host and send the user's credentials.
  */
-const NETWORK_PATH = /^(\/\/|\\\\)/;
+const NETWORK_PATH = /^[\\/]{2}/;
 /** A file name ends in a letter-led extension; `Next.js/React` or `5.00/month` is prose. */
 const FILE_NAME = /\.[A-Za-z][\w-]*$/;
 

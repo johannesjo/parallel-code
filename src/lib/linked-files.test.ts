@@ -91,6 +91,9 @@ describe('resolveLinkedFile', () => {
   it('never resolves a network path, which Windows would connect to', () => {
     expect(resolveLinkedFile('//evil.example/share/x.png', ROOT)).toBeUndefined();
     expect(resolveLinkedFile('\\\\evil.example\\share\\x.png', ROOT)).toBeUndefined();
+    // Windows takes either slash, so a mixed pair is a network path too.
+    expect(resolveLinkedFile('/\\evil.example\\share\\x.png', ROOT)).toBeUndefined();
+    expect(resolveLinkedFile('\\/evil.example/share/x.png', 'C:\\wt')).toBeUndefined();
   });
 
   it('cannot resolve a relative path without a worktree', () => {

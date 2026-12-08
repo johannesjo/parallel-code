@@ -68,11 +68,11 @@ export function openWithDefaultApp(filePath: string): void {
   notifyOnFailure(filePath, opening);
 }
 
-/** Main expands ~/ for every channel; the renderer can't resolve other relative paths. */
-const isOpenablePath = (filePath: string) => /^~?\//.test(filePath);
-/** Windows terminals resolve links to drive paths, which the image channel accepts too. */
-const isViewablePath = (filePath: string) =>
-  isOpenablePath(filePath) || /^[a-z]:[\\/]/i.test(filePath);
+/**
+ * Main expands ~/ for every channel; the renderer can't resolve other relative
+ * paths. Windows terminals resolve links to drive paths, which main takes as they are.
+ */
+const isOpenablePath = (filePath: string) => /^(~?\/|[a-z]:[\\/])/i.test(filePath);
 
 /** Only the line-jump channel knows the editor's line syntax, and it takes worktree files. */
 function openWithEditor(
@@ -182,9 +182,7 @@ export function fileLinkMenu(
         : defaultApp;
   const openImage = ctx.openImage;
   const viewer =
-    openImage && isViewablePath(filePath) && isImagePath(filePath)
-      ? () => openImage(filePath)
-      : undefined;
+    openImage && openable && isImagePath(filePath) ? () => openImage(filePath) : undefined;
   const openChanges = kind === 'folder' ? undefined : changesOpener(filePath, ctx);
   // Images, videos and other binaries open in a viewer even when changed: a diff can't show them.
   const changesLeads = openChanges && kind !== 'binary';

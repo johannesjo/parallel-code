@@ -1799,7 +1799,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const filePath = expandHome(args.filePath);
     validatePath(filePath, 'filePath');
     // Block executable extensions to prevent accidental code execution
-    if (isExecutablePath(filePath)) {
+    if (isExecutablePath(filePath, process.platform)) {
       throw new Error('Cannot open executable files');
     }
     return shell.openPath(filePath);
@@ -2037,19 +2037,23 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const absolute = path.join(args.worktreePath, args.filePath);
     // Only the configured editor can jump to a line; the OS default app cannot.
     const line = args.line;
-    if (Number.isInteger(line) && line > 0 && args.editorCommand) {
+    const jump = Number.isInteger(line) && line > 0;
+    // The default app would run a script instead of showing it, so a script
+    // opens in the editor even without a line, and nowhere when there is none.
+    const executable = isExecutablePath(absolute, process.platform);
+    if ((jump || executable) && args.editorCommand) {
       const cmd = validateEditorCommand(args.editorCommand);
       try {
-        await spawnDetached(cmd, editorLineArgs(cmd, absolute, line));
+        await spawnDetached(cmd, jump ? editorLineArgs(cmd, absolute, line) : [absolute]);
         return '';
       } catch (err) {
-        logWarn('shell', 'Editor launch failed; opening with the default app', {
+        logWarn('shell', 'Editor launch failed', {
+          fallback: executable ? 'none' : 'default app',
           error: errMessage(err),
         });
       }
     }
-    // The default app would run a script instead of showing it.
-    if (isExecutablePath(absolute)) return 'Cannot open executable files';
+    if (executable) return 'Cannot open executable files';
     return shell.openPath(absolute);
   });
 

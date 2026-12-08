@@ -411,3 +411,13 @@ it('opens images in the viewer from a Windows terminal, whose links resolve to d
   fileLinkMenu('C:\\repo\\wt/shot.png', undefined, ctx).open?.();
   expect(openImage).toHaveBeenCalledWith('C:\\repo\\wt/shot.png');
 });
+
+it('opens a Windows terminal’s drive paths in the editor, not the default app', () => {
+  mocks.store.editorCommand = 'code';
+  const ctx = { ...context(), worktreePath: 'C:\\repo\\wt' };
+  const menu = fileLinkMenu('C:\\repo\\wt\\scripts\\setup.ts', undefined, ctx);
+  menu.open?.();
+  expect(mocks.openInEditor).toHaveBeenCalledWith('code', 'C:\\repo\\wt\\scripts\\setup.ts');
+  expect(mocks.invoke).not.toHaveBeenCalled();
+  expect(menu.actions.map((a) => a.label)).toContain('Show in folder');
+});
