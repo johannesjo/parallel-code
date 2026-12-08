@@ -3305,14 +3305,21 @@ describe('MCP orchestration policy persistence', () => {
       const saved = JSON.parse(stateJson(enabled));
       saved.projects[0].allowAgentTaskCreation = false;
       saved.projects[0].allowPeerAccess = true;
+      saved.projects[0].projectChat = { confirmTasks: true };
       mockInvoke.mockResolvedValueOnce(JSON.stringify(saved));
       await loadState();
       expect(store.mcpOrchestrationEnabled).toBe(enabled !== false);
       expect(store.projects[0]).not.toHaveProperty('allowAgentTaskCreation');
       expect(store.projects[0].allowPeerAccess).toBe(true);
+      // The whole policy, confirming Project chat's tasks included.
       expect(mockInvoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
         action: 'projectPolicy',
-        policy: { projectId: 'project-1', projectName: 'Repo', allowPeerAccess: true },
+        policy: {
+          projectId: 'project-1',
+          projectName: 'Repo',
+          allowPeerAccess: true,
+          confirmTasks: true,
+        },
       });
       await saveState();
       const persisted = mockInvoke.mock.calls.find(([channel]) => channel === IPC.SaveAppState);

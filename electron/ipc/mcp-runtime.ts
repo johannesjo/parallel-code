@@ -22,6 +22,7 @@ import type {
   ImportWorktreeRequest,
   IndependentTaskRequest,
   TaskAuthorityInput,
+  TaskProposalRequest,
 } from '../shared/delegation-types.js';
 import { warn as logWarn, errMessage } from '../log.js';
 
@@ -45,6 +46,8 @@ export interface McpRuntimeOptions {
     coordinatorTaskId: string;
     taskIds: string[];
   }) => Promise<CreatedTaskDetail[]>;
+  /** Project chat's proposals wait as cards in the renderer, which answers for them. */
+  taskProposals: (request: TaskProposalRequest) => Promise<unknown>;
 }
 
 export interface McpRuntime {
@@ -121,6 +124,7 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
     importWorktree: opts.importWorktree,
     confirmCrossProjectRead: opts.confirmCrossProjectRead,
     createdTaskDetails: opts.createdTaskDetails,
+    taskProposals: opts.taskProposals,
   });
 
   async function prepareDelegationParent(task: TaskAuthorityInput): Promise<void> {

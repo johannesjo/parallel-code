@@ -967,30 +967,35 @@ const ORDINARY_TOOLS: ToolDef[] = [
 ];
 
 /** A page agent works in the checkout, so it may only start tasks the user reviews on their own. */
-const PAGE_TOOLS: ToolDef[] = [
-  {
-    name: 'create_task',
-    description:
-      'Create a visible top-level Parallel Code task with its own Git worktree and agent terminal, branched from the main branch. Use this for requests to create a Parallel Code task or PC task, not native sub-agent tools. The task is independent: the user reviews it on its own, and you neither supervise nor merge it. It inherits no conversation, so include the required context (such as the issue link and what to do) in prompt. Use requestId for identical retries. The result reports only its taskId.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        name: { type: 'string' },
-        prompt: { type: 'string' },
-        relation: { type: 'string', enum: ['independent'] },
-        requestId: { type: 'string' },
-      },
-      required: ['name', 'prompt', 'relation', 'requestId'],
+const PAGE_CREATE_TASK_TOOL: ToolDef = {
+  name: 'create_task',
+  description:
+    'Create a visible top-level Parallel Code task with its own Git worktree and agent terminal, branched from the main branch. Use this for requests to create a Parallel Code task or PC task, not native sub-agent tools. The task is independent: the user reviews it on its own, and you neither supervise nor merge it. It inherits no conversation, so include the required context (such as the issue link and what to do) in prompt. Use requestId for identical retries. The result reports only its taskId.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string' },
+      prompt: { type: 'string' },
+      relation: { type: 'string', enum: ['independent'] },
+      requestId: { type: 'string' },
     },
+    required: ['name', 'prompt', 'relation', 'requestId'],
   },
-  IMPORT_WORKTREE_TOOL,
-];
+};
+/** Only Project chat's tasks can wait for the user's confirmation. */
+const PROJECT_CHAT_CREATE_TASK_TOOL: ToolDef = {
+  ...PAGE_CREATE_TASK_TOOL,
+  description: PAGE_CREATE_TASK_TOOL.description.replace(
+    'The result reports only its taskId.',
+    'The result reports its taskId, or, while the user confirms tasks before they start, status awaiting_approval and a proposalId: then nothing starts until the user starts it, so do not create it again or do its work yourself. Keep names to 80 characters.',
+  ),
+};
 
 /** The project coordinator's view of the tasks it created; the Kanban agent's only. */
 const LIST_CREATED_TASKS_TOOL: ToolDef = {
   name: 'list_created_tasks',
   description:
-    "List the open tasks you follow, from the app's current state: those you created with create_task (createdBy project-chat) and those the user handed to you (createdBy user). For each: name, Board lane, state (working, needs_user or idle), pull request link, whether a Finish request waits for the user, whether the user paused messages to it, and the agentId and sessionInstanceId that get_agent_output and send_agent_prompt need. Call it when you need status; it is cheap but not a wait.",
+    "List the open tasks you follow, from the app's current state: those you created with create_task (createdBy project-chat) and those the user handed to you (createdBy user). For each: name, Board lane, state (working, needs_user or idle), pull request link, whether a Finish request waits for the user, whether the user paused messages to it, and the agentId and sessionInstanceId that get_agent_output and send_agent_prompt need. Proposals the user has not started yet come last, with proposalId, name and state awaiting_approval. Call it when you need status; it is cheap but not a wait.",
   inputSchema: { type: 'object', properties: {} },
 };
 
@@ -1087,7 +1092,12 @@ export function selectTools(
     const taskTools =
       capabilities.profile === 'page'
         ? [
-            ...PAGE_TOOLS.filter(() => capabilities.canCreate),
+            ...(capabilities.canCreate
+              ? [
+                  capabilities.peers ? PROJECT_CHAT_CREATE_TASK_TOOL : PAGE_CREATE_TASK_TOOL,
+                  IMPORT_WORKTREE_TOOL,
+                ]
+              : []),
             ...(capabilities.peers ? [LIST_CREATED_TASKS_TOOL] : []),
           ]
         : capabilities.profile === 'ordinary'

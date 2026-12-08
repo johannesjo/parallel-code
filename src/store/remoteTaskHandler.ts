@@ -21,6 +21,7 @@ import { delegationRequest } from './delegation';
 import { importWorktreeForAgent } from './agent-import-worktree';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { changeTaskSuggestions } from './task-suggestions';
+import { answerTaskProposalRequest, createTaskForAgent } from './task-proposals';
 import { offerVisualization } from './visualization-offers';
 import { requestFinish } from './finish-requests';
 import { createdTaskDetails } from './created-tasks';
@@ -233,36 +234,40 @@ async function handleCreateTask(req: CreateTaskRequest): Promise<void> {
 async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): Promise<void> {
   try {
     if (!isKnownTask(store.tasks, req.creatorTaskId)) throw new Error('Creating task not found');
-    const creator = store.tasks[req.creatorTaskId];
-    const project = store.projects.find((p) => p.id === creator.projectId);
-    if (!project) throw new Error('Project not found');
-    const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
-    if (!agentDef) throw new Error('Creating agent not found');
-
-    const taskId = await createTask({
-      name: req.name,
-      agentDef,
-      projectId: project.id,
-      ...(await newTaskGitDefaults(project)),
-      initialPrompt: req.prompt,
-      // Same rule as children: an agent may hand on permission bypass only when the
-      // user allowed it, and may not start work outside its own container.
-      skipPermissions: creator.propagateSkipPermissions === true,
-      dockerMode: creator.dockerMode,
-      dockerSource: creator.dockerSource,
-      dockerImage: creator.dockerImage,
-      // The user did not ask for this task directly, so it must not take focus.
-      activate: false,
-      // Saved with the task: the creator's open-task cap and the project
-      // coordinator's follow-ups both survive a restart through it.
-      createdByTaskId: req.creatorTaskId,
+    const taskId = await createTaskForAgent(
+      store.tasks[req.creatorTaskId],
+      { name: req.name, prompt: req.prompt },
       // Building the worktree takes a while; the user may pause creation meanwhile.
-      launchGuard: async () => {
+      async () => {
         await delegationRequest({ action: 'assertIndependentLaunch', launchId: req.launchId });
       },
-    });
-    void linkTaskToIssueReference(taskId, project.path, req.prompt);
+    );
     reply(req.reqId, true, { taskId });
+  } catch (err) {
+    reply(req.reqId, false, undefined, errMessage(err));
+  }
+}
+
+function handleTaskProposal(req: RendererRequest & Record<string, unknown>): void {
+  try {
+    const { action, creatorTaskId, requestId, name, prompt } = req;
+    if (typeof creatorTaskId !== 'string') throw new Error('Invalid proposal request');
+    if (action === 'list') {
+      reply(req.reqId, true, answerTaskProposalRequest({ action, creatorTaskId }));
+      return;
+    }
+    if (
+      action !== 'propose' ||
+      typeof requestId !== 'string' ||
+      typeof name !== 'string' ||
+      typeof prompt !== 'string'
+    )
+      throw new Error('Invalid proposal request');
+    reply(
+      req.reqId,
+      true,
+      answerTaskProposalRequest({ action, creatorTaskId, requestId, name, prompt }),
+    );
   } catch (err) {
     reply(req.reqId, false, undefined, errMessage(err));
   }
@@ -579,6 +584,13 @@ export function startRemoteTaskHandlers(): () => void {
         void handleCreateIndependentTask(data as CreateIndependentTaskRequest);
     },
   );
+  const offTaskProposal = window.electron.ipcRenderer.on(
+    IPC.MCP_TaskProposalRequest,
+    (data: unknown) => {
+      if (data && typeof data === 'object')
+        handleTaskProposal(data as RendererRequest & Record<string, unknown>);
+    },
+  );
   const offImportWorktree = window.electron.ipcRenderer.on(
     IPC.MCP_ImportWorktreeRequest,
     (data: unknown) => {
@@ -854,6 +866,7 @@ export function startRemoteTaskHandlers(): () => void {
   // Changes made by agents, or by this window through the main process, reload open views.
   const offMemoryChanged = listenForMemoryChanges();
   return () => {
+    offTaskProposal();
     offCreatedTasks();
     offMemoryContext();
     offMemoryChanged();

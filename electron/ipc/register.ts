@@ -694,6 +694,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
         await callRenderer<unknown>(IPC.MCP_CreatedTasksRequest, { ...request }, 10_000),
         request.taskIds,
       ),
+    // Only a card to add or read, so a stalled renderer gets no long wait either.
+    taskProposals: (request) =>
+      callRenderer<unknown>(IPC.MCP_TaskProposalRequest, { ...request }, 10_000),
     confirmCrossProjectRead: async (request) => {
       if (win.isDestroyed()) throw new Error('Desktop app is not available');
       const { response } = await dialog.showMessageBox(win, {

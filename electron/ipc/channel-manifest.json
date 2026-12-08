@@ -296,5 +296,6 @@
   "MemoryChange": "memory_change",
   "MemoryChanged": "memory_changed",
   "MCP_MemoryContextRequest": "mcp_memory_context_request",
-  "MCP_CreatedTasksRequest": "mcp_created_tasks_request"
+  "MCP_CreatedTasksRequest": "mcp_created_tasks_request",
+  "MCP_TaskProposalRequest": "mcp_task_proposal_request"
 }

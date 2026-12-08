@@ -29,6 +29,7 @@ import { canConfigureCanvasMcp } from './canvas-config.js';
 import { validateBranchName } from './validation.js';
 import { isSessionId } from '../shared/session-record.js';
 import type { CreatedTaskDetail } from '../shared/created-tasks.js';
+import { parseTaskProposalResult, parseWaitingTaskProposals } from '../shared/task-suggestion.js';
 import {
   clampIndependentTasksPerCreator,
   DEFAULT_INDEPENDENT_TASKS_PER_CREATOR,
@@ -63,6 +64,8 @@ import type {
   SessionCapabilities,
   SessionRequest,
   TaskAuthorityInput,
+  TaskProposalRequest,
+  TaskProposalResult,
 } from '../shared/delegation-types.js';
 
 const exec = promisify(execFile);
@@ -123,6 +126,16 @@ interface CreatedIndependentTask {
   taskId: string;
   relation: 'independent';
 }
+
+/** Project chat's create_task held for the user, who confirms tasks before they start. */
+type ProposedTask = TaskProposalResult & { relation: 'independent'; message: string };
+
+const PROPOSAL_MESSAGES: Record<TaskProposalResult['status'], string> = {
+  awaiting_approval:
+    'Not started: the user confirms tasks before they start, and this one waits for them as a proposal. Do not create it again or do the work yourself; list_created_tasks shows it until they answer, and as a task once started.',
+  started: 'The user started it as a task; list_created_tasks shows it.',
+  dismissed: 'The user dismissed this proposal. Do not create it again unless they ask.',
+};
 
 /** A failed or timed-out teardown script still removes the worktree; the warning says so. */
 interface CloseParentResult {
@@ -206,6 +219,8 @@ export class DelegationService {
     string,
     { payload: string; promise: Promise<CreatedIndependentTask> }
   >();
+  /** Same keys again → payload of each independent request held as a proposal. */
+  private readonly proposalRequests = new Map<string, string>();
   /**
    * Request key → created task ID (undefined while launching) for every independent task
    * that still counts against its creator's cap; a close or failed launch frees the slot.
@@ -252,6 +267,8 @@ export class DelegationService {
         coordinatorTaskId: string;
         taskIds: string[];
       }) => Promise<CreatedTaskDetail[]>;
+      /** The renderer keeps Project chat's proposals; it answers for them unchecked. */
+      taskProposals?: (request: TaskProposalRequest) => Promise<unknown>;
     },
   ) {
     this.orchestrationEnabled = options.orchestrationEnabled ?? true;
@@ -442,12 +459,18 @@ export class DelegationService {
 
   updatePolicy(policy: ProjectDelegationPolicy): void {
     id(policy.projectId, 'projectId');
-    if (typeof policy.allowPeerAccess !== 'boolean' || typeof policy.projectName !== 'string')
+    if (
+      typeof policy.allowPeerAccess !== 'boolean' ||
+      typeof policy.projectName !== 'string' ||
+      (policy.confirmTasks !== undefined && typeof policy.confirmTasks !== 'boolean')
+    )
       throw new DelegationError('Invalid project policy');
-    // Display only, and project names have no length limit: clip rather than refuse the policy.
     this.policies.set(policy.projectId, {
-      ...policy,
+      projectId: policy.projectId,
+      // Display only, and project names have no length limit: clip rather than refuse the policy.
       projectName: policy.projectName.slice(0, 200),
+      allowPeerAccess: policy.allowPeerAccess,
+      confirmTasks: policy.confirmTasks === true,
     });
     this.closeUndeliverableMessages('Peer access disabled');
     this.options.persist();
@@ -607,12 +630,15 @@ export class DelegationService {
     }
   }
 
-  /** A top-level task the creator neither supervises nor integrates; the user reviews it. */
+  /**
+   * A top-level task the creator neither supervises nor integrates; the user reviews it.
+   * Project chat's waits as a proposal instead while the user confirms tasks first.
+   */
   private createIndependent(
     creatorTaskId: string,
     params: Record<string, unknown>,
     caller: SessionCaller,
-  ): Promise<CreatedIndependentTask> {
+  ): Promise<CreatedIndependentTask | ProposedTask> {
     this.creationGuard(creatorTaskId, caller, true);
     if (params.baseOnParent === true)
       throw new DelegationError(
@@ -634,6 +660,13 @@ export class DelegationService {
         throw new DelegationError('Request ID reused with a different assignment');
       return previous.promise;
     }
+    // A request proposed once stays a proposal, even after the user turns confirming off.
+    if (
+      this.proposalRequests.has(key) ||
+      (isKanbanAgentTaskId(creatorTaskId) &&
+        this.policies.get(this.requireTask(creatorTaskId).projectId)?.confirmTasks === true)
+    )
+      return this.propose(key, payload, { action: 'propose', ...request, requestId });
     const open = this.openCreatedBy(creatorTaskId);
     if (open >= this.maxIndependentPerCreator)
       throw new DelegationError(
@@ -673,6 +706,31 @@ export class DelegationService {
   }
 
   /**
+   * Leaves the request as a proposal card for the user, or answers where its card stands.
+   * No cap: nothing starts until the user does, and the cards themselves are limited.
+   */
+  private async propose(
+    key: string,
+    payload: string,
+    request: Extract<TaskProposalRequest, { action: 'propose' }>,
+  ): Promise<ProposedTask> {
+    const previous = this.proposalRequests.get(key);
+    if (previous !== undefined && previous !== payload)
+      throw new DelegationError('Request ID reused with a different assignment');
+    if (!this.options.taskProposals)
+      throw new DelegationError('Task proposals are unavailable', 503);
+    this.proposalRequests.set(key, payload);
+    let result: TaskProposalResult;
+    try {
+      result = parseTaskProposalResult(await this.options.taskProposals(request));
+    } catch (error) {
+      if (previous === undefined) this.proposalRequests.delete(key);
+      throw new DelegationError(error instanceof Error ? error.message : String(error));
+    }
+    return { ...result, relation: 'independent', message: PROPOSAL_MESSAGES[result.status] };
+  }
+
+  /**
    * Open tasks counting against a creator's cap: registered tasks that record it as their
    * creator, which survives a restart, plus launches in flight and created tasks not yet
    * registered. Counted each time rather than rebuilt, so restore order cannot double-count.
@@ -692,7 +750,10 @@ export class DelegationService {
     return open;
   }
 
-  /** The coordinator's view of what it started, from app state; it keeps none of its own. */
+  /**
+   * The coordinator's view of what it started, from app state; it keeps none of its own.
+   * Its proposals still waiting for the user come last.
+   */
   private async listCreatedTasks(caller: SessionCaller): Promise<unknown[]> {
     const coordinator = this.requireTask(caller.taskId);
     const followed = [...this.tasks.values()].filter(
@@ -703,16 +764,22 @@ export class DelegationService {
         task.projectId === coordinator.projectId &&
         coordinatorFollows(coordinator.taskId, task),
     );
-    if (!followed.length) return [];
-    const details = this.options.createdTaskDetails
-      ? await this.options.createdTaskDetails({
-          coordinatorTaskId: coordinator.taskId,
-          taskIds: followed.map((task) => task.taskId),
-        })
-      : [];
+    const [details, proposals] = await Promise.all([
+      followed.length && this.options.createdTaskDetails
+        ? this.options.createdTaskDetails({
+            coordinatorTaskId: coordinator.taskId,
+            taskIds: followed.map((task) => task.taskId),
+          })
+        : [],
+      this.options.taskProposals
+        ? this.options
+            .taskProposals({ action: 'list', creatorTaskId: coordinator.taskId })
+            .then(parseWaitingTaskProposals)
+        : [],
+    ]);
     this.requireCaller(caller);
     const sessions = this.options.sessions();
-    return followed.map((task) => {
+    const tasks = followed.map((task) => {
       const detail = details.find((d) => d.taskId === task.taskId);
       return {
         taskId: task.taskId,
@@ -731,6 +798,10 @@ export class DelegationService {
           .map((s) => ({ agentId: s.agentId, sessionInstanceId: s.sessionInstanceId })),
       };
     });
+    return [
+      ...tasks,
+      ...proposals.map((proposal) => ({ ...proposal, state: 'awaiting_approval' })),
+    ];
   }
 
   /** Brings a worktree back as a top-level task the user reviews, open to the same sessions
@@ -1715,6 +1786,8 @@ export class DelegationService {
     for (const key of this.requests.keys()) if (key.startsWith(prefix)) this.requests.delete(key);
     for (const key of this.independentRequests.keys())
       if (key.startsWith(prefix)) this.independentRequests.delete(key);
+    for (const key of this.proposalRequests.keys())
+      if (key.startsWith(prefix)) this.proposalRequests.delete(key);
     for (const key of this.attempts.keys()) if (key.startsWith(prefix)) this.attempts.delete(key);
   }
 

@@ -57,6 +57,8 @@ export interface ProjectDelegationPolicy {
   /** Shown to agents on peer results and to the user in cross-project read confirmations. */
   projectName: string;
   allowPeerAccess: boolean;
+  /** Project chat's create_task leaves a proposal for the user to start instead of a task. */
+  confirmTasks?: boolean;
 }
 
 export interface DelegationSnapshot {
@@ -73,6 +75,27 @@ export interface IndependentTaskRequest {
   prompt: string;
   /** Pass to `assertIndependentLaunch` right before the agent starts. */
   launchId: string;
+}
+
+/**
+ * Project chat's create_task while the user confirms tasks first: the renderer keeps it
+ * as a proposal card on Project chat's task, and a repeated request finds the same card.
+ */
+export type TaskProposalRequest =
+  | { action: 'propose'; creatorTaskId: string; requestId: string; name: string; prompt: string }
+  /** The proposals still waiting, for list_created_tasks. */
+  | { action: 'list'; creatorTaskId: string };
+
+/** Where a proposal stands. The user's answer, started or dismissed, is final. */
+export type TaskProposalResult =
+  | { status: 'awaiting_approval'; proposalId: string }
+  | { status: 'started'; proposalId: string; taskId?: string }
+  | { status: 'dismissed'; proposalId: string };
+
+/** A proposal still waiting for the user, as list_created_tasks shows it. */
+export interface WaitingTaskProposal {
+  proposalId: string;
+  name: string;
 }
 
 /** An agent's request to bring an existing worktree of its project back as a top-level

@@ -301,6 +301,7 @@ const ALLOWED_CHANNELS = new Set([
   'memory_changed',
   'mcp_memory_context_request',
   'mcp_created_tasks_request',
+  'mcp_task_proposal_request',
 ]);
 
 function isAllowedChannel(channel) {

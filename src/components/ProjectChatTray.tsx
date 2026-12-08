@@ -1,6 +1,7 @@
 import './TaskSuggestionCards.css';
 import './project-chat.css';
 import { For, Show, onCleanup, untrack } from 'solid-js';
+import { kanbanAgentTaskId } from '../documents/task-id';
 import { outboxItemLabel, taskReportLabel } from '../lib/project-chat-outbox';
 import {
   dismissStagedReports,
@@ -13,21 +14,26 @@ import {
   markProjectChatRendered,
   projectChatOutbox,
 } from '../store/project-chat-send';
+import { taskProposals } from '../store/task-proposals';
+import { TaskProposalCards } from './TaskSuggestionCards';
 
 /**
- * Above Project chat's prompt box: a staged batch of task reports with Send,
- * Edit and Dismiss, and what waits in the outbox with Discard. Rendered with
- * the chat's terminal (see HiddenAgentPane's `beforePrompt`), so it also tells
- * the outbox that the terminal is mounted and its readiness can be read.
+ * Above Project chat's prompt box: the tasks it proposed while the user
+ * confirms tasks first, a staged batch of task reports with Send, Edit and
+ * Dismiss, and what waits in the outbox with Discard. Rendered with the chat's
+ * terminal (see HiddenAgentPane's `beforePrompt`), so it also tells the outbox
+ * that the terminal is mounted and its readiness can be read.
  */
 export function ProjectChatTray(props: { projectId: string }) {
   // One mount per terminal: the pane keys it by task, and a task is one project's.
   onCleanup(markProjectChatRendered(untrack(() => props.projectId)));
+  const chatTaskId = () => kanbanAgentTaskId(props.projectId);
   const staged = () => stagedTaskReports(props.projectId);
   const outbox = () => projectChatOutbox(props.projectId);
   return (
-    <Show when={staged() || outbox().length > 0}>
+    <Show when={taskProposals(chatTaskId()).length > 0 || staged() || outbox().length > 0}>
       <section class="task-suggestions project-chat-tray" aria-label="For Project chat">
+        <TaskProposalCards creatorTaskId={chatTaskId()} />
         <Show when={staged()}>
           {(batch) => (
             <article class="task-suggestion" aria-label="Task reports">

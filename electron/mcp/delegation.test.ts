@@ -11,6 +11,7 @@ import type {
   IndependentTaskRequest,
   SessionCaller,
   TaskAuthorityInput,
+  TaskProposalRequest,
 } from '../shared/delegation-types.js';
 import { DEFAULT_INDEPENDENT_TASKS_PER_CREATOR } from '../shared/coordinator-limits.js';
 import { setProjectWorktreeSettings } from '../ipc/project-worktree.js';
@@ -2637,5 +2638,154 @@ describe('project coordinator', () => {
         {},
       ),
     ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  describe('confirming tasks first', () => {
+    const proposalId = 'suggestion_abcd1234';
+    let taskProposals: Mock<(request: TaskProposalRequest) => Promise<unknown>>;
+
+    beforeEach(() => {
+      taskProposals = vi.fn(async (request: TaskProposalRequest) =>
+        request.action === 'list'
+          ? [
+              { proposalId, name: 'Fix auth' },
+              { proposalId: 'junk', name: 'Dropped' },
+            ]
+          : { status: 'awaiting_approval', proposalId },
+      );
+      service = new DelegationService({
+        coordinator: async () => core as unknown as Coordinator,
+        currentCoordinator: () => core as unknown as Coordinator,
+        prepareParent,
+        sessions: () => sessions,
+        changed,
+        persist,
+        createIndependent,
+        importWorktree,
+        confirmCrossProjectRead,
+        taskProposals,
+      });
+    });
+
+    function confirmTasks(on: boolean) {
+      service.updatePolicy({
+        projectId: 'project',
+        projectName: 'Project',
+        allowPeerAccess: false,
+        confirmTasks: on,
+      });
+    }
+    const create = (caller: SessionCaller, requestId: string, prompt = 'Fix the login flow') =>
+      service.callTool(caller, 'create_task', {
+        requestId,
+        relation: 'independent',
+        name: 'Fix auth',
+        prompt,
+      });
+
+    it('leaves Project chat’s create_task as a proposal, and a repeat finds it', async () => {
+      const lead = await coordinator();
+      confirmTasks(true);
+
+      await expect(create(lead, 'r1')).resolves.toEqual({
+        status: 'awaiting_approval',
+        proposalId,
+        relation: 'independent',
+        message: expect.stringContaining('Do not create it again'),
+      });
+      expect(taskProposals).toHaveBeenCalledWith({
+        action: 'propose',
+        creatorTaskId: coordinatorId,
+        requestId: 'r1',
+        name: 'Fix auth',
+        prompt: 'Fix the login flow',
+      });
+      expect(createIndependent).not.toHaveBeenCalled();
+
+      // The renderer answers where the card stands now.
+      taskProposals.mockResolvedValueOnce({ status: 'started', proposalId, taskId: 'task-1' });
+      await expect(create(lead, 'r1')).resolves.toMatchObject({
+        status: 'started',
+        taskId: 'task-1',
+      });
+      await expect(create(lead, 'r1', 'Something else')).rejects.toThrow(
+        'Request ID reused with a different assignment',
+      );
+
+      // Turning confirming off starts new requests, but a proposed one stays a proposal.
+      confirmTasks(false);
+      createIndependent.mockResolvedValueOnce({ taskId: 'direct' });
+      await expect(create(lead, 'r2')).resolves.toEqual({
+        taskId: 'direct',
+        relation: 'independent',
+      });
+      await expect(create(lead, 'r1')).resolves.toMatchObject({ status: 'awaiting_approval' });
+      expect(createIndependent).toHaveBeenCalledTimes(1);
+
+      // A request started before the user turned confirming on stays that task.
+      confirmTasks(true);
+      await expect(create(lead, 'r2')).resolves.toMatchObject({ taskId: 'direct' });
+      expect(createIndependent).toHaveBeenCalledTimes(1);
+    });
+
+    it('holds only Project chat’s tasks, not other agents’', async () => {
+      await coordinator();
+      confirmTasks(true);
+      await register('gh-agent-project', {
+        gitIsolation: 'none',
+        worktreePath: '/repo',
+        branchName: '',
+      });
+      const capabilities = service.capabilities('gh-agent-project');
+      if (!capabilities) throw new Error('missing capabilities');
+      const page: SessionCaller = {
+        taskId: 'gh-agent-project',
+        agentId: 'agent-gh',
+        sessionInstanceId: 'instance-gh',
+        capabilities,
+      };
+      sessions.push(page);
+      await register('lead');
+      createIndependent.mockResolvedValue({ taskId: 'created' });
+
+      await expect(create(page, 'r1')).resolves.toMatchObject({ taskId: 'created' });
+      await expect(create(session('lead'), 'r1')).resolves.toMatchObject({ taskId: 'created' });
+      expect(taskProposals).not.toHaveBeenCalled();
+    });
+
+    it('passes on why the app refused a proposal, and lets a retry try again', async () => {
+      const lead = await coordinator();
+      confirmTasks(true);
+      taskProposals.mockRejectedValueOnce(new Error('name must be at most 80 characters.'));
+      await expect(create(lead, 'r1')).rejects.toMatchObject({
+        message: 'name must be at most 80 characters.',
+        statusCode: 400,
+      });
+      await expect(create(lead, 'r1', 'A shorter request')).resolves.toMatchObject({
+        status: 'awaiting_approval',
+      });
+    });
+
+    it('lists the proposals still waiting after the tasks it follows', async () => {
+      const lead = await coordinator();
+      await expect(service.callTool(lead, 'list_created_tasks', {})).resolves.toEqual([
+        { proposalId, name: 'Fix auth', state: 'awaiting_approval' },
+      ]);
+      expect(taskProposals).toHaveBeenCalledWith({
+        action: 'list',
+        creatorTaskId: coordinatorId,
+      });
+    });
+
+    it('refuses a policy whose confirmTasks is not a boolean', () => {
+      expect(() =>
+        service.updatePolicy({
+          projectId: 'project',
+          projectName: 'Project',
+          allowPeerAccess: false,
+          confirmTasks: 'yes' as unknown as boolean,
+        }),
+      ).toThrow('Invalid project policy');
+    });
   });
 });

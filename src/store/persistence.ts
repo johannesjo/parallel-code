@@ -42,6 +42,7 @@ import { store, setStore } from './core';
 import { startRemoteAccess } from './remote';
 import { effectiveAgentId } from './agent-select';
 import {
+  delegationPolicy,
   randomPastelColor,
   sortProjects,
   syncProjectAgentEnv,
@@ -1060,11 +1061,7 @@ export async function loadState(): Promise<void> {
   for (const project of projects) {
     await delegationRequest({
       action: 'projectPolicy',
-      policy: {
-        projectId: project.id,
-        projectName: project.name,
-        allowPeerAccess: project.allowPeerAccess === true,
-      },
+      policy: delegationPolicy(project),
     }).catch((error: unknown) => console.warn('Could not restore project permissions:', error));
     // Before store insertion too: terminals spawn as soon as their tasks mount.
     await syncProjectAgentEnv(project.id, project.agentEnv);

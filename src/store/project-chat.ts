@@ -11,11 +11,12 @@ import {
   type ProjectChatSettings,
 } from '../lib/project-chat';
 import { setStore, store } from './core';
+import { delegationRequest } from './delegation';
 import { triggerFocus } from './focused-panel';
 import { openKanban, planViewProjectId } from './kanban';
 import { showNotification } from './notification';
 import { boardShown, boardSidePanelOpen, closeBoardSidePanel } from './project-pages';
-import { isPlannableProject } from './projects';
+import { delegationPolicy, isPlannableProject } from './projects';
 
 export function projectChatSettings(projectId: string): ProjectChatSettings {
   return store.projects.find((p) => p.id === projectId)?.projectChat ?? {};
@@ -34,6 +35,20 @@ export function setProjectChatSetting(
   setStore('projects', index, {
     projectChat: withProjectChatSetting(store.projects[index].projectChat, key, on),
   });
+}
+
+/**
+ * Turns confirming Project chat's tasks on or off. The main process holds its
+ * create_task calls, so the change takes effect there before the menu shows it.
+ */
+export async function setProjectChatConfirmTasks(projectId: string, on: boolean): Promise<void> {
+  const project = store.projects.find((p) => p.id === projectId);
+  if (!project) return;
+  await delegationRequest({
+    action: 'projectPolicy',
+    policy: { ...delegationPolicy(project), confirmTasks: on },
+  });
+  setProjectChatSetting(projectId, 'confirmTasks', on);
 }
 
 /**

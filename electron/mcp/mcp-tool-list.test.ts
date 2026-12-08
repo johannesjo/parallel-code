@@ -346,6 +346,16 @@ it('gives the project coordinator its created-task list and peer tools, nothing 
   ).not.toContain('list_created_tasks');
 });
 
+it('tells only Project chat that its create_task may wait for the user', () => {
+  const description = (taskId: string, peers: boolean) =>
+    selectTools(taskId, '', false, { profile: 'page', canCreate: true, peers }).find(
+      (tool) => tool.name === 'create_task',
+    )?.description;
+  expect(description('kanban-agent-p1', true)).toContain('awaiting_approval');
+  expect(description('gh-agent-p1', false)).not.toContain('awaiting_approval');
+  expect(description('gh-agent-p1', false)).toContain('The result reports only its taskId.');
+});
+
 it('explains the canvases to every session that advertises canvas tools', () => {
   expect(hasCanvasTools('normal-task', '', true)).toBe(true);
   expect(hasCanvasTools('task-abc', '')).toBe(true);

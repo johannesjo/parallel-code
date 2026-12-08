@@ -1,0 +1,267 @@
+// Tasks Project chat proposes while the user confirms tasks first: its
+// create_task leaves a card above its prompt box instead of starting a task,
+// and only the user starts one, edits it first or dismisses it. A proposal is a
+// task suggestion on Project chat's own task (see `task-suggestions.ts`) marked
+// by the create_task request id, so a repeated request finds the same card. A
+// task started from one is created as Project chat would have created it, and
+// Project chat hears what the user did.
+
+import { quotableText } from '../../electron/shared/memory';
+import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
+import type {
+  TaskProposalRequest,
+  TaskProposalResult,
+  WaitingTaskProposal,
+} from '../../electron/shared/delegation-types';
+import {
+  parseTaskProposalInput,
+  TASK_SUGGESTION_LIMITS,
+  type TaskSuggestion,
+} from '../../electron/shared/task-suggestion';
+import { PROJECT_CHAT_OUTBOX_LIMITS } from '../lib/project-chat-outbox';
+import { setStore, store } from './core';
+import { linkTaskToIssueReference } from './github-issue-link';
+import { showNotification } from './notification';
+import { openProjectChat, projectChatOnScreen } from './project-chat';
+import { reportToProjectChat } from './project-chat-reports';
+import { newTaskGitDefaults } from './task-git-defaults';
+import {
+  dismissTaskSuggestion,
+  holdTaskSuggestion,
+  isTaskSuggestionInHand,
+  markTaskSuggestionStarted,
+  newTaskSuggestionId,
+} from './task-suggestions';
+import { createTask } from './tasks';
+import type { Task } from './types';
+
+function ownTask(taskId: string): Task | undefined {
+  return Object.hasOwn(store.tasks, taskId) ? store.tasks[taskId] : undefined;
+}
+
+function suggestionOf(taskId: string, suggestionId: string): TaskSuggestion | undefined {
+  return ownTask(taskId)?.taskSuggestions?.find((s) => s.id === suggestionId);
+}
+
+/** Project chat's proposals still waiting for the user, oldest first. */
+export function taskProposals(creatorTaskId: string): TaskSuggestion[] {
+  return (
+    ownTask(creatorTaskId)?.taskSuggestions?.filter(
+      (s) => s.status === 'pending' && s.requestId !== undefined,
+    ) ?? []
+  );
+}
+
+function resultOf(proposal: TaskSuggestion): TaskProposalResult {
+  if (proposal.status === 'pending')
+    return { status: 'awaiting_approval', proposalId: proposal.id };
+  if (proposal.status === 'started')
+    return {
+      status: 'started',
+      proposalId: proposal.id,
+      ...(proposal.startedTaskId && { taskId: proposal.startedTaskId }),
+    };
+  return { status: 'dismissed', proposalId: proposal.id };
+}
+
+function propose(request: Extract<TaskProposalRequest, { action: 'propose' }>): TaskProposalResult {
+  const creator = ownTask(request.creatorTaskId);
+  if (!creator || !isKanbanAgentTaskId(creator.id)) throw new Error('Project chat not found.');
+  const same = creator.taskSuggestions?.find((s) => s.requestId === request.requestId);
+  if (same) return resultOf(same);
+  const input = parseTaskProposalInput(request);
+  const waiting = taskProposals(creator.id);
+  // A retry under a new request id finds the card already shown.
+  const repeat = waiting.find(
+    (s) => s.title.toLowerCase() === input.title.toLowerCase() && s.prompt === input.prompt,
+  );
+  if (repeat) return resultOf(repeat);
+  if (waiting.length >= TASK_SUGGESTION_LIMITS.pending)
+    throw new Error(
+      `${waiting.length} proposals already wait for the user. Wait until they start or dismiss some before proposing more.`,
+    );
+  const proposal: TaskSuggestion = {
+    id: newTaskSuggestionId(),
+    ...input,
+    createdAt: Date.now(),
+    status: 'pending',
+    requestId: request.requestId,
+  };
+  setStore('tasks', creator.id, 'taskSuggestions', (list) => [...(list ?? []), proposal]);
+  // Off screen, the card would wait unseen.
+  const projectId = creator.projectId;
+  if (!projectChatOnScreen(projectId)) {
+    const count = waiting.length + 1;
+    showNotification(
+      count === 1
+        ? `Project chat proposes “${input.title}”`
+        : `Project chat proposes ${count} tasks`,
+      { action: { label: 'Open Project chat', run: () => openProjectChat(projectId) } },
+    );
+  }
+  return resultOf(proposal);
+}
+
+/** Answers the main process for Project chat: leaves a proposal, or lists those waiting. */
+export function answerTaskProposalRequest(
+  request: TaskProposalRequest,
+): TaskProposalResult | WaitingTaskProposal[] {
+  if (request.action === 'list')
+    return taskProposals(request.creatorTaskId).map((p) => ({ proposalId: p.id, name: p.title }));
+  return propose(request);
+}
+
+/**
+ * Creates a task an agent asked for as the New Task dialog would, in the
+ * creator's project with its agent and sandbox; the creator follows it. It
+ * stays in the background, since the user did not ask for it directly.
+ */
+export async function createTaskForAgent(
+  creator: Task,
+  request: { name: string; prompt: string },
+  launchGuard?: () => Promise<void>,
+): Promise<string> {
+  const project = store.projects.find((p) => p.id === creator.projectId);
+  if (!project) throw new Error('Project not found');
+  const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
+  if (!agentDef) throw new Error('Creating agent not found');
+  const taskId = await createTask({
+    name: request.name,
+    agentDef,
+    projectId: project.id,
+    ...(await newTaskGitDefaults(project)),
+    initialPrompt: request.prompt,
+    // Same rule as children: an agent may hand on permission bypass only when the
+    // user allowed it, and may not start work outside its own container.
+    skipPermissions: creator.propagateSkipPermissions === true,
+    dockerMode: creator.dockerMode,
+    dockerSource: creator.dockerSource,
+    dockerImage: creator.dockerImage,
+    activate: false,
+    // Saved with the task: the creator's open-task cap and the project
+    // coordinator's follow-ups both survive a restart through it.
+    createdByTaskId: creator.id,
+    ...(launchGuard && { launchGuard }),
+  });
+  void linkTaskToIssueReference(taskId, project.path, request.prompt);
+  return taskId;
+}
+
+// Apart from the started task's own reports, so a turn ending right after does not replace it.
+function reportAnswer(
+  creator: Task,
+  title: string,
+  proposalId: string,
+  event: 'started' | 'dismissed',
+  startedTaskId?: string,
+): void {
+  reportToProjectChat(creator.projectId, {
+    key: `proposal:${proposalId}`,
+    ...(startedTaskId && { taskId: startedTaskId }),
+    name: quotableText(title, PROJECT_CHAT_OUTBOX_LIMITS.name) || 'Untitled task',
+    event,
+    at: new Date().toISOString(),
+  });
+}
+
+/**
+ * Records the task the user started from a suggestion or proposal, through
+ * either path; Project chat hears of its proposals.
+ */
+export function markSuggestionStarted(
+  taskId: string,
+  suggestionId: string,
+  startedTaskId: string,
+): void {
+  const suggestion = suggestionOf(taskId, suggestionId);
+  const creator = ownTask(taskId);
+  // Read before answering: an answered entry keeps only its title.
+  const proposal = suggestion?.requestId !== undefined && creator ? suggestion.title : undefined;
+  if (markTaskSuggestionStarted(taskId, suggestionId, startedTaskId) && creator && proposal)
+    reportAnswer(creator, proposal, suggestionId, 'started', startedTaskId);
+}
+
+/**
+ * The Project chat a task made from this suggestion belongs to: a proposal's,
+ * when the task is in Project chat's own project.
+ */
+export function proposalCreatorFor(
+  source: { taskId: string; suggestionId: string } | undefined,
+  projectId: string,
+): string | undefined {
+  if (!source) return undefined;
+  const creator = ownTask(source.taskId);
+  return creator?.projectId === projectId &&
+    suggestionOf(source.taskId, source.suggestionId)?.requestId !== undefined
+    ? creator.id
+    : undefined;
+}
+
+async function startHeld(creator: Task, proposal: TaskSuggestion): Promise<string> {
+  const { id, title, prompt } = proposal;
+  const taskId = await createTaskForAgent(creator, { name: title, prompt });
+  markSuggestionStarted(creator.id, id, taskId);
+  return taskId;
+}
+
+/** Starts a proposal as Project chat would have started the task; resolves to its id. */
+export async function startTaskProposal(
+  creatorTaskId: string,
+  proposalId: string,
+): Promise<string> {
+  const creator = ownTask(creatorTaskId);
+  const proposal = taskProposals(creatorTaskId).find((p) => p.id === proposalId);
+  if (!creator || !proposal) throw new Error('This proposal is no longer available.');
+  if (isTaskSuggestionInHand(proposalId))
+    throw new Error('This proposal is already being started or edited.');
+  const release = holdTaskSuggestion(proposalId);
+  try {
+    return await startHeld(creator, proposal);
+  } finally {
+    release();
+  }
+}
+
+/**
+ * Starts every waiting proposal the user is not already acting on, one after
+ * another, since each builds a worktree. All of them show as starting at once.
+ */
+export async function startAllTaskProposals(
+  creatorTaskId: string,
+): Promise<{ started: string[]; failed: { title: string; error: string }[] }> {
+  const creator = ownTask(creatorTaskId);
+  const proposals = creator
+    ? taskProposals(creatorTaskId).filter((p) => !isTaskSuggestionInHand(p.id))
+    : [];
+  const releases = new Map(proposals.map((p) => [p.id, holdTaskSuggestion(p.id)]));
+  const started: string[] = [];
+  const failed: { title: string; error: string }[] = [];
+  try {
+    for (const proposal of proposals) {
+      const title = proposal.title;
+      try {
+        if (!creator || proposal.status !== 'pending')
+          throw new Error('This proposal is no longer available.');
+        started.push(await startHeld(creator, proposal));
+      } catch (error) {
+        failed.push({ title, error: error instanceof Error ? error.message : String(error) });
+      } finally {
+        releases.get(proposal.id)?.();
+        releases.delete(proposal.id);
+      }
+    }
+  } finally {
+    for (const release of releases.values()) release();
+  }
+  return { started, failed };
+}
+
+/** Dismisses a proposal; Project chat hears of it. */
+export function dismissTaskProposal(creatorTaskId: string, proposalId: string): void {
+  const creator = ownTask(creatorTaskId);
+  const proposal = taskProposals(creatorTaskId).find((p) => p.id === proposalId);
+  if (!creator || !proposal) return;
+  const title = proposal.title;
+  if (dismissTaskSuggestion(creatorTaskId, proposalId))
+    reportAnswer(creator, title, proposalId, 'dismissed');
+}

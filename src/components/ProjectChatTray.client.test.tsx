@@ -3,6 +3,7 @@ import { render } from 'solid-js/web';
 import { produce } from 'solid-js/store';
 import { setStore, store } from '../store/core';
 import { projectChatRendered, resetProjectChatSendState } from '../store/project-chat-send';
+import type { Task } from '../store/types';
 import { ProjectChatTray } from './ProjectChatTray';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn() }));
@@ -95,4 +96,43 @@ it('dismisses a staged batch and shows nothing once nothing waits', () => {
   button('Dismiss').click();
   expect(store.projects[0]?.projectChatReports).toBeUndefined();
   expect(host.querySelector('section')).toBeNull();
+});
+
+it('shows Project chat’s proposals as cards, with Start all once there are several', () => {
+  setStore('projects', 0, { projectChatOutbox: undefined, projectChatReports: undefined });
+  const proposal = (id: string, title: string) => ({
+    id,
+    title,
+    tldr: `${title}, in short.`,
+    prompt: `Do ${title}.`,
+    createdAt: 1,
+    status: 'pending' as const,
+    requestId: `request-${id}`,
+  });
+  setStore('tasks', 'kanban-agent-proj', {
+    id: 'kanban-agent-proj',
+    projectId: 'proj',
+    agentIds: [],
+    taskSuggestions: [proposal('suggestion_aaaaaaaa', 'Fix auth')],
+  } as unknown as Task);
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  expect(host.querySelector('[aria-label="Proposed by Project chat: Fix auth"]')).not.toBeNull();
+  expect(host.textContent).toContain('Fix auth, in short.');
+  expect(host.textContent).not.toContain('Start all');
+
+  setStore('tasks', 'kanban-agent-proj', 'taskSuggestions', (list) => [
+    ...(list ?? []),
+    proposal('suggestion_bbbbbbbb', 'Docs'),
+  ]);
+  expect(host.textContent).toContain('2 proposed tasks');
+  expect(button('Start all').disabled).toBe(false);
+
+  // Dismissed: answered, so its card goes.
+  const dismiss = [...host.querySelectorAll('button')].filter(
+    (b) => b.textContent?.trim() === 'Dismiss',
+  )[0];
+  dismiss?.click();
+  expect(store.tasks['kanban-agent-proj']?.taskSuggestions?.[0]?.status).toBe('dismissed');
+  expect(host.textContent).not.toContain('Start all');
+  setStore('tasks', 'kanban-agent-proj', undefined as unknown as Task);
 });

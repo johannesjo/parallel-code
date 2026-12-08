@@ -1,10 +1,15 @@
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { confirm } from '../lib/dialog';
+import { errMessage } from '../lib/log';
 import type { ProjectChatSetting } from '../lib/project-chat';
 import { triggerFocus } from '../store/focused-panel';
 import { prefillKanbanPlanPrompt } from '../store/kanban';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
-import { projectChatSettings, setProjectChatSetting } from '../store/project-chat';
+import {
+  projectChatSettings,
+  setProjectChatConfirmTasks,
+  setProjectChatSetting,
+} from '../store/project-chat';
 import { freshProjectChatBlocker, startFreshProjectChat } from '../store/project-chat-fresh';
 import type { Project } from '../store/types';
 import { MoreMenu, type MoreMenuItem } from './chat/MoreMenu';
@@ -62,6 +67,21 @@ export function ProjectChatMenu(props: { project: Project }) {
       'Keep Project chat running',
       'Starts it with the app and restarts it after it exits, so reports and scheduled prompts reach it while Plan is closed',
     ),
+    {
+      label: 'Confirm tasks before they start',
+      title:
+        'Tasks Project chat creates wait as cards above its prompt box until you start, edit or dismiss them',
+      checked: projectChatSettings(props.project.id).confirmTasks === true,
+      toggle: true,
+      run: () => {
+        const on = projectChatSettings(props.project.id).confirmTasks !== true;
+        setProjectChatConfirmTasks(props.project.id, on).catch((error: unknown) =>
+          showNotification(`Could not change confirming tasks: ${errMessage(error)}`, {
+            durationMs: NOTIFICATION_ERROR_MS,
+          }),
+        );
+      },
+    },
     {
       label: 'Fresh Project chat…',
       title:

@@ -3,8 +3,11 @@
  * starts on its own: the creating task shows a preview card with the title, a
  * short summary and the full prompt, and the user starts, edits or dismisses it.
  * Shared by the MCP server, the remote route and the renderer, which each check
- * requests again.
+ * requests again. Project chat's proposals, its create_task calls held while the
+ * user confirms tasks first, are suggestions too, marked by their request id.
  */
+
+import type { TaskProposalResult, WaitingTaskProposal } from './delegation-types.js';
 
 export const TASK_SUGGESTION_LIMITS = {
   title: 80,
@@ -21,6 +24,10 @@ export const TASK_SUGGESTION_LIMITS = {
 } as const;
 
 const ID = /^suggestion_[a-z0-9]{8}$/;
+/** IDs as the main process checks them, such as create_task's requestId. */
+const SAFE_ID = /^[a-zA-Z0-9_-]{1,128}$/;
+/** A proposal's summary on its card: the opening of its prompt. */
+const PROPOSAL_SUMMARY = 240;
 /**
  * Control, bidi, zero-width and other invisible characters, including the tag
  * characters a model reads but a screen does not show (as `task-screens-answer.ts`
@@ -53,6 +60,8 @@ export interface TaskSuggestion extends TaskSuggestionInput {
   answeredAt?: number;
   /** The task the user started from it. */
   startedTaskId?: string;
+  /** A proposal's create_task request id, so a repeated request finds this card. */
+  requestId?: string;
 }
 
 export type TaskSuggestionRequest =
@@ -106,6 +115,67 @@ export function parseTaskSuggestionInput(value: unknown): TaskSuggestionInput {
   };
 }
 
+function proposalSummary(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= PROPOSAL_SUMMARY) return flat;
+  const cut = flat.slice(0, PROPOSAL_SUMMARY - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > PROPOSAL_SUMMARY / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/**
+ * A proposal's card from create_task's name and prompt, with the prompt's opening
+ * as its summary; throws with a message that names create_task's own fields.
+ */
+export function parseTaskProposalInput(value: {
+  name: unknown;
+  prompt: unknown;
+}): TaskSuggestionInput {
+  const body = prompt(value.prompt);
+  return {
+    title: line(value.name, 'name', TASK_SUGGESTION_LIMITS.title),
+    tldr: proposalSummary(body),
+    prompt: body,
+  };
+}
+
+export function isTaskProposalRequestId(value: unknown): value is string {
+  return typeof value === 'string' && SAFE_ID.test(value);
+}
+
+/** The renderer's answer to a proposal, checked again by the main process. */
+export function parseTaskProposalResult(value: unknown): TaskProposalResult {
+  const raw =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  const { status, proposalId, taskId } = raw;
+  if (!isTaskSuggestionId(proposalId)) throw new Error('The app returned no proposal.');
+  if (status === 'awaiting_approval' || status === 'dismissed') return { status, proposalId };
+  if (status === 'started')
+    return {
+      status,
+      proposalId,
+      ...(typeof taskId === 'string' && SAFE_ID.test(taskId) && { taskId }),
+    };
+  throw new Error('The app returned no proposal.');
+}
+
+/** The renderer's list of waiting proposals; malformed entries are dropped. */
+export function parseWaitingTaskProposals(value: unknown): WaitingTaskProposal[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw: unknown) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+    const { proposalId, name } = raw as Record<string, unknown>;
+    return isTaskSuggestionId(proposalId) &&
+      typeof name === 'string' &&
+      name.length > 0 &&
+      name.length <= TASK_SUGGESTION_LIMITS.title
+      ? [{ proposalId, name }]
+      : [];
+  });
+}
+
 export function parseTaskSuggestionRequest(value: unknown): TaskSuggestionRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Expected an object.');
@@ -137,7 +207,7 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
   for (const raw of value) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const record = raw as Record<string, unknown>;
-    const { id, createdAt, status, answeredAt, startedTaskId } = record;
+    const { id, createdAt, status, answeredAt, startedTaskId, requestId } = record;
     if (!isTaskSuggestionId(id) || typeof createdAt !== 'number' || !Number.isFinite(createdAt))
       continue;
     if (!STATUSES.includes(status as TaskSuggestionStatus)) continue;
@@ -156,6 +226,7 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
             }),
         ...(typeof answeredAt === 'number' && Number.isFinite(answeredAt) && { answeredAt }),
         ...(typeof startedTaskId === 'string' && startedTaskId && { startedTaskId }),
+        ...(isTaskProposalRequestId(requestId) && { requestId }),
       });
     } catch {
       // Not worth keeping: the agent can suggest it again.

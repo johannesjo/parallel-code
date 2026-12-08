@@ -121,6 +121,24 @@ section or its menu, ends the hand-over and drops the messages Project chat
 queued for it; **Stop coordinator messages** there holds them without taking
 the task back. Project chat is told about both.
 
+### Confirming tasks before they start
+
+With **Confirm tasks before they start** ticked in the chat's **⋯** menu, a
+task Project chat creates waits as a card above its prompt box instead of
+starting, and Project chat is told it waits for you. Each card shows the task's
+name, the opening of its prompt and, on request, the whole prompt:
+
+- **Start task** creates it as Project chat would have: in the background, in a
+  worktree from the main branch, followed by Project chat.
+- **Edit first** opens the New Task form with it, to change the prompt, agent
+  or branch; Project chat still follows the task you create from it.
+- **Dismiss** drops it. **Start all**, shown once several wait, starts them one
+  after another.
+
+Project chat hears which ones you started or dismissed, and its task list shows
+the cards still waiting. Asking again with the same request returns the same
+card, even after you turn the tick off. At most eight cards wait at a time.
+
 ### Task reports and what waits
 
 The app tells Project chat what happened to the tasks it started, so it can
