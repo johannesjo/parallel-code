@@ -260,6 +260,10 @@ describe('autosave snapshot covers how a task is shown', () => {
       'handing the agent to a Claude chat',
       (id) => setStore('tasks', id, 'claudeChatSessionId', 's1'),
     ],
+    ['showing its agents as tabs', (id) => setStore('tasks', id, 'aiTerminalLayout', 'tabs')],
+    ['suspending its worktree', (id) => setStore('tasks', id, 'worktreeSuspended', true)],
+    ['finding its pull request', (id) => setStore('tasks', id, 'prUrl', 'https://x/pull/1')],
+    ['switching its canvas tab', (id) => setStore('tasks', id, 'canvasActiveTab', 'graph')],
   ])('%s changes the snapshot', (_, change) => {
     const taskId = 'autosave-view-task';
     const task: Task = {
