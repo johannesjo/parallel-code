@@ -28,6 +28,9 @@ export function EditableText(props: EditableTextProps) {
   });
 
   function commit() {
+    // Removing the focused input blurs it in Chromium, which would commit
+    // the edit Escape just cancelled, or commit an Enter a second time.
+    if (!editing()) return;
     const val = draft().trim();
     setEditing(false);
     if (val && val !== props.value) {
