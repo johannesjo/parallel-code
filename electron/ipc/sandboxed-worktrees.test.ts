@@ -330,7 +330,11 @@ describe('sandboxedGitArgs', () => {
       rewrite(pointer, content);
       expect(() => sandboxedGitArgs(['status'], worktree), JSON.stringify(content)).not.toThrow();
     }
-    for (const content of [`gitdir:  ${admin}\n`, `gitdir: ${admin} \n`, `gitdir:\t${admin}\n`]) {
+    // Windows drops a path's trailing spaces, so there git, and the check, reach
+    // the real git dir by the second spelling.
+    const misread = [`gitdir:  ${admin}\n`, `gitdir:\t${admin}\n`];
+    if (process.platform !== 'win32') misread.push(`gitdir: ${admin} \n`);
+    for (const content of misread) {
       rewrite(pointer, content);
       expect(() => sandboxedGitArgs(['status'], worktree), JSON.stringify(content)).toThrow(
         SandboxedGitError,
