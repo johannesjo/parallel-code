@@ -174,6 +174,33 @@ describe('approval card keyboard handling', () => {
     expect(onResolved).toHaveBeenCalled();
   });
 
+  it('ignores a Space meant for the composer on the choice it focused itself', async () => {
+    composer.focus();
+    await show(approval());
+    const space = (type: 'keydown' | 'keyup') => {
+      const event = new KeyboardEvent(type, { key: ' ', bubbles: true, cancelable: true });
+      document.activeElement?.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    // The user started typing a message as the card arrived: no click may follow.
+    expect(space('keydown')).toBe(true);
+    expect(space('keyup')).toBe(true);
+    // Once the user moves through the choices, Space works as on any button.
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+    );
+    expect(focused()).toBe('Decline');
+    expect(space('keydown')).toBe(false);
+  });
+
+  it('lets Space press a choice the user tabbed to', async () => {
+    await show(approval(), false);
+    button('Decline')?.focus();
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
   it('opens on Decline when the agent forbids a one-keystroke approval', async () => {
     await show(approval({ defaultToNo: true }));
     expect(focused()).toBe('Decline');
