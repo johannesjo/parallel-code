@@ -84,15 +84,17 @@ describe('verification runner', () => {
       const run = await runner().start({
         key: 'leftover',
         worktreePath: dir,
-        // The backgrounded server keeps the output pipes open after the shell exits.
-        command: `sh -c 'echo $$ > ${pidFile}; exec sleep 30' & sleep 0.2; echo tests passed`,
+        // The backgrounded server keeps the output pipes open after the shell
+        // exits, and ignores SIGTERM, so only the SIGKILL that follows stops it.
+        command: `sh -c 'trap "" TERM; echo $$ > ${pidFile}; exec sleep 30' & sleep 0.2; echo tests passed`,
       });
 
       expect(run.status).toBe('passed');
       expect(run.outputTail).toContain('tests passed');
       const pid = Number(fs.readFileSync(pidFile, 'utf8'));
-      await vi.waitFor(() => expect(isRunning(pid)).toBe(false));
+      await vi.waitFor(() => expect(isRunning(pid)).toBe(false), { timeout: 6_000 });
     },
+    10_000,
   );
 
   it('runs a low-priority command, and the processes it forks, at a lower priority', async () => {

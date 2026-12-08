@@ -116,7 +116,7 @@ function appendTail(tail: string, chunk: string): string {
   return next.length > VERIFY_OUTPUT_TAIL_CHARS ? next.slice(-VERIFY_OUTPUT_TAIL_CHARS) : next;
 }
 
-function killProcessTree(child: Child): void {
+function killProcessTree(child: Child, opts: { waitForClose?: boolean } = {}): void {
   const pid = child.pid;
   const signalGroup = (signal: NodeJS.Signals) => {
     try {
@@ -129,7 +129,9 @@ function killProcessTree(child: Child): void {
   signalGroup('SIGTERM');
   const hardKill = setTimeout(() => signalGroup('SIGKILL'), KILL_GRACE_MS);
   hardKill.unref?.();
-  child.once('close', () => clearTimeout(hardKill));
+  // 'close' means the group is gone, unless the pipes were closed by hand
+  // while what the command left behind still runs.
+  if (opts.waitForClose !== false) child.once('close', () => clearTimeout(hardKill));
 }
 
 function formatTimeout(ms: number): string {
@@ -207,7 +209,7 @@ function watchCommand(
         finish(code, killed ?? exitOutcome(code, sig));
         child.stdout?.destroy();
         child.stderr?.destroy();
-        killProcessTree(child);
+        killProcessTree(child, { waitForClose: false });
       }, EXIT_DRAIN_MS).unref?.();
     });
   });
