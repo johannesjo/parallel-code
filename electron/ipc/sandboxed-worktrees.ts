@@ -101,8 +101,9 @@ const SAFE_STASH = new Set(['list', 'show']);
  * inside a submodule however it is configured: `add`, `stash`, `merge` (which
  * stashes first), an autostash, `rm` and `mv` of a submodule, submodule
  * recursion. Or they act on state in the worktree's git dir, which a sub-task's
- * agent can write: a rebase's todo list and autostash, a sequencer's state.
- * `sandboxed-git-ops.ts` has the replacements the app uses there.
+ * agent can write: a rebase reads its todo list back from there to run it, and
+ * a resumed sequencer its state. `sandboxed-git-ops.ts` has the replacements
+ * the app uses there.
  */
 function refusal(subcommand: string, options: readonly string[]): string | null {
   const has = (...flags: string[]) => options.some((o) => flags.includes(o));
@@ -117,12 +118,6 @@ function refusal(subcommand: string, options: readonly string[]): string | null 
     return 'a submodule log or diff reads their repositories';
   }
   if (has('--autostash')) return 'an autostash runs git inside submodules';
-  if (
-    subcommand === 'rebase' &&
-    (has('-i', '--interactive', '-x', '--edit-todo') || options.some((o) => o.startsWith('--exec')))
-  ) {
-    return 'an interactive rebase runs commands';
-  }
   switch (subcommand) {
     case 'add':
     case 'rm':
@@ -135,6 +130,7 @@ function refusal(subcommand: string, options: readonly string[]): string | null 
     case 'merge':
       return '`git merge` stashes first, which runs git inside submodules';
     case 'rebase':
+      return '`git rebase` runs the todo list it reads back from the git dir, which the agent can write';
     case 'cherry-pick':
     case 'revert':
     case 'am':

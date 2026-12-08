@@ -13,12 +13,7 @@ import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { debug as logDebug } from '../log.js';
 import { exec, MAX_BUFFER, spawnGit } from './git-exec.js';
 import { mergeTrees } from './git-merge-tree.js';
-import {
-  MergeConflictsError,
-  mergeWithoutStash,
-  rebaseStart,
-  undoStoppedRebase,
-} from './sandboxed-git-ops.js';
+import { MergeConflictsError, mergeWithoutStash, rebaseWithoutTodo } from './sandboxed-git-ops.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { originBranchState } from './git-origin-branch.js';
 import {
@@ -1029,9 +1024,10 @@ async function syncWithBaseUnlocked(
 
 /**
  * `syncWithBaseUnlocked` in a worktree a Docker agent could write, where git
- * must not stash (see sandboxed-git-ops.ts). A merge leaves uncommitted
- * changes in place, which the overlap check lets it; a rebase needs a clean
- * checkout, so it asks for one.
+ * must neither stash nor run `git rebase` (see sandboxed-git-ops.ts). Either
+ * way the result is made from the commits and changes nothing on failure. A
+ * merge leaves uncommitted changes in place, which the overlap check lets it;
+ * a rebase needs a clean checkout, so it asks for one.
  */
 async function syncWithoutStash(
   worktreePath: string,
@@ -1057,15 +1053,10 @@ async function syncWithoutStash(
         `${mainBranch} in instead: Parallel Code doesn't stash a Docker task's changes, as ` +
         'stashing could run code its agent planted.',
     );
-  const start = await rebaseStart(worktreePath);
   try {
-    await exec('git', ['rebase', mainBranch], { cwd: worktreePath });
+    await rebaseWithoutTodo(worktreePath, mainBranch);
   } catch (e) {
-    const conflicts = await conflictedFiles(worktreePath);
-    await undoStoppedRebase(worktreePath, start).catch((recoverErr) =>
-      console.warn('Undoing a stopped rebase failed:', recoverErr),
-    );
-    return { conflicts, error: e };
+    return { conflicts: e instanceof MergeConflictsError ? e.files : [], error: e };
   }
   invalidateDiffBaseCache();
   return null;

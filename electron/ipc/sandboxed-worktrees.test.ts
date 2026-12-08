@@ -173,6 +173,8 @@ describe('sandboxedGitArgs', () => {
       ['rm', '-q', 'a'],
       ['mv', 'a', 'b'],
       ['submodule', 'update'],
+      ['rebase', 'main'],
+      ['rebase', '--quit'],
       ['rebase', '--autostash', 'main'],
       ['rebase', '--abort'],
       ['rebase', '--continue'],
@@ -191,8 +193,6 @@ describe('sandboxedGitArgs', () => {
     }
     const allowed = [
       ['stash', 'list'],
-      ['rebase', 'main'],
-      ['rebase', '--quit'],
       ['diff', '--submodule=short'],
       ['fetch', '--recurse-submodules=no'],
       ['checkout', '--', '--autostash'],

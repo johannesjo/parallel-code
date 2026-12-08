@@ -216,11 +216,12 @@ describe.skipIf(process.platform === 'win32')('git in a worktree a container can
     ]);
   });
 
-  it('undoes a rebase of a marked worktree that stops on conflicts', async () => {
+  it('leaves a marked worktree as it was when its rebase conflicts, with no rebase state', async () => {
     const { worktree, ran } = plantedWorktree({ conflict: true });
     markSandboxedWorktree(worktree);
     await commitAll(worktree, 'work');
     const before = git(worktree, 'rev-parse', 'HEAD').trim();
+    const gitDir = git(worktree, 'rev-parse', '--absolute-git-dir').trim();
 
     await expect(rebaseTask(worktree, 'main')).rejects.toThrow(/conflicts in app\.ts/);
 
@@ -228,6 +229,11 @@ describe.skipIf(process.platform === 'win32')('git in a worktree a container can
     expect(git(worktree, 'rev-parse', 'HEAD').trim()).toBe(before);
     expect(git(worktree, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('task/x');
     expect(setupGit(worktree, 'status', '--porcelain', '--ignore-submodules=dirty')).toBe('');
+    // git's rebase reads its todo list back from there, where a sub-task's agent can write.
+    expect(fs.existsSync(path.join(gitDir, 'rebase-merge'))).toBe(false);
+    await expect(exec('git', ['rebase', 'main'], { cwd: worktree })).rejects.toBeInstanceOf(
+      SandboxedGitError,
+    );
   });
 
   it.each([false, true])('lands a sub-task in a marked worktree (squash: %s)', async (squash) => {

@@ -125,9 +125,18 @@ export async function mergeWithoutStash(
     );
     target = stdout.trim();
   }
+  await moveHead(cwd, head, target, `merge ${theirs}`);
+}
+
+/**
+ * Moves HEAD from `head` to `target` and the checkout with it, as a
+ * fast-forward moves them: uncommitted changes to files the move leaves alone
+ * stay, and git changes nothing when it would touch one.
+ */
+async function moveHead(cwd: string, head: string, target: string, reflog: string): Promise<void> {
   await exec('git', ['read-tree', '-m', '-u', head, target], { cwd });
   try {
-    await exec('git', ['update-ref', '-m', `merge ${theirs}`, 'HEAD', target, head], { cwd });
+    await exec('git', ['update-ref', '-m', reflog, 'HEAD', target, head], { cwd });
   } catch (err) {
     // HEAD moved meanwhile: put the files back where it is.
     await exec('git', ['read-tree', '-m', '-u', target, head], { cwd }).catch(() => undefined);
@@ -135,31 +144,127 @@ export async function mergeWithoutStash(
   }
 }
 
+interface Replayed {
+  id: string;
+  parent: string;
+  tree: string;
+  /** GIT_AUTHOR_* for the replayed commit, so it keeps its author and date. */
+  author: { GIT_AUTHOR_NAME: string; GIT_AUTHOR_EMAIL: string; GIT_AUTHOR_DATE: string };
+  message: string;
+}
+
+const REPLAYED_FORMAT = ['%H', '%P', '%T', '%an', '%ae', '%ad', '%B'].join('%x00');
+const REPLAYED_FIELDS = 7;
+
 /**
- * Where HEAD is before a rebase, for `undoStoppedRebase`: the branch it is on,
- * or the commit when detached.
+ * The commits a rebase of `head` onto `onto` replays, oldest first, picked as
+ * `git rebase` picks them: no merge commits, and none whose change `onto`
+ * already has (a cherry-pick of it).
  */
-export async function rebaseStart(cwd: string): Promise<string> {
-  const branch = await currentBranch(cwd);
-  if (branch) return branch;
-  const head = await resolveCommit(cwd, 'HEAD');
-  if (!head) throw new Error('HEAD is not a commit');
-  return head;
+async function commitsToReplay(cwd: string, onto: string, head: string): Promise<Replayed[]> {
+  const { stdout } = await exec(
+    'git',
+    [
+      'log',
+      '--reverse',
+      '--topo-order',
+      '--no-merges',
+      '--right-only',
+      '--cherry-pick',
+      '--no-show-signature',
+      '-z',
+      '--date=raw',
+      `--format=${REPLAYED_FORMAT}`,
+      `${onto}...${head}`,
+      '--',
+    ],
+    { cwd, maxBuffer: MAX_OUTPUT },
+  );
+  // Fields end in NUL, and so does each commit's last.
+  const fields = stdout.split('\0');
+  const commits: Replayed[] = [];
+  for (let i = 0; i + REPLAYED_FIELDS < fields.length; i += REPLAYED_FIELDS) {
+    const [id, parent, tree, name, email, date, message] = fields.slice(i, i + REPLAYED_FIELDS);
+    if (!parent) throw new Error(`Cannot rebase ${id}: it has no parent commit to replay it from`);
+    commits.push({
+      id,
+      parent,
+      tree,
+      author: { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_AUTHOR_DATE: `@${date}` },
+      message,
+    });
+  }
+  return commits;
+}
+
+async function treeOf(cwd: string, commit: string): Promise<string> {
+  const { stdout } = await exec(
+    'git',
+    ['rev-parse', '--verify', '--end-of-options', `${commit}^{tree}`],
+    { cwd },
+  );
+  return stdout.trim();
+}
+
+async function commitTree(cwd: string, args: string[], env: Record<string, string>) {
+  const { stdout } = await exec('git', ['commit-tree', ...args], {
+    cwd,
+    env: { ...process.env, ...env },
+  });
+  return stdout.trim();
 }
 
 /**
- * Undo a rebase that stopped, in a worktree a Docker agent could write.
- * `git rebase --abort` would apply an autostash recorded in the worktree's git
- * dir, which a sub-task's agent can write, and applying one runs git inside
- * submodules. `--quit` keeps such a stash in the stash list instead, and a
- * forced checkout of `start` puts the branch's files back. When no rebase is
- * in progress nothing is touched, so uncommitted changes are never lost here.
+ * Replays `commit` onto `tip` as a cherry-pick would: its parent is the merge
+ * base. Null when the change is already in `tip`, as for a commit that
+ * becomes empty, which git drops; one that started empty is kept.
  */
-export async function undoStoppedRebase(cwd: string, start: string): Promise<void> {
-  try {
-    await exec('git', ['rebase', '--quit'], { cwd });
-  } catch {
-    return;
+async function replayCommit(
+  cwd: string,
+  commit: Replayed,
+  tip: string,
+  tipTree: string,
+): Promise<{ id: string; tree: string } | null> {
+  // merge-tree finds the merge base itself. A commit of the tip's files on
+  // the commit's parent makes that parent the base.
+  const { GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_AUTHOR_DATE } = commit.author;
+  const ours = await commitTree(
+    cwd,
+    [tipTree, '-p', commit.parent, '--no-gpg-sign', '-m', 'rebase'],
+    {
+      ...commit.author,
+      GIT_COMMITTER_NAME: GIT_AUTHOR_NAME,
+      GIT_COMMITTER_EMAIL: GIT_AUTHOR_EMAIL,
+      GIT_COMMITTER_DATE: GIT_AUTHOR_DATE,
+    },
+  );
+  const merged = await mergeTrees(cwd, ours, commit.id);
+  if (merged.kind === 'conflicts') throw new MergeConflictsError(merged.files);
+  if (merged.kind === 'unknown') throw new Error(`git merge-tree failed: ${merged.reason}`);
+  if (merged.tree === tipTree && commit.tree !== (await treeOf(cwd, commit.parent))) return null;
+  const id = await commitTree(cwd, [merged.tree, '-p', tip, '-m', commit.message], commit.author);
+  return { id, tree: merged.tree };
+}
+
+/**
+ * `git rebase onto`, for a worktree a Docker agent could write. `git rebase`
+ * writes its todo list to the worktree's git dir and reads it back to run it,
+ * and a sub-task's agent can write that git dir: an `exec` line it swapped in
+ * would run on the host. Here each commit is replayed in memory instead, each
+ * keeping its author, date and message, and the checkout then moves to the
+ * result as a fast-forward moves it. Conflicts throw `MergeConflictsError`
+ * and change nothing; so does any other failure before the checkout moves.
+ */
+export async function rebaseWithoutTodo(cwd: string, onto: string): Promise<void> {
+  const [head, ontoId] = await Promise.all([resolveCommit(cwd, 'HEAD'), resolveCommit(cwd, onto)]);
+  if (!head) throw new Error('HEAD is not a commit');
+  if (!ontoId) throw new Error(`${onto} is not a commit`);
+  if (await isAncestor(cwd, ontoId, head)) return; // Already up to date.
+  let tip = ontoId;
+  let tipTree = await treeOf(cwd, ontoId);
+  for (const commit of await commitsToReplay(cwd, ontoId, head)) {
+    const replayed = await replayCommit(cwd, commit, tip, tipTree);
+    if (replayed) ({ id: tip, tree: tipTree } = replayed);
   }
-  await exec('git', ['checkout', '-q', '-f', start], { cwd });
+  await moveHead(cwd, head, tip, `rebase onto ${onto}`);
 }
