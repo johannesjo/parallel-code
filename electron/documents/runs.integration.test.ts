@@ -237,6 +237,53 @@ describe('document workspace lifecycle', () => {
     }
   });
 
+  it('keeps the edit of an agent that crashed, but not as a finished proposal', async () => {
+    const crashRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-crash-'));
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-crash-bin-'));
+    try {
+      git(crashRoot, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(crashRoot, 'spec.md'), DOC);
+      git(crashRoot, 'add', '.');
+      git(crashRoot, 'commit', '-q', '-m', 'initial');
+      const command = path.join(binDir, 'agent.sh');
+      // Half an edit, then a crash: no result line, and a failing exit code.
+      fs.writeFileSync(
+        command,
+        [
+          '#!/bin/sh',
+          "sed -i.bak 's/Old goals text./Clearer go/' spec.md",
+          'rm spec.md.bak',
+          'exit 3',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const run = await dispatchDocumentRun(win, {
+        projectRoot: crashRoot,
+        documentPath: 'spec.md',
+        instruction: 'Sharpen the goals.',
+        scope: { wholeDocument: true },
+        candidates: [
+          {
+            id: 'c1',
+            label: 'A',
+            agentId: 'claude-code',
+            agentName: 'Test agent',
+            command,
+            isMain: false,
+          },
+        ],
+      });
+      const candidate = (await waitForRunFinish(run.id)).candidates[0];
+
+      expect(candidate.status).toBe('done');
+      expect(candidate.commitSha).toMatch(/^[0-9a-f]{40}$/);
+      expect(candidate.error).toMatch(/exited with code 3.*may be incomplete/);
+    } finally {
+      fs.rmSync(crashRoot, { recursive: true, force: true });
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+  });
+
   it('refuses a document worktree path that links back into the checkout', async () => {
     const linkedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-link-'));
     try {

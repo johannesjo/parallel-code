@@ -987,8 +987,12 @@ async function finalizeCandidate(
       throw new Error(`Proposal commit touched ${committed.join(', ')} instead of ${docPath}.`);
     }
     candidate.commitSha = (await git(worktreePath, ['rev-parse', 'HEAD'])).trim();
+    // Kept for review even when the agent stopped early, as a timed-out edit
+    // is; the error says so, rather than passing the edit off as finished.
     candidate.status = 'done';
     if (outcome.error) candidate.error = outcome.error;
+    else if (exitCode !== 0 && exitCode !== null)
+      candidate.error = `The agent exited with code ${exitCode} before it finished, so this proposal may be incomplete.`;
   } catch (err) {
     candidate.status = 'failed';
     candidate.error = errMessage(err);
