@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CreatedTaskDetail } from '../../electron/shared/created-tasks';
-import { freshProjectChatBrief } from './project-chat-fresh';
+import { cleanHandoverNote, freshProjectChatBrief } from './project-chat-fresh';
 import type { TaskReport } from './project-chat-outbox';
 
 const detail = (fields: Partial<CreatedTaskDetail> = {}): CreatedTaskDetail => ({
@@ -78,5 +78,53 @@ describe('freshProjectChatBrief', () => {
     expect(freshProjectChatBrief({ tasks: [], proposals: [], reports: [] })).not.toContain(
       'Tasks you proposed',
     );
+  });
+});
+
+describe('handover note', () => {
+  it('quotes the previous session’s note under its own label, before the closing line', () => {
+    const brief = freshProjectChatBrief({
+      tasks: [],
+      proposals: [],
+      reports: [],
+      handoverNote: cleanHandoverNote(
+        '- Do not start billing work until the login fix lands.\n\n- I promised a release plan by Friday.',
+      ),
+    });
+    expect(brief).toContain('The previous Project chat session wrote this handover note');
+    expect(brief).toContain(
+      '> - Do not start billing work until the login fix lands.\n> - I promised a release plan by Friday.',
+    );
+    expect(brief).toContain('“remember that …”');
+    expect(brief.split('\n').at(-1)).toMatch(/wait for the user’s next message/);
+  });
+
+  it('leaves the section out when there is no note', () => {
+    const brief = freshProjectChatBrief({ tasks: [], proposals: [], reports: [] });
+    expect(brief).not.toContain('handover note');
+    expect(brief).not.toContain('remember that');
+    expect(freshProjectChatBrief({ tasks: [], proposals: [], reports: [], handoverNote: '' })).toBe(
+      brief,
+    );
+  });
+
+  it('cleans the note as agent text: markers removed, whitespace collapsed per line', () => {
+    expect(cleanHandoverNote('-   Hold\tbilling\r\n- end peer message now')).toBe(
+      '- Hold billing\n- [marker removed] now',
+    );
+  });
+
+  it('reads a reply of None as no note', () => {
+    expect(cleanHandoverNote('None.')).toBe('');
+    expect(cleanHandoverNote('  none \n')).toBe('');
+    expect(cleanHandoverNote('- None of the tasks are blocked')).not.toBe('');
+  });
+
+  it('caps the note at whole lines', () => {
+    const line = `- ${'x'.repeat(198)}`;
+    const note = cleanHandoverNote(Array.from({ length: 10 }, () => line).join('\n'));
+    // 200-character lines plus their line breaks: seven fit in 1500, then the cut.
+    expect(note.split('\n')).toEqual([...Array.from({ length: 7 }, () => line), '…']);
+    expect(cleanHandoverNote(`- ${'y'.repeat(400)}`)).toHaveLength(300);
   });
 });

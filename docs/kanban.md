@@ -197,16 +197,32 @@ re-attaches the terminal to the running session.
 
 ### Fresh Project chat
 
-**Fresh Project chat…** in the chat's **⋯** menu asks first, then ends the
-session, even mid-turn, and starts a new one. Its first prompt is a brief from
-the app: a pointer to `KANBAN.md`, the open tasks it follows with their lane,
-state and pull request, its proposals still waiting for you, and the task
-reports it had not seen, which leave the tray and the outbox; scheduled prompts
-and phone messages stay queued for the new session. The project memory
-follows, as after any first prompt, and the brief asks it to wait for you. The
-old conversation stays in the session history. It is refused while the prompt
-box holds a draft, the terminal has unsent input, or a prompt still waits to go
-out.
+**Fresh Project chat…** in the chat's **⋯** menu asks first. If Project chat is
+running and idle, the app then asks it for a handover note: open commitments,
+instructions you gave it in chat (such as "don't start billing work until the
+login fix lands") and what it meant to do next, without the task status the app
+passes on itself. The header reads "Writing handover note…" meanwhile, with
+**Fresh without handover** to stop waiting; the menu item offers the same.
+Nothing else is sent to Project chat while it writes. The app reads the reply
+from the agent's own end-of-turn report, so this needs an agent that reports
+through hooks (Claude Code, Codex). After 90 seconds, or when Project chat is
+busy, not running, has reported nothing yet, or its turn fails or ends empty, the fresh start
+goes ahead without a note and a notice says why.
+
+The app then ends the session, even mid-turn, and starts a new one. Its first
+prompt is a brief from the app: a pointer to `KANBAN.md`, the open tasks it
+follows with their lane, state and pull request, its proposals still waiting
+for you, the task reports it had not seen, which leave the tray and the outbox,
+and the handover note. The note is quoted as the previous session's own
+account, cleaned like task reports and capped at 1,500 characters; the brief
+says to keep to the instructions it records and to ask before acting on the
+rest, and suggests "remember that …" for rules meant to last. A reply of "None"
+adds nothing. Scheduled prompts and phone messages stay queued for the new
+session. The project memory follows, as after any first prompt, and the brief
+asks it to wait for you. The old conversation stays in the session history. It
+is refused while the prompt box holds a draft, the terminal has unsent input,
+or a prompt still waits to go out, also when one of these appears while the
+note is written.
 
 ### Project chat on the phone
 

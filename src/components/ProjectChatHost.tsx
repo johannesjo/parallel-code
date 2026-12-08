@@ -11,7 +11,8 @@ import {
 import type { Project } from '../store/types';
 import { AgentPaneFallback, GitHubAgentPane, type AgentPaneState } from './GitHubAgentPane';
 import { HiddenAgentPane } from './HiddenAgentPane';
-import { ProjectChatMenu } from './ProjectChatMenu';
+import { ProjectChatHandoverStatus, ProjectChatMenu } from './ProjectChatMenu';
+import { writingHandover } from '../store/project-chat-fresh-handover';
 import { ProjectChatTray } from './ProjectChatTray';
 
 /**
@@ -83,7 +84,17 @@ export function ProjectChatPane(props: {
       title="Project chat"
       actions={<ProjectChatMenu project={props.project} />}
       body={<ProjectChatSlot projectId={projectId} />}
-      hint={props.hint}
+      hint={
+        // Stacked over the hidden hint, so the header keeps its height.
+        <span class="project-chat-hint">
+          <span style={{ visibility: writingHandover(projectId) ? 'hidden' : 'visible' }}>
+            {props.hint}
+          </span>
+          <Show when={writingHandover(projectId)}>
+            <ProjectChatHandoverStatus projectId={projectId} />
+          </Show>
+        </span>
+      }
     />
   );
 }

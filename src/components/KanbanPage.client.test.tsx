@@ -12,7 +12,8 @@ import { setPrefillPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
 import { confirm } from '../lib/dialog';
 import { showNotification } from '../store/notification';
-import { freshProjectChatBlocker, startFreshProjectChat } from '../store/project-chat-fresh';
+import { freshProjectChatBlocker } from '../store/project-chat-fresh';
+import { startFreshProjectChatWithHandover } from '../store/project-chat-fresh-handover';
 
 const disk = vi.hoisted(() => ({ text: null as string | null }));
 
@@ -67,7 +68,11 @@ vi.mock('../store/notification', () => ({
 vi.mock('../lib/dialog', () => ({ confirm: vi.fn(async () => true) }));
 vi.mock('../store/project-chat-fresh', () => ({
   freshProjectChatBlocker: vi.fn(() => null),
-  startFreshProjectChat: vi.fn(() => null),
+}));
+vi.mock('../store/project-chat-fresh-handover', () => ({
+  startFreshProjectChatWithHandover: vi.fn(async () => ({ refused: null })),
+  writingHandover: () => false,
+  skipHandover: vi.fn(),
 }));
 vi.mock('../store/keybindings', () => ({ shortcutHint: () => '' }));
 vi.mock('../store/focused-panel', () => ({
@@ -704,9 +709,17 @@ describe('KanbanPage', () => {
     vi.mocked(confirm).mockResolvedValueOnce(false);
     await freshProjectChat();
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(startFreshProjectChat).not.toHaveBeenCalled();
+    expect(startFreshProjectChatWithHandover).not.toHaveBeenCalled();
+    vi.mocked(startFreshProjectChatWithHandover).mockResolvedValueOnce({
+      refused: null,
+      withoutNote: 'Project chat is working',
+    });
     await freshProjectChat();
-    expect(startFreshProjectChat).toHaveBeenCalledWith('p1');
+    expect(startFreshProjectChatWithHandover).toHaveBeenCalledWith('p1');
+    // Started anyway, so a quiet notice, not an error.
+    expect(showNotification).toHaveBeenCalledWith(
+      'Started fresh without a handover note: Project chat is working.',
+    );
   });
 
   it('says why Project chat cannot start fresh, without asking first', async () => {
@@ -716,7 +729,7 @@ describe('KanbanPage', () => {
     );
     await freshProjectChat();
     expect(confirm).not.toHaveBeenCalled();
-    expect(startFreshProjectChat).not.toHaveBeenCalled();
+    expect(startFreshProjectChatWithHandover).not.toHaveBeenCalled();
     expect(showNotification).toHaveBeenCalledWith(
       expect.stringContaining('prompt box'),
       expect.objectContaining({ durationMs: 8000 }),

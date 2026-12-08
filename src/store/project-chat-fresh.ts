@@ -6,7 +6,7 @@ import { batch } from 'solid-js';
 import { produce } from 'solid-js/store';
 import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { UNSENT_TERMINAL_INPUT } from '../lib/plan-handoff';
-import { freshProjectChatBrief } from '../lib/project-chat-fresh';
+import { cleanHandoverNote, freshProjectChatBrief } from '../lib/project-chat-fresh';
 import { mergeReports } from '../lib/project-chat-outbox';
 import { isAgentChat } from './agent-chat';
 import { restartAgent } from './agents';
@@ -40,9 +40,10 @@ export function freshProjectChatBlocker(projectId: string): string | null {
 /**
  * Restarts Project chat without its conversation; the brief is the new
  * session's first prompt. Reports it had not seen go into the brief instead
- * of waiting. Returns why nothing happened, or null once it is restarting.
+ * of waiting, as does the old session's handover note when it wrote one.
+ * Returns why nothing happened, or null once it is restarting.
  */
-export function startFreshProjectChat(projectId: string): string | null {
+export function startFreshProjectChat(projectId: string, handoverNote?: string): string | null {
   const blocked = freshProjectChatBlocker(projectId);
   if (blocked) return blocked;
   const taskId = kanbanAgentTaskId(projectId);
@@ -69,6 +70,7 @@ export function startFreshProjectChat(projectId: string): string | null {
         ...(card !== undefined && { card }),
       })),
       reports,
+      handoverNote: handoverNote && cleanHandoverNote(handoverNote),
     });
     // One update: the prompt box's auto-send must first see the brief on the
     // new launch, never on the session that is about to be stopped.
