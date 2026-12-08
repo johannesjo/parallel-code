@@ -226,6 +226,27 @@ describe('matchTerminalPaths', () => {
       { index: 5, text: 'file:///home/a/.tmp/index.html' },
     ]);
   });
+
+  it('starts a path right after the line suffix of the one before it', () => {
+    expect(matchTerminalPaths('x/y.md:3:4-x/z.md')).toEqual([
+      { index: 0, text: 'x/y.md:3:4' },
+      { index: 11, text: 'x/z.md' },
+    ]);
+    expect(matchTerminalPaths('a/b.ts:12x/c.ts')).toEqual([
+      { index: 0, text: 'a/b.ts:12' },
+      { index: 9, text: 'x/c.ts' },
+    ]);
+  });
+
+  // The pattern was once retried from every letter of a long word, and the
+  // trailing punctuation from every dot of a long run: seconds for such a line.
+  it('scans a very long line in linear time', { timeout: 10_000 }, () => {
+    const word = 'a'.repeat(200_000);
+    expect(matchTerminalPaths(`${word} src/a.ts`)).toEqual([{ index: 200_001, text: 'src/a.ts' }]);
+    expect(matchTerminalPaths(`see ${word}-${word}`)).toEqual([]);
+    const dots = '.'.repeat(200_000);
+    expect(matchTerminalPaths(`/${dots}a`)).toEqual([{ index: 0, text: `/${dots}a` }]);
+  });
 });
 
 describe('matchBareFileNames', () => {
@@ -387,6 +408,21 @@ describe('computeTerminalLinks', () => {
       20,
     );
     expect(computeTerminalLinks(buffer, 2).map((l) => l.text)).toEqual(['notes.md']);
+  });
+
+  // Hovering a line soft-wrapped over many rows, or the row below it, once
+  // rescanned the rows read around it from every character.
+  it('reads a line soft-wrapped over many rows in linear time', { timeout: 10_000 }, () => {
+    const cols = 4000;
+    const text = `${'a'.repeat(cols * 60)} out/`;
+    const rows = [];
+    for (let i = 0; i < text.length; i += cols) {
+      rows.push({ text: text.slice(i, i + cols), wrapped: i > 0 });
+    }
+    rows.push({ text: 'notes.md here' });
+    const buffer = makeBuffer(rows, cols);
+    expect(computeTerminalLinks(buffer, 0)).toEqual([]);
+    expect(computeTerminalLinks(buffer, rows.length - 1).map((l) => l.text)).toEqual(['notes.md']);
   });
 
   it('keeps a URL ending in a slash apart from the next row', () => {

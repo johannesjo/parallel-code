@@ -70,8 +70,11 @@ export interface TerminalLink {
 // relative with a slash. Supports @scoped packages and line:col suffixes like foo.ts:42:10.
 // A file:// prefix belongs to the link; without it the match would start at the
 // slashes and leave "file:" unclickable.
+// A bare relative path is tried only where a word starts, not after a letter,
+// digit, @ or dot (even across / and -), or right after a :line suffix. Tried at
+// every letter, it rescanned a long word from each one: seconds for one line.
 const PATH_REGEX =
-  /(?:(?:file:\/\/(?=\/))?~?\/[\w@./-]+|\.{1,2}\/[\w@./-]+|[\w@.][\w@./-]*\/[\w@./-]+)(?::\d+(?::\d+)?)?/g;
+  /(?:(?:file:\/\/(?=\/))?~?\/[\w@./-]+|\.{1,2}\/[\w@./-]+|(?=[\w@.])(?:(?<![\w@.][/-]*)|(?!\d)(?<=:\d+)|(?<=:\d+[/-]+))[\w@.][\w@./-]*\/[\w@./-]+)(?::\d+(?::\d+)?)?/g;
 
 /** Find file-path matches within a single (already-joined) line of text. */
 export function matchTerminalPaths(line: string): PathMatch[] {
@@ -79,8 +82,9 @@ export function matchTerminalPaths(line: string): PathMatch[] {
   PATH_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = PATH_REGEX.exec(line)) !== null) {
-    // Strip trailing punctuation that's not part of the path.
-    const text = match[0].replace(/[.,;:!?)]+$/, '');
+    // Strip trailing punctuation that's not part of the path, trying only where a
+    // run of it starts so that a long run of dots stays linear.
+    const text = match[0].replace(/(?<![.,;:!?)])[.,;:!?)]+$/, '');
     if (!text) continue;
     // Must contain a dot (file extension) to avoid matching plain directories.
     if (!text.includes('.')) continue;
