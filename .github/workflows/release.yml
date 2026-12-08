@@ -15,6 +15,8 @@ jobs:
       release_id: ${{ steps.create.outputs.id }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - name: Create draft release
         id: create
@@ -28,6 +30,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
@@ -46,11 +50,25 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
           cache: npm
+
+      # Install before the signing certificate and notarization key below reach
+      # the runner, so no dependency's install script runs while they are there.
+      # A step that runs dependency code without needing them belongs up here too.
+      - run: npm ci
+
+      # npm installs only the runner's own voice engine binary; the universal
+      # app needs the Intel one too.
+      - name: Add both Mac voice engine binaries
+        run: |
+          v=$(node -p "require('./package.json').dependencies['sherpa-onnx-node']")
+          npm install --no-save --force --ignore-scripts "sherpa-onnx-darwin-x64@$v" "sherpa-onnx-darwin-arm64@$v"
 
       - name: Import code signing certificate
         env:
@@ -81,15 +99,6 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/private_keys"
           echo -n "$APPLE_API_KEY_B64" | base64 --decode > "$RUNNER_TEMP/private_keys/AuthKey.p8"
-
-      - run: npm ci
-
-      # npm installs only the runner's own voice engine binary; the universal
-      # app needs the Intel one too.
-      - name: Add both Mac voice engine binaries
-        run: |
-          v=$(node -p "require('./package.json').dependencies['sherpa-onnx-node']")
-          npm install --no-save --force --ignore-scripts "sherpa-onnx-darwin-x64@$v" "sherpa-onnx-darwin-arm64@$v"
 
       - name: Build, sign, and publish
         env:
@@ -137,6 +146,8 @@ jobs:
         run: git config --global core.autocrlf false
 
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
