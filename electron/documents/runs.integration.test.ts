@@ -179,6 +179,64 @@ describe('document workspace lifecycle', () => {
     }
   });
 
+  it('accepts a proposal over a moved base while the user has a new file staged', async () => {
+    const stagedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-staged-'));
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-staged-bin-'));
+    try {
+      git(stagedRoot, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(stagedRoot, 'spec.md'), DOC);
+      git(stagedRoot, 'add', '.');
+      git(stagedRoot, 'commit', '-q', '-m', 'initial');
+      const command = path.join(binDir, 'agent.sh');
+      fs.writeFileSync(
+        command,
+        [
+          '#!/bin/sh',
+          "sed -i.bak 's/Old goals text./Clearer goals./' spec.md",
+          'rm spec.md.bak',
+          `printf '%s\\n' '{"type":"result","subtype":"success","result":"Revised the goals."}'`,
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const run = await dispatchDocumentRun(win, {
+        projectRoot: stagedRoot,
+        documentPath: 'spec.md',
+        instruction: 'Sharpen the goals.',
+        scope: { wholeDocument: true },
+        candidates: [
+          {
+            id: 'c1',
+            label: 'A',
+            agentId: 'claude-code',
+            agentName: 'Test agent',
+            command,
+            isMain: false,
+          },
+        ],
+      });
+      await waitForRunFinish(run.id);
+      // Meanwhile the base moves on, and the user stages a new file of their
+      // own, which the app's commits leave out.
+      fs.writeFileSync(path.join(stagedRoot, 'other.md'), 'other\n');
+      git(stagedRoot, 'add', 'other.md');
+      git(stagedRoot, 'commit', '-q', '-m', 'unrelated');
+      fs.writeFileSync(path.join(stagedRoot, 'draft.md'), 'draft\n');
+      git(stagedRoot, 'add', 'draft.md');
+
+      await acceptDocumentCandidate(stagedRoot, run.id, 'c1');
+
+      expect(fs.readFileSync(path.join(stagedRoot, 'spec.md'), 'utf8')).toBe(
+        DOC.replace('Old goals text.', 'Clearer goals.'),
+      );
+      expect(git(stagedRoot, 'show', '--name-only', '--format=', 'HEAD')).not.toContain('draft.md');
+      expect(git(stagedRoot, 'status', '--porcelain').trim()).toBe('A  draft.md');
+      expect(listDocumentRuns(stagedRoot).find((r) => r.id === run.id)?.status).toBe('accepted');
+    } finally {
+      fs.rmSync(stagedRoot, { recursive: true, force: true });
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+  });
+
   it('refuses a document worktree path that links back into the checkout', async () => {
     const linkedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-link-'));
     try {

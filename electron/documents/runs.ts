@@ -24,6 +24,7 @@ import {
 } from '../ipc/git.js';
 import { parseWorktreeList, safeRealpath } from '../ipc/git-worktree.js';
 import { plainPatchArgs } from '../ipc/git-exec.js';
+import { mergeTrees } from '../ipc/git-merge-tree.js';
 import { git, gitCommit, gitOk } from './git.js';
 import { buildHeadlessLaunch, createHeadlessParser } from './agents.js';
 import { buildDocumentPrompt, parseDocumentRationale, type MergeCandidateInput } from './prompt.js';
@@ -1491,9 +1492,19 @@ export async function acceptDocumentCandidate(
       readRewritableText(target);
       atomicWriteFileSync(target, partial.content);
     } else if (head !== run.baseSha) {
-      // The base moved: a three-way squash merge either applies cleanly or
-      // the proposal is stale. Never leave a half-merged tree behind.
-      const ok = await gitOk(projectRoot, ['merge', '--squash', '-q', candidate.commitSha]);
+      // The base moved: a three-way merge either applies cleanly or the
+      // proposal is stale. Never leave a half-merged tree behind. Merging in
+      // memory first keeps a change the user staged by hand from blocking it:
+      // `git merge` refuses to start over any staged change at all.
+      const merged = await mergeTrees(projectRoot, head ?? 'HEAD', candidate.commitSha);
+      const ok =
+        merged.kind === 'unknown'
+          ? // git before 2.38 cannot merge in memory.
+            await gitOk(projectRoot, ['merge', '--squash', '-q', candidate.commitSha])
+          : merged.kind === 'clean' &&
+            // An edit landing meanwhile stays, as with the merge.
+            (await gitOk(projectRoot, ['diff', '--quiet', 'HEAD', '--', run.documentPath])) &&
+            (await gitOk(projectRoot, ['checkout', '-q', merged.tree, '--', run.documentPath]));
       if (!ok) {
         // A merge that refused to start touched nothing, so an edit landing
         // meanwhile stays; a conflicting one left the document half-merged.
