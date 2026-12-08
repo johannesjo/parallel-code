@@ -161,7 +161,10 @@ jobs:
 
       - run: npm ci
 
+      # Keeps the runAsNode fuse on (electronFuses in package.json turns it off):
+      # node-pty's ConPTY kill() lists a closed terminal's processes with
+      # child_process.fork(), which needs it.
       - name: Build and publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npm run build -- --publish always
+        run: npm run build -- --publish always --config.electronFuses.runAsNode

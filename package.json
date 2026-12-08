@@ -136,6 +136,11 @@
     "appId": "com.parallel-code.app",
     "productName": "Parallel Code",
     "afterPack": "./scripts/after-pack.cjs",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeCliInspectArguments": false,
+      "resetAdHocDarwinSignature": true
+    },
     "directories": {
       "buildResources": "build",
       "output": "release"
