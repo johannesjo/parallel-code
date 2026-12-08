@@ -37,7 +37,9 @@
           "label": "CI failed",
           "kind": "failed",
           "babysit": true
-        }
+        },
+        "projectChat": "project-1",
+        "waiting": 2
       }
     ]
   },

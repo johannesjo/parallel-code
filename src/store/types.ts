@@ -1,5 +1,7 @@
 import type { PrBabysit } from '../lib/pr-babysit';
 import type { ProjectIconId } from '../lib/project-icon';
+import type { ProjectChatSettings } from '../lib/project-chat';
+import type { ProjectChatOutboxItem, StagedTaskReports } from '../lib/project-chat-outbox';
 import type { ProjectSchedule } from '../lib/schedules';
 import type { TeleportTarget } from '../lib/claude-session-url';
 import type {
@@ -208,6 +210,12 @@ export interface Project {
   documentTerminalAgentId?: string;
   /** False: new tasks' first prompts leave out the project memory. Unset means on. */
   memoryInPrompts?: boolean;
+  /** Project chat (the Plan page's coordinator); unset when every choice is the default. */
+  projectChat?: ProjectChatSettings;
+  /** What waits until Project chat can take it, oldest first. */
+  projectChatOutbox?: ProjectChatOutboxItem[];
+  /** A task report batch waiting for the user above Project chat's prompt box. */
+  projectChatReports?: StagedTaskReports;
   /** Recurring prompts that start a task. App state, for the same reason as `verifyCommand`. */
   schedules?: ProjectSchedule[];
   /** Super Productivity project that tasks of this project are tracked in. */
@@ -221,8 +229,9 @@ export interface Project {
 export interface KanbanNewTaskSource {
   projectId: string;
   title: string;
-  column: string;
-  ref: { column: number; card: number };
+  /** Where the card was when the task was started there; an agent names a card by title only. */
+  column?: string;
+  ref?: { column: number; card: number };
 }
 
 /** A Super Productivity task the New Task form was opened from. */
@@ -463,6 +472,9 @@ export interface Task {
    *  creator's cap, and the project coordinator (the Plan page's agent) follows up
    *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
   createdByTaskId?: string;
+  /** The project's Project chat (the Plan page's agent), which the user handed this
+   *  task to: it follows up on it as on the tasks it created, outside their cap. */
+  handedToTaskId?: string;
   /** The project schedule that started this task; see src/store/schedules.ts. */
   scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';
@@ -613,6 +625,9 @@ export interface PersistedTask {
    *  creator's cap, and the project coordinator (the Plan page's agent) follows up
    *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
   createdByTaskId?: string;
+  /** The project's Project chat (the Plan page's agent), which the user handed this
+   *  task to: it follows up on it as on the tasks it created, outside their cap. */
+  handedToTaskId?: string;
   /** The project schedule that started this task; see src/store/schedules.ts. */
   scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';

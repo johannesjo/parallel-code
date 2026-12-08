@@ -124,6 +124,7 @@
   "Remote_SendFixCiPromptRequest": "remote_send_fix_ci_prompt_request",
   "Remote_GetCloudHandoffRequest": "remote_get_cloud_handoff_request",
   "Remote_StartCloudHandoffRequest": "remote_start_cloud_handoff_request",
+  "Remote_SendProjectChatRequest": "remote_send_project_chat_request",
   "Remote_UpdateTaskStatus": "remote_update_task_status",
   "Remote_RendererReply": "remote_renderer_reply",
   "PlanContent": "plan_content",
@@ -297,6 +298,8 @@
   "MemoryChanged": "memory_changed",
   "MCP_MemoryContextRequest": "mcp_memory_context_request",
   "MCP_CreatedTasksRequest": "mcp_created_tasks_request",
+  "MCP_TaskProposalRequest": "mcp_task_proposal_request",
+  "MCP_MergeImpactRequest": "mcp_merge_impact_request",
   "MCP_ConsultContextRequest": "mcp_consult_context_request",
   "ConsultRequest": "consult_request",
   "ConsultChanged": "consult_changed"

@@ -6,6 +6,7 @@ import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { store, setStore } from './core';
 import type { Project, Task } from './types';
+import type { ProjectDelegationPolicy } from '../../electron/shared/delegation-types';
 import { normalizeBranchPattern } from '../../electron/shared/branch-name';
 import { sanitizeProjectIcon } from '../lib/project-icon';
 import { projectHiddenAgentTaskIds } from '../documents/task-id';
@@ -508,15 +509,30 @@ export function isPlannableProject(projectId: string | null): boolean {
   return !!project && !isDocumentProject(project) && !isProjectMissing(project.id);
 }
 
+/**
+ * What the main process enforces for a project's agents. A push replaces the
+ * whole policy there, so every push sends all of it.
+ */
+export function delegationPolicy(project: Project): ProjectDelegationPolicy {
+  return {
+    projectId: project.id,
+    projectName: project.name,
+    allowPeerAccess: project.allowPeerAccess === true,
+    confirmTasks: project.projectChat?.confirmTasks === true,
+  };
+}
+
 /** Peer permission changes take effect in the main process before the UI reports success. */
 export async function updateProjectCoordination(
   projectId: string,
   allowPeerAccess: boolean,
 ): Promise<void> {
-  const projectName = store.projects.find((p) => p.id === projectId)?.name ?? projectId;
+  const project = store.projects.find((p) => p.id === projectId);
   await delegationRequest({
     action: 'projectPolicy',
-    policy: { projectId, projectName, allowPeerAccess },
+    policy: project
+      ? { ...delegationPolicy(project), allowPeerAccess }
+      : { projectId, projectName: projectId, allowPeerAccess },
   });
   updateProject(projectId, { allowPeerAccess });
 }

@@ -51,6 +51,7 @@ import {
   setTaskTerminalInputPendingFromQuestion,
 } from '../store/tasks';
 import { taskUsesAgentChat } from '../store/agent-chat';
+import { rememberFromPrompt } from '../store/memory';
 import { isLandedTaskState } from '../store/landing';
 import { processAutoFireTick } from './autofire-tick';
 import { ArrowUpIcon } from './icons';
@@ -947,6 +948,8 @@ export function PromptInput(props: PromptInputProps) {
       // Snapshot tail before send for verification comparison.
       const preSendTail = getAgentOutputTail(props.agentId);
       await sendPrompt(taskId, agentId, val, { stopOnQuestion: true });
+      // Only what the user sends by hand: "remember that…" also saves a note.
+      if (mode === 'manual') void rememberFromPrompt(taskId, val);
 
       if (mode === 'auto') {
         cleanupAttempt?.();

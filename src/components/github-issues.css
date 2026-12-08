@@ -596,7 +596,33 @@
 .github-agent-title {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 4px;
+}
+.github-agent-title > strong {
+  flex: 1;
+  min-width: 0;
+}
+.github-agent-menu {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.github-agent-menu:hover,
+.github-agent-menu[aria-expanded='true'] {
+  color: var(--fg);
+  background: var(--bg-elevated);
+}
+.github-agent-menu:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .github-agent .github-agent-close {
   display: none;

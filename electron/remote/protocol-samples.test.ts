@@ -43,6 +43,8 @@ const agent: Required<RemoteAgent> = {
   ci: 'failure',
   lane: 'needs',
   pr,
+  projectChat: 'project-1',
+  waiting: 2,
 };
 
 const approval: Required<ChatRequest> = {

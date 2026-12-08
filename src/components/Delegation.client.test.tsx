@@ -704,6 +704,41 @@ it('confirms a delivered handoff briefly instead of keeping it', async () => {
   vi.useRealTimers();
 });
 
+it('lets the user take back a task they handed to Project chat', async () => {
+  setStore('tasks', 'parent', 'handedToTaskId', 'kanban-agent-project');
+  vi.mocked(invoke).mockImplementation(async (_channel, args) => {
+    if (args?.action === 'state') return state;
+    return {};
+  });
+  const section = () => document.querySelector('.delegation-coordinator');
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await Promise.resolve();
+  expect(section()?.textContent).toContain(
+    'You handed this task to Project chat and may send it follow-up messages.',
+  );
+  expect(button('Stop coordinator messages')).toBeTruthy();
+  button('Take back')?.click();
+  await vi.waitFor(() => expect(store.tasks.parent?.handedToTaskId).toBeUndefined());
+  expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+    action: 'handOver',
+    taskId: 'parent',
+    to: null,
+  });
+  // Followed no more, so the section goes with it.
+  expect(section()).toBeNull();
+});
+
+it('offers no Take back for a task Project chat started itself', async () => {
+  setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  vi.mocked(invoke).mockImplementation(async (_channel, args) =>
+    args?.action === 'state' ? state : {},
+  );
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await Promise.resolve();
+  expect(button('Stop coordinator messages')).toBeTruthy();
+  expect(button('Take back')).toBeFalsy();
+});
+
 it('lets the user stop and allow Project chat messages to a task it started', async () => {
   setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
   vi.mocked(invoke).mockImplementation(async (_channel, args) => {

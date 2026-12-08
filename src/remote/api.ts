@@ -2,7 +2,10 @@
 // these cover the request/response actions: pairing, task creation, and
 // reading/saving task notes.
 
-import type { RemoteCloudHandoff } from '../../electron/remote/protocol';
+import type {
+  RemoteCloudHandoff,
+  RemoteProjectChatSendResult,
+} from '../../electron/remote/protocol';
 import { getToken, getPairedToken } from './auth';
 
 export class ApiError extends Error {
@@ -86,6 +89,23 @@ export async function createTask(input: {
     token,
   });
   return r.taskId;
+}
+
+/**
+ * Hand a message to a project's Project chat, which the desktop sends when
+ * Project chat can take it. Requires a paired token.
+ */
+export function sendProjectChatMessage(
+  projectId: string,
+  text: string,
+): Promise<RemoteProjectChatSendResult> {
+  const token = getPairedToken();
+  if (!token) throw new ApiError('Not paired', 401);
+  return request<RemoteProjectChatSendResult>('/api/mobile/project-chat', {
+    method: 'POST',
+    body: { projectId, text },
+    token,
+  });
 }
 
 /** Fetch the notes for a task. Works with the base connection token. */

@@ -79,7 +79,10 @@ export function registerProjectDataHandlers(
     const change = parseMemoryChange(args.change);
     // Only what becomes active, or is confirmed, records the base head.
     const commit =
-      change.action === 'add' || change.action === 'accept' || change.action === 'reconfirm'
+      change.action === 'add' ||
+      change.action === 'accept' ||
+      change.action === 'restore' ||
+      change.action === 'reconfirm'
         ? await memoryBaseHead(context)
         : undefined;
     const entry = await changeMemory(

@@ -14,6 +14,16 @@ import { taskLinkedPrUrl } from '../store/task-prs';
 import { laterMenuItems } from './task-later-menu';
 import { CloudHandoffDialog } from './CloudHandoffDialog';
 import { claudeAiActions } from './claude-ai-actions';
+import { confirm } from '../lib/dialog';
+import { errMessage } from '../lib/log';
+import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { openProjectChat } from '../store/project-chat';
+import {
+  handOverBlocker,
+  handTaskToProjectChat,
+  handedToProjectChat,
+  takeTaskBack,
+} from '../store/project-chat-handover';
 
 interface TaskMenuActions {
   /** Shows the task where it was right-clicked; Finish runs in the task's panel, so it opens it first. */
@@ -66,6 +76,57 @@ function endMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
   ];
 }
 
+/** Hands the task over once the user agrees, asking first for one that skips permission prompts. */
+async function handOver(task: Task): Promise<void> {
+  if (
+    task.skipPermissions &&
+    !(await confirm(
+      `“${task.name}” runs without permission prompts. Project chat will be able to send it prompts, and its agent will act on them without asking you.`,
+      { title: 'Hand to Project chat?', okLabel: 'Hand over' },
+    ))
+  )
+    return;
+  try {
+    await handTaskToProjectChat(task.id);
+    showNotification('Project chat follows this task now.', {
+      action: { label: 'Open Project chat', run: () => openProjectChat(task.projectId) },
+    });
+  } catch (error) {
+    showNotification(`Could not hand the task over: ${errMessage(error)}`, {
+      durationMs: NOTIFICATION_ERROR_MS,
+    });
+  }
+}
+
+function takeBack(task: Task): void {
+  takeTaskBack(task.id).catch((error: unknown) =>
+    showNotification(`Could not take the task back: ${errMessage(error)}`, {
+      durationMs: NOTIFICATION_ERROR_MS,
+    }),
+  );
+}
+
+/** Project chat follows up on a handed task as on the ones it started, until it is taken back. */
+function projectChatMenuItems(task: Task): MoreMenuItem[] {
+  if (handedToProjectChat(task))
+    return [
+      {
+        label: 'Take back from Project chat',
+        title: 'Project chat stops following this task; messages it queued for it are dropped.',
+        run: () => takeBack(task),
+      },
+    ];
+  if (handOverBlocker(task)) return [];
+  return [
+    {
+      label: 'Hand to Project chat',
+      title:
+        'Project chat follows up on it as on the tasks it started: it gets reports on it and may send it prompts.',
+      run: () => void handOver(task),
+    },
+  ];
+}
+
 function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
   const otherSide = actions.openOnOtherSide;
   // The PR the card links, which may be one in a nested repository.
@@ -101,6 +162,7 @@ function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
   return [
     ...opens,
     ...claudeAiActions(task, actions, 'task').map((action) => ({ ...action, icon: action.icon() })),
+    ...projectChatMenuItems(task),
     ...setAside,
     ...endMenuItems(task, actions),
   ];

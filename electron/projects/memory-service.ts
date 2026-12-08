@@ -80,7 +80,8 @@ export async function memoryForFirstPrompt(
   });
   try {
     const { entries } = await Promise.race([servedMemory(root(), context), late]);
-    return memoryPromptBlock(entries);
+    // Tasks the main process starts always get the app's MCP tools, memory_read included.
+    return memoryPromptBlock(entries, { tools: true });
   } catch (err) {
     logWarn('memory', 'Sent the first prompt without project memory', {
       projectId: context.projectId,

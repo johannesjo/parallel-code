@@ -1,6 +1,8 @@
 import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktree-includes';
 import { sanitizeRunCommands } from '../lib/run-commands';
 import { restoreSchedules } from '../lib/schedules';
+import { restoreProjectChatSettings } from '../lib/project-chat';
+import { restoreProjectChatOutbox, restoreStagedReports } from '../lib/project-chat-outbox';
 import { isPortBase } from '../lib/task-ports';
 import { isClaudeSessionId } from '../lib/claude-session-url';
 import { parseCompletionRecord } from '../../electron/shared/completion-report';
@@ -40,6 +42,7 @@ import { store, setStore } from './core';
 import { startRemoteAccess } from './remote';
 import { effectiveAgentId } from './agent-select';
 import {
+  delegationPolicy,
   randomPastelColor,
   sortProjects,
   syncProjectAgentEnv,
@@ -518,6 +521,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     maxConcurrentTasks: task.maxConcurrentTasks,
     coordinatedBy: task.coordinatedBy,
     createdByTaskId: task.createdByTaskId,
+    handedToTaskId: task.handedToTaskId,
     scheduleId: task.scheduleId,
     controlledBy: task.controlledBy,
     mcpConfigPath: task.mcpConfigPath,
@@ -984,6 +988,9 @@ export async function loadState(): Promise<void> {
     p.quickEditSource = typeof p.quickEditSource === 'string' ? p.quickEditSource : undefined;
     p.evidenceChecks = parseProjectChecks(p.evidenceChecks);
     p.schedules = restoreSchedules(p.schedules);
+    p.projectChat = restoreProjectChatSettings(p.projectChat);
+    p.projectChatOutbox = restoreProjectChatOutbox(p.projectChatOutbox);
+    p.projectChatReports = restoreStagedReports(p.projectChatReports);
     p.agentEnv = sanitizeEnvVars(p.agentEnv);
     p.worktreeSetupScript = sanitizeWorktreeScript(p.worktreeSetupScript);
     p.worktreeTeardownScript = sanitizeWorktreeScript(p.worktreeTeardownScript);
@@ -1057,11 +1064,7 @@ export async function loadState(): Promise<void> {
   for (const project of projects) {
     await delegationRequest({
       action: 'projectPolicy',
-      policy: {
-        projectId: project.id,
-        projectName: project.name,
-        allowPeerAccess: project.allowPeerAccess === true,
-      },
+      policy: delegationPolicy(project),
     }).catch((error: unknown) => console.warn('Could not restore project permissions:', error));
     // Before store insertion too: terminals spawn as soon as their tasks mount.
     await syncProjectAgentEnv(project.id, project.agentEnv);
@@ -1083,6 +1086,7 @@ export async function loadState(): Promise<void> {
   // refuses a malformed creator outright, which would cost the task its tools.
   for (const task of Object.values(raw.tasks)) {
     task.createdByTaskId = restoredTaskRef(task.createdByTaskId);
+    task.handedToTaskId = restoredTaskRef(task.handedToTaskId);
     task.scheduleId = restoredTaskRef(task.scheduleId);
   }
   const authorityErrors = new Map<string, string>();
@@ -1505,6 +1509,7 @@ export async function loadState(): Promise<void> {
           maxConcurrentTasks: restoredMaxConcurrentTasks(pt.maxConcurrentTasks),
           coordinatedBy: pt.coordinatedBy,
           createdByTaskId: restoredTaskRef(pt.createdByTaskId),
+          handedToTaskId: restoredTaskRef(pt.handedToTaskId),
           scheduleId: restoredTaskRef(pt.scheduleId),
           controlledBy:
             pt.controlledBy ?? (pt.coordinatorMode || pt.coordinatedBy ? 'coordinator' : undefined),
@@ -1692,6 +1697,7 @@ export async function loadState(): Promise<void> {
           maxConcurrentTasks: restoredMaxConcurrentTasks(pt.maxConcurrentTasks),
           coordinatedBy: pt.coordinatedBy,
           createdByTaskId: restoredTaskRef(pt.createdByTaskId),
+          handedToTaskId: restoredTaskRef(pt.handedToTaskId),
           scheduleId: restoredTaskRef(pt.scheduleId),
           controlledBy:
             pt.controlledBy ?? (pt.coordinatorMode || pt.coordinatedBy ? 'coordinator' : undefined),

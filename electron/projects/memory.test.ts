@@ -8,6 +8,11 @@ import {
   memoryPromptBlock,
   normalizeCitation,
   parseMemoryProposal,
+  parseMemoryReadInput,
+  parseRememberedNote,
+  selectMemoryEntries,
+  utf8Bytes,
+  type MemoryKind,
 } from '../shared/memory.js';
 import {
   changeMemory,
@@ -32,6 +37,152 @@ afterEach(async () => {
 
 const add = (text: string, extra: Record<string, unknown> = {}, commit?: string) =>
   changeMemory(root, 'proj', { action: 'add', entry: { text, kind: 'fact', ...extra } }, commit);
+
+/** An active entry for the prompt block, accepted `day` days after the start of December. */
+function promptEntry(day: number, kind: MemoryKind, text: string) {
+  const id = `mem_${day.toString(16).padStart(16, '0')}`;
+  return {
+    id,
+    kind,
+    text,
+    summary: `Summary ${day}`,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    acceptedAt: new Date(Date.UTC(2026, 11, 1) + day * 86_400_000).toISOString(),
+  };
+}
+
+/** Text of exactly `bytes` UTF-8 bytes, starting with `label`. */
+const sized = (label: string, bytes: number) => `${label} ${'x'.repeat(bytes - label.length - 1)}`;
+
+describe('memory in first prompts', () => {
+  it('carries every entry in full within the prompt budget', () => {
+    const entries = [
+      promptEntry(1, 'fact', sized('first', 4000)),
+      promptEntry(2, 'decision', sized('second', MEMORY_LIMITS.promptBytes - 4000)),
+    ];
+    for (const tools of [true, false]) {
+      const block = memoryPromptBlock(entries, { tools });
+      expect(block).toContain('- (fact) first ');
+      expect(block).toContain('- (decision) second ');
+      expect(block).not.toContain('memory_read');
+      expect(block).not.toContain('left out');
+    }
+  });
+
+  it('past the budget, gives an agent with tools the newest constraints and an index of the rest', () => {
+    const entries = [
+      promptEntry(1, 'constraint', sized('old rule', 3000)),
+      promptEntry(2, 'fact', sized('a fact', 3000)),
+      promptEntry(3, 'constraint', sized('new rule', 3000)),
+      promptEntry(4, 'constraint', sized('newest rule', 3000)),
+      promptEntry(5, 'decision', sized('a decision', 400)),
+    ];
+    const block = memoryPromptBlock(entries, { tools: true });
+    // The two newest constraints fit in 8 KB; the oldest goes to the index.
+    expect(block).toContain('- (constraint) newest rule ');
+    expect(block).toContain('- (constraint) new rule ');
+    expect(block).not.toContain('- (constraint) old rule ');
+    expect(block.indexOf('newest rule')).toBeLessThan(block.indexOf('new rule'));
+    expect(block).toContain('memory_read');
+    const index = block.slice(block.indexOf('More notes'));
+    expect(index.split('\n').slice(1)).toEqual([
+      '- (decision) Summary 5 [mem_0000000000000005]',
+      '- (fact) Summary 2 [mem_0000000000000002]',
+      '- (constraint) Summary 1 [mem_0000000000000001]',
+    ]);
+    expect(index).not.toContain(' x');
+  });
+
+  it('caps the index and says how many older notes it leaves out', () => {
+    const entries = Array.from({ length: 200 }, (_, i) =>
+      promptEntry(i + 1, 'fact', sized(`fact ${i}`, 300)),
+    );
+    const block = memoryPromptBlock(entries, { tools: true });
+    const listed = block.split('\n').filter((line) => /\[mem_[0-9a-f]{16}\]$/.test(line));
+    expect(listed.length).toBeGreaterThan(0);
+    expect(listed.length).toBeLessThan(200);
+    expect(utf8Bytes(listed.join('\n'))).toBeLessThanOrEqual(MEMORY_LIMITS.indexBytes);
+    // Newest first: the last accepted entry leads.
+    expect(listed[0]).toContain(`mem_${(200).toString(16).padStart(16, '0')}`);
+    expect(block).toContain(`…and ${200 - listed.length} notes older`);
+  });
+
+  it('past the budget, gives an agent without tools constraints first, then the newest entries that fit', () => {
+    const entries = [
+      promptEntry(1, 'fact', sized('old fact', 3000)),
+      promptEntry(2, 'constraint', sized('rule', 3000)),
+      promptEntry(3, 'decision', sized('big decision', 4000)),
+      promptEntry(4, 'fact', sized('new fact', 2000)),
+    ];
+    const block = memoryPromptBlock(entries, { tools: false });
+    expect(block).toContain('- (constraint) rule ');
+    expect(block).toContain('- (fact) new fact ');
+    // The decision does not fit beside them; the older fact, after it, does.
+    expect(block).not.toContain('big decision');
+    expect(block).toContain('- (fact) old fact ');
+    expect(block.indexOf('rule')).toBeLessThan(block.indexOf('new fact'));
+    expect(block).toContain('1 note more left out');
+    expect(block).not.toContain('memory_read');
+    expect(block).not.toContain('[mem_');
+  });
+});
+
+describe('memory_read by id', () => {
+  const served = [{ id: 'mem_00000000000000aa' }, { id: 'mem_00000000000000bb' }];
+
+  it('returns the entries asked for and names the ids it does not serve', () => {
+    expect(selectMemoryEntries(served, undefined)).toEqual({ entries: served });
+    expect(selectMemoryEntries(served, ['mem_00000000000000bb', 'mem_00000000000000cc'])).toEqual({
+      entries: [served[1]],
+      notFound: ['mem_00000000000000cc'],
+    });
+  });
+
+  it('accepts only a short list of entry ids', () => {
+    expect(parseMemoryReadInput(undefined)).toEqual({});
+    expect(parseMemoryReadInput({})).toEqual({});
+    expect(parseMemoryReadInput({ ids: ['mem_00000000000000aa', 'mem_00000000000000aa'] })).toEqual(
+      { ids: ['mem_00000000000000aa'] },
+    );
+    expect(() => parseMemoryReadInput({ ids: 'mem_00000000000000aa' })).toThrow('array');
+    expect(() => parseMemoryReadInput({ ids: ['../x'] })).toThrow('memory entry id');
+    const many = Array.from(
+      { length: MEMORY_LIMITS.readIds + 1 },
+      (_, i) => `mem_${i.toString(16).padStart(16, '0')}`,
+    );
+    expect(() => parseMemoryReadInput({ ids: many })).toThrow('at most');
+  });
+});
+
+describe('remember that…', () => {
+  it('reads the rest of the first line as a note, a constraint when it states a rule', () => {
+    expect(parseRememberedNote('Remember that we deploy on Fridays')).toEqual({
+      text: 'we deploy on Fridays',
+      kind: 'fact',
+    });
+    expect(parseRememberedNote('remember: never commit .env files\nThen fix the bug')).toEqual({
+      text: 'never commit .env files',
+      kind: 'constraint',
+    });
+    expect(parseRememberedNote('  REMEMBER THAT: only the CLI writes config')).toEqual({
+      text: 'only the CLI writes config',
+      kind: 'constraint',
+    });
+    expect(parseRememberedNote("Remember that tests don't run on CI")?.kind).toBe('constraint');
+  });
+
+  it('leaves other messages alone', () => {
+    for (const text of [
+      'Remember to run the tests',
+      'Please remember that',
+      'remember that',
+      'remember:   ',
+      'Fix the bug. Remember that X.',
+      'rememberthat x',
+    ])
+      expect(parseRememberedNote(text)).toBeNull();
+  });
+});
 
 describe('validation', () => {
   it('normalises citations and refuses paths outside the repository', () => {
@@ -77,8 +228,10 @@ describe('validation', () => {
   });
 
   it('frames entries as the user’s notes that do not override the request', () => {
-    expect(memoryPromptBlock([])).toBe('');
-    const block = memoryPromptBlock([{ kind: 'constraint', text: 'Never log tokens.' }]);
+    expect(memoryPromptBlock([], { tools: true })).toBe('');
+    const block = memoryPromptBlock([promptEntry(1, 'constraint', 'Never log tokens.')], {
+      tools: false,
+    });
     expect(block).toContain('accepted');
     expect(block).toContain('the request above takes precedence');
     expect(block).toContain('- (constraint) Never log tokens.');
@@ -260,6 +413,84 @@ describe('proposals and review', () => {
     expect(confirmed?.acceptedAtCommit).toBe('second');
     await changeMemory(root, 'proj', { action: 'archive', id: active?.id ?? '' }, undefined);
     expect(await readMemory(root, 'proj')).toMatchObject([{ text: 'Kept.', status: 'archived' }]);
+  });
+
+  it('restores an archived entry as accepted now, at the current base head', async () => {
+    const entry = await add('Kept for later.', {}, 'first');
+    await changeMemory(root, 'proj', { action: 'archive', id: entry?.id ?? '' }, undefined);
+    await expect(
+      changeMemory(root, 'proj', { action: 'restore', id: entry?.id ?? '' }, 'second'),
+    ).resolves.toMatchObject({ status: 'active', acceptedAtCommit: 'second' });
+    // Only an archived entry comes back.
+    await expect(
+      changeMemory(root, 'proj', { action: 'restore', id: entry?.id ?? '' }, 'third'),
+    ).rejects.toThrow('Only an archived entry');
+  });
+
+  it('restores nothing that would overfill active memory', async () => {
+    const text = 'x'.repeat(MEMORY_LIMITS.text);
+    const archived = await add(`old ${text}`.slice(0, MEMORY_LIMITS.text));
+    await changeMemory(root, 'proj', { action: 'archive', id: archived?.id ?? '' }, undefined);
+    const fit = Math.floor(MEMORY_LIMITS.activeBytes / MEMORY_LIMITS.text);
+    for (let i = 0; i < fit; i++) await add(`${i}${text}`.slice(0, MEMORY_LIMITS.text));
+    await expect(
+      changeMemory(root, 'proj', { action: 'restore', id: archived?.id ?? '' }, undefined),
+    ).rejects.toThrow('Archive an entry first');
+    expect((await readMemory(root, 'proj')).find((e) => e.id === archived?.id)?.status).toBe(
+      'archived',
+    );
+  });
+
+  it('removes only an active entry the user added that replaced nothing', async () => {
+    const mine = await add('Typed by the user.');
+    const replacing = await add('Replaces it.', { supersedes: [mine?.id] });
+    // The replaced entry is no longer active; the replacement would orphan it.
+    await expect(
+      changeMemory(root, 'proj', { action: 'remove', id: mine?.id ?? '' }, undefined),
+    ).rejects.toThrow('can be removed');
+    await expect(
+      changeMemory(root, 'proj', { action: 'remove', id: replacing?.id ?? '' }, undefined),
+    ).rejects.toThrow('can be removed');
+    const proposal = await proposeMemory(
+      root,
+      'proj',
+      { text: 'An agent’s.', kind: 'fact' },
+      agent,
+    );
+    await expect(
+      changeMemory(root, 'proj', { action: 'accept', id: proposal.id }, undefined),
+    ).resolves.toMatchObject({ status: 'active' });
+    await expect(
+      changeMemory(root, 'proj', { action: 'remove', id: proposal.id }, undefined),
+    ).rejects.toThrow('can be removed');
+    const plain = await add('Undo me.');
+    await expect(
+      changeMemory(root, 'proj', { action: 'remove', id: plain?.id ?? '' }, undefined),
+    ).resolves.toBeNull();
+    expect((await readMemory(root, 'proj')).map((e) => e.text)).not.toContain('Undo me.');
+  });
+
+  it('adds a remembered note once, however it is spaced or capitalised', async () => {
+    const first = await changeMemory(
+      root,
+      'proj',
+      { action: 'add', entry: { text: 'We deploy on Fridays.', kind: 'fact' }, ifNew: true },
+      undefined,
+    );
+    expect(first).toMatchObject({ status: 'active', source: { kind: 'user' } });
+    await expect(
+      changeMemory(
+        root,
+        'proj',
+        { action: 'add', entry: { text: ' we  deploy on fridays. ', kind: 'fact' }, ifNew: true },
+        undefined,
+      ),
+    ).resolves.toBeNull();
+    expect(countMemory(await readMemory(root, 'proj')).active).toBe(1);
+    expect(parseMemoryChange({ action: 'add', entry: {}, ifNew: 'yes' })).toEqual({
+      action: 'add',
+      entry: {},
+    });
   });
 
   it('asks the user to archive first once active memory is full', async () => {

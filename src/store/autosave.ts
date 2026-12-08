@@ -222,6 +222,7 @@ export function structuralSnapshot(): string {
           canvasTaskLinks: t.canvasTaskLinks,
           reasoningProfile: t.reasoningProfile,
           createdByTaskId: t.createdByTaskId,
+          handedToTaskId: t.handedToTaskId,
           scheduleId: t.scheduleId,
           lastVerifyPass: t.lastVerifyPass,
           planHandoff: t.planHandoff,

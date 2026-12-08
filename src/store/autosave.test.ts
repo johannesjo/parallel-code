@@ -264,6 +264,10 @@ describe('autosave snapshot covers how a task is shown', () => {
     ['suspending its worktree', (id) => setStore('tasks', id, 'worktreeSuspended', true)],
     ['finding its pull request', (id) => setStore('tasks', id, 'prUrl', 'https://x/pull/1')],
     ['switching its canvas tab', (id) => setStore('tasks', id, 'canvasActiveTab', 'graph')],
+    [
+      'handing it to Project chat',
+      (id) => setStore('tasks', id, 'handedToTaskId', 'kanban-agent-p1'),
+    ],
   ])('%s changes the snapshot', (_, change) => {
     const taskId = 'autosave-view-task';
     const task: Task = {

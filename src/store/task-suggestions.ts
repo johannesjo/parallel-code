@@ -25,7 +25,7 @@ function ownTask(taskId: string): Task | undefined {
   return Object.hasOwn(store.tasks, taskId) ? store.tasks[taskId] : undefined;
 }
 
-function newSuggestionId(): string {
+export function newTaskSuggestionId(): string {
   return `suggestion_${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`;
 }
 
@@ -148,7 +148,7 @@ export function changeTaskSuggestions(taskId: string, input: unknown): TaskSugge
       `This task already shows ${pending.length} suggestions the user has not answered. Withdraw one that matters less, or wait.`,
     );
   const suggestion: TaskSuggestion = {
-    id: newSuggestionId(),
+    id: newTaskSuggestionId(),
     title: request.title,
     tldr: request.tldr,
     prompt: request.prompt,
@@ -159,18 +159,19 @@ export function changeTaskSuggestions(taskId: string, input: unknown): TaskSugge
   return { action: 'suggest', suggestionId: suggestion.id, status: 'pending' };
 }
 
-export function dismissTaskSuggestion(taskId: string, suggestionId: string): void {
-  if (isTaskSuggestionInHand(suggestionId)) return;
-  answer(taskId, suggestionId, 'dismissed');
+/** Dismisses a suggestion the user is not acting on; true if it was pending. */
+export function dismissTaskSuggestion(taskId: string, suggestionId: string): boolean {
+  if (isTaskSuggestionInHand(suggestionId)) return false;
+  return answer(taskId, suggestionId, 'dismissed');
 }
 
-/** Records the task the user started from a suggestion, through either path. */
+/** Records the task the user started from a suggestion, through either path; true if new. */
 export function markTaskSuggestionStarted(
   taskId: string,
   suggestionId: string,
   startedTaskId: string,
-): void {
-  answer(taskId, suggestionId, 'started', startedTaskId);
+): boolean {
+  return answer(taskId, suggestionId, 'started', startedTaskId);
 }
 
 /**
@@ -235,6 +236,10 @@ export function editTaskSuggestion(taskId: string, suggestionId: string): boolea
     name: suggestion.title,
     projectId: task.projectId,
     taskSuggestion: { taskId, suggestionId },
+    // A proposal from a plan card: the task created from the form is linked to it.
+    ...(suggestion.card !== undefined && {
+      kanban: { projectId: task.projectId, title: suggestion.card },
+    }),
   });
   toggleNewTaskPanel(true);
   return true;

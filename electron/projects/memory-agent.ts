@@ -4,7 +4,7 @@
 
 import { validatePath } from '../ipc/validate.js';
 import { validateBranchName } from '../mcp/validation.js';
-import type { MemoryProposalInput } from '../shared/memory.js';
+import type { AgentMemoryEntry, MemoryProposalInput } from '../shared/memory.js';
 import { proposeMemory } from './memory.js';
 import { servedMemory, type MemoryProjectContext } from './memory-service.js';
 import { validateProjectId } from './storage.js';
@@ -27,15 +27,6 @@ export function parseTaskMemoryContext(raw: unknown): TaskMemoryContext {
       baseBranch: validateBranchName(context.baseBranch, 'baseBranch'),
     }),
   };
-}
-
-export interface AgentMemoryEntry {
-  id: string;
-  kind: string;
-  summary: string;
-  text: string;
-  citations?: string[];
-  note?: string;
 }
 
 export function createAgentMemoryOps(options: {

@@ -282,3 +282,32 @@ it('offers only installed agents, and names a saved one that is no longer instal
   expect(options()).toEqual(['Claude', 'Codex (not installed)']);
   expect(host.querySelector<HTMLSelectElement>('[aria-label="Agent"]')?.value).toBe('codex');
 });
+
+it('sends a schedule to Project chat, without the agent choices that do not apply', async () => {
+  mount();
+  await settle();
+  button('New schedule')?.click();
+  type('Name', 'Morning triage');
+  type('Prompt', 'Triage new issues.');
+  const target = host.querySelector<HTMLSelectElement>('[aria-label="Each run"]');
+  if (!target) throw new Error('no target choice');
+  target.value = 'project-chat';
+  target.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(host.querySelector('[aria-label="Agent"]')).toBeNull();
+  expect(host.textContent).not.toContain('Skip permission prompts');
+  expect(host.textContent).not.toContain('Close if nothing changed');
+  button('Save')?.click();
+  await settle();
+  expect(confirmation()).toContain('sends this prompt to the project’s Project chat');
+  expect(confirmation()).toContain('may start tasks');
+  expect(confirmation()).not.toContain('permission prompt');
+  button('Confirm and save')?.click();
+  await settle();
+  expect(store.projects[0]?.schedules?.[0]).toMatchObject({
+    name: 'Morning triage',
+    target: 'project-chat',
+    skipPermissions: false,
+  });
+  expect(host.textContent).toContain('To Project chat');
+});

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   openFileInEditor: vi.fn(async () => {}),
   revealItemInDir: vi.fn(async () => {}),
   openCanvasDocument: vi.fn(),
+  rememberFromPrompt: vi.fn(async () => undefined),
   setTaskFocusedPanel: vi.fn(),
   registerFocusFn: vi.fn<(key: string, fn: () => void) => void>(),
   channel: undefined as
@@ -34,6 +35,7 @@ vi.mock('../lib/ipc', () => ({
   },
 }));
 vi.mock('../store/persistence', () => ({ saveState: mocks.saveState }));
+vi.mock('../store/memory', () => ({ rememberFromPrompt: mocks.rememberFromPrompt }));
 vi.mock('../lib/shell', () => ({
   openFileInEditor: mocks.openFileInEditor,
   revealItemInDir: mocks.revealItemInDir,
@@ -668,6 +670,17 @@ describe('Codex chat view', () => {
     setStore('tasks', 'task-1', 'promptDraft', 'Newer typing');
     await mocks.chatProps?.onSend('Older message', []);
     expect(task().promptDraft).toBe('Newer typing');
+  });
+
+  it('hands a message the user sent from the composer to the memory, once it is sent', async () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    mocks.rememberFromPrompt.mockClear();
+    mocks.sendPrompt.mockRejectedValueOnce(new Error('Disconnected'));
+    await expect(mocks.chatProps?.onSend('remember that we use pnpm', [])).rejects.toThrow();
+    expect(mocks.rememberFromPrompt).not.toHaveBeenCalled();
+    await mocks.chatProps?.onSend('remember that we use pnpm', []);
+    expect(mocks.rememberFromPrompt).toHaveBeenCalledWith('task-1', 'remember that we use pnpm');
   });
 
   it('routes model choices and catalog refreshes to the same conversation', async () => {

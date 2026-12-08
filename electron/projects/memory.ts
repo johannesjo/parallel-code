@@ -286,14 +286,20 @@ function keepSupersedes(entry: MemoryEntry, keep: readonly string[]): void {
   else delete entry.supersedes;
 }
 
-/** A user's review action. `commit` is the base head, recorded on whatever becomes active. */
+/**
+ * A user's review action. `commit` is the base head, recorded on whatever
+ * becomes active. `add` with `ifNew` adds nothing when an active entry already
+ * says the same; `remove` takes back an entry the user just added.
+ */
 export type MemoryChange =
-  | { action: 'add'; entry: unknown }
+  | { action: 'add'; entry: unknown; ifNew?: boolean }
   | { action: 'accept'; id: string; edits?: unknown }
   | { action: 'edit'; id: string; edits: unknown }
   | { action: 'dismiss'; id: string }
   | { action: 'archive'; id: string }
-  | { action: 'reconfirm'; id: string };
+  | { action: 'restore'; id: string }
+  | { action: 'reconfirm'; id: string }
+  | { action: 'remove'; id: string };
 
 export function parseMemoryChange(input: unknown): MemoryChange {
   if (!input || typeof input !== 'object' || Array.isArray(input))
@@ -301,21 +307,32 @@ export function parseMemoryChange(input: unknown): MemoryChange {
   const raw = input as Record<string, unknown>;
   switch (raw.action) {
     case 'add':
-      return { action: 'add', entry: raw.entry };
+      return { action: 'add', entry: raw.entry, ...(raw.ifNew === true && { ifNew: true }) };
     case 'accept':
       return { action: 'accept', id: validateMemoryEntryId(raw.id), edits: raw.edits };
     case 'edit':
       return { action: 'edit', id: validateMemoryEntryId(raw.id), edits: raw.edits };
     case 'dismiss':
     case 'archive':
+    case 'restore':
     case 'reconfirm':
+    case 'remove':
       return { action: raw.action, id: validateMemoryEntryId(raw.id) };
     default:
-      throw new Error('action must be add, accept, edit, dismiss, archive or reconfirm.');
+      throw new Error(
+        'action must be add, accept, edit, dismiss, archive, restore, reconfirm or remove.',
+      );
   }
 }
 
-/** Applies a user's change; returns the entry it made or changed, or null for a dismissal. */
+/** The same note, ignoring case and spacing: what `ifNew` does not add twice. */
+const sameText = (a: string, b: string) =>
+  a.replace(/\s+/g, ' ').trim().toLowerCase() === b.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
+ * Applies a user's change; returns the entry it made or changed, or null for a
+ * dismissal, a removal, or an `ifNew` add that found the note already active.
+ */
 export async function changeMemory(
   root: string,
   projectId: string,
@@ -329,6 +346,12 @@ export async function changeMemory(
     change.action === 'accept' || change.action === 'edit' ? parseEdits(change.edits) : {};
   return withQueue(root, projectId, projectPath, (entries) => {
     if (added) {
+      if (
+        change.action === 'add' &&
+        change.ifNew &&
+        entries.some((e) => e.status === 'active' && sameText(e.text, added.text))
+      )
+        return null;
       const entry = entryFrom(added, { kind: 'user' }, 'proposed');
       entries.push(entry);
       activate(entries, entry, commit);
@@ -362,6 +385,26 @@ export async function changeMemory(
           throw memoryError('Only an active entry can be archived.', 409);
         entry.status = 'archived';
         return entry;
+      case 'restore':
+        // Active again from now: accepted at the current base head, within the cap.
+        if (entry.status !== 'archived')
+          throw memoryError('Only an archived entry can be restored.', 409);
+        entry.status = 'active';
+        entry.acceptedAt = new Date().toISOString();
+        if (commit) entry.acceptedAtCommit = commit;
+        else delete entry.acceptedAtCommit;
+        checkActiveCap(entries);
+        return entry;
+      case 'remove':
+        // Undo for a note the user just added: one that replaced nothing, so
+        // removing it leaves no superseded entry pointing at it.
+        if (entry.status !== 'active' || entry.source.kind !== 'user' || entry.supersedes?.length)
+          throw memoryError(
+            'Only an active entry you added that replaced nothing can be removed.',
+            409,
+          );
+        entries.splice(entries.indexOf(entry), 1);
+        return null;
       case 'reconfirm':
         if (entry.status !== 'active')
           throw memoryError('Only an active entry can be confirmed.', 409);

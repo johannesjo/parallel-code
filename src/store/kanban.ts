@@ -141,6 +141,14 @@ export function startKanbanCardTask(
   return true;
 }
 
+/** Whether the project's board has a card with this title, outside the archive. */
+export async function hasKanbanCard(projectId: string, title: string): Promise<boolean> {
+  const projectRoot = getProjectPath(projectId);
+  if (!projectRoot) return false;
+  const current = await readKanbanFile(projectRoot);
+  return current !== null && findCard(parseKanban(current), { title }) !== null;
+}
+
 /**
  * Writes the new task's branch under the card it was started from, and moves
  * the card to "In progress". Re-reads the file first, so edits made meanwhile

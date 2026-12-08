@@ -710,6 +710,12 @@ textarea.mobile-input {
   user-select: text;
   -webkit-user-select: text;
 }
+/* Over the empty terminal, so the screen keeps its layout when Project chat starts. */
+.mobile-project-chat-offline {
+  position: absolute;
+  inset: 0;
+  padding-inline: 24px;
+}
 .mobile-output-actions {
   position: absolute;
   bottom: 12px;

@@ -2,6 +2,10 @@
 
 Follow your agents and answer them from a phone. On the desktop, **Connect Phone** shows a QR code and a connection link; the phone UI then works in any mobile browser on the same Wi-Fi or through [Tailscale](https://tailscale.com/). Terminal output and replies travel directly between your phone and your computer; push notifications carry only the task name and its ID.
 
+## Project chat
+
+Each project's **Project chat** is pinned above the tasks under its own heading, named by its project, with its last line of output and how many of your messages wait for it. Opening it shows its terminal and a message box; a paired phone can send it messages. A message goes to Project chat as the desktop sends anything else to it: never over an unsent draft in its prompt box, after the turn it is working on, and kept on your computer while Project chat is not running. After you send, the phone says whether Project chat got the message or why it waits; **Keep Project chat running** on the desktop lets it run whenever Parallel Code is open. The keys below the message box still reach its terminal, to answer what it asks. Project chat is listed once its project has one, from opening Plan on the desktop. The Android app does not show Project chat apart from the tasks yet.
+
 ## Android app
 
 On Android, the native app adds agent notifications that need no HTTPS setup, a home-screen widget, and voice input.

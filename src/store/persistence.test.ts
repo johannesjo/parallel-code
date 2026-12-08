@@ -8,7 +8,7 @@ import {
 } from '../lib/coordinator-limits';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentDef } from '../ipc/types';
-import type { PersistedTask } from './types';
+import type { PersistedTask, Project } from './types';
 import { emptyWorkspace, updateDraft } from '../investigation/editing';
 
 const { mockInvoke } = vi.hoisted(() => ({
@@ -789,6 +789,96 @@ describe('completion report persistence', () => {
     const saved = JSON.parse(savedCall?.[1].json);
     expect(saved.projects[0].schedules).toEqual([schedule]);
     expect(saved.tasks['task-1'].scheduleId).toBe('sched_0123abcd');
+  });
+
+  it("keeps a project's Project chat choices across a restart, dropping malformed ones", async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [
+          {
+            id: 'project-1',
+            name: 'Repo',
+            path: '/repo',
+            color: 'hsl(0, 70%, 75%)',
+            projectChat: { closed: true, keepRunning: 'yes', confirmTasks: true, extra: true },
+          },
+          { id: 'project-2', name: 'Other', path: '/other', color: 'hsl(0, 70%, 75%)' },
+        ],
+        taskOrder: [],
+        collapsedTaskOrder: [],
+        tasks: {},
+        activeTaskId: null,
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    // Projects are kept sorted by name, so look them up by id.
+    const byId = (projects: Project[], id: string) => projects.find((p) => p.id === id);
+    expect(byId(store.projects, 'project-1')?.projectChat).toEqual({
+      closed: true,
+      confirmTasks: true,
+    });
+    expect(byId(store.projects, 'project-2')?.projectChat).toBeUndefined();
+    await saveState();
+    const savedCall = [...mockInvoke.mock.calls]
+      .reverse()
+      .find(([channel]) => channel === IPC.SaveAppState);
+    const saved = JSON.parse(savedCall?.[1].json);
+    expect(byId(saved.projects, 'project-1')?.projectChat).toEqual({
+      closed: true,
+      confirmTasks: true,
+    });
+  });
+
+  it("keeps what waits for a project's Project chat across a restart", async () => {
+    const at = '2026-12-08T10:00:00.000Z';
+    const scheduled = {
+      id: 's1',
+      kind: 'schedule',
+      scheduleId: 'sched_0123abcd',
+      name: 'Triage',
+      text: 'Triage new issues.',
+      createdAt: at,
+    };
+    const staged = {
+      createdAt: at,
+      reports: [{ key: 'task:a', taskId: 'a', name: 'Fix login', event: 'waiting', at }],
+    };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [
+          {
+            id: 'project-1',
+            name: 'Repo',
+            path: '/repo',
+            color: 'hsl(0, 70%, 75%)',
+            projectChatOutbox: [scheduled, { id: 'x', kind: 'nope', createdAt: at }],
+            projectChatReports: staged,
+          },
+          {
+            id: 'project-2',
+            name: 'Other',
+            path: '/other',
+            color: 'hsl(0, 70%, 75%)',
+            projectChatOutbox: 'junk',
+            projectChatReports: { createdAt: at, reports: [] },
+          },
+        ],
+        taskOrder: [],
+        collapsedTaskOrder: [],
+        tasks: {},
+        activeTaskId: null,
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    const byId = (projects: Project[], id: string) => projects.find((p) => p.id === id);
+    expect(byId(store.projects, 'project-1')).toMatchObject({
+      projectChatOutbox: [scheduled],
+      projectChatReports: staged,
+    });
+    expect(byId(store.projects, 'project-2')?.projectChatOutbox).toBeUndefined();
+    expect(byId(store.projects, 'project-2')?.projectChatReports).toBeUndefined();
   });
 
   it('registers a restored task without a malformed creator rather than not at all', async () => {
@@ -3282,14 +3372,21 @@ describe('MCP orchestration policy persistence', () => {
       const saved = JSON.parse(stateJson(enabled));
       saved.projects[0].allowAgentTaskCreation = false;
       saved.projects[0].allowPeerAccess = true;
+      saved.projects[0].projectChat = { confirmTasks: true };
       mockInvoke.mockResolvedValueOnce(JSON.stringify(saved));
       await loadState();
       expect(store.mcpOrchestrationEnabled).toBe(enabled !== false);
       expect(store.projects[0]).not.toHaveProperty('allowAgentTaskCreation');
       expect(store.projects[0].allowPeerAccess).toBe(true);
+      // The whole policy, confirming Project chat's tasks included.
       expect(mockInvoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
         action: 'projectPolicy',
-        policy: { projectId: 'project-1', projectName: 'Repo', allowPeerAccess: true },
+        policy: {
+          projectId: 'project-1',
+          projectName: 'Repo',
+          allowPeerAccess: true,
+          confirmTasks: true,
+        },
       });
       await saveState();
       const persisted = mockInvoke.mock.calls.find(([channel]) => channel === IPC.SaveAppState);

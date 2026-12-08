@@ -110,10 +110,13 @@ import type {
   RemoteCloseResult,
   RemoteCloudHandoff,
   RemoteMergeReadiness,
+  RemoteProjectChatSendResult,
   RemoteTaskContext,
   RemoteTaskDiff,
 } from '../remote/protocol.js';
 import { REMOTE_BOARD_LANES } from '../remote/protocol.js';
+import type { IndependentTaskResult } from '../shared/delegation-types.js';
+import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { getUserDataDir } from '../user-data-dir.js';
 import {
@@ -682,7 +685,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     rememberedDevicesPath: () => path.join(getUserDataDir(), 'paired-phones.json'),
     onCoordinatorLoaded: () => registerCoordinatorHandlers(),
     createIndependentTask: (request) =>
-      callRenderer<{ taskId: string }>(IPC.MCP_CreateIndependentTaskRequest, { ...request }),
+      callRenderer<IndependentTaskResult>(IPC.MCP_CreateIndependentTaskRequest, { ...request }),
     importWorktree: (request) =>
       callRenderer<{ taskId: string; resumedSessionId: string | null }>(
         IPC.MCP_ImportWorktreeRequest,
@@ -694,6 +697,12 @@ export function registerAllHandlers(win: BrowserWindow): void {
         await callRenderer<unknown>(IPC.MCP_CreatedTasksRequest, { ...request }, 10_000),
         request.taskIds,
       ),
+    // Only a card to add or read, so a stalled renderer gets no long wait either.
+    taskProposals: (request) =>
+      callRenderer<unknown>(IPC.MCP_TaskProposalRequest, { ...request }, 10_000),
+    // Up to 30 in-memory merges in a large repository can take a while.
+    mergeImpact: (request) =>
+      callRenderer<unknown>(IPC.MCP_MergeImpactRequest, { ...request }, 60_000),
     confirmCrossProjectRead: async (request) => {
       if (win.isDestroyed()) throw new Error('Desktop app is not available');
       const { response } = await dialog.showMessageBox(win, {
@@ -2227,6 +2236,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
       return result;
     },
     getSuspendedTaskIds: (): string[] => [...suspendedTasks],
+    getProjectChatTaskIds: (): string[] => [...taskContext.keys()].filter(isKanbanAgentTaskId),
+    sendToProjectChatFromMobile: (req: { projectId: string; text: string }) =>
+      callRenderer<RemoteProjectChatSendResult>(IPC.Remote_SendProjectChatRequest, req),
   };
 
   const remoteServerOptions = (): Omit<
@@ -2284,6 +2296,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
             ci?: unknown;
             lane?: unknown;
             pr?: unknown;
+            waiting?: unknown;
           }
         >;
       },
@@ -2318,6 +2331,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
               ? (context.lane as RemoteBoardLane)
               : undefined,
             pr: sanitizeRemotePr(context.pr),
+            ...(typeof context.waiting === 'number' &&
+              Number.isInteger(context.waiting) &&
+              context.waiting > 0 && { waiting: Math.min(context.waiting, 99) }),
           });
         }
       }

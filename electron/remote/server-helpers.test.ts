@@ -30,6 +30,7 @@ const {
   buildAgentList,
   withSuspendedTasks,
   pickNetworkIps,
+  withProjectChats,
 } = await import('./server.js');
 
 type FakeRequest = EventEmitter & { destroy: ReturnType<typeof vi.fn> };
@@ -270,5 +271,69 @@ describe('pickNetworkIps', () => {
       tailscale: null,
       lan: ['192.168.1.20', '172.5.0.9', '172.25.96.1'],
     });
+  });
+});
+
+describe('withProjectChats', () => {
+  const describeTask = (taskId: string) => ({
+    taskName: taskId.startsWith('kanban-agent-') ? 'Project chat' : `Name of ${taskId}`,
+    lastLine: 'Last words',
+    attention: 'idle' as const,
+    projectName: 'Proj',
+    // What a task's context carries, which Project chat has no use for.
+    lane: 'working' as const,
+    collapsed: false,
+  });
+  const entry = (taskId: string, agentId = `agent-${taskId}`) => ({
+    agentId,
+    taskId,
+    taskName: taskId,
+    status: 'running' as const,
+    exitCode: null,
+    lastLine: '',
+    attention: 'active' as const,
+  });
+
+  it('pins each Project chat above the tasks, with or without a process', () => {
+    const task = entry('task-1');
+    const agents = withProjectChats(
+      [task, entry('kanban-agent-p1', 'pty-chat')],
+      ['kanban-agent-p1', 'kanban-agent-p2'],
+      describeTask,
+    );
+    expect(agents.map((agent) => agent.taskId)).toEqual([
+      'kanban-agent-p1',
+      'kanban-agent-p2',
+      'task-1',
+    ]);
+    expect(agents[0]).toEqual({
+      agentId: 'pty-chat',
+      taskId: 'kanban-agent-p1',
+      taskName: 'Project chat',
+      status: 'running',
+      exitCode: null,
+      lastLine: 'Last words',
+      attention: 'idle',
+      projectName: 'Proj',
+      projectChat: 'p1',
+    });
+    // Not running: listed all the same, since a message to it waits until it runs.
+    expect(agents[1]).toMatchObject({
+      agentId: 'project-chat:kanban-agent-p2',
+      status: 'exited',
+      projectChat: 'p2',
+    });
+    expect(agents[2]).toBe(task);
+  });
+
+  it('drops the other page agents, which are not tasks, and ids that are not Project chat', () => {
+    const agents = withProjectChats(
+      [entry('task-1'), entry('gh-agent-p1'), entry('doc-agent-p3'), entry('kanban-agent-p4')],
+      ['task-1', 'kanban-agent-', 'gh-agent-p1'],
+      describeTask,
+    );
+    // A Project chat session the desktop does not describe is not listed either.
+    expect(agents.map((agent) => agent.taskId)).toEqual(['task-1']);
+    expect(agents[0].projectChat).toBeUndefined();
   });
 });

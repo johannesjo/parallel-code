@@ -42,6 +42,24 @@ export interface RemoteAgent {
   lane?: RemoteBoardLane;
   /** The task's open pull request, as the desktop board card shows it. */
   pr?: RemoteTaskPr;
+  /**
+   * Set on a project's Project chat, which the phone pins above the tasks: the
+   * project's id. Set by the main process from the task id, never by the renderer.
+   */
+  projectChat?: string;
+  /** Messages waiting in Project chat's outbox until it can take them. */
+  waiting?: number;
+}
+
+/** The longest message a phone sends to Project chat, as its message box allows. */
+export const MAX_PROJECT_CHAT_MESSAGE_CHARS = 4000;
+
+/** What became of a message a paired phone sent to Project chat. */
+export interface RemoteProjectChatSendResult {
+  /** `sending`: being written to Project chat now; `waiting`: in its outbox until it can take it. */
+  status: 'sending' | 'waiting';
+  /** Why it waits, as the desktop puts it. */
+  reason?: string;
 }
 
 /** Mirrors the board card's PR row (src/components/board/TaskStatus.tsx). */
@@ -148,6 +166,7 @@ export type RemoteTaskContext = Pick<
   ci?: RemoteCiStatus;
   lane?: RemoteBoardLane;
   pr?: RemoteTaskPr;
+  waiting?: number;
 };
 
 /** Conversation actions a paired phone may take on a running chat. */

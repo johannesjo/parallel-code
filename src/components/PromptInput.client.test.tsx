@@ -20,6 +20,7 @@ import {
   concealTaskPromptInput,
 } from '../store/store';
 import { NOTIFICATION_ERROR_MS } from '../store/notification';
+import { rememberFromPrompt } from '../store/memory';
 
 const { storeMock, setTaskPromptDraft, taskUsesAgentChat } = vi.hoisted(() => ({
   storeMock: {
@@ -33,6 +34,7 @@ const { storeMock, setTaskPromptDraft, taskUsesAgentChat } = vi.hoisted(() => ({
 }));
 
 vi.mock('../store/agent-chat', () => ({ taskUsesAgentChat }));
+vi.mock('../store/memory', () => ({ rememberFromPrompt: vi.fn(async () => undefined) }));
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => undefined), fireAndForget: vi.fn() }));
 vi.mock('../lib/log', async (importOriginal) => ({
@@ -319,6 +321,76 @@ describe('PromptInput typing around a send', () => {
 
     expect(sendPrompt).not.toHaveBeenCalled();
     expect(textarea.value).toBe('にほんご');
+  });
+});
+
+describe('PromptInput remember that…', () => {
+  it('hands a prompt the user sent by hand to the memory, after it is sent', async () => {
+    vi.mocked(rememberFromPrompt).mockClear();
+    storeMock.tasks = {
+      'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'remember that we use pnpm' },
+    };
+    const textarea = mount('task-1');
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await waitFor(() => vi.mocked(rememberFromPrompt).mock.calls.length > 0);
+
+    expect(sendPrompt).toHaveBeenCalledWith('task-1', 'agent-1', 'remember that we use pnpm', {
+      stopOnQuestion: true,
+    });
+    expect(rememberFromPrompt).toHaveBeenCalledWith('task-1', 'remember that we use pnpm');
+  });
+
+  it('saves nothing from a prompt that failed to send', async () => {
+    vi.mocked(rememberFromPrompt).mockClear();
+    vi.mocked(sendPrompt).mockRejectedValueOnce(new Error('Agent not found'));
+    storeMock.tasks = {
+      'task-1': { id: 'task-1', agentIds: ['agent-1'], promptDraft: 'remember that we use pnpm' },
+    };
+    const textarea = mount('task-1');
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await waitFor(() => vi.mocked(showNotification).mock.calls.length > 0);
+    expect(rememberFromPrompt).not.toHaveBeenCalled();
+  });
+
+  it('saves nothing from a prompt the app sends by itself', async () => {
+    vi.useFakeTimers();
+    vi.mocked(rememberFromPrompt).mockClear();
+    try {
+      let echoed = false;
+      vi.mocked(sendPrompt).mockClear();
+      vi.mocked(sendPrompt).mockImplementation(async () => {
+        echoed = true;
+      });
+      vi.mocked(getAgentOutputTail).mockImplementation(() =>
+        echoed ? 'Claude Code\n❯ remember that x' : 'Claude Code\n❯ ',
+      );
+      storeMock.agents = { 'agent-1': { resumed: false, generation: 0 } };
+      storeMock.tasks = { 'task-1': { id: 'task-1', agentIds: ['agent-1'] } };
+      const container = document.createElement('div');
+      document.body.append(container);
+      disposers.push(
+        render(
+          () => (
+            <PromptInput
+              taskId="task-1"
+              taskName="Task"
+              agentId="agent-1"
+              initialPrompt="remember that x"
+            />
+          ),
+          container,
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sendPrompt).toHaveBeenCalledTimes(1);
+      expect(rememberFromPrompt).not.toHaveBeenCalled();
+    } finally {
+      vi.mocked(sendPrompt).mockImplementation(async () => undefined);
+      vi.mocked(getAgentOutputTail).mockImplementation(() => '');
+      vi.useRealTimers();
+    }
   });
 });
 

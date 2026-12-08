@@ -9,8 +9,10 @@ import type {
   DelegationState,
   ImportWorktreeRequest,
   IndependentTaskRequest,
+  IndependentTaskResult,
   SessionCaller,
   TaskAuthorityInput,
+  TaskProposalRequest,
 } from '../shared/delegation-types.js';
 import { DEFAULT_INDEPENDENT_TASKS_PER_CREATOR } from '../shared/coordinator-limits.js';
 import { setProjectWorktreeSettings } from '../ipc/project-worktree.js';
@@ -92,7 +94,7 @@ let core: {
 let persist: () => void;
 let changed: Mock<(event: DelegationChanged) => void>;
 let prepareParent: ReturnType<typeof vi.fn<() => Promise<void>>>;
-let createIndependent: Mock<(request: IndependentTaskRequest) => Promise<{ taskId: string }>>;
+let createIndependent: Mock<(request: IndependentTaskRequest) => Promise<IndependentTaskResult>>;
 let importWorktree: Mock<
   (request: ImportWorktreeRequest) => Promise<{ taskId: string; resumedSessionId: string | null }>
 >;
@@ -405,6 +407,7 @@ describe('delegation authority and creation', () => {
       creatorTaskId: 'parent',
       name: 'Sibling',
       prompt: 'Fix the unrelated bug',
+      requestId: 'sibling-request',
       launchId: expect.any(String),
     });
     expect(core.createTask).not.toHaveBeenCalled();
@@ -717,9 +720,13 @@ describe('delegation authority and creation', () => {
     const caller = session('parent');
     service.setMaxIndependentPerCreator(3);
     const finishers: Record<string, () => void> = {};
+    const launches: Record<string, string> = {};
     createIndependent.mockImplementation(
-      ({ name }: { name: string }) =>
-        new Promise((resolve) => (finishers[name] = () => resolve({ taskId: name }))),
+      ({ name, launchId }: { name: string; launchId: string }) =>
+        new Promise((resolve) => {
+          launches[name] = launchId;
+          finishers[name] = () => resolve({ taskId: name });
+        }),
     );
     const create = (requestId: string, name: string) =>
       service.callTool(caller, 'create_task', {
@@ -728,11 +735,20 @@ describe('delegation authority and creation', () => {
         name,
         prompt: 'Do it',
       });
+    // As the renderer does: each launch names its task, which then registers.
+    const start = async (taskId: string) => {
+      await service.request({
+        action: 'assertIndependentLaunch',
+        launchId: launches[taskId] ?? '',
+        taskId,
+      });
+      await register(taskId, { createdByTaskId: 'parent' });
+    };
     const a = create('a', 'ta');
     const b = create('b', 'tb');
     await vi.waitFor(() => expect(Object.keys(finishers)).toHaveLength(2));
-    await register('tb', { createdByTaskId: 'parent' });
-    await register('ta', { createdByTaskId: 'parent' });
+    await start('tb');
+    await start('ta');
     finishers.ta?.();
     await a;
     // Two open, one free: ta and tb, with b's launch still answering.
@@ -2436,6 +2452,98 @@ describe('project coordinator', () => {
     expect(mocks.kill).not.toHaveBeenCalled();
   });
 
+  it('follows a task the user hands it, outside its cap, until the user takes it back', async () => {
+    const lead = await coordinator();
+    service.setMaxIndependentPerCreator(1);
+    await register('mine');
+    const mine = session('mine');
+    await expect(send(lead, mine)).rejects.toThrow('scope');
+
+    await expect(
+      service.request({ action: 'handOver', taskId: 'mine', to: coordinatorId }),
+    ).resolves.toEqual({ handedToTaskId: coordinatorId });
+    const queued = await send(lead, mine);
+    expect(queued).toMatchObject({ state: 'waiting' });
+    await expect(service.callTool(lead, 'list_created_tasks', {})).resolves.toEqual([
+      expect.objectContaining({ taskId: 'mine', createdBy: 'user' }),
+    ]);
+    // A handed task is not one it started: its own cap still has room.
+    createIndependent.mockResolvedValueOnce({ taskId: 'started' });
+    await expect(
+      service.callTool(lead, 'create_task', {
+        requestId: 'r1',
+        relation: 'independent',
+        name: 'Task',
+        prompt: 'Do it',
+      }),
+    ).resolves.toMatchObject({ taskId: 'started' });
+
+    await service.request({ action: 'handOver', taskId: 'mine', to: null });
+    // What it queued for the task no longer goes.
+    expect(service.state('mine').messages).toEqual([]);
+    expect(changed).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: 'mine', state: expect.objectContaining({ messages: [] }) }),
+    );
+    await expect(send(lead, mine, 'again')).rejects.toThrow('scope');
+    await expect(service.callTool(lead, 'list_created_tasks', {})).resolves.toEqual([]);
+  });
+
+  it('closes only what it and the task queued for each other when the user takes it back', async () => {
+    const lead = await coordinator();
+    policy(true);
+    await register('mine');
+    await register('peer');
+    await register('target');
+    const mine = session('mine');
+    const target = session('target');
+    await service.request({ action: 'handOver', taskId: 'mine', to: coordinatorId });
+    await send(lead, mine);
+    const unrelated = await send(session('peer'), target);
+    // Mid-close, the recipient takes no message; the close sweeps it a moment later.
+    Object.assign(service.getTask('target') ?? {}, { closing: true });
+    await service.request({ action: 'handOver', taskId: 'mine', to: null });
+    expect(service.state('mine').messages).toEqual([]);
+    const waiting = [...service.state('target').messages];
+    expect(waiting).toEqual([
+      expect.objectContaining({ deliveryId: unrelated.deliveryId, state: 'waiting' }),
+    ]);
+  });
+
+  it('refuses a hand-over that does not fit the task', async () => {
+    await coordinator();
+    await register('owned');
+    service.registerChild({ ...childRecord(), id: 'sub', coordinatorTaskId: 'owned' });
+    const handOver = (taskId: string, to = coordinatorId) =>
+      service.request({ action: 'handOver', taskId, to });
+    await expect(handOver('sub')).rejects.toThrow('sub-task');
+    await expect(handOver(coordinatorId)).rejects.toThrow('page agent');
+    await expect(handOver('owned', 'kanban-agent-elsewhere')).rejects.toThrow('own project');
+    await expect(handOver('owned', 'gh-agent-project')).rejects.toThrow('own project');
+    expect(service.getTask('owned')?.handedToTaskId).toBeUndefined();
+  });
+
+  it('keeps a saved hand-over across a restore and in what the renderer saves', async () => {
+    await coordinator();
+    await register('handed', { handedToTaskId: coordinatorId });
+    await register('stale', { handedToTaskId: 'kanban-agent-elsewhere' });
+    expect(service.getTask('handed')?.handedToTaskId).toBe(coordinatorId);
+    // A hand-over that no longer fits is dropped, not refused with the task.
+    expect(service.getTask('stale')?.handedToTaskId).toBeUndefined();
+    await service.request({ action: 'handOver', taskId: 'handed', to: null });
+    const saved = JSON.parse(
+      service.normalizeState(
+        JSON.stringify({
+          tasks: {
+            handed: { id: 'handed', handedToTaskId: coordinatorId },
+            stale: { id: 'stale', handedToTaskId: 'kanban-agent-elsewhere' },
+          },
+        }),
+      ),
+    );
+    expect(saved.tasks.handed).not.toHaveProperty('handedToTaskId');
+    expect(saved.tasks.stale).not.toHaveProperty('handedToTaskId');
+  });
+
   it('cannot merge, close or land tasks', async () => {
     const lead = await coordinator();
     await register('owned', { createdByTaskId: coordinatorId });
@@ -2500,7 +2608,9 @@ describe('project coordinator', () => {
     const lead = await coordinator();
     service.setMaxIndependentPerCreator(2);
     let finish: (() => void) | undefined;
-    createIndependent.mockImplementationOnce(async () => {
+    createIndependent.mockImplementationOnce(async ({ launchId }) => {
+      // As the renderer does: the launch guard names the task, then it registers.
+      await service.request({ action: 'assertIndependentLaunch', launchId, taskId: 'first' });
       await register('first', { createdByTaskId: coordinatorId });
       await new Promise<void>((resolve) => (finish = resolve));
       return { taskId: 'first' };
@@ -2520,6 +2630,31 @@ describe('project coordinator', () => {
     finish?.();
     await expect(first).resolves.toMatchObject({ taskId: 'first' });
     await expect(create('r3')).rejects.toThrow('2 independent tasks created by this task');
+  });
+
+  it('still counts a launch in flight when the user starts one of its proposals meanwhile', async () => {
+    const lead = await coordinator();
+    service.setMaxIndependentPerCreator(2);
+    let finish: (() => void) | undefined;
+    createIndependent.mockImplementationOnce(async () => {
+      // The worktree is still being built: the launch has not named its task yet.
+      await new Promise<void>((resolve) => (finish = resolve));
+      return { taskId: 'first' };
+    });
+    const create = (requestId: string) =>
+      service.callTool(lead, 'create_task', {
+        requestId,
+        relation: 'independent',
+        name: 'Task',
+        prompt: 'Do it',
+      });
+    const first = create('r1');
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    // A task the user starts from a proposal is Project chat's too, but not this launch's.
+    await register('proposal', { createdByTaskId: coordinatorId });
+    await expect(create('r2')).rejects.toThrow('2 independent tasks created by this task');
+    finish?.();
+    await expect(first).resolves.toMatchObject({ taskId: 'first' });
   });
 
   it('lists what it created from app state, with the sessions to reach them', async () => {
@@ -2556,6 +2691,7 @@ describe('project coordinator', () => {
       {
         taskId: 'owned',
         name: 'Name of owned',
+        createdBy: 'project-chat',
         branchName: 'feature',
         lane: 'In pull request',
         state: 'idle',
@@ -2581,5 +2717,290 @@ describe('project coordinator', () => {
         {},
       ),
     ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it('checks the merge impact of a task it follows, and of no other', async () => {
+    const mergeImpact = vi.fn(async () => ({ taskId: 'owned', impacts: [] }));
+    service = new DelegationService({
+      coordinator: async () => core as unknown as Coordinator,
+      currentCoordinator: () => core as unknown as Coordinator,
+      prepareParent,
+      sessions: () => sessions,
+      changed,
+      persist,
+      createIndependent,
+      importWorktree,
+      confirmCrossProjectRead,
+      mergeImpact,
+    });
+    const lead = await coordinator();
+    await register('owned', { createdByTaskId: coordinatorId });
+    await register('other');
+    await register('direct', { createdByTaskId: coordinatorId, gitIsolation: 'direct' });
+
+    await expect(service.callTool(lead, 'merge_impact', { taskId: 'owned' })).resolves.toEqual({
+      taskId: 'owned',
+      impacts: [],
+    });
+    expect(mergeImpact).toHaveBeenCalledWith({ coordinatorTaskId: coordinatorId, taskId: 'owned' });
+    await expect(service.callTool(lead, 'merge_impact', { taskId: 'other' })).rejects.toMatchObject(
+      { statusCode: 403 },
+    );
+    await expect(service.callTool(lead, 'merge_impact', { taskId: 'direct' })).rejects.toThrow(
+      'no branch of its own',
+    );
+    await expect(
+      service.callTool(session('other', 'second'), 'merge_impact', { taskId: 'owned' }),
+    ).rejects.toThrow();
+    expect(mergeImpact).toHaveBeenCalledTimes(1);
+  });
+
+  describe('confirming tasks first', () => {
+    const proposalId = 'suggestion_abcd1234';
+    let taskProposals: Mock<(request: TaskProposalRequest) => Promise<unknown>>;
+
+    beforeEach(() => {
+      taskProposals = vi.fn(async (request: TaskProposalRequest) =>
+        request.action === 'list'
+          ? [
+              { proposalId, name: 'Fix auth' },
+              { proposalId: 'junk', name: 'Dropped' },
+            ]
+          : { status: 'awaiting_approval', proposalId },
+      );
+      service = new DelegationService({
+        coordinator: async () => core as unknown as Coordinator,
+        currentCoordinator: () => core as unknown as Coordinator,
+        prepareParent,
+        sessions: () => sessions,
+        changed,
+        persist,
+        createIndependent,
+        importWorktree,
+        confirmCrossProjectRead,
+        taskProposals,
+      });
+    });
+
+    function confirmTasks(on: boolean) {
+      service.updatePolicy({
+        projectId: 'project',
+        projectName: 'Project',
+        allowPeerAccess: false,
+        confirmTasks: on,
+      });
+    }
+    const create = (caller: SessionCaller, requestId: string, prompt = 'Fix the login flow') =>
+      service.callTool(caller, 'create_task', {
+        requestId,
+        relation: 'independent',
+        name: 'Fix auth',
+        prompt,
+      });
+
+    it('leaves Project chat’s create_task as a proposal, and a repeat finds it', async () => {
+      const lead = await coordinator();
+      confirmTasks(true);
+
+      await expect(create(lead, 'r1')).resolves.toEqual({
+        status: 'awaiting_approval',
+        proposalId,
+        relation: 'independent',
+        message: expect.stringContaining('Do not create it again'),
+      });
+      expect(taskProposals).toHaveBeenCalledWith({
+        action: 'propose',
+        creatorTaskId: coordinatorId,
+        requestId: 'r1',
+        name: 'Fix auth',
+        prompt: 'Fix the login flow',
+      });
+      expect(createIndependent).not.toHaveBeenCalled();
+
+      // The renderer answers where the card stands now.
+      taskProposals.mockResolvedValueOnce({ status: 'started', proposalId, taskId: 'task-1' });
+      await expect(create(lead, 'r1')).resolves.toMatchObject({
+        status: 'started',
+        taskId: 'task-1',
+      });
+      await expect(create(lead, 'r1', 'Something else')).rejects.toThrow(
+        'Request ID reused with a different assignment',
+      );
+
+      // Turning confirming off starts new requests, but a proposed one stays a proposal.
+      confirmTasks(false);
+      createIndependent.mockResolvedValueOnce({ taskId: 'direct' });
+      await expect(create(lead, 'r2')).resolves.toEqual({
+        taskId: 'direct',
+        relation: 'independent',
+      });
+      await expect(create(lead, 'r1')).resolves.toMatchObject({ status: 'awaiting_approval' });
+      expect(createIndependent).toHaveBeenCalledTimes(1);
+
+      // A request started before the user turned confirming on stays that task.
+      confirmTasks(true);
+      await expect(create(lead, 'r2')).resolves.toMatchObject({ taskId: 'direct' });
+      expect(createIndependent).toHaveBeenCalledTimes(1);
+    });
+
+    it('holds only Project chat’s tasks, not other agents’', async () => {
+      await coordinator();
+      confirmTasks(true);
+      await register('gh-agent-project', {
+        gitIsolation: 'none',
+        worktreePath: '/repo',
+        branchName: '',
+      });
+      const capabilities = service.capabilities('gh-agent-project');
+      if (!capabilities) throw new Error('missing capabilities');
+      const page: SessionCaller = {
+        taskId: 'gh-agent-project',
+        agentId: 'agent-gh',
+        sessionInstanceId: 'instance-gh',
+        capabilities,
+      };
+      sessions.push(page);
+      await register('lead');
+      createIndependent.mockResolvedValue({ taskId: 'created' });
+
+      await expect(create(page, 'r1')).resolves.toMatchObject({ taskId: 'created' });
+      await expect(create(session('lead'), 'r1')).resolves.toMatchObject({ taskId: 'created' });
+      expect(taskProposals).not.toHaveBeenCalled();
+      // Nor does another agent start tasks from plan cards.
+      await expect(
+        service.callTool(page, 'create_task', {
+          requestId: 'r2',
+          relation: 'independent',
+          name: 'Fix auth',
+          prompt: 'Fix the login flow',
+          card: 'Login flow',
+        }),
+      ).rejects.toThrow('Only Project chat starts tasks from cards');
+    });
+
+    it('starts or proposes Project chat’s task from a plan card', async () => {
+      const lead = await coordinator();
+      const fromCard = (requestId: string, card: string) =>
+        service.callTool(lead, 'create_task', {
+          requestId,
+          relation: 'independent',
+          name: 'Fix auth',
+          prompt: 'Fix the login flow',
+          card,
+        });
+      createIndependent.mockResolvedValueOnce({ taskId: 'from-card' });
+      await expect(fromCard('r1', 'Login flow')).resolves.toEqual({
+        taskId: 'from-card',
+        relation: 'independent',
+      });
+      expect(createIndependent).toHaveBeenCalledWith(
+        expect.objectContaining({ creatorTaskId: coordinatorId, card: 'Login flow' }),
+      );
+      // The card is part of the assignment a request id stands for.
+      await expect(fromCard('r1', 'Signup flow')).rejects.toThrow('Request ID reused');
+
+      confirmTasks(true);
+      await expect(fromCard('r2', 'Login flow')).resolves.toMatchObject({
+        status: 'awaiting_approval',
+      });
+      expect(taskProposals).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'propose', requestId: 'r2', card: 'Login flow' }),
+      );
+      await expect(fromCard('r3', 'Login\nflow')).rejects.toMatchObject({
+        message: 'card must be one line: the title of a card on KANBAN.md',
+        statusCode: 400,
+      });
+    });
+
+    it('passes on why the app refused a proposal, and lets a retry try again', async () => {
+      const lead = await coordinator();
+      confirmTasks(true);
+      taskProposals.mockRejectedValueOnce(new Error('name must be at most 80 characters.'));
+      await expect(create(lead, 'r1')).rejects.toMatchObject({
+        message: 'name must be at most 80 characters.',
+        statusCode: 400,
+      });
+      await expect(create(lead, 'r1', 'A shorter request')).resolves.toMatchObject({
+        status: 'awaiting_approval',
+      });
+    });
+
+    it('keeps a request proposed before a restart a proposal, as the renderer remembers it', async () => {
+      const lead = await coordinator();
+      service.setMaxIndependentPerCreator(1);
+      // Confirming is off, and this process forgot r1: the renderer answers for its card.
+      createIndependent.mockResolvedValueOnce({ proposal: { status: 'dismissed', proposalId } });
+      await expect(create(lead, 'r1')).resolves.toEqual({
+        status: 'dismissed',
+        proposalId,
+        relation: 'independent',
+        message: expect.stringContaining('dismissed'),
+      });
+      expect(createIndependent).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'r1' }));
+      // A retry asks where the card stands now, and the launch's slot is free again.
+      taskProposals.mockResolvedValueOnce({ status: 'dismissed', proposalId });
+      await expect(create(lead, 'r1')).resolves.toMatchObject({ status: 'dismissed' });
+      expect(taskProposals).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'propose', requestId: 'r1' }),
+      );
+      createIndependent.mockResolvedValueOnce({ taskId: 'direct' });
+      await expect(create(lead, 'r2')).resolves.toMatchObject({ taskId: 'direct' });
+    });
+
+    it('holds Project chat’s requests to a proposal’s rules whether or not it confirms', async () => {
+      const lead = await coordinator();
+      const named = (requestId: string, name: string) =>
+        service.callTool(lead, 'create_task', {
+          requestId,
+          relation: 'independent',
+          name,
+          prompt: 'Fix the login flow',
+        });
+      for (const on of [false, true]) {
+        confirmTasks(on);
+        await expect(named(`long-${on}`, 'x'.repeat(81))).rejects.toMatchObject({
+          message: 'name must be at most 80 characters.',
+          statusCode: 400,
+        });
+      }
+      expect(createIndependent).not.toHaveBeenCalled();
+      expect(taskProposals).not.toHaveBeenCalled();
+      // Spacing is tidied as on a card, so a started task has the name its card would.
+      confirmTasks(false);
+      createIndependent.mockResolvedValueOnce({ taskId: 'direct' });
+      await named('r1', '  Fix   auth ');
+      expect(createIndependent).toHaveBeenCalledWith(expect.objectContaining({ name: 'Fix auth' }));
+    });
+
+    it('still lists the tasks it follows when its proposals cannot be read', async () => {
+      const lead = await coordinator();
+      await register('owned', { createdByTaskId: coordinatorId });
+      taskProposals.mockRejectedValueOnce(new Error('No answer within 10 seconds'));
+      await expect(service.callTool(lead, 'list_created_tasks', {})).resolves.toEqual([
+        expect.objectContaining({ taskId: 'owned', createdBy: 'project-chat' }),
+      ]);
+    });
+
+    it('lists the proposals still waiting after the tasks it follows', async () => {
+      const lead = await coordinator();
+      await expect(service.callTool(lead, 'list_created_tasks', {})).resolves.toEqual([
+        { proposalId, name: 'Fix auth', state: 'awaiting_approval' },
+      ]);
+      expect(taskProposals).toHaveBeenCalledWith({
+        action: 'list',
+        creatorTaskId: coordinatorId,
+      });
+    });
+
+    it('refuses a policy whose confirmTasks is not a boolean', () => {
+      expect(() =>
+        service.updatePolicy({
+          projectId: 'project',
+          projectName: 'Project',
+          allowPeerAccess: false,
+          confirmTasks: 'yes' as unknown as boolean,
+        }),
+      ).toThrow('Invalid project policy');
+    });
   });
 });

@@ -27,6 +27,7 @@ const APP_LAYER_IDS = [
   'app.toggle-focus-mode',
   'app.toggle-board-view',
   'app.toggle-github-issues',
+  'app.toggle-project-chat',
   'app.nav.next-attention',
   'app.nav.previous-attention',
   'app.switch-document',

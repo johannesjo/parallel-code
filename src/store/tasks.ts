@@ -369,7 +369,7 @@ export interface CreateTaskOptions {
   activate?: boolean | (() => boolean);
   /** Runs once the worktree exists, before the task registers or its agent starts.
    *  A rejection removes the new worktree and fails the creation. */
-  launchGuard?: () => Promise<void>;
+  launchGuard?: (taskId: string) => Promise<void>;
 }
 
 /** Removes a worktree whose task was refused before it registered, then rethrows. */
@@ -465,7 +465,7 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
 
   if (opts.launchGuard) {
     try {
-      await opts.launchGuard();
+      await opts.launchGuard(taskId);
     } catch (err) {
       if (gitIsolation !== 'worktree') throw err;
       await refuseLaunch(err, {
@@ -1028,7 +1028,10 @@ export async function sendPrompt(
   // The task's first prompt carries the project memory after the request. Only the
   // agent sees it: initialPrompt, the prompt history and the task name keep `text`.
   if (isFirstTaskPrompt) {
-    const memory = await memoryForFirstPrompt(taskId);
+    // canvasTools: the session got the app's MCP server, memory_read included.
+    const memory = await memoryForFirstPrompt(taskId, {
+      tools: store.agents[agentId]?.canvasTools === true,
+    });
     options.signal?.throwIfAborted();
     // The task may have closed, or its agent exited, while the memory was read.
     assertTaskCanReceiveInput(taskId, agentId);

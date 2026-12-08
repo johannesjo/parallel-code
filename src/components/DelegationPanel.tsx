@@ -25,7 +25,17 @@ import {
 import type { Task } from '../store/types';
 import { getCoordinatorChildren } from '../store/sidebar-order';
 import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
-import { CheckIcon, CloseIcon, CommentIcon, CopyIcon, PlayIcon, StopIcon, SyncIcon } from './icons';
+import {
+  CheckIcon,
+  CloseIcon,
+  CommentIcon,
+  CopyIcon,
+  PlayIcon,
+  StopIcon,
+  SyncIcon,
+  UndoIcon,
+} from './icons';
+import { handedToProjectChat, takeTaskBack } from '../store/project-chat-handover';
 
 export function DelegationPanel(props: {
   task: Task;
@@ -87,6 +97,7 @@ export function DelegationPanel(props: {
   const failures = () => state()?.messages.filter((m) => m.deliveryFailed) ?? [];
   // Started by the project coordinator, which may message it until the user stops that.
   const followed = () => coordinatorFollows(kanbanAgentTaskId(props.task.projectId), props.task);
+  const handed = () => handedToProjectChat(props.task);
   const paused = () => props.task.delegationPaused === true || state()?.paused === true;
   const held = () =>
     props.task.coordinatorMessagesHeld === true || state()?.coordinatorMessagesHeld === true;
@@ -234,9 +245,11 @@ export function DelegationPanel(props: {
             <summary>Project chat{held() ? ' · Messages stopped' : ''}</summary>
             <div style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
               <span>
-                {held()
-                  ? 'Project chat started this task; its messages are held until you allow them.'
-                  : 'Project chat started this task and may send it follow-up messages.'}
+                {`${handed() ? 'You handed this task to Project chat' : 'Project chat started this task'}${
+                  held()
+                    ? '; its messages are held until you allow them.'
+                    : ' and may send it follow-up messages.'
+                }`}
               </span>
               <button
                 class="btn-with-icon"
@@ -254,6 +267,20 @@ export function DelegationPanel(props: {
                 </Show>
                 {held() ? 'Allow coordinator messages' : 'Stop coordinator messages'}
               </button>
+              <Show when={handed()}>
+                <button
+                  class="btn-with-icon"
+                  disabled={busy()}
+                  title="Project chat stops following this task; messages it queued for it are dropped."
+                  onClick={() => {
+                    const taskId = props.task.id;
+                    void act(() => takeTaskBack(taskId));
+                  }}
+                >
+                  <UndoIcon size={12} />
+                  Take back
+                </button>
+              </Show>
             </div>
           </details>
         </Show>

@@ -85,7 +85,9 @@ export function MemoryPanel(props: { project: Project; memory: ProjectMemory }) 
     entries().filter((entry) => entry.status === 'superseded' || entry.status === 'archived');
   const [replacing, setReplacing] = createSignal<MemoryEntry | null>(null);
   const base = () => view()?.base ?? 'the base branch';
-  const full = () => activeMemoryBytes(entries()) >= MEMORY_LIMITS.activeBytes * 0.9;
+  const activeBytes = () => activeMemoryBytes(entries());
+  const full = () => activeBytes() >= MEMORY_LIMITS.activeBytes * 0.9;
+  const kb = (bytes: number) => Math.ceil(bytes / 1024);
 
   return (
     <>
@@ -134,6 +136,14 @@ export function MemoryPanel(props: { project: Project; memory: ProjectMemory }) 
           <p class="library-empty">
             Active memory is nearly full ({MEMORY_LIMITS.activeBytes / 1024} KB). Archive entries
             that no longer matter.
+          </p>
+        </Show>
+        <Show when={activeBytes() > MEMORY_LIMITS.promptBytes}>
+          <p class="library-meta memory-budget">
+            {kb(activeBytes())} of {MEMORY_LIMITS.activeBytes / 1024} KB active. Past{' '}
+            {MEMORY_LIMITS.promptBytes / 1024} KB, new tasks get the newest constraints in full and
+            one line for each other entry, which their agent reads in full when it needs it. An
+            agent without the app's tools gets the newest entries that fit.
           </p>
         </Show>
         <Show when={byStatus('proposed').length}>
@@ -497,6 +507,20 @@ function MemoryCard(props: {
               Cancel
             </button>
           </Show>
+          <span class="library-error" role="alert">
+            {error()}
+          </span>
+        </div>
+      </Show>
+      <Show when={props.entry.status === 'archived'}>
+        <div class="library-actions">
+          <button
+            type="button"
+            title="Make it active again; new tasks get it from now on"
+            onClick={() => void run({ action: 'restore', id: props.entry.id })}
+          >
+            Restore
+          </button>
           <span class="library-error" role="alert">
             {error()}
           </span>

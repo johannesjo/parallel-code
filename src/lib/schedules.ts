@@ -8,11 +8,17 @@ export type SchedulePreset =
   | { kind: 'every-hours'; hours: number }
   | { kind: 'once'; at: string };
 
+/** Where a run's prompt goes: a new task, or Project chat, which may start tasks itself. */
+export type ScheduleTarget = 'task' | 'project-chat';
+
 export interface ProjectSchedule {
   id: string;
   name: string;
   preset: SchedulePreset;
   prompt: string;
+  /** Unset: each run starts a task. Project chat runs use its session, so the agent,
+   *  permissions and Close if nothing changed below do not apply to them. */
+  target?: ScheduleTarget;
   agentId: string;
   /** Default false: the run stops at its first permission prompt and waits for the user. */
   skipPermissions: boolean;
@@ -167,11 +173,15 @@ export function describePreset(preset: SchedulePreset): string {
 
 /** What the user confirms: a change to any of these asks again. */
 export function scheduleFingerprint(
-  schedule: Pick<ProjectSchedule, 'agentId' | 'skipPermissions' | 'prompt'>,
+  schedule: Pick<ProjectSchedule, 'agentId' | 'skipPermissions' | 'prompt' | 'target'>,
 ): string {
   // FNV-1a: short, stable and enough to notice a change; not a security check.
   let hash = 0x811c9dc5;
-  const text = `${schedule.agentId}\n${schedule.skipPermissions}\n${schedule.prompt}`;
+  // A task run's text is unchanged from before targets, so saved confirmations still hold.
+  const text =
+    schedule.target === 'project-chat'
+      ? `project-chat\n${schedule.prompt}`
+      : `${schedule.agentId}\n${schedule.skipPermissions}\n${schedule.prompt}`;
   for (let i = 0; i < text.length; i++) {
     hash ^= text.charCodeAt(i);
     hash = Math.imul(hash, 0x01000193) >>> 0;
@@ -256,14 +266,14 @@ export function parseSchedulePreset(value: unknown): SchedulePreset | null {
 
 /** Why a draft cannot be saved, or null when it can. */
 export function scheduleDraftError(
-  draft: Pick<ProjectSchedule, 'name' | 'prompt' | 'agentId' | 'preset'>,
+  draft: Pick<ProjectSchedule, 'name' | 'prompt' | 'agentId' | 'preset' | 'target'>,
 ): string | null {
   if (!draft.name.trim()) return 'Give the schedule a name.';
   if (draft.name.length > SCHEDULE_LIMITS.nameChars)
     return `Keep the name under ${SCHEDULE_LIMITS.nameChars} characters.`;
   if (!draft.prompt.trim()) return 'Write the prompt the run starts with.';
   if (draft.prompt.length > SCHEDULE_LIMITS.promptChars) return 'The prompt is too long.';
-  if (!draft.agentId) return 'Choose an agent.';
+  if (draft.target !== 'project-chat' && !draft.agentId) return 'Choose an agent.';
   if (!parseSchedulePreset(draft.preset)) return 'Choose when it runs.';
   return null;
 }
@@ -293,6 +303,7 @@ function restoreSchedule(value: unknown): ProjectSchedule | null {
     enabled: value.enabled === true,
     activeSince,
   };
+  if (value.target === 'project-chat') schedule.target = 'project-chat';
   const lastSlotAt = optionalIso(value.lastSlotAt);
   if (lastSlotAt) schedule.lastSlotAt = lastSlotAt;
   const lastRunAt = optionalIso(value.lastRunAt);
