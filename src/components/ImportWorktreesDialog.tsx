@@ -6,6 +6,7 @@ import {
   createResource,
   createSignal,
   createUniqueId,
+  untrack,
 } from 'solid-js';
 import { Dialog } from './Dialog';
 import { DialogFooter } from './DialogFooter';
@@ -88,8 +89,16 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
   };
 
   createEffect(() => {
-    if (!props.open || !props.project) return;
+    const project = props.project;
+    if (!props.open || !project) return;
 
+    // Only opening the dialog or changing its project reloads it. The reads
+    // below are untracked: importing a worktree sets store.lastAgentId, and a
+    // tracked read of it would reset the dialog in the middle of the import.
+    untrack(() => loadCandidates(project));
+  });
+
+  function loadCandidates(project: Project): void {
     setLoading(true);
     setImporting(false);
     setError('');
@@ -98,11 +107,6 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
     setChoices({});
 
     void (async () => {
-      const project = props.project;
-      if (!project) {
-        setLoading(false);
-        return;
-      }
       if (store.availableAgents.length === 0) {
         await loadAgents();
       }
@@ -132,7 +136,7 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
         setLoading(false);
       }
     })();
-  });
+  }
 
   function togglePath(path: string): void {
     const next = new Set(selectedPaths());
