@@ -12,7 +12,7 @@ import {
   onMount,
   untrack,
 } from 'solid-js';
-import { GitHubAgentPane, type AgentPaneState } from './GitHubAgentPane';
+import type { AgentPaneState } from './GitHubAgentPane';
 import { GitHubItemPicker } from './GitHubItemPicker';
 import { KanbanCardEditor, KanbanCardView, cardState, type EditorDraft } from './KanbanCard';
 import { KanbanMapView } from './KanbanMapView';
@@ -32,8 +32,7 @@ import {
 import { useCardMotion } from './task-board-motion';
 import { boardQuery, setBoardQuery } from './BoardSearch';
 import { MoreMenu } from './chat/MoreMenu';
-import { ProjectChatMenu } from './ProjectChatMenu';
-import { ProjectChatSlot } from './ProjectChatHost';
+import { ProjectChatPane } from './ProjectChatHost';
 import { ResizablePanel, type PanelChild } from './ResizablePanel';
 import {
   ChevronDownIcon,
@@ -152,7 +151,6 @@ export function KanbanPage() {
 
 function KanbanLayout(props: { project: Project }) {
   const projectId = untrack(() => props.project.id);
-  const agentTaskId = kanbanAgentTaskId(projectId);
   // Project chat first: open unless the user closed it here, which the project keeps.
   const pane: AgentPaneState = {
     open: () => projectChatOpenOnPlan(projectId),
@@ -189,14 +187,9 @@ function KanbanLayout(props: { project: Project }) {
     defaultSize: 420,
     resizeLabel: 'Resize Project chat pane',
     content: () => (
-      <GitHubAgentPane
+      <ProjectChatPane
         project={props.project}
         agentPane={pane}
-        taskId={agentTaskId}
-        label="Project chat"
-        title="Project chat"
-        actions={<ProjectChatMenu project={props.project} />}
-        body={<ProjectChatSlot projectId={projectId} />}
         hint="Works in the project checkout and edits KANBAN.md directly; the board follows. Ask it to break a goal into cards or start tasks; it can check on and message the tasks it starts."
       />
     ),
@@ -1335,7 +1328,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
                 // The themes are what the agent writes, so show them once it has.
                 if (result === 'set') setMapGrouping('theme');
                 else if (result === 'kept')
-                  showNotification('Send or clear the draft in the planner to cluster the cards');
+                  showNotification('Send or clear the draft in Project chat to cluster the cards');
               })
             }
             onOpenCard={openFromMap}

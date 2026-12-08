@@ -85,9 +85,59 @@ afterEach(() => {
   dispose();
   host.remove();
   setStore('libraryProjectId', null);
+  vi.unstubAllGlobals();
 });
 
 const rows = () => [...host.querySelectorAll('.library-list li > button')];
+const chatPane = () => host.querySelector('aside[aria-label="Project chat"]');
+
+it("shows Project chat to the left of a code project's page", () => {
+  const page = host.querySelector('.library-page');
+  const chat = chatPane();
+  expect(page).not.toBeNull();
+  expect(chat).not.toBeNull();
+  // The chat's column comes first, so it sits left of the page.
+  expect(page && chat?.compareDocumentPosition(page)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+it('moves Project chat below the page in a narrow window, keeping the same pane', () => {
+  // The panel inside observes its own size too; only the split's observer matters.
+  const observers = new Map<Element, ResizeObserverCallback>();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(private callback: ResizeObserverCallback) {}
+      observe(el: Element) {
+        observers.set(el, this.callback);
+      }
+      disconnect() {}
+    },
+  );
+  dispose();
+  dispose = render(() => <LibraryPage />, host);
+  const pane = chatPane();
+  const split = host.querySelector('.project-page-split');
+  const resized = split && observers.get(split);
+  const narrow = (width: number) =>
+    resized?.([{ contentRect: { width } } as ResizeObserverEntry], {} as ResizeObserver);
+  expect(resized).toBeDefined();
+  narrow(600);
+  expect(host.querySelector('.project-page-split.stacked')).not.toBeNull();
+  // Below the page, so the page's header stays at the top of the window.
+  const page = host.querySelector('.library-page');
+  expect(page && chatPane()?.compareDocumentPosition(page)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+  expect(chatPane()).toBe(pane);
+  narrow(1000);
+  expect(host.querySelector('.project-page-split.stacked')).toBeNull();
+  // The same element: the chat's terminal is not remounted by the move.
+  expect(chatPane()).toBe(pane);
+});
+
+it("leaves Project chat off a document project's page, which has no task flow", () => {
+  setStore('projects', 0, { kind: 'document', documentPath: '/repo/notes' });
+  expect(host.querySelector('.library-page')).not.toBeNull();
+  expect(chatPane()).toBeNull();
+});
 
 it('lists finished tasks newest first and shows the first one', async () => {
   await settle();

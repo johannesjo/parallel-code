@@ -11,7 +11,7 @@ import { ProjectSwatch } from './ProjectSwatch';
  */
 const VIEWS: { view: LibraryView; label: string }[] = [
   { view: 'overview', label: 'Overview' },
-  { view: 'tasks', label: 'Library' },
+  { view: 'tasks', label: 'History' },
   { view: 'schedules', label: 'Schedules' },
   { view: 'memory', label: 'Memory' },
 ];

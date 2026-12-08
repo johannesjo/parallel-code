@@ -310,6 +310,21 @@ export class MCPClient {
     return this.taskOwnerRequest('POST', `/api/memory/${encodeURIComponent(taskId)}`, input);
   }
 
+  // POST although both only read: the query and the id travel in the body, as JSON.
+  async searchLibrary(taskId: string, input: { query: string; limit: number }): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/library/${encodeURIComponent(taskId)}`, {
+      action: 'search',
+      ...input,
+    });
+  }
+
+  async readLibrary(taskId: string, id: string): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/library/${encodeURIComponent(taskId)}`, {
+      action: 'read',
+      id,
+    });
+  }
+
   async signalDone(taskId: string, input: SignalDoneInput): Promise<SignalDoneResult> {
     return this.taskOwnerRequest('POST', `/api/tasks/${encodeURIComponent(taskId)}/done`, input);
   }

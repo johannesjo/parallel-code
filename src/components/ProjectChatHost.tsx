@@ -8,13 +8,16 @@ import {
   projectChatKeptRunning,
   projectChatSlot,
 } from '../store/project-chat-host';
-import { AgentPaneFallback } from './GitHubAgentPane';
+import type { Project } from '../store/types';
+import { AgentPaneFallback, GitHubAgentPane, type AgentPaneState } from './GitHubAgentPane';
 import { HiddenAgentPane } from './HiddenAgentPane';
+import { ProjectChatHandoverStatus, ProjectChatMenu } from './ProjectChatMenu';
+import { writingHandover } from '../store/project-chat-fresh-handover';
 import { ProjectChatTray } from './ProjectChatTray';
 
 /**
  * In the app root: the one owner of every Project chat terminal. Each renders
- * into the slot Plan's chat pane offers or, kept running, into an off-screen
+ * into the slot a chat pane offers (on Plan or the project page) or, kept running, into an off-screen
  * holder; see `src/store/project-chat-host.ts`.
  */
 export function ProjectChatHost() {
@@ -65,7 +68,38 @@ function ProjectChatBody(props: { projectId: string; onScreen: boolean }) {
   );
 }
 
-/** Plan's chat pane body: offers the host this place for the project's terminal. */
+/** Project chat's pane, beside Plan's board and on the project page. */
+export function ProjectChatPane(props: {
+  project: Project;
+  agentPane: AgentPaneState;
+  hint: string;
+}) {
+  const projectId = untrack(() => props.project.id);
+  return (
+    <GitHubAgentPane
+      project={props.project}
+      agentPane={props.agentPane}
+      taskId={kanbanAgentTaskId(projectId)}
+      label="Project chat"
+      title="Project chat"
+      actions={<ProjectChatMenu project={props.project} />}
+      body={<ProjectChatSlot projectId={projectId} />}
+      hint={
+        // Stacked over the hidden hint, so the header keeps its height.
+        <span class="project-chat-hint">
+          <span style={{ visibility: writingHandover(projectId) ? 'hidden' : 'visible' }}>
+            {props.hint}
+          </span>
+          <Show when={writingHandover(projectId)}>
+            <ProjectChatHandoverStatus projectId={projectId} />
+          </Show>
+        </span>
+      }
+    />
+  );
+}
+
+/** A chat pane's body: offers the host this place for the project's terminal. */
 export function ProjectChatSlot(props: { projectId: string }) {
   let el: HTMLDivElement | undefined;
   onMount(() => {

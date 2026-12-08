@@ -12,7 +12,8 @@ import { setPrefillPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
 import { confirm } from '../lib/dialog';
 import { showNotification } from '../store/notification';
-import { freshProjectChatBlocker, startFreshProjectChat } from '../store/project-chat-fresh';
+import { freshProjectChatBlocker } from '../store/project-chat-fresh';
+import { startFreshProjectChatWithHandover } from '../store/project-chat-fresh-handover';
 
 const disk = vi.hoisted(() => ({ text: null as string | null }));
 
@@ -67,7 +68,11 @@ vi.mock('../store/notification', () => ({
 vi.mock('../lib/dialog', () => ({ confirm: vi.fn(async () => true) }));
 vi.mock('../store/project-chat-fresh', () => ({
   freshProjectChatBlocker: vi.fn(() => null),
-  startFreshProjectChat: vi.fn(() => null),
+}));
+vi.mock('../store/project-chat-fresh-handover', () => ({
+  startFreshProjectChatWithHandover: vi.fn(async () => ({ refused: null })),
+  writingHandover: () => false,
+  skipHandover: vi.fn(),
 }));
 vi.mock('../store/keybindings', () => ({ shortcutHint: () => '' }));
 vi.mock('../store/focused-panel', () => ({
@@ -658,7 +663,7 @@ describe('KanbanPage', () => {
     expect(store.projects[0]).toMatchObject({ projectChat: { keepRunning: true } });
   });
 
-  async function clickConfirmTasks() {
+  async function clickConfirmTasks(checked: 'true' | 'false') {
     button('Project chat menu').click();
     await settle();
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
@@ -666,26 +671,34 @@ describe('KanbanPage', () => {
         el.querySelector('.chat-menu-label')?.textContent === 'Confirm tasks before they start',
     );
     if (!item) throw new Error('No confirm tasks item');
+    expect(item.getAttribute('aria-checked')).toBe(checked);
     item.click();
     await settle();
   }
 
-  it('confirms Project chat’s tasks only once the main process holds them', async () => {
+  it('stops confirming Project chat’s tasks, on by default, only once the main process does', async () => {
     await mount();
     vi.mocked(invoke).mockRejectedValueOnce(new Error('Main process unavailable'));
-    await clickConfirmTasks();
+    await clickConfirmTasks('true');
     expect(store.projects[0]).not.toHaveProperty('projectChat.confirmTasks');
     expect(showNotification).toHaveBeenCalledWith(
       'Could not change confirming tasks: Main process unavailable',
       { durationMs: 8000 },
     );
 
-    await clickConfirmTasks();
+    await clickConfirmTasks('true');
     expect(invoke).toHaveBeenLastCalledWith('delegation_request', {
       action: 'projectPolicy',
-      policy: expect.objectContaining({ projectId: store.projects[0]?.id, confirmTasks: true }),
+      policy: expect.objectContaining({ projectId: store.projects[0]?.id, confirmTasks: false }),
     });
-    expect(store.projects[0]).toMatchObject({ projectChat: { confirmTasks: true } });
+    expect(store.projects[0]).toMatchObject({ projectChat: { confirmTasks: false } });
+
+    await clickConfirmTasks('false');
+    expect(invoke).toHaveBeenLastCalledWith('delegation_request', {
+      action: 'projectPolicy',
+      policy: expect.objectContaining({ confirmTasks: true }),
+    });
+    expect(store.projects[0]).not.toHaveProperty('projectChat.confirmTasks');
   });
 
   async function freshProjectChat() {
@@ -704,9 +717,17 @@ describe('KanbanPage', () => {
     vi.mocked(confirm).mockResolvedValueOnce(false);
     await freshProjectChat();
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(startFreshProjectChat).not.toHaveBeenCalled();
+    expect(startFreshProjectChatWithHandover).not.toHaveBeenCalled();
+    vi.mocked(startFreshProjectChatWithHandover).mockResolvedValueOnce({
+      refused: null,
+      withoutNote: 'Project chat is working',
+    });
     await freshProjectChat();
-    expect(startFreshProjectChat).toHaveBeenCalledWith('p1');
+    expect(startFreshProjectChatWithHandover).toHaveBeenCalledWith('p1');
+    // Started anyway, so a quiet notice, not an error.
+    expect(showNotification).toHaveBeenCalledWith(
+      'Started fresh without a handover note: Project chat is working.',
+    );
   });
 
   it('says why Project chat cannot start fresh, without asking first', async () => {
@@ -716,7 +737,7 @@ describe('KanbanPage', () => {
     );
     await freshProjectChat();
     expect(confirm).not.toHaveBeenCalled();
-    expect(startFreshProjectChat).not.toHaveBeenCalled();
+    expect(startFreshProjectChatWithHandover).not.toHaveBeenCalled();
     expect(showNotification).toHaveBeenCalledWith(
       expect.stringContaining('prompt box'),
       expect.objectContaining({ durationMs: 8000 }),

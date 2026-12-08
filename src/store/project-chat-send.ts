@@ -61,9 +61,20 @@ export function projectChatRendered(projectId: string): boolean {
   return (rendered().get(projectId) ?? 0) > 0;
 }
 
+// Projects whose Project chat writes a handover note before a fresh start: what
+// is sent meanwhile would end that turn's reply, or go to a session about to end.
+const held = new Set<string>();
+
+/** Keeps automatic messages from Project chat until the returned function is called. */
+export function holdProjectChatOutbox(projectId: string): () => void {
+  held.add(projectId);
+  return () => held.delete(projectId);
+}
+
 /** Why Project chat cannot take an automatic message now, or null when it can. */
 export function projectChatBlocker(projectId: string, now = Date.now()): string | null {
   if (!projectChatRendered(projectId)) return 'Project chat is not open';
+  if (held.has(projectId)) return 'Project chat is writing a handover note';
   const task = store.tasks[kanbanAgentTaskId(projectId)];
   const agentId = task?.agentIds[0];
   const agent = agentId ? store.agents[agentId] : undefined;
@@ -257,5 +268,6 @@ export function startProjectChatOutbox(): () => void {
 export function resetProjectChatSendState(): void {
   delivering.clear();
   retryAt.clear();
+  held.clear();
   setRendered(new Map());
 }

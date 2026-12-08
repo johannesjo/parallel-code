@@ -3,8 +3,8 @@
 // `src/store/project-chat.ts`.
 
 /**
- * A project's Project chat choices. Every one defaults to off, so only `true`
- * is stored.
+ * A project's Project chat choices. Each is stored only when it differs from
+ * its default: off for all but `confirmTasks`.
  */
 export interface ProjectChatSettings {
   /** The user closed Project chat on Plan; it shows again once they open it. */
@@ -13,29 +13,40 @@ export interface ProjectChatSettings {
   autoSendReports?: boolean;
   /** Its session starts with the app and is restarted after it exits. */
   keepRunning?: boolean;
-  /** Tasks it creates wait as cards until the user starts them. */
+  /** Tasks it creates wait as cards until the user starts them; on unless `false`. */
   confirmTasks?: boolean;
+  /** The user hid the tray's offer to send task reports automatically. */
+  autoSendHintHidden?: boolean;
+  /** The user hid the tray's offer to keep Project chat running. */
+  keepRunningHintHidden?: boolean;
+  /** The user hid the tray's offer to confirm tasks before they start. */
+  confirmTasksHintHidden?: boolean;
 }
 
 export type ProjectChatSetting = keyof ProjectChatSettings;
 
-const SETTINGS: readonly ProjectChatSetting[] = [
-  'closed',
-  'autoSendReports',
-  'keepRunning',
-  'confirmTasks',
-];
+const DEFAULTS: Readonly<Record<ProjectChatSetting, boolean>> = {
+  closed: false,
+  autoSendReports: false,
+  keepRunning: false,
+  // Project chat can start paid tasks on a phone message or a schedule, so it asks first.
+  confirmTasks: true,
+  autoSendHintHidden: false,
+  keepRunningHintHidden: false,
+  confirmTasksHintHidden: false,
+};
+const SETTINGS = Object.keys(DEFAULTS) as ProjectChatSetting[];
 
-/** Saved settings, keeping the choices that are on; undefined when none is. */
+/** Saved settings, keeping the choices that differ from their default; undefined when none does. */
 export function restoreProjectChatSettings(value: unknown): ProjectChatSettings | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const raw = value as Record<string, unknown>;
   const settings: ProjectChatSettings = {};
-  for (const key of SETTINGS) if (raw[key] === true) settings[key] = true;
+  for (const key of SETTINGS) if (raw[key] === !DEFAULTS[key]) settings[key] = !DEFAULTS[key];
   return Object.keys(settings).length ? settings : undefined;
 }
 
-/** `settings` with one choice changed; undefined once every choice is off again. */
+/** `settings` with one choice changed; undefined once every choice is back at its default. */
 export function withProjectChatSetting(
   settings: ProjectChatSettings | undefined,
   key: ProjectChatSetting,

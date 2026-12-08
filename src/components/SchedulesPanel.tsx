@@ -606,7 +606,7 @@ function ScheduleConfirmation(props: {
                 ? 'Permission prompts are skipped, so the run works unattended, including commands and file changes the agent decides on.'
                 : 'The run stops at its first permission prompt and waits until you answer it.'}
               {props.draft.closeIfUnchanged && props.project.isGitRepo !== false
-                ? ' A run that changes nothing in the repository closes itself, and the Library keeps its prompt and last output.'
+                ? ' A run that changes nothing in the repository closes itself, and History keeps its prompt and last output.'
                 : ''}
             </p>
           </>

@@ -26,6 +26,7 @@ import { createHighlightedMarkdown } from '../lib/marked-shiki';
 import { parseAgentTour, type UnderstandingTour } from '../lib/understanding-tour';
 import type { AgentTourPayload } from '../../electron/shared/agent-tour';
 import { store } from '../store/core';
+import { isPlannableProject } from '../store/projects';
 import {
   libraryEntryId as selectedId,
   libraryRevision,
@@ -37,6 +38,7 @@ import { SyncIcon } from './icons';
 import { LibraryHeader } from './LibraryHeader';
 import { MemoryPanel, createProjectMemory } from './MemoryPanel';
 import { ProjectOverview } from './ProjectOverview';
+import { ProjectPageSplit } from './ProjectPageSplit';
 import { SchedulesPanel } from './SchedulesPanel';
 import './library.css';
 
@@ -44,7 +46,11 @@ export function LibraryPage() {
   const project = createMemo(() => store.projects.find((p) => p.id === store.libraryProjectId));
   return (
     <Show when={project()} keyed>
-      {(p) => <LibraryLayout project={p} />}
+      {(p) => (
+        <Show when={isPlannableProject(p.id)} fallback={<LibraryLayout project={p} />}>
+          <ProjectPageSplit project={p} page={() => <LibraryLayout project={p} />} />
+        </Show>
+      )}
     </Show>
   );
 }
@@ -108,7 +114,7 @@ function FinishedTasks(props: { project: Project }) {
         <input
           type="search"
           name="search"
-          aria-label="Search the Library"
+          aria-label="Search History"
           placeholder="Search prompts, summaries and names"
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
@@ -126,9 +132,7 @@ function FinishedTasks(props: { project: Project }) {
       </div>
       <Show
         when={!entries.error}
-        fallback={
-          <p class="library-empty">Could not read the Library: {errMessage(entries.error)}</p>
-        }
+        fallback={<p class="library-empty">Could not read History: {errMessage(entries.error)}</p>}
       >
         {/* With nothing in the Library there is nothing to show beside the list. */}
         <div class="library-body" classList={{ 'library-body-empty': loaded()?.length === 0 }}>
@@ -264,7 +268,7 @@ function LibraryDetail(props: {
               </button>
             }
           >
-            <span>Delete this entry from the Library?</span>
+            <span>Delete this entry from History?</span>
             <button type="button" class="strong" onClick={() => void remove()}>
               Delete
             </button>

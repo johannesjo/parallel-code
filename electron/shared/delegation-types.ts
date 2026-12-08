@@ -57,7 +57,10 @@ export interface ProjectDelegationPolicy {
   /** Shown to agents on peer results and to the user in cross-project read confirmations. */
   projectName: string;
   allowPeerAccess: boolean;
-  /** Project chat's create_task leaves a proposal for the user to start instead of a task. */
+  /**
+   * Project chat's create_task leaves a proposal for the user to start instead
+   * of a task. On unless `false`, so a push that leaves it out fails safe.
+   */
   confirmTasks?: boolean;
 }
 

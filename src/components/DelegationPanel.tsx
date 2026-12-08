@@ -265,7 +265,7 @@ export function DelegationPanel(props: {
                 <Show when={held()} fallback={<StopIcon size={12} />}>
                   <PlayIcon size={12} />
                 </Show>
-                {held() ? 'Allow coordinator messages' : 'Stop coordinator messages'}
+                {held() ? 'Allow Project chat messages' : 'Stop Project chat messages'}
               </button>
               <Show when={handed()}>
                 <button

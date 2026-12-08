@@ -95,6 +95,7 @@ import {
   type FinishRequestResult,
 } from '../shared/finish-request.js';
 import { MEMORY_LIMITS, parseMemoryProposal, type MemoryProposalInput } from '../shared/memory.js';
+import { LIBRARY_AGENT_LIMITS, parseLibraryAgentRequest } from '../shared/library.js';
 import type {
   SessionCaller,
   SessionCapabilities,
@@ -575,6 +576,8 @@ type CanvasOps = Pick<
   | 'requestFinish'
   | 'readMemory'
   | 'proposeMemory'
+  | 'searchLibrary'
+  | 'readLibrary'
 >;
 type CanvasRoute =
   | 'mindmaps'
@@ -591,6 +594,7 @@ type CanvasRoute =
   | 'visualizations'
   | 'finish-requests'
   | 'memory'
+  | 'library'
   | 'consults';
 /** A published tour inlines its own context; the shared parser caps it again. */
 const TOUR_MAX_BODY_BYTES = 256 * 1024;
@@ -704,11 +708,23 @@ async function canvasRequest(
     const input = parseFinishRequest(await readJsonBody(req, FINISH_REQUEST_LIMITS.payloadBytes));
     return ops.requestFinish(taskId, input);
   }
+  // The GitHub page's agent and a document workspace's agent change no code in
+  // the project, so they have nothing to record about it or look up in its past.
+  const codeTask = !isGitHubAgentTaskId(taskId) && !taskId.startsWith(DOCUMENT_AGENT_TASK_PREFIX);
+  if (route === 'library') {
+    if (!codeTask) throw httpError(403, 'The project Library is for tasks that work on the code.');
+    if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
+    const request = parseLibraryAgentRequest(
+      await readJsonBody(req, LIBRARY_AGENT_LIMITS.payloadBytes),
+    );
+    const { searchLibrary, readLibrary } = ops;
+    if (!searchLibrary || !readLibrary) throw httpError(503, 'Project Library unavailable');
+    return request.action === 'search'
+      ? searchLibrary(taskId, request)
+      : readLibrary(taskId, request.id);
+  }
   if (route === 'memory') {
-    // The GitHub page's agent and a document workspace's agent change no code in
-    // the project, so they have nothing to record about it.
-    if (isGitHubAgentTaskId(taskId) || taskId.startsWith(DOCUMENT_AGENT_TASK_PREFIX))
-      throw httpError(403, 'Project memory is for tasks that work on the code.');
+    if (!codeTask) throw httpError(403, 'Project memory is for tasks that work on the code.');
     if (req.method === 'GET') {
       if (!ops.readMemory) throw httpError(503, 'Project memory unavailable');
       return ops.readMemory(taskId);
@@ -1289,6 +1305,10 @@ export function startRemoteServer(opts: {
   readMemory?: (taskId: string) => Promise<unknown>;
   /** Propose a memory entry from the agent's task; the user reviews it in the app. */
   proposeMemory?: (taskId: string, input: MemoryProposalInput) => Promise<unknown>;
+  /** Search the Library of the agent's own project (the renderer resolves the project). */
+  searchLibrary?: (taskId: string, input: { query: string; limit: number }) => Promise<unknown>;
+  /** Read one Library entry of the agent's own project; another project's id is not found. */
+  readLibrary?: (taskId: string, id: string) => Promise<unknown>;
   /** Show an issue list the agent ordered and grouped on its project's GitHub page. */
   publishGitHubList?: (taskId: string, list: GitHubCustomList) => Promise<unknown>;
   /** Read a task's notes (renderer-backed). */
@@ -1643,7 +1663,7 @@ export function startRemoteServer(opts: {
       const stillPaired = () => !stopping && classifyCandidate(rawToken) === 'paired';
 
       const mapMatch = url.pathname.match(
-        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests|memory|consults)\/([^/]+)$/,
+        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests|memory|library|consults)\/([^/]+)$/,
       );
       if (mapMatch) {
         const route = mapMatch[1] as CanvasRoute;

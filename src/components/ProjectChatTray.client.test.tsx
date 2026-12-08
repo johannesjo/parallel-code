@@ -3,7 +3,10 @@ import { render } from 'solid-js/web';
 import { produce } from 'solid-js/store';
 import { setStore, store } from '../store/core';
 import { projectChatRendered, resetProjectChatSendState } from '../store/project-chat-send';
-import type { Task } from '../store/types';
+import { invoke } from '../lib/ipc';
+import { SUSPENDED_SIGNAL } from '../store/agent-suspend';
+import { holdTaskSuggestion } from '../store/task-suggestions';
+import type { Agent, Task } from '../store/types';
 import { ProjectChatTray } from './ProjectChatTray';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn() }));
@@ -62,8 +65,215 @@ afterEach(() => {
   setStore(
     produce((s) => {
       s.projects = [];
+      s.tasks = {};
+      s.agents = {};
     }),
   );
+});
+
+function hasButton(name: string): boolean {
+  return [...host.querySelectorAll('button')].some(
+    (b) => b.textContent?.trim() === name || b.getAttribute('aria-label') === name,
+  );
+}
+
+it('offers to send task reports automatically, which sends this batch too', () => {
+  setStore('projects', 0, { projectChatOutbox: undefined });
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  button('Always send automatically').click();
+  expect(store.projects[0]?.projectChat).toEqual({ autoSendReports: true });
+  expect(store.projects[0]?.projectChatReports).toBeUndefined();
+  expect(store.projects[0]?.projectChatOutbox?.map((item) => item.kind)).toEqual(['reports']);
+});
+
+it('hides the automatic-sending offer for the project once dismissed, or once it is on', () => {
+  setStore('projects', 0, { projectChatOutbox: undefined });
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  button('Hide “Always send automatically” for this project').click();
+  expect(store.projects[0]?.projectChat).toEqual({ autoSendHintHidden: true });
+  expect(hasButton('Always send automatically')).toBe(false);
+  // Still staged: hiding the offer leaves the batch alone.
+  expect(store.projects[0]?.projectChatReports?.reports).toHaveLength(2);
+
+  setStore('projects', 0, { projectChat: { autoSendReports: true } });
+  expect(hasButton('Always send automatically')).toBe(false);
+});
+
+function chatAgent(status: 'running' | 'exited'): void {
+  setStore('tasks', 'kanban-agent-proj', {
+    id: 'kanban-agent-proj',
+    projectId: 'proj',
+    agentIds: ['agent-chat'],
+  } as unknown as Task);
+  setStore('agents', 'agent-chat', { id: 'agent-chat', status } as unknown as Agent);
+}
+
+it('offers to keep Project chat running while the outbox waits for it to start', () => {
+  setStore('projects', 0, { projectChatReports: undefined });
+  chatAgent('running');
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  expect(hasButton('Keep Project chat running')).toBe(false);
+  expect(host.textContent).toContain('Waiting until Project chat is idle');
+
+  setStore('agents', 'agent-chat', 'status', 'exited');
+  expect(host.textContent).toContain('Waiting until Project chat runs again');
+  button('Keep Project chat running').click();
+  expect(store.projects[0]?.projectChat).toEqual({ keepRunning: true });
+  expect(hasButton('Keep Project chat running')).toBe(false);
+});
+
+it('hides the keep-running offer for the project once dismissed', () => {
+  setStore('projects', 0, { projectChatReports: undefined });
+  chatAgent('exited');
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  button('Hide “Keep Project chat running” for this project').click();
+  expect(store.projects[0]?.projectChat).toEqual({ keepRunningHintHidden: true });
+  expect(hasButton('Keep Project chat running')).toBe(false);
+});
+
+function startedByChat(): void {
+  setStore('tasks', 'task-1', {
+    id: 'task-1',
+    name: 'Fix login',
+    projectId: 'proj',
+    agentIds: [],
+    createdByTaskId: 'kanban-agent-proj',
+  } as unknown as Task);
+}
+
+it('does not offer approving first while confirming is on, as it is by default', () => {
+  setStore('projects', 0, { projectChatOutbox: undefined, projectChatReports: undefined });
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  startedByChat();
+  expect(host.querySelector('section')).toBeNull();
+});
+
+it('offers to approve tasks first after Project chat started one on its own', async () => {
+  setStore('projects', 0, {
+    projectChatOutbox: undefined,
+    projectChatReports: undefined,
+    projectChat: { confirmTasks: false },
+  });
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  expect(host.querySelector('section')).toBeNull();
+
+  startedByChat();
+  expect(host.textContent).toContain('Project chat started “Fix login” on its own.');
+  vi.mocked(invoke).mockResolvedValueOnce(undefined);
+  button('Approve tasks before they start?').click();
+  // The main process applies the policy before the setting shows.
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ policy: expect.objectContaining({ confirmTasks: true }) }),
+  );
+  // On is the default, so nothing is stored for it.
+  await vi.waitFor(() => expect(store.projects[0]?.projectChat).toBeUndefined());
+  expect(host.querySelector('section')).toBeNull();
+});
+
+it('hides the approve-first offer for the project once dismissed', () => {
+  setStore('projects', 0, {
+    projectChatOutbox: undefined,
+    projectChatReports: undefined,
+    projectChat: { confirmTasks: false },
+  });
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  startedByChat();
+  button('Hide “Approve tasks before they start?” for this project').click();
+  expect(store.projects[0]?.projectChat).toEqual({
+    confirmTasks: false,
+    confirmTasksHintHidden: true,
+  });
+  expect(host.querySelector('section')).toBeNull();
+});
+
+it('does not offer approving first for a task open before the tray, or started while confirming', () => {
+  setStore('projects', 0, {
+    projectChatOutbox: undefined,
+    projectChatReports: undefined,
+    projectChat: { confirmTasks: false },
+  });
+  startedByChat();
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  expect(host.querySelector('section')).toBeNull();
+
+  // Approved from a card while confirming was on, then confirming turned off.
+  setStore('projects', 0, { projectChat: undefined });
+  setStore('tasks', 'task-2', {
+    id: 'task-2',
+    name: 'Approved',
+    projectId: 'proj',
+    agentIds: [],
+    createdByTaskId: 'kanban-agent-proj',
+  } as unknown as Task);
+  setStore('projects', 0, { projectChat: { confirmTasks: false } });
+  expect(host.querySelector('section')).toBeNull();
+});
+
+it('does not offer approving first for a task the user started from a leftover card', () => {
+  setStore('projects', 0, {
+    projectChatOutbox: undefined,
+    projectChatReports: undefined,
+    projectChat: { confirmTasks: false },
+  });
+  setStore('tasks', 'kanban-agent-proj', {
+    id: 'kanban-agent-proj',
+    projectId: 'proj',
+    agentIds: [],
+    taskSuggestions: [
+      {
+        id: 'suggestion_aaaaaaaa',
+        title: 'Fix login',
+        tldr: '',
+        prompt: '',
+        createdAt: 1,
+        status: 'started',
+        startedTaskId: 'task-1',
+        requestId: 'request-a',
+      },
+    ],
+  } as unknown as Task);
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  startedByChat();
+  expect(host.querySelector('section')).toBeNull();
+});
+
+it('does not offer approving first for a task appearing while the user starts a card', () => {
+  setStore('projects', 0, {
+    projectChatOutbox: undefined,
+    projectChatReports: undefined,
+    projectChat: { confirmTasks: false },
+  });
+  setStore('tasks', 'kanban-agent-proj', {
+    id: 'kanban-agent-proj',
+    projectId: 'proj',
+    agentIds: [],
+    taskSuggestions: [
+      {
+        id: 'suggestion_bbbbbbbb',
+        title: 'Fix login',
+        tldr: '',
+        prompt: '',
+        createdAt: 1,
+        status: 'pending',
+        requestId: 'request-b',
+      },
+    ],
+  } as unknown as Task);
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  // The task exists before its card is marked started.
+  const release = holdTaskSuggestion('suggestion_bbbbbbbb');
+  startedByChat();
+  release();
+  expect(host.textContent).not.toContain('on its own');
+});
+
+it('does not offer keeping a suspended Project chat running', () => {
+  setStore('projects', 0, { projectChatReports: undefined });
+  chatAgent('exited');
+  setStore('agents', 'agent-chat', 'signal', SUSPENDED_SIGNAL);
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  expect(hasButton('Keep Project chat running')).toBe(false);
 });
 
 it('says the terminal is mounted for as long as it is', () => {

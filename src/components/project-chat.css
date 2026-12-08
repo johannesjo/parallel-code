@@ -1,5 +1,6 @@
-/* Plan's chat pane offers the app-root host this place for the terminal;
-   the host moves its body element between here and an off-screen holder. */
+/* A chat pane (on Plan or the project page) offers the app-root host this
+   place for the terminal; the host moves its body element between here and an
+   off-screen holder. */
 .project-chat-slot,
 .project-chat-body {
   flex: 1;
@@ -8,10 +9,53 @@
   flex-direction: column;
 }
 
+/* The project page with its Project chat on the left, or the page above its chat in a narrow window. */
+.project-page-split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+/* Stacked, the panel holds the chat at its full height, which in a short
+   window would push its prompt box out of view; it shrinks with the window
+   instead, down to its minimum. Overrides the panel's inline style.
+   shortcut: a stylesheet override — a shrink option on ResizablePanel if
+   another vertical split needs it. */
+.project-page-split.stacked .rp-cell:last-child {
+  flex-shrink: 1 !important;
+}
+
+/* Side by side, the chat sits on the left, so its divider is on its right
+   edge; stacked, it is divided from the page at its top instead. */
+.project-page-split .github-agent {
+  border-left: none;
+}
+.project-page-split:not(.stacked) .github-agent {
+  border-right: 1px solid var(--border);
+}
+
+.project-page-split.stacked .resize-handle-v {
+  position: relative;
+}
+
+.project-page-split.stacked .resize-handle-v::before {
+  content: '';
+  position: absolute;
+  inset: 50% 0 auto;
+  height: 1px;
+  background: var(--border);
+  pointer-events: none;
+}
+
 /* Project chat kept running while Plan does not show it: mounted, so its
    session keeps running and its output keeps arriving, but out of sight and
-   out of reach. The size gives the terminal room to lay out. */
-.project-chat-holders {
+   out of reach. The size gives the terminal room to lay out. The parent in
+   the selector outranks `.app-shell > *` in styles.css, which can load after
+   this file and would put the holders back in the page flow, pushing the
+   whole app down by their height. */
+.app-shell > .project-chat-holders {
   position: fixed;
   top: 0;
   left: -10000px;
@@ -77,6 +121,101 @@
 
 @media (prefers-reduced-motion: reduce) {
   .project-chat-tray-item > button {
+    transition: none;
+  }
+}
+
+/* The hint and the handover status share one cell; the taller sets the height. */
+.project-chat-hint {
+  display: grid;
+}
+.project-chat-hint > * {
+  grid-area: 1 / 1;
+}
+
+/* Inline in the pane header's small hint line: a text button, so the line keeps its height. */
+.project-chat-handover-skip {
+  padding: 0;
+  font: inherit;
+  color: var(--fg);
+  background: none;
+  border: none;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.project-chat-handover-skip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* An offer to turn a Project chat setting on, inside a tray row: as plain as
+   the row's other actions, with its own Hide. */
+.project-chat-offer {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+}
+
+.project-chat-tray .project-chat-offer > button {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.project-chat-tray .project-chat-offer > button:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.project-chat-tray .project-chat-offer > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.project-chat-tray .project-chat-offer > .project-chat-offer-hide {
+  padding: 2px 6px;
+}
+
+/* The outbox label with the keep-running offer on the same line, so the offer
+   coming and going does not move the list below. */
+.project-chat-tray-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.project-chat-tray-head > span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.project-chat-offer-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--fg-muted);
+}
+
+.project-chat-offer-row > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-chat-tray .project-chat-offer > button {
     transition: none;
   }
 }

@@ -250,7 +250,53 @@ export function searchLibrary(
   });
 }
 
-const CUT_MARK = ' … (cut short for the Library)';
+/** What an agent may ask of the Library: `library_search` and `library_read`. */
+export const LIBRARY_AGENT_LIMITS = {
+  queryChars: 200,
+  defaultResults: 10,
+  maxResults: 25,
+  /** A request body, as JSON. */
+  payloadBytes: 4 * 1024,
+} as const;
+
+export type LibraryAgentRequest =
+  | { action: 'search'; query: string; limit: number }
+  | { action: 'read'; id: string };
+
+function inputRecord(value: unknown, tool: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error(`${tool} takes an object.`);
+  return value as Record<string, unknown>;
+}
+
+/** Validates `library_search`'s input; `limit` defaults to `LIBRARY_AGENT_LIMITS.defaultResults`. */
+export function parseLibrarySearchInput(value: unknown): { query: string; limit: number } {
+  const input = inputRecord(value, 'library_search');
+  const L = LIBRARY_AGENT_LIMITS;
+  const query = text(input.query, 'query', L.queryChars);
+  const limit = input.limit ?? L.defaultResults;
+  if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > L.maxResults)
+    throw new Error(`limit must be a whole number from 1 to ${L.maxResults}`);
+  return { query, limit };
+}
+
+/** Validates `library_read`'s input: the id is checked before it reaches any path. */
+export function parseLibraryReadInput(value: unknown): { id: string } {
+  const { id } = inputRecord(value, 'library_read');
+  if (typeof id !== 'string' || !ITEM_ID.test(id))
+    throw new Error('id must be a Library entry id from library_search');
+  return { id };
+}
+
+/** The body of an agent's Library request, as the main process checks it again. */
+export function parseLibraryAgentRequest(value: unknown): LibraryAgentRequest {
+  const { action } = inputRecord(value, 'A Library request');
+  if (action === 'search') return { action, ...parseLibrarySearchInput(value) };
+  if (action === 'read') return { action, ...parseLibraryReadInput(value) };
+  throw new Error('action must be "search" or "read"');
+}
+
+const CUT_MARK = ' … (cut short for History)';
 
 /** `value` within `max` characters, marked where it was cut; never splits a surrogate pair. */
 function cutMarked(value: string, max: number): string {

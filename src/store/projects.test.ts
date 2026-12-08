@@ -25,6 +25,7 @@ import {
   addDocumentProject,
   addProject,
   addQuickEditProject,
+  delegationPolicy,
   isProjectMissing,
   relinkProject,
   removeProject,
@@ -449,7 +450,7 @@ it('changes project peer permission only after backend acknowledgment', async ()
       path: '/repo',
       color: '',
       allowPeerAccess: false,
-      projectChat: { confirmTasks: true },
+      projectChat: { confirmTasks: false },
     },
   ]);
   vi.mocked(invoke).mockRejectedValueOnce(new Error('Permission update failed'));
@@ -459,17 +460,28 @@ it('changes project peer permission only after backend acknowledgment', async ()
   expect(store.projects[0].allowPeerAccess).toBe(false);
   vi.mocked(invoke).mockResolvedValueOnce({});
   await updateProjectCoordination('consent', true);
-  // The whole policy: a peer change must not turn confirming Project chat's tasks off.
+  // The whole policy: a peer change must not undo the user turning confirming Project chat's tasks off.
   expect(invoke).toHaveBeenLastCalledWith(IPC.DelegationRequest, {
     action: 'projectPolicy',
     policy: {
       projectId: 'consent',
       projectName: 'Consent',
       allowPeerAccess: true,
-      confirmTasks: true,
+      confirmTasks: false,
     },
   });
   expect(store.projects[0].allowPeerAccess).toBe(true);
+});
+
+it("confirms Project chat's tasks unless the user turned that off", () => {
+  const project = { id: 'p', name: 'P', path: '/repo', color: '' };
+  expect(delegationPolicy(project)).toMatchObject({ confirmTasks: true });
+  expect(delegationPolicy({ ...project, projectChat: { closed: true } })).toMatchObject({
+    confirmTasks: true,
+  });
+  expect(delegationPolicy({ ...project, projectChat: { confirmTasks: false } })).toMatchObject({
+    confirmTasks: false,
+  });
 });
 
 it("tells the main process a new project's name, with peer access off", () => {
