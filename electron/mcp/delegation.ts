@@ -349,7 +349,9 @@ export class DelegationService {
       delegationParent: previous?.delegationParent ?? input.delegationParent,
     };
     this.tasks.set(input.taskId, task);
-    if (task.createdByTaskId && !task.parentTaskId)
+    // Only a first registration can be a launch's own: a restored task registering
+    // again (an MCP retry, a verify-command change) must not take a running launch's place.
+    if (!previous && task.createdByTaskId && !task.parentTaskId)
       this.claimLaunch(task.createdByTaskId, task.taskId);
     if (task.delegationParent && !task.coordinatorMode) await this.options.prepareParent(task);
   }
@@ -624,8 +626,11 @@ export class DelegationService {
       .createIndependent({ ...request, launchId })
       .then(({ taskId }) => {
         // Another launch may have claimed this task when it registered; it is this one's.
+        // Swap, not clear: whatever this launch's slot holds is then that launch's, so a
+        // task that registered here in turn keeps being counted once.
         for (const [other, created] of this.openIndependent)
-          if (other !== key && created === taskId) this.openIndependent.set(other, undefined);
+          if (other !== key && created === taskId)
+            this.openIndependent.set(other, this.openIndependent.get(key));
         // A task closed before its launch resolved never comes back to free the slot.
         if (this.openIndependent.has(key) && !this.tasks.get(taskId)?.closed)
           this.openIndependent.set(key, taskId);
