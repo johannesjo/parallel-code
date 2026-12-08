@@ -127,11 +127,21 @@ function cleanText(value: unknown, name: string, max: number): string {
  * characters, peer-message markers), made one line and cut to `max`.
  */
 export function quotableText(value: string, max: number): string {
-  const text = value
+  return cutQuotable(withoutHidden(value).replace(/\s+/g, ' ').trim(), max);
+}
+
+/** `quotableText` for multi-line text such as a plan: line breaks are kept. */
+export function quotableBlock(value: string, max: number): string {
+  return cutQuotable(withoutHidden(value).trim(), max);
+}
+
+function withoutHidden(value: string): string {
+  return value
     .replace(new RegExp(UNSAFE_TEXT.source, 'gu'), '')
-    .replace(new RegExp(PEER_MARKER.source, 'gi'), '[marker removed]')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(new RegExp(PEER_MARKER.source, 'gi'), '[marker removed]');
+}
+
+function cutQuotable(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 

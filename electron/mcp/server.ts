@@ -21,6 +21,7 @@ import {
   parseMemoryReadInput,
   selectMemoryEntries,
 } from '../shared/memory.js';
+import { parseLibraryReadInput, parseLibrarySearchInput } from '../shared/library.js';
 import { parseTaskSuggestionRequest } from '../shared/task-suggestion.js';
 import { parseVisualizationOffer } from '../shared/visualization.js';
 import { parseFinishRequest } from '../shared/finish-request.js';
@@ -151,6 +152,8 @@ export async function handleMCPToolCall(
     'request_finish',
     'memory_read',
     'memory_propose',
+    'library_search',
+    'library_read',
   ].includes(name);
   if (
     sessionCapabilities &&
@@ -312,6 +315,15 @@ export async function handleMCPToolCall(
       case 'memory_propose': {
         if (!taskId) throw new Error('A task-scoped MCP session is required.');
         const result = await client.proposeMemory(taskId, parseMemoryProposal(params));
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'library_search':
+      case 'library_read': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const result =
+          name === 'library_search'
+            ? await client.searchLibrary(taskId, parseLibrarySearchInput(params))
+            : await client.readLibrary(taskId, parseLibraryReadInput(params).id);
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       }
       case 'mindmap_read':

@@ -24,6 +24,7 @@ import {
   FINISH_REQUEST_TOOLS,
   FINISH_REQUEST_INSTRUCTIONS,
   MEMORY_TOOLS,
+  LIBRARY_TOOLS,
   TASK_SUGGESTION_INSTRUCTIONS,
   hasCanvasTools,
   APP_TASK_INSTRUCTIONS,
@@ -49,6 +50,7 @@ describe('selectTools — role-based tool list', () => {
       ...TASK_SUGGESTION_TOOLS,
       ...VISUALIZATION_TOOLS,
       ...MEMORY_TOOLS,
+      ...LIBRARY_TOOLS,
     ]);
     expect(tools.map((t: ToolDef) => t.name)).toStrictEqual([
       'land_self',
@@ -71,6 +73,8 @@ describe('selectTools — role-based tool list', () => {
       'visualization_save',
       'memory_read',
       'memory_propose',
+      'library_search',
+      'library_read',
     ]);
   });
 
@@ -189,6 +193,7 @@ it('ordinary canvas sessions advertise only map tools', () => {
     ...VISUALIZATION_TOOLS,
     ...FINISH_REQUEST_TOOLS,
     ...MEMORY_TOOLS,
+    ...LIBRARY_TOOLS,
   ]);
 });
 
@@ -200,6 +205,12 @@ it('offers memory to sessions of a project task, not to the GitHub page or docum
   expect(names('kanban-agent-p1')).toContain('memory_propose');
   expect(names('gh-agent-p1')).not.toContain('memory_read');
   expect(names('doc-agent-p1')).not.toContain('memory_read');
+  // The Library holds the same project's finished tasks, so the same sessions read it.
+  expect(names('normal-task')).toEqual(expect.arrayContaining(['library_search', 'library_read']));
+  expect(names('kanban-agent-p1')).toContain('library_search');
+  for (const pageAgent of ['gh-agent-p1', 'doc-agent-p1'])
+    for (const tool of ['library_search', 'library_read'])
+      expect(names(pageAgent)).not.toContain(tool);
   expect(MEMORY_TOOLS.find((tool) => tool.name === 'memory_propose')?.inputSchema.required).toEqual(
     ['text', 'kind'],
   );
@@ -331,6 +342,8 @@ it('gives the project coordinator its created-task list and peer tools, nothing 
       'wait_for_agent_prompt',
       'memory_read',
       'memory_propose',
+      'library_search',
+      'library_read',
     ]),
   );
   for (const forbidden of ['merge_task', 'close_task', 'land_self', 'send_prompt', 'list_tasks'])
@@ -466,7 +479,7 @@ describe('session capability tool sets', () => {
   const suggestions = ['suggest_task', 'withdraw_task_suggestion', 'visualization_save'];
   // A top-level task asks the app to finish it; children integrate through their parent.
   const merge = ['request_finish'];
-  const memory = ['memory_read', 'memory_propose'];
+  const memory = ['memory_read', 'memory_propose', 'library_search', 'library_read'];
   const supervision = [
     'list_tasks',
     'get_task_status',

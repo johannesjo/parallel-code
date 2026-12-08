@@ -239,6 +239,7 @@ import {
 import { registerDocumentHandlers } from '../documents/register.js';
 import { registerProjectDataHandlers } from '../projects/register.js';
 import { createAgentMemoryOps } from '../projects/memory-agent.js';
+import { createAgentLibraryOps } from '../projects/library-agent.js';
 import { parseCreatedTaskDetails } from '../shared/created-tasks.js';
 import { registerVoiceHandlers } from '../voice/register.js';
 import { registerSuperProductivityHandlers } from '../super-productivity/register.js';
@@ -2150,14 +2151,23 @@ export function registerAllHandlers(win: BrowserWindow): void {
     },
   );
 
+  // The renderer owns tasks, so it says which project a task belongs to.
+  const resolveTaskProject = (taskId: string) =>
+    callRenderer<unknown>(IPC.MCP_MemoryContextRequest, { taskId });
   const agentMemory = createAgentMemoryOps({
     root: getUserDataDir,
-    resolveTask: (taskId) => callRenderer<unknown>(IPC.MCP_MemoryContextRequest, { taskId }),
+    resolveTask: resolveTaskProject,
     onChanged: notifyMemoryChanged,
+  });
+  const agentLibrary = createAgentLibraryOps({
+    root: getUserDataDir,
+    resolveTask: resolveTaskProject,
   });
   const mobileTaskBridge = {
     readMemory: agentMemory.readMemory,
     proposeMemory: agentMemory.proposeMemory,
+    searchLibrary: agentLibrary.searchLibrary,
+    readLibrary: agentLibrary.readLibrary,
     readReasoning: (taskId: string) =>
       callRenderer<ReasoningDocument>(IPC.MCP_ReadReasoningRequest, { taskId }),
     updateReasoning: (taskId: string, update: ReasoningUpdate) =>

@@ -1068,6 +1068,33 @@ describe('mind map tools', () => {
     expect(client.readMemory).not.toHaveBeenCalled();
   });
 
+  it('searches and reads the Library, refusing malformed input before the app', async () => {
+    const client = {
+      searchLibrary: vi.fn().mockResolvedValue({ note: 'n', total: 0, entries: [] }),
+      readLibrary: vi.fn().mockResolvedValue({ note: 'n', entry: { id: 'x' } }),
+    };
+    const call = (name: string, params: unknown) =>
+      handleMCPToolCall(
+        { client: client as unknown as MCPClient, taskId: 'task-1', coordinatorId: '' },
+        name,
+        params,
+      );
+    const id = '0b8e7a52-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
+
+    expect(await call('library_search', { query: 'sync' })).not.toHaveProperty('isError');
+    expect(client.searchLibrary).toHaveBeenCalledWith('task-1', { query: 'sync', limit: 10 });
+    expect(await call('library_read', { id })).not.toHaveProperty('isError');
+    expect(client.readLibrary).toHaveBeenCalledWith('task-1', id);
+
+    vi.clearAllMocks();
+    for (const params of [{}, { query: 'x', limit: 26 }, { query: 7 }])
+      expect(await call('library_search', params)).toMatchObject({ isError: true });
+    for (const params of [{}, { id: '../memory' }, { id: `${id}/..` }])
+      expect(await call('library_read', params)).toMatchObject({ isError: true });
+    expect(client.searchLibrary).not.toHaveBeenCalled();
+    expect(client.readLibrary).not.toHaveBeenCalled();
+  });
+
   it('refuses tour_publish without a task-scoped session', async () => {
     const client = { publishTour: vi.fn() } as unknown as MCPClient;
     const card = { label: 'KEY DECISION', title: 'One idea', body: 'Body text.' };
