@@ -361,6 +361,24 @@ describe('TerminalView', () => {
 
     await vi.waitFor(() => expect(onData).toHaveBeenCalled());
   });
+
+  it('reports the exit of a process that ends while its output is paused', async () => {
+    const onExit = vi.fn();
+    mountTerminal(undefined, undefined, { onExit });
+    await vi.waitFor(() => expect(channelListeners.length).toBeGreaterThan(0));
+
+    // More than the 256KB high-water mark pauses the PTY reader.
+    const burst = new TextEncoder().encode('a'.repeat(300 * 1024));
+    const exit = { exit_code: 0, signal: null, last_output: [] };
+    for (const listener of channelListeners) {
+      listener({ type: 'Data', data: burst });
+      listener({ type: 'Exit', data: exit });
+    }
+    expect(invoke).toHaveBeenCalledWith(IPC.PauseAgent, { agentId: 'agent-1' });
+
+    await vi.waitFor(() => expect(onExit).toHaveBeenCalledExactlyOnceWith(exit));
+    expect(invoke).not.toHaveBeenCalledWith(IPC.ResumeAgent, expect.anything());
+  });
 });
 
 it('opens a file link menu on a plain click and its open action on a modified one', async () => {
