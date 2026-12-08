@@ -107,6 +107,20 @@ its CLI but sends nothing.
   prompt box. An unsent draft there is never replaced, and an open new-task
   draft has to be created or closed before the chat takes its place.
 
+### Handing a task to Project chat
+
+**Hand to Project chat** in a task's right-click menu, on its card or its
+sidebar row, gives Project chat a task you started yourself: it then follows up
+on it as on the tasks it started. It gets reports on it, may send it prompts,
+and sees it in its task list as handed over by you. Handed tasks do not count
+against the number of tasks Project chat may keep open. Only top-level tasks
+can be handed over, not sub-tasks or page agents, and a task that skips
+permission prompts asks first. Every task Project chat follows shows a plain
+**Project chat** label in its header. **Take back**, in the task's Project chat
+section or its menu, ends the hand-over and drops the messages Project chat
+queued for it; **Stop coordinator messages** there holds them without taking
+the task back. Project chat is told about both.
+
 ### Task reports and what waits
 
 The app tells Project chat what happened to the tasks it started, so it can

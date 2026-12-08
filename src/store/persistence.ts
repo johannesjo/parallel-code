@@ -520,6 +520,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     maxConcurrentTasks: task.maxConcurrentTasks,
     coordinatedBy: task.coordinatedBy,
     createdByTaskId: task.createdByTaskId,
+    handedToTaskId: task.handedToTaskId,
     scheduleId: task.scheduleId,
     controlledBy: task.controlledBy,
     mcpConfigPath: task.mcpConfigPath,
@@ -1085,6 +1086,7 @@ export async function loadState(): Promise<void> {
   // refuses a malformed creator outright, which would cost the task its tools.
   for (const task of Object.values(raw.tasks)) {
     task.createdByTaskId = restoredTaskRef(task.createdByTaskId);
+    task.handedToTaskId = restoredTaskRef(task.handedToTaskId);
     task.scheduleId = restoredTaskRef(task.scheduleId);
   }
   const authorityErrors = new Map<string, string>();
@@ -1506,6 +1508,7 @@ export async function loadState(): Promise<void> {
           maxConcurrentTasks: restoredMaxConcurrentTasks(pt.maxConcurrentTasks),
           coordinatedBy: pt.coordinatedBy,
           createdByTaskId: restoredTaskRef(pt.createdByTaskId),
+          handedToTaskId: restoredTaskRef(pt.handedToTaskId),
           scheduleId: restoredTaskRef(pt.scheduleId),
           controlledBy:
             pt.controlledBy ?? (pt.coordinatorMode || pt.coordinatedBy ? 'coordinator' : undefined),
@@ -1688,6 +1691,7 @@ export async function loadState(): Promise<void> {
           maxConcurrentTasks: restoredMaxConcurrentTasks(pt.maxConcurrentTasks),
           coordinatedBy: pt.coordinatedBy,
           createdByTaskId: restoredTaskRef(pt.createdByTaskId),
+          handedToTaskId: restoredTaskRef(pt.handedToTaskId),
           scheduleId: restoredTaskRef(pt.scheduleId),
           controlledBy:
             pt.controlledBy ?? (pt.coordinatorMode || pt.coordinatedBy ? 'coordinator' : undefined),

@@ -43,6 +43,7 @@ describe('freshProjectChatBrief', () => {
           prUrl: 'https://github.com/acme/app/pull/9',
         }),
         detail({ taskId: 't4', state: 'idle', prUrl: 'http://example.com/pull/1' }),
+        { ...detail({ taskId: 't5', name: 'Handed' }), handedOver: true },
       ],
       reports: [],
     });
@@ -54,6 +55,7 @@ describe('freshProjectChatBrief', () => {
     // Only https links, as the reports carry them.
     expect(brief).toContain('- “Fix login” (task t4), Working, idle.');
     expect(brief).not.toContain('http://example.com');
+    expect(brief).toContain('- “Handed” (task t5), Working, working. The user handed it to you.');
     expect(brief).not.toContain('You follow no open tasks.');
   });
 

@@ -128,7 +128,8 @@ function endGathering(projectId: string): void {
     // Closed meanwhile, or not about a task: as it was heard.
     if (!task) return [report];
     if (OVER_WHEN_WORKING.has(report.event) && boardTaskState(task) === 'active') return [];
-    return [taskReport(task, report.event, report.at)];
+    // Refreshed, keeping its key: a hand-over is reported apart from the task's own changes.
+    return [{ ...taskReport(task, report.event, report.at), key: report.key }];
   });
   if (reports.length) deliverReports(projectId, reports);
 }

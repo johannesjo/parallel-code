@@ -31,6 +31,8 @@ export interface TaskAuthorityInput {
   parentTaskId?: string;
   /** The project-level agent that created this independent task and may follow up on it. */
   createdByTaskId?: string;
+  /** The project's Project chat, which the user handed this task to; it follows up on it too. */
+  handedToTaskId?: string;
   coordinatorMode?: boolean;
   autoMergeChildren?: boolean;
   autoSendChildUpdates?: boolean;
@@ -142,6 +144,8 @@ export type DelegationRequest =
   | { action: 'crossProjectReadSetting'; enabled: boolean }
   | { action: 'pause'; taskId: string; paused: boolean }
   | { action: 'holdCoordinatorMessages'; taskId: string; held: boolean }
+  /** Hands a top-level task to its project's Project chat; `to: null` takes it back. */
+  | { action: 'handOver'; taskId: string; to: string | null }
   | { action: 'childLimit'; taskId: string; limit: number }
   | { action: 'inbox'; taskId: string }
   | { action: 'handoffSessions'; taskId: string }

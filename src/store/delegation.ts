@@ -52,6 +52,7 @@ export function taskAuthorityInput(
     gitIsolation: task.gitIsolation,
     parentTaskId: task.coordinatedBy,
     createdByTaskId: task.createdByTaskId,
+    handedToTaskId: task.handedToTaskId,
     coordinatorMode: task.coordinatorMode,
     autoMergeChildren: task.autoMergeChildren,
     autoSendChildUpdates: task.autoSendChildUpdates,

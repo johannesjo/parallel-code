@@ -70,6 +70,7 @@ function setup(chat: Partial<Task> = {}) {
           ...chat,
         }),
         owned: task('owned', { createdByTaskId: CHAT }),
+        handed: task('handed', { handedToTaskId: CHAT }),
         closing: task('closing', { createdByTaskId: CHAT, closingStatus: 'closing' }),
         mine: task('mine'),
       };
@@ -133,7 +134,10 @@ describe('startFreshProjectChat', () => {
     const chat = store.tasks[CHAT];
     expect(chat?.initialPrompt).toMatch(/^The user started this Project chat session fresh/);
     // Only the open tasks it follows.
-    expect(chat?.initialPrompt).toContain('“Task owned” (task owned)');
+    expect(chat?.initialPrompt).toContain('“Task owned” (task owned), Working, working.\n');
+    expect(chat?.initialPrompt).toContain(
+      '“Task handed” (task handed), Working, working. The user handed it to you.',
+    );
     expect(chat?.initialPrompt).not.toContain('Task closing');
     expect(chat?.initialPrompt).not.toContain('Task mine');
     // Not prompted yet, so the brief carries the memory as a first prompt does.

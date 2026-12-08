@@ -990,7 +990,7 @@ const PAGE_TOOLS: ToolDef[] = [
 const LIST_CREATED_TASKS_TOOL: ToolDef = {
   name: 'list_created_tasks',
   description:
-    "List the open tasks you created with create_task, from the app's current state: name, Board lane, state (working, needs_user or idle), pull request link, whether a Finish request waits for the user, whether the user paused messages to it, and the agentId and sessionInstanceId that get_agent_output and send_agent_prompt need. Call it when you need status; it is cheap but not a wait.",
+    "List the open tasks you follow, from the app's current state: those you created with create_task (createdBy project-chat) and those the user handed to you (createdBy user). For each: name, Board lane, state (working, needs_user or idle), pull request link, whether a Finish request waits for the user, whether the user paused messages to it, and the agentId and sessionInstanceId that get_agent_output and send_agent_prompt need. Call it when you need status; it is cheap but not a wait.",
   inputSchema: { type: 'object', properties: {} },
 };
 
@@ -1004,7 +1004,7 @@ export function sessionInstructions(capabilities: SessionCapabilities): string {
       : capabilities.profile === 'page'
         ? "Use create_task with relation 'independent' to create Parallel Code tasks, for example one per issue. Each starts from the main branch in its own worktree and inherits neither your conversation nor the checkout, so include the context it needs in its prompt. " +
           (capabilities.peers
-            ? 'You coordinate this project: list_created_tasks shows the tasks you created and the session IDs to reach them; get_agent_output reads one and send_agent_prompt asks it something. You reach no other tasks, and you cannot merge or close tasks; the user reviews and finishes them. Keep no state of your own: read status, memory and KANBAN.md when you need them.'
+            ? 'You coordinate this project: list_created_tasks shows the tasks you created or the user handed you, and the session IDs to reach them; get_agent_output reads one and send_agent_prompt asks it something. You reach no other tasks, and you cannot merge or close tasks; the user reviews and finishes them. Keep no state of your own: read status, memory and KANBAN.md when you need them.'
             : 'You cannot supervise, message or merge the tasks you create; the user reviews them.')
         : capabilities.profile === 'child-review'
           ? 'Commit and verify your assigned work, then call signal_done. Your result requires user review before merging; do not call land_self. This is a child task and cannot create further Parallel Code tasks; direct creation requests to a top-level task.'

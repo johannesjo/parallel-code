@@ -471,6 +471,9 @@ export interface Task {
    *  creator's cap, and the project coordinator (the Plan page's agent) follows up
    *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
   createdByTaskId?: string;
+  /** The project's Project chat (the Plan page's agent), which the user handed this
+   *  task to: it follows up on it as on the tasks it created, outside their cap. */
+  handedToTaskId?: string;
   /** The project schedule that started this task; see src/store/schedules.ts. */
   scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';
@@ -621,6 +624,9 @@ export interface PersistedTask {
    *  creator's cap, and the project coordinator (the Plan page's agent) follows up
    *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
   createdByTaskId?: string;
+  /** The project's Project chat (the Plan page's agent), which the user handed this
+   *  task to: it follows up on it as on the tasks it created, outside their cap. */
+  handedToTaskId?: string;
   /** The project schedule that started this task; see src/store/schedules.ts. */
   scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';

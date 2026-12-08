@@ -51,7 +51,10 @@ vi.mock('../store/navigation', async () => {
     toggleNewTaskPanel: vi.fn((show: boolean) => setStore('showNewTaskPanel', show)),
   };
 });
-vi.mock('../store/projects', () => ({ getProjectPath: () => '/repo' }));
+vi.mock('../store/projects', () => ({
+  getProjectPath: () => '/repo',
+  isPlannableProject: () => true,
+}));
 vi.mock('../store/notification', () => ({
   showNotification: vi.fn(),
   NOTIFICATION_ERROR_MS: 8000,
@@ -285,7 +288,13 @@ describe('KanbanPage', () => {
       item.textContent?.trim(),
     );
     expect(labels).toEqual(
-      expect.arrayContaining(['Open', 'Open on the left', 'Finish and close', 'Close']),
+      expect.arrayContaining([
+        'Open',
+        'Open on the left',
+        'Hand to Project chat',
+        'Finish and close',
+        'Close',
+      ]),
     );
   });
 

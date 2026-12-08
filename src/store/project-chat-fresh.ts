@@ -58,7 +58,10 @@ export function startFreshProjectChat(projectId: string): string | null {
     );
     dismissStagedReports(projectId);
     const brief = freshProjectChatBrief({
-      tasks: createdTaskDetails(taskId, followed),
+      tasks: createdTaskDetails(taskId, followed).map((detail) => ({
+        ...detail,
+        handedOver: store.tasks[detail.taskId]?.createdByTaskId !== taskId,
+      })),
       reports,
     });
     // One update: the prompt box's auto-send must first see the brief on the

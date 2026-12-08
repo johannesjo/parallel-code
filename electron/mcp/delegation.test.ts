@@ -2420,6 +2420,77 @@ describe('project coordinator', () => {
     expect(mocks.kill).not.toHaveBeenCalled();
   });
 
+  it('follows a task the user hands it, outside its cap, until the user takes it back', async () => {
+    const lead = await coordinator();
+    service.setMaxIndependentPerCreator(1);
+    await register('mine');
+    const mine = session('mine');
+    await expect(send(lead, mine)).rejects.toThrow('scope');
+
+    await expect(
+      service.request({ action: 'handOver', taskId: 'mine', to: coordinatorId }),
+    ).resolves.toEqual({ handedToTaskId: coordinatorId });
+    const queued = await send(lead, mine);
+    expect(queued).toMatchObject({ state: 'waiting' });
+    await expect(service.callTool(lead, 'list_created_tasks', {})).resolves.toEqual([
+      expect.objectContaining({ taskId: 'mine', createdBy: 'user' }),
+    ]);
+    // A handed task is not one it started: its own cap still has room.
+    createIndependent.mockResolvedValueOnce({ taskId: 'started' });
+    await expect(
+      service.callTool(lead, 'create_task', {
+        requestId: 'r1',
+        relation: 'independent',
+        name: 'Task',
+        prompt: 'Do it',
+      }),
+    ).resolves.toMatchObject({ taskId: 'started' });
+
+    await service.request({ action: 'handOver', taskId: 'mine', to: null });
+    // What it queued for the task no longer goes.
+    expect(service.state('mine').messages).toEqual([]);
+    expect(changed).toHaveBeenCalledWith(
+      expect.objectContaining({ taskId: 'mine', state: expect.objectContaining({ messages: [] }) }),
+    );
+    await expect(send(lead, mine, 'again')).rejects.toThrow('scope');
+    await expect(service.callTool(lead, 'list_created_tasks', {})).resolves.toEqual([]);
+  });
+
+  it('refuses a hand-over that does not fit the task', async () => {
+    await coordinator();
+    await register('owned');
+    service.registerChild({ ...childRecord(), id: 'sub', coordinatorTaskId: 'owned' });
+    const handOver = (taskId: string, to = coordinatorId) =>
+      service.request({ action: 'handOver', taskId, to });
+    await expect(handOver('sub')).rejects.toThrow('sub-task');
+    await expect(handOver(coordinatorId)).rejects.toThrow('page agent');
+    await expect(handOver('owned', 'kanban-agent-elsewhere')).rejects.toThrow('own project');
+    await expect(handOver('owned', 'gh-agent-project')).rejects.toThrow('own project');
+    expect(service.getTask('owned')?.handedToTaskId).toBeUndefined();
+  });
+
+  it('keeps a saved hand-over across a restore and in what the renderer saves', async () => {
+    await coordinator();
+    await register('handed', { handedToTaskId: coordinatorId });
+    await register('stale', { handedToTaskId: 'kanban-agent-elsewhere' });
+    expect(service.getTask('handed')?.handedToTaskId).toBe(coordinatorId);
+    // A hand-over that no longer fits is dropped, not refused with the task.
+    expect(service.getTask('stale')?.handedToTaskId).toBeUndefined();
+    await service.request({ action: 'handOver', taskId: 'handed', to: null });
+    const saved = JSON.parse(
+      service.normalizeState(
+        JSON.stringify({
+          tasks: {
+            handed: { id: 'handed', handedToTaskId: coordinatorId },
+            stale: { id: 'stale', handedToTaskId: 'kanban-agent-elsewhere' },
+          },
+        }),
+      ),
+    );
+    expect(saved.tasks.handed).not.toHaveProperty('handedToTaskId');
+    expect(saved.tasks.stale).not.toHaveProperty('handedToTaskId');
+  });
+
   it('cannot merge, close or land tasks', async () => {
     const lead = await coordinator();
     await register('owned', { createdByTaskId: coordinatorId });
@@ -2540,6 +2611,7 @@ describe('project coordinator', () => {
       {
         taskId: 'owned',
         name: 'Name of owned',
+        createdBy: 'project-chat',
         branchName: 'feature',
         lane: 'In pull request',
         state: 'idle',

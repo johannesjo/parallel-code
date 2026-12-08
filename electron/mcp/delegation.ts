@@ -18,6 +18,7 @@ import {
   coordinatorFollows,
   isKanbanAgentTaskId,
   isProjectPageAgentTaskId,
+  kanbanAgentTaskId,
 } from '../shared/project-page-agents.js';
 import {
   getAgentPromptReadiness,
@@ -129,6 +130,19 @@ interface CloseParentResult {
   teardownWarning?: string;
 }
 type Authority = TaskAuthorityInput & { closing?: boolean; closed?: boolean };
+
+/** Why a task cannot be handed to `to`, or null: only a top-level task, to its own project's Project chat. */
+function handOverRefusal(
+  task: Pick<TaskAuthorityInput, 'taskId' | 'projectId'>,
+  parentTaskId: string | undefined,
+  to: string,
+): string | null {
+  if (parentTaskId) return 'A sub-task belongs to its parent task and cannot be handed over';
+  if (isProjectPageAgentTaskId(task.taskId)) return 'A page agent cannot be handed over';
+  if (to !== kanbanAgentTaskId(task.projectId))
+    return 'A task can only be handed to its own project’s Project chat';
+  return null;
+}
 
 /** A project page's hidden agent, working in the checkout rather than a worktree of its own. */
 function isPageAgent(task: Authority): boolean {
@@ -302,6 +316,7 @@ export class DelegationService {
     text(input.projectRoot, 'projectRoot', 16_384);
     text(input.worktreePath, 'worktreePath', 16_384);
     if (input.createdByTaskId !== undefined) id(input.createdByTaskId, 'createdByTaskId');
+    if (input.handedToTaskId !== undefined) id(input.handedToTaskId, 'handedToTaskId');
     if (!Array.isArray(input.agentArgs) || input.agentArgs.some((arg) => typeof arg !== 'string'))
       throw new DelegationError('Invalid agent arguments');
     if (typeof input.agentCommand !== 'string') throw new DelegationError('Invalid agent command');
@@ -344,6 +359,11 @@ export class DelegationService {
       projectRoot,
       worktreePath,
       parentTaskId,
+      // A saved hand-over that no longer fits the task is dropped rather than refused.
+      handedToTaskId:
+        input.handedToTaskId && handOverRefusal(input, parentTaskId, input.handedToTaskId) === null
+          ? input.handedToTaskId
+          : undefined,
       delegationPaused: previous?.delegationPaused ?? input.delegationPaused,
       coordinatorMessagesHeld: previous?.coordinatorMessagesHeld ?? input.coordinatorMessagesHeld,
       delegationParent: previous?.delegationParent ?? input.delegationParent,
@@ -380,8 +400,9 @@ export class DelegationService {
       branchName: child.branchName,
       worktreePath: child.worktreePath,
       parentTaskId: child.coordinatorTaskId,
-      // A sub-task belongs to its parent, not to whoever created the parent.
+      // A sub-task belongs to its parent, not to whoever created or followed the parent.
       createdByTaskId: undefined,
+      handedToTaskId: undefined,
       delegationParent: false,
       coordinatorMode: false,
       autoMergeChildren: false,
@@ -428,14 +449,19 @@ export class DelegationService {
       ...policy,
       projectName: policy.projectName.slice(0, 200),
     });
+    this.closeUndeliverableMessages('Peer access disabled');
+    this.options.persist();
+  }
+
+  /** Closes waiting messages that their sender may no longer deliver, saying why. */
+  private closeUndeliverableMessages(reason: string): void {
     for (const message of this.messages.values()) {
       if (message.state === 'waiting' && !this.canDeliverMessage(message)) {
         message.state = 'closed';
-        message.reason = 'Peer access disabled';
+        message.reason = reason;
         this.messageChanged(message);
       }
     }
-    this.options.persist();
   }
 
   async snapshot(taskId: string): Promise<DelegationSnapshot> {
@@ -691,6 +717,8 @@ export class DelegationService {
       return {
         taskId: task.taskId,
         name: detail?.name ?? task.name,
+        // How it came to be followed: started by Project chat, or handed to it by the user.
+        createdBy: task.createdByTaskId === coordinator.taskId ? 'project-chat' : 'user',
         branchName: task.branchName,
         lane: detail?.lane ?? 'unknown',
         state: detail?.state ?? 'idle',
@@ -1458,6 +1486,16 @@ export class DelegationService {
         this.emit(task.taskId);
         return { held: request.held };
       }
+      case 'handOver': {
+        const task = this.requireTask(id(request.taskId));
+        const to = request.to === null ? undefined : id(request.to, 'to');
+        const refused = to === undefined ? null : handOverRefusal(task, task.parentTaskId, to);
+        if (refused) throw new DelegationError(refused);
+        task.handedToTaskId = to;
+        // Taken back: what Project chat queued for the task no longer goes.
+        if (to === undefined) this.closeUndeliverableMessages('The user took the task back');
+        return { handedToTaskId: to ?? null };
+      }
       case 'childLimit': {
         const task = this.requireTask(id(request.taskId));
         if (task.parentTaskId) throw new DelegationError('Child tasks cannot delegate');
@@ -1699,6 +1737,7 @@ export class DelegationService {
       if (authority.delegationParent) task.delegationParent = true;
       task.delegationPaused = authority.delegationPaused;
       task.coordinatorMessagesHeld = authority.coordinatorMessagesHeld;
+      task.handedToTaskId = authority.handedToTaskId;
       if (this.detached.has(taskId)) {
         for (const key of [
           'coordinatedBy',

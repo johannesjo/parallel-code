@@ -15,9 +15,13 @@ const STATES: Record<CreatedTaskDetail['state'], string> = {
   idle: 'idle',
 };
 
-function taskLine(task: CreatedTaskDetail): string {
+/** A task it follows, and whether the user handed it over rather than it starting the task. */
+export type BriefTask = CreatedTaskDetail & { handedOver?: boolean };
+
+function taskLine(task: BriefTask): string {
   const name = quotableText(task.name, PROJECT_CHAT_OUTBOX_LIMITS.name) || 'Untitled task';
   const parts = [`- “${name}” (task ${task.taskId}), ${task.lane}, ${STATES[task.state]}.`];
+  if (task.handedOver) parts.push('The user handed it to you.');
   if (task.finishRequestPending) parts.push('It asks to be finished; the user decides.');
   if (task.prUrl?.startsWith('https://') && task.prUrl.length <= PROJECT_CHAT_OUTBOX_LIMITS.prUrl)
     parts.push(`Pull request: ${task.prUrl}`);
@@ -30,7 +34,7 @@ function taskLine(task: CreatedTaskDetail): string {
  * as it follows any first prompt.
  */
 export function freshProjectChatBrief(input: {
-  tasks: readonly CreatedTaskDetail[];
+  tasks: readonly BriefTask[];
   reports: readonly TaskReport[];
 }): string {
   const lines = [
