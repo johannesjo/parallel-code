@@ -12,6 +12,8 @@ export const VERIFY_MAX_CONCURRENT = 2;
 export const VERIFY_OUTPUT_TAIL_CHARS = 32 * 1024;
 export const VERIFY_COMMAND_MAX_LENGTH = 4096;
 const KILL_GRACE_MS = 3_000;
+/** How long output may still arrive after the command's shell exits. */
+const EXIT_DRAIN_MS = 500;
 /** Niceness added to background runs; everything the shell forks inherits it. */
 export const VERIFY_LOW_PRIORITY = 10;
 
@@ -195,6 +197,19 @@ function watchCommand(
     else signal.addEventListener('abort', onAbort, { once: true });
     child.on('error', (err) => finish(null, { status: 'error', message: err.message }));
     child.on('close', (code, sig) => finish(code, killed ?? exitOutcome(code, sig)));
+    // 'close' also waits for a server the command left running in the
+    // background, which holds the pipes: the run would hang until the timeout
+    // and report "Timed out". Settle soon after the shell exits instead, and
+    // stop what it left behind, as the timeout would have.
+    child.on('exit', (code, sig) => {
+      setTimeout(() => {
+        if (settled) return;
+        finish(code, killed ?? exitOutcome(code, sig));
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        killProcessTree(child);
+      }, EXIT_DRAIN_MS).unref?.();
+    });
   });
 }
 
