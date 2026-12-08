@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'url';
 import { registerAllHandlers } from './ipc/register.js';
 import { registerLogHandler, warn as logWarn } from './log.js';
 import { loadAppState } from './ipc/persistence.js';
+import { cancelAllConsults } from './ipc/ask-code.js';
 import { reconcileWorktreeIntents } from './ipc/worktree-intents.js';
 import { getUserDataDir } from './user-data-dir.js';
 import { installIpcTracing } from './ipc/trace.js';
@@ -350,6 +351,7 @@ app.on('will-quit', () => {
   removeAllCanvasConfigs();
   // Detached process groups would outlive Electron otherwise.
   verificationRunner.cancelAll();
+  cancelAllConsults();
   stopAllTaskScreens();
   stopAgentHookRuntime();
   stopAllPlanWatchers();

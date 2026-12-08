@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import type { ArenaMatch, BattleCompetitor } from './types';
 
@@ -42,6 +42,21 @@ function competitor(id: string): BattleCompetitor {
     exitCode: 0,
     worktreePath: `/project/.worktrees/${id}`,
     branchName: `arena/${id}`,
+  };
+}
+
+function runningCompetitor(id: string, startTime: number): BattleCompetitor {
+  return {
+    id,
+    name: id,
+    command: id,
+    agentId: `agent-${id}`,
+    status: 'running',
+    startTime,
+    endTime: null,
+    exitCode: null,
+    worktreePath: null,
+    branchName: null,
   };
 }
 
@@ -108,5 +123,24 @@ describe('looking at a past match', () => {
     expect(arenaStore.prompt).toBe('new prompt');
     expect(arenaStore.battle).toEqual([]);
     expect(arenaStore.savedMatchId).toBeNull();
+  });
+});
+
+describe('beginBattle', () => {
+  afterEach(async () => {
+    vi.useRealTimers();
+    await store.resetForNewMatch();
+  });
+
+  it('starts every clock together when the countdown ends', () => {
+    vi.useFakeTimers({ now: 1_000 });
+    // Worktrees finished at different times before the countdown.
+    store.startBattle([runningCompetitor('a', 100), runningCompetitor('b', 400)]);
+    vi.setSystemTime(4_200);
+
+    store.beginBattle();
+
+    expect(arenaStore.phase).toBe('battle');
+    expect(arenaStore.battle.map((c) => c.startTime)).toEqual([4_200, 4_200]);
   });
 });

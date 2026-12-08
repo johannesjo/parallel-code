@@ -45,4 +45,10 @@ describe('isExecutablePath', () => {
     expect(isExecutablePath('/w/Makefile', platform)).toBe(false);
     expect(isExecutablePath('/w/archive.tar.gz', platform)).toBe(false);
   });
+
+  it('also refuses scripts Windows would run when opened', () => {
+    for (const file of ['C:\\w\\notes.js', 'C:\\w\\run.vbs', 'C:\\w\\setup.MSI', 'C:\\w\\a.pyw'])
+      expect(isExecutablePath(file, 'win32')).toBe(true);
+    expect(isExecutablePath('C:\\w\\README.md', 'win32')).toBe(false);
+  });
 });

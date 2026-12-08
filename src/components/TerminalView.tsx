@@ -997,11 +997,15 @@ export function TerminalView(props: TerminalViewProps) {
         // Resume PTY reader when xterm.js has caught up
         if (watermark < FLOW_LOW && ptyPaused) {
           ptyPaused = false;
-          if (ptyGone || taskPtyDetached()) return;
-          invoke(IPC.ResumeAgent, { agentId }).catch((err: unknown) => {
-            logWarn('terminal.flow', 'ResumeAgent failed', { err });
-            ptyPaused = false;
-          });
+          // Only the resume is skipped once the PTY is gone or detached: the
+          // rest of this callback still has to flush queued output and report
+          // a pending exit.
+          if (!ptyGone && !taskPtyDetached()) {
+            invoke(IPC.ResumeAgent, { agentId }).catch((err: unknown) => {
+              logWarn('terminal.flow', 'ResumeAgent failed', { err });
+              ptyPaused = false;
+            });
+          }
         }
 
         props.onData?.(statusPayload);
@@ -1368,6 +1372,8 @@ export function TerminalView(props: TerminalViewProps) {
         dockerImage: props.dockerImage,
         dockerMountWorktreeParent: props.dockerMountWorktreeParent,
         shareDockerAgentAuth: store.shareDockerAgentAuth,
+        // Only lists the tools; each consult checks the setting again when it starts.
+        consultTools: store.consultEnabled && !props.isShell,
         attachExisting,
         onOutput,
       })

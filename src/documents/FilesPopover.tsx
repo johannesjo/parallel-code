@@ -64,6 +64,7 @@ export function FilesPopover(props: FilesPopoverProps) {
   onCleanup(close);
 
   function onFilterKeyDown(e: KeyboardEvent) {
+    if (e.isComposing) return;
     const count = items().length;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();

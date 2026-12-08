@@ -37,6 +37,7 @@ export function TerminalSearchOverlay(props: TerminalSearchOverlayProps): JSX.El
   });
 
   function handleKeyDown(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (e.key === 'Enter') {
       e.preventDefault();
       if (e.shiftKey) props.onPrev();

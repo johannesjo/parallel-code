@@ -1236,13 +1236,8 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   createEffect(() => {
     if (!props.open) return;
     const handleEscape = (e: KeyboardEvent) => {
-      if (
-        e.key !== 'Escape' ||
-        e.isComposing ||
-        topDialog() ||
-        !panelRef?.contains(e.target as Node)
-      )
-        return;
+      if (e.key !== 'Escape' || e.isComposing) return;
+      if (topDialog() || !panelRef?.contains(e.target as Node)) return;
       e.stopImmediatePropagation();
       requestClose();
     };

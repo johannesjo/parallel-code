@@ -156,6 +156,14 @@ describe('TaskActionsDialog as Finish', () => {
     expect(button('Done')).toBeDefined();
   });
 
+  it('says the readiness check failed instead of checking forever', async () => {
+    vi.mocked(fetchMergeReadiness).mockRejectedValueOnce(new Error('offline'));
+    const { host, button } = mount(true);
+    await vi.waitFor(() => expect(host.textContent).toContain('Could not check merge readiness.'));
+    expect(host.textContent).not.toContain('Checking merge readiness…');
+    expect(button('Merge')?.disabled).toBe(true);
+  });
+
   it("opens a Done card's Close on the confirmation, or on the pairing hint when view-only", () => {
     expect(mount(true, true).host.textContent).toContain('Close Demo?');
     const viewOnly = mount(false, true);

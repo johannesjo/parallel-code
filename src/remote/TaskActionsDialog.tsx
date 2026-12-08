@@ -79,8 +79,7 @@ export function TaskActionsDialog(props: TaskActionsDialogProps) {
     () => props.taskId,
     (id) => fetchMergeReadiness(id),
   );
-  // Reading an errored resource throws, which would take the whole dialog, Close
-  // included, down with a failed check; read it only once it has loaded.
+  // Reading an errored resource throws, so only read it once it has loaded.
   const loaded = () => (readiness.state === 'ready' ? readiness() : undefined);
 
   const copy = () =>

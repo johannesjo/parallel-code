@@ -1584,28 +1584,28 @@ html[data-look='catppuccin-mocha'] .task-column.active {
 }
 
 /* Islands Dark — JetBrains 2025.3 inspired: lighter tinted frame, darker uniform island panels.
-   Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient". */
+   Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient".
+   Accent and frame tint use Parallel Code's cyan instead of JetBrains blue. */
 html[data-look='islands-dark'] {
   color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: var(--font-ui);
-  --bg: radial-gradient(circle at 0% 0%, #30445e 0%, #2b323d 8%, #26282c 18%);
+  --bg: radial-gradient(circle at 0% 0%, #1f4652 0%, #29343a 8%, #26282c 18%);
   --bg-elevated: #181a1d;
   --bg-input: #1e2126;
   --bg-hover: #23262c;
-  --bg-selected: #25324d;
-  --bg-selected-subtle: #25324d40;
+  --bg-selected: #18343e;
+  --bg-selected-subtle: #18343e80;
   --border: #2c2f34;
   --border-subtle: #232529;
-  --border-focus: #286cf5;
+  --border-focus: #67d9ed;
   --fg: #bcbec4;
   --fg-muted: #9a9da4;
   --fg-subtle: #81848b;
-  --accent: #286cf5;
-  --accent-hover: #6d9df8;
-  --accent-hover-bg: #2468f2;
-  --accent-text: #ffffff;
-  --link: #6d9df8;
+  --accent: #67d9ed;
+  --accent-hover: #91e5f3;
+  --accent-text: #080c10;
+  --link: #67d9ed;
   --success: #6aab73;
   --error: #f75464;
   --warning: #e8a33e;
@@ -1683,6 +1683,13 @@ html[data-look^='islands-'] .task-column.active {
 html[data-look='islands-dark'] .task-title-bar[data-active='true'],
 html[data-look='islands-dark'] .island-header-active {
   box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* Focus mode shows a single task, so there is nothing for the marker to pick out. */
+html:is([data-look='islands-dark'], [data-look='noir'])
+  .task-column.focus-mode
+  .task-title-bar[data-active='true'] {
+  box-shadow: none;
 }
 
 html[data-look^='islands-'] .tiling-layout-strip > .resize-handle-h {
@@ -4727,7 +4734,7 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   pointer-events: none;
 }
 
-/* The Islands frame is blue, so its logo needs a contrasting neutral. */
+/* The Islands frame is tinted, so its logo needs a contrasting neutral. */
 html[data-look='islands-dark'] .window-title-icon {
   color: #f4f5f7;
 }

@@ -126,8 +126,13 @@ it('keeps a missed run in the list with Run now, and names it on the tab', async
   ]);
   await settle();
   expect(host.querySelector('#library-tab-schedules')?.textContent).toBe('Schedules · 1 missed');
-  expect(host.textContent).toContain('Missed the run at');
-  expect(button('Run now')).toBeDefined();
+  // The notice and its two answers sit together in one box that asks for the user.
+  const notice = host.querySelector('.schedule-missed');
+  expect(notice?.textContent).toContain('Missed the run at');
+  expect([...(notice?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual([
+    'Run now',
+    'Dismiss',
+  ]);
   button('Dismiss')?.click();
   await settle();
   expect(store.projects[0]?.schedules?.[0]?.missedAt).toBeUndefined();

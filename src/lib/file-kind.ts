@@ -1,7 +1,7 @@
 import { isExecutablePath } from '../../electron/shared/executable-path';
 import { isImagePath } from '../../electron/shared/image-file';
 import { isMarkdownPath } from './canvas-tabs';
-import { platform } from './platform';
+import { osPlatform } from './platform';
 
 /** Each kind of file decides which places a link can open it in. */
 export type FileLinkKind = 'folder' | 'markdown' | 'html' | 'binary' | 'executable' | 'text';
@@ -21,6 +21,6 @@ export function fileLinkKind(filePath: string): FileLinkKind {
   if (isMarkdownPath(filePath)) return 'markdown';
   if (/\.html?$/i.test(filePath)) return 'html';
   // The default app would run these, so they only open in the editor.
-  if (isExecutablePath(filePath, platform)) return 'executable';
+  if (isExecutablePath(filePath, osPlatform)) return 'executable';
   return isBinaryPath(filePath) ? 'binary' : 'text';
 }

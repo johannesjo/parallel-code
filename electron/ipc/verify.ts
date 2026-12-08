@@ -14,6 +14,8 @@ export const VERIFY_MAX_CONCURRENT = 2;
 export const VERIFY_OUTPUT_TAIL_CHARS = 32 * 1024;
 export const VERIFY_COMMAND_MAX_LENGTH = 4096;
 const KILL_GRACE_MS = 3_000;
+/** How long output may still arrive after the command's shell exits. */
+const EXIT_DRAIN_MS = 500;
 /** Niceness added to background runs; everything the shell forks inherits it. */
 export const VERIFY_LOW_PRIORITY = 10;
 
@@ -121,7 +123,11 @@ function appendTail(tail: string, chunk: string): string {
   return next.length > VERIFY_OUTPUT_TAIL_CHARS ? next.slice(-VERIFY_OUTPUT_TAIL_CHARS) : next;
 }
 
-function killProcessTree(child: Child, deps: SpawnDeps): void {
+function killProcessTree(
+  child: Child,
+  deps: SpawnDeps,
+  opts: { waitForClose?: boolean } = {},
+): void {
   const pid = child.pid;
   const signalGroup = (signal: NodeJS.Signals) => {
     try {
@@ -142,7 +148,9 @@ function killProcessTree(child: Child, deps: SpawnDeps): void {
   signalGroup('SIGTERM');
   const hardKill = setTimeout(() => signalGroup('SIGKILL'), KILL_GRACE_MS);
   hardKill.unref?.();
-  child.once('close', () => clearTimeout(hardKill));
+  // 'close' means the group is gone, unless the pipes were closed by hand
+  // while what the command left behind still runs.
+  if (opts.waitForClose !== false) child.once('close', () => clearTimeout(hardKill));
 }
 
 function formatTimeout(ms: number): string {
@@ -248,6 +256,21 @@ function watchCommand(
     else signal.addEventListener('abort', onAbort, { once: true });
     child.on('error', (err) => finish(null, { status: 'error', message: err.message }));
     child.on('close', (code, sig) => finish(code, killed ?? exitOutcome(code, sig)));
+    // 'close' also waits for a server the command left running in the
+    // background, which holds the pipes: the run would hang until the timeout
+    // and report "Timed out". Settle soon after the shell exits instead, and
+    // stop what it left behind, as the timeout would have.
+    child.on('exit', (code, sig) => {
+      setTimeout(() => {
+        if (settled) return;
+        finish(code, killed ?? exitOutcome(code, sig));
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        // On Windows nothing names what the shell left once it is gone, and its
+        // pid may already belong to another program.
+        if (deps.platform !== 'win32') killProcessTree(child, deps, { waitForClose: false });
+      }, EXIT_DRAIN_MS).unref?.();
+    });
   });
 }
 

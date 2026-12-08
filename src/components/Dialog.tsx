@@ -85,7 +85,7 @@ export function Dialog(props: DialogProps) {
   createEffect(() => {
     if (!shown()) return;
     const handler = (e: KeyboardEvent) => {
-      // Escape also cancels an input method's composition, which is not a close.
+      // An Escape during IME composition cancels the conversion, not the dialog.
       if (e.key !== 'Escape' || e.isComposing) return;
       if (!isTopmost(dialogId)) return;
       // Solid delegates its handlers to document too, where stopPropagation

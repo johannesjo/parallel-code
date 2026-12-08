@@ -25,6 +25,7 @@ import {
   addDocumentProject,
   addProject,
   addQuickEditProject,
+  isProjectMissing,
   relinkProject,
   removeProject,
   pickAndAddProject,
@@ -61,6 +62,24 @@ describe('pickAndAddProject', () => {
     vi.mocked(invoke).mockResolvedValue(true);
     const id = await pickAndAddProject();
     expect(store.projects.find((p) => p.id === id)?.name).toBe('weather-app');
+  });
+});
+
+describe('relinkProject', () => {
+  afterEach(() => {
+    setStore({ projects: [], missingProjectIds: {} });
+    vi.clearAllMocks();
+  });
+
+  it('clears the missing mark once the project points at a folder that exists', async () => {
+    setStore('projects', [{ id: 'app', name: 'App', path: '/moved', color: '' }]);
+    setStore('missingProjectIds', { app: true, other: true });
+    vi.mocked(openDialog).mockResolvedValue('/found');
+    vi.mocked(invoke).mockResolvedValue(true);
+
+    expect(await relinkProject('app')).toBe(true);
+    expect(isProjectMissing('app')).toBe(false);
+    expect(isProjectMissing('other')).toBe(true);
   });
 });
 

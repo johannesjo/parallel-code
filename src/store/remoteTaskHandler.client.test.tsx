@@ -586,6 +586,30 @@ it('closes a clean task without forcing', async () => {
   expect(vi.mocked(invoke)).toHaveBeenCalledWith(IPC.DeleteTask, expect.anything());
 });
 
+it('checks unmerged commits against the task’s own base branch', async () => {
+  setStore('tasks', 'task', 'baseBranch', 'feature/parent');
+  vi.mocked(invoke).mockImplementation(async (channel: string) =>
+    channel === IPC.GetWorktreeStatus
+      ? {
+          has_uncommitted_changes: false,
+          // Commits since main, but none beyond the parent branch it started from.
+          has_committed_changes: true,
+          has_commits_ahead: false,
+          base_branch: 'feature/parent',
+        }
+      : undefined,
+  );
+
+  const reply = await closeRequest(false);
+
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith(IPC.GetWorktreeStatus, {
+    worktreePath: '/tmp/task',
+    baseBranch: 'feature/parent',
+    forTaskClose: true,
+  });
+  expect(reply).toMatchObject({ ok: true, data: { closed: true } });
+});
+
 it('checks the task branch the way the desktop Close Task dialog does', async () => {
   setStore('tasks', 'task', 'baseBranch', 'develop');
   vi.mocked(invoke).mockImplementation(async (channel: string) =>

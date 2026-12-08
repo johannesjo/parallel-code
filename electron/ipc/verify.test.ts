@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { PassThrough } from 'stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildVerifyEnv,
   createVerificationRunner,
@@ -39,6 +39,22 @@ afterEach(() => {
 });
 
 const runner = () => createVerificationRunner({ shell: '/bin/sh' });
+
+/** Alive and not a zombie: a killed orphan stays one where init never reaps it. */
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  if (process.platform !== 'linux') return true;
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat.charAt(stat.lastIndexOf(')') + 2) !== 'Z';
+  } catch {
+    return false;
+  }
+}
 
 describe('verification runner', () => {
   it('reports a passing command with its output and no git pin outside a checkout', async () => {
@@ -75,6 +91,27 @@ describe('verification runner', () => {
     expect(chunks.join('')).toBe('café\n');
     expect(run.outputTail).toContain('café');
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'reports the result when the command leaves a server running, and stops that server',
+    async () => {
+      const dir = tmpDir();
+      const pidFile = path.join(dir, 'server.pid');
+      const run = await runner().start({
+        key: 'leftover',
+        worktreePath: dir,
+        // The backgrounded server keeps the output pipes open after the shell
+        // exits, and ignores SIGTERM, so only the SIGKILL that follows stops it.
+        command: `sh -c 'trap "" TERM; echo $$ > ${pidFile}; exec sleep 30' & sleep 0.2; echo tests passed`,
+      });
+
+      expect(run.status).toBe('passed');
+      expect(run.outputTail).toContain('tests passed');
+      const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+      await vi.waitFor(() => expect(isRunning(pid)).toBe(false), { timeout: 6_000 });
+    },
+    10_000,
+  );
 
   it('runs a low-priority command, and the processes it forks, at a lower priority', async () => {
     const base = os.getPriority();

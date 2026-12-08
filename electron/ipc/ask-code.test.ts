@@ -28,7 +28,13 @@ vi.mock('./ask-code-minimax.js', () => ({
   cancelAskAboutCodeMinimax: vi.fn(),
   isMinimaxRequestActive: () => false,
 }));
-import { askAboutCode, askCodeEnv, cancelAskAboutCode } from './ask-code.js';
+import {
+  askAboutCode,
+  askCodeEnv,
+  cancelAskAboutCode,
+  cancelConsult,
+  runConsult,
+} from './ask-code.js';
 import { isStructuredPurpose } from './ask-code-purpose.js';
 import { loadEnvFile } from './env-file.js';
 import { setProjectAgentEnv } from './project-env.js';
@@ -244,9 +250,6 @@ describe('Claude code Q&A model', () => {
     const dir = mkdtempSync(join(tmpdir(), 'claude-config-'));
     // Set by the agent's env file, not the app's own environment.
     vi.mocked(loadEnvFile).mockReturnValue({ CLAUDE_CONFIG_DIR: dir });
-    // The CLI inherits the app's environment, so a gateway the developer
-    // running the suite has configured would otherwise reach the plain run.
-    vi.stubEnv('ANTHROPIC_BASE_URL', undefined);
     const run = (purpose?: 'review') => {
       mockProc();
       const win = {
@@ -288,10 +291,10 @@ describe('Claude code Q&A model', () => {
       expect(review.env.ANTHROPIC_BASE_URL).toBe('https://proxy.example');
       const plain = run();
       expect(plain.args).not.toContain('--settings');
-      expect(plain.env.ANTHROPIC_BASE_URL).toBeUndefined();
+      // The app's own value, if any, not the settings file's.
+      expect(plain.env.ANTHROPIC_BASE_URL).toBe(process.env.ANTHROPIC_BASE_URL);
     } finally {
       vi.mocked(loadEnvFile).mockReturnValue({});
-      vi.unstubAllEnvs();
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -502,6 +505,71 @@ describe('Codex code Q&A', () => {
       text: 'sandbox denied',
     });
     expect(send.mock.calls.filter(([, message]) => message.type === 'done')).toHaveLength(1);
+  });
+});
+
+describe('consult runs', () => {
+  afterEach(() => cancelConsult('consult-1'));
+
+  function consult(provider: 'claude' | 'codex') {
+    const proc = mockProc();
+    const send = vi.fn();
+    runConsult(
+      { requestId: 'consult-1', prompt: 'Is this plan sound?', cwd: '/tmp', provider },
+      send,
+    );
+    const args = vi.mocked(spawn).mock.calls[0][1] as string[];
+    const written = vi.mocked(proc.stdin.end).mock.calls[0][0] as string;
+    return { proc, send, args, written };
+  }
+
+  it("runs Codex read-only with the CLI's own model and keeps the session out of resume", () => {
+    const { args, written } = consult('codex');
+    expect(args).toContain('--ephemeral');
+    expect(args).toContain('read-only');
+    expect(args).not.toContain('-m');
+    expect(args.some((arg) => arg.startsWith('model_reasoning_effort'))).toBe(false);
+    expect(args).not.toContain('Is this plan sound?');
+    expect(written.endsWith('\n\nIs this plan sound?')).toBe(true);
+    expect(written).toContain('Another coding agent working in this repository is consulting you.');
+  });
+
+  it("runs Claude with read tools only, the CLI's own model and no saved session", () => {
+    const { args, proc } = consult('claude');
+    expect(args).toEqual(expect.arrayContaining(['-p', '--no-session-persistence']));
+    expect(args[args.indexOf('--tools') + 1]).toBe('Read,Grep,Glob');
+    expect(args).not.toContain('--model');
+    expect(args).not.toContain('--effort');
+    expect(args).not.toContain('Is this plan sound?');
+    expect(vi.mocked(proc.stdin.end).mock.calls[0][0]).toBe('Is this plan sound?');
+    expect(args[args.indexOf('--append-system-prompt') + 1]).toContain('change nothing');
+  });
+
+  it("answers with Codex's final message only, not its progress notes", () => {
+    const { proc, send } = consult('codex');
+    proc.stdout.emit(
+      'data',
+      Buffer.from(
+        [
+          '{"type":"item.completed","item":{"type":"agent_message","text":"I will read the tests first."}}',
+          '{"type":"item.completed","item":{"type":"command_execution","command":"rg plan"}}',
+          '{"type":"item.completed","item":{"type":"agent_message","text":"The plan is sound."}}',
+          '',
+        ].join('\n'),
+      ),
+    );
+    expect(send).not.toHaveBeenCalled();
+    proc.emit('close', 0);
+    expect(send.mock.calls.map(([message]) => message)).toEqual([
+      { type: 'chunk', text: 'The plan is sound.' },
+      { type: 'done', exitCode: 0 },
+    ]);
+  });
+
+  it('stops a run on cancel', () => {
+    const { proc } = consult('codex');
+    cancelConsult('consult-1');
+    expect(proc.kill).toHaveBeenCalled();
   });
 });
 

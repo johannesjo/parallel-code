@@ -83,6 +83,13 @@ export function startBattle(competitors: BattleCompetitor[]): void {
   setState('phase', 'countdown');
 }
 
+/** Ends the countdown. Every competitor's clock starts now, as their agents launch. */
+export function beginBattle(): void {
+  const now = Date.now();
+  setState('battle', {}, 'startTime', now);
+  setState('phase', 'battle');
+}
+
 export function markBattleCompetitorExited(agentId: string, exitCode: number | null): void {
   setState(
     'battle',

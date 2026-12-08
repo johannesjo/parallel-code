@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, onMount, useContext } from 'solid-js';
-import { DialogsHiddenContext } from '../lib/dialog-stack';
+import { DialogsHiddenContext, isUnderAnotherDialog } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import type { DiffInteractionMode } from './review-types';
@@ -14,6 +14,7 @@ export function InlineInput(props: InlineInputProps) {
   const [text, setText] = createSignal('');
   const [mode, setMode] = createSignal<DiffInteractionMode>('review');
   let inputRef: HTMLInputElement | undefined;
+  let rootRef: HTMLDivElement | undefined;
   // Hidden with its background task's dialog: Escape belongs to the task shown,
   // and the draft waits for the user's return.
   const hidden = useContext(DialogsHiddenContext);
@@ -21,11 +22,12 @@ export function InlineInput(props: InlineInputProps) {
   onMount(() => {
     requestAnimationFrame(() => inputRef?.focus());
     const onGlobalKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !hidden()) {
-        e.preventDefault();
-        e.stopPropagation();
-        props.onDismiss();
-      }
+      if (e.key !== 'Escape' || e.isComposing || hidden()) return;
+      // A dialog opened over this one's owns Escape; the draft stays.
+      if (isUnderAnotherDialog(rootRef)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      props.onDismiss();
     };
     document.addEventListener('keydown', onGlobalKeyDown, true);
     onCleanup(() => document.removeEventListener('keydown', onGlobalKeyDown, true));
@@ -41,6 +43,7 @@ export function InlineInput(props: InlineInputProps) {
   }
 
   function handleKeyDown(e: KeyboardEvent) {
+    if (e.isComposing) return;
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       submit();
@@ -52,6 +55,7 @@ export function InlineInput(props: InlineInputProps) {
 
   return (
     <div
+      ref={rootRef}
       onMouseUp={(e) => e.stopPropagation()}
       style={{
         margin: '4px 40px 4px 80px',

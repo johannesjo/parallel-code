@@ -96,7 +96,7 @@ it('lists finished tasks newest first and shows the first one', async () => {
     'Offline cache',
     'Fix auth',
   ]);
-  expect(host.querySelector('.library-title small')?.textContent).toBe('2 finished tasks');
+  expect(host.querySelector('.library-count')?.textContent).toBe('2 finished tasks');
   expect(host.querySelector('#library-item-title')?.textContent).toBe('Offline cache');
   expect(host.textContent).toContain('Sync works offline.');
   expect(host.textContent).toContain('Add a metric');
@@ -154,21 +154,65 @@ it('keeps the open entry as it is when the list reloads', async () => {
   expect(host.textContent).not.toContain('Loading…');
 });
 
+it('drops the empty detail pane while the Library is empty, but not for a search', async () => {
+  const body = () => host.querySelector('.library-body');
+  await settle();
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]');
+  if (!search) throw new Error('no search field');
+  search.value = 'nothing like this';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(body()?.classList.contains('library-body-empty')).toBe(false);
+
+  mockInvoke.mockImplementation(() => Promise.resolve([]));
+  bumpLibraryRevision();
+  await settle();
+  expect(body()?.classList.contains('library-body-empty')).toBe(true);
+});
+
 it('goes back to the tasks', async () => {
   await settle();
   host.querySelector<HTMLButtonElement>('button[aria-label="Back to tasks"]')?.click();
   expect(store.libraryProjectId).toBeNull();
 });
 
-it('keeps keyboard focus on the tab that switched the view, and takes none otherwise', async () => {
+it('keeps the tabs in place while the view changes, so focus stays put', async () => {
   await settle();
   const memoryTab = host.querySelector<HTMLButtonElement>('#library-tab-memory');
   memoryTab?.focus();
   memoryTab?.click();
   await settle();
-  expect(document.activeElement?.id).toBe('library-tab-memory');
-  expect(document.activeElement).not.toBe(memoryTab);
+  expect(host.querySelector('#library-tab-memory')).toBe(memoryTab);
+  expect(document.activeElement).toBe(memoryTab);
   host.querySelector<HTMLButtonElement>('#library-tab-tasks')?.click();
   await settle();
-  expect(document.activeElement?.id).not.toBe('library-tab-tasks');
+  expect(host.querySelector('#library-tab-tasks')?.getAttribute('aria-selected')).toBe('true');
+  expect(host.querySelector('#library-tab-memory')).toBe(memoryTab);
+});
+
+it('moves between the views with the arrow keys, wrapping at the ends', async () => {
+  await settle();
+  const press = (key: string) =>
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  const selected = () => host.querySelector('[role="tab"][aria-selected="true"]')?.id;
+  host.querySelector<HTMLButtonElement>('#library-tab-tasks')?.focus();
+  press('ArrowRight');
+  await settle();
+  expect(selected()).toBe('library-tab-schedules');
+  expect(document.activeElement?.id).toBe('library-tab-schedules');
+  press('End');
+  press('ArrowRight');
+  await settle();
+  expect(selected()).toBe('library-tab-overview');
+  press('ArrowLeft');
+  await settle();
+  expect(document.activeElement?.id).toBe('library-tab-memory');
+  press('Home');
+  await settle();
+  expect(selected()).toBe('library-tab-overview');
+  document.activeElement?.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }),
+  );
+  await settle();
+  expect(selected()).toBe('library-tab-overview');
 });

@@ -20,7 +20,7 @@
 // Windows file name cannot contain a double quote.
 
 import { invoke } from './ipc';
-import { platform } from './platform';
+import { osPlatform } from './platform';
 import { IPC } from '../../electron/ipc/channels';
 
 const SAFE_PATH = /^[A-Za-z0-9_./@:+,%=-]+$/;
@@ -41,7 +41,7 @@ const META_CHAR = /[\s'"\\$`!()<>;&|*?\[\]{}~#]/g;
  * empty string renders as `""` so a real shell receives an explicit empty
  * argument.
  */
-export function escapePath(p: string, os: string = platform): string {
+export function escapePath(p: string, os: string = osPlatform): string {
   if (p === '') return '""';
   if (os === 'win32') return SAFE_WINDOWS_PATH.test(p) ? p : `"${p}"`;
   if (SAFE_PATH.test(p)) return p;

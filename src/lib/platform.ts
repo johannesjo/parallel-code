@@ -1,10 +1,10 @@
 export const isMac = navigator.userAgent.includes('Mac');
 
-/** The OS as Node names it, for checks the renderer shares with the main process. */
-export const platform = isMac
-  ? 'darwin'
-  : navigator.userAgent.includes('Windows')
-    ? 'win32'
+/** The OS under Node's name for it, for checks shared with the main process. */
+export const osPlatform = navigator.userAgent.includes('Windows')
+  ? 'win32'
+  : isMac
+    ? 'darwin'
     : 'linux';
 
 /** Height of the window chrome drawn over the top of the page: the native

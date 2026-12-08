@@ -252,8 +252,10 @@ async function checkoutArgsForHead(cwd: string): Promise<string[] | null> {
 /** Files left unmerged by a stopped merge or rebase; read before aborting it. */
 async function conflictedFiles(cwd: string): Promise<string[]> {
   try {
-    const { stdout } = await exec('git', ['diff', '--name-only', '--diff-filter=U'], { cwd });
-    return stdout.split('\n').filter(Boolean);
+    const { stdout } = await exec('git', ['diff', '--name-only', '-z', '--diff-filter=U'], {
+      cwd,
+    });
+    return stdout.split('\0').filter(Boolean);
   } catch {
     return [];
   }
@@ -543,15 +545,17 @@ async function overlappingFiles(
       cwd: worktreePath,
       maxBuffer: 8 * 1024 * 1024,
     });
-    return stdout.split('\n').filter(Boolean);
+    return stdout.split('\0').filter(Boolean);
   };
   try {
+    // -z: unquoted names, which merge-tree's conflicting files are compared with.
     const [ours, theirs] = await Promise.all([
-      lines(['diff', '--name-only', '--no-renames', `${mainBranch}...HEAD`, '--']),
+      lines(['diff', '--name-only', '-z', '--no-renames', `${mainBranch}...HEAD`, '--']),
       lines([
         'log',
         '--format=',
         '--name-only',
+        '-z',
         '--no-renames',
         '--cherry-pick',
         '--right-only',

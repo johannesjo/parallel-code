@@ -101,7 +101,7 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
     return undefined;
   };
   const saveOnEnter = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && canSave()) void handleSave();
+    if (e.key === 'Enter' && !e.isComposing && canSave()) void handleSave();
   };
 
   async function handleSave() {

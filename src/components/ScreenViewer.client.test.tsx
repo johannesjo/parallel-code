@@ -3,6 +3,7 @@ import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ScreenViewer, viewerImages } from './ScreenViewer';
 import { DialogsHiddenContext } from '../lib/dialog-stack';
+import { Dialog } from './Dialog';
 
 const image = (name: string) => ({
   path: `/out/${name}`,
@@ -76,6 +77,41 @@ describe('ScreenViewer', () => {
     press('+');
     press('0');
     expect(zoomLabel()).toBe('100%');
+  });
+
+  it('leaves keys typed into a field to the field', () => {
+    mount(0);
+    const field = document.createElement('input');
+    document.body.append(field);
+    for (const key of ['ArrowRight', '+', '0']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      field.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(shown()).toBe('Login, before');
+    expect(zoomLabel()).toBe('100%');
+  });
+
+  it('leaves keys to a dialog opened over it', () => {
+    mount(0);
+    const [open, setOpen] = createSignal(false);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const disposeSettings = render(
+      () => (
+        <Dialog open={open()} onClose={() => setOpen(false)} ariaLabel="Settings">
+          <button type="button">Toggle</button>
+        </Dialog>
+      ),
+      host,
+    );
+    setOpen(true);
+    const toggle = document.querySelector('[aria-label="Settings"] button');
+    for (const key of ['ArrowRight', '+'])
+      toggle?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    expect(shown()).toBe('Login, before');
+    expect(zoomLabel()).toBe('100%');
+    disposeSettings();
   });
 
   it('closes on Escape', () => {

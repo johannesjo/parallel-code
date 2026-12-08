@@ -125,6 +125,7 @@ function SidebarAnnotationItem(props: {
             onInput={(e) => setEditText(e.currentTarget.value)}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
+              if (e.isComposing) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
                 saveEdit();

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { dataTransferToShellArgs } from './terminalDrop';
 
-vi.mock('./platform', () => ({ platform: 'win32' }));
+vi.mock('./platform', () => ({ osPlatform: 'win32' }));
 
 const g = globalThis as { window?: unknown };
 const originalWindow = g.window;

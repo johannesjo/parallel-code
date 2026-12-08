@@ -128,7 +128,7 @@ export function TaskCanvasBody(props: TaskCanvasBodyProps) {
                   disabled={sending()}
                   onInput={(e) => setInstruction(e.currentTarget.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape') setSelection(null);
+                    if (e.key === 'Escape' && !e.isComposing) setSelection(null);
                   }}
                   style={{
                     flex: '1',

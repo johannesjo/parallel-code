@@ -98,6 +98,7 @@ export function ReviewCommentCard(props: ReviewCommentCardProps) {
             value={editText()}
             onInput={(e) => setEditText(e.currentTarget.value)}
             onKeyDown={(e) => {
+              if (e.isComposing) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
                 saveEdit();

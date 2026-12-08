@@ -12,6 +12,8 @@ async function git(cwd: string, args: string[]): Promise<string> {
 }
 
 const lines = (text: string) => text.split('\n').filter(Boolean);
+/** `-z` output: names unquoted, as merge-tree's conflicting files are. */
+const paths = (text: string) => text.split('\0').filter(Boolean);
 
 function parseCommits(text: string): { hash: string; subject: string }[] {
   return lines(text).map((line) => {
@@ -65,21 +67,22 @@ export async function baseUpstreamDivergence(
       'log',
       '--format=',
       '--name-only',
+      '-z',
       '--no-renames',
       '--diff-merges=first-parent',
       ...localRange,
     ]),
-    git(worktreePath, ['diff', '--name-only', '--no-renames', upstream, mainBranch]),
+    git(worktreePath, ['diff', '--name-only', '-z', '--no-renames', upstream, mainBranch]),
     git(worktreePath, ['rev-parse', mainBranch]),
   ]);
-  const touchedSet = new Set(lines(touched));
+  const touchedSet = new Set(paths(touched));
   return {
     upstream,
     head,
     behind: behindCount,
     local_count: localCount,
     local_commits: parseCommits(log),
-    differing_files: lines(differing).filter((file) => touchedSet.has(file)),
+    differing_files: paths(differing).filter((file) => touchedSet.has(file)),
   };
 }
 

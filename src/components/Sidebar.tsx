@@ -52,6 +52,7 @@ import { EditProjectDialog } from './EditProjectDialog';
 import { AddProjectDialog } from '../documents/AddProjectDialog';
 import { openDocumentWorkspace } from '../documents/store';
 import { codeProjects, isDocumentProject } from '../store/projects';
+import { openLibrary } from '../store/library-page';
 import { ImportWorktreesDialog } from './ImportWorktreesDialog';
 import { SidebarFooter } from './SidebarFooter';
 import { ArchivedChildrenGroup } from './ArchivedChildrenGroup';
@@ -509,11 +510,11 @@ export function Sidebar() {
     else void addCodeProject();
   }
 
-  /** A document project navigates; a code project offers its menu. */
+  /** A project navigates to its page; one whose folder is missing offers its menu. */
   function openProjectRow(project: Project, event?: MouseEvent): void {
-    if (isDocumentProject(project) && !isProjectMissing(project.id))
-      void openDocumentWorkspace(project.id);
-    else openProjectMenu(project, event);
+    if (isProjectMissing(project.id)) openProjectMenu(project, event);
+    else if (isDocumentProject(project)) void openDocumentWorkspace(project.id);
+    else openLibrary(project.id, 'overview');
   }
 
   /** Opens at the pointer, or below the row when the keyboard opened it. */
@@ -728,11 +729,7 @@ export function Sidebar() {
                       tabIndex={0}
                       class="project-row"
                       data-project-id={project.id}
-                      aria-haspopup={
-                        isDocumentProject(project) && !isProjectMissing(project.id)
-                          ? undefined
-                          : 'menu'
-                      }
+                      aria-haspopup={isProjectMissing(project.id) ? 'menu' : undefined}
                       onClick={(e) => openProjectRow(project, e)}
                       onContextMenu={(e) => {
                         e.preventDefault();

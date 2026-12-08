@@ -202,10 +202,10 @@ export function InvestigationInspector(props: Props) {
       tabIndex={-1}
       aria-label="Selected record"
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
-          event.stopPropagation();
-          props.onClose();
-        }
+        if (event.key !== 'Escape') return;
+        // Escape is the inspector's even mid-conversion, when it closes nothing.
+        event.stopPropagation();
+        if (!event.isComposing) props.onClose();
       }}
     >
       <div class="investigation-inspector-heading">

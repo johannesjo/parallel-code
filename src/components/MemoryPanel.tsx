@@ -25,7 +25,6 @@ import { store } from '../store/core';
 import { changeMemory, memoryInPrompts, memoryRevision, setMemoryInPrompts } from '../store/memory';
 import type { Project } from '../store/types';
 import { SyncIcon } from './icons';
-import { LibraryHeader } from './LibraryHeader';
 
 export interface ProjectMemory {
   view: Resource<MemoryView>;
@@ -77,11 +76,7 @@ function sourceLabel(entry: MemoryEntry): string {
   return entry.source.kind === 'agent' ? `From ${entry.source.taskName}` : 'Added by you';
 }
 
-export function MemoryPanel(props: {
-  project: Project;
-  memory: ProjectMemory;
-  memoryNote?: string;
-}) {
+export function MemoryPanel(props: { project: Project; memory: ProjectMemory }) {
   const view = () => props.memory.current();
   const entries = () => view()?.entries ?? [];
   const byStatus = (status: MemoryEntry['status']) =>
@@ -94,39 +89,37 @@ export function MemoryPanel(props: {
 
   return (
     <>
-      <LibraryHeader
-        project={props.project}
-        memoryNote={props.memoryNote}
-        subtitle={
-          props.memory.view.loading && !view()
-            ? 'Loading…'
-            : `${byStatus('active').length} active, ${byStatus('proposed').length} to review`
-        }
-      >
-        <label class="memory-toggle">
-          <input
-            type="checkbox"
-            checked={memoryInPrompts(props.project.id)}
-            onChange={(e) => setMemoryInPrompts(props.project.id, e.currentTarget.checked)}
-          />
-          Add to new tasks' first prompt
-        </label>
-        <button
-          type="button"
-          aria-label="Refresh"
-          title="Refresh"
-          disabled={props.memory.view.loading}
-          onClick={() => props.memory.refetch()}
-        >
-          <SyncIcon />
-        </button>
-      </LibraryHeader>
       <div
         class="memory-body"
         id="library-view"
         role="tabpanel"
         aria-labelledby="library-tab-memory"
       >
+        <div class="library-toolbar">
+          <small class="library-count">
+            {props.memory.view.loading && !view()
+              ? 'Loading…'
+              : `${byStatus('active').length} active, ${byStatus('proposed').length} to review`}
+          </small>
+          <label class="memory-toggle">
+            <input
+              type="checkbox"
+              checked={memoryInPrompts(props.project.id)}
+              onChange={(e) => setMemoryInPrompts(props.project.id, e.currentTarget.checked)}
+            />
+            Add to new tasks' first prompt
+          </label>
+          <button
+            type="button"
+            class="library-icon-button"
+            aria-label="Refresh"
+            title="Refresh"
+            disabled={props.memory.view.loading}
+            onClick={() => props.memory.refetch()}
+          >
+            <SyncIcon />
+          </button>
+        </div>
         <Show when={props.memory.view.error}>
           <p class="library-empty">
             Could not read the memory: {errMessage(props.memory.view.error)}

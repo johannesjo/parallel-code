@@ -32,4 +32,31 @@ describe('highlightSearchInHtml', () => {
     expect(mark(span('x'), 'y')).toBe(span('x'));
     expect(highlightSearchInHtml(span('x'), undefined, '<mark>')).toBe(span('x'));
   });
+
+  describe('with a styled mark', () => {
+    const marked = (text: string) => `<mark style="m">${text}</mark>`;
+    const highlight = (html: string, query?: string) =>
+      highlightSearchInHtml(html, query, '<mark style="m">');
+
+    it('finds text that the line escapes', () => {
+      expect(highlight('if (a &amp;&amp; b) x = &quot;&lt;y&gt;&quot;', '&& b')).toBe(
+        `if (a ${marked('&amp;&amp; b')}) x = &quot;&lt;y&gt;&quot;`,
+      );
+      expect(highlight('&quot;&lt;y&gt;&quot;', '"<y>"')).toBe(marked('&quot;&lt;y&gt;&quot;'));
+    });
+
+    it('never matches inside an entity', () => {
+      const html = 'a &amp; b &lt; c';
+      expect(highlight(html, 'amp')).toBe(html);
+      expect(highlight(html, 'lt')).toBe(html);
+    });
+
+    it('marks a match that crosses token spans in each span', () => {
+      expect(
+        highlight('<span style="color:#1">foo</span><span style="color:#2">(x)</span>', 'o('),
+      ).toBe(
+        `<span style="color:#1">fo${marked('o')}</span><span style="color:#2">${marked('(')}x)</span>`,
+      );
+    });
+  });
 });

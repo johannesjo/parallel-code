@@ -158,6 +158,16 @@ it('filters by name and project, moves the selection with arrows and activates o
   expect(open()).toBe(false);
 });
 
+it('leaves an Enter or Escape that ends an IME conversion to the input', () => {
+  type('login');
+  for (const key of ['Enter', 'Escape'])
+    input()?.dispatchEvent(
+      new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true }),
+    );
+  expect(store.activeTaskId).toBe('login');
+  expect(open()).toBe(true);
+});
+
 it('narrows by every word and says when nothing matches', () => {
   type('login web');
   expect(options().map((o) => o.querySelector('.task-switcher-name')?.textContent)).toEqual([

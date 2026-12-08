@@ -48,7 +48,8 @@ export function CommitDialog(props: CommitDialogProps) {
             value={commitMsg()}
             onInput={(e) => setCommitMsg(e.currentTarget.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && commitMsg().trim()) props.onCommitAndMerge(commitMsg());
+              if (e.key === 'Enter' && !e.isComposing && commitMsg().trim())
+                props.onCommitAndMerge(commitMsg());
             }}
             autofocus
           />

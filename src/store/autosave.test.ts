@@ -101,7 +101,30 @@ describe('autosave snapshot includes new-task-default fields', () => {
     setStore('terminalScreenReaderMode', false);
   });
 
-  it('a Super Productivity link changes the snapshot', () => {
+  // Their setters do not save; without autosave a crash would lose the change.
+  it.each([
+    ['activeCustomThemeId', 'theme-a', 'theme-b'],
+    ['showPromptInput', false, true],
+    ['shellLayoutOverride', null, 'grid'],
+    ['fontSmoothing', false, true],
+    ['verboseLogging', false, true],
+    ['dockerImage', 'image-a', 'image-b'],
+    ['askCodeProvider', 'claude', 'codex'],
+    ['askCodeModel', 'model-a', 'model-b'],
+    ['documentFullWidth', false, true],
+  ] as const)('%s changes the snapshot', (key, from, to) => {
+    const set = setStore as (key: string, value: unknown) => void;
+    set(key, from);
+    const before = persistedSnapshot();
+    set(key, to);
+    try {
+      expect(persistedSnapshot()).not.toBe(before);
+    } finally {
+      set(key, from);
+    }
+  });
+
+  it('a Super Productivity or cloud session link changes the snapshot', () => {
     // Links are made in the background (first focus, title sync); if they were
     // left out, a crash before the next unrelated save would lose the link and
     // the next focus would create a duplicate task over there.
@@ -125,7 +148,11 @@ describe('autosave snapshot includes new-task-default fields', () => {
       const linked = persistedSnapshot();
       expect(linked).not.toBe(before);
       setStore('tasks', taskId, 'superProductivity', 'syncedTitle', 'y');
-      expect(persistedSnapshot()).not.toBe(linked);
+      const synced = persistedSnapshot();
+      expect(synced).not.toBe(linked);
+      // A cloud session link is made in the background as well.
+      setStore('tasks', taskId, 'cloudSessionId', 'session-1');
+      expect(persistedSnapshot()).not.toBe(synced);
     } finally {
       setStore('taskOrder', (order) => order.filter((id) => id !== taskId));
       setStore('tasks', taskId, undefined as unknown as Task);

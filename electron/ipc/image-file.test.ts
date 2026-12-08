@@ -51,3 +51,9 @@ it('never touches a network path, which Windows would connect to', async () => {
     await expect(readImageDataUrl(file)).rejects.toThrow('network paths');
   }
 });
+
+it('refuses an extension that names an Object.prototype member', async () => {
+  const file = path.join(dir, 'notes.constructor');
+  fs.writeFileSync(file, 'secret');
+  await expect(readImageDataUrl(file)).rejects.toThrow('Only image files can be viewed');
+});

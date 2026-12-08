@@ -1711,9 +1711,9 @@ describe('checkMergeStatus (cherry-pick filtered ahead count)', () => {
       if (cmd === 'rev-list' && args.includes('--count')) return cb(null, '3\n', '');
       if (cmd === 'rev-parse' && args.includes('--verify')) return cb(null, `${MERGE_OID}\n`, '');
       if (cmd === 'merge-tree') return cb(mergeTreeConflict(['c.ts']), '', '');
-      if (cmd === 'diff' && args.includes('main...HEAD')) return cb(null, 'a.ts\nb.ts\nc.ts\n', '');
+      if (cmd === 'diff' && args.includes('main...HEAD')) return cb(null, 'a.ts\0b.ts\0c.ts\0', '');
       if (cmd === 'log' && args.includes('--cherry-pick') && args.includes('HEAD...main'))
-        return cb(null, 'b.ts\n\nc.ts\nd.ts\nb.ts\n', '');
+        return cb(null, 'b.ts\0c.ts\0d.ts\0b.ts\0', '');
       return cb(null, '', '');
     });
 

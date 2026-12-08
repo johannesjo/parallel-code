@@ -911,10 +911,13 @@ export async function spawnAgent(
   pendingSpawns.delete(args.agentId);
   cleanupExistingSession(args.agentId, existing);
   codexExitIds.delete(args.agentId);
-  if (args.dockerMode) {
-    await whilePending(args.agentId, () =>
-      removeDockerContainer(dockerContainerName(args.agentId)),
-    );
+  // Killing the `docker run -it` client leaves its container running, and an app
+  // crash can leave one behind: either keeps the old agent working unseen and
+  // holds the name a Docker launch reuses, which `docker run --name` refuses.
+  const staleContainer =
+    existing?.containerName ?? (args.dockerMode ? dockerContainerName(args.agentId) : null);
+  if (staleContainer) {
+    await whilePending(args.agentId, () => removeDockerContainer(staleContainer));
   }
 
   // Docker skips project variables: values such as `~/.claude-work` name host
@@ -1743,15 +1746,13 @@ function stopDockerContainer(name: string): void {
   });
 }
 
-/**
- * Remove whatever container holds an agent's name before it launches again: one
- * replaced just now, since killing its `docker run` client leaves it running, or
- * one an app crash left behind. Either would fail the launch on the name, or
- * keep the old agent working in the same worktree.
- */
+/** Stops and removes a container, resolving once its name is free again. */
 function removeDockerContainer(name: string): Promise<void> {
   return new Promise((resolve) => {
-    execFile('docker', ['rm', '-f', name], { timeout: 15_000 }, () => resolve());
+    execFile('docker', ['rm', '-f', name], { timeout: 10_000 }, () => {
+      // Errors are ignored: the container may already be gone.
+      resolve();
+    });
   });
 }
 
@@ -1896,8 +1897,10 @@ export function buildDockerImage(
     return activeBuild;
   }
 
+  let settled = false;
   const buildPromise = new Promise<{ ok: boolean; error?: string }>((resolve) => {
     const finish = (result: { ok: boolean; error?: string }) => {
+      settled = true;
       if (isDefaultBuild) {
         activeBuild = null;
       }
@@ -1948,7 +1951,9 @@ export function buildDockerImage(
     });
   });
 
-  if (isDefaultBuild) {
+  // A build that failed before starting (no Dockerfile) finished above; caching
+  // it would return that failure to every later build.
+  if (isDefaultBuild && !settled) {
     activeBuild = buildPromise;
   }
 

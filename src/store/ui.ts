@@ -355,6 +355,10 @@ export function setShareDockerAgentAuth(enabled: boolean): void {
   setStore('shareDockerAgentAuth', enabled);
 }
 
+export function setConsultEnabled(enabled: boolean): void {
+  setStore('consultEnabled', enabled);
+}
+
 export function setVoiceToursEnabled(enabled: boolean): void {
   setStore('voiceToursEnabled', enabled);
 }

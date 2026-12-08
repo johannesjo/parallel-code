@@ -34,6 +34,8 @@ export function TourReworkBar(props: {
         // bar. Native, not delegated, so it stops before the dialog's document listener.
         on:keydown={(event) => {
           event.stopPropagation();
+          // Enter and Escape during IME composition belong to the conversion.
+          if (event.isComposing) return;
           if (event.key === 'Escape') props.onCancel();
           if (event.key !== 'Enter') return;
           event.preventDefault();

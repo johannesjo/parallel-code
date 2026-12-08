@@ -15,7 +15,7 @@ import { revealCitedContext } from '../lib/diff-context-gaps';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { createDialogScroll } from '../lib/dialog-scroll';
-import { DialogsHiddenContext } from '../lib/dialog-stack';
+import { DialogsHiddenContext, isUnderAnotherDialog } from '../lib/dialog-stack';
 import {
   createDiffIdentity,
   createRequestGenerationGuard,
@@ -241,6 +241,8 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
   createEffect(() => {
     if (props.scrollToFile === null || hidden()) return;
     const handler = (e: KeyboardEvent) => {
+      // Not while another dialog is open over the viewer.
+      if (isUnderAnotherDialog(searchInputRef)) return;
       if ((e.metaKey || e.ctrlKey) && e.key === 'f') {
         e.preventDefault();
         searchInputRef?.focus();

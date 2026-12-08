@@ -28,6 +28,67 @@ function makeClient(): MCPClient {
   } as unknown as MCPClient;
 }
 
+describe('consult tools', () => {
+  const consultClient = () =>
+    ({
+      consult: vi.fn().mockResolvedValue({ consultId: 'c1', state: 'running' }),
+    }) as unknown as MCPClient;
+
+  it('are refused unless the session was launched with them', async () => {
+    const client = consultClient();
+    const result = await handleMCPToolCall(
+      { client, taskId: 'task-1', coordinatorId: '', canvasOnly: true },
+      'consult',
+      { agent: 'codex', question: 'Q', requestId: 'r1' },
+    );
+    expect(result).toMatchObject({ isError: true });
+    expect(client.consult).not.toHaveBeenCalled();
+  });
+
+  it('send only the known fields to the task-scoped route', async () => {
+    const client = consultClient();
+    const context = {
+      client,
+      taskId: 'task-1',
+      coordinatorId: '',
+      canvasOnly: true,
+      consultTools: true,
+    };
+    const started = await handleMCPToolCall(context, 'consult', {
+      agent: 'codex',
+      question: 'Q',
+      requestId: 'r1',
+      extra: 'dropped',
+    });
+    expect(started).not.toHaveProperty('isError');
+    expect(client.consult).toHaveBeenCalledWith('task-1', {
+      action: 'start',
+      agent: 'codex',
+      question: 'Q',
+      requestId: 'r1',
+    });
+    await handleMCPToolCall(context, 'consult_result', { consultId: 'c1' });
+    expect(client.consult).toHaveBeenLastCalledWith('task-1', {
+      action: 'result',
+      consultId: 'c1',
+    });
+    await handleMCPToolCall(context, 'consult_cancel', { consultId: 'c1' });
+    expect(client.consult).toHaveBeenLastCalledWith('task-1', {
+      action: 'cancel',
+      consultId: 'c1',
+    });
+  });
+
+  it('parses the launch flag', () => {
+    expect(parseArgs(['--url', 'http://x', '--task-id', 't', '--canvas-only'])).toMatchObject({
+      consultTools: false,
+    });
+    expect(
+      parseArgs(['--url', 'http://x', '--task-id', 't', '--canvas-only', '--consult-tools']),
+    ).toMatchObject({ consultTools: true });
+  });
+});
+
 describe('MCP server tool handling', () => {
   it('rejects create_task without a prompt before calling the backend', async () => {
     const client = makeClient();

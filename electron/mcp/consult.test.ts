@@ -1,0 +1,256 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { ConsultRun } from '../ipc/ask-code.js';
+import type { ConsultView } from '../shared/consult.js';
+import { ConsultError, ConsultService, type ConsultDeps } from './consult.js';
+
+type Send = (msg: unknown) => void;
+
+function take<T>(map: Map<string, T>, key: string): T {
+  const value = map.get(key);
+  if (!value) throw new Error(`No run for ${key}`);
+  return value;
+}
+
+function setup(overrides: Partial<ConsultDeps> = {}) {
+  const runs = new Map<string, { run: ConsultRun; send: Send }>();
+  const changes: Array<{ taskId: string; consults: ConsultView[] }> = [];
+  let n = 0;
+  const deps: ConsultDeps = {
+    run: vi.fn((run: ConsultRun, send: Send) => runs.set(run.requestId, { run, send })),
+    cancel: vi.fn(),
+    resolve: vi.fn(async () => ({ cwd: '/work/tree', projectId: 'p1' })),
+    changed: (taskId, consults) => changes.push({ taskId, consults }),
+    newId: () => `c${++n}`,
+    now: () => 1000,
+    ...overrides,
+  };
+  return { service: new ConsultService(deps), deps, runs, changes };
+}
+
+const caller = { taskId: 't1', agentId: 'a1' };
+const ask = (requestId = 'r1', question = 'Is this right?') => ({
+  agent: 'codex',
+  question,
+  requestId,
+});
+
+describe('ConsultService', () => {
+  it('runs the question in the resolved worktree and stores the answer', async () => {
+    const { service, runs } = setup();
+    const { consultId } = await service.start(caller, ask());
+    const { run, send } = take(runs, consultId);
+    expect(run).toEqual({
+      requestId: 'c1',
+      prompt: 'Is this right?',
+      provider: 'codex',
+      cwd: '/work/tree',
+      projectId: 'p1',
+    });
+    send({ type: 'chunk', text: 'Yes, ' });
+    send({ type: 'chunk', text: 'it is.' });
+    send({ type: 'done', exitCode: 0 });
+    expect(service.result('t1', consultId)).toMatchObject({
+      state: 'answered',
+      answer: 'Yes, it is.',
+      notice: 'pending',
+    });
+    expect(service.pendingNotice(consultId)).toEqual({
+      agentId: 'a1',
+      text: '[Parallel Code] Codex answered your consult c1. Read the answer with consult_result.',
+    });
+  });
+
+  it('fails with the last stderr line when the CLI exits non-zero', async () => {
+    const { service, runs } = setup();
+    const { consultId } = await service.start(caller, ask());
+    const { send } = take(runs, consultId);
+    send({ type: 'error', text: 'warning: slow\nError: not logged in\n' });
+    send({ type: 'done', exitCode: 1 });
+    expect(service.result('t1', consultId)).toMatchObject({
+      state: 'failed',
+      error: 'Error: not logged in',
+    });
+  });
+
+  it('fails with the reason Claude printed as output when stderr is empty', async () => {
+    const { service, runs } = setup();
+    const { consultId } = await service.start(caller, { ...ask(), agent: 'claude' });
+    const { send } = take(runs, consultId);
+    send({ type: 'chunk', text: 'Invalid API key · Please run /login\n' });
+    send({ type: 'done', exitCode: 1 });
+    expect(service.result('t1', consultId)).toMatchObject({
+      state: 'failed',
+      error: 'Invalid API key · Please run /login',
+      answer: undefined,
+    });
+    expect(service.pendingNotice(consultId)?.text).toBe(
+      '[Parallel Code] Your consult c1 with Claude Code failed: Invalid API key · Please run /login',
+    );
+  });
+
+  it('keeps a multi-line Claude answer when the CLI is killed with nothing on stderr', async () => {
+    const { service, runs } = setup();
+    const { consultId } = await service.start(caller, { ...ask(), agent: 'claude' });
+    const { send } = take(runs, consultId);
+    send({ type: 'chunk', text: 'First point.\nSecond point.\n' });
+    send({ type: 'done', exitCode: null });
+    expect(service.result('t1', consultId)).toMatchObject({
+      state: 'failed',
+      error: 'The agent exited with code null.',
+      answer: 'First point.\nSecond point.\n',
+    });
+  });
+
+  it("keeps Codex's answer when it exits non-zero with nothing on stderr", async () => {
+    const { service, runs } = setup();
+    const { consultId } = await service.start(caller, ask());
+    const { send } = take(runs, consultId);
+    send({ type: 'chunk', text: 'The plan is sound.' });
+    send({ type: 'done', exitCode: 1 });
+    expect(service.result('t1', consultId)).toMatchObject({
+      state: 'failed',
+      error: 'The agent exited with code 1.',
+      answer: 'The plan is sound.',
+    });
+  });
+
+  it('fails when the CLI exits cleanly without an answer', async () => {
+    const { service, runs } = setup();
+    const { consultId } = await service.start(caller, ask());
+    take(runs, consultId).send({ type: 'done', exitCode: 0 });
+    expect(service.result('t1', consultId)).toMatchObject({
+      state: 'failed',
+      error: 'The agent returned no answer.',
+    });
+  });
+
+  it('treats a timeout (error then done 1) as a failure with its message', async () => {
+    const { service, runs } = setup();
+    const { consultId } = await service.start(caller, ask());
+    const { send } = take(runs, consultId);
+    send({ type: 'chunk', text: 'partial' });
+    send({ type: 'error', text: 'Request timed out after 15 minutes.' });
+    send({ type: 'done', exitCode: 1 });
+    expect(service.result('t1', consultId)).toMatchObject({
+      state: 'failed',
+      error: 'Request timed out after 15 minutes.',
+      answer: 'partial',
+    });
+  });
+
+  it('returns the first consult for a retried requestId and rejects a changed one', async () => {
+    const { service, deps } = setup();
+    const first = await service.start(caller, ask());
+    expect(await service.start(caller, ask())).toEqual(first);
+    expect(deps.run).toHaveBeenCalledTimes(1);
+    await expect(service.start(caller, ask('r1', 'Other question'))).rejects.toMatchObject({
+      status: 409,
+    });
+  });
+
+  it('caps running consults at 2 per task and 4 overall', async () => {
+    const { service } = setup();
+    await service.start(caller, ask('r1'));
+    await service.start(caller, ask('r2'));
+    await expect(service.start(caller, ask('r3'))).rejects.toMatchObject({ status: 429 });
+    await service.start({ taskId: 't2', agentId: 'a2' }, ask('r1'));
+    await service.start({ taskId: 't2', agentId: 'a2' }, ask('r2'));
+    await expect(service.start({ taskId: 't3', agentId: 'a3' }, ask('r1'))).rejects.toMatchObject({
+      status: 429,
+    });
+  });
+
+  it('frees the slot and forgets the consult when the renderer refuses', async () => {
+    const { service, deps } = setup({
+      resolve: vi.fn(async () => {
+        throw new Error('Consults are turned off in Settings › Agents.');
+      }),
+    });
+    await expect(service.start(caller, ask())).rejects.toMatchObject({
+      status: 403,
+      message: 'Consults are turned off in Settings › Agents.',
+    });
+    expect(service.list('t1')).toEqual([]);
+    expect(deps.run).not.toHaveBeenCalled();
+  });
+
+  it('validates input before anything runs', async () => {
+    const { service, deps } = setup();
+    for (const bad of [
+      { ...ask(), agent: 'gemini' },
+      { ...ask(), question: '  ' },
+      { ...ask(), question: 'x'.repeat(64_001) },
+      { ...ask(), requestId: 'has space' },
+    ])
+      await expect(service.start(caller, bad)).rejects.toBeInstanceOf(ConsultError);
+    expect(deps.resolve).not.toHaveBeenCalled();
+  });
+
+  it('a user cancel stops the run and tells the agent; an agent cancel does not', async () => {
+    const { service, deps, runs } = setup();
+    const user = await service.start(caller, ask('r1'));
+    const agent = await service.start(caller, ask('r2'));
+    expect(service.cancel('t1', user.consultId, 'user')).toBe('cancelled');
+    expect(service.cancel('t1', agent.consultId, 'agent')).toBe('cancelled');
+    expect(deps.cancel).toHaveBeenCalledWith('c1');
+    expect(deps.cancel).toHaveBeenCalledWith('c2');
+    expect(service.pendingNotice(user.consultId)?.text).toBe(
+      '[Parallel Code] The user cancelled your consult c1 with Codex.',
+    );
+    expect(service.pendingNotice(agent.consultId)).toBeNull();
+    // A late message from the killed run changes nothing.
+    take(runs, user.consultId).send({ type: 'done', exitCode: 0 });
+    expect(service.result('t1', user.consultId).state).toBe('cancelled');
+  });
+
+  it('hides consults from other tasks', async () => {
+    const { service } = setup();
+    const { consultId } = await service.start(caller, ask());
+    expect(() => service.result('t2', consultId)).toThrow('No such consult in this task.');
+    expect(() => service.cancel('t2', consultId, 'agent')).toThrow(ConsultError);
+  });
+
+  it('never starts a run for a task that closed while its context was resolving', async () => {
+    let release: (value: { cwd: string }) => void = () => {};
+    const { service, deps } = setup({
+      resolve: vi.fn(() => new Promise<{ cwd: string }>((resolve) => (release = resolve))),
+    });
+    const started = service.start(caller, ask());
+    service.closeTask('t1');
+    release({ cwd: '/work/tree' });
+    await expect(started).rejects.toMatchObject({ status: 410 });
+    expect(deps.run).not.toHaveBeenCalled();
+  });
+
+  it('closing a task cancels its running consults and forgets them', async () => {
+    const { service, deps, changes } = setup();
+    const { consultId } = await service.start(caller, ask());
+    service.closeTask('t1');
+    expect(deps.cancel).toHaveBeenCalledWith(consultId);
+    expect(service.list('t1')).toEqual([]);
+    expect(changes[changes.length - 1]).toEqual({ taskId: 't1', consults: [] });
+  });
+
+  it('records a notice once: delivered, dropped or failed end it', async () => {
+    const { service, runs } = setup();
+    const { consultId } = await service.start(caller, ask());
+    take(runs, consultId).send({ type: 'chunk', text: 'ok' });
+    take(runs, consultId).send({ type: 'done', exitCode: 0 });
+    service.setNotice(consultId, 'delivered');
+    service.setNotice(consultId, 'failed');
+    expect(service.result('t1', consultId).notice).toBe('delivered');
+    expect(service.pendingNotice(consultId)).toBeNull();
+  });
+
+  it('keeps the newest 20 finished consults per task', async () => {
+    const { service, runs } = setup();
+    for (let i = 0; i < 22; i++) {
+      const { consultId } = await service.start(caller, ask(`r${i}`));
+      take(runs, consultId).send({ type: 'done', exitCode: 1 });
+    }
+    // Pruning runs on start, so the 22nd start saw 21 finished and kept 20 plus itself.
+    const ids = service.list('t1').map((c) => c.id);
+    expect(ids).toHaveLength(21);
+    expect(ids[0]).toBe('c2');
+  });
+});

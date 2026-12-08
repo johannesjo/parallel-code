@@ -514,7 +514,8 @@ type CanvasRoute =
   | 'task-suggestions'
   | 'visualizations'
   | 'finish-requests'
-  | 'memory';
+  | 'memory'
+  | 'consults';
 /** A published tour inlines its own context; the shared parser caps it again. */
 const TOUR_MAX_BODY_BYTES = 256 * 1024;
 /** 100 items with full-length titles and reasons, plus JSON overhead. */
@@ -525,6 +526,8 @@ const FIX_CI_MAX_BODY_BYTES = 256 * 1024;
 // The cloud prompt becomes one argv entry; Windows caps a whole command line near 32k characters.
 const CLOUD_MAX_PROMPT_CHARS = 8_000;
 const CANVAS_MAX_IN_FLIGHT = 4;
+// A consult question is capped at 64,000 characters; multibyte text and JSON escaping need room.
+const CONSULT_MAX_BODY_BYTES = 512 * 1024;
 // The renderer reports failures as plain messages; 409 tells the agent to read again, 400 to fix its input.
 const CANVAS_CONFLICT =
   /read (it )?again|has changed|changed during|no longer available|still being written|revision changed|publish sequence 0/i;
@@ -1204,6 +1207,8 @@ export function startRemoteServer(opts: {
   /** Ask to finish the agent's own top-level task; the user merges from its card unless
    *  they approved merging, in the chat or on the card (renderer-backed). */
   requestFinish?: (taskId: string, input: FinishRequestInput) => Promise<FinishRequestResult>;
+  /** Start, read or cancel a consult the agent asks another agent; the caller is its own agent. */
+  consult?: (taskId: string, agentId: string, body: unknown) => Promise<unknown>;
   /** The active project memory the agent's task may see (renderer resolves the project). */
   readMemory?: (taskId: string) => Promise<unknown>;
   /** Propose a memory entry from the agent's task; the user reviews it in the app. */
@@ -1551,7 +1556,7 @@ export function startRemoteServer(opts: {
       const stillPaired = () => !stopping && classifyCandidate(rawToken) === 'paired';
 
       const mapMatch = url.pathname.match(
-        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests|memory)\/([^/]+)$/,
+        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests|memory|consults)\/([^/]+)$/,
       );
       if (mapMatch) {
         const route = mapMatch[1] as CanvasRoute;
@@ -1586,6 +1591,24 @@ export function startRemoteServer(opts: {
           });
         if (req.method !== 'GET' && req.method !== 'POST')
           return jsonEnd(405, { error: 'Method not allowed' });
+        if (route === 'consults') {
+          // The notice goes to the asking agent's terminal, so only a token tied to one agent asks.
+          if (tokenClass !== 'canvas' || !canvas)
+            return jsonEnd(403, { error: 'Only a task’s own agent can consult another agent.' });
+          if (req.method !== 'POST') return jsonEnd(405, { error: 'Method not allowed' });
+          const consult = opts.consult;
+          if (!consult) return jsonEnd(503, { error: 'Consults unavailable' });
+          const agentId = canvas[0];
+          void readJsonBody(req, CONSULT_MAX_BODY_BYTES)
+            .then((body) => consult(taskId, agentId, body))
+            .then((result) => jsonEnd(200, result))
+            .catch((err) =>
+              jsonEnd(canvasErrorStatus(err), {
+                error: err instanceof Error ? err.message : String(err),
+              }),
+            );
+          return;
+        }
         // Coordinator sub-tasks share one token; cap per task so they do not starve each other.
         const release = acquireCanvasSlot(`${tokenClass}:${taskId}`);
         if (!release)
@@ -2480,15 +2503,12 @@ export function startRemoteServer(opts: {
   heartbeat.unref();
 
   wss.on('connection', (ws, req) => {
-    // ws reports a frame it rejects (too large, invalid UTF-8, unmasked) as an
-    // 'error' event, which throws out of the main process with no listener.
-    ws.on('error', (err) => {
-      warn('remote', 'Phone socket error', { error: err.message });
-      ws.terminate();
-    });
     clientSubs.set(ws, new Map());
     clientWants.set(ws, new Set());
     ws.on('pong', () => awaitingPong.delete(ws));
+    // A malformed or oversized frame makes ws emit 'error' on the socket, then
+    // close it; with no listener that would throw in the main process.
+    ws.on('error', (err) => warn('remote', 'WebSocket client error', { err: err.message }));
     if (opts.chats)
       clientChats.set(
         ws,

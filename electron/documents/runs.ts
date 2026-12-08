@@ -980,9 +980,10 @@ async function finalizeCandidate(
     ].join('\n');
     await git(worktreePath, ['add', '--', docPath]);
     await gitCommit(worktreePath, ['-q', '--only', '-m', body, '--', docPath]);
-    const committed = (await git(worktreePath, ['show', '--format=', '--name-only', 'HEAD']))
-      .split('\n')
-      .filter((l) => l.trim());
+    // -z, or git quotes a name with accents and it never equals docPath.
+    const committed = (await git(worktreePath, ['show', '--format=', '--name-only', '-z', 'HEAD']))
+      .split('\0')
+      .filter(Boolean);
     if (committed.length !== 1 || committed[0] !== docPath) {
       throw new Error(`Proposal commit touched ${committed.join(', ')} instead of ${docPath}.`);
     }

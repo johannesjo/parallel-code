@@ -208,6 +208,7 @@ import {
   quitAndInstallUpdate,
 } from './updater.js';
 import { askAboutCode, cancelAskAboutCode } from './ask-code.js';
+import { consultBridge, registerConsultHandlers } from '../mcp/consult-register.js';
 import { approveTaskScreens, cancelTaskScreens, captureTaskScreens } from './task-screens.js';
 import { setMinimaxApiKey } from './ask-code-minimax.js';
 import { isStructuredPurpose } from './ask-code-purpose.js';
@@ -723,7 +724,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
   // --- MCP coordinator (lazy — only loaded when coordinator mode is enabled) ---
   let coordinatorHandlersRegistered = false;
   let lastMcpConfigPath: string | null = null;
-  ipcMain.handle(IPC.DelegationRequest, (_event, request) => delegation.request(request));
+  const consults = registerConsultHandlers(win, callRenderer);
+  ipcMain.handle(IPC.DelegationRequest, async (_event, request) => {
+    // A closed task's consults stop with it, before a parent's worktree is removed.
+    const { action, taskId } = request as { action?: unknown; taskId?: unknown };
+    if (action === 'closeParent' && typeof taskId === 'string') consults.closeTask(taskId);
+    const result = await delegation.request(request);
+    if (action === 'unregister' && typeof taskId === 'string') consults.closeTask(taskId);
+    return result;
+  });
 
   // --- PTY commands ---
   ipcMain.handle(IPC.SpawnAgent, async (_e, args) => {
@@ -738,6 +747,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     assertOptionalBoolean(args.shareDockerAgentAuth, 'shareDockerAgentAuth');
     assertOptionalBoolean(args.attachExisting, 'attachExisting');
     assertOptionalBoolean(args.canvasMcp, 'canvasMcp');
+    assertOptionalBoolean(args.consultTools, 'consultTools');
     if (args.managedMcpLaunchArgs !== undefined)
       assertStringArray(args.managedMcpLaunchArgs, 'managedMcpLaunchArgs');
     assertOptionalString(args.envFile, 'envFile');
@@ -1111,6 +1121,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const teardownScript = optionalWorktreeScript(args.teardownScript, 'teardownScript');
     // A verify run still going would keep writing into the worktree being deleted.
     if (args.taskId) {
+      consults.closeTask(args.taskId);
       verificationRunner.cancel(args.taskId);
       verificationRunner.cancelPrefix(suiteKeyPrefix(args.taskId));
       verificationRunner.cancelPrefix(cardRunKeyPrefix(args.taskId));
@@ -1725,7 +1736,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
   });
 
   ipcMain.handle(IPC.AskAboutCode, (_e, args) => {
-    if (args.purpose !== undefined && !isStructuredPurpose(args.purpose))
+    // A consult runs only through the consult service, which owns its caps and notice.
+    if (
+      args.purpose !== undefined &&
+      (!isStructuredPurpose(args.purpose) || args.purpose === 'consult')
+    )
       throw new Error('Invalid code Q&A purpose');
     assertString(args.requestId, 'requestId');
     assertString(args.prompt, 'prompt');
@@ -2160,6 +2175,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       callRenderer<VisualizationOfferResult>(IPC.MCP_VisualizationOfferRequest, { taskId, offer }),
     requestFinish: (taskId: string, input: FinishRequestInput) =>
       callRenderer<FinishRequestResult>(IPC.MCP_FinishRequest, { taskId, input }),
+    consult: consultBridge(consults),
     publishGitHubList: (taskId: string, list: GitHubCustomList) =>
       callRenderer<{ ok: boolean }>(IPC.MCP_PublishGitHubListRequest, { taskId, list }),
     getProjects: () => callRenderer<RemoteProject[]>(IPC.Remote_GetProjectsRequest, {}),
@@ -2602,13 +2618,21 @@ export function registerAllHandlers(win: BrowserWindow): void {
           } catch (e) {
             throw new Error(`Failed to read ${worktreeMcpPath}: ${String(e)}`);
           }
+          let parsed: unknown;
           try {
-            existingMcpContent = JSON.parse(rawContent) as Record<string, unknown>;
+            parsed = JSON.parse(rawContent);
           } catch {
             throw new Error(
               `${worktreeMcpPath} contains invalid JSON — fix or remove it before starting the coordinator`,
             );
           }
+          // `null` or an array parses, but the merge below needs an object.
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            throw new Error(
+              `${worktreeMcpPath} must hold a JSON object — fix or remove it before starting the coordinator`,
+            );
+          }
+          existingMcpContent = parsed as Record<string, unknown>;
         }
       }
 

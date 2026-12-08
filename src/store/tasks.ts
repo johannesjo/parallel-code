@@ -7,6 +7,7 @@ import {
   startDelegationStateHydration,
   startPeerMessageDelivery,
 } from './delegation';
+import { startConsults } from './consults';
 import type { IntegrationPolicy } from '../../electron/shared/delegation-types';
 import { produce } from 'solid-js/store';
 import { isAgentChat, reopenClaudeChatInTerminal, supportsAgentChat } from './agent-chat';
@@ -1532,7 +1533,8 @@ export function uncollapseTask(taskId: string, options: { activate?: boolean } =
 export function matchProject(repoName: string): string | null {
   const lower = repoName.toLowerCase();
   for (const project of store.projects) {
-    const basename = project.path.split('/').pop() ?? '';
+    // Windows paths separate with backslashes.
+    const basename = project.path.split(/[\\/]/).filter(Boolean).pop() ?? '';
     if (basename.toLowerCase() === lower) return project.id;
   }
   return null;
@@ -1600,6 +1602,7 @@ export function initMCPListeners(): () => void {
     }),
   );
   cleanups.push(startDelegationStateHydration());
+  cleanups.push(startConsults());
 
   cleanups.push(
     window.electron.ipcRenderer.on(IPC.MCP_TaskCreated, (data: unknown) => {
@@ -1786,13 +1789,15 @@ export function initMCPListeners(): () => void {
         });
       } else {
         // Fresh staging or re-stage after user's edited send — reset to clean state
-        // so the notification text appears and auto-fire can trigger.
+        // so the notification text appears and auto-fire can trigger. setStore
+        // merges into the old object, so the held count is cleared explicitly.
         setStore('tasks', evt.coordinatorTaskId, 'stagedNotification', {
           batchId: evt.batchId,
           notificationIds: evt.notificationIds,
           text: evt.text,
           autoFireAt: evt.autoFireAt,
           userEdited: false,
+          hiddenCompletionCount: undefined,
         });
       }
     }),

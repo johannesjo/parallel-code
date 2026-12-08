@@ -64,6 +64,7 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.AgentBackgroundWork,
   IPC.ClaudeUsageChanged,
   IPC.BrowserState,
+  IPC.ConsultChanged,
   IPC.DelegationChanged,
   IPC.DocumentAnnotationEvent,
   IPC.DocumentChanged,
@@ -85,6 +86,7 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.MCP_TaskSuggestionRequest,
   IPC.MCP_VisualizationOfferRequest,
   IPC.MCP_FinishRequest,
+  IPC.MCP_ConsultContextRequest,
   IPC.MCP_MemoryContextRequest,
   IPC.MCP_CreatedTasksRequest,
   IPC.MemoryChanged,
@@ -312,6 +314,38 @@ describe('StartMCPServer for Antigravity', () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+});
+
+describe('StartMCPServer with an existing config file', () => {
+  it.each(['null', '[]'])(
+    'refuses a config holding %s before touching coordinator state',
+    async (content) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'start-mcp-not-object-'));
+      try {
+        execFileSync('git', ['init', '-q'], { cwd: root });
+        fs.mkdirSync(path.join(root, '.agents'));
+        fs.writeFileSync(path.join(root, '.agents', 'mcp_config.json'), content);
+        register();
+        const start = handlers.get(IPC.StartMCPServer);
+
+        await expect(
+          Promise.resolve(
+            start?.(undefined, {
+              coordinatorTaskId: '12345678-1234-4234-8234-123456789abc',
+              projectId: 'project',
+              projectRoot: root,
+              agentCommand: 'agy',
+            }),
+          ),
+        ).rejects.toThrow(/must hold a JSON object/);
+        expect(fs.readFileSync(path.join(root, '.agents', 'mcp_config.json'), 'utf8')).toBe(
+          content,
+        );
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe('StartMCPServer for a Docker coordinator', () => {

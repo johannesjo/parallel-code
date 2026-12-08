@@ -87,6 +87,8 @@ export function prepareCanvasMcpArgs(opts: {
   token: string;
   dockerMode?: boolean;
   sessionCapabilities?: SessionCapabilities;
+  /** Offer the consult tools; a Docker task cannot, as the consult would run on the host. */
+  consultTools?: boolean;
 }): string[] {
   for (const id of [opts.taskId, opts.agentId])
     if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('Invalid canvas session ID.');
@@ -124,6 +126,7 @@ export function prepareCanvasMcpArgs(opts: {
           ...(opts.sessionCapabilities
             ? sessionCapabilityArgs(opts.sessionCapabilities)
             : ['--canvas-only']),
+          ...(opts.consultTools === true && !opts.dockerMode ? ['--consult-tools'] : []),
         ],
         env: { PARALLEL_CODE_MCP_TOKEN: opts.token },
       },

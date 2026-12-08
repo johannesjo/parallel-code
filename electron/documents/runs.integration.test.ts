@@ -237,6 +237,53 @@ describe('document workspace lifecycle', () => {
     }
   });
 
+  it('commits a proposal for a document whose name has accents', async () => {
+    const accentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-accent-'));
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-accent-bin-'));
+    try {
+      git(accentRoot, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(accentRoot, 'Größe.md'), DOC);
+      git(accentRoot, 'add', '.');
+      git(accentRoot, 'commit', '-q', '-m', 'initial');
+      const command = path.join(binDir, 'agent.sh');
+      fs.writeFileSync(
+        command,
+        [
+          '#!/bin/sh',
+          "sed -i.bak 's/Old goals text./Clearer goals./' Größe.md",
+          'rm Größe.md.bak',
+          `printf '%s\\n' '{"type":"result","subtype":"success","result":"Revised the passage."}'`,
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const run = await dispatchDocumentRun(win, {
+        projectRoot: accentRoot,
+        documentPath: 'Größe.md',
+        instruction: 'Revise the passage.',
+        scope: { wholeDocument: true },
+        candidates: [
+          {
+            id: 'candidate',
+            label: 'A',
+            agentId: 'claude-code',
+            agentName: 'Test agent',
+            command,
+            isMain: false,
+          },
+        ],
+      });
+
+      const candidate = (await waitForRunFinish(run.id)).candidates[0];
+
+      expect(candidate.error).toBeUndefined();
+      expect(candidate.status).toBe('done');
+      expect(candidate.commitSha).toMatch(/^[0-9a-f]{40}$/);
+    } finally {
+      fs.rmSync(accentRoot, { recursive: true, force: true });
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps the edit of an agent that crashed, but not as a finished proposal', async () => {
     const crashRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-crash-'));
     const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-crash-bin-'));

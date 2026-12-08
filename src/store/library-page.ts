@@ -1,4 +1,5 @@
-// The Library page's state, and the Library a re-added project gets back.
+// The project page's state (its overview, Library, memory and schedules), and
+// the Library a re-added project gets back.
 // Kept apart from the snapshot code, which reads task state, so that project
 // code can use it without an import cycle.
 
@@ -16,19 +17,32 @@ export function bumpLibraryRevision(): void {
   setLibraryRevision((n) => n + 1);
 }
 
-export type LibraryView = 'tasks' | 'memory' | 'schedules';
-// Which part of the page shows: finished tasks, the project memory or its schedules.
+export type LibraryView = 'overview' | 'tasks' | 'memory' | 'schedules';
+// Which part of the page shows: the project overview, finished tasks, the
+// project memory or its schedules.
 const [libraryView, setLibraryView] = createSignal<LibraryView>('tasks');
 export { libraryView, setLibraryView };
 
-/** Shows a project's Library over the task area, or with null closes it. */
+// The finished task the Library shows; null shows the newest. Kept here so the
+// overview can open a particular one.
+const [libraryEntryId, setLibraryEntryId] = createSignal<string | null>(null);
+export { libraryEntryId, setLibraryEntryId };
+
+/** Shows a project's page over the task area, or with null closes it. */
 export function openLibrary(projectId: string | null, view: LibraryView = 'tasks'): void {
   // One project page at a time.
   if (projectId) {
     setStore('githubIssuesProjectId', null);
     setLibraryView(view);
+    setLibraryEntryId(null);
   }
   setStore('libraryProjectId', projectId);
+}
+
+/** Opens one finished task in the Library view of the page already open. */
+export function openLibraryEntry(entryId: string): void {
+  setLibraryEntryId(entryId);
+  setLibraryView('tasks');
 }
 
 /**

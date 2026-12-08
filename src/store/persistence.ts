@@ -666,6 +666,7 @@ export async function saveState(): Promise<void> {
         ? store.maxIndependentTasksPerCreator
         : undefined,
     shareDockerAgentAuth: store.shareDockerAgentAuth || undefined,
+    consultEnabled: store.consultEnabled || undefined,
     activeCustomThemeId: store.activeCustomThemeId ?? undefined,
     appearanceMode: store.appearanceMode !== 'dark' ? store.appearanceMode : undefined,
     lightThemePreset: store.lightThemePreset,
@@ -891,6 +892,7 @@ interface LegacyPersistedState {
   coordinatorNotificationDelayMs?: unknown;
   maxIndependentTasksPerCreator?: unknown;
   shareDockerAgentAuth?: unknown;
+  consultEnabled?: unknown;
   customThemes?: unknown;
   activeCustomThemeId?: unknown;
   appearanceMode?: unknown;
@@ -1267,6 +1269,7 @@ export async function loadState(): Promise<void> {
       );
 
       s.shareDockerAgentAuth = raw.shareDockerAgentAuth === true;
+      s.consultEnabled = raw.consultEnabled === true;
 
       if (typeof raw.activeCustomThemeId === 'string') {
         s.activeCustomThemeId = raw.activeCustomThemeId;
