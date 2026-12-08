@@ -1,7 +1,4 @@
 import { For, Match, Show, Switch, createMemo, createResource } from 'solid-js';
-import { IPC } from '../../electron/ipc/channels';
-import type { MergeImpactResult } from '../../electron/ipc/shared-types';
-import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 import { theme } from '../lib/theme';
 import { store } from '../store/core';
@@ -9,63 +6,13 @@ import { getProject } from '../store/store';
 import type { Task } from '../store/types';
 import { AlertIcon } from './icons';
 import {
+  checkMergeImpact,
   describeImpact,
   impactTitle,
+  knownMainBranch,
   mergeImpactCandidates,
-  onSameBase,
-  type MergeImpactCandidateInfo,
+  type MergeImpactCheck,
 } from './merge-impact';
-
-/** The main process refuses more; the rest go unchecked. */
-const MAX_CANDIDATES = 30;
-
-/** Each project's main branch once read, so later opens leave out other bases without waiting. */
-const knownMainBranch = new Map<string, string>();
-
-interface ImpactRequest {
-  projectRoot: string;
-  branch: string;
-  /** Null: the project's main branch. */
-  base: string | null;
-  viaPullRequest: boolean;
-  candidates: MergeImpactCandidateInfo[];
-}
-
-interface ImpactOutcome {
-  base: string;
-  checked: number;
-  /** Tasks on the same base past the limit, said so no line reads as all of them. */
-  unchecked: number;
-  result: MergeImpactResult;
-}
-
-async function checkImpact(key: string): Promise<ImpactOutcome> {
-  const request = JSON.parse(key) as ImpactRequest;
-  const needsMain = request.base === null || request.candidates.some((c) => !c.baseBranch);
-  const mainBranch = needsMain
-    ? await invoke<string>(IPC.GetMainBranch, { projectRoot: request.projectRoot })
-    : undefined;
-  if (mainBranch) knownMainBranch.set(request.projectRoot, mainBranch);
-  const base = request.base ?? mainBranch ?? '';
-  const onBase = onSameBase(request.candidates, base, mainBranch);
-  const sharing = onBase.slice(0, MAX_CANDIDATES);
-  const unchecked = onBase.length - sharing.length;
-  if (!base || !sharing.length) {
-    return { base, checked: 0, unchecked: 0, result: { status: 'ok', impacts: [] } };
-  }
-  const result = await invoke<MergeImpactResult>(IPC.GetMergeImpact, {
-    projectRoot: request.projectRoot,
-    branchName: request.branch,
-    baseBranch: base,
-    viaPullRequest: request.viaPullRequest,
-    candidates: sharing.map(({ taskId, branch, worktreePath }) => ({
-      taskId,
-      branch,
-      worktreePath,
-    })),
-  });
-  return { base, checked: sharing.length, unchecked, result };
-}
 
 const notChecked = (count: number) =>
   `${count} more open task${count === 1 ? ' was' : 's were'} not checked.`;
@@ -96,7 +43,7 @@ export function MergeImpactLine(props: {
     if (props.task.gitIsolation !== 'worktree') return [];
     const all = mergeImpactCandidates(props.task, store.tasks);
     const root = projectRoot();
-    const main = root ? knownMainBranch.get(root) : undefined;
+    const main = root ? knownMainBranch(root) : undefined;
     const landsOn = props.base ?? main;
     const onTaskBranch =
       props.base !== undefined &&
@@ -118,9 +65,11 @@ export function MergeImpactLine(props: {
       base: props.base ?? null,
       viaPullRequest: props.viaPullRequest,
       candidates: candidates(),
-    } satisfies ImpactRequest);
+    } satisfies MergeImpactCheck);
   };
-  const [outcome] = createResource(requestKey, checkImpact);
+  const [outcome] = createResource(requestKey, (key) =>
+    checkMergeImpact(JSON.parse(key) as MergeImpactCheck),
+  );
   // Reading an errored resource throws.
   const loaded = () => (outcome.error || outcome.loading ? undefined : outcome());
   const taskName = (taskId: string) => store.tasks[taskId]?.name ?? 'another task';

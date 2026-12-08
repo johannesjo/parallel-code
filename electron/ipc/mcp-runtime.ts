@@ -21,7 +21,9 @@ import { getMCPRemoteServerUrl } from '../mcp/config.js';
 import type {
   ImportWorktreeRequest,
   IndependentTaskRequest,
+  IndependentTaskResult,
   TaskAuthorityInput,
+  TaskProposalRequest,
 } from '../shared/delegation-types.js';
 import { warn as logWarn, errMessage } from '../log.js';
 
@@ -33,7 +35,7 @@ export interface McpRuntimeOptions {
   /** Runs once, when the coordinator first loads; its IPC handlers are registered here. */
   onCoordinatorLoaded: () => void;
   /** The renderer owns top-level task creation, so independent tasks are created there. */
-  createIndependentTask: (request: IndependentTaskRequest) => Promise<{ taskId: string }>;
+  createIndependentTask: (request: IndependentTaskRequest) => Promise<IndependentTaskResult>;
   /** Imports run in the renderer too: it alone knows which worktrees are already tasks. */
   importWorktree: (
     request: ImportWorktreeRequest,
@@ -45,6 +47,10 @@ export interface McpRuntimeOptions {
     coordinatorTaskId: string;
     taskIds: string[];
   }) => Promise<CreatedTaskDetail[]>;
+  /** Project chat's proposals wait as cards in the renderer, which answers for them. */
+  taskProposals: (request: TaskProposalRequest) => Promise<unknown>;
+  /** The renderer picks merge-impact candidates as the Finish dialog does. */
+  mergeImpact: (request: { coordinatorTaskId: string; taskId: string }) => Promise<unknown>;
 }
 
 export interface McpRuntime {
@@ -121,6 +127,8 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
     importWorktree: opts.importWorktree,
     confirmCrossProjectRead: opts.confirmCrossProjectRead,
     createdTaskDetails: opts.createdTaskDetails,
+    taskProposals: opts.taskProposals,
+    mergeImpact: opts.mergeImpact,
   });
 
   async function prepareDelegationParent(task: TaskAuthorityInput): Promise<void> {

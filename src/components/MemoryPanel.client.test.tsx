@@ -160,6 +160,37 @@ it('replaces an entry with a new one that supersedes it', async () => {
   });
 });
 
+it('restores an archived entry from the history', async () => {
+  mountPage();
+  await settle();
+  // Active entries offer no Restore; only an archived one does.
+  expect(button(card('Use the v2 API'), 'Restore')).toBeUndefined();
+  button(card('Archived note'), 'Restore')?.click();
+  await settle();
+  expect(mockInvoke).toHaveBeenCalledWith(IPC.MemoryChange, {
+    projectId: 'proj',
+    projectPath: '/repo',
+    change: { action: 'restore', id: archived.id },
+  });
+});
+
+it('says what new tasks get once active memory passes the prompt budget', async () => {
+  mountPage();
+  await settle();
+  expect(host.querySelector('.memory-budget')).toBeNull();
+  view = {
+    ...view,
+    entries: [
+      ...view.entries,
+      ...Array.from({ length: 20 }, (_, i) => entry(`9${i}`, { text: 'x'.repeat(500) })),
+    ],
+  };
+  bumpMemoryRevision();
+  await settle();
+  expect(host.querySelector('.memory-budget')?.textContent).toContain('of 64 KB active');
+  expect(host.querySelector('.memory-budget')?.textContent).toContain('newest constraints');
+});
+
 it('turns the first-prompt memory off per project', async () => {
   mountPage();
   await settle();

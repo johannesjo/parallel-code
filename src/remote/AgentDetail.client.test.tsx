@@ -3,7 +3,14 @@ import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { AgentDetail } from './AgentDetail';
 import type { FinishStep } from './TaskActionsDialog';
-import { fetchMergeReadiness, fetchNotes, fetchTaskDiff, mergeTask, closeTask } from './api';
+import {
+  fetchMergeReadiness,
+  fetchNotes,
+  fetchTaskDiff,
+  mergeTask,
+  closeTask,
+  sendProjectChatMessage,
+} from './api';
 import { agents, scrollAgent, sendInput } from './ws';
 import type { RemoteAgent } from '../../electron/remote/protocol';
 
@@ -142,6 +149,7 @@ vi.mock('./api', () => ({
   closeTask: vi.fn().mockResolvedValue(undefined),
   fetchFixCiPrompt: vi.fn().mockResolvedValue('CI failed on pull request #7.'),
   sendFixCiPrompt: vi.fn(),
+  sendProjectChatMessage: vi.fn(),
   ApiError: class extends Error {},
 }));
 
@@ -1265,5 +1273,93 @@ describe('failed PR checks', () => {
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Fix CI')).toBe(
       false,
     );
+  });
+});
+
+describe('Project chat', () => {
+  const chat: RemoteAgent = {
+    agentId: 'pty-chat',
+    taskId: 'kanban-agent-p1',
+    taskName: 'Project chat',
+    projectName: 'Acme',
+    status: 'running',
+    attention: 'idle',
+    exitCode: null,
+    lastLine: '',
+    projectChat: 'p1',
+  };
+  const waitingTask: RemoteAgent = {
+    agentId: 'a2',
+    taskId: 't2',
+    taskName: 'Second task',
+    status: 'running',
+    attention: 'needs_input',
+    exitCode: null,
+    lastLine: '',
+  };
+  function mountChat(agentId = 'pty-chat') {
+    dispose = render(
+      () => (
+        <AgentDetail
+          agentId={agentId}
+          taskName="Project chat"
+          projectChat="p1"
+          onBack={() => {}}
+          onNeedsPairing={() => {}}
+          onNextTask={onNextTask}
+          takeStartOnFinish={() => undefined}
+        />
+      ),
+      host,
+    );
+  }
+
+  it('hands messages to Project chat instead of typing them into its terminal', async () => {
+    vi.mocked(agents).mockReturnValue([chat, waitingTask]);
+    vi.mocked(sendProjectChatMessage).mockResolvedValueOnce({
+      status: 'waiting',
+      reason: 'Project chat is working.',
+    });
+    mountChat();
+    // A task's own views and moves are left out.
+    expect(headerFinish()).toBeUndefined();
+    expect(host.querySelector('nav[aria-label="Task views"]')).toBeNull();
+    expect(host.querySelector('.mobile-next-task')?.textContent).toBe('Next task →');
+    expect(composer().placeholder).toBe('Message Project chat…');
+
+    // No shell mode: a typed bang is text.
+    type('!');
+    expect(host.querySelector('[aria-label="Shell command mode"]')).toBeNull();
+    type('First line\nSecond line');
+    expect(host.textContent).not.toContain('sends line breaks as spaces');
+    click('Send');
+    await vi.waitFor(() => expect(composer().value).toBe(''));
+    expect(sendProjectChatMessage).toHaveBeenCalledWith('p1', 'First line\nSecond line');
+    expect(sendInput).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Your message waits. Project chat is working.');
+    expect(host.textContent).toContain('Queued');
+    expect(localStorage.getItem('parallel-mobile:reply:project-chat:p1') ?? '').toBe('');
+
+    // Typing again clears the note; a message it takes now just says Sent.
+    vi.mocked(sendProjectChatMessage).mockResolvedValueOnce({ status: 'sending' });
+    type('Thanks');
+    expect(host.textContent).not.toContain('Your message waits.');
+    click('Send');
+    await vi.waitFor(() => expect(host.textContent).toContain('Sent to Project chat'));
+
+    // Keys still reach its terminal, to answer what it asks.
+    click('Enter');
+    expect(sendInput).toHaveBeenCalledWith('pty-chat', '\r');
+  });
+
+  it('says when Project chat is not running, keeps the keys off and the draft for later', () => {
+    localStorage.setItem('parallel-mobile:reply:project-chat:p1', 'Saved for later');
+    vi.mocked(agents).mockReturnValue([
+      { ...chat, agentId: 'project-chat:kanban-agent-p1', status: 'exited' },
+    ]);
+    mountChat('project-chat:kanban-agent-p1');
+    expect(host.textContent).toContain('Project chat is not running');
+    expect(composer().value).toBe('Saved for later');
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Enter"]')?.disabled).toBe(true);
   });
 });

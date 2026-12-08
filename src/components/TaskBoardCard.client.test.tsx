@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { TaskBoardCard } from './TaskBoardCard';
@@ -16,8 +16,10 @@ import {
 } from '../store/pr-checks-state';
 import { IPC } from '../../electron/ipc/channels';
 import type { Task } from '../store/types';
+import { confirm } from '../lib/dialog';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
+vi.mock('../lib/dialog', () => ({ confirm: vi.fn(async () => true) }));
 
 const task: Task = {
   id: 'one',
@@ -117,6 +119,60 @@ it('offers only restore for a minimized task', () => {
   ]);
   menuItem('Restore (start agents)')?.click();
   expect(store.tasks.one.collapsed).toBe(false);
+});
+
+describe('handing the task to Project chat', () => {
+  beforeEach(() => {
+    vi.mocked(confirm).mockClear();
+    vi.mocked(invoke).mockClear();
+    setStore('projects', [{ id: 'project', name: 'Repo', path: '/repo', color: '#888' }]);
+  });
+  afterEach(() => setStore('projects', []));
+
+  it('hands it over from its menu, then offers to take it back', async () => {
+    rightClick();
+    menuItem('Hand to Project chat')?.click();
+    await vi.waitFor(() => expect(store.tasks.one?.handedToTaskId).toBe('kanban-agent-project'));
+    expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'handOver',
+      taskId: 'one',
+      to: 'kanban-agent-project',
+    });
+    expect(confirm).not.toHaveBeenCalled();
+
+    rightClick();
+    expect(labels()).not.toContain('Hand to Project chat');
+    menuItem('Take back from Project chat')?.click();
+    await vi.waitFor(() => expect(store.tasks.one?.handedToTaskId).toBeUndefined());
+    expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'handOver',
+      taskId: 'one',
+      to: null,
+    });
+  });
+
+  it('asks first for a task that skips permission prompts', async () => {
+    setStore('tasks', 'one', 'skipPermissions', true);
+    vi.mocked(confirm).mockResolvedValueOnce(false);
+    rightClick();
+    menuItem('Hand to Project chat')?.click();
+    await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+    expect(store.tasks.one?.handedToTaskId).toBeUndefined();
+    expect(invoke).not.toHaveBeenCalledWith(
+      IPC.DelegationRequest,
+      expect.objectContaining({ action: 'handOver' }),
+    );
+  });
+
+  it('offers nothing for a task Project chat started, or a sub-task', () => {
+    setStore('tasks', 'one', 'createdByTaskId', 'kanban-agent-project');
+    rightClick();
+    expect(labels().filter((label) => label?.includes('Project chat'))).toEqual([]);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    setStore('tasks', 'one', { createdByTaskId: undefined, coordinatedBy: 'parent' });
+    rightClick();
+    expect(labels().filter((label) => label?.includes('Project chat'))).toEqual([]);
+  });
 });
 
 it('offers no set-aside actions while the task closes', () => {

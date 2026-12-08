@@ -26,6 +26,7 @@ import {
   onPtyEvent,
 } from '../ipc/pty.js';
 import {
+  MAX_PROJECT_CHAT_MESSAGE_CHARS,
   parseClientMessage,
   type AddressesMessage,
   type ServerMessage,
@@ -36,6 +37,7 @@ import {
   type RemoteCloseResult,
   type RemoteCloudHandoff,
   type RemoteMergeReadiness,
+  type RemoteProjectChatSendResult,
   type RemoteTaskDiff,
 } from './protocol.js';
 import {
@@ -57,7 +59,11 @@ import {
   parseGitHubList,
   type GitHubCustomList,
 } from '../shared/github-list.js';
-import { DOCUMENT_AGENT_TASK_PREFIX } from '../shared/project-page-agents.js';
+import {
+  DOCUMENT_AGENT_TASK_PREFIX,
+  isKanbanAgentTaskId,
+  kanbanAgentTaskId,
+} from '../shared/project-page-agents.js';
 import {
   CARD_PUBLISH_MAX_BYTES,
   parseCardPublishRequest,
@@ -453,6 +459,76 @@ export function withSuspendedTasks(
         suspended: true,
       })),
   ];
+}
+
+/** The project page agents that run beside the tasks and are not tasks themselves. */
+function isPageAgentTaskId(taskId: string): boolean {
+  return (
+    isGitHubAgentTaskId(taskId) ||
+    isKanbanAgentTaskId(taskId) ||
+    taskId.startsWith(DOCUMENT_AGENT_TASK_PREFIX)
+  );
+}
+
+/** The project of a Project chat task id, or undefined for any other task. */
+function projectOfProjectChat(taskId: string): string | undefined {
+  const projectId = taskId.slice(kanbanAgentTaskId('').length);
+  return isKanbanAgentTaskId(taskId) && projectId ? projectId : undefined;
+}
+
+/**
+ * Pins each project's Project chat above the tasks and drops the other page
+ * agents, which are not tasks: their sessions would otherwise show as tasks
+ * named after their project. Project chat is listed while the desktop describes
+ * it, with or without a process, since a message to it waits until it runs.
+ */
+export function withProjectChats(
+  agents: RemoteAgent[],
+  projectChatTaskIds: string[],
+  describe: (taskId: string) => Omit<RemoteAgent, 'agentId' | 'taskId' | 'status' | 'exitCode'>,
+): RemoteAgent[] {
+  const live = new Map(agents.map((agent) => [agent.taskId, agent]));
+  const chats: RemoteAgent[] = [];
+  for (const taskId of new Set(projectChatTaskIds)) {
+    const projectId = projectOfProjectChat(taskId);
+    if (!projectId) continue;
+    const session = live.get(taskId);
+    // Its own entry: no lane, and never minimized, since it is not on the board.
+    const { lane: _lane, collapsed: _collapsed, kind: _kind, ...context } = describe(taskId);
+    chats.push({
+      ...context,
+      agentId: session?.agentId ?? `project-chat:${taskId}`,
+      taskId,
+      status: session?.status ?? 'exited',
+      exitCode: session?.exitCode ?? null,
+      ...(session?.suspended && { suspended: true }),
+      projectChat: projectId,
+    });
+  }
+  return [...chats, ...agents.filter((agent) => !isPageAgentTaskId(agent.taskId))];
+}
+
+/** A phone's message to Project chat: line breaks kept, other control characters dropped. */
+function projectChatMessage(value: unknown): string | { error: string } {
+  if (typeof value !== 'string') return { error: 'text must be a non-empty string' };
+  const text = value
+    .replace(/\r\n?/g, '\n')
+    // eslint-disable-next-line no-control-regex -- written to Project chat's terminal.
+    .replace(/[\x00-\x09\x0b-\x1f\x7f]/g, ' ')
+    .trim();
+  if (!text) return { error: 'text must be a non-empty string' };
+  if (text.length > MAX_PROJECT_CHAT_MESSAGE_CHARS)
+    return { error: `text must be ${MAX_PROJECT_CHAT_MESSAGE_CHARS} characters or fewer` };
+  return text;
+}
+
+/** The renderer's answer, as the phone may see it. */
+function projectChatSendResult(value: unknown): RemoteProjectChatSendResult {
+  const raw = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  return {
+    status: raw.status === 'sending' ? 'sending' : 'waiting',
+    ...(typeof raw.reason === 'string' && raw.reason && { reason: raw.reason.slice(0, 200) }),
+  };
 }
 
 /** Read and JSON-parse a request body with a hard size cap. */
@@ -1228,6 +1304,13 @@ export function startRemoteServer(opts: {
   getCollapsedTaskIds?: () => string[];
   /** Tasks whose agent was not started at launch and waits to be resumed. */
   getSuspendedTaskIds?: () => string[];
+  /** The Project chat tasks the desktop describes, pinned above the tasks on phones. */
+  getProjectChatTaskIds?: () => string[];
+  /** Hand a paired phone's message to a project's Project chat (renderer-backed). */
+  sendToProjectChatFromMobile?: (req: {
+    projectId: string;
+    text: string;
+  }) => Promise<RemoteProjectChatSendResult>;
   /** The desktop's built-in chats; without it phones only see terminals. */
   chats?: RemoteChatSource;
   /** Ping interval for dropping silent sockets; tests shorten it. */
@@ -1256,7 +1339,11 @@ export function startRemoteServer(opts: {
       opts.chats?.list() ?? [],
       describeTask,
     );
-    return withSuspendedTasks(withProcess, opts.getSuspendedTaskIds?.() ?? [], describeTask);
+    return withProjectChats(
+      withSuspendedTasks(withProcess, opts.getSuspendedTaskIds?.() ?? [], describeTask),
+      opts.getProjectChatTaskIds?.() ?? [],
+      describeTask,
+    );
   };
   const token = randomBytes(24).toString('base64url');
   const subtaskToken = randomBytes(24).toString('base64url');
@@ -1758,6 +1845,39 @@ export function startRemoteServer(opts: {
         }
 
         return jsonEnd(405, { error: 'method not allowed' });
+      }
+
+      // --- Project chat (paired) ---
+      // A message for a project's Project chat. It reaches only Project chat and
+      // follows the desktop's rules for it: never over a draft, held while it
+      // works, kept in its outbox while it does not run.
+      if (url.pathname === '/api/mobile/project-chat') {
+        if (tokenClass !== 'paired') return jsonEnd(403, { error: 'pairing required' });
+        if (req.method !== 'POST') return jsonEnd(405, { error: 'method not allowed' });
+        const send = opts.sendToProjectChatFromMobile;
+        if (!send) return jsonEnd(503, { error: 'Project chat unavailable' });
+        readJsonBody(req)
+          .then((body) => {
+            const projectId = body.projectId;
+            if (
+              typeof projectId !== 'string' ||
+              !projectId ||
+              projectId.length > 200 ||
+              projectId === '__proto__' ||
+              projectId === 'constructor' ||
+              projectId === 'prototype'
+            )
+              return jsonEnd(400, { error: 'projectId must be a project id' });
+            const text = projectChatMessage(body.text);
+            if (typeof text !== 'string') return jsonEnd(400, text);
+            send({ projectId, text })
+              .then((result) => jsonEnd(200, projectChatSendResult(result)))
+              .catch((err) =>
+                jsonEnd(500, { error: err instanceof Error ? err.message : String(err) }),
+              );
+          })
+          .catch(() => jsonEnd(400, { error: 'bad request' }));
+        return;
       }
 
       // --- Task diff (read: mobile + paired) ---

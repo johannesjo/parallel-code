@@ -166,3 +166,22 @@ it('marks a merged task reviewed from its neutral badge', () => {
   expect(reviewed?.tagName).toBe('SPAN');
   expect(isTinted(reviewed)).toBe(false);
 });
+
+it('labels a task Project chat follows, plainly, saying how it came to', () => {
+  const label = () =>
+    [...container.querySelectorAll('.task-header-badges--routine span')].find(
+      (el) => el.textContent === 'Project chat',
+    );
+  expect(label()).toBeUndefined();
+  setStore('tasks', 'one', 'createdByTaskId', 'kanban-agent-project');
+  expect(label()?.getAttribute('title')).toBe(
+    'Project chat started this task and follows up on it',
+  );
+  setStore('tasks', 'one', { createdByTaskId: undefined, handedToTaskId: 'kanban-agent-project' });
+  expect(label()?.getAttribute('title')).toBe(
+    'You handed this task to Project chat, which follows up on it',
+  );
+  // Another project's agent follows nothing here.
+  setStore('tasks', 'one', 'handedToTaskId', 'kanban-agent-elsewhere');
+  expect(label()).toBeUndefined();
+});

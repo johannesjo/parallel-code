@@ -10,6 +10,7 @@ import {
   scheduleDraftError,
   scheduleFingerprint,
   SCHEDULE_LIMITS,
+  type ProjectSchedule,
   type SchedulePreset,
 } from './schedules';
 
@@ -197,6 +198,42 @@ describe('saved schedules', () => {
     expect(scheduleFingerprint(base)).not.toBe(
       scheduleFingerprint({ ...base, skipPermissions: true }),
     );
+    // Confirmations saved before targets existed still hold for task runs.
+    expect(scheduleFingerprint({ ...base, target: 'task' })).toBe(scheduleFingerprint(base));
+    expect(scheduleFingerprint(base)).toBe('9088456c');
+  });
+
+  it('confirms a Project chat run by its target and prompt only', () => {
+    const toChat = { agentId: 'claude', skipPermissions: false, prompt: 'Check' } as const;
+    const chat = scheduleFingerprint({ ...toChat, target: 'project-chat' });
+    expect(chat).not.toBe(scheduleFingerprint(toChat));
+    expect(scheduleFingerprint({ ...toChat, agentId: '', target: 'project-chat' })).toBe(chat);
+    expect(scheduleFingerprint({ ...toChat, prompt: 'Deploy', target: 'project-chat' })).not.toBe(
+      chat,
+    );
+  });
+
+  it('restores the Project chat target and needs no agent for it', () => {
+    const toChat = { ...valid, target: 'project-chat', agentId: '' };
+    const confirmed = { ...toChat, confirmed: scheduleFingerprint(toChat as ProjectSchedule) };
+    expect(restoreSchedules([confirmed])?.[0]).toMatchObject({
+      target: 'project-chat',
+      enabled: true,
+    });
+    // Its confirmation does not carry over to a task run, which would start an agent.
+    expect(restoreSchedules([{ ...confirmed, target: 'task' }])?.[0]).toMatchObject({
+      enabled: false,
+    });
+    expect(restoreSchedules([{ ...confirmed, target: 'task' }])?.[0]).not.toHaveProperty('target');
+    expect(
+      scheduleDraftError({
+        name: 'N',
+        prompt: 'P',
+        agentId: '',
+        preset: { kind: 'daily', time: '09:00' },
+        target: 'project-chat',
+      }),
+    ).toBeNull();
   });
 
   it('names the previous run in the prompt and describes presets plainly', () => {

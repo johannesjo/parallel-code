@@ -23,6 +23,7 @@ import { getPrChecks } from './pr-checks-state';
 import { hasOpenTaskPr } from './pr-babysit';
 import { taskLeadPr, taskLinkedPrUrl } from './task-prs';
 import { fireAndForget } from '../lib/ipc';
+import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { boardLaneOf } from '../components/task-board-lanes';
 import { IPC } from '../../electron/ipc/channels';
 import type {
@@ -128,6 +129,7 @@ export function startRemoteStatusSync(): () => void {
           | 'ci'
           | 'lane'
           | 'pr'
+          | 'waiting'
         >
       > = {};
       for (const taskId of [...store.taskOrder, ...store.collapsedTaskOrder]) {
@@ -163,6 +165,32 @@ export function startRemoteStatusSync(): () => void {
             : agentId
               ? remoteOutputPreview(getAgentOutputTail(agentId))
               : '',
+        };
+      }
+
+      // Each project's Project chat, which phones pin above the tasks. It is not
+      // on the board, so it has no lane; it is listed while its task exists,
+      // running or not, since a message to it waits until it runs.
+      for (const project of store.projects) {
+        if (project.kind === 'document') continue;
+        const chatId = kanbanAgentTaskId(project.id);
+        const chat = store.tasks[chatId];
+        if (!chat) continue;
+        statuses[chatId] = getTaskOpenQuestion(chatId)
+          ? 'needs_input'
+          : getTaskAttentionState(chatId);
+        const agentId = chat.agentIds[0];
+        const agent = agentId ? store.agents[agentId] : undefined;
+        const waiting = project.projectChatOutbox?.length ?? 0;
+        contexts[chatId] = {
+          taskName: 'Project chat',
+          projectName: project.name,
+          projectColor: project.color ?? '',
+          projectIcon: project.icon ?? '',
+          agentName: agent?.def.name ?? '',
+          suspended: isAgentSuspended(agent),
+          lastLine: agentId ? remoteOutputPreview(getAgentOutputTail(agentId)) : '',
+          ...(waiting > 0 && { waiting }),
         };
       }
 

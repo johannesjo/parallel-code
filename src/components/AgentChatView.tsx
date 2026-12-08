@@ -10,6 +10,7 @@ import { store, setStore } from '../store/core';
 import { noteAgentPrUrl } from '../store/printed-pr-links';
 import { agentChatProvider } from '../store/agent-chat';
 import { saveState } from '../store/persistence';
+import { rememberFromPrompt } from '../store/memory';
 import {
   sendPrompt,
   setTaskPromptDraft,
@@ -297,6 +298,8 @@ export function AgentChatView(props: {
     onSend: async (text, images) => {
       await sendPrompt(props.task.id, props.agentId, text, { images });
       if (props.task.initialPrompt) clearInitialPrompt(props.task.id);
+      // Sent by hand from the composer: "remember that…" also saves a note.
+      void rememberFromPrompt(props.task.id, text);
     },
     onStop: () => invoke(IPC.AgentChat, { action: 'interrupt', agentId: props.agentId }),
     onRespond: (request, decision, answers) =>

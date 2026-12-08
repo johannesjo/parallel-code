@@ -21,6 +21,9 @@ import { delegationRequest } from './delegation';
 import { importWorktreeForAgent } from './agent-import-worktree';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { changeTaskSuggestions } from './task-suggestions';
+import { answerTaskProposalRequest, createTaskForAgent, proposalResultFor } from './task-proposals';
+import { projectChatMergeImpact } from './project-chat-merge-impact';
+import { sendToProjectChatFromPhone } from './project-chat-send';
 import { offerVisualization } from './visualization-offers';
 import { requestFinish } from './finish-requests';
 import { createdTaskDetails } from './created-tasks';
@@ -37,7 +40,7 @@ import { cloudHandoffForMobile, startCloudHandoffFromMobile } from './claude-clo
 import { getVerifyCommand } from './verification';
 import { getPrChecks } from './pr-checks-state';
 import { loadFailedChecksPrompt } from './github';
-import { advanceKanbanCard } from './kanban';
+import { advanceKanbanCard, hasKanbanCard } from './kanban';
 import { buildMergeReadiness, type MergeReadinessCheck } from '../components/merge-readiness';
 import { taskPrUrl } from '../components/pr-actions';
 import { parseGitHubUrl } from '../lib/github-url';
@@ -53,7 +56,10 @@ import {
 import { reviewerWithModel } from '../lib/agent-handoff';
 import type { AgentDef, MergeStatus, WorktreeStatus } from '../ipc/types';
 import type { Task } from './types';
-import type { ImportWorktreeRequest as ImportWorktreeInput } from '../../electron/shared/delegation-types';
+import type {
+  ImportWorktreeRequest as ImportWorktreeInput,
+  TaskProposalRequest,
+} from '../../electron/shared/delegation-types';
 import type {
   RemoteAgentChoice,
   RemoteCloseResult,
@@ -76,6 +82,8 @@ interface CreateIndependentTaskRequest extends RendererRequest {
   creatorTaskId: string;
   name: string;
   prompt: string;
+  card?: string;
+  requestId?: string;
   launchId: string;
 }
 
@@ -234,35 +242,68 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
   try {
     if (!isKnownTask(store.tasks, req.creatorTaskId)) throw new Error('Creating task not found');
     const creator = store.tasks[req.creatorTaskId];
-    const project = store.projects.find((p) => p.id === creator.projectId);
-    if (!project) throw new Error('Project not found');
-    const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
-    if (!agentDef) throw new Error('Creating agent not found');
-
-    const taskId = await createTask({
-      name: req.name,
-      agentDef,
-      projectId: project.id,
-      ...(await newTaskGitDefaults(project)),
-      initialPrompt: req.prompt,
-      // Same rule as children: an agent may hand on permission bypass only when the
-      // user allowed it, and may not start work outside its own container.
-      skipPermissions: creator.propagateSkipPermissions === true,
-      dockerMode: creator.dockerMode,
-      dockerSource: creator.dockerSource,
-      dockerImage: creator.dockerImage,
-      // The user did not ask for this task directly, so it must not take focus.
-      activate: false,
-      // Saved with the task: the creator's open-task cap and the project
-      // coordinator's follow-ups both survive a restart through it.
-      createdByTaskId: req.creatorTaskId,
-      // Building the worktree takes a while; the user may pause creation meanwhile.
-      launchGuard: async () => {
-        await delegationRequest({ action: 'assertIndependentLaunch', launchId: req.launchId });
+    // Proposed before a restart made the main process forget it: the user's answer
+    // stands, so the request stays a proposal even with confirming turned off.
+    const proposed =
+      typeof req.requestId === 'string' ? proposalResultFor(creator.id, req.requestId) : undefined;
+    if (proposed) {
+      reply(req.reqId, true, { proposal: proposed });
+      return;
+    }
+    // Refused before anything starts, so the agent can name the card again.
+    if (typeof req.card === 'string' && !(await hasKanbanCard(creator.projectId, req.card)))
+      throw new Error(
+        `No card titled “${req.card}” on KANBAN.md; pass a card's exact title, or no card.`,
+      );
+    const taskId = await createTaskForAgent(
+      creator,
+      {
+        name: req.name,
+        prompt: req.prompt,
+        ...(typeof req.card === 'string' && { card: req.card }),
       },
-    });
-    void linkTaskToIssueReference(taskId, project.path, req.prompt);
+      // Building the worktree takes a while; the user may pause creation meanwhile. The
+      // task is named so that its creator's cap counts it as this launch's.
+      async (taskId) => {
+        await delegationRequest({
+          action: 'assertIndependentLaunch',
+          launchId: req.launchId,
+          taskId,
+        });
+      },
+    );
     reply(req.reqId, true, { taskId });
+  } catch (err) {
+    reply(req.reqId, false, undefined, errMessage(err));
+  }
+}
+
+/** Project chat's create_task while the user confirms tasks first, or its list of what waits. */
+function proposalRequest(req: Record<string, unknown>): TaskProposalRequest {
+  const { action, creatorTaskId, requestId, name, prompt, card } = req;
+  if (typeof creatorTaskId !== 'string') throw new Error('Invalid proposal request');
+  if (action === 'list') return { action, creatorTaskId };
+  if (
+    action !== 'propose' ||
+    typeof requestId !== 'string' ||
+    typeof name !== 'string' ||
+    typeof prompt !== 'string' ||
+    (card !== undefined && typeof card !== 'string')
+  )
+    throw new Error('Invalid proposal request');
+  return {
+    action,
+    creatorTaskId,
+    requestId,
+    name,
+    prompt,
+    ...(card !== undefined && { card }),
+  };
+}
+
+async function handleTaskProposal(req: RendererRequest & Record<string, unknown>): Promise<void> {
+  try {
+    reply(req.reqId, true, await answerTaskProposalRequest(proposalRequest(req)));
   } catch (err) {
     reply(req.reqId, false, undefined, errMessage(err));
   }
@@ -585,6 +626,28 @@ export function startRemoteTaskHandlers(): () => void {
         void handleCreateIndependentTask(data as CreateIndependentTaskRequest);
     },
   );
+  const offTaskProposal = window.electron.ipcRenderer.on(
+    IPC.MCP_TaskProposalRequest,
+    (data: unknown) => {
+      if (data && typeof data === 'object')
+        void handleTaskProposal(data as RendererRequest & Record<string, unknown>);
+    },
+  );
+  const offMergeImpact = window.electron.ipcRenderer.on(
+    IPC.MCP_MergeImpactRequest,
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const req = data as RendererRequest & { coordinatorTaskId: unknown; taskId: unknown };
+      if (typeof req.coordinatorTaskId !== 'string' || typeof req.taskId !== 'string') {
+        reply(req.reqId, false, undefined, 'Invalid merge impact request');
+        return;
+      }
+      projectChatMergeImpact(req.coordinatorTaskId, req.taskId).then(
+        (result) => reply(req.reqId, true, result),
+        (error: unknown) => reply(req.reqId, false, undefined, errMessage(error)),
+      );
+    },
+  );
   const offImportWorktree = window.electron.ipcRenderer.on(
     IPC.MCP_ImportWorktreeRequest,
     (data: unknown) => {
@@ -643,6 +706,26 @@ export function startRemoteTaskHandlers(): () => void {
     (data: unknown) => {
       if (data && typeof data === 'object')
         void handleStartCloudHandoff(data as StartCloudHandoffRequest);
+    },
+  );
+  // A paired phone's message for a project's Project chat; the main process checked the text.
+  const offProjectChat = window.electron.ipcRenderer.on(
+    IPC.Remote_SendProjectChatRequest,
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const req = data as RendererRequest & Record<string, unknown>;
+      try {
+        const { projectId, text } = req;
+        const project =
+          typeof projectId === 'string'
+            ? store.projects.find((p) => p.id === projectId)
+            : undefined;
+        if (!project || project.kind === 'document') throw new Error('Project not found');
+        if (typeof text !== 'string' || !text.trim()) throw new Error('The message is empty');
+        reply(req.reqId, true, sendToProjectChatFromPhone(project.id, text));
+      } catch (err) {
+        reply(req.reqId, false, undefined, errMessage(err));
+      }
     },
   );
   const offMerge = window.electron.ipcRenderer.on(IPC.Remote_MergeTaskRequest, (data: unknown) => {
@@ -860,6 +943,8 @@ export function startRemoteTaskHandlers(): () => void {
   // Changes made by agents, or by this window through the main process, reload open views.
   const offMemoryChanged = listenForMemoryChanges();
   return () => {
+    offMergeImpact();
+    offTaskProposal();
     offCreatedTasks();
     offMemoryContext();
     offMemoryChanged();
@@ -894,6 +979,7 @@ export function startRemoteTaskHandlers(): () => void {
     offSendFixCi();
     offGetCloud();
     offStartCloud();
+    offProjectChat();
     offMerge();
   };
 }

@@ -449,6 +449,7 @@ it('changes project peer permission only after backend acknowledgment', async ()
       path: '/repo',
       color: '',
       allowPeerAccess: false,
+      projectChat: { confirmTasks: true },
     },
   ]);
   vi.mocked(invoke).mockRejectedValueOnce(new Error('Permission update failed'));
@@ -458,9 +459,15 @@ it('changes project peer permission only after backend acknowledgment', async ()
   expect(store.projects[0].allowPeerAccess).toBe(false);
   vi.mocked(invoke).mockResolvedValueOnce({});
   await updateProjectCoordination('consent', true);
+  // The whole policy: a peer change must not turn confirming Project chat's tasks off.
   expect(invoke).toHaveBeenLastCalledWith(IPC.DelegationRequest, {
     action: 'projectPolicy',
-    policy: { projectId: 'consent', projectName: 'Consent', allowPeerAccess: true },
+    policy: {
+      projectId: 'consent',
+      projectName: 'Consent',
+      allowPeerAccess: true,
+      confirmTasks: true,
+    },
   });
   expect(store.projects[0].allowPeerAccess).toBe(true);
 });

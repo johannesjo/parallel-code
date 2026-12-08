@@ -48,6 +48,9 @@ const needsAttention = (agent: RemoteAgent) =>
 
 export function AgentList(props: AgentListProps) {
   let searchInput: HTMLInputElement | undefined;
+  // Each project's Project chat is pinned above the tasks, outside the lanes and filters.
+  const projectChats = createMemo(() => agents().filter((a) => a.projectChat));
+  const tasks = createMemo(() => agents().filter((a) => !a.projectChat));
   const [search, setSearch] = createSignal(readLocal('task-search'));
   const savedFilter = readLocal('task-filter');
   const [filter, setFilter] = createSignal(
@@ -58,10 +61,10 @@ export function AgentList(props: AgentListProps) {
   // Folded by default, as the desktop board keeps set-aside work out of the way.
   const [snoozedOpen, setSnoozedOpen] = createSignal(readLocal('snoozed-open') === 'true');
   createEffect(() => writeLocal('snoozed-open', String(snoozedOpen())));
-  const needsYou = createMemo(() => agents().filter(needsAttention).length);
+  const needsYou = createMemo(() => tasks().filter(needsAttention).length);
   const matchingSearch = createMemo(() => {
     const query = search().trim().toLocaleLowerCase();
-    return agents().filter((a) =>
+    return tasks().filter((a) =>
       `${a.taskName} ${a.projectName ?? ''} ${a.agentName ?? ''}`
         .toLocaleLowerCase()
         .includes(query),
@@ -114,7 +117,29 @@ export function AgentList(props: AgentListProps) {
             </p>
           </details>
         </Show>
-        <Show when={agents().length > 0}>
+        <Show when={projectChats().length > 0}>
+          <section class="mobile-group mobile-project-chats" aria-label="Project chat">
+            <h2>Project chat</h2>
+            <ul class="agent-cards">
+              <For each={projectChats()}>
+                {(chat: RemoteAgent) => (
+                  <TaskCard
+                    // Under its heading, a project's chat is named by its project.
+                    agent={{
+                      ...chat,
+                      taskName: chat.projectName || chat.taskName,
+                      projectName: undefined,
+                    }}
+                    asking={needsAttention(chat)}
+                    onOpen={() => props.onSelect(chat.taskId)}
+                    onFinish={() => props.onSelect(chat.taskId)}
+                  />
+                )}
+              </For>
+            </ul>
+          </section>
+        </Show>
+        <Show when={tasks().length > 0}>
           <div class="mobile-search-field">
             <input
               ref={searchInput}
@@ -159,19 +184,19 @@ export function AgentList(props: AgentListProps) {
             </For>
           </div>
         </Show>
-        <Show when={agents().length === 0}>
+        <Show when={tasks().length === 0}>
           <div class="mobile-empty">
             <h2>
               {status() === 'connected' ? 'Start something new' : 'Waiting for your computer'}
             </h2>
             <p>
               {status() === 'connected'
-                ? 'No agents are running. Give an agent a task and follow its progress here.'
+                ? 'No tasks are running. Give an agent a task and follow its progress here.'
                 : 'Keep Parallel Code open on your computer and check that both devices can reach each other.'}
             </p>
           </div>
         </Show>
-        <Show when={agents().length > 0 && filtered().length === 0}>
+        <Show when={tasks().length > 0 && filtered().length === 0}>
           <div class="mobile-empty" role="status">
             <h2>
               {search()

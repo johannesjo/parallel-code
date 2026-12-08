@@ -2189,7 +2189,8 @@ describe('sendPrompt', () => {
 
     await sendPrompt('task-1', 'agent-1', prompt);
 
-    expect(memoryForFirstPrompt).toHaveBeenCalledWith('task-1');
+    // A session without the app's tools cannot expand an index.
+    expect(memoryForFirstPrompt).toHaveBeenCalledWith('task-1', { tools: false });
     const written = writePayloads().find((data) => data.includes(prompt)) ?? '';
     expect(written.indexOf(prompt)).toBeLessThan(written.indexOf('Tokens last 5 minutes.'));
     expect(mockTasks['task-1'].lastPrompt).toBe(prompt);
@@ -2239,12 +2240,13 @@ describe('sendPrompt', () => {
   });
 
   it('appends project memory when the queued prompt was edited before sending', async () => {
-    mockAgents['agent-1'] = { status: 'running' };
+    // With the app's tools, a large memory can go as an index.
+    mockAgents['agent-1'] = { status: 'running', canvasTools: true };
     mockTasks['task-1'].agentIds = ['agent-1'];
     mockTasks['task-1'].initialPrompt = 'Fix the token refresh';
 
     await sendPrompt('task-1', 'agent-1', 'Fix the token refresh and add a test');
-    expect(memoryForFirstPrompt).toHaveBeenCalledWith('task-1');
+    expect(memoryForFirstPrompt).toHaveBeenCalledWith('task-1', { tools: true });
   });
 
   it('routes chat prompts through app-server without writing into the hidden terminal', async () => {

@@ -1041,6 +1041,33 @@ describe('mind map tools', () => {
     expect(client.publishGitHubList).not.toHaveBeenCalled();
   });
 
+  it('reads the whole served memory, or only the entries asked for by id', async () => {
+    const served = [
+      { id: 'mem_00000000000000aa', kind: 'fact', summary: 'A', text: 'A.' },
+      { id: 'mem_00000000000000bb', kind: 'decision', summary: 'B', text: 'B.' },
+    ];
+    const client = { readMemory: vi.fn().mockResolvedValue({ entries: served }) };
+    const call = (params: unknown) =>
+      handleMCPToolCall(
+        { client: client as unknown as MCPClient, taskId: 'task-1', coordinatorId: '' },
+        'memory_read',
+        params,
+      );
+    const text = (result: Awaited<ReturnType<typeof call>>) =>
+      JSON.parse((result as { content: { text: string }[] }).content[0].text);
+
+    expect(text(await call({}))).toEqual({ entries: served });
+    expect(text(await call({ ids: ['mem_00000000000000bb', 'mem_00000000000000cc'] }))).toEqual({
+      entries: [served[1]],
+      notFound: ['mem_00000000000000cc'],
+    });
+    expect(client.readMemory).toHaveBeenCalledWith('task-1');
+    // Malformed ids never reach the app.
+    client.readMemory.mockClear();
+    expect(await call({ ids: ['../x'] })).toMatchObject({ isError: true });
+    expect(client.readMemory).not.toHaveBeenCalled();
+  });
+
   it('refuses tour_publish without a task-scoped session', async () => {
     const client = { publishTour: vi.fn() } as unknown as MCPClient;
     const card = { label: 'KEY DECISION', title: 'One idea', body: 'Body text.' };

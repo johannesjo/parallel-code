@@ -31,6 +31,10 @@
 .task-suggestion-label {
   color: var(--fg-subtle);
   font-size: 11px;
+  /* A plan card's title can be long; the whole label is its tooltip. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .task-suggestion-title {
@@ -111,6 +115,40 @@
   border-color: transparent;
 }
 
+/* Several proposals: a count and Start all, as plain as the cards below. */
+.task-proposals-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+
+.task-proposals-head button {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.task-proposals-head button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.task-proposals-head button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 /* Reading the prompt is secondary to deciding, so it sits at the row's end. */
 .task-suggestion-actions .task-suggestion-disclosure {
   display: inline-flex;
@@ -127,7 +165,8 @@
     animation: none;
   }
 
-  .task-suggestion-actions button {
+  .task-suggestion-actions button,
+  .task-proposals-head button {
     transition: none;
   }
 }
