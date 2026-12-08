@@ -385,4 +385,34 @@ describe('parseUnifiedDiff', () => {
       expect(hunk.newCount).toBe(1);
     });
   });
+
+  // -------------------------------------------------------------------------
+  // Empty context lines without their space (git's diff.suppressBlankEmpty)
+  // -------------------------------------------------------------------------
+  describe('empty context line without its space', () => {
+    const diff = [
+      'diff --git a/notes.txt b/notes.txt',
+      'index abc1234..def5678 100644',
+      '--- a/notes.txt',
+      '+++ b/notes.txt',
+      '@@ -1,3 +1,4 @@',
+      ' first',
+      '',
+      '-old',
+      '+new',
+      '+added',
+      '',
+    ].join('\n');
+
+    it('reads it as an empty context line, so later line numbers stay right', () => {
+      const lines = parseUnifiedDiff(diff)[0].hunks[0].lines;
+      expect(lines.map((l) => [l.type, l.content, l.oldLine, l.newLine])).toEqual([
+        ['context', 'first', 1, 1],
+        ['context', '', 2, 2],
+        ['remove', 'old', 3, null],
+        ['add', 'new', null, 3],
+        ['add', 'added', null, 4],
+      ]);
+    });
+  });
 });

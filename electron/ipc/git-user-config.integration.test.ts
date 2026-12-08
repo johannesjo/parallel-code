@@ -136,3 +136,23 @@ describe.each(PREFIX_SETTINGS)(
     );
   },
 );
+
+// `diff.submodule = log` prints a submodule's change as one summary line, and
+// `= diff` as the diffs of its own files: neither is the patch the parsers read.
+it.skipIf(process.platform === 'win32')('reads a submodule change as its commit line', async () => {
+  const { root } = fixture();
+  const commit = '1'.repeat(40);
+  git(root, 'update-index', '--add', '--cacheinfo', `160000,${commit},lib`);
+  git(root, 'commit', '-m', 'submodule');
+  const head = git(root, 'rev-parse', 'HEAD');
+  for (const setting of ['log', 'diff']) {
+    useGlobalConfig(`[diff]\n\tsubmodule = ${setting}\n`);
+    for (const diff of [
+      await getCommitDiffs(root, head),
+      await getAllFileDiffsFromBranch(root, 'task', 'main'),
+    ]) {
+      expect(diff).toContain('diff --git a/lib b/lib');
+      expect(diff).toContain(`\n+Subproject commit ${commit}\n`);
+    }
+  }
+});

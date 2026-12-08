@@ -44,14 +44,17 @@ export const NON_INTERACTIVE_ENV = {
  * `git diff` options for the plain unified patch the diff parsers read,
  * whatever the user's Git config says: `diff.noprefix` and
  * `diff.mnemonicPrefix` change the `a/` and `b/` path prefixes,
- * `color.ui = always` adds escape codes, and `diff.external` (difftastic, for
- * one) replaces the patch altogether. `pathPrefix` shows every path under that
- * directory, for a repo nested in a task's worktree.
+ * `color.ui = always` adds escape codes, `diff.external` (difftastic, for
+ * one) replaces the patch altogether, and `diff.submodule` turns a submodule's
+ * patch into a summary line or its files' own diffs. `pathPrefix` shows every
+ * path under that directory, for a repo nested in a task's worktree.
+ * (`diff.suppressBlankEmpty`, which has no option, is left to the parser.)
  */
 export function plainPatchArgs(pathPrefix = ''): string[] {
   return [
     '--no-color',
     '--no-ext-diff',
+    '--submodule=short',
     `--src-prefix=a/${pathPrefix}`,
     `--dst-prefix=b/${pathPrefix}`,
   ];
