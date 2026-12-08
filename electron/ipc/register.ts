@@ -534,12 +534,6 @@ function createThrottledForwarder(
   };
 }
 
-/**
- * Append a local-only entry to a worktree's `.git/info/exclude`, idempotent on
- * `marker`. Resolves linked-worktree gitdir files (relative or absolute) and
- * creates `info/` if missing. Best-effort: never throws, since failing to
- * git-exclude a generated file must not block coordinator startup.
- */
 export function registerAllHandlers(win: BrowserWindow): void {
   const notifyMemoryChanged = (projectId: string) => {
     if (!win.isDestroyed()) win.webContents.send(IPC.MemoryChanged, { projectId });
