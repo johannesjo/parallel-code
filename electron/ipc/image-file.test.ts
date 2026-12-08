@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readImageDataUrl } from './image-file.js';
 
 let dir: string;
@@ -56,4 +56,48 @@ it('refuses an extension that names an Object.prototype member', async () => {
   const file = path.join(dir, 'notes.constructor');
   fs.writeFileSync(file, 'secret');
   await expect(readImageDataUrl(file)).rejects.toThrow('Only image files can be viewed');
+});
+
+describe.skipIf(process.platform === 'win32')('links', () => {
+  it('refuses a link to a network path without following it', async () => {
+    const link = path.join(dir, 'pic.png');
+    fs.symlinkSync('//example.invalid/share/pic.png', link);
+    await expect(readImageDataUrl(link)).rejects.toThrow('network paths');
+  });
+
+  it('refuses an image in a folder that links to a network path', async () => {
+    fs.symlinkSync('//example.invalid/share', path.join(dir, 'shots'));
+    await expect(readImageDataUrl(path.join(dir, 'shots', 'pic.png'))).rejects.toThrow(
+      'network paths',
+    );
+  });
+
+  it('refuses a network path a link reaches through another link', async () => {
+    fs.symlinkSync('//example.invalid/share', path.join(dir, 'remote'));
+    fs.symlinkSync('remote/pic.png', path.join(dir, 'latest.png'));
+    await expect(readImageDataUrl(path.join(dir, 'latest.png'))).rejects.toThrow('network paths');
+  });
+
+  it('reads an image through local links, relative and absolute', async () => {
+    fs.mkdirSync(path.join(dir, 'real-shots'));
+    fs.writeFileSync(path.join(dir, 'real-shots', 'a.png'), Buffer.from([1, 2, 3]));
+    fs.symlinkSync('real-shots', path.join(dir, 'shots'));
+    fs.symlinkSync('shots/a.png', path.join(dir, 'latest.png'));
+    fs.symlinkSync(path.join(dir, 'latest.png'), path.join(dir, 'pinned.png'));
+    await expect(readImageDataUrl(path.join(dir, 'pinned.png'))).resolves.toBe(
+      'data:image/png;base64,AQID',
+    );
+  });
+
+  it('names the file plainly when a link dangles', async () => {
+    const link = path.join(dir, 'pic.png');
+    fs.symlinkSync('gone.png', link);
+    await expect(readImageDataUrl(link)).rejects.toThrow(`File not found: ${link}`);
+  });
+
+  it('refuses links that loop', async () => {
+    fs.symlinkSync('b.png', path.join(dir, 'a.png'));
+    fs.symlinkSync('a.png', path.join(dir, 'b.png'));
+    await expect(readImageDataUrl(path.join(dir, 'a.png'))).rejects.toThrow('Too many links');
+  });
 });
