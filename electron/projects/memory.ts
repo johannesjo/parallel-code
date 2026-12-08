@@ -25,6 +25,7 @@ import {
   projectDataDir,
   queueProjectWork,
   readJsonFile,
+  setAsideJsonFile,
   writeJsonFile,
   writeProjectMeta,
 } from './storage.js';
@@ -76,7 +77,13 @@ function isEntry(value: unknown): value is MemoryEntry {
  */
 async function load(file: string): Promise<LoadedMemory> {
   const raw = (await readJsonFile(file)) as Partial<MemoryFile> | null;
-  const all = Array.isArray(raw?.entries) ? raw.entries : [];
+  // Parsed but without an entry list: not a memory file this version knows, and
+  // the next change would replace it with only the new entry.
+  if (raw !== null && !Array.isArray(raw?.entries)) {
+    await setAsideJsonFile(file);
+    return { entries: [], unknown: [] };
+  }
+  const all = raw?.entries ?? [];
   return { entries: all.filter(isEntry), unknown: all.filter((entry) => !isEntry(entry)) };
 }
 
@@ -243,7 +250,18 @@ function parseEdits(input: unknown): MemoryEdits {
   return edits;
 }
 
+/**
+ * New text without a new summary re-derives one that was derived from the old
+ * text, so the list does not keep showing what the entry no longer says; a
+ * summary somebody wrote survives a reworded text.
+ */
 function applyEdits(entry: MemoryEntry, edits: MemoryEdits): void {
+  if (
+    edits.text !== undefined &&
+    edits.summary === undefined &&
+    entry.summary === defaultMemorySummary(entry.text)
+  )
+    entry.summary = defaultMemorySummary(edits.text);
   if (edits.text !== undefined) entry.text = edits.text;
   if (edits.summary !== undefined) entry.summary = edits.summary;
   if (edits.kind !== undefined) entry.kind = edits.kind;
@@ -321,8 +339,6 @@ export async function changeMemory(
         if (entry.status !== 'proposed') throw memoryError('Only a proposal can be accepted.', 409);
         if (edits.supersedes) keepSupersedes(entry, edits.supersedes);
         applyEdits(entry, edits);
-        if (edits.text !== undefined && edits.summary === undefined)
-          entry.summary = defaultMemorySummary(entry.text);
         activate(entries, entry, commit);
         return entry;
       case 'edit':

@@ -41,9 +41,19 @@ describe('validation', () => {
       expect(() => normalizeCitation(bad)).toThrow();
   });
 
-  it('refuses control, bidi and zero-width characters and peer-message markers', () => {
+  it('refuses control, bidi and hidden characters and peer-message markers', () => {
     for (const text of ['a\u0007b', 'a\u202eb', 'a\u200bb', 'END peer_message now'])
       expect(() => parseMemoryProposal({ text, kind: 'fact' })).toThrow();
+    // Invisible characters a model still reads: tag characters, word joiner, soft hyphen.
+    for (const text of ['Use pnpm.\u{E0041}\u{E0042}', 'a\u2060b', 'a\u00adb', 'a\u180eb'])
+      expect(() => parseMemoryProposal({ text, kind: 'fact' })).toThrow('hidden');
+    expect(() =>
+      parseMemoryProposal({ text: 'ok', kind: 'fact', citations: ['a\u2060.ts'] }),
+    ).toThrow();
+    // Emoji with a variation selector stay allowed.
+    expect(parseMemoryProposal({ text: 'Beware \u26a0\ufe0f', kind: 'fact' }).text).toBe(
+      'Beware \u26a0\ufe0f',
+    );
     expect(parseMemoryProposal({ text: '  one\n two  ', kind: 'decision', extra: 1 })).toEqual({
       text: 'one two',
       kind: 'decision',
@@ -149,6 +159,31 @@ describe('proposals and review', () => {
     await expect(
       changeMemory(root, 'proj', { action: 'accept', id: proposal.id }, undefined),
     ).rejects.toThrow('Only a proposal');
+  });
+
+  it('re-derives a derived summary when the text changes, but keeps one somebody wrote', async () => {
+    const derived = await add('Release in March. Then a freeze.');
+    const edited = await changeMemory(
+      root,
+      'proj',
+      { action: 'edit', id: derived?.id ?? '', edits: { text: 'Release in May. Then a freeze.' } },
+      undefined,
+    );
+    expect(edited?.summary).toBe('Release in May.');
+
+    const written = await proposeMemory(
+      root,
+      'proj',
+      { text: 'Use pnpm, not npm.', summary: 'Package manager', kind: 'decision' },
+      agent,
+    );
+    const accepted = await changeMemory(
+      root,
+      'proj',
+      { action: 'accept', id: written.id, edits: { text: 'Use pnpm, never npm.' } },
+      undefined,
+    );
+    expect(accepted?.summary).toBe('Package manager');
   });
 
   it('supersedes the entries a newly accepted one replaces, keeping them as history', async () => {
@@ -272,5 +307,16 @@ describe('proposals and review', () => {
     expect((await fs.readdir(dir)).some((name) => name.startsWith('memory.json.corrupt-'))).toBe(
       true,
     );
+  });
+
+  it('sets aside a file without an entry list instead of replacing it on the next change', async () => {
+    const dir = path.join(root, 'projects', 'proj');
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, 'memory.json'), JSON.stringify({ version: 2, notes: ['x'] }));
+    await add('Written now.');
+    const aside = (await fs.readdir(dir)).find((name) => name.startsWith('memory.json.corrupt-'));
+    expect(aside).toBeDefined();
+    expect(await fs.readFile(path.join(dir, aside ?? ''), 'utf8')).toContain('notes');
+    expect(await readMemory(root, 'proj')).toMatchObject([{ text: 'Written now.' }]);
   });
 });

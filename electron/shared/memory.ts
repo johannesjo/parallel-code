@@ -96,7 +96,7 @@ const PEER_MARKER = /(?:begin|end)[\s_-]*peer[\s_-]*message/i;
 function cleanText(value: unknown, name: string, max: number): string {
   if (typeof value !== 'string') throw new Error(`${name} must be a string.`);
   if (UNSAFE_TEXT.test(value))
-    throw new Error(`${name} must not contain control, bidi or zero-width characters.`);
+    throw new Error(`${name} must not contain control, bidi or other hidden characters.`);
   if (PEER_MARKER.test(value)) throw new Error(`${name} must not contain peer-message markers.`);
   // One paragraph: each entry is one bullet in a prompt.
   const text = value.replace(/\s+/g, ' ').trim();
@@ -126,7 +126,7 @@ export function parseMemoryKind(value: unknown): MemoryKind {
 export function normalizeCitation(value: unknown): string {
   if (typeof value !== 'string') throw new Error('citations must be strings.');
   if (UNSAFE_TEXT.test(value))
-    throw new Error('citations must not contain control, bidi or zero-width characters.');
+    throw new Error('citations must not contain control, bidi or other hidden characters.');
   const path = value.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
   if (!path) throw new Error('citations must not be empty.');
   if (path.length > MEMORY_LIMITS.citationPath)

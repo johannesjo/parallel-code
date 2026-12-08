@@ -227,6 +227,11 @@ async function createTaskUnchecked(
   }
 
   const agentId = randomUUID();
+  // The renderer gets the assignment without the memory block: its copy is shown,
+  // kept by the Library and searched for an issue link, as a task's stored prompt is.
+  const assignment = opts.prompt
+    ? buildSubTaskPreamble(coordinatorState.verifyCommand, opts.integrationPolicy) + opts.prompt
+    : undefined;
   const task: CoordinatedTask = {
     id: result.id,
     name: opts.name,
@@ -240,11 +245,8 @@ async function createTaskUnchecked(
     coordinatorTaskId: coordinatorId,
     status: 'creating',
     exitCode: null,
-    initialPrompt: opts.prompt
-      ? buildSubTaskPreamble(coordinatorState.verifyCommand, opts.integrationPolicy) +
-        opts.prompt +
-        (memoryBlock ? `\n\n---\n${memoryBlock}` : '')
-      : undefined,
+    initialPrompt:
+      assignment !== undefined && memoryBlock ? `${assignment}\n\n---\n${memoryBlock}` : assignment,
     promptQueuedAt: opts.prompt ? Date.now() : undefined,
     dockerContainerName: c.coordinators.get(coordinatorId)?.dockerContainerName ?? null,
   };
@@ -399,7 +401,7 @@ async function createTaskUnchecked(
       signalDoneConsumed: task.signalDoneConsumed ?? false,
       baseBranch: task.baseBranch,
       mcpConfigPath: subTaskMcpConfigPath,
-      prompt: task.initialPrompt,
+      prompt: assignment,
       preambleFileExistedBefore: task.preambleFileExistedBefore,
       agentCommand: agentCommand,
       agentArgs: notifyAgentArgs,

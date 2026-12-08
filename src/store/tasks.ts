@@ -1016,9 +1016,12 @@ export async function sendPrompt(
     agentId === task?.agentIds[0] && task?.initialPrompt?.trim() === text.trim();
   // The queued prompt, which a plan handoff queues again for a fresh session, or
   // whatever reaches the first pane first: an edited, dropped or typed request.
+  // Not for a coordinated sub-task: the main process wrote its assignment, memory
+  // included, straight to the terminal, so its history stays empty after it.
   const isFirstTaskPrompt =
-    isQueuedInitialPrompt ||
-    (!!task && agentId === task.agentIds[0] && promptHistoryOf(task).length === 0);
+    !task?.coordinatedBy &&
+    (isQueuedInitialPrompt ||
+      (!!task && agentId === task.agentIds[0] && promptHistoryOf(task).length === 0));
 
   let effectiveText = text;
   // The task's first prompt carries the project memory after the request. Only the

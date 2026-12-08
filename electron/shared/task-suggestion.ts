@@ -22,13 +22,16 @@ export const TASK_SUGGESTION_LIMITS = {
 
 const ID = /^suggestion_[a-z0-9]{8}$/;
 /**
- * Control, bidi and zero-width characters, as delegation rejects in peer prompts.
- * The card is the user's only look at the prompt before it runs, so nothing may
- * hide or reorder text in it, or break out of the bracketed paste that sends it.
+ * Control, bidi, zero-width and other invisible characters, including the tag
+ * characters a model reads but a screen does not show (as `task-screens-answer.ts`
+ * refuses in commands). The card, and the Memory page for an entry, is the user's
+ * only look at text before an agent reads it, so nothing may hide or reorder text
+ * in it, or break out of the bracketed paste that sends it. Tabs and line breaks
+ * stay allowed; so do variation selectors, which emoji need.
  */
 export const UNSAFE_TEXT =
-  // eslint-disable-next-line no-control-regex
-  /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+  // eslint-disable-next-line no-control-regex -- matching controls is the point
+  /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/u;
 
 export interface TaskSuggestionInput {
   title: string;
@@ -73,7 +76,7 @@ export function isTaskSuggestionId(value: unknown): value is string {
 function line(value: unknown, name: string, max: number): string {
   if (typeof value !== 'string') throw new Error(`${name} must be a string.`);
   if (UNSAFE_TEXT.test(value))
-    throw new Error(`${name} must not contain control, bidi or zero-width characters.`);
+    throw new Error(`${name} must not contain control, bidi or other hidden characters.`);
   const result = value.replace(/\s+/g, ' ').trim();
   if (!result) throw new Error(`${name} must not be empty.`);
   if (result.length > max) throw new Error(`${name} must be at most ${max} characters.`);
@@ -83,7 +86,7 @@ function line(value: unknown, name: string, max: number): string {
 function prompt(value: unknown): string {
   if (typeof value !== 'string') throw new Error('prompt must be a string.');
   if (UNSAFE_TEXT.test(value))
-    throw new Error('prompt must not contain control, bidi or zero-width characters.');
+    throw new Error('prompt must not contain control, bidi or other hidden characters.');
   const result = value.trim();
   if (!result) throw new Error('prompt must not be empty.');
   if (new TextEncoder().encode(result).length > TASK_SUGGESTION_LIMITS.promptBytes)

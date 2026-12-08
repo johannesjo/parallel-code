@@ -136,6 +136,7 @@ export async function changeMemory(
  * Accepts proposals one at a time, as the Finish dialog does for the ticked
  * ones. Two proposals may replace the same entry: the first replaces it, and a
  * later one keeps only replacements that are still active instead of failing.
+ * One that is no longer a proposal is skipped.
  */
 export async function acceptProposals(projectId: string, ids: readonly string[]): Promise<void> {
   const project = store.projects.find((p) => p.id === projectId);
@@ -144,7 +145,11 @@ export async function acceptProposals(projectId: string, ids: readonly string[])
   const active = new Set(view.entries.filter((e) => e.status === 'active').map((e) => e.id));
   const failures: string[] = [];
   for (const id of ids) {
-    const asked = view.entries.find((e) => e.id === id)?.supersedes ?? [];
+    const proposal = view.entries.find((e) => e.id === id);
+    // Dismissed, accepted or edited away on the Memory page meanwhile: the user
+    // already decided there, so the merge does not report it as a failure.
+    if (proposal?.status !== 'proposed') continue;
+    const asked = proposal.supersedes ?? [];
     const kept = asked.filter((target) => active.has(target));
     try {
       await changeMemory(projectId, {

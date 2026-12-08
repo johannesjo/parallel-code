@@ -118,6 +118,13 @@ describe('Coordinator registerCoordinator — idempotency', () => {
     const prompt = coordinator.getTask('task-1')?.initialPrompt ?? '';
     expect(prompt.indexOf('do one')).toBeGreaterThan(-1);
     expect(prompt.indexOf('do one')).toBeLessThan(prompt.indexOf('Tokens last 5 minutes.'));
+    // The renderer's copy, used for display, the Library and issue linking, has no memory.
+    const created = mockNotifyRenderer.mock.calls.find(
+      ([channel]) => channel === 'mcp_task_created',
+    );
+    const payload = (created?.[1] ?? {}) as { prompt?: string };
+    expect(payload.prompt).toContain('do one');
+    expect(payload.prompt).not.toContain('Tokens last');
 
     setProjectWorktreeSettings('proj-1', { memoryInPrompts: false });
     try {

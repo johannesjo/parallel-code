@@ -2,7 +2,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import { setStore } from './core';
-import { memoryForFirstPrompt, setMemoryInPrompts, taskMemoryContext } from './memory';
+import {
+  acceptProposals,
+  memoryForFirstPrompt,
+  setMemoryInPrompts,
+  taskMemoryContext,
+} from './memory';
 import type { Task } from './types';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
@@ -82,4 +87,29 @@ it('adds nothing when the project turned it off, for hidden agents, or when read
 it('sends the first prompt without memory when the read does not answer in time', async () => {
   mockInvoke.mockImplementation(() => new Promise(() => {}));
   expect(await memoryForFirstPrompt('task-1', 20)).toBe('');
+});
+
+it('skips ticked proposals the user already decided on elsewhere, instead of failing after the merge', async () => {
+  const entry = (id: string, status: string) => ({
+    id,
+    status,
+    text: id,
+    summary: id,
+    kind: 'fact',
+    source: { kind: 'user' },
+    createdAt: '2026-12-07T00:00:00.000Z',
+  });
+  mockInvoke.mockImplementation((channel: string) =>
+    Promise.resolve(
+      channel === IPC.MemoryRead
+        ? // mem_b was dismissed on the Memory page, mem_c accepted there.
+          { entries: [entry('mem_a', 'proposed'), entry('mem_c', 'active')], staleness: {} }
+        : null,
+    ),
+  );
+  await expect(acceptProposals('proj', ['mem_a', 'mem_b', 'mem_c'])).resolves.toBeUndefined();
+  const accepted = mockInvoke.mock.calls
+    .filter(([channel]) => channel === IPC.MemoryChange)
+    .map(([, args]) => (args as { change: { id: string } }).change.id);
+  expect(accepted).toEqual(['mem_a']);
 });
