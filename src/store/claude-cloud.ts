@@ -146,14 +146,14 @@ export interface CloudHandoffFacts {
   input: CloudHandoffInput;
   /** Changes not committed in the worktree, which a cloud clone from GitHub lacks. */
   uncommitted: UncommittedSummary;
-  /** Every untracked file shown, which is all a handoff's commit may add. */
-  untrackedPaths: string[];
+  /** Every uncommitted file shown: a handoff's commit adds no new file beyond them. */
+  shownPaths: string[];
 }
 
 /** Uncommitted changes, with a few paths to name in the dialog. */
 export interface UncommittedSummary {
   count: number;
-  /** Files git does not track yet: a commit would add them, and a push publish them. */
+  /** New files, untracked or staged: a commit would add them, and a push publish them. */
   untracked: number;
   paths: string[];
 }
@@ -161,7 +161,7 @@ export interface UncommittedSummary {
 function summarizeUncommitted(files: readonly ChangedFile[]): UncommittedSummary {
   return {
     count: files.length,
-    untracked: files.filter((f) => f.status === '?').length,
+    untracked: files.filter((f) => f.status === '?' || f.status === 'A').length,
     paths: files.slice(0, NAMED_UNCOMMITTED_PATHS).map((f) => f.path),
   };
 }
@@ -212,7 +212,7 @@ export async function loadCloudHandoffFacts(task: Task): Promise<CloudHandoffFac
       })),
     },
     uncommitted: summarizeUncommitted(uncommitted),
-    untrackedPaths: uncommitted.filter((f) => f.status === '?').map((f) => f.path),
+    shownPaths: uncommitted.map((f) => f.path),
   };
 }
 
@@ -238,17 +238,20 @@ export function cloudHandoffPrompt(facts: CloudHandoffFacts, leftBehind: boolean
 /** Files that appeared since a handoff was shown: committing them would publish them unseen. */
 export class NewFilesSinceShownError extends Error {}
 
+/** Statuses of a file the commit adds: untracked, staged as new, or renamed or copied to a new path. */
+const NEW_FILE_STATUSES = new Set(['?', 'A', 'R', 'C']);
+
 /**
  * Commits every change in the worktree, untracked files included, so the cloud clone
  * gets them once pushed. Reads the worktree again first: the agent may have committed
- * since the dialog opened, and committing nothing would fail. Refuses when an untracked
- * file appeared beyond `shownUntracked`, the ones the user saw, since the push would
- * publish it unseen. The repository's own commit hooks run, and may refuse it.
+ * since the dialog opened, and committing nothing would fail. Refuses when a new file,
+ * untracked or staged, appeared beyond `shownPaths`, the files the user saw, since the
+ * push would publish it unseen. The repository's own commit hooks run, and may refuse it.
  * Resolves whether a commit was made.
  */
 export async function commitForCloudHandoff(
   task: Task,
-  shownUntracked: readonly string[],
+  shownPaths: readonly string[],
 ): Promise<boolean> {
   const failed = (err: unknown) =>
     new Error(
@@ -258,8 +261,10 @@ export async function commitForCloudHandoff(
     throw failed(err);
   });
   if (current.length === 0) return false;
-  const shown = new Set(shownUntracked);
-  const appeared = current.filter((f) => f.status === '?' && !shown.has(f.path)).map((f) => f.path);
+  const shown = new Set(shownPaths);
+  const appeared = current
+    .filter((f) => NEW_FILE_STATUSES.has(f.status) && !shown.has(f.path))
+    .map((f) => f.path);
   if (appeared.length > 0) {
     const named = appeared.slice(0, NAMED_UNCOMMITTED_PATHS).join(', ');
     const more = appeared.length > NAMED_UNCOMMITTED_PATHS ? ', …' : '';
@@ -273,7 +278,7 @@ export async function commitForCloudHandoff(
       message: CLOUD_HANDOFF_COMMIT_MESSAGE,
       // Checked again as it stages: a file can appear after this read, or a
       // read that failed can have listed none.
-      allowedUntracked: [...shownUntracked],
+      shownPaths: [...shownPaths],
     });
     return true;
   } catch (err) {
@@ -297,7 +302,7 @@ export async function cloudHandoffForMobile(taskId: string): Promise<RemoteCloud
       reason: 'Only Claude Code tasks outside Docker can continue in the cloud.',
     };
   const facts = await loadCloudHandoffFacts(task);
-  shownToPhone.set(taskId, facts.untrackedPaths);
+  shownToPhone.set(taskId, facts.shownPaths);
   const canPush = task.gitIsolation === 'worktree';
   const sessionId = bringBackCloudSessionId(task);
   const prompts = {
@@ -316,7 +321,7 @@ export async function cloudHandoffForMobile(taskId: string): Promise<RemoteCloud
   };
 }
 
-/** The untracked files each task's phone handoff last showed, all its commit may add. */
+/** The files each task's phone handoff last showed: its commit adds no new file beyond them. */
 const shownToPhone = new Map<string, string[]>();
 
 /** Tasks whose phone handoff is under way, so a retry after a slow push starts no second session. */

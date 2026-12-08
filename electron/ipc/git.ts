@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { debug as logDebug } from '../log.js';
+import { debug as logDebug, warn as logWarn } from '../log.js';
 import { exec, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
 import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
 import { originBranchState } from './git-origin-branch.js';
@@ -926,38 +926,54 @@ export async function listImportableWorktrees(projectRoot: string): Promise<Impo
 }
 
 /**
- * Stage all changes and commit in a worktree. With `allowedUntracked`, the
- * untracked files a person saw before a push publishes the commit, it adds no
- * other: it refuses before staging if one is there, failing closed when git
- * cannot list them, and unstages and refuses one that appears while it stages.
+ * Stage all changes and commit in a worktree. With `shownPaths`, the files a
+ * person saw before a push publishes the commit, it adds no new file beyond
+ * them, untracked or staged: it refuses before staging if one is there,
+ * failing closed when git cannot list them, and unstages and refuses one that
+ * appears while it stages.
  */
 export async function commitAll(
   worktreePath: string,
   message: string,
-  allowedUntracked?: readonly string[],
+  shownPaths?: readonly string[],
 ): Promise<void> {
-  if (allowedUntracked) {
+  if (shownPaths) {
     // An untracked repository is listed as `dir/` but staged as `dir`.
-    const allowed = new Set(allowedUntracked.map((p) => p.replace(/\/$/, '')));
+    const shown = new Set(shownPaths.map((p) => p.replace(/\/$/, '')));
     const refuse = (paths: string[]) =>
       new Error(`${UNSEEN_FILES_ERROR}: ${paths.slice(0, 5).join(', ')}`);
-    const untracked = await gitPaths(worktreePath, [
-      'ls-files',
-      '-z',
-      '--others',
-      '--exclude-standard',
-    ]);
-    const unseen = untracked.map((p) => p.replace(/\/$/, '')).filter((p) => !allowed.has(p));
+    const untracked = (
+      await gitPaths(worktreePath, ['ls-files', '-z', '--others', '--exclude-standard'])
+    ).map((p) => p.replace(/\/$/, ''));
+    const nested = untracked.filter((p) => isNestedRepoRoot(worktreePath, p));
+    const stagedBefore = await stagedAdditions(worktreePath);
+    // A file staged already is checked too: an agent can `git add` one after the read.
+    const unseen = [...untracked, ...stagedBefore].filter(
+      (p) => !shown.has(p) && !isNestedRepoRoot(worktreePath, p),
+    );
     if (unseen.length > 0) throw refuse(unseen);
-    const addedBefore = new Set(await stagedAdditions(worktreePath));
-    await exec('git', ['add', '-A'], { cwd: worktreePath });
+    await exec('git', ['add', '-A', '--', '.', ...nested.map((p) => `:(exclude,literal)${p}`)], {
+      cwd: worktreePath,
+    });
+    const before = new Set(stagedBefore);
     const late = (await stagedAdditions(worktreePath)).filter(
-      (p) => !addedBefore.has(p) && !allowed.has(p),
+      (p) => !before.has(p) && !shown.has(p),
     );
     if (late.length > 0) {
-      for (let i = 0; i < late.length; i += 100) {
-        await exec('git', ['--literal-pathspecs', 'reset', '-q', '--', ...late.slice(i, i + 100)], {
-          cwd: worktreePath,
+      try {
+        for (let i = 0; i < late.length; i += 100) {
+          await exec(
+            'git',
+            ['--literal-pathspecs', 'reset', '-q', '--', ...late.slice(i, i + 100)],
+            {
+              cwd: worktreePath,
+            },
+          );
+        }
+      } catch (err) {
+        // Left staged, a file is refused at the next try all the same.
+        logWarn('git', 'Could not unstage files that appeared during a commit', {
+          err: String(err),
         });
       }
       throw refuse(late);
@@ -966,6 +982,15 @@ export async function commitAll(
     await exec('git', ['add', '-A'], { cwd: worktreePath });
   }
   await exec('git', ['commit', '-m', message], { cwd: worktreePath });
+}
+
+/**
+ * A repository in a top-level folder of the worktree, or linked there. The
+ * task's changes list its files as its own, never the folder, and it has no
+ * place in the task's commit.
+ */
+function isNestedRepoRoot(worktreePath: string, gitPath: string): boolean {
+  return !gitPath.includes('/') && fs.existsSync(path.join(worktreePath, gitPath, '.git'));
 }
 
 async function gitPaths(worktreePath: string, args: string[]): Promise<string[]> {

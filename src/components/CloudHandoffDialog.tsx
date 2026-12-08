@@ -101,7 +101,7 @@ export function CloudHandoffDialog(props: CloudHandoffDialogProps) {
     if (commitsChanges()) {
       setCommitting(true);
       try {
-        await commitForCloudHandoff(props.task, facts()?.untrackedPaths ?? []);
+        await commitForCloudHandoff(props.task, facts()?.shownPaths ?? []);
       } catch (err) {
         setCommitError(errMessage(err));
         // Show the new files, with the commit unticked again as for any new files.

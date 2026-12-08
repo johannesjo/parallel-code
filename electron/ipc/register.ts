@@ -1197,9 +1197,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.CommitAll, (_e, args) => {
     const worktreePath = worktreePathArg(args);
     assertString(args.message, 'message');
-    if (args.allowedUntracked !== undefined)
-      assertStringArray(args.allowedUntracked, 'allowedUntracked');
-    return commitAll(worktreePath, args.message, args.allowedUntracked);
+    if (args.shownPaths !== undefined) assertStringArray(args.shownPaths, 'shownPaths');
+    return commitAll(worktreePath, args.message, args.shownPaths);
   });
   ipcMain.handle(IPC.DiscardUncommitted, (_e, args) => {
     return discardUncommitted(worktreePathArg(args));

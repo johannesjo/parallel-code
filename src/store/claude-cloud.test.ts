@@ -241,8 +241,29 @@ describe('committing for a handoff', () => {
     expect(await commitForCloudHandoff(task, ['seen.md', '.env.local'])).toBe(true);
     expect(invoke).toHaveBeenCalledWith(
       IPC.CommitAll,
-      expect.objectContaining({ worktreePath: '/wt', allowedUntracked: ['seen.md', '.env.local'] }),
+      expect.objectContaining({ worktreePath: '/wt', shownPaths: ['seen.md', '.env.local'] }),
     );
+  });
+
+  // An agent can stage a file as well as create one: the push publishes either.
+  it('counts a staged new file as new, and never commits one the user was not shown', async () => {
+    const task = setup({ task: { worktreePath: '/wt', gitIsolation: 'worktree' } });
+    const files = [
+      { path: 'a.ts', status: 'M' },
+      { path: 'seen.md', status: 'A' },
+    ];
+    invoke.mockImplementation((channel: string) =>
+      Promise.resolve(channel === IPC.GetUncommittedChangedFiles ? files : []),
+    );
+    const facts = await loadCloudHandoffFacts(task);
+    expect(facts.uncommitted.untracked).toBe(1);
+    expect(facts.shownPaths).toEqual(['a.ts', 'seen.md']);
+
+    files.push({ path: '.env', status: 'A' });
+    await expect(commitForCloudHandoff(task, facts.shownPaths)).rejects.toThrow(
+      'New file .env appeared since this opened',
+    );
+    expect(invoke).not.toHaveBeenCalledWith(IPC.CommitAll, expect.anything());
   });
 
   // A file can appear after the read above, or a read that failed list none.
