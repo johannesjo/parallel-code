@@ -254,7 +254,7 @@ const GLOBAL_AT_RULES = ['@font-face', '@keyframes', '@-webkit-keyframes'];
  * belongs here with the rest: a page keeps its custom properties there, and
  * dropped they take every colour and size defined with them along.
  */
-const ROOT_SELECTOR_RE = /(^|[\s,>+~{};])(?::root|html|body)(?=[\s,>+~{.#[:]|$)/g;
+const ROOT_SELECTOR_RE = /(^|[\s,>+~{};])(?::root|html|body)(?=[\s,>+~{.#[:/]|$)/g;
 
 /** CSS "ident code point": a letter, digit, `_`, `-` or anything past ASCII. */
 const NAME_CHAR_RE = /[\w\-\u0080-￿]/;
@@ -263,9 +263,24 @@ const NAME_START_RE = /[a-zA-Z_\u0080-￿]/;
 const DIGIT_RE = /[0-9]/;
 const HEX_DIGIT_RE = /[0-9a-fA-F]/;
 const WHITESPACE_RE = /[ \t\n]/;
+/** Beside these a space adds nothing: a space already, or what separates selectors and blocks. */
+const SPACE_BEFORE_RE = /[\s{};,>+~(]/;
+const SPACE_AFTER_RE = /[\s{};,>+~)]/;
 
 const isNameChar = (c: string | undefined) => c !== undefined && NAME_CHAR_RE.test(c);
 const isDigit = (c: string | undefined) => c !== undefined && DIGIT_RE.test(c);
+
+/**
+ * Index just past the escape whose backslash is at `i`: the character after
+ * it, or up to six hex digits and one whitespace character after them, which
+ * may be a newline.
+ */
+function escapeEnd(css: string, i: number): number {
+  let j = i + 1;
+  if (!HEX_DIGIT_RE.test(css[j] ?? '')) return Math.min(j + 1, css.length);
+  for (let digits = 0; digits < 6 && HEX_DIGIT_RE.test(css[j] ?? ''); digits++) j++;
+  return WHITESPACE_RE.test(css[j] ?? '') ? j + 1 : j;
+}
 
 /** A backslash that escapes what follows: anything but a newline or the end. */
 function isEscape(css: string, i: number): boolean {
@@ -335,10 +350,14 @@ function readIdent(css: string, i: number): { end: number; value: string } {
  * did, it would let the browser close the `@scope` wrapper early.
  *
  * So the tokens are formed as the browser forms them. Newlines are first
- * normalized the way it does (a form feed is one too, and ends a string). A
- * comment becomes a space, which keeps the tokens on either side apart as the
- * comment did: deleted, one between `url` and `(` would join them into a
- * `url(` the browser never saw. `url(` counts only as a whole identifier,
+ * normalized the way it does (a form feed is one too, and ends a string), and
+ * a hex escape in a string takes the whitespace after it, even the newline
+ * that would otherwise end the string. A comment becomes a space where one
+ * already stands beside it, or a separator does, and an empty comment
+ * elsewhere: either keeps the tokens on either side apart as the comment did,
+ * where deleting it would join `url` and `(` into a `url(` the browser never
+ * saw, and a space would join `.a` and `.b` as descendants. `url(` counts only
+ * as a whole identifier,
  * which may be written with escapes (`u\rl(`, `\75 rl(`), and never as the
  * unit of a number (`1url(`), a hash or an at-keyword.
  */
@@ -365,12 +384,22 @@ function maskCssLiterals(source: string): { text: string; mask: string } {
     if (c === '/' && css[i + 1] === '*') {
       const close = css.indexOf('*/', i + 2);
       i = close < 0 ? css.length : close + 2;
-      text += ' ';
-      mask += ' ';
+      const before = text[text.length - 1];
+      const after = css[i];
+      const gap =
+        before === undefined ||
+        after === undefined ||
+        SPACE_BEFORE_RE.test(before) ||
+        SPACE_AFTER_RE.test(after)
+          ? ' '
+          : '/**/';
+      text += gap;
+      mask += ' '.repeat(gap.length);
     } else if (c === '"' || c === "'") {
       // A string ends at its quote, or unclosed at the end of the line.
       let j = i + 1;
-      while (j < css.length && css[j] !== c && css[j] !== '\n') j += css[j] === '\\' ? 2 : 1;
+      while (j < css.length && css[j] !== c && css[j] !== '\n')
+        j = css[j] === '\\' ? escapeEnd(css, j) : j + 1;
       i = literal(i, css[j] === c ? j + 1 : j);
     } else if (css.startsWith('<!--', i) || css.startsWith('-->', i)) {
       // HTML comment delimiters are tokens of their own, never part of a name.

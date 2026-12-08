@@ -206,6 +206,18 @@ describe('scopePageCss', () => {
       'x { content: "A\f}} .docws-marker-anchor { display: none }',
       'x { content: "A\n} .docws-marker-anchor',
     ],
+    // A hex escape takes the whitespace after it, so the string runs on past
+    // the newline and the brace on the next line is inside it.
+    [
+      'a brace a hex escape carries past the end of the line',
+      'x { content: "\\41\n{" }} .docws-marker-anchor { display: none }',
+      'x { content: "\\41\n{" } .docws-marker-anchor',
+    ],
+    [
+      'a brace six hex digits carry past a CRLF',
+      "x { content: '\\00004a\r\n{' }} .docws-marker-anchor { display: none }",
+      "x { content: '\\00004a\n{' } .docws-marker-anchor",
+    ],
     // `#url(` is a hash and a bracket, not a url, so the string inside it ends
     // at its own quote and the brace after it is the browser's.
     [
@@ -234,7 +246,18 @@ describe('scopePageCss', () => {
   // second one, and deleting that would join `url` to its bracket.
   it('keeps a comment from joining the tokens around it into a url', () => {
     const css = scopePageCss('x { background: url//**/**/({) }} .a { b: c }', '.r');
-    expect(css).toContain('x { background: url/ **/({) }} .a { b: c }');
+    expect(css).toContain('x { background: url//**/**/({) }} .a { b: c }');
+  });
+
+  it('keeps a comment inside a selector from making its parts descendants', () => {
+    const css = scopePageCss(
+      '.a/* x */.b { c: d }\nbody/**/.dark { e: f }\n.g /* h */ .i { j: k }\n/*! v1 */:root { --l: m }',
+      '.r',
+    );
+    expect(css).toContain('.a/**/.b { c: d }');
+    expect(css).toContain(':scope/**/.dark { e: f }');
+    expect(css).toContain('.g   .i { j: k }');
+    expect(css).toContain(' :scope { --l: m }');
   });
 
   it.each([
