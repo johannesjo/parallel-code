@@ -119,6 +119,8 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
                 }
                 onClick={() => props.onActivate(key)}
                 onKeyDown={(e) => {
+                  // Keys on the close button inside the tab must not activate it.
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === 'Enter' || e.key === ' ') props.onActivate(key);
                 }}
                 style={{
