@@ -101,6 +101,29 @@ describe('autosave snapshot includes new-task-default fields', () => {
     setStore('terminalScreenReaderMode', false);
   });
 
+  // Their setters do not save; without autosave a crash would lose the change.
+  it.each([
+    ['activeCustomThemeId', 'theme-a', 'theme-b'],
+    ['showPromptInput', false, true],
+    ['shellLayoutOverride', null, 'grid'],
+    ['fontSmoothing', false, true],
+    ['verboseLogging', false, true],
+    ['dockerImage', 'image-a', 'image-b'],
+    ['askCodeProvider', 'claude', 'codex'],
+    ['askCodeModel', 'model-a', 'model-b'],
+    ['documentFullWidth', false, true],
+  ] as const)('%s changes the snapshot', (key, from, to) => {
+    const set = setStore as (key: string, value: unknown) => void;
+    set(key, from);
+    const before = persistedSnapshot();
+    set(key, to);
+    try {
+      expect(persistedSnapshot()).not.toBe(before);
+    } finally {
+      set(key, from);
+    }
+  });
+
   it('a Super Productivity link changes the snapshot', () => {
     // Links are made in the background (first focus, title sync); if they were
     // left out, a crash before the next unrelated save would lose the link and
