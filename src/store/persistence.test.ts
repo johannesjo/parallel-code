@@ -1543,6 +1543,35 @@ describe('PR URL persistence', () => {
     expect(store.tasks['task-1'].autoBabysatPrs).toEqual(['https://github.com/a/b/pull/1']);
     expect(store.tasks['task-2'].autoBabysatPrs).toBeUndefined();
   });
+
+  it('restores PR babysitting on a collapsed task', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        lastProjectId: 'project-1',
+        lastAgentId: null,
+        taskOrder: [],
+        collapsedTaskOrder: ['task-1'],
+        tasks: {
+          'task-1': {
+            ...persistedTask(agentDef()),
+            collapsed: true,
+            prBabysit: { attempts: 1, lastSentSha: 'abc' },
+            autoBabysatPrs: ['https://github.com/a/b/pull/1'],
+          },
+        },
+        activeTaskId: null,
+        sidebarVisible: true,
+      }),
+    );
+
+    await loadState();
+
+    expect(store.tasks['task-1'].collapsed).toBe(true);
+    expect(store.tasks['task-1'].prBabysit).toEqual({ attempts: 1, lastSentSha: 'abc' });
+    // Auto-babysitting must not start over on a PR it already looked after.
+    expect(store.tasks['task-1'].autoBabysatPrs).toEqual(['https://github.com/a/b/pull/1']);
+  });
 });
 
 describe('prompt draft persistence', () => {

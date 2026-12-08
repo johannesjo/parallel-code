@@ -1658,6 +1658,9 @@ export async function loadState(): Promise<void> {
           branchOfferDismissed: validBranch(pt.branchOfferDismissed),
           collapsed: true,
           snoozedUntil: restoredSnoozedUntil(pt.snoozedUntil),
+          // A collapsed task keeps its PR: babysitting picks up where it left off.
+          prBabysit: restoredPrBabysit(pt.prBabysit),
+          autoBabysatPrs: restoredStringList(pt.autoBabysatPrs),
           savedAgentSessionIds: Array.isArray(pt.savedAgentSessionIds)
             ? agentDefs.map((_, index) => {
                 const id = pt.savedAgentSessionIds?.[index];
