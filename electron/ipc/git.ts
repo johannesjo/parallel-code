@@ -980,7 +980,9 @@ export async function commitAll(
   } else {
     await stageAll(worktreePath);
   }
-  await exec('git', ['commit', '-m', message], { cwd: worktreePath });
+  // Attached, a message such as `--sub` is not taken for an option by the rules
+  // for folders a Docker agent writes.
+  await exec('git', ['commit', `--message=${message}`], { cwd: worktreePath });
 }
 
 /**

@@ -137,6 +137,12 @@ describe('sandboxedGitArgs', () => {
       '--',
       '--ignore-submodules',
     ]);
+    // git status takes the option shortened too.
+    expect(sandboxedGitArgs(['status', '--ignore-sub=none'], worktree)).toEqual([
+      ...HARDENING,
+      'status',
+      '--ignore-submodules=dirty',
+    ]);
     expect(sandboxedGitArgs(['diff', '--ignore-submodules', 'HEAD'], worktree)).toEqual([
       ...HARDENING,
       'diff',
@@ -189,6 +195,17 @@ describe('sandboxedGitArgs', () => {
       ['fetch', '--recurse-submodules=on-demand'],
       ['diff', '--submodule=diff'],
       ['log', '--submodule'],
+      ['am', 'patch.mbox'],
+      ['am', '--3w', 'patch.mbox'],
+      ['merge-recursive', 'HEAD', '--', 'HEAD', 'main'],
+      ['merge-subtree', 'HEAD', '--', 'HEAD', 'main'],
+      // git takes a long option shortened and short options bundled.
+      ['checkout', '--mer', 'main'],
+      ['checkout', '-qm', 'main'],
+      ['switch', '--conflict=diff3', 'main'],
+      ['switch', '--co=diff3', 'main'],
+      ['checkout', '--r', 'main'],
+      ['fetch', '--recurse-sub=yes'],
     ];
     for (const args of refused) {
       expect(() => sandboxedGitArgs(args, worktree), args.join(' ')).toThrow(SandboxedGitError);
@@ -201,6 +218,10 @@ describe('sandboxedGitArgs', () => {
       ['fetch', '--recurse-submodules=no'],
       ['checkout', '--', '--autostash'],
       ['merge-base', '--is-ancestor', 'main', 'HEAD'],
+      ['checkout', '-b', 'merge-fix'],
+      ['switch', '--create', 'conflict-fix'],
+      ['gc', '--auto'],
+      ['commit', '--message=--sub'],
     ];
     for (const args of allowed) {
       expect(() => sandboxedGitArgs(args, worktree), args.join(' ')).not.toThrow();

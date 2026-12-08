@@ -760,7 +760,7 @@ export async function mergeTask(
         }
         const msg = message ?? 'Squash merge';
         try {
-          await exec('git', ['commit', '-m', msg], { cwd: mergeRoot });
+          await exec('git', ['commit', `--message=${msg}`], { cwd: mergeRoot });
         } catch (e) {
           await exec('git', ['reset', '--hard', 'HEAD'], { cwd: mergeRoot }).catch((recoverErr) =>
             console.warn('git reset --hard failed during commit recovery:', recoverErr),

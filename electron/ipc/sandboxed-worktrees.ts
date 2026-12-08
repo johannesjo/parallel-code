@@ -103,29 +103,52 @@ const QUIETED = new Set(['checkout', 'switch']);
 const SAFE_STASH = new Set(['list', 'show']);
 
 /**
+ * The value `option` gives the long option `name`, such as `--merge`: '' when
+ * it gives none, null when it is another option. git also takes a long option
+ * shortened to any prefix that no other option of the command shares, as in
+ * `--mer`, so every prefix counts here.
+ */
+function longOption(option: string, name: string): string | null {
+  const equals = option.indexOf('=');
+  const given = equals === -1 ? option : option.slice(0, equals);
+  if (given.length < 3 || !given.startsWith('--') || !name.startsWith(given)) return null;
+  return equals === -1 ? '' : option.slice(equals + 1);
+}
+
+/**
+ * Whether `option` gives the short option `letter`, alone or bundled as in
+ * `-qm`. An option that takes a value takes the rest of a bundle, as `-b` does
+ * in `-bmain`, so this can match a letter of a value, and refuse too much.
+ */
+function shortOption(option: string, letter: string): boolean {
+  return /^-[^-]/.test(option) && option.slice(1).includes(letter);
+}
+
+/**
  * Why a command must not run in a marked folder, or null. These run git
  * inside a submodule however it is configured: `add`, `stash`, `merge` (which
  * stashes first), an autostash, `rm` and `mv` of a submodule, submodule
- * recursion. A merge in the work tree (cherry-pick, revert, `am --3way`,
- * `checkout --merge`) opens the repository at a submodule's path when both
- * sides changed the submodule. Or they act on state in the worktree's git dir,
- * which a sub-task's agent can write: a rebase reads its todo list back from
- * there to run it, and a resumed sequencer its state. `sandboxed-git-ops.ts`
- * has the replacements the app uses there.
+ * recursion. A merge in the work tree (cherry-pick, revert, `am`, which merges
+ * with `--3way` or when a config sets `am.threeWay`, `checkout --merge` or
+ * `--conflict`, merge-recursive) opens the repository at a submodule's path
+ * when both sides changed the submodule. Or they act on state in the
+ * worktree's git dir, which a sub-task's agent can write: a rebase reads its
+ * todo list back from there to run it, and a resumed sequencer its state.
+ * `sandboxed-git-ops.ts` has the replacements the app uses there.
  */
 function refusal(subcommand: string, options: readonly string[]): string | null {
-  const has = (...flags: string[]) => options.some((o) => flags.includes(o));
-  if (
-    options.some((o) => /^--recurse-submodules(=|$)/.test(o) && o !== '--recurse-submodules=no')
-  ) {
+  const values = (name: string) =>
+    options.map((o) => longOption(o, name)).filter((value) => value !== null);
+  if (values('--recurse-submodules').some((value) => value !== 'no')) {
     return 'submodule recursion runs git inside them';
   }
-  if (
-    options.some((o) => o === '--submodule' || o === '--submodule=log' || o === '--submodule=diff')
-  ) {
+  if (values('--submodule').some((value) => value !== 'short')) {
     return 'a submodule log or diff reads their repositories';
   }
-  if (has('--autostash')) return 'an autostash runs git inside submodules';
+  // Not shortened: `--auto` is a whole option of other commands.
+  if (options.includes('--autostash')) return 'an autostash runs git inside submodules';
+  const merges =
+    'merges, and merging a change to a submodule opens the repository at its path, which the agent can make';
   switch (subcommand) {
     case 'add':
     case 'rm':
@@ -141,17 +164,22 @@ function refusal(subcommand: string, options: readonly string[]): string | null 
       return '`git rebase` runs the todo list it reads back from the git dir, which the agent can write';
     case 'cherry-pick':
     case 'revert':
-      return `\`git ${subcommand}\` merges, and merging a change to a submodule opens the repository at its path, which the agent can make`;
+    case 'merge-recursive':
+    case 'merge-recursive-ours':
+    case 'merge-recursive-theirs':
+    case 'merge-subtree':
+      return `\`git ${subcommand}\` ${merges}`;
     case 'am':
-      if (has('--abort', '--continue', '--skip'))
-        return '`git am` would resume state in the git dir, which the agent can write';
-      return has('-3', '--3way')
-        ? '`git am --3way` merges, and merging a change to a submodule opens the repository at its path, which the agent can make'
-        : null;
+      return "`git am` merges with `--3way` or `am.threeWay`, which opens the repository at a submodule's path, and keeps its state in the git dir, which the agent can write";
     case 'checkout':
     case 'switch':
-      return has('-m', '--merge')
-        ? `\`git ${subcommand} --merge\` merges, and merging a change to a submodule opens the repository at its path, which the agent can make`
+      return options.some(
+        (o) =>
+          shortOption(o, 'm') ||
+          longOption(o, '--merge') !== null ||
+          longOption(o, '--conflict') !== null,
+      )
+        ? `\`git ${subcommand} --merge\` ${merges}`
         : null;
     default:
       return null;
@@ -577,7 +605,8 @@ export function sandboxedGitRun(args: string[], cwd: string | undefined): Sandbo
   if (IGNORES_DIRTY_SUBMODULES.has(name)) {
     options = [
       '--ignore-submodules=dirty',
-      ...options.filter((o) => !/^--ignore-submodules(=|$)/.test(o)),
+      // git status also takes it shortened, as in `--ignore-sub=none`.
+      ...options.filter((o) => longOption(o, '--ignore-submodules') === null),
     ];
   } else if (QUIETED.has(name) && !options.some((o) => o === '-q' || o === '--quiet')) {
     options = ['-q', ...options];
