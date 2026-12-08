@@ -328,7 +328,7 @@ export function FinishDialog(props: FinishDialogProps) {
     if (outcome === 'failed') return;
     if (outcome === 'queued') {
       const waiting = remembered.ids.length
-        ? ' The ticked memory entries wait in the Library.'
+        ? " The ticked memory entries wait on the project's Memory tab."
         : '';
       showNotification(
         `Merge requested for PR #${number}; GitHub has not merged it yet.${waiting}`,

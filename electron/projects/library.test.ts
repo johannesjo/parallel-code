@@ -218,7 +218,7 @@ describe('fitLibrarySnapshot', () => {
     expect(() => parseLibrarySnapshot(fitted)).not.toThrow();
     expect(fitted.prompts[0]).toBe('Fix CI');
     expect(fitted.prompts[1]).toHaveLength(LIBRARY_LIMITS.promptChars);
-    expect(fitted.prompts[1]).toMatch(/cut short for the Library\)$/);
+    expect(fitted.prompts[1]).toMatch(/cut short for History\)$/);
   });
 
   it('keeps the first and latest prompts of a long list, and fits the whole', () => {

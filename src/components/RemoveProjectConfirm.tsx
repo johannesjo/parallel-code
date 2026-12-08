@@ -87,7 +87,7 @@ export function RemoveProjectConfirm(props: RemoveProjectConfirmProps) {
     const tasks = libraryItems();
     const entries = memoryEntries();
     const parts = [
-      tasks > 0 && `its Library keeps ${tasks} finished task${tasks === 1 ? '' : 's'}`,
+      tasks > 0 && `its History keeps ${tasks} finished task${tasks === 1 ? '' : 's'}`,
       entries > 0 && `its memory holds ${entries} ${entries === 1 ? 'entry' : 'entries'}`,
     ];
     return parts.filter(Boolean).join(' and ');
@@ -118,10 +118,10 @@ export function RemoveProjectConfirm(props: RemoveProjectConfirmProps) {
                 onChange={(e) => setDeleteData(e.currentTarget.checked)}
               />
               {memoryEntries() > 0 && libraryItems() > 0
-                ? 'Also delete its Library and memory'
+                ? 'Also delete its History and memory'
                 : memoryEntries() > 0
                   ? 'Also delete its memory'
-                  : 'Also delete its Library'}
+                  : 'Also delete its History'}
             </label>
           </Show>
         </>

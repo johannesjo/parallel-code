@@ -183,7 +183,7 @@ function PlanCard(props: { projectId: string }) {
       <ul>
         <Row
           icon={<PlanIcon size={14} />}
-          label="Plan board"
+          label="Plan"
           detail="Planned work, and Project chat to start and follow it"
           trailing={chevron()}
           onClick={openPlan}
@@ -306,11 +306,11 @@ function RecentCard(props: { projectId: string }) {
   return (
     <Panel
       title="Recently finished"
-      action={{ label: 'Open Library', run: () => setLibraryView('tasks') }}
+      action={{ label: 'Open History', run: () => setLibraryView('tasks') }}
     >
       <Show
         when={!entries.error}
-        fallback={<p class="overview-note library-error">Could not read the Library.</p>}
+        fallback={<p class="overview-note library-error">Could not read History.</p>}
       >
         {/* Nothing until the list arrives, so the empty note never flashes by. */}
         <Show when={loaded()}>

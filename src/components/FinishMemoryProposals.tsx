@@ -103,8 +103,8 @@ export function FinishMemoryProposals(props: {
           )}
         </For>
         <p style={{ margin: '4px 0 0', color: theme.fgMuted }}>
-          Ticked entries join the project memory once the work lands; the rest wait in the Library,
-          where a proposal can also be accepted without replacing anything.
+          Ticked entries join the project memory once the work lands; the rest wait on the project's
+          Memory tab, where a proposal can also be accepted without replacing anything.
         </p>
       </section>
     </Show>

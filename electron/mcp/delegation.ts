@@ -1419,7 +1419,7 @@ export class DelegationService {
     const task = this.requireTask(message.recipient.taskId);
     if (task.delegationPaused) return 'Delivery is paused';
     if (task.coordinatorMessagesHeld && isKanbanAgentTaskId(message.sender.taskId))
-      return 'Coordinator messages are stopped';
+      return 'Project chat messages are stopped';
     return undefined;
   }
 

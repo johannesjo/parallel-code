@@ -250,7 +250,7 @@ it('opens the issue browser in place of the page', async () => {
 
 it('opens the plan board in place of the page', async () => {
   await settle();
-  button(card('Plan'), 'Plan board')?.click();
+  button(card('Plan'), 'Plan')?.click();
   expect(store.kanbanProjectId).toBe('web');
   expect(store.libraryProjectId).toBeNull();
   setStore('kanbanProjectId', null);
@@ -265,6 +265,6 @@ it('says so when the Library cannot be read', async () => {
   dispose();
   dispose = render(() => <LibraryPage />, host);
   await settle();
-  expect(card('Recently finished')?.textContent).toContain('Could not read the Library.');
+  expect(card('Recently finished')?.textContent).toContain('Could not read History.');
   expect(card('Open tasks')).not.toBeNull();
 });

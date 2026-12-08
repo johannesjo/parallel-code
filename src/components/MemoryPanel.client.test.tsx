@@ -245,7 +245,7 @@ it('shows read failures inline instead of replacing the window', async () => {
   setLibraryView('tasks');
   await settle();
   expect(host.querySelector('.crashed')).toBeNull();
-  expect(host.textContent).toContain('Could not read the Library: EACCES');
+  expect(host.textContent).toContain('Could not read History: EACCES');
   expect(host.querySelector('.library-count')?.textContent).toBe('0 finished tasks');
 });
 

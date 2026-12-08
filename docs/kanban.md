@@ -94,7 +94,7 @@ Plan opens with **Project chat** beside the board: the project's own agent, a
 separate hidden session (not the GitHub page's) in the project checkout. It
 edits `KANBAN.md` directly, and the plan highlights the cards that changed; it
 can also start tasks and follow up on the ones it started. A code project's
-page (Overview, Library, Schedules, Memory) shows the same chat beside it,
+page (Overview, History, Schedules, Memory) shows the same chat beside it,
 always open, or below it in a narrow window. Opening Plan or the project page
 starts its CLI but sends nothing.
 
@@ -128,7 +128,7 @@ can be handed over, not sub-tasks or page agents, and a task that skips
 permission prompts asks first. Every task Project chat follows shows a plain
 **Project chat** label in its header. **Take back**, in the task's Project chat
 section or its menu, ends the hand-over and drops the messages Project chat
-queued for it; **Stop coordinator messages** there holds them without taking
+queued for it; **Stop Project chat messages** there holds them without taking
 the task back. Project chat is told about both.
 
 ### Confirming tasks before they start
@@ -235,7 +235,7 @@ kept in its outbox while it is not running, where the desktop lists them as
 
 ### Scheduled prompts to Project chat
 
-A schedule in the Library can send its prompt to Project chat instead of
+A schedule on the project page can send its prompt to Project chat instead of
 starting a task: choose **Goes to Project chat** under **Each run**. The run is
 a turn of Project chat's own session, with its agent and permission settings,
 so the schedule's agent, **Skip permission prompts** and **Close if nothing
@@ -261,7 +261,7 @@ still waits.
   UTF-8, and writes atomically.
 - Every write names the text it expects to replace. The plan re-applies the
   user's change to the file as it is on disk when another writer (an editor,
-  the planning agent, the automation) got there first, so edits are not lost.
+  Project chat, the automation) got there first, so edits are not lost.
 
 ## Code
 

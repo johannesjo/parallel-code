@@ -231,7 +231,7 @@ export function peerDeliveryBlocker(
   )
     return 'Task is closing';
   if (task.delegationPaused || state.paused) return 'Delivery is paused';
-  if (coordinatorMessageHeld(message, state)) return 'Coordinator messages are stopped';
+  if (coordinatorMessageHeld(message, state)) return 'Project chat messages are stopped';
   if (task.controlledBy === 'human' && message.origin !== 'user')
     return 'You are controlling this task';
   return composerInputBlocker(task, checkComposerDraft, now);

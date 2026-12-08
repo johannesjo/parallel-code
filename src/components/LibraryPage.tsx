@@ -114,7 +114,7 @@ function FinishedTasks(props: { project: Project }) {
         <input
           type="search"
           name="search"
-          aria-label="Search the Library"
+          aria-label="Search History"
           placeholder="Search prompts, summaries and names"
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
@@ -132,9 +132,7 @@ function FinishedTasks(props: { project: Project }) {
       </div>
       <Show
         when={!entries.error}
-        fallback={
-          <p class="library-empty">Could not read the Library: {errMessage(entries.error)}</p>
-        }
+        fallback={<p class="library-empty">Could not read History: {errMessage(entries.error)}</p>}
       >
         {/* With nothing in the Library there is nothing to show beside the list. */}
         <div class="library-body" classList={{ 'library-body-empty': loaded()?.length === 0 }}>
@@ -270,7 +268,7 @@ function LibraryDetail(props: {
               </button>
             }
           >
-            <span>Delete this entry from the Library?</span>
+            <span>Delete this entry from History?</span>
             <button type="button" class="strong" onClick={() => void remove()}>
               Delete
             </button>

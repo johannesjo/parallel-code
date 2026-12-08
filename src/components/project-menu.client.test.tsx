@@ -25,10 +25,10 @@ it('offers the overview, a new task, the project views, its folder, settings and
   expect(labels(code)).toEqual([
     'Overview',
     'New task',
-    'Plan board',
+    'Plan',
     'Project chat',
     'GitHub issues',
-    'Library',
+    'History',
     'Memory',
     'Schedules',
     'Show in file manager',
@@ -55,7 +55,7 @@ it('opens the chosen view and dialogs', () => {
   const run = (label: string) => items.find((item) => item.label === label)?.run?.();
   run('GitHub issues');
   expect(store.githubIssuesProjectId).toBe('code');
-  run('Plan board');
+  run('Plan');
   expect(store.kanbanProjectId).toBe('code');
   run('Overview');
   expect(store.libraryProjectId).toBe('code');

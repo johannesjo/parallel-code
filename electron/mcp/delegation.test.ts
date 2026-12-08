@@ -2432,7 +2432,7 @@ describe('project coordinator', () => {
     });
     expect(service.state('owned').messages[0]).toMatchObject({
       state: 'waiting',
-      reason: 'Coordinator messages are stopped',
+      reason: 'Project chat messages are stopped',
     });
     const listed = (await service.callTool(lead, 'list_created_tasks', {})) as Array<{
       messagesPaused: boolean;
@@ -2456,7 +2456,7 @@ describe('project coordinator', () => {
       expect.objectContaining({
         deliveryId: fromLead.deliveryId,
         state: 'waiting',
-        reason: 'Coordinator messages are stopped',
+        reason: 'Project chat messages are stopped',
       }),
     ]);
     expect(mocks.kill).not.toHaveBeenCalled();

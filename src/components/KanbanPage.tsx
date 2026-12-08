@@ -1328,7 +1328,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
                 // The themes are what the agent writes, so show them once it has.
                 if (result === 'set') setMapGrouping('theme');
                 else if (result === 'kept')
-                  showNotification('Send or clear the draft in the planner to cluster the cards');
+                  showNotification('Send or clear the draft in Project chat to cluster the cards');
               })
             }
             onOpenCard={openFromMap}

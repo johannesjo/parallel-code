@@ -296,7 +296,7 @@ export function parseLibraryAgentRequest(value: unknown): LibraryAgentRequest {
   throw new Error('action must be "search" or "read"');
 }
 
-const CUT_MARK = ' … (cut short for the Library)';
+const CUT_MARK = ' … (cut short for History)';
 
 /** `value` within `max` characters, marked where it was cut; never splits a surrogate pair. */
 function cutMarked(value: string, max: number): string {

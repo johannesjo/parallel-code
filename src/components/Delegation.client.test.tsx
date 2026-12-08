@@ -716,7 +716,7 @@ it('lets the user take back a task they handed to Project chat', async () => {
   expect(section()?.textContent).toContain(
     'You handed this task to Project chat and may send it follow-up messages.',
   );
-  expect(button('Stop coordinator messages')).toBeTruthy();
+  expect(button('Stop Project chat messages')).toBeTruthy();
   button('Take back')?.click();
   await vi.waitFor(() => expect(store.tasks.parent?.handedToTaskId).toBeUndefined());
   expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
@@ -735,7 +735,7 @@ it('offers no Take back for a task Project chat started itself', async () => {
   );
   dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
   await Promise.resolve();
-  expect(button('Stop coordinator messages')).toBeTruthy();
+  expect(button('Stop Project chat messages')).toBeTruthy();
   expect(button('Take back')).toBeFalsy();
 });
 
@@ -753,7 +753,7 @@ it('lets the user stop and allow Project chat messages to a task it started', as
   expect(summary()).toBe('Project chat');
   // Following is not coordinating: no subtask controls for a task without children.
   expect(document.body.textContent).not.toContain('Subtask controls');
-  button('Stop coordinator messages')?.click();
+  button('Stop Project chat messages')?.click();
   await vi.waitFor(() => expect(summary()).toBe('Project chat · Messages stopped'));
   // Only the coordinator's messages: a general pause would also stop the task's sub-tasks.
   expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
@@ -766,7 +766,7 @@ it('lets the user stop and allow Project chat messages to a task it started', as
     expect.objectContaining({ action: 'pause' }),
   );
   expect(document.body.textContent).not.toContain('Subtask controls');
-  await vi.waitFor(() => expect(button('Allow coordinator messages')?.disabled).toBe(false));
-  button('Allow coordinator messages')?.click();
+  await vi.waitFor(() => expect(button('Allow Project chat messages')?.disabled).toBe(false));
+  button('Allow Project chat messages')?.click();
   await vi.waitFor(() => expect(summary()).toBe('Project chat'));
 });

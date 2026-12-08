@@ -59,7 +59,7 @@ function viewItems(project: Project): MoreMenuItem[] {
       run: () => withViewTransition(() => startProjectTask(project.id)),
     },
     {
-      label: 'Plan board',
+      label: 'Plan',
       icon: <PlanIcon size={14} />,
       run: () => withViewTransition(() => openKanban(project.id)),
     },
@@ -75,7 +75,7 @@ function viewItems(project: Project): MoreMenuItem[] {
       run: () => openGitHubIssues(project.id),
     },
     {
-      label: 'Library',
+      label: 'History',
       icon: <HistoryIcon size={14} />,
       run: () => openLibrary(project.id),
     },
