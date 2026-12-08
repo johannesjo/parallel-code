@@ -14,12 +14,13 @@ afterEach(async () => {
   dispose?.();
   document.body.replaceChildren();
   setStore('showNewTaskPanel', false);
+  setStore('showArena', false);
   setStore('newTaskPrefillPrompt', null);
   clearNotification();
   await resetForNewMatch();
 });
 
-it('leaves an open task draft alone and says why when comparing results', async () => {
+it('shows an open task draft unchanged and says why when comparing results', async () => {
   setPrompt('Add a cache');
   startBattle(
     ['a', 'b'].map((id) => ({
@@ -43,6 +44,7 @@ it('leaves an open task draft alone and says why when comparing results', async 
   };
   setStore('newTaskPrefillPrompt', draft);
   setStore('showNewTaskPanel', true);
+  setStore('showArena', true);
   dispose = render(() => <ResultsScreen />, document.body);
 
   const compare = [...document.querySelectorAll('button')].find((b) =>
@@ -53,4 +55,5 @@ it('leaves an open task draft alone and says why when comparing results', async 
   await vi.waitFor(() => expect(store.notification).toBe(DRAFT_OPEN_MESSAGE));
   expect(store.newTaskPrefillPrompt).toEqual(draft);
   expect(store.showNewTaskPanel).toBe(true);
+  expect(store.showArena).toBe(false);
 });

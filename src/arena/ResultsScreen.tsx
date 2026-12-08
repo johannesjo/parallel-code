@@ -129,7 +129,9 @@ export function ResultsScreen() {
       `Focus on correctness, code quality, and trade-offs between them.`;
 
     // An open draft keeps its own prompt and links; the prompt would be lost.
+    // Show that draft instead of leaving it hidden behind the arena.
     if (store.showNewTaskPanel) {
+      toggleArena(false);
       showNotification(DRAFT_OPEN_MESSAGE);
       return;
     }
