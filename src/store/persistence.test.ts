@@ -800,7 +800,7 @@ describe('completion report persistence', () => {
             name: 'Repo',
             path: '/repo',
             color: 'hsl(0, 70%, 75%)',
-            projectChat: { closed: true, keepRunning: 'yes', confirmTasks: true, extra: true },
+            projectChat: { closed: true, keepRunning: 'yes', confirmTasks: false, extra: true },
           },
           { id: 'project-2', name: 'Other', path: '/other', color: 'hsl(0, 70%, 75%)' },
         ],
@@ -816,9 +816,18 @@ describe('completion report persistence', () => {
     const byId = (projects: Project[], id: string) => projects.find((p) => p.id === id);
     expect(byId(store.projects, 'project-1')?.projectChat).toEqual({
       closed: true,
-      confirmTasks: true,
+      confirmTasks: false,
     });
     expect(byId(store.projects, 'project-2')?.projectChat).toBeUndefined();
+    // Confirming Project chat's tasks is on unless the user turned it off.
+    for (const [projectId, confirmTasks] of [
+      ['project-1', false],
+      ['project-2', true],
+    ] as const)
+      expect(mockInvoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+        action: 'projectPolicy',
+        policy: expect.objectContaining({ projectId, confirmTasks }),
+      });
     await saveState();
     const savedCall = [...mockInvoke.mock.calls]
       .reverse()
@@ -826,7 +835,7 @@ describe('completion report persistence', () => {
     const saved = JSON.parse(savedCall?.[1].json);
     expect(byId(saved.projects, 'project-1')?.projectChat).toEqual({
       closed: true,
-      confirmTasks: true,
+      confirmTasks: false,
     });
   });
 
@@ -3372,7 +3381,7 @@ describe('MCP orchestration policy persistence', () => {
       const saved = JSON.parse(stateJson(enabled));
       saved.projects[0].allowAgentTaskCreation = false;
       saved.projects[0].allowPeerAccess = true;
-      saved.projects[0].projectChat = { confirmTasks: true };
+      saved.projects[0].projectChat = { confirmTasks: false };
       mockInvoke.mockResolvedValueOnce(JSON.stringify(saved));
       await loadState();
       expect(store.mcpOrchestrationEnabled).toBe(enabled !== false);
@@ -3385,7 +3394,7 @@ describe('MCP orchestration policy persistence', () => {
           projectId: 'project-1',
           projectName: 'Repo',
           allowPeerAccess: true,
-          confirmTasks: true,
+          confirmTasks: false,
         },
       });
       await saveState();

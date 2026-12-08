@@ -94,10 +94,10 @@ export function ProjectChatMenu(props: { project: Project }) {
       label: 'Confirm tasks before they start',
       title:
         'Tasks Project chat creates wait as cards above its prompt box until you start, edit or dismiss them',
-      checked: projectChatSettings(props.project.id).confirmTasks === true,
+      checked: projectChatSettings(props.project.id).confirmTasks !== false,
       toggle: true,
       run: () => {
-        const on = projectChatSettings(props.project.id).confirmTasks !== true;
+        const on = projectChatSettings(props.project.id).confirmTasks === false;
         setProjectChatConfirmTasks(props.project.id, on).catch((error: unknown) =>
           showNotification(`Could not change confirming tasks: ${errMessage(error)}`, {
             durationMs: NOTIFICATION_ERROR_MS,

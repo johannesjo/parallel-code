@@ -477,7 +477,7 @@ export class DelegationService {
       // Display only, and project names have no length limit: clip rather than refuse the policy.
       projectName: policy.projectName.slice(0, 200),
       allowPeerAccess: policy.allowPeerAccess,
-      confirmTasks: policy.confirmTasks === true,
+      confirmTasks: policy.confirmTasks !== false,
     });
     this.closeUndeliverableMessages('Peer access disabled');
     this.options.persist();
@@ -682,10 +682,11 @@ export class DelegationService {
       return previous.promise;
     }
     // A request proposed once stays a proposal, even after the user turns confirming off.
+    // Confirming is on until the renderer's policy says off, so a missing policy fails safe.
     if (
       this.proposalRequests.has(key) ||
       (isKanbanAgentTaskId(creatorTaskId) &&
-        this.policies.get(this.requireTask(creatorTaskId).projectId)?.confirmTasks === true)
+        this.policies.get(this.requireTask(creatorTaskId).projectId)?.confirmTasks !== false)
     )
       return this.propose(key, payload, { action: 'propose', ...request, requestId });
     const open = this.openCreatedBy(creatorTaskId);

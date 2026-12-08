@@ -663,7 +663,7 @@ describe('KanbanPage', () => {
     expect(store.projects[0]).toMatchObject({ projectChat: { keepRunning: true } });
   });
 
-  async function clickConfirmTasks() {
+  async function clickConfirmTasks(checked: 'true' | 'false') {
     button('Project chat menu').click();
     await settle();
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
@@ -671,26 +671,34 @@ describe('KanbanPage', () => {
         el.querySelector('.chat-menu-label')?.textContent === 'Confirm tasks before they start',
     );
     if (!item) throw new Error('No confirm tasks item');
+    expect(item.getAttribute('aria-checked')).toBe(checked);
     item.click();
     await settle();
   }
 
-  it('confirms Project chat’s tasks only once the main process holds them', async () => {
+  it('stops confirming Project chat’s tasks, on by default, only once the main process does', async () => {
     await mount();
     vi.mocked(invoke).mockRejectedValueOnce(new Error('Main process unavailable'));
-    await clickConfirmTasks();
+    await clickConfirmTasks('true');
     expect(store.projects[0]).not.toHaveProperty('projectChat.confirmTasks');
     expect(showNotification).toHaveBeenCalledWith(
       'Could not change confirming tasks: Main process unavailable',
       { durationMs: 8000 },
     );
 
-    await clickConfirmTasks();
+    await clickConfirmTasks('true');
     expect(invoke).toHaveBeenLastCalledWith('delegation_request', {
       action: 'projectPolicy',
-      policy: expect.objectContaining({ projectId: store.projects[0]?.id, confirmTasks: true }),
+      policy: expect.objectContaining({ projectId: store.projects[0]?.id, confirmTasks: false }),
     });
-    expect(store.projects[0]).toMatchObject({ projectChat: { confirmTasks: true } });
+    expect(store.projects[0]).toMatchObject({ projectChat: { confirmTasks: false } });
+
+    await clickConfirmTasks('false');
+    expect(invoke).toHaveBeenLastCalledWith('delegation_request', {
+      action: 'projectPolicy',
+      policy: expect.objectContaining({ confirmTasks: true }),
+    });
+    expect(store.projects[0]).not.toHaveProperty('projectChat.confirmTasks');
   });
 
   async function freshProjectChat() {

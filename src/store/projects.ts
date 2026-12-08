@@ -518,7 +518,7 @@ export function delegationPolicy(project: Project): ProjectDelegationPolicy {
     projectId: project.id,
     projectName: project.name,
     allowPeerAccess: project.allowPeerAccess === true,
-    confirmTasks: project.projectChat?.confirmTasks === true,
+    confirmTasks: project.projectChat?.confirmTasks !== false,
   };
 }
 

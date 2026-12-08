@@ -2333,6 +2333,16 @@ describe('project coordinator', () => {
     return caller;
   }
 
+  /** Confirming is on by default; tests of direct starts turn it off. */
+  function confirmTasks(on: boolean) {
+    service.updatePolicy({
+      projectId: 'project',
+      projectName: 'Project',
+      allowPeerAccess: false,
+      confirmTasks: on,
+    });
+  }
+
   it('gives only the Kanban agent peer tools', async () => {
     await coordinator();
     await register('gh-agent-project', {
@@ -2454,6 +2464,7 @@ describe('project coordinator', () => {
 
   it('follows a task the user hands it, outside its cap, until the user takes it back', async () => {
     const lead = await coordinator();
+    confirmTasks(false);
     service.setMaxIndependentPerCreator(1);
     await register('mine');
     const mine = session('mine');
@@ -2556,6 +2567,7 @@ describe('project coordinator', () => {
 
   it('keeps its open-task cap across a restore, counting each task once', async () => {
     const lead = await coordinator();
+    confirmTasks(false);
     service.setMaxIndependentPerCreator(3);
     // Restored after a restart: nothing in memory says the coordinator created them.
     await register('restored-1', { createdByTaskId: coordinatorId });
@@ -2581,6 +2593,7 @@ describe('project coordinator', () => {
 
   it('counts and lists only the tasks it created, not their sub-tasks', async () => {
     const lead = await coordinator();
+    confirmTasks(false);
     service.setMaxIndependentPerCreator(2);
     await register('owned', { createdByTaskId: coordinatorId });
     service.registerChild({ ...childRecord(), id: 'sub-1', coordinatorTaskId: 'owned' });
@@ -2606,6 +2619,7 @@ describe('project coordinator', () => {
 
   it('counts a task once while it registers before its launch answers', async () => {
     const lead = await coordinator();
+    confirmTasks(false);
     service.setMaxIndependentPerCreator(2);
     let finish: (() => void) | undefined;
     createIndependent.mockImplementationOnce(async ({ launchId }) => {
@@ -2634,6 +2648,7 @@ describe('project coordinator', () => {
 
   it('still counts a launch in flight when the user starts one of its proposals meanwhile', async () => {
     const lead = await coordinator();
+    confirmTasks(false);
     service.setMaxIndependentPerCreator(2);
     let finish: (() => void) | undefined;
     createIndependent.mockImplementationOnce(async () => {
@@ -2782,14 +2797,6 @@ describe('project coordinator', () => {
       });
     });
 
-    function confirmTasks(on: boolean) {
-      service.updatePolicy({
-        projectId: 'project',
-        projectName: 'Project',
-        allowPeerAccess: false,
-        confirmTasks: on,
-      });
-    }
     const create = (caller: SessionCaller, requestId: string, prompt = 'Fix the login flow') =>
       service.callTool(caller, 'create_task', {
         requestId,
@@ -2843,6 +2850,19 @@ describe('project coordinator', () => {
       expect(createIndependent).toHaveBeenCalledTimes(1);
     });
 
+    it('proposes Project chat’s tasks before any policy arrives, or one that leaves confirming out', async () => {
+      const lead = await coordinator();
+      await expect(create(lead, 'r1')).resolves.toMatchObject({ status: 'awaiting_approval' });
+      // A new project's first push names it without the Project chat choices.
+      service.updatePolicy({
+        projectId: 'project',
+        projectName: 'Project',
+        allowPeerAccess: false,
+      });
+      await expect(create(lead, 'r2')).resolves.toMatchObject({ status: 'awaiting_approval' });
+      expect(createIndependent).not.toHaveBeenCalled();
+    });
+
     it('holds only Project chat’s tasks, not other agents’', async () => {
       await coordinator();
       confirmTasks(true);
@@ -2880,6 +2900,7 @@ describe('project coordinator', () => {
 
     it('starts or proposes Project chat’s task from a plan card', async () => {
       const lead = await coordinator();
+      confirmTasks(false);
       const fromCard = (requestId: string, card: string) =>
         service.callTool(lead, 'create_task', {
           requestId,
@@ -2927,6 +2948,7 @@ describe('project coordinator', () => {
 
     it('keeps a request proposed before a restart a proposal, as the renderer remembers it', async () => {
       const lead = await coordinator();
+      confirmTasks(false);
       service.setMaxIndependentPerCreator(1);
       // Confirming is off, and this process forgot r1: the renderer answers for its card.
       createIndependent.mockResolvedValueOnce({ proposal: { status: 'dismissed', proposalId } });

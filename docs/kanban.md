@@ -133,9 +133,10 @@ the task back. Project chat is told about both.
 
 ### Confirming tasks before they start
 
-With **Confirm tasks before they start** ticked in the chat's **⋯** menu, a
-task Project chat creates waits as a card above its prompt box instead of
-starting, and Project chat is told it waits for you. Each card shows the task's
+**Confirm tasks before they start**, in the chat's **⋯** menu, is ticked by
+default: a task Project chat creates waits as a card above its prompt box
+instead of starting, and Project chat is told it waits for you. Untick it to let
+Project chat start tasks on its own. Each card shows the task's
 name, the opening of its prompt and, on request, the whole prompt:
 
 - **Start task** creates it as Project chat would have: in the background, in a
