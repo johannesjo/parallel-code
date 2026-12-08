@@ -121,6 +121,22 @@ describe('listSessionsForCwd', () => {
     expect(session).toMatchObject({ id: ID_B, agent: 'codex', cwd: CWD });
   });
 
+  // The CLIs record, and Claude Code files under, the real path with links resolved.
+  it.skipIf(process.platform === 'win32')(
+    'finds sessions recorded under the real path of a worktree opened through a link',
+    async () => {
+      const real = path.join(root, 'worktree');
+      await fs.mkdir(real);
+      const link = path.join(root, 'worktree-link');
+      await fs.symlink(real, link);
+      const realPath = await fs.realpath(real);
+      await writeClaude(realPath, ID_A);
+      await writeCodex(realPath, ID_B);
+      const ids = (await scan(link)).map((session) => session.id);
+      expect(ids.sort()).toEqual([ID_A, ID_B]);
+    },
+  );
+
   // The whole point of re-reading cwd from the body: another worktree's
   // transcripts must never be offered as this one's.
   it('excludes sessions belonging to another worktree', async () => {
