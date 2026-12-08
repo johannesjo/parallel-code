@@ -4,6 +4,7 @@ import { store, activateTaskFromPointer, getTaskDotStatus, showNotification } fr
 import { getCoordinatorChildren } from '../store/sidebar-order';
 import { getChildAttentionSummary } from '../store/sidebar-attention';
 import { invoke } from '../lib/ipc';
+import { errMessage } from '../lib/log';
 import { IPC } from '../../electron/ipc/channels';
 import { StatusDot, getDotTooltip } from './StatusDot';
 import { getTaskAttentionState } from '../store/taskStatus';
@@ -25,14 +26,20 @@ interface MCPLogEntry {
 function MCPLogModal(props: { onClose: () => void }) {
   const [logs, setLogs] = createSignal<MCPLogEntry[]>([]);
   const [loading, setLoading] = createSignal(true);
+  const [loadError, setLoadError] = createSignal('');
   const titleId = createUniqueId();
 
-  onMount(() => {
-    void invoke<MCPLogEntry[]>(IPC.GetMCPLogs).then((entries) => {
-      setLogs(entries);
-      setLoading(false);
-    });
-  });
+  // A failed read must end the loading state, or the modal says Loading… for good.
+  function loadLogs(): void {
+    setLoading(true);
+    setLoadError('');
+    invoke<MCPLogEntry[]>(IPC.GetMCPLogs)
+      .then(setLogs)
+      .catch((err: unknown) => setLoadError(errMessage(err)))
+      .finally(() => setLoading(false));
+  }
+
+  onMount(loadLogs);
 
   return (
     <Dialog
@@ -78,8 +85,13 @@ function MCPLogModal(props: { onClose: () => void }) {
         }}
       >
         <Show when={!loading()} fallback={<span style={{ color: theme.fgSubtle }}>Loading…</span>}>
+          <Show when={loadError()}>
+            <div role="alert" style={{ color: theme.error, 'margin-bottom': '6px' }}>
+              Could not load MCP logs: {loadError()}
+            </div>
+          </Show>
           <Show
-            when={logs().length > 0}
+            when={logs().length > 0 || loadError()}
             fallback={<span style={{ color: theme.fgSubtle }}>No MCP log entries yet.</span>}
           >
             <For each={logs()}>
@@ -117,13 +129,7 @@ function MCPLogModal(props: { onClose: () => void }) {
             'border-radius': 'var(--radius-xs)',
             padding: '1px 6px',
           }}
-          onClick={() => {
-            setLoading(true);
-            void invoke<MCPLogEntry[]>(IPC.GetMCPLogs).then((entries) => {
-              setLogs(entries);
-              setLoading(false);
-            });
-          }}
+          onClick={loadLogs}
         >
           <SyncIcon size={12} />
           Refresh
