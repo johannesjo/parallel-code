@@ -285,7 +285,8 @@ describe('Claude code Q&A model', () => {
       expect(review.env.ANTHROPIC_BASE_URL).toBe('https://proxy.example');
       const plain = run();
       expect(plain.args).not.toContain('--settings');
-      expect(plain.env.ANTHROPIC_BASE_URL).toBeUndefined();
+      // The app's own value, if any, not the settings file's.
+      expect(plain.env.ANTHROPIC_BASE_URL).toBe(process.env.ANTHROPIC_BASE_URL);
     } finally {
       vi.mocked(loadEnvFile).mockReturnValue({});
       rmSync(dir, { recursive: true, force: true });
