@@ -57,4 +57,46 @@ describe('readSingleJsonObject', () => {
     );
     expect(readSingleJsonObject(`${json}\nNote: {"unrelated": "x"`, 'gist')).toEqual(object);
   });
+
+  describe('after a brace in the prose that never closes', () => {
+    const prose = 'In C a block opens with `{` and the tour follows.\n';
+
+    it('finds the object', () => {
+      expect(readSingleJsonObject(prose + json)).toEqual(object);
+      expect(readSingleJsonObject(prose + json, 'gist')).toEqual(object);
+      expect(() => readSingleJsonObject(`${prose}${json}\n${json}`, 'gist')).toThrow(
+        /single complete tour/i,
+      );
+    });
+
+    it('finds the object when a stray quote makes it look quoted from that brace', () => {
+      expect(readSingleJsonObject(`Open a block with { and a 3" pipe:\n${json}`, 'gist')).toEqual(
+        object,
+      );
+    });
+
+    it('still reports an unfinished or malformed object', () => {
+      expect(() => readSingleJsonObject(`${prose}{"cards":[{"title":"One"}`)).toThrow(
+        /incomplete/i,
+      );
+      expect(() => readSingleJsonObject(`${prose}{"gist":{"title":"One"}`, 'gist')).toThrow(
+        /incomplete/i,
+      );
+      expect(() => readSingleJsonObject(`${prose}{"gist":{"title":"One"},}`, 'gist')).toThrow(
+        /malformed/i,
+      );
+    });
+
+    it('finishes quickly when the text is full of them', () => {
+      // Scanning on from every brace to the end takes seconds here; one pass, milliseconds.
+      const noise = 'if (ready) { '.repeat(10_000);
+      const started = performance.now();
+      expect(readSingleJsonObject(`${noise}\n${json}`)).toEqual(object);
+      expect(readSingleJsonObject(`${noise}\n${json}`, 'gist')).toEqual(object);
+      expect(() => readSingleJsonObject(`${noise}\n{"gist":{"title":"One"}`, 'gist')).toThrow(
+        /incomplete/i,
+      );
+      expect(performance.now() - started).toBeLessThan(1_000);
+    });
+  });
 });
