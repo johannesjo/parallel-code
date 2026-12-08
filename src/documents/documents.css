@@ -813,12 +813,18 @@
   line-height: normal;
 }
 
+/* A page's fixed and absolute elements, its body among them, are placed in
+   this box, which the viewer's scroll area clips: a page cannot lay anything
+   over the app. The frame is the body's parent, outside the page's scope, so
+   no rule of the page can lift the containment; and like a browser's root it
+   keeps the body's margin from collapsing out of the page. */
+.docws-page-frame {
+  contain: layout;
+}
+
 /* The body margin a browser starts from; the page's own body rules replace it. */
 .docws-page-body {
   margin: 8px;
-  /* A page's fixed and absolute elements are placed in this box, which the
-     viewer's scroll area clips: a page cannot lay anything over the app. */
-  contain: layout;
 }
 
 /* The page's own elements are the blocks, so nothing here may move them:

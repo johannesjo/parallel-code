@@ -324,6 +324,20 @@ describe('DocumentWorkspacePanel', () => {
     expect(button(host, 'Edit block')).toBeNull();
   });
 
+  it("contains an HTML page on a frame outside the reach of the page's CSS", async () => {
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
+      channel === IPC.ReadDocument
+        ? { content: '<!doctype html><html><body><h1>Guide</h1></body></html>', missing: false }
+        : [],
+    );
+    const host = openWorkspace();
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    await vi.waitFor(() => expect(host.querySelector('[data-page]')).not.toBeNull());
+    // The page's CSS is scoped to [data-page]; the stylesheet contains its parent.
+    expect(host.querySelector('[data-page]')?.parentElement?.className).toBe('docws-page-frame');
+  });
+
   it("edits an HTML page's block in a dialog, on a double-click or E", async () => {
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
       channel === IPC.ReadDocument
