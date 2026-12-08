@@ -21,6 +21,17 @@ export async function git(cwd: string, args: string[]): Promise<string> {
   return stdout;
 }
 
+/**
+ * A pathspec that matches `file` and nothing else. Git reads a plain path
+ * after `--` as a pattern: `notes [2024].md` also matches `notes 2.md`, and a
+ * name that starts with `:!` selects every file but itself. Not
+ * `--literal-pathspecs`: git hands that to the hooks a commit or checkout runs,
+ * and it would turn off the patterns in the user's own hooks.
+ */
+export function literalPathspec(file: string): string {
+  return `:(literal)${file}`;
+}
+
 /** `git` for commands whose failure is an answer rather than an error. */
 export async function gitOk(cwd: string, args: string[]): Promise<boolean> {
   try {

@@ -1015,6 +1015,119 @@ describe('accepting and reverting leave the rest of the checkout alone', () => {
   });
 });
 
+describe('a document whose name git could read as a pattern', () => {
+  let repo: string;
+  let binDir: string;
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-pathspec-'));
+    binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-pathspec-bin-'));
+    git(repo, 'init', '-q', '-b', 'main');
+  });
+
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(binDir, { recursive: true, force: true });
+  });
+
+  /** Commits `documentPath` and returns a finished run whose proposal sharpens its goals. */
+  async function finishedProposal(documentPath: string): Promise<string> {
+    fs.writeFileSync(path.join(repo, documentPath), DOC);
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'initial');
+    const command = path.join(binDir, 'agent.sh');
+    fs.writeFileSync(
+      command,
+      [
+        '#!/bin/sh',
+        `sed -i.bak 's/Old goals text./Clearer goals./' '${documentPath}'`,
+        `rm '${documentPath}.bak'`,
+        `printf '%s\\n' '{"type":"result","subtype":"success","result":"Revised the goals."}'`,
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    const run = await dispatchDocumentRun(win, {
+      projectRoot: repo,
+      documentPath,
+      instruction: 'Sharpen the goals.',
+      scope: { wholeDocument: true },
+      candidates: [
+        {
+          id: 'c1',
+          label: 'A',
+          agentId: 'claude-code',
+          agentName: 'Test agent',
+          command,
+          isMain: false,
+        },
+      ],
+    });
+    expect((await waitForRunFinish(run.id)).candidates[0]?.status).toBe('done');
+    return run.id;
+  }
+
+  const filesOf = (sha: string) =>
+    git(repo, 'show', '--format=', '--name-only', '-z', sha).split('\0').filter(Boolean).sort();
+  const trackedStatus = () => git(repo, 'status', '--porcelain', '-z', '--untracked-files=no');
+
+  it('accepts and reverts it without sweeping in a file the pattern matches', async () => {
+    // As a pattern, `[2024]` matches the single character `2`.
+    const runId = await finishedProposal('notes [2024].md');
+    // The base moves on, and the user stages a new file of their own.
+    fs.writeFileSync(path.join(repo, 'other.md'), 'other\n');
+    git(repo, 'add', 'other.md');
+    git(repo, 'commit', '-q', '-m', 'unrelated');
+    fs.writeFileSync(path.join(repo, 'notes 2.md'), 'mine\n');
+    git(repo, 'add', 'notes 2.md');
+
+    const { sha } = await acceptDocumentCandidate(repo, runId, 'c1');
+    expect(filesOf(sha)).toEqual([`.parallel/runs/${runId}.json`, 'notes [2024].md']);
+    expect(fs.readFileSync(path.join(repo, 'notes [2024].md'), 'utf8')).toBe(
+      DOC.replace('Old goals text.', 'Clearer goals.'),
+    );
+    expect(trackedStatus()).toBe('A  notes 2.md\0');
+
+    const reverted = await revertDocumentCommit(repo, sha);
+    expect(filesOf(reverted)).toEqual(['notes [2024].md']);
+    expect(fs.readFileSync(path.join(repo, 'notes [2024].md'), 'utf8')).toBe(DOC);
+    expect(trackedStatus()).toBe('A  notes 2.md\0');
+  });
+
+  // Windows file names cannot contain `:`.
+  it.skipIf(process.platform === 'win32')(
+    'accepts it when the name reads as pathspec magic',
+    async () => {
+      // As magic, `:!x.md` means every file except `x.md`.
+      const runId = await finishedProposal(':!x.md');
+
+      const { sha } = await acceptDocumentCandidate(repo, runId, 'c1');
+      expect(filesOf(sha)).toEqual([`.parallel/runs/${runId}.json`, ':!x.md']);
+      expect(trackedStatus()).toBe('');
+    },
+  );
+
+  it('shows the history and changes of that document alone', async () => {
+    const doc = 'notes [2024].md';
+    const write = (file: string, text: string) => fs.writeFileSync(path.join(repo, file), text);
+    write(doc, '# 2024\n');
+    write('notes 2.md', '# Two\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'initial');
+    write('notes 2.md', '# Two, edited\n');
+    git(repo, 'commit', '-q', '-am', 'edit two');
+    write(doc, '# 2024, edited\n');
+    write('notes 2.md', '# Two, edited again\n');
+    git(repo, 'commit', '-q', '-am', 'edit both');
+    const both = git(repo, 'rev-parse', 'HEAD').trim();
+
+    const history = await getDocumentHistory(repo, doc, false);
+    expect(history.map((entry) => entry.subject)).toEqual(['edit both', 'initial']);
+    const diff = await getDocumentDiff(repo, `${both}^`, both, doc);
+    expect(diff).toContain('+# 2024, edited');
+    expect(diff).not.toContain('notes 2.md');
+  });
+});
+
 describe('readDocumentSnapshot git state', () => {
   function makeRepo(): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docsnap-'));
