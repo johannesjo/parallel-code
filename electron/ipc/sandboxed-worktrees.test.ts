@@ -22,7 +22,8 @@ const made: string[] = [];
 let journal = '';
 
 function tempDir(): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sandboxed-wt-')));
+  // Native, so Windows short names (RUNNER~1) come out spelled in full, as git spells them.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sandboxed-wt-')));
   made.push(dir);
   return dir;
 }
@@ -51,6 +52,15 @@ function linkedWorktree(): { main: string; worktree: string } {
   const worktree = path.join(main, '.worktrees', 'task', 'x');
   git(main, 'worktree', 'add', '-q', '-b', 'task/x', worktree);
   return { main, worktree };
+}
+
+/**
+ * Replaces a file's content. Git for Windows marks a worktree's `.git` hidden,
+ * and Windows refuses to overwrite a hidden file in place.
+ */
+function rewrite(file: string, content: string): void {
+  fs.rmSync(file);
+  fs.writeFileSync(file, content);
 }
 
 const HARDENING = SANDBOXED_GIT_CONFIG.flatMap((setting) => ['-c', setting]);
@@ -244,7 +254,7 @@ describe('sandboxedGitArgs', () => {
     const { worktree } = linkedWorktree();
     markSandboxedWorktree(worktree);
     git(worktree, 'init', '-q', '--bare', 'fake');
-    fs.writeFileSync(path.join(worktree, '.git'), 'gitdir: ./fake\n');
+    rewrite(path.join(worktree, '.git'), 'gitdir: ./fake\n');
     expect(() => sandboxedGitArgs(['status'], worktree)).toThrow(SandboxedGitError);
     expect(() => sandboxedGitArgs(['status'], worktree)).toThrow(/no longer leads/);
   });
@@ -257,7 +267,7 @@ describe('sandboxedGitArgs', () => {
     const fake = path.join(worktree, 'admin');
     fs.cpSync(gitDirOf(worktree), fake, { recursive: true });
     fs.writeFileSync(path.join(fake, 'commondir'), `${path.join(main, '.git')}\n`);
-    fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${fake}\n`);
+    rewrite(path.join(worktree, '.git'), `gitdir: ${fake}\n`);
     expect(() => sandboxedGitArgs(['status'], worktree)).toThrow(/no longer leads/);
   });
 
@@ -267,7 +277,7 @@ describe('sandboxedGitArgs', () => {
     markSandboxedWorktree(worktree);
     const elsewhere = path.join(tempDir(), 'planted.git');
     git(path.dirname(elsewhere), 'init', '-q', '--bare', elsewhere);
-    fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${elsewhere}\n`);
+    rewrite(path.join(worktree, '.git'), `gitdir: ${elsewhere}\n`);
     expect(() => sandboxedGitArgs(['status'], worktree)).toThrow(/no longer leads/);
   });
 
@@ -317,16 +327,16 @@ describe('sandboxedGitArgs', () => {
     const pointer = path.join(worktree, '.git');
     const admin = gitDirOf(worktree);
     for (const content of [`gitdir: ${admin}\r\n`, `gitdir: ${admin}`, `gitdir: ${admin}\0x\n`]) {
-      fs.writeFileSync(pointer, content);
+      rewrite(pointer, content);
       expect(() => sandboxedGitArgs(['status'], worktree), JSON.stringify(content)).not.toThrow();
     }
     for (const content of [`gitdir:  ${admin}\n`, `gitdir: ${admin} \n`, `gitdir:\t${admin}\n`]) {
-      fs.writeFileSync(pointer, content);
+      rewrite(pointer, content);
       expect(() => sandboxedGitArgs(['status'], worktree), JSON.stringify(content)).toThrow(
         SandboxedGitError,
       );
     }
-    fs.writeFileSync(pointer, `gitdir: ${admin}\n`);
+    rewrite(pointer, `gitdir: ${admin}\n`);
     const commondir = path.join(admin, 'commondir');
     const named = fs.readFileSync(commondir, 'utf8').trim();
     fs.writeFileSync(commondir, `${named}\r\n\n`);
@@ -392,7 +402,7 @@ describe('sandboxedGitArgs', () => {
     const { worktree } = linkedWorktree();
     markSandboxedWorktree(worktree);
     git(worktree, 'init', '-q', '--bare', 'fake');
-    fs.writeFileSync(path.join(worktree, '.git'), 'gitdir: ./fake\n');
+    rewrite(path.join(worktree, '.git'), 'gitdir: ./fake\n');
     expect(() => sandboxedToolEnv(worktree, {})).toThrow(/no longer leads/);
   });
 
@@ -403,7 +413,8 @@ describe('sandboxedGitArgs', () => {
     expect(fs.readdirSync(folder)).toEqual([]);
     expect(neutralFolderEnv()).toEqual({ GIT_CEILING_DIRECTORIES: dataFolder });
     git(dataFolder, 'init', '-q');
-    expect(git(folder, 'rev-parse', '--show-toplevel').trim()).toBe(dataFolder);
+    // git prints forward slashes on Windows.
+    expect(path.resolve(git(folder, 'rev-parse', '--show-toplevel').trim())).toBe(dataFolder);
     expect(() =>
       execFileSync('git', ['rev-parse', '--show-toplevel'], {
         cwd: folder,
@@ -417,7 +428,7 @@ describe('sandboxedGitArgs', () => {
     const { worktree } = linkedWorktree();
     markSandboxedWorktree(worktree);
     git(worktree, 'init', '-q', '--bare', 'fake');
-    fs.writeFileSync(path.join(worktree, '.git'), 'gitdir: ./fake\n');
+    rewrite(path.join(worktree, '.git'), 'gitdir: ./fake\n');
     markSandboxedWorktree(worktree);
     expect(() => sandboxedGitArgs(['status'], worktree)).toThrow(/no longer leads/);
   });
@@ -425,7 +436,7 @@ describe('sandboxedGitArgs', () => {
   it('refuses every command in a worktree whose git dir was already inside it', () => {
     const { worktree } = linkedWorktree();
     git(worktree, 'init', '-q', '--bare', 'fake');
-    fs.writeFileSync(path.join(worktree, '.git'), 'gitdir: ./fake\n');
+    rewrite(path.join(worktree, '.git'), 'gitdir: ./fake\n');
     markSandboxedWorktree(worktree);
     expect(() => sandboxedGitArgs(['log'], worktree)).toThrow(/failed the checks/);
   });

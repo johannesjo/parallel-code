@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { promisify } from 'node:util';
+import path from 'node:path';
 import type { Coordinator } from './coordinator.js';
 import type { CoordinatedTask } from './types.js';
 import type { CompletionRecord, CompletionReport } from '../shared/completion-report.js';
@@ -469,7 +470,8 @@ describe('delegation authority and creation', () => {
 
     expect(sandboxedWorktreeOf(checkout)).toBeNull();
     // A worktree's mark goes when the worktree itself is removed.
-    expect(sandboxedWorktreeOf(worktree)).toBe(worktree);
+    // Marks are kept resolved, which on Windows adds a drive letter.
+    expect(sandboxedWorktreeOf(worktree)).toBe(path.resolve(worktree));
     forgetSandboxedWorktree(worktree);
   });
 

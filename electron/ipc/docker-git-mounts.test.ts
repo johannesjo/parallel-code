@@ -13,7 +13,8 @@ import {
 const made: string[] = [];
 
 function tempDir(): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'docker-git-mounts-')));
+  // Native, so Windows short names (RUNNER~1) come out spelled in full, as git spells them.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'docker-git-mounts-')));
   made.push(dir);
   return dir;
 }
@@ -41,9 +42,30 @@ function linkedWorktree(): { main: string; worktree: string; gitDir: string } {
   );
   const worktree = path.join(main, '.worktrees', 'task', 'x');
   git(main, 'worktree', 'add', '-q', '-b', 'task/x', worktree);
-  const gitDir = git(worktree, 'rev-parse', '--absolute-git-dir').trim();
+  // git prints forward slashes on Windows.
+  const gitDir = path.resolve(git(worktree, 'rev-parse', '--absolute-git-dir').trim());
   return { main, worktree, gitDir };
 }
+
+/**
+ * Replaces a file's content. Git for Windows marks a worktree's `.git` hidden,
+ * and Windows refuses to overwrite a hidden file in place.
+ */
+function rewrite(file: string, content: string): void {
+  fs.rmSync(file);
+  fs.writeFileSync(file, content);
+}
+
+/** Whether the temp disk already ignores case, as Windows and macOS disks do. */
+const diskIgnoresCase = (() => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docker-git-mounts-case-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'a'), '');
+    return fs.existsSync(path.join(dir, 'A'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+})();
 
 /** The mounts as `host:container[:ro]` strings. */
 function volumes(args: string[]): string[] {
@@ -136,7 +158,7 @@ describe('dockerGitMounts', () => {
       (w: { worktree: string }) => {
         const elsewhere = path.join(tempDir(), 'elsewhere');
         git(path.dirname(elsewhere), 'init', '-q', '--bare', elsewhere);
-        fs.writeFileSync(path.join(w.worktree, '.git'), `gitdir: ${elsewhere}\n`);
+        rewrite(path.join(w.worktree, '.git'), `gitdir: ${elsewhere}\n`);
       },
     ],
     [
@@ -164,7 +186,7 @@ describe('dockerGitMounts', () => {
           path.join(inner, 'worktrees', 'x', 'gitdir'),
           `${path.join(w.worktree, '.git')}\n`,
         );
-        fs.writeFileSync(path.join(w.worktree, '.git'), 'gitdir: inner/worktrees/x\n');
+        rewrite(path.join(w.worktree, '.git'), 'gitdir: inner/worktrees/x\n');
       },
     ],
   ])('mounts no git dir for %s', (_name, tamper) => {
@@ -179,7 +201,7 @@ describe('dockerGitMounts', () => {
     [
       'a pointer git would read with a leading space',
       (w: { worktree: string; gitDir: string }) =>
-        fs.writeFileSync(path.join(w.worktree, '.git'), `gitdir:  ${w.gitDir}\n`),
+        rewrite(path.join(w.worktree, '.git'), `gitdir:  ${w.gitDir}\n`),
     ],
     [
       'a commondir git would read with leading spaces',
@@ -192,8 +214,9 @@ describe('dockerGitMounts', () => {
     expect(mounts).toEqual([ro(path.join(w.worktree, '.git')), ro(path.dirname(w.worktree))]);
   });
 
-  /** Gives files two names, as a disk that ignores case does. */
+  /** Gives files two names, as a disk that ignores case does; one that does needs nothing. */
   function ignoreCase(dir: string, ...names: string[]): void {
+    if (diskIgnoresCase) return;
     for (const name of names) fs.linkSync(path.join(dir, name), path.join(dir, name.toUpperCase()));
   }
 
@@ -202,7 +225,9 @@ describe('dockerGitMounts', () => {
     const commonDir = path.join(w.main, '.git');
     git(w.main, 'config', 'extensions.worktreeConfig', 'true');
     // A disk that tells names apart holds the read-only mount of the file.
-    expect(volumes(dockerGitMounts(w.worktree, true).args)).toContain(rw(w.gitDir));
+    if (!diskIgnoresCase) {
+      expect(volumes(dockerGitMounts(w.worktree, true).args)).toContain(rw(w.gitDir));
+    }
     ignoreCase(commonDir, 'config');
     const mounts = volumes(dockerGitMounts(w.worktree, true).args);
     expect(mounts).toEqual([ro(path.join(w.worktree, '.git')), ro(path.dirname(w.worktree))]);
