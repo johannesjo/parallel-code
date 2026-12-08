@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { setProjectAgentEnv } from './project-env.js';
 import {
+  projectMemoryInPrompts,
   projectTeardownOptions,
   projectWorktreeDirs,
   setProjectWorktreeSettings,
@@ -69,5 +70,16 @@ describe('project worktree includes registry', () => {
   it('brings nothing in for a saved empty list', () => {
     setProjectWorktreeSettings('p1', { includes: [] });
     expect(projectWorktreeDirs('p1')).toEqual({ symlinkDirs: [], copyDirs: [] });
+  });
+});
+
+describe('project memory setting', () => {
+  it('adds memory to sub-task prompts unless the project turned it off', () => {
+    expect(projectMemoryInPrompts('p1')).toBe(true);
+    setProjectWorktreeSettings('p1', { memoryInPrompts: false });
+    expect(projectMemoryInPrompts('p1')).toBe(false);
+    expect(projectWorktreeDirs('p1')).toEqual({ symlinkDirs: ['node_modules'], copyDirs: [] });
+    setProjectWorktreeSettings('p1', { memoryInPrompts: 'no' });
+    expect(projectMemoryInPrompts('p1')).toBe(true);
   });
 });

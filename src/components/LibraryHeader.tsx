@@ -26,7 +26,12 @@ export function LibraryHeader(props: {
       id={`library-tab-${view}`}
       aria-selected={libraryView() === view}
       aria-controls="library-view"
-      onClick={() => setLibraryView(view)}
+      onClick={(event) => {
+        const hadFocus = document.activeElement === event.currentTarget;
+        setLibraryView(view);
+        // Each view draws its own header, so this tab was just replaced; focus its successor.
+        if (hadFocus) document.getElementById(`library-tab-${view}`)?.focus();
+      }}
     >
       {label}
       {note ? <small> · {note}</small> : null}

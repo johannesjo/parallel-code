@@ -230,14 +230,22 @@ export function peerDeliveryBlocker(
   )
     return 'Task is closing';
   if (task.delegationPaused || state.paused) return 'Delivery is paused';
-  if (
-    (task.coordinatorMessagesHeld || state.coordinatorMessagesHeld) &&
-    isKanbanAgentTaskId(message.sender.taskId)
-  )
-    return 'Coordinator messages are stopped';
+  if (coordinatorMessageHeld(message, state)) return 'Coordinator messages are stopped';
   if (task.controlledBy === 'human' && message.origin !== 'user')
     return 'You are controlling this task';
   return composerInputBlocker(task, checkComposerDraft, now);
+}
+
+/** Whether the user stopped the coordinator's messages to this message's recipient. */
+function coordinatorMessageHeld(
+  message: PeerMessage,
+  state: Pick<DelegationState, 'coordinatorMessagesHeld'>,
+): boolean {
+  return (
+    (store.tasks[message.recipient.taskId]?.coordinatorMessagesHeld === true ||
+      state.coordinatorMessagesHeld === true) &&
+    isKanbanAgentTaskId(message.sender.taskId)
+  );
 }
 
 /**
@@ -280,6 +288,8 @@ export function startPeerMessageDelivery(onDelivered: (message: PeerMessage) => 
         if (message.state !== 'waiting') continue;
         const { taskId, agentId, sessionInstanceId } = message.recipient;
         if (recipients.has(agentId)) continue;
+        // A held coordinator message keeps its place without blocking other senders.
+        if (coordinatorMessageHeld(message, state)) continue;
         recipients.add(agentId);
         const agent = store.agents[agentId];
         if (peerDeliveriesInFlight.has(agentId) || !agent || peerDeliveryBlocker(message, state))

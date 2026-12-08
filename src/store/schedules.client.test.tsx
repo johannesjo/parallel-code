@@ -234,6 +234,14 @@ describe('runDueSchedules', () => {
     expect(current()?.skipped?.reason).toBe('Its agent is not installed.');
     expect(mocks.createTask).not.toHaveBeenCalled();
   });
+
+  it('skips a run whose agent the app knows but did not find installed', async () => {
+    setup([schedule()]);
+    setStore('availableAgents', [{ ...claude, available: false }]);
+    await runDueSchedules(at(9, 1));
+    expect(current()?.skipped?.reason).toBe('Its agent is not installed.');
+    expect(mocks.createTask).not.toHaveBeenCalled();
+  });
 });
 
 // The runner decides each task once per app run, so every test uses its own task id.

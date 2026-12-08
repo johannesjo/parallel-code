@@ -2343,4 +2343,45 @@ describe('FinishDialog memory proposals', () => {
       ],
     ]);
   });
+
+  it('accepts two ticked entries that replace the same one, the first replacing it', async () => {
+    const old = { ...proposal, id: 'mem_00000000000000a0', status: 'active', summary: 'Old' };
+    const first = { ...proposal, supersedes: [old.id] };
+    const second = {
+      ...proposal,
+      id: 'mem_00000000000000a2',
+      summary: 'Tokens rotate daily',
+      supersedes: [old.id],
+    };
+    setStore('projects', [{ id: 'project', name: 'Project', path: '/repo', color: '#fff' }]);
+    const original = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (channel: string, args?: Record<string, unknown>) =>
+      channel === IPC.MemoryRead
+        ? { entries: [old, first, second], staleness: {}, base: 'main' }
+        : original?.(channel, args),
+    );
+    onTestFinished(() => {
+      if (original) vi.mocked(invoke).mockImplementation(original);
+      setStore('projects', []);
+    });
+    mount();
+    await flush();
+    await flush();
+    for (const summary of ['Tokens refresh early', 'Tokens rotate daily'])
+      [...document.querySelectorAll('label')]
+        .find((label) => label.textContent?.includes(summary))
+        ?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+        ?.click();
+    confirmButton()?.click();
+    await flush();
+    await flush();
+    const changes = vi
+      .mocked(invoke)
+      .mock.calls.filter(([channel]) => channel === IPC.MemoryChange)
+      .map(([, args]) => (args as { change: unknown }).change);
+    expect(changes).toEqual([
+      { action: 'accept', id: first.id },
+      { action: 'accept', id: second.id, edits: { supersedes: [] } },
+    ]);
+  });
 });

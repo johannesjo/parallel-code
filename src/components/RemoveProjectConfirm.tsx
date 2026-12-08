@@ -72,8 +72,10 @@ export function RemoveProjectConfirm(props: RemoveProjectConfirmProps) {
   const ready = () => !dataCount.loading || waitedLong();
   // Unticked: the Library and memory outlive the project unless the user says otherwise.
   const [deleteData, setDeleteData] = createSignal(false);
-  const libraryItems = () => dataCount()?.libraryItems ?? 0;
-  const memoryEntries = () => dataCount()?.memoryEntries ?? 0;
+  // While a new count loads, the resource still holds the previous project's.
+  const count = () => (dataCount.loading ? undefined : dataCount());
+  const libraryItems = () => count()?.libraryItems ?? 0;
+  const memoryEntries = () => count()?.memoryEntries ?? 0;
   const hasData = () => libraryItems() > 0 || memoryEntries() > 0;
   const kept = () => {
     const tasks = libraryItems();

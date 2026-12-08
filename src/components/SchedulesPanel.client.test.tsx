@@ -204,3 +204,23 @@ it('says when the next run starts, also after a missed one', async () => {
     vi.useRealTimers();
   }
 });
+
+it('offers only installed agents, and names a saved one that is no longer installed', async () => {
+  const codex = { ...claude, id: 'codex', name: 'Codex', command: 'codex', available: false };
+  mount([saved('sched_00000001', 'Alpha', { agentId: 'codex' })]);
+  setStore('availableAgents', [claude, codex]);
+  await settle();
+  const options = () =>
+    [...host.querySelectorAll<HTMLOptionElement>('[aria-label="Agent"] option')].map(
+      (o) => o.textContent,
+    );
+  button('New schedule')?.click();
+  await settle();
+  expect(options()).toEqual(['Claude']);
+  button('Cancel')?.click();
+  await settle();
+  cardButton('Alpha', 'Edit')?.click();
+  await settle();
+  expect(options()).toEqual(['Claude', 'Codex (not installed)']);
+  expect(host.querySelector<HTMLSelectElement>('[aria-label="Agent"]')?.value).toBe('codex');
+});

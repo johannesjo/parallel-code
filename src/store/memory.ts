@@ -4,11 +4,12 @@
 
 import { createSignal } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
-import { memoryPromptBlock, type MemoryEntry } from '../../electron/shared/memory';
+import { memoryPromptBlock, type MemoryEntry, type MemoryView } from '../../electron/shared/memory';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { setStore, store } from './core';
+import { syncProjectWorktreeSettings } from './projects';
 
 // Bumped whenever the main process reports a change, so open views reload.
 const [memoryRevision, setMemoryRevision] = createSignal(0);
@@ -32,6 +33,8 @@ export function setMemoryInPrompts(projectId: string, on: boolean): void {
   const index = store.projects.findIndex((p) => p.id === projectId);
   if (index < 0) return;
   setStore('projects', index, 'memoryInPrompts', on ? undefined : false);
+  // Sub-tasks get their first prompt from the main process, which reads it there.
+  void syncProjectWorktreeSettings(projectId, store.projects[index]);
 }
 
 export interface TaskMemoryContext {
@@ -127,4 +130,33 @@ export async function changeMemory(
     projectPath: project.path,
     change,
   });
+}
+
+/**
+ * Accepts proposals one at a time, as the Finish dialog does for the ticked
+ * ones. Two proposals may replace the same entry: the first replaces it, and a
+ * later one keeps only replacements that are still active instead of failing.
+ */
+export async function acceptProposals(projectId: string, ids: readonly string[]): Promise<void> {
+  const project = store.projects.find((p) => p.id === projectId);
+  if (!project) throw new Error('The project is no longer open.');
+  const view = await invoke<MemoryView>(IPC.MemoryRead, { projectId, projectPath: project.path });
+  const active = new Set(view.entries.filter((e) => e.status === 'active').map((e) => e.id));
+  const failures: string[] = [];
+  for (const id of ids) {
+    const asked = view.entries.find((e) => e.id === id)?.supersedes ?? [];
+    const kept = asked.filter((target) => active.has(target));
+    try {
+      await changeMemory(projectId, {
+        action: 'accept',
+        id,
+        ...(kept.length < asked.length && { edits: { supersedes: kept } }),
+      });
+      for (const target of kept) active.delete(target);
+      active.add(id);
+    } catch (error) {
+      failures.push(errMessage(error));
+    }
+  }
+  if (failures.length) throw new Error(failures.join(' '));
 }

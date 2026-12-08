@@ -2200,6 +2200,40 @@ describe('sendPrompt', () => {
     expect(memoryForFirstPrompt).not.toHaveBeenCalled();
   });
 
+  it('appends project memory to a first prompt that was never queued', async () => {
+    mockAgents['agent-1'] = { status: 'running' };
+    mockAgents['agent-2'] = { status: 'running' };
+    mockTasks['task-1'].agentIds = ['agent-1', 'agent-2'];
+    // Created without a prompt, or from a dropped link: nothing was queued.
+    mockTasks['task-1'].initialPrompt = undefined;
+    vi.mocked(memoryForFirstPrompt).mockResolvedValue(
+      'Project notes\n- (fact) Tokens last 5 minutes.',
+    );
+
+    // A second pane's first prompt is not the task's first prompt.
+    await sendPrompt('task-1', 'agent-2', 'Review the plan');
+    expect(memoryForFirstPrompt).not.toHaveBeenCalled();
+    mockTasks['task-1'].promptHistory = undefined;
+    mockTasks['task-1'].lastPrompt = '';
+
+    await sendPrompt('task-1', 'agent-1', 'Fix the token refresh');
+    expect(memoryForFirstPrompt).toHaveBeenCalledOnce();
+    expect(writePayloads().find((data) => data.includes('Fix the token refresh'))).toContain(
+      'Tokens last 5 minutes.',
+    );
+    vi.mocked(memoryForFirstPrompt).mockReset();
+    vi.mocked(memoryForFirstPrompt).mockResolvedValue('');
+  });
+
+  it('appends project memory when the queued prompt was edited before sending', async () => {
+    mockAgents['agent-1'] = { status: 'running' };
+    mockTasks['task-1'].agentIds = ['agent-1'];
+    mockTasks['task-1'].initialPrompt = 'Fix the token refresh';
+
+    await sendPrompt('task-1', 'agent-1', 'Fix the token refresh and add a test');
+    expect(memoryForFirstPrompt).toHaveBeenCalledWith('task-1');
+  });
+
   it('routes chat prompts through app-server without writing into the hidden terminal', async () => {
     mockAgents = { 'agent-1': { status: 'running', def: { id: 'codex' } } };
     mockTasks['task-1'].agentIds = ['agent-1'];

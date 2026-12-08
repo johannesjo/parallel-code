@@ -58,6 +58,7 @@ const mocks = vi.hoisted(() => {
   const mockGitMergeTask = vi.fn();
   const mockRebaseTask = vi.fn();
   const mockCreateBackendTask = vi.fn();
+  const mockMemoryForFirstPrompt = vi.fn(async (): Promise<string> => '');
   const mockDeleteBackendTask = vi.fn();
   const mockFsLstat = vi.fn();
   const mockVerifyStart = vi.fn();
@@ -100,6 +101,7 @@ const mocks = vi.hoisted(() => {
     mockRebaseTask,
     mockCreateBackendTask,
     mockDeleteBackendTask,
+    mockMemoryForFirstPrompt,
     mockVerifyStart,
     mockVerifyCancel,
   };
@@ -240,6 +242,11 @@ vi.mock('../ipc/tasks.js', () => ({
   deleteTask: mocks.mockDeleteBackendTask,
 }));
 
+// Reads project memory from user data and runs git; sub-tasks get none unless a test says so.
+vi.mock('../projects/memory-service.js', () => ({
+  memoryForFirstPrompt: mocks.mockMemoryForFirstPrompt,
+}));
+
 vi.mock('../ipc/verify.js', () => ({
   verificationRunner: {
     start: mocks.mockVerifyStart,
@@ -310,6 +317,7 @@ export const {
   mockRebaseTask,
   mockCreateBackendTask,
   mockDeleteBackendTask,
+  mockMemoryForFirstPrompt,
   mockVerifyStart,
   mockVerifyCancel,
 } = mocks;
@@ -403,6 +411,7 @@ export function resetCoordinatorMocks(): void {
   mockCreateBackendTask.mockResolvedValue(defaultBackendTask());
   mockDeleteBackendTask.mockReset();
   mockDeleteBackendTask.mockResolvedValue(undefined);
+  mockMemoryForFirstPrompt.mockReset();
 }
 
 export async function setupCoordinatorHarness(options: CoordinatorHarnessOptions = {}) {

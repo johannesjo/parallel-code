@@ -31,7 +31,7 @@ import { PR_MERGE_ACTIONS, createFinishPr, taskPrUrl } from './pr-actions';
 import { createPushRun } from './push-run';
 import { backgroundVerifyEnabled, getProject, getTaskChecks } from '../store/store';
 import { markFeatureHintSeen } from '../store/onboarding';
-import { changeMemory } from '../store/memory';
+import { acceptProposals } from '../store/memory';
 import { showNotification } from '../store/notification';
 import { store } from '../store/core';
 import { canCaptureScreens, taskScreens } from '../store/task-screens';
@@ -191,9 +191,8 @@ export function FinishDialog(props: FinishDialogProps) {
   const acceptRemembered = ({ projectId, ids }: Remembered) => {
     if (!ids.length) return;
     setRemember([]);
-    void Promise.all(ids.map((id) => changeMemory(projectId, { action: 'accept', id }))).catch(
-      (error: unknown) =>
-        showNotification(`Could not add to the project memory: ${errMessage(error)}`),
+    void acceptProposals(projectId, ids).catch((error: unknown) =>
+      showNotification(`Could not add to the project memory: ${errMessage(error)}`),
     );
   };
 

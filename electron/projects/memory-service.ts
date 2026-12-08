@@ -3,7 +3,14 @@
 
 import { getMainBranch } from '../ipc/git.js';
 import { resolveCommit } from '../ipc/git-merge-tree.js';
-import { isServed, type MemoryEntry, type MemoryView } from '../shared/memory.js';
+import { warn as logWarn } from '../log.js';
+import { getUserDataDir } from '../user-data-dir.js';
+import {
+  isServed,
+  memoryPromptBlock,
+  type MemoryEntry,
+  type MemoryView,
+} from '../shared/memory.js';
 import { readMemory } from './memory.js';
 import { memoryStaleness } from './memory-staleness.js';
 
@@ -51,4 +58,36 @@ export async function servedMemory(
     (entry) => entry.status === 'active' && isServed(view.staleness[entry.id]),
   );
   return { entries, view };
+}
+
+/**
+ * The memory block for the first prompt of a task the main process starts (a
+ * coordinator sub-task or a delegation attempt), as the renderer adds it to the
+ * tasks it starts. Never rejects: a failed or slow read gives '' and the prompt
+ * goes without, because the staleness check runs git and must not hold it back.
+ */
+export async function memoryForFirstPrompt(
+  context: MemoryProjectContext,
+  timeoutMs = 5000,
+  root: () => string = getUserDataDir,
+): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`no answer within ${timeoutMs / 1000} seconds`)),
+      timeoutMs,
+    );
+  });
+  try {
+    const { entries } = await Promise.race([servedMemory(root(), context), late]);
+    return memoryPromptBlock(entries);
+  } catch (err) {
+    logWarn('memory', 'Sent the first prompt without project memory', {
+      projectId: context.projectId,
+      err: err instanceof Error ? err.message : String(err),
+    });
+    return '';
+  } finally {
+    clearTimeout(timer);
+  }
 }

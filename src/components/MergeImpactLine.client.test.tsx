@@ -171,6 +171,18 @@ it('says "no conflicting files", never that the merge is safe', async () => {
   expect(host.textContent).toBe('No conflicting files with the 2 other open tasks on main.');
 });
 
+it('says how many open tasks past the limit were not checked', async () => {
+  const others = Array.from({ length: 32 }, (_, i) => task(`t${i}`));
+  setTasks(task('a'), ...others);
+  mount(true, 'main');
+  await settle();
+  const sent = impactCalls()[0]?.[1] as { candidates: unknown[] };
+  expect(sent.candidates).toHaveLength(30);
+  expect(host.textContent).toBe(
+    'No conflicting files with the 30 other open tasks on main. 2 more open tasks were not checked.',
+  );
+});
+
 it('reports why the check could not run', async () => {
   setTasks(task('a'), task('b'));
   impact = {

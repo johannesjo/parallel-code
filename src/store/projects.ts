@@ -313,18 +313,21 @@ export async function syncProjectAgentEnv(
   }
 }
 
-/** Hands the project's teardown script and saved worktree includes to the
- *  main process, which creates and closes coordinator sub-tasks without asking
- *  the renderer. A missing project clears them. Never rejects. */
+/** Hands the project's teardown script, saved worktree includes and memory
+ *  setting to the main process, which creates and closes coordinator sub-tasks
+ *  without asking the renderer. A missing project clears them. Never rejects. */
 export async function syncProjectWorktreeSettings(
   projectId: string,
-  project: Pick<Project, 'worktreeTeardownScript' | 'worktreeIncludes'> | undefined,
+  project:
+    | Pick<Project, 'worktreeTeardownScript' | 'worktreeIncludes' | 'memoryInPrompts'>
+    | undefined,
 ): Promise<void> {
   try {
     await invoke(IPC.SetProjectWorktreeSettings, {
       projectId,
       teardownScript: project?.worktreeTeardownScript,
       includes: project?.worktreeIncludes,
+      ...(project?.memoryInPrompts === false && { memoryInPrompts: false }),
     });
   } catch (error) {
     console.warn('Could not apply project worktree settings:', String(error));

@@ -18,6 +18,7 @@ import { errMessage } from '../lib/log';
 import { store } from '../store/core';
 import {
   dismissMissedRun,
+  installedAgent,
   needsScheduleConfirmation,
   openScheduledTask,
   projectSchedules,
@@ -358,10 +359,8 @@ function ScheduleEditor(props: {
   turnOn?: boolean;
   onDone: () => void;
 }) {
-  const firstAgent = () =>
-    store.availableAgents.find((a) => a.id === store.lastAgentId)?.id ??
-    store.availableAgents[0]?.id ??
-    '';
+  const installed = () => store.availableAgents.filter((a) => a.available !== false);
+  const firstAgent = () => installedAgent(store.lastAgentId ?? '')?.id ?? installed()[0]?.id ?? '';
   // The editor edits a copy; a change saved elsewhere meanwhile does not reset the form.
   const existing = untrack(() => props.existing);
   const initial: ScheduleDraft = existing
@@ -455,9 +454,11 @@ function ScheduleEditor(props: {
           value={draft().agentId}
           onChange={(e) => set({ agentId: e.currentTarget.value })}
         >
-          <For each={store.availableAgents}>
-            {(agent) => <option value={agent.id}>{agent.name}</option>}
-          </For>
+          <For each={installed()}>{(agent) => <option value={agent.id}>{agent.name}</option>}</For>
+          {/* A saved schedule keeps its agent after it is uninstalled; runs are skipped. */}
+          <Show when={draft().agentId && !installedAgent(draft().agentId)}>
+            <option value={draft().agentId}>{agentLabel(draft().agentId)} (not installed)</option>
+          </Show>
         </select>
         <label class="memory-toggle">
           <input

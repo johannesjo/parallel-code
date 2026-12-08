@@ -1014,11 +1014,16 @@ export async function sendPrompt(
   const hasPromptedAgent = promptedAgentIds.includes(agentId);
   const isQueuedInitialPrompt =
     agentId === task?.agentIds[0] && task?.initialPrompt?.trim() === text.trim();
+  // The queued prompt, which a plan handoff queues again for a fresh session, or
+  // whatever reaches the first pane first: an edited, dropped or typed request.
+  const isFirstTaskPrompt =
+    isQueuedInitialPrompt ||
+    (!!task && agentId === task.agentIds[0] && promptHistoryOf(task).length === 0);
 
   let effectiveText = text;
   // The task's first prompt carries the project memory after the request. Only the
   // agent sees it: initialPrompt, the prompt history and the task name keep `text`.
-  if (isQueuedInitialPrompt) {
+  if (isFirstTaskPrompt) {
     const memory = await memoryForFirstPrompt(taskId);
     options.signal?.throwIfAborted();
     // The task may have closed, or its agent exited, while the memory was read.

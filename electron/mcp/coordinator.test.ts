@@ -39,6 +39,7 @@ import {
   mockGitMergeTask,
   mockRebaseTask,
   mockCreateBackendTask,
+  mockMemoryForFirstPrompt,
   mockVerifyStart,
   mockVerifyCancel,
   mockOnAgentHookEvent,
@@ -103,6 +104,35 @@ describe('Coordinator registerCoordinator — idempotency', () => {
       coordinator.createTask({ name: 'restore-task', prompt: 'do', coordinatorTaskId: 'coord-1' }),
     ).resolves.toBeDefined();
     expect(mockNotifyRenderer).toHaveBeenCalledWith('mcp_task_created', expect.anything());
+  });
+
+  it("adds the project's accepted memory to a sub-task's first prompt unless it is turned off", async () => {
+    coordinator.registerCoordinator('coord-1', 'proj-1');
+    mockMemoryForFirstPrompt.mockResolvedValue('Project notes\n- (fact) Tokens last 5 minutes.');
+    await coordinator.createTask({ name: 'child', prompt: 'do one', coordinatorTaskId: 'coord-1' });
+    expect(mockMemoryForFirstPrompt).toHaveBeenCalledWith({
+      projectId: 'proj-1',
+      projectPath: '/tmp/project',
+      baseBranch: 'main',
+    });
+    const prompt = coordinator.getTask('task-1')?.initialPrompt ?? '';
+    expect(prompt.indexOf('do one')).toBeGreaterThan(-1);
+    expect(prompt.indexOf('do one')).toBeLessThan(prompt.indexOf('Tokens last 5 minutes.'));
+
+    setProjectWorktreeSettings('proj-1', { memoryInPrompts: false });
+    try {
+      mockMemoryForFirstPrompt.mockClear();
+      mockCreateBackendTask.mockResolvedValue({
+        id: 'task-2',
+        branch_name: 'task/two',
+        worktree_path: '/tmp/two',
+      });
+      await coordinator.createTask({ name: 'two', prompt: 'do two', coordinatorTaskId: 'coord-1' });
+      expect(mockMemoryForFirstPrompt).not.toHaveBeenCalled();
+      expect(coordinator.getTask('task-2')?.initialPrompt).not.toContain('Tokens last');
+    } finally {
+      setProjectWorktreeSettings('proj-1', {});
+    }
   });
 
   it('delivers prompts created through the MCP create_task handler', async () => {

@@ -1247,16 +1247,25 @@ export class DelegationService {
   private async deliverMessage(message: PeerMessage): Promise<void> {
     const { agentId, taskId, sessionInstanceId } = message.recipient;
     if (message.state !== 'waiting' || this.delivering.has(agentId)) return;
-    // Preserve FIFO even if two renderer requests arrive out of order.
+    const held = this.heldReason(message);
+    if (held) {
+      this.readyMessages.delete(message.deliveryId);
+      this.setWaitingReason(message, held);
+      return;
+    }
+    // Preserve FIFO even if two renderer requests arrive out of order. A held
+    // message keeps its place but does not block senders the hold does not cover.
     const first = [...this.messages.values()].find(
-      (entry) => entry.state === 'waiting' && entry.recipient.agentId === agentId,
+      (entry) =>
+        entry.state === 'waiting' &&
+        entry.recipient.agentId === agentId &&
+        this.heldReason(entry) === undefined,
     );
     if (first !== message) return;
     const coordinator = this.options.currentCoordinator();
-    const held = this.heldReason(message);
-    if (held || coordinator?.hasPendingPrompt(taskId)) {
+    if (coordinator?.hasPendingPrompt(taskId)) {
       this.readyMessages.delete(message.deliveryId);
-      this.setWaitingReason(message, held ?? 'Waiting for the task prompt to send first');
+      this.setWaitingReason(message, 'Waiting for the task prompt to send first');
       return;
     }
     const epoch = this.orchestrationEpoch;

@@ -140,3 +140,16 @@ it('goes back to the tasks', async () => {
   host.querySelector<HTMLButtonElement>('button[aria-label="Back to tasks"]')?.click();
   expect(store.libraryProjectId).toBeNull();
 });
+
+it('keeps keyboard focus on the tab that switched the view, and takes none otherwise', async () => {
+  await settle();
+  const memoryTab = host.querySelector<HTMLButtonElement>('#library-tab-memory');
+  memoryTab?.focus();
+  memoryTab?.click();
+  await settle();
+  expect(document.activeElement?.id).toBe('library-tab-memory');
+  expect(document.activeElement).not.toBe(memoryTab);
+  host.querySelector<HTMLButtonElement>('#library-tab-tasks')?.click();
+  await settle();
+  expect(document.activeElement?.id).not.toBe('library-tab-tasks');
+});

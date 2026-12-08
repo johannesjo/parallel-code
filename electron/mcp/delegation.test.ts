@@ -2314,6 +2314,7 @@ describe('project coordinator', () => {
   });
 
   it('stops only its own messages when the user holds them, leaving sub-tasks running', async () => {
+    vi.useFakeTimers();
     const lead = await coordinator();
     await register('owned', { createdByTaskId: coordinatorId });
     await register('peer');
@@ -2338,17 +2339,27 @@ describe('project coordinator', () => {
       messagesPaused: boolean;
     }>;
     expect(listed[0]?.messagesPaused).toBe(true);
-    // Another task's message still goes: the hold is not a pause.
+    // Another task's message still goes, past the held one: the hold is not a pause.
     const fromPeer = await send(peer, owned, 'from-peer');
-    await service.request({
-      action: 'deliverMessage',
-      deliveryId: fromPeer.deliveryId,
-      agentId: owned.agentId,
-      sessionInstanceId: owned.sessionInstanceId,
-    });
-    expect(
-      service.state('owned').messages.find((m) => m.deliveryId === fromPeer.deliveryId)?.reason,
-    ).not.toBe('Coordinator messages are stopped');
+    const deliverPeer = () =>
+      service.request({
+        action: 'deliverMessage',
+        deliveryId: fromPeer.deliveryId,
+        agentId: owned.agentId,
+        sessionInstanceId: owned.sessionInstanceId,
+      });
+    await deliverPeer();
+    await vi.advanceTimersByTimeAsync(1500);
+    await expect(deliverPeer()).resolves.toMatchObject({ state: 'delivered' });
+    expect(mocks.writePrompt).toHaveBeenCalledOnce();
+    expect(mocks.writePrompt.mock.calls[0]?.[1]).toContain('agent agent-peer in task peer');
+    expect(service.state('owned').messages).toEqual([
+      expect.objectContaining({
+        deliveryId: fromLead.deliveryId,
+        state: 'waiting',
+        reason: 'Coordinator messages are stopped',
+      }),
+    ]);
     expect(mocks.kill).not.toHaveBeenCalled();
   });
 

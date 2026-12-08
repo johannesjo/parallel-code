@@ -64,10 +64,19 @@ it('adds nothing when the project turned it off, for hidden agents, or when read
   expect(await memoryForFirstPrompt('kanban-agent-proj')).toBe('');
   setMemoryInPrompts('proj', false);
   expect(await memoryForFirstPrompt('task-1')).toBe('');
+  // Sub-tasks start in the main process, which needs the setting too.
+  expect(mockInvoke).toHaveBeenCalledWith(
+    IPC.SetProjectWorktreeSettings,
+    expect.objectContaining({ projectId: 'proj', memoryInPrompts: false }),
+  );
   setMemoryInPrompts('proj', true);
+  expect(mockInvoke).toHaveBeenLastCalledWith(
+    IPC.SetProjectWorktreeSettings,
+    expect.not.objectContaining({ memoryInPrompts: false }),
+  );
   mockInvoke.mockRejectedValueOnce(new Error('disk gone'));
   expect(await memoryForFirstPrompt('task-1')).toBe('');
-  expect(mockInvoke).toHaveBeenCalledTimes(1);
+  expect(mockInvoke.mock.calls.filter(([channel]) => channel === IPC.MemoryServed)).toHaveLength(1);
 });
 
 it('sends the first prompt without memory when the read does not answer in time', async () => {

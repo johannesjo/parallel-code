@@ -34,6 +34,8 @@ interface ImpactRequest {
 interface ImpactOutcome {
   base: string;
   checked: number;
+  /** Tasks on the same base past the limit, said so no line reads as all of them. */
+  unchecked: number;
   result: MergeImpactResult;
 }
 
@@ -45,9 +47,11 @@ async function checkImpact(key: string): Promise<ImpactOutcome> {
     : undefined;
   if (mainBranch) knownMainBranch.set(request.projectRoot, mainBranch);
   const base = request.base ?? mainBranch ?? '';
-  const sharing = onSameBase(request.candidates, base, mainBranch).slice(0, MAX_CANDIDATES);
+  const onBase = onSameBase(request.candidates, base, mainBranch);
+  const sharing = onBase.slice(0, MAX_CANDIDATES);
+  const unchecked = onBase.length - sharing.length;
   if (!base || !sharing.length) {
-    return { base, checked: 0, result: { status: 'ok', impacts: [] } };
+    return { base, checked: 0, unchecked: 0, result: { status: 'ok', impacts: [] } };
   }
   const result = await invoke<MergeImpactResult>(IPC.GetMergeImpact, {
     projectRoot: request.projectRoot,
@@ -60,8 +64,11 @@ async function checkImpact(key: string): Promise<ImpactOutcome> {
       worktreePath,
     })),
   });
-  return { base, checked: sharing.length, result };
+  return { base, checked: sharing.length, unchecked, result };
 }
+
+const notChecked = (count: number) =>
+  `${count} more open task${count === 1 ? ' was' : 's were'} not checked.`;
 
 const lineStyle = { 'min-height': '18px', 'line-height': '18px' };
 
@@ -140,32 +147,38 @@ export function MergeImpactLine(props: {
               <div style={muted}>
                 No conflicting files with the {done().checked} other open task
                 {done().checked === 1 ? '' : 's'} on {done().base}.
+                {done().unchecked ? ` ${notChecked(done().unchecked)}` : ''}
               </div>
             )}
           </Match>
           <Match when={loaded()}>
             {(done) => (
-              <For each={done().result.impacts}>
-                {(impact) => {
-                  const sentence = describeImpact(impact);
-                  const color =
-                    sentence.tone === 'conflict'
-                      ? theme.warning
-                      : sentence.tone === 'muted'
-                        ? theme.fgMuted
-                        : theme.fg;
-                  return (
-                    <div style={{ ...lineStyle, color }} title={impactTitle(impact)}>
-                      <Show when={sentence.tone === 'conflict'}>
-                        <AlertIcon size={13} style={{ 'vertical-align': '-2px' }} />{' '}
-                      </Show>
-                      {sentence.lead}
-                      <strong>{taskName(impact.taskId)}</strong>
-                      {sentence.tail}
-                    </div>
-                  );
-                }}
-              </For>
+              <>
+                <For each={done().result.impacts}>
+                  {(impact) => {
+                    const sentence = describeImpact(impact);
+                    const color =
+                      sentence.tone === 'conflict'
+                        ? theme.warning
+                        : sentence.tone === 'muted'
+                          ? theme.fgMuted
+                          : theme.fg;
+                    return (
+                      <div style={{ ...lineStyle, color }} title={impactTitle(impact)}>
+                        <Show when={sentence.tone === 'conflict'}>
+                          <AlertIcon size={13} style={{ 'vertical-align': '-2px' }} />{' '}
+                        </Show>
+                        {sentence.lead}
+                        <strong>{taskName(impact.taskId)}</strong>
+                        {sentence.tail}
+                      </div>
+                    );
+                  }}
+                </For>
+                <Show when={done().unchecked}>
+                  <div style={muted}>{notChecked(done().unchecked)}</div>
+                </Show>
+              </>
             )}
           </Match>
         </Switch>

@@ -178,10 +178,14 @@ function openScheduledTaskCount(projectId: string): number {
   return open + [...starting.values()].filter((id) => id === projectId).length;
 }
 
+/** The agent a schedule can start: known and not found missing on this machine. */
+export function installedAgent(agentId: string) {
+  return store.availableAgents.find((a) => a.id === agentId && a.available !== false);
+}
+
 /** Why a run cannot start now, or null. */
 function runBlocker(project: Project, schedule: ProjectSchedule): string | null {
-  if (!store.availableAgents.some((a) => a.id === schedule.agentId))
-    return 'Its agent is not installed.';
+  if (!installedAgent(schedule.agentId)) return 'Its agent is not installed.';
   if (starting.has(schedule.id)) return 'A run is already starting.';
   if (openScheduledTask(schedule.id)) return 'The previous run is still open.';
   if (openScheduledTaskCount(project.id) >= SCHEDULE_LIMITS.openTasksPerProject)
@@ -216,7 +220,7 @@ async function startRun(
     if (!slot) throw new Error(blocked);
     return null;
   }
-  const agentDef = store.availableAgents.find((a) => a.id === schedule.agentId);
+  const agentDef = installedAgent(schedule.agentId);
   if (!agentDef) return null;
   const previousRun = schedule.lastRunAt;
   // Set before the first await: the check above and this claim must not be split.
