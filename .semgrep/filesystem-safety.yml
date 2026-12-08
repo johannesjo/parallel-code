@@ -11,6 +11,7 @@ rules:
     paths:
       include:
         - '**/electron/mcp/**'
+        - '**/electron/projects/**'
         - '**/electron/ipc/register.ts'
         - '**/electron/ipc/mcp-runtime.ts'
       exclude:

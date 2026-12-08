@@ -1,4 +1,5 @@
 import { getLocalDateKey } from '../lib/date';
+import { scheduleFingerprint } from '../lib/schedules';
 import { produce, reconcile } from 'solid-js/store';
 import { createMindMap } from '../graph/model';
 import {
@@ -740,6 +741,116 @@ describe('completion report persistence', () => {
     for (const taskId of ['task-1', 'task-2']) {
       expect(saved.tasks[taskId].completion).toEqual(completion);
       expect(saved.tasks[taskId].reviewRevision).toBe(3);
+    }
+  });
+
+  it('keeps project schedules and the schedule that started a task across a restart', async () => {
+    const schedule = {
+      id: 'sched_0123abcd',
+      name: 'Nightly',
+      preset: { kind: 'daily', time: '02:00' },
+      prompt: 'Check the build',
+      agentId: 'claude',
+      skipPermissions: false,
+      closeIfUnchanged: true,
+      enabled: true,
+      activeSince: '2026-12-01T00:00:00.000Z',
+      confirmed: scheduleFingerprint({
+        prompt: 'Check the build',
+        agentId: 'claude',
+        skipPermissions: false,
+      }),
+    };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [
+          {
+            id: 'project-1',
+            name: 'Repo',
+            path: '/repo',
+            color: 'hsl(0, 70%, 75%)',
+            schedules: [schedule, { ...schedule, id: 'bad' }],
+          },
+        ],
+        taskOrder: ['task-1'],
+        collapsedTaskOrder: [],
+        tasks: { 'task-1': { ...persistedTask(agentDef()), scheduleId: 'sched_0123abcd' } },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    expect(store.projects[0].schedules).toEqual([schedule]);
+    expect(store.tasks['task-1'].scheduleId).toBe('sched_0123abcd');
+    await saveState();
+    const savedCall = [...mockInvoke.mock.calls]
+      .reverse()
+      .find(([channel]) => channel === IPC.SaveAppState);
+    const saved = JSON.parse(savedCall?.[1].json);
+    expect(saved.projects[0].schedules).toEqual([schedule]);
+    expect(saved.tasks['task-1'].scheduleId).toBe('sched_0123abcd');
+  });
+
+  it('registers a restored task without a malformed creator rather than not at all', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        taskOrder: ['task-1'],
+        tasks: { 'task-1': { ...persistedTask(agentDef()), createdByTaskId: '../not an id' } },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    const registered = mockInvoke.mock.calls.find(
+      ([channel, args]) =>
+        channel === IPC.DelegationRequest &&
+        (args as { action?: string } | undefined)?.action === 'register',
+    );
+    expect(registered?.[1]).toMatchObject({ task: { taskId: 'task-1' } });
+    expect(
+      (registered?.[1] as { task: { createdByTaskId?: string } }).task.createdByTaskId,
+    ).toBeUndefined();
+    expect(store.tasks['task-1'].createdByTaskId).toBeUndefined();
+  });
+
+  it('keeps who created a task across a restart, for active and collapsed tasks', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        taskOrder: ['task-1'],
+        collapsedTaskOrder: ['task-2'],
+        tasks: {
+          'task-1': {
+            ...persistedTask(agentDef()),
+            createdByTaskId: 'kanban-agent-project-1',
+            coordinatorMessagesHeld: true,
+          },
+          'task-2': {
+            ...persistedTask(agentDef()),
+            id: 'task-2',
+            collapsed: true,
+            createdByTaskId: 'kanban-agent-project-1',
+            coordinatorMessagesHeld: true,
+          },
+        },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    for (const taskId of ['task-1', 'task-2']) {
+      expect(store.tasks[taskId].createdByTaskId).toBe('kanban-agent-project-1');
+      expect(store.tasks[taskId].coordinatorMessagesHeld).toBe(true);
+    }
+    await saveState();
+    const savedCall = [...mockInvoke.mock.calls]
+      .reverse()
+      .find(([channel]) => channel === IPC.SaveAppState);
+    const saved = JSON.parse(savedCall?.[1].json);
+    for (const taskId of ['task-1', 'task-2']) {
+      expect(saved.tasks[taskId].createdByTaskId).toBe('kanban-agent-project-1');
+      expect(saved.tasks[taskId].coordinatorMessagesHeld).toBe(true);
     }
   });
 

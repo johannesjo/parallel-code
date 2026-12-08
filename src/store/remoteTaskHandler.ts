@@ -4,6 +4,7 @@
 // and reply with the resulting task id. See electron/ipc/register.ts for the
 // main-side bridge.
 
+import { listenForMemoryChanges, taskMemoryContext } from './memory';
 import { publishAgentTour } from './agent-tour';
 import { publishTaskConfidence } from './confidence';
 import { changeCardConfig, readCardConfig } from './card-config';
@@ -22,6 +23,7 @@ import { newTaskGitDefaults } from './task-git-defaults';
 import { changeTaskSuggestions } from './task-suggestions';
 import { offerVisualization } from './visualization-offers';
 import { requestFinish } from './finish-requests';
+import { createdTaskDetails } from './created-tasks';
 import { codeProjects, getProject, getProjectPath } from './projects';
 import {
   closeTask,
@@ -251,6 +253,9 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
       dockerImage: creator.dockerImage,
       // The user did not ask for this task directly, so it must not take focus.
       activate: false,
+      // Saved with the task: the creator's open-task cap and the project
+      // coordinator's follow-ups both survive a restart through it.
+      createdByTaskId: req.creatorTaskId,
       // Building the worktree takes a while; the user may pause creation meanwhile.
       launchGuard: async () => {
         await delegationRequest({ action: 'assertIndependentLaunch', launchId: req.launchId });
@@ -817,7 +822,41 @@ export function startRemoteTaskHandlers(): () => void {
       );
     },
   );
+  const offMemoryContext = window.electron.ipcRenderer.on(
+    IPC.MCP_MemoryContextRequest,
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const req = data as GetNotesRequest;
+      try {
+        reply(req.reqId, true, taskMemoryContext(req.taskId));
+      } catch (error) {
+        reply(req.reqId, false, undefined, errMessage(error));
+      }
+    },
+  );
+  const offCreatedTasks = window.electron.ipcRenderer.on(
+    IPC.MCP_CreatedTasksRequest,
+    (data: unknown) => {
+      if (!data || typeof data !== 'object') return;
+      const req = data as { reqId: string; coordinatorTaskId: unknown; taskIds: unknown };
+      try {
+        if (typeof req.coordinatorTaskId !== 'string' || !Array.isArray(req.taskIds))
+          throw new Error('Invalid created-tasks request');
+        const taskIds = (req.taskIds as unknown[]).filter(
+          (id): id is string => typeof id === 'string',
+        );
+        reply(req.reqId, true, createdTaskDetails(req.coordinatorTaskId, taskIds));
+      } catch (error) {
+        reply(req.reqId, false, undefined, errMessage(error));
+      }
+    },
+  );
+  // Changes made by agents, or by this window through the main process, reload open views.
+  const offMemoryChanged = listenForMemoryChanges();
   return () => {
+    offCreatedTasks();
+    offMemoryContext();
+    offMemoryChanged();
     offReadReasoning();
     offUpdateReasoning();
     offReadMap();

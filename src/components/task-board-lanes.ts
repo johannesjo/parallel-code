@@ -37,6 +37,10 @@ const LANE_TITLES: Record<BoardLaneId, string> = {
   snoozed: 'Snoozed & minimized',
 };
 
+export function boardLaneTitle(id: BoardLaneId): string {
+  return LANE_TITLES[id];
+}
+
 /** A task's state as the board shows it, with short pauses in work smoothed over.
  *  A closing task's agents are stopped on purpose, so their exit is no failure. */
 export function boardTaskState(task: Task): CardTaskState {

@@ -23,6 +23,7 @@ import {
   VISUALIZATION_TOOLS,
   FINISH_REQUEST_TOOLS,
   FINISH_REQUEST_INSTRUCTIONS,
+  MEMORY_TOOLS,
   TASK_SUGGESTION_INSTRUCTIONS,
   hasCanvasTools,
   APP_TASK_INSTRUCTIONS,
@@ -47,6 +48,7 @@ describe('selectTools — role-based tool list', () => {
       ...PR_DRAFT_TOOLS,
       ...TASK_SUGGESTION_TOOLS,
       ...VISUALIZATION_TOOLS,
+      ...MEMORY_TOOLS,
     ]);
     expect(tools.map((t: ToolDef) => t.name)).toStrictEqual([
       'land_self',
@@ -67,6 +69,8 @@ describe('selectTools — role-based tool list', () => {
       'suggest_task',
       'withdraw_task_suggestion',
       'visualization_save',
+      'memory_read',
+      'memory_propose',
     ]);
   });
 
@@ -184,7 +188,21 @@ it('ordinary canvas sessions advertise only map tools', () => {
     ...TASK_SUGGESTION_TOOLS,
     ...VISUALIZATION_TOOLS,
     ...FINISH_REQUEST_TOOLS,
+    ...MEMORY_TOOLS,
   ]);
+});
+
+it('offers memory to sessions of a project task, not to the GitHub page or document agents', () => {
+  const names = (taskId: string, coordinatorId = '') =>
+    selectTools(taskId, coordinatorId, true).map((tool) => tool.name);
+  expect(names('normal-task')).toEqual(expect.arrayContaining(['memory_read', 'memory_propose']));
+  // The Kanban agent plans the project's work, so it reads and proposes too.
+  expect(names('kanban-agent-p1')).toContain('memory_propose');
+  expect(names('gh-agent-p1')).not.toContain('memory_read');
+  expect(names('doc-agent-p1')).not.toContain('memory_read');
+  expect(MEMORY_TOOLS.find((tool) => tool.name === 'memory_propose')?.inputSchema.required).toEqual(
+    ['text', 'kind'],
+  );
 });
 
 it('offers task suggestions only to sessions with a task panel to show them on', () => {
@@ -299,6 +317,35 @@ it('gives a page agent only independent task creation and worktree import beside
   expect(sessionInstructions(capabilities)).toContain("relation 'independent'");
 });
 
+it('gives the project coordinator its created-task list and peer tools, nothing that merges', () => {
+  const capabilities = { profile: 'page' as const, canCreate: true, peers: true };
+  const names = selectTools('kanban-agent-p1', '', false, capabilities).map((tool) => tool.name);
+  expect(names).toEqual(
+    expect.arrayContaining([
+      'create_task',
+      'import_worktree',
+      'list_created_tasks',
+      'list_agent_sessions',
+      'get_agent_output',
+      'send_agent_prompt',
+      'wait_for_agent_prompt',
+      'memory_read',
+      'memory_propose',
+    ]),
+  );
+  for (const forbidden of ['merge_task', 'close_task', 'land_self', 'send_prompt', 'list_tasks'])
+    expect(names).not.toContain(forbidden);
+  expect(sessionInstructions(capabilities)).toContain('list_created_tasks');
+  expect(sessionInstructions({ ...capabilities, peers: false })).toContain(
+    'You cannot supervise, message or merge',
+  );
+  expect(
+    selectTools('kanban-agent-p1', '', false, { ...capabilities, peers: false }).map(
+      (tool) => tool.name,
+    ),
+  ).not.toContain('list_created_tasks');
+});
+
 it('explains the canvases to every session that advertises canvas tools', () => {
   expect(hasCanvasTools('normal-task', '', true)).toBe(true);
   expect(hasCanvasTools('task-abc', '')).toBe(true);
@@ -393,6 +440,7 @@ describe('session capability tool sets', () => {
   const suggestions = ['suggest_task', 'withdraw_task_suggestion', 'visualization_save'];
   // A top-level task asks the app to finish it; children integrate through their parent.
   const merge = ['request_finish'];
+  const memory = ['memory_read', 'memory_propose'];
   const supervision = [
     'list_tasks',
     'get_task_status',
@@ -416,6 +464,7 @@ describe('session capability tool sets', () => {
       ...finish,
       ...suggestions,
       ...merge,
+      ...memory,
       ...supervision,
     ]);
     expect(names('ordinary', true)).toEqual([
@@ -423,6 +472,7 @@ describe('session capability tool sets', () => {
       ...finish,
       ...suggestions,
       ...merge,
+      ...memory,
       'create_task',
       ...supervision,
       'import_worktree',
@@ -467,11 +517,13 @@ describe('session capability tool sets', () => {
       ...canvas,
       ...finish,
       ...suggestions,
+      ...memory,
       'signal_done',
     ]);
     expect(names('child-automatic', true)).toEqual([
       ...canvas,
       ...suggestions,
+      ...memory,
       'land_self',
       'signal_done',
     ]);
@@ -498,6 +550,7 @@ describe('session capability tool sets', () => {
       ...canvas,
       ...finish,
       ...suggestions,
+      ...memory,
       'signal_done',
       'list_agent_sessions',
       'get_agent_output',
@@ -562,6 +615,19 @@ describe('serverInstructions', () => {
     expect(text.startsWith(essential)).toBe(true);
     expect(essential.length).toBeLessThanOrEqual(CLIENT_LIMIT);
     expect(APP_TASK_INSTRUCTIONS).toContain('project page agent');
+  });
+
+  it("keeps the project coordinator's role and app guidance within the client limit", () => {
+    const sessionCapabilities = { profile: 'page' as const, canCreate: true, peers: true };
+    const text = serverInstructions({
+      taskId: 'kanban-agent-p1',
+      coordinatorId: '',
+      canvasOnly: false,
+      sessionCapabilities,
+    });
+    const essential = `${sessionInstructions(sessionCapabilities)}\n\n${APP_TASK_INSTRUCTIONS}`;
+    expect(text.startsWith(essential)).toBe(true);
+    expect(essential.length).toBeLessThanOrEqual(CLIENT_LIMIT);
   });
 
   it('leads with app guidance for sessions without capabilities', () => {

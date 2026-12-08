@@ -127,6 +127,7 @@ function structuralSnapshot(): string {
             maxConcurrentTasks: t.maxConcurrentTasks,
             delegationParent: t.delegationParent,
             delegationPaused: t.delegationPaused,
+            coordinatorMessagesHeld: t.coordinatorMessagesHeld,
             integrationPolicy: t.integrationPolicy,
             mcpConfigPath: t.mcpConfigPath,
             preambleFileExistedBefore: t.preambleFileExistedBefore,

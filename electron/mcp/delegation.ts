@@ -14,7 +14,11 @@ import {
   type CrossProjectReadAccess,
   type CrossProjectReadRequest,
 } from './cross-project-reads.js';
-import { isProjectPageAgentTaskId } from '../shared/project-page-agents.js';
+import {
+  coordinatorFollows,
+  isKanbanAgentTaskId,
+  isProjectPageAgentTaskId,
+} from '../shared/project-page-agents.js';
 import {
   getAgentPromptReadiness,
   stripAnsi,
@@ -23,6 +27,7 @@ import {
 import { canConfigureCanvasMcp } from './canvas-config.js';
 import { validateBranchName } from './validation.js';
 import { isSessionId } from '../shared/session-record.js';
+import type { CreatedTaskDetail } from '../shared/created-tasks.js';
 import {
   clampIndependentTasksPerCreator,
   DEFAULT_INDEPENDENT_TASKS_PER_CREATOR,
@@ -228,6 +233,11 @@ export class DelegationService {
       ) => Promise<{ taskId: string; resumedSessionId: string | null }>;
       /** Asks the user; resolves true to allow. Agents never wait on it. */
       confirmCrossProjectRead: (request: CrossProjectReadRequest) => Promise<boolean>;
+      /** Asks the renderer for lane, state and PR of tasks the coordinator follows. */
+      createdTaskDetails?: (request: {
+        coordinatorTaskId: string;
+        taskIds: string[];
+      }) => Promise<CreatedTaskDetail[]>;
     },
   ) {
     this.orchestrationEnabled = options.orchestrationEnabled ?? true;
@@ -291,6 +301,7 @@ export class DelegationService {
       throw new DelegationError('Invalid task isolation');
     text(input.projectRoot, 'projectRoot', 16_384);
     text(input.worktreePath, 'worktreePath', 16_384);
+    if (input.createdByTaskId !== undefined) id(input.createdByTaskId, 'createdByTaskId');
     if (!Array.isArray(input.agentArgs) || input.agentArgs.some((arg) => typeof arg !== 'string'))
       throw new DelegationError('Invalid agent arguments');
     if (typeof input.agentCommand !== 'string') throw new DelegationError('Invalid agent command');
@@ -334,10 +345,28 @@ export class DelegationService {
       worktreePath,
       parentTaskId,
       delegationPaused: previous?.delegationPaused ?? input.delegationPaused,
+      coordinatorMessagesHeld: previous?.coordinatorMessagesHeld ?? input.coordinatorMessagesHeld,
       delegationParent: previous?.delegationParent ?? input.delegationParent,
     };
     this.tasks.set(input.taskId, task);
+    if (task.createdByTaskId && !task.parentTaskId)
+      this.claimLaunch(task.createdByTaskId, task.taskId);
     if (task.delegationParent && !task.coordinatorMode) await this.options.prepareParent(task);
+  }
+
+  /**
+   * A created task registers before its launch resolves. Recording it on one of
+   * its creator's launches in flight keeps the cap from counting it twice, once
+   * as registered and once as in flight, in between.
+   */
+  private claimLaunch(creatorTaskId: string, taskId: string): void {
+    const prefix = `${creatorTaskId}:`;
+    let free: string | undefined;
+    for (const [key, created] of this.openIndependent) {
+      if (created === taskId) return;
+      if (free === undefined && created === undefined && key.startsWith(prefix)) free = key;
+    }
+    if (free !== undefined) this.openIndependent.set(free, taskId);
   }
 
   registerChild(child: CoordinatedTask): void {
@@ -349,12 +378,15 @@ export class DelegationService {
       branchName: child.branchName,
       worktreePath: child.worktreePath,
       parentTaskId: child.coordinatorTaskId,
+      // A sub-task belongs to its parent, not to whoever created the parent.
+      createdByTaskId: undefined,
       delegationParent: false,
       coordinatorMode: false,
       autoMergeChildren: false,
       autoSendChildUpdates: false,
       externalWorktree: false,
       delegationPaused: false,
+      coordinatorMessagesHeld: false,
       integrationPolicy: child.integrationPolicy,
     });
   }
@@ -362,9 +394,15 @@ export class DelegationService {
   capabilities(taskId: string): SessionCapabilities | undefined {
     const task = this.tasks.get(taskId);
     if (!task || task.closed || task.closing) return undefined;
+    // The Kanban agent is the project coordinator: it follows up on the tasks it created
+    // through peer tools, and canContact keeps it to those.
     if (isCheckoutCreator(task))
       return this.orchestrationEnabled
-        ? { profile: 'page', canCreate: true, peers: false }
+        ? {
+            profile: 'page',
+            canCreate: true,
+            peers: isPageAgent(task) && isKanbanAgentTaskId(task.taskId),
+          }
         : undefined;
     if (task.gitIsolation !== 'worktree') return undefined;
     if (!this.orchestrationEnabled && !task.parentTaskId) return undefined;
@@ -568,11 +606,10 @@ export class DelegationService {
         throw new DelegationError('Request ID reused with a different assignment');
       return previous.promise;
     }
-    const prefix = `${creatorTaskId}:`;
-    const open = [...this.openIndependent.keys()].filter((k) => k.startsWith(prefix));
-    if (open.length >= this.maxIndependentPerCreator)
+    const open = this.openCreatedBy(creatorTaskId);
+    if (open >= this.maxIndependentPerCreator)
       throw new DelegationError(
-        `Independent task limit reached: ${open.length} independent tasks created by this task are still open, and each task may keep ${this.maxIndependentPerCreator} open. Close or merge one of them in the sidebar, or raise the limit in Settings > Agents`,
+        `Independent task limit reached: ${open} independent tasks created by this task are still open, and each task may keep ${this.maxIndependentPerCreator} open. Close or merge one of them in the sidebar, or raise the limit in Settings > Agents`,
       );
     // Building the worktree can take a while; a pause or disable meanwhile must still
     // stop the agent from starting, as the child path's launch guard does.
@@ -586,6 +623,9 @@ export class DelegationService {
     const promise = this.options
       .createIndependent({ ...request, launchId })
       .then(({ taskId }) => {
+        // Another launch may have claimed this task when it registered; it is this one's.
+        for (const [other, created] of this.openIndependent)
+          if (other !== key && created === taskId) this.openIndependent.set(other, undefined);
         // A task closed before its launch resolved never comes back to free the slot.
         if (this.openIndependent.has(key) && !this.tasks.get(taskId)?.closed)
           this.openIndependent.set(key, taskId);
@@ -599,6 +639,65 @@ export class DelegationService {
       .finally(() => this.independentLaunches.delete(launchId));
     this.independentRequests.set(key, { payload, promise });
     return promise;
+  }
+
+  /**
+   * Open tasks counting against a creator's cap: registered tasks that record it as their
+   * creator, which survives a restart, plus launches in flight and created tasks not yet
+   * registered. Counted each time rather than rebuilt, so restore order cannot double-count.
+   */
+  private openCreatedBy(creatorTaskId: string): number {
+    let open = 0;
+    for (const task of this.tasks.values())
+      if (task.createdByTaskId === creatorTaskId && !task.parentTaskId && !task.closed) open++;
+    const prefix = `${creatorTaskId}:`;
+    for (const [key, created] of this.openIndependent) {
+      if (!key.startsWith(prefix)) continue;
+      // Registered with its creator recorded: already counted above.
+      if (created !== undefined && this.tasks.get(created)?.createdByTaskId === creatorTaskId)
+        continue;
+      open++;
+    }
+    return open;
+  }
+
+  /** The coordinator's view of what it started, from app state; it keeps none of its own. */
+  private async listCreatedTasks(caller: SessionCaller): Promise<unknown[]> {
+    const coordinator = this.requireTask(caller.taskId);
+    const followed = [...this.tasks.values()].filter(
+      (task) =>
+        !task.closed &&
+        !task.closing &&
+        !task.parentTaskId &&
+        task.projectId === coordinator.projectId &&
+        coordinatorFollows(coordinator.taskId, task),
+    );
+    if (!followed.length) return [];
+    const details = this.options.createdTaskDetails
+      ? await this.options.createdTaskDetails({
+          coordinatorTaskId: coordinator.taskId,
+          taskIds: followed.map((task) => task.taskId),
+        })
+      : [];
+    this.requireCaller(caller);
+    const sessions = this.options.sessions();
+    return followed.map((task) => {
+      const detail = details.find((d) => d.taskId === task.taskId);
+      return {
+        taskId: task.taskId,
+        name: detail?.name ?? task.name,
+        branchName: task.branchName,
+        lane: detail?.lane ?? 'unknown',
+        state: detail?.state ?? 'idle',
+        ...(detail?.prUrl && { prUrl: detail.prUrl }),
+        finishRequestPending: detail?.finishRequestPending ?? false,
+        // Paused delegation holds every message, the coordinator's included.
+        messagesPaused: task.delegationPaused === true || task.coordinatorMessagesHeld === true,
+        sessions: sessions
+          .filter((s) => s.taskId === task.taskId && !getAgentMeta(s.agentId)?.isShell)
+          .map((s) => ({ agentId: s.agentId, sessionInstanceId: s.sessionInstanceId })),
+      };
+    });
   }
 
   /** Brings a worktree back as a top-level task the user reviews, open to the same sessions
@@ -683,6 +782,8 @@ export class DelegationService {
     if (caller.capabilities.profile === 'page') {
       if (name === 'create_task' && params.relation === 'independent')
         return this.createIndependent(task.taskId, params, caller);
+      if (name === 'list_created_tasks' && caller.capabilities.peers)
+        return this.listCreatedTasks(caller);
       throw new DelegationError(
         "A session working in the project checkout can only create tasks with relation 'independent'",
         403,
@@ -817,11 +918,13 @@ export class DelegationService {
       sender.closing ||
       target.closing ||
       sender.projectId !== target.projectId ||
-      // Page agents are registered only to create independent tasks, not to talk to peers.
-      isPageAgent(sender) ||
+      // No peer reaches a page agent; it works in the checkout the user shares.
       isPageAgent(target)
     )
       return false;
+    // A page agent reaches only the tasks it follows as project coordinator. The user asked
+    // it to run that work, so the project's peer access setting is not needed.
+    if (isPageAgent(sender)) return coordinatorFollows(senderId, target) && !target.parentTaskId;
     if (sender.parentTaskId) return sender.parentTaskId === targetId;
     if (target.parentTaskId === senderId) return true;
     return !target.parentTaskId && this.policies.get(sender.projectId)?.allowPeerAccess === true;
@@ -1127,27 +1230,42 @@ export class DelegationService {
         (m) => m.state === 'waiting' || m.deliveryFailed || recentHandoffs.has(m),
       ),
       paused: this.tasks.get(taskId)?.delegationPaused === true,
+      coordinatorMessagesHeld: this.tasks.get(taskId)?.coordinatorMessagesHeld === true,
     };
+  }
+
+  /** Why a message must wait at its recipient, or undefined when it may go. */
+  private heldReason(message: PeerMessage): string | undefined {
+    const task = this.requireTask(message.recipient.taskId);
+    if (task.delegationPaused) return 'Delivery is paused';
+    if (task.coordinatorMessagesHeld && isKanbanAgentTaskId(message.sender.taskId))
+      return 'Coordinator messages are stopped';
+    return undefined;
   }
 
   /** The renderer grants a draft-free delivery opportunity; main owns identity and submission. */
   private async deliverMessage(message: PeerMessage): Promise<void> {
     const { agentId, taskId, sessionInstanceId } = message.recipient;
     if (message.state !== 'waiting' || this.delivering.has(agentId)) return;
-    // Preserve FIFO even if two renderer requests arrive out of order.
+    const held = this.heldReason(message);
+    if (held) {
+      this.readyMessages.delete(message.deliveryId);
+      this.setWaitingReason(message, held);
+      return;
+    }
+    // Preserve FIFO even if two renderer requests arrive out of order. A held
+    // message keeps its place but does not block senders the hold does not cover.
     const first = [...this.messages.values()].find(
-      (entry) => entry.state === 'waiting' && entry.recipient.agentId === agentId,
+      (entry) =>
+        entry.state === 'waiting' &&
+        entry.recipient.agentId === agentId &&
+        this.heldReason(entry) === undefined,
     );
     if (first !== message) return;
     const coordinator = this.options.currentCoordinator();
-    if (this.requireTask(taskId).delegationPaused || coordinator?.hasPendingPrompt(taskId)) {
+    if (coordinator?.hasPendingPrompt(taskId)) {
       this.readyMessages.delete(message.deliveryId);
-      this.setWaitingReason(
-        message,
-        this.requireTask(taskId).delegationPaused
-          ? 'Delivery is paused'
-          : 'Waiting for the task prompt to send first',
-      );
+      this.setWaitingReason(message, 'Waiting for the task prompt to send first');
       return;
     }
     const epoch = this.orchestrationEpoch;
@@ -1156,7 +1274,7 @@ export class DelegationService {
       this.expireMessages();
       if (
         message.state !== 'waiting' ||
-        this.requireTask(taskId).delegationPaused ||
+        this.heldReason(message) !== undefined ||
         !this.options
           .sessions()
           .some(
@@ -1325,6 +1443,15 @@ export class DelegationService {
         }
         this.emit(task.taskId);
         return { paused: request.paused };
+      }
+      case 'holdCoordinatorMessages': {
+        // Only the coordinator's messages wait: sub-tasks, launches and other messages go on.
+        const task = this.requireTask(id(request.taskId));
+        if (typeof request.held !== 'boolean') throw new DelegationError('Invalid hold state');
+        task.coordinatorMessagesHeld = request.held;
+        this.options.persist();
+        this.emit(task.taskId);
+        return { held: request.held };
       }
       case 'childLimit': {
         const task = this.requireTask(id(request.taskId));
@@ -1566,6 +1693,7 @@ export class DelegationService {
       }
       if (authority.delegationParent) task.delegationParent = true;
       task.delegationPaused = authority.delegationPaused;
+      task.coordinatorMessagesHeld = authority.coordinatorMessagesHeld;
       if (this.detached.has(taskId)) {
         for (const key of [
           'coordinatedBy',

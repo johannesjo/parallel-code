@@ -1,0 +1,95 @@
+// In-memory merges with `git merge-tree --write-tree`: which files two commits
+// would conflict in, without touching any worktree. A failed check reads as
+// "unknown", never as "no conflicts".
+
+import { exec } from './git-exec.js';
+
+export type MergeTreeResult =
+  | { kind: 'clean'; tree: string }
+  | { kind: 'conflicts'; tree: string; files: string[] }
+  | { kind: 'unknown'; reason: string };
+
+const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+// Untranslated messages; nothing else in the output is parsed as text.
+const GIT_ENV = { ...process.env, LC_ALL: 'C' };
+const MAX_OUTPUT = 16 * 1024 * 1024;
+
+/**
+ * Parses `merge-tree --write-tree --name-only -z` output: the tree's id, then
+ * one NUL-terminated name per conflicted file, then an empty field before the
+ * informational messages. Null when the output does not start with a tree id.
+ */
+export function parseMergeTreeOutput(stdout: string): { tree: string; files: string[] } | null {
+  const fields = stdout.split('\0');
+  const tree = fields[0]?.trim() ?? '';
+  if (!OID.test(tree)) return null;
+  const files: string[] = [];
+  for (let i = 1; i < fields.length && fields[i] !== ''; i++) {
+    if (!files.includes(fields[i])) files.push(fields[i]);
+  }
+  return { tree, files };
+}
+
+function failureReason(err: unknown): string {
+  if (typeof err !== 'object' || err === null) return String(err);
+  const { code, stderr } = err as { code?: unknown; stderr?: unknown };
+  const first = typeof stderr === 'string' ? stderr.trim().split('\n')[0] : '';
+  if (first) return first;
+  if (code === 'ENOENT') return 'git was not found';
+  if (typeof code === 'number') return `git exited with code ${code}`;
+  return err instanceof Error ? err.message : String(err);
+}
+
+/** The commit `ref` names, or null when it names none. */
+export async function resolveCommit(cwd: string, ref: string): Promise<string | null> {
+  try {
+    const { stdout } = await exec(
+      'git',
+      ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`],
+      { cwd, env: GIT_ENV },
+    );
+    const oid = stdout.trim();
+    return OID.test(oid) ? oid : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Merges two commits in memory. Both are resolved to commit ids first, so a
+ * missing ref reads as "unknown" with its name rather than as git's usage
+ * error. Exit code 1 with a parsable tree means conflicts; any other failure,
+ * including git older than 2.38 without `--write-tree`, means "unknown".
+ */
+export async function mergeTrees(
+  cwd: string,
+  ours: string,
+  theirs: string,
+): Promise<MergeTreeResult> {
+  const [oursId, theirsId] = await Promise.all([
+    resolveCommit(cwd, ours),
+    resolveCommit(cwd, theirs),
+  ]);
+  if (!oursId) return { kind: 'unknown', reason: `${ours} is not a commit` };
+  if (!theirsId) return { kind: 'unknown', reason: `${theirs} is not a commit` };
+
+  const args = ['merge-tree', '--write-tree', '--name-only', '-z', oursId, theirsId];
+  try {
+    const { stdout } = await exec('git', args, { cwd, env: GIT_ENV, maxBuffer: MAX_OUTPUT });
+    const parsed = parseMergeTreeOutput(stdout);
+    if (!parsed) return { kind: 'unknown', reason: 'unexpected output from git merge-tree' };
+    return { kind: 'clean', tree: parsed.tree };
+  } catch (err: unknown) {
+    const { code, stdout } = (typeof err === 'object' && err !== null ? err : {}) as {
+      code?: unknown;
+      stdout?: unknown;
+    };
+    if (code === 1 && typeof stdout === 'string') {
+      const parsed = parseMergeTreeOutput(stdout);
+      if (parsed && parsed.files.length > 0) {
+        return { kind: 'conflicts', tree: parsed.tree, files: parsed.files };
+      }
+    }
+    return { kind: 'unknown', reason: failureReason(err) };
+  }
+}

@@ -152,6 +152,12 @@ vi.mock('./superProductivity', () => ({
   fireSpCompletion: vi.fn(),
   onTaskRenamed: vi.fn(),
 }));
+vi.mock('./library', () => ({
+  armLibraryOutcome: vi.fn(),
+  fireLibrarySnapshot: vi.fn(),
+}));
+
+vi.mock('./memory', () => ({ memoryForFirstPrompt: vi.fn(async () => '') }));
 
 vi.stubGlobal('window', {
   electron: {
@@ -208,6 +214,8 @@ import {
   runState,
 } from './runs';
 import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
+import { armLibraryOutcome, fireLibrarySnapshot } from './library';
+import { memoryForFirstPrompt } from './memory';
 import { updateTaskBranch } from './task-branch';
 import { getCoordinatorChildren } from './sidebar-order';
 import { recordMergedLines, recordTaskMerged } from './completion';
@@ -2170,6 +2178,62 @@ describe('sendPrompt', () => {
     expect(mockTasks['task-1'].lastPrompt).toBe(prompt);
   });
 
+  it('appends project memory to the first prompt only as it is written', async () => {
+    const prompt = 'Fix the token refresh';
+    mockAgents['agent-1'] = { status: 'running' };
+    mockTasks['task-1'].agentIds = ['agent-1'];
+    mockTasks['task-1'].initialPrompt = prompt;
+    vi.mocked(memoryForFirstPrompt).mockResolvedValueOnce(
+      'Project notes\n- (fact) Tokens last 5 minutes.',
+    );
+
+    await sendPrompt('task-1', 'agent-1', prompt);
+
+    expect(memoryForFirstPrompt).toHaveBeenCalledWith('task-1');
+    const written = writePayloads().find((data) => data.includes(prompt)) ?? '';
+    expect(written.indexOf(prompt)).toBeLessThan(written.indexOf('Tokens last 5 minutes.'));
+    expect(mockTasks['task-1'].lastPrompt).toBe(prompt);
+    expect(JSON.stringify(mockTasks['task-1'].promptHistory)).not.toContain('Tokens last');
+
+    vi.mocked(memoryForFirstPrompt).mockClear();
+    await sendPrompt('task-1', 'agent-1', 'And add a test');
+    expect(memoryForFirstPrompt).not.toHaveBeenCalled();
+  });
+
+  it('appends project memory to a first prompt that was never queued', async () => {
+    mockAgents['agent-1'] = { status: 'running' };
+    mockAgents['agent-2'] = { status: 'running' };
+    mockTasks['task-1'].agentIds = ['agent-1', 'agent-2'];
+    // Created without a prompt, or from a dropped link: nothing was queued.
+    mockTasks['task-1'].initialPrompt = undefined;
+    vi.mocked(memoryForFirstPrompt).mockResolvedValue(
+      'Project notes\n- (fact) Tokens last 5 minutes.',
+    );
+
+    // A second pane's first prompt is not the task's first prompt.
+    await sendPrompt('task-1', 'agent-2', 'Review the plan');
+    expect(memoryForFirstPrompt).not.toHaveBeenCalled();
+    mockTasks['task-1'].promptHistory = undefined;
+    mockTasks['task-1'].lastPrompt = '';
+
+    await sendPrompt('task-1', 'agent-1', 'Fix the token refresh');
+    expect(memoryForFirstPrompt).toHaveBeenCalledOnce();
+    expect(writePayloads().find((data) => data.includes('Fix the token refresh'))).toContain(
+      'Tokens last 5 minutes.',
+    );
+    vi.mocked(memoryForFirstPrompt).mockReset();
+    vi.mocked(memoryForFirstPrompt).mockResolvedValue('');
+  });
+
+  it('appends project memory when the queued prompt was edited before sending', async () => {
+    mockAgents['agent-1'] = { status: 'running' };
+    mockTasks['task-1'].agentIds = ['agent-1'];
+    mockTasks['task-1'].initialPrompt = 'Fix the token refresh';
+
+    await sendPrompt('task-1', 'agent-1', 'Fix the token refresh and add a test');
+    expect(memoryForFirstPrompt).toHaveBeenCalledWith('task-1');
+  });
+
   it('routes chat prompts through app-server without writing into the hidden terminal', async () => {
     mockAgents = { 'agent-1': { status: 'running', def: { id: 'codex' } } };
     mockTasks['task-1'].agentIds = ['agent-1'];
@@ -2647,6 +2711,9 @@ describe('Super Productivity completion wiring', () => {
       linesRemoved: 2,
     });
     expect(fireSpCompletion).toHaveBeenCalledWith('task-1');
+    expect(armLibraryOutcome).toHaveBeenCalledWith('task-1', 'merged');
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('task-1');
+    expect(fireLibrarySnapshot).toHaveBeenCalledTimes(1);
   });
 
   it('removes a merged task even when unregistering its authority fails', async () => {
@@ -2775,6 +2842,7 @@ describe('Super Productivity completion wiring', () => {
     await mergeTask('task-1', { cleanup: false });
     expect(armSpCompletion).not.toHaveBeenCalled();
     expect(fireSpCompletion).not.toHaveBeenCalled();
+    expect(fireLibrarySnapshot).not.toHaveBeenCalled();
   });
 
   it('drops the agent’s finish request once a merge that keeps the task lands', async () => {
@@ -2795,6 +2863,10 @@ describe('Super Productivity completion wiring', () => {
     await closeTask('task-1');
     expect(armSpCompletion).not.toHaveBeenCalled();
     expect(fireSpCompletion).toHaveBeenCalledWith('task-1');
+    // The Library records every close, armed or not.
+    expect(armLibraryOutcome).not.toHaveBeenCalled();
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('task-1');
+    expect(fireLibrarySnapshot).toHaveBeenCalledTimes(1);
   });
 
   it('a subtask the coordinator closes or lands is completed', () => {
@@ -2814,6 +2886,10 @@ describe('Super Productivity completion wiring', () => {
     });
     expect(fireSpCompletion).toHaveBeenCalledWith('child-1');
     expect(fireSpCompletion).toHaveBeenCalledWith('child-2');
+    expect(armLibraryOutcome).toHaveBeenCalledWith('child-1', 'closed');
+    expect(armLibraryOutcome).toHaveBeenCalledWith('child-2', 'merged');
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('child-1');
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('child-2');
   });
 
   it('reports a failed teardown when the coordinator closes a subtask', () => {
@@ -2838,6 +2914,7 @@ describe('Super Productivity completion wiring', () => {
     };
     closedHandler({ taskId: 'child-3' });
     expect(armSpCompletion).toHaveBeenCalledWith('child-3', { kind: 'merged' });
+    expect(armLibraryOutcome).toHaveBeenCalledWith('child-3', 'merged');
   });
 
   it('a rename is passed on', () => {

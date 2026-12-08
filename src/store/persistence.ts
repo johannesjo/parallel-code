@@ -1,5 +1,6 @@
 import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktree-includes';
 import { sanitizeRunCommands } from '../lib/run-commands';
+import { restoreSchedules } from '../lib/schedules';
 import { isPortBase } from '../lib/task-ports';
 import { isClaudeSessionId } from '../lib/claude-session-url';
 import { parseCompletionRecord } from '../../electron/shared/completion-report';
@@ -508,6 +509,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     ...(collapsed ? { collapsed: true } : {}),
     delegationParent: task.delegationParent,
     delegationPaused: task.delegationPaused,
+    coordinatorMessagesHeld: task.coordinatorMessagesHeld,
     integrationPolicy: task.integrationPolicy,
     coordinatorMode: task.coordinatorMode,
     autoMergeChildren: task.autoMergeChildren,
@@ -515,6 +517,8 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     propagateSkipPermissions: task.propagateSkipPermissions,
     maxConcurrentTasks: task.maxConcurrentTasks,
     coordinatedBy: task.coordinatedBy,
+    createdByTaskId: task.createdByTaskId,
+    scheduleId: task.scheduleId,
     controlledBy: task.controlledBy,
     mcpConfigPath: task.mcpConfigPath,
     completion: task.completion,
@@ -919,6 +923,11 @@ function revealingDraft<T extends { promptDraft?: string }>(
   return restored.promptDraft?.trim() ? { ...restored, promptInputRevealed: true } : restored;
 }
 
+/** An id saved with a task that the main process checks again: kept only when well formed. */
+function restoredTaskRef(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : undefined;
+}
+
 export async function loadState(): Promise<void> {
   stateLoaded = false;
   const json = await invoke<string | null>(IPC.LoadAppState);
@@ -971,6 +980,7 @@ export async function loadState(): Promise<void> {
     p.tasksCollapsed = typeof p.tasksCollapsed === 'boolean' ? p.tasksCollapsed : undefined;
     p.quickEditSource = typeof p.quickEditSource === 'string' ? p.quickEditSource : undefined;
     p.evidenceChecks = parseProjectChecks(p.evidenceChecks);
+    p.schedules = restoreSchedules(p.schedules);
     p.agentEnv = sanitizeEnvVars(p.agentEnv);
     p.worktreeSetupScript = sanitizeWorktreeScript(p.worktreeSetupScript);
     p.worktreeTeardownScript = sanitizeWorktreeScript(p.worktreeTeardownScript);
@@ -1065,6 +1075,12 @@ export async function loadState(): Promise<void> {
     task.mcpConfigPath = undefined;
     task.integrationPolicy = undefined;
     task.delegationPaused = true;
+  }
+  // Cleaned before registering, as the store restore does: the main process
+  // refuses a malformed creator outright, which would cost the task its tools.
+  for (const task of Object.values(raw.tasks)) {
+    task.createdByTaskId = restoredTaskRef(task.createdByTaskId);
+    task.scheduleId = restoredTaskRef(task.scheduleId);
   }
   const authorityErrors = new Map<string, string>();
   const authorityTasks = Object.values(raw.tasks).sort(
@@ -1471,6 +1487,7 @@ export async function loadState(): Promise<void> {
           branchOfferDismissed: validBranch(pt.branchOfferDismissed),
           delegationParent: pt.delegationParent === true,
           delegationPaused: pt.delegationPaused === true,
+          coordinatorMessagesHeld: pt.coordinatorMessagesHeld === true,
           integrationPolicy:
             pt.integrationPolicy === 'review'
               ? 'review'
@@ -1483,6 +1500,8 @@ export async function loadState(): Promise<void> {
           propagateSkipPermissions: pt.propagateSkipPermissions,
           maxConcurrentTasks: restoredMaxConcurrentTasks(pt.maxConcurrentTasks),
           coordinatedBy: pt.coordinatedBy,
+          createdByTaskId: restoredTaskRef(pt.createdByTaskId),
+          scheduleId: restoredTaskRef(pt.scheduleId),
           controlledBy:
             pt.controlledBy ?? (pt.coordinatorMode || pt.coordinatedBy ? 'coordinator' : undefined),
           // Defer TerminalView spawn until StartMCPServer/hydrateTask complete —
@@ -1650,6 +1669,7 @@ export async function loadState(): Promise<void> {
           savedAgentDefs: agentDefs.length > 0 ? agentDefs : undefined,
           delegationParent: pt.delegationParent === true,
           delegationPaused: pt.delegationPaused === true,
+          coordinatorMessagesHeld: pt.coordinatorMessagesHeld === true,
           integrationPolicy:
             pt.integrationPolicy === 'review'
               ? 'review'
@@ -1662,6 +1682,8 @@ export async function loadState(): Promise<void> {
           propagateSkipPermissions: pt.propagateSkipPermissions,
           maxConcurrentTasks: restoredMaxConcurrentTasks(pt.maxConcurrentTasks),
           coordinatedBy: pt.coordinatedBy,
+          createdByTaskId: restoredTaskRef(pt.createdByTaskId),
+          scheduleId: restoredTaskRef(pt.scheduleId),
           controlledBy:
             pt.controlledBy ?? (pt.coordinatorMode || pt.coordinatedBy ? 'coordinator' : undefined),
           mcpStartupStatus:

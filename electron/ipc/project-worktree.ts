@@ -10,6 +10,8 @@ import { optionalWorktreeScript } from './worktree-scripts.js';
 interface WorktreeSettings {
   teardownScript?: string;
   includes?: { name: string; mode: 'symlink' | 'copy' }[];
+  /** Set only when the project turned project memory in first prompts off. */
+  memoryInPrompts?: false;
 }
 const settingsByProject = new Map<string, WorktreeSettings>();
 
@@ -31,14 +33,21 @@ function validIncludes(raw: unknown): WorktreeSettings['includes'] {
 /** Replaces the project's settings; missing values clear them. Throws on invalid input and keeps the old ones. */
 export function setProjectWorktreeSettings(
   projectId: string,
-  raw: { teardownScript?: unknown; includes?: unknown },
+  raw: { teardownScript?: unknown; includes?: unknown; memoryInPrompts?: unknown },
 ): void {
   const settings: WorktreeSettings = {
     teardownScript: optionalWorktreeScript(raw.teardownScript, 'teardownScript'),
     includes: validIncludes(raw.includes),
+    ...(raw.memoryInPrompts === false && { memoryInPrompts: false }),
   };
-  if (settings.teardownScript || settings.includes) settingsByProject.set(projectId, settings);
+  if (settings.teardownScript || settings.includes || settings.memoryInPrompts === false)
+    settingsByProject.set(projectId, settings);
   else settingsByProject.delete(projectId);
+}
+
+/** Whether a sub-task's first prompt carries the project's accepted memory; on unless turned off. */
+export function projectMemoryInPrompts(projectId: string): boolean {
+  return settingsByProject.get(projectId)?.memoryInPrompts !== false;
 }
 
 /** `deleteTask` options that run the project's teardown script, or none without one. */

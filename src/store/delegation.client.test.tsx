@@ -235,6 +235,20 @@ it('serializes queued messages per recipient and continues after readiness becom
   );
 });
 
+it('lets other senders past a coordinator message the user stopped', async () => {
+  const fromCoordinator = message('lead');
+  fromCoordinator.sender = { ...fromCoordinator.sender, taskId: 'kanban-agent-project' };
+  inbox([fromCoordinator, message('two')]);
+  setStore('tasks', task.id, 'coordinatorMessagesHeld', true);
+  vi.mocked(invoke).mockResolvedValue({ deliveryId: 'two', state: 'delivered' });
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(invoke).toHaveBeenCalledOnce();
+  expect(invoke).toHaveBeenCalledWith(
+    IPC.DelegationRequest,
+    expect.objectContaining({ deliveryId: 'two' }),
+  );
+});
+
 it('polls independent recipients without blocking each other', async () => {
   inbox([message('one', 'second'), message('two', 'first')]);
   vi.mocked(invoke).mockImplementation(async (_channel, args) => ({

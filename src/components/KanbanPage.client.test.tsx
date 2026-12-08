@@ -383,7 +383,7 @@ describe('KanbanPage', () => {
       expect.stringContaining('group: <theme>'),
     );
     expect(button('Themes').getAttribute('aria-pressed')).toBe('true');
-    expect(host.querySelector('aside[aria-label="Planning agent"]')).not.toBeNull();
+    expect(host.querySelector('aside[aria-label="Project chat"]')).not.toBeNull();
     // The view is kept per project across mounts; leave it as the other tests expect.
     button('Columns').click();
     button('Board').click();
@@ -562,7 +562,7 @@ describe('KanbanPage', () => {
       'kanban-agent-p1',
       expect.stringContaining('KANBAN.md'),
     );
-    expect(host.querySelector('aside[aria-label="Planning agent"]')).not.toBeNull();
+    expect(host.querySelector('aside[aria-label="Project chat"]')).not.toBeNull();
   });
 
   it('leaves an open new-task draft in place instead of opening the planner over it', async () => {
@@ -570,7 +570,7 @@ describe('KanbanPage', () => {
     await mount();
     button('Plan with agent').click();
     await settle();
-    expect(host.querySelector('aside[aria-label="Planning agent"]')).toBeNull();
+    expect(host.querySelector('aside[aria-label="Project chat"]')).toBeNull();
     expect(store.showNewTaskPanel).toBe(true);
     const { showNotification } = await import('../store/notification');
     expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('new task'));
@@ -591,12 +591,12 @@ describe('KanbanPage', () => {
     await mount();
     button('Plan with agent').click();
     await settle();
-    const pane = host.querySelector<HTMLElement>('aside[aria-label="Planning agent"]');
+    const pane = host.querySelector<HTMLElement>('aside[aria-label="Project chat"]');
     if (!pane) throw new Error('No planner');
     const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     pane.dispatchEvent(esc);
     await settle();
-    expect(host.querySelector('aside[aria-label="Planning agent"]')).toBeNull();
+    expect(host.querySelector('aside[aria-label="Project chat"]')).toBeNull();
     // Handled here, so the app's own Escape does not close the plan too.
     expect(esc.defaultPrevented).toBe(true);
     vi.unstubAllGlobals();

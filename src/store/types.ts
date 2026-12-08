@@ -1,5 +1,6 @@
 import type { PrBabysit } from '../lib/pr-babysit';
 import type { ProjectIconId } from '../lib/project-icon';
+import type { ProjectSchedule } from '../lib/schedules';
 import type { TeleportTarget } from '../lib/claude-session-url';
 import type {
   CompletionRecord,
@@ -205,6 +206,10 @@ export interface Project {
   documentModels?: Record<string, DocumentModelChoice[]>;
   /** Agent running in the workspace's interactive terminal. */
   documentTerminalAgentId?: string;
+  /** False: new tasks' first prompts leave out the project memory. Unset means on. */
+  memoryInPrompts?: boolean;
+  /** Recurring prompts that start a task. App state, for the same reason as `verifyCommand`. */
+  schedules?: ProjectSchedule[];
   /** Super Productivity project that tasks of this project are tracked in. */
   superProductivityProjectId?: string;
   /** Super Productivity task this project's tasks are created under while
@@ -444,6 +449,8 @@ export interface Task {
   interruptedPromptPaste?: { agentId: string; generation: number };
   delegationParent?: boolean;
   delegationPaused?: boolean;
+  /** Messages from the project coordinator wait; the task and its sub-tasks carry on. */
+  coordinatorMessagesHeld?: boolean;
   integrationPolicy?: IntegrationPolicy;
   autoMergeChildren?: boolean;
   autoSendChildUpdates?: boolean;
@@ -452,6 +459,12 @@ export interface Task {
   propagateSkipPermissions?: boolean;
   maxConcurrentTasks?: number;
   coordinatedBy?: string;
+  /** The task whose agent created this independent task: it counts against that
+   *  creator's cap, and the project coordinator (the Plan page's agent) follows up
+   *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
+  createdByTaskId?: string;
+  /** The project schedule that started this task; see src/store/schedules.ts. */
+  scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';
   automationWriteInFlight?: boolean;
   mcpConfigPath?: string;
@@ -586,6 +599,8 @@ export interface PersistedTask {
   branchOfferDismissed?: string;
   delegationParent?: boolean;
   delegationPaused?: boolean;
+  /** Messages from the project coordinator wait; the task and its sub-tasks carry on. */
+  coordinatorMessagesHeld?: boolean;
   integrationPolicy?: IntegrationPolicy;
   autoMergeChildren?: boolean;
   autoSendChildUpdates?: boolean;
@@ -594,6 +609,12 @@ export interface PersistedTask {
   propagateSkipPermissions?: boolean;
   maxConcurrentTasks?: number;
   coordinatedBy?: string;
+  /** The task whose agent created this independent task: it counts against that
+   *  creator's cap, and the project coordinator (the Plan page's agent) follows up
+   *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
+  createdByTaskId?: string;
+  /** The project schedule that started this task; see src/store/schedules.ts. */
+  scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';
   mcpConfigPath?: string;
   preambleFileExistedBefore?: boolean;
@@ -933,6 +954,8 @@ export interface AppStore {
   /** Persisted: start the remote (Connect Phone) server automatically on launch. */
   autoStartRemoteAccess: boolean;
   githubIssuesProjectId: string | null;
+  /** Project whose Library page covers the task area. */
+  libraryProjectId: string | null;
   /** Label the next issue browser session starts filtered by; consumed when the page opens. */
   githubIssuesLabel: string | null;
   /** Project whose Kanban board occupies the task area. */

@@ -11,6 +11,8 @@ import { CreatePrDialog } from './CreatePrDialog';
 import { createPrInOneClick, oneClickPrStep } from './one-click-pr';
 import { DiffViewerDialog } from './DiffViewerDialog';
 import { FeatureHint } from './FeatureHint';
+import { MergeImpactLine } from './MergeImpactLine';
+import { FinishMemoryProposals } from './FinishMemoryProposals';
 import { MergeReadinessPanel } from './MergeReadinessPanel';
 import { CreatePrEntry } from './CreatePrEntry';
 import { FinishPrSection, PrMergeRoute, PrSearchFailed } from './FinishPrSection';
@@ -29,6 +31,7 @@ import { PR_MERGE_ACTIONS, createFinishPr, taskPrUrl } from './pr-actions';
 import { createPushRun } from './push-run';
 import { backgroundVerifyEnabled, getProject, getTaskChecks } from '../store/store';
 import { markFeatureHintSeen } from '../store/onboarding';
+import { acceptProposals } from '../store/memory';
 import { showNotification } from '../store/notification';
 import { store } from '../store/core';
 import { canCaptureScreens, taskScreens } from '../store/task-screens';
@@ -77,6 +80,13 @@ const DRAFT_NOTE = 'Marks the draft ready for review first.';
  * Cancel, Push, Merge (or Close task), so a typed Tab sequence lands on the same
  * button however far loading has got; pushing does not exclude merging later.
  */
+/** The memory proposals ticked when the main action ran, and their project. */
+interface Remembered {
+  projectId: string;
+  ids: readonly string[];
+}
+const noneRemembered: Remembered = { projectId: '', ids: [] };
+
 export function FinishDialog(props: FinishDialogProps) {
   const merge = createMergeState(props);
   let readinessAnchor: HTMLDivElement | undefined;
@@ -172,6 +182,19 @@ export function FinishDialog(props: FinishDialogProps) {
   };
   // Not the local cleanup flag: that follows deleteBranchOnClose, which closeTask applies itself.
   const [closeAfterPrMerge, setCloseAfterPrMerge] = createSignal(true);
+  // Memory proposals the user ticked; accepted when the main action runs.
+  const [remember, setRemember] = createSignal<string[]>([]);
+  /**
+   * Accepts the ticked proposals. Called only once the work landed: memory about
+   * a merge that failed would describe code the base branch does not have.
+   */
+  const acceptRemembered = ({ projectId, ids }: Remembered) => {
+    if (!ids.length) return;
+    setRemember([]);
+    void acceptProposals(projectId, ids).catch((error: unknown) =>
+      showNotification(`Could not add to the project memory: ${errMessage(error)}`),
+    );
+  };
 
   // Tracks only `open`: reset reads `pushing`, and re-running when a push ends
   // would wipe the error it just reported.
@@ -182,6 +205,7 @@ export function FinishDialog(props: FinishDialogProps) {
         if (!open) return;
         push.reset();
         setCloseAfterPrMerge(true);
+        setRemember([]);
         setCreatePrOpen(props.initialCreatePr);
       },
     ),
@@ -291,20 +315,28 @@ export function FinishDialog(props: FinishDialogProps) {
     if (merge.hasBranchMismatch()) return "The worktree is not on this task's branch.";
     return undefined;
   };
-  const mergeAndClose = async () => {
-    if (await merge.merge()) props.onClose();
+  const mergeAndClose = async (remembered: Remembered = noneRemembered) => {
+    if (!(await merge.merge())) return;
+    acceptRemembered(remembered);
+    props.onClose();
   };
   /** `asIs` merges the PR without the unpushed commits, so the task stays open for them. */
-  const mergePr = async (asIs = false) => {
+  const mergePr = async (asIs = false, remembered: Remembered = noneRemembered) => {
     const number = pr.number();
     const mergedHead = pr.pr()?.headRefOid;
     const outcome = await pr.merge();
     if (outcome === 'failed') return;
     if (outcome === 'queued') {
-      showNotification(`Merge requested for PR #${number}; GitHub has not merged it yet.`);
+      const waiting = remembered.ids.length
+        ? ' The ticked memory entries wait in the Library.'
+        : '';
+      showNotification(
+        `Merge requested for PR #${number}; GitHub has not merged it yet.${waiting}`,
+      );
       props.onClose();
       return;
     }
+    acceptRemembered(remembered);
     showNotification(`Merged PR #${number}`, { tone: 'success' });
     if (!asIs && !merge.requiresSeparateClose() && closeAfterPrMerge()) {
       const { id, worktreePath, branchName, baseBranch } = props.task;
@@ -317,11 +349,14 @@ export function FinishDialog(props: FinishDialogProps) {
     void pr.refetch();
   };
   const confirm = () => {
+    // Read now: closing the dialog clears the ticks, and a merge's cleanup removes the task.
+    const remembered = { projectId: props.task.projectId, ids: remember() };
     if (landed()) {
+      acceptRemembered(remembered);
       props.onClose();
       props.onCloseTask();
-    } else if (pr.mode() === 'pr') void mergePr();
-    else void mergeAndClose();
+    } else if (pr.mode() === 'pr') void mergePr(false, remembered);
+    else void mergeAndClose(remembered);
   };
 
   // Judged from the dialog's own status: the panel's file list may not be mounted.
@@ -422,6 +457,19 @@ export function FinishDialog(props: FinishDialogProps) {
               onDone={() => props.onClose()}
               onDiffFileClick={props.onDiffFileClick}
             />
+            {/* Through a PR the merge lands on GitHub's copy of the PR's base. */}
+            <Show when={!landed()}>
+              <MergeImpactLine
+                task={props.task}
+                open={finishShown()}
+                base={
+                  pr.mode() === 'pr'
+                    ? (pr.pr()?.baseRefName ?? merge.targetBranch())
+                    : merge.targetBranch()
+                }
+                viaPullRequest={pr.mode() === 'pr'}
+              />
+            </Show>
             {/* A sub-task's own report is context for the review, so it starts folded. */}
             <Show when={props.task.coordinatedBy && props.task.completion}>
               <details style={{ 'margin-bottom': '20px', 'font-size': '13px' }}>
@@ -568,6 +616,13 @@ export function FinishDialog(props: FinishDialogProps) {
                 </CleanupOption>
               </div>
             </Show>
+            {/* Last before the push output: it arrives after a read, so nothing above moves. */}
+            <FinishMemoryProposals
+              task={props.task}
+              open={finishShown()}
+              selected={remember()}
+              onChange={setRemember}
+            />
             <Show when={push.pushing() || push.output() || push.error()}>
               <div style={{ 'margin-top': '12px' }}>
                 <PushSection run={push} />

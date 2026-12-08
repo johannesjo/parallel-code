@@ -90,6 +90,8 @@ import { isLandedTaskState } from './landing';
 import { cleanPasteText } from '../lib/paste-text';
 import { forgetAgentPublication } from './reasoning-activity';
 import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
+import { armLibraryOutcome, fireLibrarySnapshot } from './library';
+import { memoryForFirstPrompt } from './memory';
 
 export function createAgentRecord(args: {
   id: string;
@@ -348,6 +350,10 @@ export interface CreateTaskOptions {
   pullRequestNumber?: number;
   /** Claude web session to `--teleport` into on the agent's first launch. */
   teleport?: TeleportTarget;
+  /** The project-level agent creating it, which may then follow up on it. */
+  createdByTaskId?: string;
+  /** The project schedule starting this task. */
+  scheduleId?: string;
   skipPermissions?: boolean;
   dockerMode?: boolean;
   dockerSource?: DockerSource;
@@ -504,6 +510,8 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
     prUrl,
     autoMergeChildren: opts.autoMergeChildren,
     autoSendChildUpdates: opts.autoSendChildUpdates,
+    ...(opts.createdByTaskId && { createdByTaskId: opts.createdByTaskId }),
+    ...(opts.scheduleId && { scheduleId: opts.scheduleId }),
     propagateSkipPermissions:
       gitIsolation === 'worktree' ? (opts.propagateSkipPermissions ?? false) : undefined,
     maxConcurrentTasks: gitIsolation === 'worktree' ? effectiveMaxConcurrentTasks : undefined,
@@ -728,13 +736,16 @@ const RESTORED_AGENT_SPAWN_STAGGER_MS = 1_000;
 
 function removeTaskFromStore(taskId: string, agentIds: string[]): void {
   // Stop the plan file watcher (fs.FSWatcher + poll interval) on the backend.
-  // This is the single convergence point for all task removal paths (close,
-  // merge+cleanup, current-branch-mode close), so placing it here prevents leaks
-  // regardless of which path removed the task.  Idempotent if already stopped.
+  // Closes from the desktop and the phone, merges with cleanup and project
+  // removal all end here. The coordinator's closes, merges and lands of a
+  // sub-task do not: the MCP_TaskClosed handler removes those, and must repeat
+  // anything added here that every leaving task needs. Idempotent if already stopped.
   invoke(IPC.StopPlanWatcher, { taskId }).catch(console.error);
   // Same convergence point: a close/merge that armed a Super Productivity
   // completion sends it only now that the task is really gone.
   fireSpCompletion(taskId);
+  // Every task that leaves here gets a Library snapshot, read while it is still in the store.
+  fireLibrarySnapshot(taskId);
 
   // Clean up agent activity tracking (timers, buffers, decoders) before
   // the store entries are deleted — otherwise markAgentExited can't find
@@ -855,6 +866,7 @@ export async function mergeTask(
       linesAdded: mergeResult.lines_added,
       linesRemoved: mergeResult.lines_removed,
     });
+    armLibraryOutcome(taskId, 'merged');
     // From here the task always leaves the store; marking it closing keeps the
     // agents' kill exits from reading as failures in the meantime.
     setStore('tasks', taskId, 'closingStatus', 'closing');
@@ -1002,8 +1014,22 @@ export async function sendPrompt(
   const hasPromptedAgent = promptedAgentIds.includes(agentId);
   const isQueuedInitialPrompt =
     agentId === task?.agentIds[0] && task?.initialPrompt?.trim() === text.trim();
+  // The queued prompt, which a plan handoff queues again for a fresh session, or
+  // whatever reaches the first pane first: an edited, dropped or typed request.
+  const isFirstTaskPrompt =
+    isQueuedInitialPrompt ||
+    (!!task && agentId === task.agentIds[0] && promptHistoryOf(task).length === 0);
 
   let effectiveText = text;
+  // The task's first prompt carries the project memory after the request. Only the
+  // agent sees it: initialPrompt, the prompt history and the task name keep `text`.
+  if (isFirstTaskPrompt) {
+    const memory = await memoryForFirstPrompt(taskId);
+    options.signal?.throwIfAborted();
+    // The task may have closed, or its agent exited, while the memory was read.
+    assertTaskCanReceiveInput(taskId, agentId);
+    if (memory) effectiveText += `\n\n---\n${memory}`;
+  }
 
   if (isAgentChat(task, agentId)) {
     const withChatGuidance = !options.appPrompt && canvasGuidanceDue(agentId, text);
@@ -1675,6 +1701,11 @@ export function initMCPListeners(): () => void {
           : { kind: isLandedTaskState(task.landingState) ? 'merged' : 'closed' },
       );
       fireSpCompletion(taskId);
+      armLibraryOutcome(
+        taskId,
+        merged || isLandedTaskState(task.landingState) ? 'merged' : 'closed',
+      );
+      fireLibrarySnapshot(taskId);
 
       const agentIds = [...task.agentIds];
       for (const agentId of agentIds) {

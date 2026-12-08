@@ -1,4 +1,5 @@
 import { GitHubIssuesPage } from './components/GitHubIssuesPage';
+import { LibraryPage } from './components/LibraryPage';
 import { KanbanPage } from './components/KanbanPage';
 import { TaskBoard } from './components/TaskBoard';
 import { openBesideBoard } from './components/board/TaskStatus';
@@ -172,6 +173,7 @@ import { startAutoBabysitWatcher } from './store/pr-auto-babysit';
 import { restartApp, startUpdateSubscription } from './store/updates';
 import { isStaleBuildError } from './lib/stale-build';
 import { startRemoteTaskHandlers } from './store/remoteTaskHandler';
+import { startScheduleRunner } from './store/schedules';
 import { startRemoteStatusSync } from './store/remoteStatusSync';
 import { startAgentHookStatusListener } from './store/agentHookStatus';
 import { startAgentBackgroundWorkListener } from './store/agent-background-work';
@@ -686,6 +688,7 @@ function App() {
     const stopUpdateSubscription = startUpdateSubscription();
     const stopRemoteTaskHandlers = startRemoteTaskHandlers();
     const stopRemoteStatusSync = startRemoteStatusSync();
+    const stopScheduleRunner = startScheduleRunner();
 
     const handlePaste = (e: ClipboardEvent) => {
       if (store.showNewTaskPanel || store.showHelpDialog || store.showSettingsDialog) return;
@@ -957,6 +960,7 @@ function App() {
       stopUpdateSubscription();
       stopRemoteTaskHandlers();
       stopRemoteStatusSync();
+      stopScheduleRunner();
       stopAgentHookStatusListener();
       stopAgentBackgroundWorkListener();
       stopBackgroundChecks();
@@ -1162,6 +1166,7 @@ function App() {
             <TilingLayout />
           </div>
           <GitHubIssuesPage />
+          <LibraryPage />
         </main>
         <Show when={!bare()}>
           <UsageStatusBar />

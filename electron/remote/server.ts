@@ -52,7 +52,12 @@ import {
   parseConfidencePayload,
   type ConfidencePayload,
 } from '../shared/task-confidence.js';
-import { parseGitHubList, type GitHubCustomList } from '../shared/github-list.js';
+import {
+  isGitHubAgentTaskId,
+  parseGitHubList,
+  type GitHubCustomList,
+} from '../shared/github-list.js';
+import { DOCUMENT_AGENT_TASK_PREFIX } from '../shared/project-page-agents.js';
 import {
   CARD_PUBLISH_MAX_BYTES,
   parseCardPublishRequest,
@@ -83,6 +88,7 @@ import {
   type FinishRequestInput,
   type FinishRequestResult,
 } from '../shared/finish-request.js';
+import { MEMORY_LIMITS, parseMemoryProposal, type MemoryProposalInput } from '../shared/memory.js';
 import type {
   SessionCaller,
   SessionCapabilities,
@@ -469,6 +475,8 @@ type CanvasOps = Pick<
   | 'changeTaskSuggestions'
   | 'offerVisualization'
   | 'requestFinish'
+  | 'readMemory'
+  | 'proposeMemory'
 >;
 type CanvasRoute =
   | 'mindmaps'
@@ -483,7 +491,8 @@ type CanvasRoute =
   | 'github-lists'
   | 'task-suggestions'
   | 'visualizations'
-  | 'finish-requests';
+  | 'finish-requests'
+  | 'memory';
 /** A published tour inlines its own context; the shared parser caps it again. */
 const TOUR_MAX_BODY_BYTES = 256 * 1024;
 /** 100 items with full-length titles and reasons, plus JSON overhead. */
@@ -593,6 +602,19 @@ async function canvasRequest(
     if (!ops.requestFinish) throw httpError(503, 'Finish requests unavailable');
     const input = parseFinishRequest(await readJsonBody(req, FINISH_REQUEST_LIMITS.payloadBytes));
     return ops.requestFinish(taskId, input);
+  }
+  if (route === 'memory') {
+    // The GitHub page's agent and a document workspace's agent change no code in
+    // the project, so they have nothing to record about it.
+    if (isGitHubAgentTaskId(taskId) || taskId.startsWith(DOCUMENT_AGENT_TASK_PREFIX))
+      throw httpError(403, 'Project memory is for tasks that work on the code.');
+    if (req.method === 'GET') {
+      if (!ops.readMemory) throw httpError(503, 'Project memory unavailable');
+      return ops.readMemory(taskId);
+    }
+    if (!ops.proposeMemory) throw httpError(503, 'Project memory unavailable');
+    const input = parseMemoryProposal(await readJsonBody(req, MEMORY_LIMITS.payloadBytes));
+    return ops.proposeMemory(taskId, input);
   }
   if (route === 'github-lists') {
     if (req.method !== 'POST') throw httpError(405, 'Method not allowed');
@@ -1160,6 +1182,10 @@ export function startRemoteServer(opts: {
   /** Ask to finish the agent's own top-level task; the user merges from its card unless
    *  they approved merging, in the chat or on the card (renderer-backed). */
   requestFinish?: (taskId: string, input: FinishRequestInput) => Promise<FinishRequestResult>;
+  /** The active project memory the agent's task may see (renderer resolves the project). */
+  readMemory?: (taskId: string) => Promise<unknown>;
+  /** Propose a memory entry from the agent's task; the user reviews it in the app. */
+  proposeMemory?: (taskId: string, input: MemoryProposalInput) => Promise<unknown>;
   /** Show an issue list the agent ordered and grouped on its project's GitHub page. */
   publishGitHubList?: (taskId: string, list: GitHubCustomList) => Promise<unknown>;
   /** Read a task's notes (renderer-backed). */
@@ -1472,7 +1498,7 @@ export function startRemoteServer(opts: {
       };
 
       const mapMatch = url.pathname.match(
-        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests)\/([^/]+)$/,
+        /^\/api\/(mindmaps|reasoning|canvas|tours|confidence|cards|card-config|pr-drafts|finish-items|github-lists|task-suggestions|visualizations|finish-requests|memory)\/([^/]+)$/,
       );
       if (mapMatch) {
         const route = mapMatch[1] as CanvasRoute;

@@ -20,3 +20,15 @@ export function isKanbanAgentTaskId(id: string | null): boolean {
 export function isProjectPageAgentTaskId(id: string | null): boolean {
   return isGitHubAgentTaskId(id) || isKanbanAgentTaskId(id);
 }
+
+/**
+ * Whether the project coordinator (the Kanban page's agent) follows up on a task:
+ * in phase 1, the tasks it created. The one place that decides it, so a later
+ * handover changes only this.
+ */
+export function coordinatorFollows(
+  coordinatorTaskId: string,
+  task: { createdByTaskId?: string },
+): boolean {
+  return isKanbanAgentTaskId(coordinatorTaskId) && task.createdByTaskId === coordinatorTaskId;
+}

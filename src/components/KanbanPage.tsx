@@ -182,14 +182,14 @@ function KanbanLayout(props: { project: Project }) {
     id: 'agent',
     minSize: 280,
     defaultSize: 420,
-    resizeLabel: 'Resize planning agent pane',
+    resizeLabel: 'Resize Project chat pane',
     content: () => (
       <GitHubAgentPane
         project={props.project}
         agentPane={pane}
         taskId={agentTaskId}
-        label="Planning agent"
-        hint="Works in the project checkout and edits KANBAN.md directly; the board follows. Ask it to break a goal into cards."
+        label="Project chat"
+        hint="Works in the project checkout and edits KANBAN.md directly; the board follows. Ask it to break a goal into cards or start tasks; it can check on and message the tasks it starts."
       />
     ),
   };

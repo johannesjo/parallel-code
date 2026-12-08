@@ -17,7 +17,8 @@ import { buildTaskMcpConfig, buildTaskMcpLaunchArgs } from './mcp-config.js';
 import type { CoordinatorInternals } from './internals.js';
 import { INITIAL_PROMPT_READY_DELAY_MS } from './prompts.js';
 import { createTask as createBackendTask, deleteTask } from '../../ipc/tasks.js';
-import { projectWorktreeDirs } from '../../ipc/project-worktree.js';
+import { projectMemoryInPrompts, projectWorktreeDirs } from '../../ipc/project-worktree.js';
+import { memoryForFirstPrompt } from '../../projects/memory-service.js';
 import {
   getSkipPermissionsArgs,
   stripPermissionBypassArgs,
@@ -169,6 +170,12 @@ async function createTaskUnchecked(
   // branch, so results do not pile up on the coordinator's branch.
   const baseBranch = opts.baseBranch ?? (await getMainBranch(root));
   validateBranchName(baseBranch, 'baseBranch');
+  // The first prompt carries the project's accepted memory, as it does for tasks
+  // the renderer starts. Read while the worktree is made; it never rejects.
+  const memory =
+    opts.prompt && projectMemoryInPrompts(projId)
+      ? memoryForFirstPrompt({ projectId: projId, projectPath: root, baseBranch })
+      : Promise.resolve('');
 
   if (opts.snapshotCommit && !/^[a-f0-9]{40,64}$/i.test(opts.snapshotCommit)) {
     throw new Error('Invalid snapshot commit.');
@@ -199,6 +206,7 @@ async function createTaskUnchecked(
     startPoint,
     copyDirs,
   );
+  const memoryBlock = await memory;
 
   // Re-check after async gap — deregisterCoordinator may have run while we awaited.
   if (!c.coordinators.has(coordinatorId)) {
@@ -233,7 +241,9 @@ async function createTaskUnchecked(
     status: 'creating',
     exitCode: null,
     initialPrompt: opts.prompt
-      ? buildSubTaskPreamble(coordinatorState.verifyCommand, opts.integrationPolicy) + opts.prompt
+      ? buildSubTaskPreamble(coordinatorState.verifyCommand, opts.integrationPolicy) +
+        opts.prompt +
+        (memoryBlock ? `\n\n---\n${memoryBlock}` : '')
       : undefined,
     promptQueuedAt: opts.prompt ? Date.now() : undefined,
     dockerContainerName: c.coordinators.get(coordinatorId)?.dockerContainerName ?? null,

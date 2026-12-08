@@ -16,7 +16,7 @@ const routeTitle = (route: UpdateRoute, base: string) =>
       : 'Close the dialog and ask the agent to rebase';
 
 /**
- * Base moved on without conflicts: one quiet line with a single "Update branch"
+ * Base moved on without known conflicts: one quiet line with a single "Update branch"
  * action, its route (rebase, merge commit, agent) picked from the chevron.
  */
 export function BaseSyncLine(props: {
@@ -37,6 +37,8 @@ export function BaseSyncLine(props: {
   };
   // Undefined when unknown: then neither the "no overlap" note nor the overlap line shows.
   const overlapping = () => props.state.mergeStatus()?.overlapping_files;
+  // The check failed, so the absence of conflicts proves nothing; the reason is on hover.
+  const conflictsUnknown = () => props.state.mergeStatus()?.conflicts_unknown;
   const busy = () => props.state.syncing() !== null;
   const run = () => {
     const r = route();
@@ -62,8 +64,20 @@ export function BaseSyncLine(props: {
       >
         <div>
           {base()} has {props.aheadCount} new commit{props.aheadCount > 1 ? 's' : ''}
-          <Show when={overlapping()?.length === 0}>
-            <span style={{ color: theme.fgMuted }}> · no overlap</span>
+          <Show
+            when={conflictsUnknown()}
+            fallback={
+              <Show when={overlapping()?.length === 0}>
+                <span style={{ color: theme.fgMuted }}> · no overlap</span>
+              </Show>
+            }
+          >
+            {(reason) => (
+              <span style={{ color: theme.fgMuted }} title={reason()}>
+                {' '}
+                · conflicts not checked
+              </span>
+            )}
           </Show>
         </div>
         <div

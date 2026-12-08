@@ -13,6 +13,7 @@ import { duplicatesCards, mergeAppBoardEdits } from './kanban-board-merge.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { debug as logDebug } from '../log.js';
 import { exec, MAX_BUFFER } from './git-exec.js';
+import { mergeTrees } from './git-merge-tree.js';
 import { originBranchState } from './git-origin-branch.js';
 import {
   detectMainBranch,
@@ -37,34 +38,6 @@ import type {
 } from './shared-types.js';
 
 const STDERR_CAP = 4096; // cap for stderr buffers in spawned git processes
-
-function parseConflictPath(line: string): string | null {
-  const trimmed = line.trim();
-
-  // Format: "CONFLICT (...): Merge conflict in <path>"
-  const mergeConflictIdx = trimmed.indexOf('Merge conflict in ');
-  if (mergeConflictIdx !== -1) {
-    const p = trimmed.slice(mergeConflictIdx + 'Merge conflict in '.length).trim();
-    return p || null;
-  }
-
-  if (!trimmed.startsWith('CONFLICT')) return null;
-
-  // Format: "CONFLICT (...): path <marker>"
-  const parenClose = trimmed.indexOf('): ');
-  if (parenClose === -1) return null;
-  const afterParen = trimmed.slice(parenClose + 3);
-
-  const markers = [' deleted in ', ' modified in ', ' added in ', ' renamed in ', ' changed in '];
-  let cutoff = Infinity;
-  for (const m of markers) {
-    const idx = afterParen.indexOf(m);
-    if (idx !== -1 && idx < cutoff) cutoff = idx;
-  }
-
-  const candidate = (cutoff === Infinity ? afterParen : afterParen.slice(0, cutoff)).trim();
-  return candidate || null;
-}
 
 async function computeBranchDiffStats(
   projectRoot: string,
@@ -507,18 +480,10 @@ async function checkBaseStatus(worktreePath: string, baseBranch?: string): Promi
     return { main_ahead_count: 0, conflicting_files: [], base_branch: mainBranch };
   }
 
-  const conflictingFiles: string[] = [];
-  try {
-    await exec('git', ['merge-tree', '--write-tree', 'HEAD', mainBranch], { cwd: worktreePath });
-  } catch (e: unknown) {
-    // merge-tree prints its conflict messages to stdout, which Node keeps on
-    // the error rather than in its message.
-    const stdout = typeof e === 'object' && e !== null ? (e as { stdout?: unknown }).stdout : null;
-    const output = `${String(e)}\n${typeof stdout === 'string' ? stdout : ''}`;
-    for (const line of output.split('\n')) {
-      const p = parseConflictPath(line);
-      if (p) conflictingFiles.push(p);
-    }
+  const merged = await mergeTrees(worktreePath, 'HEAD', mainBranch);
+  const conflictingFiles = merged.kind === 'conflicts' ? merged.files : [];
+  if (merged.kind === 'unknown') {
+    logDebug('git', `merge-tree check failed in ${worktreePath}: ${merged.reason}`);
   }
 
   const uncommitted = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch)
@@ -527,6 +492,7 @@ async function checkBaseStatus(worktreePath: string, baseBranch?: string): Promi
   return {
     main_ahead_count: mainAheadCount,
     conflicting_files: conflictingFiles,
+    ...(merged.kind === 'unknown' && { conflicts_unknown: merged.reason }),
     base_branch: mainBranch,
     overlapping_files: await overlappingFiles(worktreePath, mainBranch, conflictingFiles),
     ...(uncommitted.length && { uncommitted_overlap: uncommitted }),

@@ -1,0 +1,155 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { render } from 'solid-js/web';
+import { produce } from 'solid-js/store';
+import { IPC } from '../../electron/ipc/channels';
+import type { LibraryIndexEntry, LibraryItem } from '../../electron/shared/library';
+import { setStore, store } from '../store/core';
+import { LibraryPage } from './LibraryPage';
+
+const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
+vi.mock('../lib/ipc', () => ({ invoke: mockInvoke, Channel: vi.fn() }));
+
+const entries: LibraryIndexEntry[] = [
+  {
+    id: '00000000-0000-4000-8000-000000000002',
+    taskId: 't2',
+    name: 'Offline cache',
+    outcome: 'merged',
+    closedAt: Date.UTC(2026, 10, 20),
+    agent: 'Claude Code',
+    prompts: ['Store sync data locally'],
+    summary: 'Sync works offline.',
+    has: { plan: false, tour: false, report: true, looseEnds: 1 },
+  },
+  {
+    id: '00000000-0000-4000-8000-000000000001',
+    taskId: 't1',
+    name: 'Fix auth',
+    outcome: 'closed',
+    closedAt: Date.UTC(2026, 10, 10),
+    prompts: ['Refresh tokens expire too early'],
+    has: { plan: false, tour: false, report: false, looseEnds: 0 },
+  },
+];
+
+function item(entry: LibraryIndexEntry): LibraryItem {
+  return {
+    id: entry.id,
+    taskId: entry.taskId,
+    name: entry.name,
+    outcome: entry.outcome,
+    closedAt: entry.closedAt,
+    recordedAt: entry.closedAt,
+    prompts: entry.prompts,
+    ...(entry.summary && { report: { summary: entry.summary } }),
+    ...(entry.has.looseEnds && { looseEnds: ['Add a metric'] }),
+  };
+}
+
+let host: HTMLDivElement;
+let dispose: () => void;
+
+async function settle(): Promise<void> {
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+beforeEach(() => {
+  mockInvoke.mockReset();
+  let listed = [...entries];
+  mockInvoke.mockImplementation((channel: string, args: { itemId?: string }) => {
+    if (channel === IPC.LibraryList) return Promise.resolve(listed);
+    if (channel === IPC.LibraryRead) {
+      const entry = listed.find((e) => e.id === args.itemId);
+      return Promise.resolve(entry ? item(entry) : null);
+    }
+    if (channel === IPC.LibraryDelete) {
+      listed = listed.filter((e) => e.id !== args.itemId);
+      return Promise.resolve(undefined);
+    }
+    return Promise.resolve(undefined);
+  });
+  setStore(
+    produce((s) => {
+      s.projects = [{ id: 'proj', name: 'Acme', path: '/repo', color: '#fff' }];
+      s.libraryProjectId = 'proj';
+    }),
+  );
+  host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(() => <LibraryPage />, host);
+});
+
+afterEach(() => {
+  dispose();
+  host.remove();
+  setStore('libraryProjectId', null);
+});
+
+const rows = () => [...host.querySelectorAll('.library-list li > button')];
+
+it('lists finished tasks newest first and shows the first one', async () => {
+  await settle();
+
+  expect(rows().map((row) => row.querySelector('b')?.textContent)).toEqual([
+    'Offline cache',
+    'Fix auth',
+  ]);
+  expect(host.querySelector('.library-title small')?.textContent).toBe('2 finished tasks');
+  expect(host.querySelector('#library-item-title')?.textContent).toBe('Offline cache');
+  expect(host.textContent).toContain('Sync works offline.');
+  expect(host.textContent).toContain('Add a metric');
+});
+
+it('searches prompts, not only names', async () => {
+  await settle();
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]');
+  if (!search) throw new Error('no search field');
+  search.value = 'tokens';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+
+  expect(rows().map((row) => row.querySelector('b')?.textContent)).toEqual(['Fix auth']);
+  expect(host.querySelector('#library-item-title')?.textContent).toBe('Fix auth');
+
+  search.value = 'nothing like this';
+  search.dispatchEvent(new Event('input', { bubbles: true }));
+  await settle();
+  expect(host.textContent).toContain('Nothing matches.');
+});
+
+it('deletes an entry only after a second confirmation', async () => {
+  await settle();
+  const button = (label: string) =>
+    [...host.querySelectorAll<HTMLButtonElement>('.library-actions button')].find(
+      (b) => b.textContent === label,
+    );
+  button('Delete…')?.click();
+  expect(mockInvoke).not.toHaveBeenCalledWith(IPC.LibraryDelete, expect.anything());
+  button('Delete')?.click();
+  await settle();
+
+  expect(mockInvoke).toHaveBeenCalledWith(IPC.LibraryDelete, {
+    projectId: 'proj',
+    itemId: entries[0].id,
+  });
+  expect(rows().map((row) => row.querySelector('b')?.textContent)).toEqual(['Fix auth']);
+});
+
+it('goes back to the tasks', async () => {
+  await settle();
+  host.querySelector<HTMLButtonElement>('button[aria-label="Back to tasks"]')?.click();
+  expect(store.libraryProjectId).toBeNull();
+});
+
+it('keeps keyboard focus on the tab that switched the view, and takes none otherwise', async () => {
+  await settle();
+  const memoryTab = host.querySelector<HTMLButtonElement>('#library-tab-memory');
+  memoryTab?.focus();
+  memoryTab?.click();
+  await settle();
+  expect(document.activeElement?.id).toBe('library-tab-memory');
+  expect(document.activeElement).not.toBe(memoryTab);
+  host.querySelector<HTMLButtonElement>('#library-tab-tasks')?.click();
+  await settle();
+  expect(document.activeElement?.id).not.toBe('library-tab-tasks');
+});

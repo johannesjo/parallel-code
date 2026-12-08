@@ -24,6 +24,7 @@ import {
 } from '../store/delegation';
 import type { Task } from '../store/types';
 import { getCoordinatorChildren } from '../store/sidebar-order';
+import { isKanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { CheckIcon, CloseIcon, CommentIcon, CopyIcon, PlayIcon, StopIcon, SyncIcon } from './icons';
 
 export function DelegationPanel(props: {
@@ -76,15 +77,23 @@ export function DelegationPanel(props: {
     onCleanup(() => clearInterval(id));
   });
   const waitingReason = (message: PeerMessage) =>
-    peerDeliveryBlocker(message, state() ?? { paused: false }, nowMs()) ??
+    peerDeliveryBlocker(
+      message,
+      state() ?? { paused: false, coordinatorMessagesHeld: false },
+      nowMs(),
+    ) ??
     message.reason ??
     'Waiting for the recipient to be ready';
   const failures = () => state()?.messages.filter((m) => m.deliveryFailed) ?? [];
+  // Started by the project coordinator, which may message it until the user stops that.
+  const followed = () => isKanbanAgentTaskId(props.task.createdByTaskId ?? null);
+  const paused = () => props.task.delegationPaused === true || state()?.paused === true;
+  const held = () =>
+    props.task.coordinatorMessagesHeld === true || state()?.coordinatorMessagesHeld === true;
   const coordinating = () =>
     props.task.delegationParent ||
     props.task.coordinatorMode ||
-    props.task.delegationPaused ||
-    state()?.paused ||
+    paused() ||
     children().length > 0 ||
     attempts().length > 0;
   createEffect(() => {
@@ -175,6 +184,7 @@ export function DelegationPanel(props: {
     <Show
       when={
         coordinating() ||
+        followed() ||
         props.task.coordinatedBy ||
         props.task.stagedNotification ||
         messages().length > 0 ||
@@ -219,6 +229,34 @@ export function DelegationPanel(props: {
             </div>
           )}
         </For>
+        <Show when={followed()}>
+          <details class="delegation-coordinator">
+            <summary>Project chat{held() ? ' · Messages stopped' : ''}</summary>
+            <div style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
+              <span>
+                {held()
+                  ? 'Project chat started this task; its messages are held until you allow them.'
+                  : 'Project chat started this task and may send it follow-up messages.'}
+              </span>
+              <button
+                class="btn-with-icon"
+                disabled={busy()}
+                onClick={() => {
+                  const taskId = props.task.id;
+                  const next = !held();
+                  void act(() =>
+                    delegationRequest({ action: 'holdCoordinatorMessages', taskId, held: next }),
+                  );
+                }}
+              >
+                <Show when={held()} fallback={<StopIcon size={12} />}>
+                  <PlayIcon size={12} />
+                </Show>
+                {held() ? 'Allow coordinator messages' : 'Stop coordinator messages'}
+              </button>
+            </div>
+          </details>
+        </Show>
         <Show when={coordinating()}>
           <details>
             <summary>

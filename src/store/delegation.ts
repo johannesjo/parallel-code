@@ -12,7 +12,7 @@ import { invoke } from '../lib/ipc';
 import { warn as logWarn } from '../lib/log';
 import { store, setStore } from './core';
 import { isLandedTaskState } from './landing';
-import { isHiddenAgentTaskId } from '../documents/task-id';
+import { isHiddenAgentTaskId, isKanbanAgentTaskId } from '../documents/task-id';
 import type { AgentDef } from '../ipc/types';
 import type { PersistedTask, Project, Task } from './types';
 
@@ -51,12 +51,14 @@ export function taskAuthorityInput(
     branchName: task.branchName,
     gitIsolation: task.gitIsolation,
     parentTaskId: task.coordinatedBy,
+    createdByTaskId: task.createdByTaskId,
     coordinatorMode: task.coordinatorMode,
     autoMergeChildren: task.autoMergeChildren,
     autoSendChildUpdates: task.autoSendChildUpdates,
     externalWorktree: task.externalWorktree,
     integrationPolicy: task.integrationPolicy,
     delegationPaused: task.delegationPaused,
+    coordinatorMessagesHeld: task.coordinatorMessagesHeld,
     delegationParent: task.delegationParent,
     agentCommand: agent?.command ?? '',
     agentArgs: agent?.args ?? [],
@@ -100,6 +102,12 @@ export function applyDelegationChange(change: DelegationChanged): void {
     if (!store.tasks[change.taskId]) return;
     setDelegationStates(change.taskId, reconcile(change.state));
     setStore('tasks', change.taskId, 'delegationPaused', change.state.paused);
+    setStore(
+      'tasks',
+      change.taskId,
+      'coordinatorMessagesHeld',
+      change.state.coordinatorMessagesHeld === true,
+    );
     if (change.state.attempts.length > 0)
       setStore('tasks', change.taskId, 'delegationParent', true);
   } else {
@@ -197,7 +205,7 @@ const peerDeliveriesInFlight = new Set<string>();
  */
 export function peerDeliveryBlocker(
   message: PeerMessage,
-  state: Pick<DelegationState, 'paused'>,
+  state: Pick<DelegationState, 'paused' | 'coordinatorMessagesHeld'>,
   now = Date.now(),
 ): string | null {
   const { taskId, agentId, sessionInstanceId } = message.recipient;
@@ -222,9 +230,22 @@ export function peerDeliveryBlocker(
   )
     return 'Task is closing';
   if (task.delegationPaused || state.paused) return 'Delivery is paused';
+  if (coordinatorMessageHeld(message, state)) return 'Coordinator messages are stopped';
   if (task.controlledBy === 'human' && message.origin !== 'user')
     return 'You are controlling this task';
   return composerInputBlocker(task, checkComposerDraft, now);
+}
+
+/** Whether the user stopped the coordinator's messages to this message's recipient. */
+function coordinatorMessageHeld(
+  message: PeerMessage,
+  state: Pick<DelegationState, 'coordinatorMessagesHeld'>,
+): boolean {
+  return (
+    (store.tasks[message.recipient.taskId]?.coordinatorMessagesHeld === true ||
+      state.coordinatorMessagesHeld === true) &&
+    isKanbanAgentTaskId(message.sender.taskId)
+  );
 }
 
 /**
@@ -267,6 +288,8 @@ export function startPeerMessageDelivery(onDelivered: (message: PeerMessage) => 
         if (message.state !== 'waiting') continue;
         const { taskId, agentId, sessionInstanceId } = message.recipient;
         if (recipients.has(agentId)) continue;
+        // A held coordinator message keeps its place without blocking other senders.
+        if (coordinatorMessageHeld(message, state)) continue;
         recipients.add(agentId);
         const agent = store.agents[agentId];
         if (peerDeliveriesInFlight.has(agentId) || !agent || peerDeliveryBlocker(message, state))

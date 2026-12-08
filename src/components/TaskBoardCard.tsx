@@ -96,6 +96,9 @@ function CardMeta(props: { task: Task; since: number | undefined; waiting: boole
     <div class="task-board-meta">
       <BoardProjectLabel projectId={props.task.projectId} />
       <span class="task-board-agent">{agentName(props.task)}</span>
+      <Show when={props.task.scheduleId}>
+        <span class="task-board-agent">Scheduled</span>
+      </Show>
       <Show when={props.since}>
         {(since) => (
           // The card's "Needs input" row already says it waits; the age says how long.

@@ -12,6 +12,7 @@ import type { GitHubCustomList } from '../shared/github-list.js';
 import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
 import type { VisualizationOffer, VisualizationOfferResult } from '../shared/visualization.js';
 import type { FinishRequestInput, FinishRequestResult } from '../shared/finish-request.js';
+import type { MemoryProposalInput } from '../shared/memory.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
 import { randomUUID } from 'crypto';
@@ -289,6 +290,14 @@ export class MCPClient {
     list: GitHubCustomList,
   ): Promise<{ ok: true; name: string }> {
     return this.taskOwnerRequest('POST', `/api/github-lists/${encodeURIComponent(taskId)}`, list);
+  }
+
+  async readMemory(taskId: string): Promise<unknown> {
+    return this.taskOwnerRequest('GET', `/api/memory/${encodeURIComponent(taskId)}`);
+  }
+
+  async proposeMemory(taskId: string, input: MemoryProposalInput): Promise<unknown> {
+    return this.taskOwnerRequest('POST', `/api/memory/${encodeURIComponent(taskId)}`, input);
   }
 
   async signalDone(taskId: string, input: SignalDoneInput): Promise<SignalDoneResult> {

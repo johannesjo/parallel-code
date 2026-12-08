@@ -286,6 +286,8 @@ it('creates an agent-requested independent task with the creator agent and sandb
     skipPermissions: false,
   });
   expect(sibling?.coordinatedBy).toBeUndefined();
+  // Saved with the task, so the creator's cap and follow-ups survive a restart.
+  expect(sibling?.createdByTaskId).toBe('task');
   expect(store.agents[sibling?.agentIds[0] ?? '']?.def).toMatchObject({ id: 'codex' });
   expect(store.activeTaskId).toBe('task');
 

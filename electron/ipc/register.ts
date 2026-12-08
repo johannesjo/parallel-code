@@ -171,6 +171,7 @@ import {
   getCommitChangedFiles,
   getCommitDiffs,
 } from './git.js';
+import { getMergeImpact } from './git-merge-impact.js';
 import {
   findNestedRepos,
   getAllFileDiffsWithNested,
@@ -227,6 +228,9 @@ import {
   validatePath,
 } from './validate.js';
 import { registerDocumentHandlers } from '../documents/register.js';
+import { registerProjectDataHandlers } from '../projects/register.js';
+import { createAgentMemoryOps } from '../projects/memory-agent.js';
+import { parseCreatedTaskDetails } from '../shared/created-tasks.js';
 import { registerVoiceHandlers } from '../voice/register.js';
 import { registerSuperProductivityHandlers } from '../super-productivity/register.js';
 import { registerGitHubHandlers } from '../github/register.js';
@@ -406,6 +410,9 @@ export async function openExternalHttpUrl(
 
 const validateBranchName = sharedValidateBranchName;
 
+/** Other open tasks one merge-impact check compares; each costs two in-memory merges. */
+const MAX_MERGE_IMPACT_CANDIDATES = 30;
+
 type IpcArgs = Record<string, unknown>;
 
 function absolutePathArg(args: IpcArgs, key: string): string {
@@ -530,6 +537,9 @@ function createThrottledForwarder(
  * git-exclude a generated file must not block coordinator startup.
  */
 export function registerAllHandlers(win: BrowserWindow): void {
+  const notifyMemoryChanged = (projectId: string) => {
+    if (!win.isDestroyed()) win.webContents.send(IPC.MemoryChanged, { projectId });
+  };
   const notify = windowNotifier(win);
   ipcMain.handle(IPC.AgentHookSnapshot, () => getAgentActivitySnapshot());
   ipcMain.handle(IPC.AgentChat, async (_event, args: Record<string, unknown>) => {
@@ -677,6 +687,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
       callRenderer<{ taskId: string; resumedSessionId: string | null }>(
         IPC.MCP_ImportWorktreeRequest,
         { ...request },
+      ),
+    createdTaskDetails: async (request) =>
+      parseCreatedTaskDetails(
+        await callRenderer<unknown>(IPC.MCP_CreatedTasksRequest, { ...request }),
+        request.taskIds,
       ),
     confirmCrossProjectRead: async (request) => {
       if (win.isDestroyed()) throw new Error('Desktop app is not available');
@@ -1180,6 +1195,40 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const worktreePath = worktreePathArg(args);
     const projectRoot = args.projectRoot ? projectRootArg(args) : undefined;
     return checkMergeStatus(worktreePath, optionalBaseBranch(args), projectRoot);
+  });
+  ipcMain.handle(IPC.GetMergeImpact, (_e, args) => {
+    const projectRoot = projectRootArg(args);
+    const branch = branchNameArg(args);
+    const base = validateBranchName(args.baseBranch, 'baseBranch');
+    assertOptionalBoolean(args.viaPullRequest, 'viaPullRequest');
+    if (!Array.isArray(args.candidates)) throw new Error('candidates must be an array');
+    if (args.candidates.length > MAX_MERGE_IMPACT_CANDIDATES) {
+      throw new Error(`candidates has more than ${MAX_MERGE_IMPACT_CANDIDATES} entries`);
+    }
+    const candidates = (args.candidates as unknown[]).map((raw, i) => {
+      if (!raw || typeof raw !== 'object') throw new Error(`candidates[${i}] must be an object`);
+      const candidate = raw as IpcArgs;
+      assertString(candidate.taskId, `candidates[${i}].taskId`);
+      const worktreePath = optionalWorktreePath(candidate);
+      // One unusual branch name, which git may accept, leaves only that task unchecked.
+      try {
+        const branch = validateBranchName(candidate.branch, `candidates[${i}].branch`);
+        return { taskId: candidate.taskId, branch, worktreePath };
+      } catch {
+        return {
+          taskId: candidate.taskId,
+          branch: '',
+          unusable: 'its branch name could not be used',
+        };
+      }
+    });
+    return getMergeImpact({
+      projectRoot,
+      branch,
+      base,
+      viaPullRequest: args.viaPullRequest === true,
+      candidates,
+    });
   });
   ipcMain.handle(IPC.MergeTask, async (_e, args) => {
     const projectRoot = projectRootArg(args);
@@ -1738,6 +1787,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.ListCodexModels, () => listCodexModels());
 
   registerDocumentHandlers(win);
+  registerProjectDataHandlers(notifyMemoryChanged);
   registerVoiceHandlers(win);
   registerSuperProductivityHandlers();
   registerGitHubHandlers();
@@ -2060,7 +2110,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
     },
   );
 
+  const agentMemory = createAgentMemoryOps({
+    root: getUserDataDir,
+    resolveTask: (taskId) => callRenderer<unknown>(IPC.MCP_MemoryContextRequest, { taskId }),
+    onChanged: notifyMemoryChanged,
+  });
   const mobileTaskBridge = {
+    readMemory: agentMemory.readMemory,
+    proposeMemory: agentMemory.proposeMemory,
     readReasoning: (taskId: string) =>
       callRenderer<ReasoningDocument>(IPC.MCP_ReadReasoningRequest, { taskId }),
     updateReasoning: (taskId: string, update: ReasoningUpdate) =>

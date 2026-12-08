@@ -264,6 +264,7 @@ describe('delegation authority and creation', () => {
       attempts: [],
       messages: [],
       paused: true,
+      coordinatorMessagesHeld: false,
     });
     service.unregister('parent');
     await expect(service.request({ action: 'state', taskId: 'parent' })).rejects.toThrow(
@@ -2223,5 +2224,289 @@ describe('cross-project reads', () => {
       'unavailable',
     );
     expect(confirmCrossProjectRead).not.toHaveBeenCalled();
+  });
+});
+
+describe('project coordinator', () => {
+  const coordinatorId = 'kanban-agent-project';
+
+  async function coordinator(): Promise<SessionCaller> {
+    await register(coordinatorId, { gitIsolation: 'none', worktreePath: '/repo', branchName: '' });
+    const capabilities = service.capabilities(coordinatorId);
+    if (!capabilities) throw new Error('missing capabilities');
+    const caller: SessionCaller = {
+      taskId: coordinatorId,
+      agentId: 'agent-coordinator',
+      sessionInstanceId: 'instance-coordinator',
+      capabilities,
+    };
+    sessions.push(caller);
+    return caller;
+  }
+
+  it('gives only the Kanban agent peer tools', async () => {
+    await coordinator();
+    await register('gh-agent-project', {
+      gitIsolation: 'none',
+      worktreePath: '/repo',
+      branchName: '',
+    });
+    expect(service.capabilities(coordinatorId)).toEqual({
+      profile: 'page',
+      canCreate: true,
+      peers: true,
+    });
+    expect(service.capabilities('gh-agent-project')?.peers).toBe(false);
+  });
+
+  it('reaches the tasks it created and nothing else, without peer access', async () => {
+    const lead = await coordinator();
+    await register('owned', { createdByTaskId: coordinatorId });
+    await register('other');
+    await register('github-owned', { createdByTaskId: 'gh-agent-project' });
+    await register('foreign', {
+      projectId: 'elsewhere',
+      projectRoot: '/elsewhere',
+      createdByTaskId: coordinatorId,
+    });
+    const owned = session('owned'),
+      other = session('other'),
+      githubOwned = session('github-owned'),
+      foreign = session('foreign');
+    policy(false);
+
+    const listed = (await service.callTool(lead, 'list_agent_sessions', {})) as Array<{
+      taskId: string;
+    }>;
+    expect(listed.map((peer) => peer.taskId)).toEqual(['owned']);
+    await expect(send(lead, owned)).resolves.toMatchObject({ state: 'waiting' });
+    await expect(
+      service.callTool(lead, 'get_agent_output', {
+        agentId: owned.agentId,
+        sessionInstanceId: owned.sessionInstanceId,
+      }),
+    ).resolves.toMatchObject({ output: 'Hello peer' });
+    for (const target of [other, githubOwned, foreign])
+      await expect(send(lead, target, `to-${target.taskId}`)).rejects.toThrow('scope');
+
+    // Following is one way: no task reaches the coordinator, even with peer access on.
+    policy(true);
+    await expect(send(owned, lead, 'back')).rejects.toThrow('scope');
+  });
+
+  it('holds its messages to a task the user paused', async () => {
+    const lead = await coordinator();
+    await register('owned', { createdByTaskId: coordinatorId });
+    const owned = session('owned');
+    await service.request({ action: 'pause', taskId: 'owned', paused: true });
+    const receipt = await send(lead, owned);
+    await service.request({
+      action: 'deliverMessage',
+      deliveryId: receipt.deliveryId,
+      agentId: owned.agentId,
+      sessionInstanceId: owned.sessionInstanceId,
+    });
+    expect(mocks.writePrompt).not.toHaveBeenCalled();
+    expect(service.state('owned').messages[0]).toMatchObject({
+      state: 'waiting',
+      reason: 'Delivery is paused',
+    });
+  });
+
+  it('stops only its own messages when the user holds them, leaving sub-tasks running', async () => {
+    vi.useFakeTimers();
+    const lead = await coordinator();
+    await register('owned', { createdByTaskId: coordinatorId });
+    await register('peer');
+    const owned = session('owned');
+    const peer = session('peer');
+    policy(true);
+    await service.request({ action: 'holdCoordinatorMessages', taskId: 'owned', held: true });
+    expect(service.state('owned')).toMatchObject({ paused: false, coordinatorMessagesHeld: true });
+
+    const fromLead = await send(lead, owned);
+    await service.request({
+      action: 'deliverMessage',
+      deliveryId: fromLead.deliveryId,
+      agentId: owned.agentId,
+      sessionInstanceId: owned.sessionInstanceId,
+    });
+    expect(service.state('owned').messages[0]).toMatchObject({
+      state: 'waiting',
+      reason: 'Coordinator messages are stopped',
+    });
+    const listed = (await service.callTool(lead, 'list_created_tasks', {})) as Array<{
+      messagesPaused: boolean;
+    }>;
+    expect(listed[0]?.messagesPaused).toBe(true);
+    // Another task's message still goes, past the held one: the hold is not a pause.
+    const fromPeer = await send(peer, owned, 'from-peer');
+    const deliverPeer = () =>
+      service.request({
+        action: 'deliverMessage',
+        deliveryId: fromPeer.deliveryId,
+        agentId: owned.agentId,
+        sessionInstanceId: owned.sessionInstanceId,
+      });
+    await deliverPeer();
+    await vi.advanceTimersByTimeAsync(1500);
+    await expect(deliverPeer()).resolves.toMatchObject({ state: 'delivered' });
+    expect(mocks.writePrompt).toHaveBeenCalledOnce();
+    expect(mocks.writePrompt.mock.calls[0]?.[1]).toContain('agent agent-peer in task peer');
+    expect(service.state('owned').messages).toEqual([
+      expect.objectContaining({
+        deliveryId: fromLead.deliveryId,
+        state: 'waiting',
+        reason: 'Coordinator messages are stopped',
+      }),
+    ]);
+    expect(mocks.kill).not.toHaveBeenCalled();
+  });
+
+  it('cannot merge, close or land tasks', async () => {
+    const lead = await coordinator();
+    await register('owned', { createdByTaskId: coordinatorId });
+    for (const name of ['merge_task', 'close_task', 'land_self', 'send_prompt'])
+      await expect(service.callTool(lead, name, { taskId: 'owned' })).rejects.toMatchObject({
+        statusCode: 403,
+      });
+    expect(core.landSelf).not.toHaveBeenCalled();
+  });
+
+  it('keeps its open-task cap across a restore, counting each task once', async () => {
+    const lead = await coordinator();
+    service.setMaxIndependentPerCreator(3);
+    // Restored after a restart: nothing in memory says the coordinator created them.
+    await register('restored-1', { createdByTaskId: coordinatorId });
+    await register('restored-2', { createdByTaskId: coordinatorId });
+    createIndependent.mockImplementation(async () => {
+      // The renderer registers the new task before the launch answers.
+      await register('fresh', { createdByTaskId: coordinatorId });
+      return { taskId: 'fresh' };
+    });
+    const create = (requestId: string) =>
+      service.callTool(lead, 'create_task', {
+        requestId,
+        relation: 'independent',
+        name: 'Task',
+        prompt: 'Do it',
+      });
+    await expect(create('r1')).resolves.toMatchObject({ taskId: 'fresh' });
+    await expect(create('r2')).rejects.toThrow('3 independent tasks created by this task');
+    service.unregister('restored-1');
+    createIndependent.mockResolvedValueOnce({ taskId: 'later' });
+    await expect(create('r3')).resolves.toMatchObject({ taskId: 'later' });
+  });
+
+  it('counts and lists only the tasks it created, not their sub-tasks', async () => {
+    const lead = await coordinator();
+    service.setMaxIndependentPerCreator(2);
+    await register('owned', { createdByTaskId: coordinatorId });
+    service.registerChild({ ...childRecord(), id: 'sub-1', coordinatorTaskId: 'owned' });
+    service.registerChild({ ...childRecord(), id: 'sub-2', coordinatorTaskId: 'owned' });
+    expect(service.getTask('sub-1')?.createdByTaskId).toBeUndefined();
+    session('owned');
+    session('sub-1');
+
+    const listed = (await service.callTool(lead, 'list_created_tasks', {})) as Array<{
+      taskId: string;
+    }>;
+    expect(listed.map((task) => task.taskId)).toEqual(['owned']);
+    createIndependent.mockResolvedValueOnce({ taskId: 'second' });
+    await expect(
+      service.callTool(lead, 'create_task', {
+        requestId: 'r1',
+        relation: 'independent',
+        name: 'Task',
+        prompt: 'Do it',
+      }),
+    ).resolves.toMatchObject({ taskId: 'second' });
+  });
+
+  it('counts a task once while it registers before its launch answers', async () => {
+    const lead = await coordinator();
+    service.setMaxIndependentPerCreator(2);
+    let finish: (() => void) | undefined;
+    createIndependent.mockImplementationOnce(async () => {
+      await register('first', { createdByTaskId: coordinatorId });
+      await new Promise<void>((resolve) => (finish = resolve));
+      return { taskId: 'first' };
+    });
+    const create = (requestId: string) =>
+      service.callTool(lead, 'create_task', {
+        requestId,
+        relation: 'independent',
+        name: 'Task',
+        prompt: 'Do it',
+      });
+    const first = create('r1');
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    // Registered, launch not answered yet: one open task, so a second one fits.
+    createIndependent.mockResolvedValueOnce({ taskId: 'second' });
+    await expect(create('r2')).resolves.toMatchObject({ taskId: 'second' });
+    finish?.();
+    await expect(first).resolves.toMatchObject({ taskId: 'first' });
+    await expect(create('r3')).rejects.toThrow('2 independent tasks created by this task');
+  });
+
+  it('lists what it created from app state, with the sessions to reach them', async () => {
+    const createdTaskDetails = vi.fn(async ({ taskIds }: { taskIds: string[] }) =>
+      taskIds.map((taskId) => ({
+        taskId,
+        name: `Name of ${taskId}`,
+        lane: 'In pull request',
+        state: 'idle' as const,
+        prUrl: 'https://github.com/acme/app/pull/7',
+        finishRequestPending: true,
+      })),
+    );
+    service = new DelegationService({
+      coordinator: async () => core as unknown as Coordinator,
+      currentCoordinator: () => core as unknown as Coordinator,
+      prepareParent,
+      sessions: () => sessions,
+      changed,
+      persist,
+      createIndependent,
+      importWorktree,
+      confirmCrossProjectRead,
+      createdTaskDetails,
+    });
+    const lead = await coordinator();
+    await register('owned', { createdByTaskId: coordinatorId });
+    await register('other');
+    session('owned');
+    session('other');
+    await service.request({ action: 'pause', taskId: 'owned', paused: true });
+
+    await expect(service.callTool(lead, 'list_created_tasks', {})).resolves.toEqual([
+      {
+        taskId: 'owned',
+        name: 'Name of owned',
+        branchName: 'feature',
+        lane: 'In pull request',
+        state: 'idle',
+        prUrl: 'https://github.com/acme/app/pull/7',
+        finishRequestPending: true,
+        messagesPaused: true,
+        sessions: [{ agentId: 'agent-owned', sessionInstanceId: 'instance-owned' }],
+      },
+    ]);
+    expect(createdTaskDetails).toHaveBeenCalledWith({
+      coordinatorTaskId: coordinatorId,
+      taskIds: ['owned'],
+    });
+
+    // Not for an ordinary task, nor for a page agent without peer tools.
+    await expect(
+      service.callTool(session('other', 'second'), 'list_created_tasks', {}),
+    ).rejects.toThrow();
+    await expect(
+      service.callTool(
+        { ...lead, capabilities: { ...lead.capabilities, peers: false } },
+        'list_created_tasks',
+        {},
+      ),
+    ).rejects.toMatchObject({ statusCode: 403 });
   });
 });

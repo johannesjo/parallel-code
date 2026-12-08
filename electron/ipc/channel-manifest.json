@@ -282,5 +282,19 @@
   "VoiceCancelDownload": "voice_cancel_download",
   "VoiceRemove": "voice_remove",
   "VoiceSpeak": "voice_speak",
-  "VoiceTranscribe": "voice_transcribe"
+  "VoiceTranscribe": "voice_transcribe",
+  "LibraryRecordSnapshot": "library_record_snapshot",
+  "LibraryList": "library_list",
+  "LibraryRead": "library_read",
+  "LibraryDelete": "library_delete",
+  "ProjectDataCount": "project_data_count",
+  "ProjectDataDelete": "project_data_delete",
+  "ProjectDataReattach": "project_data_reattach",
+  "GetMergeImpact": "get_merge_impact",
+  "MemoryRead": "memory_read",
+  "MemoryServed": "memory_served",
+  "MemoryChange": "memory_change",
+  "MemoryChanged": "memory_changed",
+  "MCP_MemoryContextRequest": "mcp_memory_context_request",
+  "MCP_CreatedTasksRequest": "mcp_created_tasks_request"
 }

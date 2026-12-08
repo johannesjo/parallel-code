@@ -287,6 +287,20 @@ const ALLOWED_CHANNELS = new Set([
   'voice_remove',
   'voice_speak',
   'voice_transcribe',
+  'library_record_snapshot',
+  'library_list',
+  'library_read',
+  'library_delete',
+  'project_data_count',
+  'project_data_delete',
+  'project_data_reattach',
+  'get_merge_impact',
+  'memory_read',
+  'memory_served',
+  'memory_change',
+  'memory_changed',
+  'mcp_memory_context_request',
+  'mcp_created_tasks_request',
 ]);
 
 function isAllowedChannel(channel) {
