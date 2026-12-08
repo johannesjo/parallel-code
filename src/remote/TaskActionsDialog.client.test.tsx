@@ -1,7 +1,7 @@
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TaskActionsDialog } from './TaskActionsDialog';
-import { closeTask, mergeTask, type ReadinessCheck } from './api';
+import { closeTask, fetchMergeReadiness, mergeTask, type ReadinessCheck } from './api';
 
 // The dialog is driven entirely by the readiness resource; hand it a fixed
 // payload so the rows below render deterministically.
@@ -122,6 +122,18 @@ describe('TaskActionsDialog as Finish', () => {
     const { done, button } = mount(true);
     button('Close task…')?.click();
     expect(closeTask).not.toHaveBeenCalled();
+    button('Close task')?.click();
+    await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
+    expect(closeTask).toHaveBeenCalledWith('task-1', false);
+  });
+
+  it('still closes the task when the readiness check fails', async () => {
+    vi.mocked(closeTask).mockClear();
+    vi.mocked(fetchMergeReadiness).mockRejectedValueOnce(new Error('offline'));
+    const { host, done, button } = mount(true);
+    await vi.waitFor(() => expect(host.textContent).toContain('Could not check merge readiness.'));
+    expect(button('Merge')?.disabled).toBe(true);
+    button('Close task…')?.click();
     button('Close task')?.click();
     await vi.waitFor(() => expect(done).toHaveBeenCalledOnce());
     expect(closeTask).toHaveBeenCalledWith('task-1', false);

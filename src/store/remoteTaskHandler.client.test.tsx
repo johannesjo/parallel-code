@@ -586,6 +586,36 @@ it('closes a clean task without forcing', async () => {
   expect(vi.mocked(invoke)).toHaveBeenCalledWith(IPC.DeleteTask, expect.anything());
 });
 
+it('checks the task branch the way the desktop Close Task dialog does', async () => {
+  setStore('tasks', 'task', 'baseBranch', 'develop');
+  vi.mocked(invoke).mockImplementation(async (channel: string) =>
+    channel === IPC.GetWorktreeStatus
+      ? {
+          has_uncommitted_changes: false,
+          // Only a merge commit: the diff base sees nothing, the branch history does.
+          has_committed_changes: false,
+          has_commits_ahead: true,
+          base_branch: 'develop',
+        }
+      : undefined,
+  );
+
+  const reply = await closeRequest(false);
+
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+    IPC.GetWorktreeStatus,
+    expect.objectContaining({ baseBranch: 'develop', forTaskClose: true }),
+  );
+  expect(reply).toMatchObject({
+    ok: true,
+    data: {
+      closed: false,
+      warnings: ['This branch has commits outside the history of develop.'],
+    },
+  });
+  expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.DeleteTask, expect.anything());
+});
+
 it('force-closes without checking the worktree', async () => {
   const reply = await closeRequest(true);
 
