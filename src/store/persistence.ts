@@ -521,6 +521,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     scheduleId: task.scheduleId,
     controlledBy: task.controlledBy,
     mcpConfigPath: task.mcpConfigPath,
+    preambleFileExistedBefore: task.preambleFileExistedBefore,
     completion: task.completion,
     reviewRevision: task.reviewRevision,
     signalDoneReceived: task.signalDoneReceived,
@@ -1509,6 +1510,8 @@ export async function loadState(): Promise<void> {
           mcpStartupStatus:
             pt.coordinatorMode || pt.coordinatedBy ? ('pending' as const) : undefined,
           mcpConfigPath: pt.mcpConfigPath,
+          // Without it, cleanup deletes an instruction file that was empty before the rules went in.
+          preambleFileExistedBefore: pt.preambleFileExistedBefore === true || undefined,
           completion: parseCompletionRecord(pt.completion),
           reviewRevision:
             Number.isSafeInteger(pt.reviewRevision) && (pt.reviewRevision ?? -1) >= 0
@@ -1692,6 +1695,8 @@ export async function loadState(): Promise<void> {
           mcpStartupStatus:
             pt.coordinatorMode || pt.coordinatedBy ? ('pending' as const) : undefined,
           mcpConfigPath: pt.mcpConfigPath,
+          // Without it, cleanup deletes an instruction file that was empty before the rules went in.
+          preambleFileExistedBefore: pt.preambleFileExistedBefore === true || undefined,
           completion: parseCompletionRecord(pt.completion),
           reviewRevision:
             Number.isSafeInteger(pt.reviewRevision) && (pt.reviewRevision ?? -1) >= 0

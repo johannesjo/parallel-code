@@ -854,6 +854,44 @@ describe('completion report persistence', () => {
     }
   });
 
+  // Cleanup deletes an instruction file left blank once the rules are out, unless it was there before.
+  it('keeps whether the instruction file was there before the rules, for active and collapsed tasks', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        taskOrder: ['task-1', 'task-3'],
+        collapsedTaskOrder: ['task-2'],
+        tasks: {
+          'task-1': { ...persistedTask(agentDef()), preambleFileExistedBefore: true },
+          'task-2': {
+            ...persistedTask(agentDef()),
+            id: 'task-2',
+            collapsed: true,
+            preambleFileExistedBefore: true,
+          },
+          'task-3': {
+            ...persistedTask(agentDef()),
+            id: 'task-3',
+            preambleFileExistedBefore: 'yes',
+          },
+        },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].preambleFileExistedBefore).toBe(true);
+    expect(store.tasks['task-2'].preambleFileExistedBefore).toBe(true);
+    expect(store.tasks['task-3'].preambleFileExistedBefore).toBeUndefined();
+    await saveState();
+    const saved = JSON.parse(
+      mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState)?.[1].json,
+    );
+    expect(saved.tasks['task-1'].preambleFileExistedBefore).toBe(true);
+    expect(saved.tasks['task-2'].preambleFileExistedBefore).toBe(true);
+    expect(saved.tasks['task-3']).not.toHaveProperty('preambleFileExistedBefore');
+  });
+
   it.each([
     undefined,
     null,
