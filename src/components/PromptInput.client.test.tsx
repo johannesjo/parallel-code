@@ -277,6 +277,34 @@ describe('PromptInput typing around a send', () => {
     expect(textarea.value).toBe('and the next one');
   });
 
+  it('keeps a box shown for a staged draft while it holds the next message', async () => {
+    let finishSend = (): void => {};
+    vi.mocked(sendPrompt).mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finishSend = resolve)),
+    );
+    storeMock.showPromptInput = false;
+    storeMock.tasks = {
+      'task-1': {
+        id: 'task-1',
+        agentIds: ['agent-1'],
+        promptDraft: 'staged by the canvas',
+        promptInputRevealed: true,
+      },
+    };
+    vi.mocked(isPanelFocused).mockReturnValue(true);
+    const textarea = mount('task-1');
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await waitFor(() => vi.mocked(sendPrompt).mock.calls.length > 0);
+    textarea.value = 'staged by the canvas and a follow-up';
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    finishSend();
+
+    await waitFor(() => textarea.value === 'and a follow-up');
+    expect(concealTaskPromptInput).not.toHaveBeenCalled();
+    expect(setTaskFocusedPanel).not.toHaveBeenCalled();
+  });
+
   it('does not send on the Enter that confirms an input method composition', async () => {
     vi.mocked(sendPrompt).mockClear();
     storeMock.tasks = {

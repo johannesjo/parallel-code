@@ -1029,16 +1029,22 @@ export function PromptInput(props: PromptInputProps) {
       // The box stays editable while the prompt goes out: whatever was typed
       // meanwhile is the next message, so only what was sent goes.
       const current = untrack(text);
-      setText(current.startsWith(sentText) ? current.slice(sentText.length).trimStart() : current);
+      const left = current.startsWith(sentText)
+        ? current.slice(sentText.length).trimStart()
+        : current;
+      setText(left);
       setTaskPromptDraftActive(props.taskId, hasUserPromptDraft());
       // A box shown only for a staged draft or a queued plan goes once it is
-      // sent, back to the terminal-only layout the user chose in Settings. The
+      // sent, back to the terminal-only layout the user chose in Settings,
+      // unless it holds the next message, which would vanish with it. The
       // reveal ends with the send whatever the setting, so turning the setting
       // off later hides this box too.
-      const wasRevealed = store.tasks[props.taskId]?.promptInputRevealed === true;
-      concealTaskPromptInput(props.taskId);
-      if (wasRevealed && !store.showPromptInput && isPanelFocused(props.taskId, 'prompt')) {
-        setTaskFocusedPanel(props.taskId, 'ai-terminal');
+      if (!left.trim()) {
+        const wasRevealed = store.tasks[props.taskId]?.promptInputRevealed === true;
+        concealTaskPromptInput(props.taskId);
+        if (wasRevealed && !store.showPromptInput && isPanelFocused(props.taskId, 'prompt')) {
+          setTaskFocusedPanel(props.taskId, 'ai-terminal');
+        }
       }
     } catch (e) {
       if (mode === 'auto') {
