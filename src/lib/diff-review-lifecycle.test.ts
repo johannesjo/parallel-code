@@ -74,7 +74,9 @@ describe('diff review lifecycle', () => {
     const annotations = [annotation()];
     const identity = snapshot('diff-a', renderedDiff());
 
-    expect(transitionReviewAnnotations(annotations, identity, identity)).toBe(annotations);
+    expect(transitionReviewAnnotations(annotations, [], identity, identity).annotations).toBe(
+      annotations,
+    );
   });
 
   it('keeps an annotation when a cumulative diff changes only an unrelated file', () => {
@@ -82,30 +84,34 @@ describe('diff review lifecycle', () => {
     const previous = snapshot('diff-a', renderedDiff());
     const next = snapshot('diff-b', [...renderedDiff(), unrelatedDiff()]);
 
-    expect(transitionReviewAnnotations(annotations, previous, next)).toBe(annotations);
+    expect(transitionReviewAnnotations(annotations, [], previous, next).annotations).toBe(
+      annotations,
+    );
   });
 
-  it('evicts an annotation when its anchored content changes', () => {
+  it('takes an annotation off the diff when its anchored content changes', () => {
     expect(
       transitionReviewAnnotations(
         [annotation()],
+        [],
         snapshot('diff-a', renderedDiff()),
         snapshot('diff-b', renderedDiff('after();')),
-      ),
+      ).annotations,
     ).toEqual([]);
   });
 
-  it('evicts an annotation when its anchored range disappears from the diff', () => {
+  it('takes an annotation off the diff when its anchored range disappears', () => {
     expect(
       transitionReviewAnnotations(
         [annotation()],
+        [],
         snapshot('diff-a', renderedDiff()),
         snapshot('diff-b', [unrelatedDiff()]),
-      ),
+      ).annotations,
     ).toEqual([]);
   });
 
-  it('evicts an expanded-context annotation when its previous anchor cannot be reconstructed', () => {
+  it('drops an expanded-context annotation when its previous anchor cannot be reconstructed', () => {
     const expandedContextAnnotation = {
       ...annotation(),
       startLine: 50,
@@ -116,20 +122,61 @@ describe('diff review lifecycle', () => {
     expect(
       transitionReviewAnnotations(
         [expandedContextAnnotation],
+        [],
         snapshot('diff-a', renderedDiff()),
         snapshot('diff-b', []),
       ),
-    ).toEqual([]);
+    ).toEqual({ annotations: [], parked: [] });
   });
 
   it('never carries durable comments into another worktree review', () => {
     expect(
       transitionReviewAnnotations(
         [annotation()],
+        [],
+        snapshot('same-diff', renderedDiff(), 'worktree-a'),
+        snapshot('same-diff', renderedDiff(), 'worktree-b'),
+      ).annotations,
+    ).toEqual([]);
+  });
+
+  it('sets a comment aside while a diff does not show its lines, then brings it back', () => {
+    const allChanges = snapshot('all', [...renderedDiff(), unrelatedDiff()]);
+    const oneCommit = snapshot('one-commit', [unrelatedDiff()]);
+
+    const narrowed = transitionReviewAnnotations([annotation()], [], allChanges, oneCommit);
+    expect(narrowed.annotations).toEqual([]);
+    expect(narrowed.parked).toEqual([{ annotation: annotation(), anchor: ['before();'] }]);
+
+    const widened = transitionReviewAnnotations(
+      narrowed.annotations,
+      narrowed.parked,
+      oneCommit,
+      allChanges,
+    );
+    expect(widened).toEqual({ annotations: [annotation()], parked: [] });
+  });
+
+  it('keeps a set-aside comment aside while its lines stay changed', () => {
+    const parked = [{ annotation: annotation(), anchor: ['before();'] }];
+    const next = transitionReviewAnnotations(
+      [],
+      parked,
+      snapshot('diff-a', [unrelatedDiff()]),
+      snapshot('diff-b', renderedDiff('after();')),
+    );
+    expect(next).toEqual({ annotations: [], parked });
+  });
+
+  it('drops set-aside comments with the rest when another review starts', () => {
+    expect(
+      transitionReviewAnnotations(
+        [],
+        [{ annotation: annotation(), anchor: ['before();'] }],
         snapshot('same-diff', renderedDiff(), 'worktree-a'),
         snapshot('same-diff', renderedDiff(), 'worktree-b'),
       ),
-    ).toEqual([]);
+    ).toEqual({ annotations: [], parked: [] });
   });
 
   it('invalidates a closed viewer request before a reopened request starts', () => {

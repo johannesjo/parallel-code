@@ -21,6 +21,7 @@ import {
 } from '../lib/quality-findings';
 import {
   transitionReviewAnnotations,
+  type ParkedReviewAnnotation,
   type ReviewDiffIdentity,
   type ReviewDiffSnapshot,
 } from '../lib/diff-review-lifecycle';
@@ -157,6 +158,8 @@ export function ReviewProvider(props: ReviewProviderProps) {
   const openFindings = createMemo(() => findings().filter((finding) => finding.state === 'open'));
   let findingLoadGeneration = 0;
   let activeReviewDiff: ReviewDiffSnapshot | null = null;
+  // Comments the diff on screen does not show, kept for a diff that shows them again.
+  let parkedAnnotations: ParkedReviewAnnotation[] = [];
   let findingsLoadedFor: ReviewDiffIdentity | null = null;
   let findingsLoadedProvider: QualityFindingProvider | undefined;
   let trackedReviewIdentity = untrack(() => props.reviewIdentity ?? '');
@@ -182,6 +185,7 @@ export function ReviewProvider(props: ReviewProviderProps) {
     reviewLifecycleGeneration++;
     invalidateFindingLoad();
     setAnnotations([]);
+    parkedAnnotations = [];
     setFindings([]);
     activeReviewDiff = null;
     findingsLoadedFor = null;
@@ -357,7 +361,14 @@ export function ReviewProvider(props: ReviewProviderProps) {
 
     if (!sameDiff) reviewLifecycleGeneration++;
 
-    setAnnotations((prev) => transitionReviewAnnotations(prev, activeReviewDiff, next));
+    const carried = transitionReviewAnnotations(
+      untrack(annotations),
+      parkedAnnotations,
+      activeReviewDiff,
+      next,
+    );
+    parkedAnnotations = carried.parked;
+    setAnnotations(carried.annotations);
     activeReviewDiff = next;
 
     if (!sameDiff) {
