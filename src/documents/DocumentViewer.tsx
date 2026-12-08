@@ -9,6 +9,7 @@ import { findAnchorTarget, resolveDocumentLink } from './links';
 import { BlockActions, type BlockActionKind } from './BlockActions';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
+import { errMessage, warn } from '../lib/log';
 import { createHeldSignal } from '../lib/floating';
 
 /** How long the hover toolbar waits for the pointer to reach it from the block. */
@@ -250,7 +251,10 @@ export function DocumentViewer(props: DocumentViewerProps) {
     const link = resolveDocumentLink(anchorEl.getAttribute('href') ?? '', props.documentPath ?? '');
     if (!link) return;
     if (link.kind === 'external') {
-      void invoke(IPC.ShellOpenExternal, { url: link.url });
+      const { url } = link;
+      invoke(IPC.ShellOpenExternal, { url }).catch((err: unknown) => {
+        warn('documents', `Could not open ${url}: ${errMessage(err)}`);
+      });
     } else if (link.kind === 'anchor') {
       findAnchorTarget(containerRef, link.id)?.scrollIntoView({ block: 'start' });
     } else {

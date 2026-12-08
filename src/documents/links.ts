@@ -8,7 +8,17 @@ export type DocumentLink =
   | { kind: 'anchor'; id: string }
   | { kind: 'file'; path: string; anchor?: string };
 
-const EXTERNAL_RE = /^(?:https?:|mailto:|tel:)/i;
+/** Only web pages: the app opens nothing else outside itself, mail and phone links included. */
+const EXTERNAL_RE = /^https?:/i;
+
+/** The text percent-decoded, or as written where it is no valid escape: a file may be named `100%.md`. */
+function decoded(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
 
 /** Repo-relative path of `target` resolved from the document at `fromPath`. */
 function resolveRelative(fromPath: string, target: string): string | null {
@@ -37,13 +47,13 @@ export function resolveDocumentLink(href: string, fromPath: string): DocumentLin
   if (EXTERNAL_RE.test(trimmed)) return { kind: 'external', url: trimmed };
   if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return null;
   if (trimmed.startsWith('#')) {
-    const id = decodeURIComponent(trimmed.slice(1));
+    const id = decoded(trimmed.slice(1));
     return id ? { kind: 'anchor', id } : null;
   }
   const hashAt = trimmed.indexOf('#');
   const pathPart = hashAt >= 0 ? trimmed.slice(0, hashAt) : trimmed;
-  const anchor = hashAt >= 0 ? decodeURIComponent(trimmed.slice(hashAt + 1)) : undefined;
-  const path = resolveRelative(fromPath, decodeURIComponent(pathPart.split('?')[0]));
+  const anchor = hashAt >= 0 ? decoded(trimmed.slice(hashAt + 1)) : undefined;
+  const path = resolveRelative(fromPath, decoded(pathPart.split('?')[0]));
   if (!path) return null;
   return anchor ? { kind: 'file', path, anchor } : { kind: 'file', path };
 }
