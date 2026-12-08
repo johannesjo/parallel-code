@@ -117,6 +117,7 @@ import type {
 } from './types';
 import type { AgentDef } from '../ipc/types';
 import { inferDockerSource } from '../lib/docker';
+import { dockerSubTaskFields } from './docker-task';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
 import { defaultPresetForTone, isLookPreset } from '../lib/look';
 import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-theme';
@@ -484,6 +485,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     dockerMode: task.dockerMode,
     dockerSource: task.dockerSource,
     dockerImage: task.dockerImage,
+    dockerSubTask: task.dockerSubTask,
     githubUrl: task.githubUrl,
     prUrl: task.prUrl,
     cloudSessionId: task.cloudSessionId,
@@ -1074,7 +1076,13 @@ export async function loadState(): Promise<void> {
   for (const task of Object.values(raw.tasks)) {
     const legacy = task as PersistedTask & { directMode?: boolean };
     task.gitIsolation = legacy.gitIsolation ?? (legacy.directMode ? 'direct' : 'worktree');
-    if (!task.coordinatedBy || raw.tasks[task.coordinatedBy]) continue;
+    if (!task.coordinatedBy) continue;
+    const coordinator = raw.tasks[task.coordinatedBy];
+    if (coordinator) {
+      // Saved before sub-tasks carried their coordinator's container settings.
+      if (task.dockerMode !== true) Object.assign(task, dockerSubTaskFields(coordinator));
+      continue;
+    }
     detachedRestores.push(task.name);
     task.coordinatedBy = undefined;
     task.controlledBy = undefined;
@@ -1477,6 +1485,7 @@ export async function loadState(): Promise<void> {
                 inferDockerSource(typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined))
               : undefined,
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
+          dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
@@ -1650,6 +1659,7 @@ export async function loadState(): Promise<void> {
                 inferDockerSource(typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined))
               : undefined,
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
+          dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
           prUrl: pt.prUrl,
           cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,

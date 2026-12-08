@@ -628,7 +628,7 @@ describe('MCP_TaskCreated IPC handler', () => {
   });
 
   it("skips the setup terminal for a Docker coordinator's sub-task", () => {
-    // Shells of sub-tasks run on the host, so the setup would miss the container.
+    // Its setup shell once ran on the host; see the shortcut in the handler.
     vi.mocked(getProject).mockReturnValueOnce({
       id: 'proj-1',
       path: '/repo',
@@ -641,6 +641,33 @@ describe('MCP_TaskCreated IPC handler', () => {
     } finally {
       delete mockTasks['coordinator-1'];
     }
+  });
+
+  it("records a Docker coordinator's container settings on its sub-task", () => {
+    mockTasks['coordinator-1'] = {
+      agentIds: [],
+      shellAgentIds: [],
+      dockerMode: true,
+      dockerImage: 'team/agent:1',
+      dockerSource: 'custom',
+    };
+    try {
+      taskCreatedHandler(baseEvent);
+      expect(mockTasks['sub-task-1']).toMatchObject({
+        dockerMode: true,
+        dockerSubTask: true,
+        dockerImage: 'team/agent:1',
+        dockerSource: 'custom',
+      });
+    } finally {
+      delete mockTasks['coordinator-1'];
+    }
+  });
+
+  it('records no container on the sub-task of a coordinator on the host', () => {
+    taskCreatedHandler(baseEvent);
+    expect(mockTasks['sub-task-1'].dockerMode).toBeUndefined();
+    expect(mockTasks['sub-task-1'].dockerSubTask).toBeUndefined();
   });
 
   it("forgets the sub-task's setup terminal when the coordinator closes it", () => {

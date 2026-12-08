@@ -378,6 +378,10 @@ export interface Task {
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;
+  /** Made as a Docker coordinator's sub-task: its container also mounts the
+   *  folder its worktree is in and its git dir, as the coordinator's does, so
+   *  its agent can commit. Kept once it is detached from the coordinator. */
+  dockerSubTask?: boolean;
   githubUrl?: string;
   prUrl?: string;
   /** claude.ai session the latest cloud handoff started, read from its terminal.
@@ -573,6 +577,7 @@ export interface PersistedTask {
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;
+  dockerSubTask?: boolean;
   githubUrl?: string;
   prUrl?: string;
   /** Validated on load. */

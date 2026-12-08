@@ -27,6 +27,7 @@ import { saveState } from './persistence';
 import { MAX_PROMPT_HISTORY, promptHistoryOf } from '../lib/prompt-history';
 import type { TeleportTarget } from '../lib/claude-session-url';
 import { setTaskFocusedPanel, shellPanelId } from './focused-panel';
+import { dockerSubTaskFields } from './docker-task';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
   isProgramShell,
@@ -1639,6 +1640,7 @@ export function initMCPListeners(): () => void {
         // Backend-spawned children are already attached to a live MCP server;
         // restore-created MCP tasks start pending until hydration marks them ready.
         mcpStartupStatus: 'ready' as const,
+        ...dockerSubTaskFields(store.tasks[evt.coordinatorTaskId]),
       };
 
       const cmd = evt.agentCommand ?? 'claude';
@@ -1678,8 +1680,9 @@ export function initMCPListeners(): () => void {
       if (created) {
         markAgentSpawned(evt.agentId);
         // Sub-tasks always get a worktree; set it up like a task the user created.
-        // shortcut: not for a Docker coordinator's sub-tasks — their records carry no
-        // dockerMode, so the setup shell would run on the host instead of the container.
+        // shortcut: not for a Docker coordinator's sub-tasks, whose setup shell once
+        // ran on the host. Their shells now start in a container like the
+        // coordinator's, so the setup could run there too.
         if (!store.tasks[evt.coordinatorTaskId]?.dockerMode)
           startWorktreeSetup(evt.taskId, getProject(evt.projectId));
         rescheduleTaskStatusPolling();

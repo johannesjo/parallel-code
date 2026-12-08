@@ -3225,6 +3225,45 @@ it('restores parent authority before its child and round-trips delegation policy
   expect(JSON.parse(save?.[1].json).tasks[child.id].integrationPolicy).toBe('review');
 });
 
+it("gives a sub-task saved without them its Docker coordinator's container settings", async () => {
+  const parent = {
+    ...persistedTask(agentDef()),
+    dockerMode: true,
+    dockerImage: 'team/agent:1',
+    dockerSource: 'custom' as const,
+  };
+  const child = { ...persistedTask(agentDef()), id: 'docker-child', coordinatedBy: parent.id };
+  mockInvoke.mockResolvedValueOnce(
+    JSON.stringify({
+      projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: '' }],
+      taskOrder: [parent.id, child.id],
+      collapsedTaskOrder: [],
+      tasks: { [parent.id]: parent, [child.id]: child },
+    }),
+  );
+  await loadState();
+  // So it stays a Docker task, with the same mounts, once detached.
+  expect(store.tasks[child.id]).toMatchObject({
+    dockerMode: true,
+    dockerSubTask: true,
+    dockerImage: 'team/agent:1',
+    dockerSource: 'custom',
+  });
+  const registration = mockInvoke.mock.calls.find(
+    ([channel, args]) =>
+      channel === IPC.DelegationRequest &&
+      args?.action === 'register' &&
+      args.task.taskId === child.id,
+  );
+  expect(registration?.[1].task.dockerMode).toBe(true);
+  await saveState();
+  const save = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
+  expect(JSON.parse(save?.[1].json).tasks[child.id]).toMatchObject({
+    dockerMode: true,
+    dockerSubTask: true,
+  });
+});
+
 it('restores a child with a missing parent independently without losing its work', async () => {
   const child = {
     ...persistedTask(agentDef()),
