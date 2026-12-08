@@ -1,11 +1,10 @@
-import * as childProcess from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
 import { atomicWriteFileSync } from '../mcp/atomic.js';
+import { execFileSync } from './git-exec.js';
 
 export type AppendGitInfoExcludeResult = 'appended' | 'present' | 'missing' | 'failed';
-type ExecFileSync = typeof childProcess.execFileSync;
 
 /**
  * Normalize an exclude line for dedup comparison the way Git parses it: a CR
@@ -28,12 +27,9 @@ export function gitInfoExcludePath(commonDir: string): string {
   return path.join(commonDir, 'info', 'exclude');
 }
 
-export function resolveGitInfoExcludePath(
-  worktreePath: string,
-  execFileSyncImpl: ExecFileSync = childProcess.execFileSync,
-): string | null {
+export function resolveGitInfoExcludePath(worktreePath: string): string | null {
   try {
-    const out = execFileSyncImpl('git', ['rev-parse', '--git-common-dir'], {
+    const out = execFileSync('git', ['rev-parse', '--git-common-dir'], {
       cwd: worktreePath,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -170,7 +166,7 @@ export function syncGitInfoExcludeEntriesAtPath(
 /** Whether Git tracks `file`; exclusion cannot hide a tracked file from `git status`. */
 export function isTrackedByGit(workspace: string, file: string): boolean {
   try {
-    childProcess.execFileSync('git', ['ls-files', '--error-unmatch', '--', file], {
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', file], {
       cwd: workspace,
       stdio: 'ignore',
       timeout: 3000,

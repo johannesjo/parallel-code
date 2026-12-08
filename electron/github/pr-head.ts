@@ -1,12 +1,9 @@
 /** The `--head` a task PR names, so PRs pushed to a fork open against its upstream. */
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { errMessage, warn as logWarn } from '../log.js';
 import { asRecord, asString, runGhJson } from './gh.js';
 import { resolveGitHubRepository } from './issues.js';
 import { parseRemoteUrl } from './pr-checkout.js';
-
-const exec = promisify(execFile);
+import { exec } from '../ipc/git-exec.js';
 
 /** `owner/repo` of a github.com remote URL; null for other hosts or odd paths. */
 export function githubRepository(remoteUrl: string): string | null {

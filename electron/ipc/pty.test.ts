@@ -132,6 +132,7 @@ import {
 } from './pty.js';
 import { startAgentHookServer } from '../agent-hooks/server.js';
 import { setProjectAgentEnv } from './project-env.js';
+import { forgetSandboxedWorktree, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 let tempPaths: string[] = [];
 let agentCounter = 0;
@@ -849,46 +850,67 @@ describe('spawnAgent docker mode', () => {
   });
 
   describe('dockerMountWorktreeParent', () => {
-    it('mounts parent directory when dockerMountWorktreeParent is true', async () => {
-      await spawnAgent(
-        createMockNotify(),
-        buildSpawnArgs({
-          cwd: '/Users/alice/git/my-repo/.worktrees/task/coordinator-abc',
-          dockerMountWorktreeParent: true,
-        }),
-      );
-
-      const volumeFlags = getFlagValues(getLastSpawnCall().args, '-v');
-      // Parent directory should be mounted
-      expect(volumeFlags).toContain(
-        '/Users/alice/git/my-repo/.worktrees/task:/Users/alice/git/my-repo/.worktrees/task',
-      );
-      // Coordinator worktree itself still mounted
-      expect(volumeFlags).toContain(
-        '/Users/alice/git/my-repo/.worktrees/task/coordinator-abc:/Users/alice/git/my-repo/.worktrees/task/coordinator-abc',
-      );
-    });
-
-    it('mounts the main git dir a relative worktree pointer names', async () => {
+    /** A repository with a linked worktree at `.worktrees/task/<name>`, as git makes one. */
+    function linkedWorktree(name: string): { repo: string; worktree: string; gitDir: string } {
       const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pty-gitdir-')));
-      try {
-        const worktree = path.join(repo, '.worktrees', 'task', 'child');
-        fs.mkdirSync(path.join(repo, '.git', 'objects'), { recursive: true });
-        fs.mkdirSync(path.join(repo, '.git', 'worktrees', 'child'), { recursive: true });
-        fs.mkdirSync(worktree, { recursive: true });
-        // What `git worktree add --relative-paths` writes.
-        fs.writeFileSync(path.join(worktree, '.git'), 'gitdir: ../../../.git/worktrees/child\n');
+      const worktree = path.join(repo, '.worktrees', 'task', name);
+      const gitDir = path.join(repo, '.git', 'worktrees', name);
+      fs.mkdirSync(path.join(repo, '.git', 'objects'), { recursive: true });
+      fs.mkdirSync(path.join(repo, '.git', 'refs'), { recursive: true });
+      fs.mkdirSync(gitDir, { recursive: true });
+      fs.mkdirSync(worktree, { recursive: true });
+      fs.writeFileSync(path.join(gitDir, 'commondir'), '../..\n');
+      fs.writeFileSync(path.join(gitDir, 'gitdir'), `${path.join(worktree, '.git')}\n`);
+      // What `git worktree add --relative-paths` writes.
+      fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ../../../.git/worktrees/${name}\n`);
+      return { repo, worktree, gitDir };
+    }
 
+    it('shows sibling worktrees read-only and keeps the .git file read-only', async () => {
+      const { repo, worktree } = linkedWorktree('coordinator-abc');
+      try {
         await spawnAgent(
           createMockNotify(),
           buildSpawnArgs({ cwd: worktree, dockerMountWorktreeParent: true }),
         );
 
-        const mainGitDir = path.join(repo, '.git');
-        expect(getFlagValues(getLastSpawnCall().args, '-v')).toContain(
-          `${mainGitDir}:${mainGitDir}`,
-        );
+        const volumeFlags = getFlagValues(getLastSpawnCall().args, '-v');
+        const parent = path.dirname(worktree);
+        expect(volumeFlags).toContain(`${parent}:${parent}:ro`);
+        // The worktree itself is still writable, all but its .git file.
+        expect(volumeFlags).toContain(`${worktree}:${worktree}`);
+        const pointer = path.join(worktree, '.git');
+        expect(volumeFlags).toContain(`${pointer}:${pointer}:ro`);
+        expect(sandboxedWorktreeOf(worktree)).toBe(worktree);
       } finally {
+        forgetSandboxedWorktree(worktree);
+        fs.rmSync(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('lets git in the container commit without making the repository config writable', async () => {
+      const { repo, worktree, gitDir } = linkedWorktree('child');
+      try {
+        await spawnAgent(
+          createMockNotify(),
+          buildSpawnArgs({ cwd: worktree, dockerMountWorktreeParent: true }),
+        );
+
+        const volumeFlags = getFlagValues(getLastSpawnCall().args, '-v');
+        const mainGitDir = path.join(repo, '.git');
+        expect(volumeFlags).toContain(`${mainGitDir}:${mainGitDir}:ro`);
+        for (const dir of ['objects', 'refs', 'logs']) {
+          const p = path.join(mainGitDir, dir);
+          expect(volumeFlags).toContain(`${p}:${p}`);
+        }
+        expect(volumeFlags).toContain(`${gitDir}:${gitDir}`);
+        for (const file of ['commondir', 'gitdir', 'config.worktree']) {
+          const p = path.join(gitDir, file);
+          expect(volumeFlags).toContain(`${p}:${p}:ro`);
+        }
+        expect(fs.readFileSync(path.join(gitDir, 'config.worktree'), 'utf8')).toBe('');
+      } finally {
+        forgetSandboxedWorktree(worktree);
         fs.rmSync(repo, { recursive: true, force: true });
       }
     });

@@ -279,6 +279,8 @@ vi.mock('../ipc/channels.js', () => ({
 }));
 
 vi.mock('../log.js', () => ({
+  // The shared git runner traces each command.
+  debug: vi.fn(),
   info: mocks.mockLogInfo,
   warn: mocks.mockLogWarn,
 }));

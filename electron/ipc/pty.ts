@@ -48,6 +48,8 @@ import {
 } from '../agent-hooks/session-recorder.js';
 import { debug as logDebug, warn as logWarn } from '../log.js';
 import { utf8Text } from './utf8-text.js';
+import { type DockerGitMounts, dockerGitMounts } from './docker-git-mounts.js';
+import { markSandboxedCheckout, markSandboxedWorktree } from './sandboxed-worktrees.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -498,46 +500,14 @@ export function buildPtySpawnEnv(
   return spawnEnv;
 }
 
-/** Returns `-v mainGitDir:mainGitDir` mount args so git works inside the container.
- *  Walks up from startPath to find the .git file (worktrees may be nested directories). */
-function resolveWorktreeGitDirMount(startPath: string): string[] {
-  try {
-    let dir = startPath;
-    while (true) {
-      const gitFile = path.join(dir, '.git');
-      if (fs.existsSync(gitFile)) {
-        if (!fs.statSync(gitFile).isFile()) return []; // real .git dir, no extra mount needed
-        const content = fs.readFileSync(gitFile, 'utf8').trim();
-        const match = content.match(/^gitdir:\s*(.+)$/m);
-        if (!match) return [];
-        // Walk up from the gitdir pointer until we find the dir containing objects/
-        // (the main .git dir). Avoids hard-coding a fixed number of levels. A
-        // relative pointer (`git worktree add --relative-paths`) starts at `dir`.
-        let candidate = path.resolve(dir, match[1].trim());
-        while (true) {
-          if (fs.existsSync(path.join(candidate, 'objects'))) {
-            return ['-v', `${candidate}:${candidate}`];
-          }
-          const parent = path.dirname(candidate);
-          if (parent === candidate) return [];
-          candidate = parent;
-        }
-      }
-      const parent = path.dirname(dir);
-      if (parent === dir) return []; // filesystem root
-      dir = parent;
-    }
-  } catch {
-    return [];
-  }
-}
-
 interface PtySpawnSpec {
   spawnCommand: string;
   spawnArgs: string[];
   cwd: string | undefined;
   env: Record<string, string>;
   containerName: string | null;
+  /** A folder the container can write, to mark before it starts. */
+  sandboxed: DockerGitMounts['sandboxed'];
 }
 
 /** The predictable name a Docker agent's container is stopped and cleaned up by. */
@@ -560,11 +530,13 @@ function buildPtySpawnSpec(
       cwd,
       env: spawnEnv,
       containerName,
+      sandboxed: null,
     };
   }
 
   const name = containerName as string;
   const image = args.dockerImage || DOCKER_DEFAULT_IMAGE;
+  const gitMounts = dockerGitMounts(cwd, args.dockerMountWorktreeParent === true);
   return {
     spawnCommand: 'docker',
     spawnArgs: [
@@ -583,9 +555,7 @@ function buildPtySpawnSpec(
       '512',
       '--user',
       `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
-      ...(args.dockerMountWorktreeParent
-        ? ['-v', `${path.dirname(cwd)}:${path.dirname(cwd)}`, ...resolveWorktreeGitDirMount(cwd)]
-        : []),
+      ...gitMounts.args,
       ...(args.dockerReadOnlyMounts ?? []).flatMap((dir) => ['-v', `${dir}:${dir}:ro`]),
       '-v',
       `${cwd}:${cwd}`,
@@ -613,6 +583,7 @@ function buildPtySpawnSpec(
     // read those values from its own environment instead of from argv.
     env: spawnEnv,
     containerName,
+    sandboxed: gitMounts.sandboxed,
   };
 }
 
@@ -968,6 +939,10 @@ export async function spawnAgent(
 
   // Trusted main-process admission runs after asynchronous setup, immediately before launch.
   beforeSpawn?.();
+  // Before the container can write anything, so host git there is guarded from the start.
+  const { sandboxed } = spawnSpec;
+  if (sandboxed?.checkout) markSandboxedCheckout(sandboxed.path);
+  else if (sandboxed) markSandboxedWorktree(sandboxed.path);
   registerAgentLaunch(args.agentId, args.taskId, launchId);
   let proc: pty.IPty;
   try {

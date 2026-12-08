@@ -13,7 +13,7 @@ import {
   type SignalDoneResult,
 } from '../../shared/completion-report.js';
 import { ReplayCache } from '../replay-cache.js';
-import { execAsync } from './child-git.js';
+import { exec } from '../../ipc/git-exec.js';
 import type { CoordinatorNotifications } from './notifications.js';
 import type {
   CoordinatedTask,
@@ -146,14 +146,14 @@ export class SignalWaits {
     if (result) {
       const options = { cwd: task.worktreePath, timeout: 10_000, maxBuffer: 1024 * 1024 };
       const readHead = async () => {
-        const { stdout } = await execAsync('git', ['rev-parse', '--verify', 'HEAD'], options);
+        const { stdout } = await exec('git', ['rev-parse', '--verify', 'HEAD'], options);
         const sha = stdout.trim();
         if (!/^(?:[\da-f]{40}|[\da-f]{64})$/i.test(sha))
           throw new Error('Cannot associate the completion report with a source commit.');
         return sha;
       };
       sourceCommit = await readHead();
-      const { stdout } = await execAsync(
+      const { stdout } = await exec(
         'git',
         ['--no-optional-locks', 'status', '--porcelain', '-z'],
         options,

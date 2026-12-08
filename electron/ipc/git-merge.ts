@@ -3,7 +3,6 @@
 // and rebasing or merging the base branch into the task.
 
 import { unquoteGitPath } from '../shared/git-quoted-path.js';
-import { spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -12,8 +11,15 @@ import { KANBAN_FILE } from './kanban.js';
 import { duplicatesCards, mergeAppBoardEdits } from './kanban-board-merge.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { debug as logDebug } from '../log.js';
-import { exec, MAX_BUFFER } from './git-exec.js';
+import { exec, MAX_BUFFER, spawnGit } from './git-exec.js';
 import { mergeTrees } from './git-merge-tree.js';
+import {
+  MergeConflictsError,
+  mergeWithoutStash,
+  rebaseStart,
+  undoStoppedRebase,
+} from './sandboxed-git-ops.js';
+import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { originBranchState } from './git-origin-branch.js';
 import {
   detectMainBranch,
@@ -676,6 +682,9 @@ export async function mergeTask(
     const targetWorktree =
       mergeWorktreePath ?? (await getBranchWorktreePath(projectRoot, mainBranch))?.path;
     const mergeRoot = targetWorktree ?? projectRoot;
+    // A checkout a Docker agent can write is merged into without git's merge,
+    // which stashes first (see sandboxed-git-ops.ts).
+    const sandboxedRoot = sandboxedWorktreeOf(mergeRoot) !== null;
 
     // Verify clean working tree in the merge root. The project's Kanban board
     // (KANBAN.md) is edited in place by the app as tasks move, so its unstaged
@@ -691,6 +700,12 @@ export async function mergeTask(
       throw new Error(
         `Uncommitted changes in ${mergeRoot} touch files this merge changes: ` +
           `${fileList(local.overlap)}. Commit or stash them first.`,
+      );
+    // Nor are its changes stashed, so the recovery's `reset --hard` finds none.
+    if (local.files.length && sandboxedRoot)
+      throw new Error(
+        `Commit or discard the changes in ${mergeRoot} first: Parallel Code doesn't stash ` +
+          "a Docker task's changes, as stashing could run code its agent planted.",
       );
     const restoreKanban = await setAsideKanbanEdits(mergeRoot, local.porcelain);
     let restoreLocal = async (_keep?: boolean): Promise<string | undefined> => undefined;
@@ -737,9 +752,11 @@ export async function mergeTask(
       if (squash) {
         try {
           await fastForwardBaseToTaskStart(mergeRoot, mainBranch, branchName);
-          await exec('git', ['merge', '--squash', '--', branchName], { cwd: mergeRoot });
+          if (sandboxedRoot) await mergeWithoutStash(mergeRoot, branchName, 'squash');
+          else await exec('git', ['merge', '--squash', '--', branchName], { cwd: mergeRoot });
         } catch (e) {
-          const conflicts = await conflictedFiles(mergeRoot);
+          const conflicts =
+            e instanceof MergeConflictsError ? e.files : await conflictedFiles(mergeRoot);
           await exec('git', ['reset', '--hard', 'HEAD'], { cwd: mergeRoot }).catch((recoverErr) =>
             console.warn('git reset --hard failed during squash recovery:', recoverErr),
           );
@@ -761,10 +778,12 @@ export async function mergeTask(
         // replaying the task onto it first keeps the base's history linear.
         // Without a worktree there is nowhere to rebase, so it merges as before,
         // and so does a task with merge commits: a rebase drops them, and with
-        // them any fix or conflict resolution made inside one.
+        // them any fix or conflict resolution made inside one. So does a Docker
+        // task with uncommitted changes, which its rebase could not stash.
         let rebased =
           fs.existsSync(checkWorktreePath) &&
-          !(await hasMergeCommits(checkWorktreePath, mainBranch));
+          !(await hasMergeCommits(checkWorktreePath, mainBranch)) &&
+          !(sandboxedWorktreeOf(checkWorktreePath) && (await hasTrackedChanges(checkWorktreePath)));
         if (rebased) {
           let failed: Awaited<ReturnType<typeof syncWithBaseUnlocked>>;
           try {
@@ -783,13 +802,20 @@ export async function mergeTask(
           }
         }
         try {
-          const ff = rebased ? ['--ff-only'] : [];
-          await exec('git', ['merge', ...ff, '--', branchName], { cwd: mergeRoot });
+          if (sandboxedRoot) {
+            await mergeWithoutStash(mergeRoot, branchName, rebased ? 'ff-only' : 'merge');
+          } else {
+            const ff = rebased ? ['--ff-only'] : [];
+            await exec('git', ['merge', ...ff, '--', branchName], { cwd: mergeRoot });
+          }
         } catch (e) {
-          const conflicts = await conflictedFiles(mergeRoot);
-          await exec('git', ['merge', '--abort'], { cwd: mergeRoot }).catch((recoverErr) =>
-            console.warn('git merge --abort failed:', recoverErr),
-          );
+          const conflicts =
+            e instanceof MergeConflictsError ? e.files : await conflictedFiles(mergeRoot);
+          // mergeWithoutStash changes nothing when it fails.
+          if (!sandboxedRoot)
+            await exec('git', ['merge', '--abort'], { cwd: mergeRoot }).catch((recoverErr) =>
+              console.warn('git merge --abort failed:', recoverErr),
+            );
           await restoreBranch();
           throw mergeFailure('Merge', conflicts, e, await conflictSources(conflicts));
         }
@@ -844,7 +870,7 @@ export function pushTask(
   channelId: string,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const proc = spawn('git', ['push', '--progress', '-u', 'origin', '--', branchName], {
+    const proc = spawnGit(['push', '--progress', '-u', 'origin', '--', branchName], {
       cwd: projectRoot,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -930,6 +956,16 @@ async function syncWithBase(
   });
 }
 
+/** Whether tracked files in `cwd` have uncommitted changes, staged or not. */
+async function hasTrackedChanges(cwd: string): Promise<boolean> {
+  const { stdout } = await exec(
+    'git',
+    ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no'],
+    { cwd },
+  );
+  return stdout.trim() !== '';
+}
+
 /** Whether HEAD holds merge commits `mainBranch` lacks, which a rebase would drop. */
 async function hasMergeCommits(worktreePath: string, mainBranch: string): Promise<boolean> {
   try {
@@ -965,11 +1001,14 @@ async function syncWithBaseUnlocked(
   operation: 'rebase' | 'merge',
 ): Promise<{ conflicts: string[]; error: unknown } | null> {
   // Otherwise the autostash would come back with conflict markers in them.
-  const { overlap } = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch);
+  const { overlap, porcelain } = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch);
   if (overlap.length)
     throw new Error(
       `Commit or stash your changes to ${fileList(overlap)} first: ${mainBranch} changed them too.`,
     );
+  if (sandboxedWorktreeOf(worktreePath)) {
+    return syncWithoutStash(worktreePath, mainBranch, operation, porcelain);
+  }
   const args =
     operation === 'merge'
       ? ['merge', '--no-edit', '--autostash', mainBranch]
@@ -981,6 +1020,50 @@ async function syncWithBaseUnlocked(
     // --abort also puts the autostash back.
     await exec('git', [operation, '--abort'], { cwd: worktreePath }).catch((recoverErr) =>
       console.warn(`git ${operation} --abort failed:`, recoverErr),
+    );
+    return { conflicts, error: e };
+  }
+  invalidateDiffBaseCache();
+  return null;
+}
+
+/**
+ * `syncWithBaseUnlocked` in a worktree a Docker agent could write, where git
+ * must not stash (see sandboxed-git-ops.ts). A merge leaves uncommitted
+ * changes in place, which the overlap check lets it; a rebase needs a clean
+ * checkout, so it asks for one.
+ */
+async function syncWithoutStash(
+  worktreePath: string,
+  mainBranch: string,
+  operation: 'rebase' | 'merge',
+  porcelain: string,
+): Promise<{ conflicts: string[]; error: unknown } | null> {
+  if (operation === 'merge') {
+    try {
+      await mergeWithoutStash(worktreePath, mainBranch, 'merge');
+    } catch (e) {
+      return { conflicts: e instanceof MergeConflictsError ? e.files : [], error: e };
+    }
+    invalidateDiffBaseCache();
+    return null;
+  }
+  const tracked = statusPaths(
+    porcelain.split('\n').filter((line) => line.trim() && !line.startsWith('??')),
+  );
+  if (tracked.length)
+    throw new Error(
+      `Commit or discard your changes to ${fileList(tracked)} before rebasing, or merge ` +
+        `${mainBranch} in instead: Parallel Code doesn't stash a Docker task's changes, as ` +
+        'stashing could run code its agent planted.',
+    );
+  const start = await rebaseStart(worktreePath);
+  try {
+    await exec('git', ['rebase', mainBranch], { cwd: worktreePath });
+  } catch (e) {
+    const conflicts = await conflictedFiles(worktreePath);
+    await undoStoppedRebase(worktreePath, start).catch((recoverErr) =>
+      console.warn('Undoing a stopped rebase failed:', recoverErr),
     );
     return { conflicts, error: e };
   }

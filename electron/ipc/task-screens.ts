@@ -1,9 +1,7 @@
-import { execFile } from 'child_process';
 import { rmSync } from 'fs';
 import { mkdtemp, rm, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { promisify } from 'util';
 import { getDiffBaseSha } from './git.js';
 import { killAllCaptures, startCapture } from './task-screens-run.js';
 import { freePorts, startServer } from './task-screens-serve.js';
@@ -25,8 +23,7 @@ import type {
   TaskScreensResult,
 } from '../shared/task-screens.js';
 import { errMessage, warn as logWarn } from '../log.js';
-
-const execFileAsync = promisify(execFile);
+import { exec } from './git-exec.js';
 
 // Every image crosses IPC as a data URL and stays in the renderer's memory.
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
@@ -229,7 +226,7 @@ export function stopAllTaskScreens(): void {
 }
 
 async function git(cwd: string, args: string[]): Promise<string> {
-  return (await execFileAsync('git', args, { cwd })).stdout.trim();
+  return (await exec('git', args, { cwd })).stdout.trim();
 }
 
 async function removeBaseCheckout(worktree: string, baseRoot: string): Promise<void> {

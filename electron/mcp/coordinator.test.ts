@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+// First: its module mocks must be in place before the imports below load what
+// they replace (project-worktree.js loads the git runner, which uses child_process).
+import './coordinator-test-harness.js';
 import os from 'os';
 import { join, dirname } from 'path';
 import {

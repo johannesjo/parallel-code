@@ -15,13 +15,14 @@ import {
   stripPreambleFromBranch,
 } from '../preamble.js';
 import {
-  execAsync,
   execStdout,
   containsBranch,
   currentBranch,
   statusPaths,
   PREAMBLE_ARTIFACT_PATHS,
 } from './child-git.js';
+import { exec } from '../../ipc/git-exec.js';
+import { stageAll } from '../../ipc/sandboxed-git-ops.js';
 import type { CoordinatorNotifications } from './notifications.js';
 import type {
   ApiLandSelfResult,
@@ -291,10 +292,10 @@ export class CoordinatorLanding {
         );
       }
       assertAllowed();
-      await execAsync('git', ['add', '-A', '--', ...dirtyPaths], { cwd: task.worktreePath });
+      await stageAll(task.worktreePath, dirtyPaths);
       try {
         assertAllowed();
-        await execAsync('git', ['commit', '-m', 'Remove Parallel Code sub-task preamble'], {
+        await exec('git', ['commit', '-m', 'Remove Parallel Code sub-task preamble'], {
           cwd: task.worktreePath,
         });
       } catch {
@@ -370,7 +371,7 @@ export class CoordinatorLanding {
     let lastError: unknown;
     for (const attempt of attempts) {
       try {
-        const result = await execAsync('git', ['rev-parse', attempt.rev], { cwd: attempt.cwd });
+        const result = await exec('git', ['rev-parse', attempt.rev], { cwd: attempt.cwd });
         return execStdout(result).trim();
       } catch (err) {
         lastError = err;
@@ -524,14 +525,14 @@ export class CoordinatorLanding {
       await stripPreambleFromBranch(task);
       try {
         this.host.assertOrchestrationEnabled(epoch);
-        await execAsync('git', ['add', '-A'], { cwd: task.worktreePath });
+        await stageAll(task.worktreePath);
         this.host.assertOrchestrationEnabled(epoch);
-        await execAsync('git', ['commit', '-m', 'WIP: auto-commit before merge'], {
+        await exec('git', ['commit', '-m', 'WIP: auto-commit before merge'], {
           cwd: task.worktreePath,
         });
       } catch {
         // Commit failed — check if uncommitted changes still exist
-        const { stdout: statusOut } = await execAsync(
+        const { stdout: statusOut } = await exec(
           'git',
           ['--no-optional-locks', 'status', '--porcelain'],
           {

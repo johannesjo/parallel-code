@@ -1,0 +1,180 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { dockerGitMounts } from './docker-git-mounts.js';
+import { loadSandboxedWorktrees, markSandboxedWorktree } from './sandboxed-worktrees.js';
+
+const made: string[] = [];
+
+function tempDir(): string {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'docker-git-mounts-')));
+  made.push(dir);
+  return dir;
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+/** A repository and a linked worktree of it, made by git itself. */
+function linkedWorktree(): { main: string; worktree: string; gitDir: string } {
+  const main = path.join(tempDir(), 'main');
+  fs.mkdirSync(main);
+  git(main, 'init', '-q', '-b', 'main');
+  git(
+    main,
+    '-c',
+    'user.email=t@e.test',
+    '-c',
+    'user.name=T',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'base',
+  );
+  const worktree = path.join(main, '.worktrees', 'task', 'x');
+  git(main, 'worktree', 'add', '-q', '-b', 'task/x', worktree);
+  const gitDir = git(worktree, 'rev-parse', '--absolute-git-dir').trim();
+  return { main, worktree, gitDir };
+}
+
+/** The mounts as `host:container[:ro]` strings. */
+function volumes(args: string[]): string[] {
+  return args.filter((_, i) => args[i - 1] === '-v');
+}
+
+const ro = (p: string) => `${p}:${p}:ro`;
+const rw = (p: string) => `${p}:${p}`;
+
+beforeEach(() => {
+  loadSandboxedWorktrees(path.join(tempDir(), 'sandboxed-worktrees.json'), null);
+});
+
+afterEach(() => {
+  loadSandboxedWorktrees(path.join(tempDir(), 'sandboxed-worktrees.json'), null);
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe('dockerGitMounts', () => {
+  it('mounts nothing for a folder that is not a checkout', () => {
+    expect(dockerGitMounts(tempDir(), true)).toEqual({ args: [], sandboxed: null });
+  });
+
+  it("keeps a direct task's .git and the other tasks' worktrees read-only", () => {
+    const main = path.join(tempDir(), 'main');
+    fs.mkdirSync(main);
+    git(main, 'init', '-q', '-b', 'main');
+    const mounts = dockerGitMounts(main, true);
+    // The worktrees folder is made, so worktrees made while the container runs are covered.
+    expect(fs.statSync(path.join(main, '.worktrees')).isDirectory()).toBe(true);
+    expect(volumes(mounts.args)).toEqual([
+      ro(path.join(main, '.git')),
+      ro(path.join(main, '.worktrees')),
+    ]);
+    expect(mounts.sandboxed).toEqual({ path: main, checkout: true });
+  });
+
+  it('treats a folder inside a checkout as a checkout', () => {
+    const { main } = linkedWorktree();
+    const sub = path.join(main, 'packages', 'app');
+    fs.mkdirSync(sub, { recursive: true });
+    const mounts = dockerGitMounts(sub, false);
+    expect(volumes(mounts.args)).toEqual([ro(path.join(sub, '.worktrees'))]);
+    expect(mounts.sandboxed).toEqual({ path: sub, checkout: true });
+  });
+
+  it('treats a linked worktree with task worktrees of its own as a checkout', () => {
+    const { worktree } = linkedWorktree();
+    fs.mkdirSync(path.join(worktree, '.worktrees'));
+    const mounts = dockerGitMounts(worktree, true);
+    expect(volumes(mounts.args)).toEqual([
+      ro(path.join(worktree, '.git')),
+      ro(path.join(worktree, '.worktrees')),
+    ]);
+    expect(mounts.sandboxed).toEqual({ path: worktree, checkout: true });
+  });
+
+  it("keeps a worktree's .git file read-only and has the worktree marked", () => {
+    const { worktree } = linkedWorktree();
+    const mounts = dockerGitMounts(worktree, false);
+    expect(volumes(mounts.args)).toEqual([ro(path.join(worktree, '.git'))]);
+    expect(mounts.sandboxed).toEqual({ path: worktree, checkout: false });
+  });
+
+  it('mounts what a commit writes, and nothing that redirects git, read-write', () => {
+    const { main, worktree, gitDir } = linkedWorktree();
+    const common = path.join(main, '.git');
+    const mounts = volumes(dockerGitMounts(worktree, true).args);
+    expect(mounts).toEqual(
+      expect.arrayContaining([
+        ro(path.join(worktree, '.git')),
+        ro(path.dirname(worktree)),
+        ro(common),
+        rw(path.join(common, 'objects')),
+        rw(path.join(common, 'refs')),
+        rw(path.join(common, 'logs')),
+        rw(gitDir),
+        ro(path.join(gitDir, 'commondir')),
+        ro(path.join(gitDir, 'gitdir')),
+        ro(path.join(gitDir, 'config.worktree')),
+      ]),
+    );
+    expect(mounts).not.toContain(rw(common));
+    expect(mounts).not.toContain(rw(path.join(common, 'config')));
+  });
+
+  it.each([
+    [
+      'a git dir outside any worktrees/ folder',
+      (w: { worktree: string }) => {
+        const elsewhere = path.join(tempDir(), 'elsewhere');
+        git(path.dirname(elsewhere), 'init', '-q', '--bare', elsewhere);
+        fs.writeFileSync(path.join(w.worktree, '.git'), `gitdir: ${elsewhere}\n`);
+      },
+    ],
+    [
+      'a commondir naming another repository',
+      (w: { gitDir: string }) => {
+        const other = path.join(tempDir(), 'other.git');
+        git(path.dirname(other), 'init', '-q', '--bare', other);
+        fs.writeFileSync(path.join(w.gitDir, 'commondir'), `${other}\n`);
+      },
+    ],
+    [
+      'a git dir that names another worktree back',
+      (w: { gitDir: string }) => {
+        fs.writeFileSync(path.join(w.gitDir, 'gitdir'), `${path.join(tempDir(), '.git')}\n`);
+      },
+    ],
+    [
+      'a repository made inside the worktree',
+      (w: { worktree: string }) => {
+        const inner = path.join(w.worktree, 'inner');
+        fs.mkdirSync(path.join(inner, 'worktrees', 'x'), { recursive: true });
+        fs.mkdirSync(path.join(inner, 'objects'));
+        fs.writeFileSync(path.join(inner, 'worktrees', 'x', 'commondir'), '../..\n');
+        fs.writeFileSync(
+          path.join(inner, 'worktrees', 'x', 'gitdir'),
+          `${path.join(w.worktree, '.git')}\n`,
+        );
+        fs.writeFileSync(path.join(w.worktree, '.git'), 'gitdir: inner/worktrees/x\n');
+      },
+    ],
+  ])('mounts no git dir for %s', (_name, tamper) => {
+    const w = linkedWorktree();
+    tamper(w);
+    const mounts = volumes(dockerGitMounts(w.worktree, true).args);
+    // The pointer and the siblings, read-only; no git dir at all.
+    expect(mounts).toEqual([ro(path.join(w.worktree, '.git')), ro(path.dirname(w.worktree))]);
+  });
+
+  it('mounts no git dir held in a worktree a container already writes', () => {
+    const w = linkedWorktree();
+    markSandboxedWorktree(w.main);
+    const mounts = volumes(dockerGitMounts(w.worktree, true).args);
+    expect(mounts).toEqual([ro(path.join(w.worktree, '.git')), ro(path.dirname(w.worktree))]);
+  });
+});

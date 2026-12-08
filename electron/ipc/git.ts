@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { debug as logDebug, warn as logWarn } from '../log.js';
 import { exec, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
+import { stageAll } from './sandboxed-git-ops.js';
 import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
 import { originBranchState } from './git-origin-branch.js';
 import {
@@ -952,9 +953,7 @@ export async function commitAll(
       (p) => !shown.has(p) && !isNestedRepoRoot(worktreePath, p),
     );
     if (unseen.length > 0) throw refuse(unseen);
-    await exec('git', ['add', '-A', '--', '.', ...nested.map((p) => `:(exclude,literal)${p}`)], {
-      cwd: worktreePath,
-    });
+    await stageAll(worktreePath, ['.', ...nested.map((p) => `:(exclude,literal)${p}`)]);
     const before = new Set(stagedBefore);
     const late = (await stagedAdditions(worktreePath)).filter(
       (p) => !before.has(p) && !shown.has(p),
@@ -979,7 +978,7 @@ export async function commitAll(
       throw refuse(late);
     }
   } else {
-    await exec('git', ['add', '-A'], { cwd: worktreePath });
+    await stageAll(worktreePath);
   }
   await exec('git', ['commit', '-m', message], { cwd: worktreePath });
 }

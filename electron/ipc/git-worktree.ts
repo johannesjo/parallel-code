@@ -6,6 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import { exec, execFileSync, MAX_BUFFER } from './git-exec.js';
+import { WORKTREES_FOLDER, forgetSandboxedWorktree } from './sandboxed-worktrees.js';
 import { detectRepoLockKey, findLocalBranchPrefixConflict } from './git-diff-base.js';
 import {
   appendGitInfoExcludeBlockAtPath,
@@ -292,7 +293,7 @@ async function removeDirWithRetries(dirPath: string): Promise<unknown> {
 
 /** Where `createWorktree` puts the worktree for a branch. */
 export function worktreePathFor(repoRoot: string, branchName: string): string {
-  return `${repoRoot}/.worktrees/${branchName}`;
+  return `${repoRoot}/${WORKTREES_FOLDER}/${branchName}`;
 }
 
 export async function createWorktree(
@@ -686,7 +687,7 @@ export function ensureWorktreeContainerExcludeAt(excludePath: string): void {
  * process lifetime.
  */
 export function ensureSandboxExcludes(worktreePath: string): void {
-  const excludePath = resolveGitInfoExcludePath(worktreePath, execFileSync);
+  const excludePath = resolveGitInfoExcludePath(worktreePath);
   if (excludePath) ensureSandboxExcludesAt(excludePath);
 }
 
@@ -836,6 +837,7 @@ export async function removeWorktree(
   if (fs.existsSync(worktreePath)) {
     await forceRemoveWorktreeDir(repoRoot, worktreePath);
   }
+  forgetSandboxedWorktree(worktreePath);
 
   // Prune stale worktree entries
   try {

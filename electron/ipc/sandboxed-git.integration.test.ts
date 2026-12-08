@@ -1,0 +1,361 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  commitAll,
+  getChangedFiles,
+  getUncommittedFileDiffs,
+  getWorktreeStatus,
+  mergeBaseIntoTask,
+  mergeTask,
+  rebaseTask,
+} from './git.js';
+import { exec } from './git-exec.js';
+import { findNestedRepos, getChangedFilesWithNested } from './nested-repos.js';
+import {
+  SandboxedGitError,
+  loadSandboxedWorktrees,
+  markSandboxedCheckout,
+  markSandboxedWorktree,
+  sandboxedWorktreeOf,
+} from './sandboxed-worktrees.js';
+
+// A Docker agent writes its worktree, and git runs programs named in files it
+// can put there. The app runs git in that worktree on its own; none of it may
+// run what the agent planted.
+
+const made: string[] = [];
+
+function tempDir(): string {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'sandboxed-git-')));
+  made.push(dir);
+  return dir;
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+/**
+ * git as the test itself runs it after planting: no hooks, since only the
+ * app's git is under test, and an identity for repositories that have none.
+ */
+function setupGit(cwd: string, ...args: string[]): string {
+  const config = [`core.hooksPath=${os.devNull}`, 'user.email=t@e.test', 'user.name=T'];
+  return git(cwd, ...config.flatMap((c) => ['-c', c]), ...args);
+}
+
+interface Planted {
+  main: string;
+  worktree: string;
+  /** What the planted programs logged, in order. */
+  ran: () => string[];
+}
+
+/**
+ * A task worktree with what an agent in a container can write there: the git
+ * dir of a repository the task commits as a submodule, naming an fsmonitor, a
+ * hook and a filter, with a `.gitmodules` asking git to look inside it; and,
+ * as with husky, hook scripts that the project's own config points into every
+ * worktree. The base branch has moved on since, changing `base.md`, or with
+ * `conflict` the file the agent works on.
+ */
+function plantedWorktree(opts: { conflict?: boolean } = {}): Planted {
+  const root = tempDir();
+  const main = path.join(root, 'main');
+  const log = path.join(root, 'ran.log');
+  fs.mkdirSync(main);
+  git(main, 'init', '-q', '-b', 'main');
+  git(main, 'config', 'user.email', 'test@example.test');
+  git(main, 'config', 'user.name', 'Test');
+  git(main, 'config', 'commit.gpgsign', 'false');
+  fs.writeFileSync(path.join(main, 'app.ts'), 'one\n');
+  git(main, 'add', '.');
+  git(main, 'commit', '-qm', 'base');
+  const worktree = path.join(main, '.worktrees', 'task', 'x');
+  git(main, 'worktree', 'add', '-q', '-b', 'task/x', worktree);
+
+  const sub = path.join(worktree, 'vendor');
+  fs.mkdirSync(sub);
+  git(sub, 'init', '-q');
+  fs.writeFileSync(path.join(sub, 'lib.ts'), 'lib\n');
+  git(sub, 'add', '.');
+  git(sub, '-c', 'user.email=t@e.test', '-c', 'user.name=T', 'commit', '-qm', 'lib');
+  git(worktree, 'add', 'vendor');
+  fs.writeFileSync(
+    path.join(worktree, '.gitmodules'),
+    '[submodule "vendor"]\n\tpath = vendor\n\turl = ./vendor\n\tignore = none\n',
+  );
+  git(worktree, 'add', '.gitmodules');
+  git(worktree, 'commit', '-qm', 'vendor');
+  const moved = opts.conflict ? 'app.ts' : 'base.md';
+  fs.writeFileSync(path.join(main, moved), 'base moved on\n');
+  git(main, 'add', moved);
+  git(main, 'commit', '-qm', 'base moves on');
+
+  const record = (what: string) => `echo ${what} >> ${log}`;
+  const hook = (file: string, what: string) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `#!/bin/sh\n${record(what)}\n`, { mode: 0o755 });
+  };
+  git(sub, 'config', 'core.fsmonitor', `${record('fsmonitor')}; false`);
+  git(sub, 'config', 'core.hooksPath', path.join(sub, 'hooks'));
+  hook(path.join(sub, 'hooks', 'post-index-change'), 'submodule-hook');
+  git(sub, 'config', 'filter.planted.clean', `sh -c "${record('filter')}; cat"`);
+  fs.writeFileSync(path.join(sub, '.gitattributes'), '* filter=planted\n');
+  // Same size, newer: git must hash the file, through the filter, to see the change.
+  fs.writeFileSync(path.join(sub, 'lib.ts'), 'LIB\n');
+  fs.utimesSync(path.join(sub, 'lib.ts'), new Date(), new Date(Date.now() + 5_000));
+  git(main, 'config', 'core.hooksPath', '.husky/_');
+  hook(path.join(worktree, '.husky', '_', 'pre-commit'), 'pre-commit');
+  hook(path.join(worktree, '.husky', '_', 'post-index-change'), 'post-index-change');
+  fs.writeFileSync(path.join(worktree, 'app.ts'), 'agent work\n');
+
+  const ran = () =>
+    fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
+  return { main, worktree, ran };
+}
+
+beforeEach(() => {
+  loadSandboxedWorktrees(path.join(tempDir(), 'sandboxed-worktrees.json'), null);
+});
+
+afterEach(() => {
+  loadSandboxedWorktrees(path.join(tempDir(), 'sandboxed-worktrees.json'), null);
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe.skipIf(process.platform === 'win32')('git in a worktree a container can write', () => {
+  it('runs the planted programs when the worktree is not marked', async () => {
+    const { worktree, ran } = plantedWorktree();
+    await getWorktreeStatus(worktree, 'main');
+    await commitAll(worktree, 'work');
+    // Proof the setup bites: the tests below would pass vacuously otherwise.
+    expect(ran()).toEqual(expect.arrayContaining(['fsmonitor', 'filter', 'pre-commit']));
+  });
+
+  it("runs the submodule's filter for a merge when the worktree is not marked", async () => {
+    const { worktree, ran } = plantedWorktree();
+    // git's merge stashes first, asking the submodule about its files.
+    await mergeBaseIntoTask(worktree, 'main').catch(() => undefined);
+    expect(ran()).toContain('filter');
+  });
+
+  it('runs none of them once the worktree is marked, and still works', async () => {
+    const { worktree, ran } = plantedWorktree();
+    markSandboxedWorktree(worktree);
+
+    const status = await getWorktreeStatus(worktree, 'main');
+    const closing = await getWorktreeStatus(worktree, 'main', true);
+    const files = await getChangedFiles(worktree, 'main');
+    const diff = await getUncommittedFileDiffs(worktree);
+    await commitAll(worktree, 'work');
+
+    expect(ran()).toEqual([]);
+    expect(status.has_uncommitted_changes).toBe(true);
+    expect(closing.has_uncommitted_changes).toBe(true);
+    expect(files.map((file) => file.path)).toContain('app.ts');
+    expect(diff).toContain('+agent work');
+    const committed = git(worktree, 'show', '--name-only', '--format=', 'HEAD');
+    expect(committed).toContain('app.ts');
+    expect(committed).not.toContain('vendor');
+  });
+
+  it('stages a new submodule commit but no untracked repository in a marked worktree', async () => {
+    const { worktree, ran } = plantedWorktree();
+    markSandboxedWorktree(worktree);
+    const sub = path.join(worktree, 'vendor');
+    const tree = git(sub, 'rev-parse', 'HEAD^{tree}').trim();
+    const next = setupGit(sub, 'commit-tree', tree, '-p', 'HEAD', '-m', 'next').trim();
+    git(sub, 'update-ref', 'HEAD', next);
+    const nested = path.join(worktree, 'nested');
+    fs.mkdirSync(nested);
+    git(nested, 'init', '-q');
+    setupGit(nested, 'commit', '-q', '--allow-empty', '-m', 'x');
+
+    await commitAll(worktree, 'work');
+
+    expect(ran()).toEqual([]);
+    const committed = git(worktree, 'show', '--name-only', '--format=', 'HEAD');
+    expect(committed).toContain('vendor');
+    expect(committed).not.toContain('nested');
+    expect(git(worktree, 'rev-parse', 'HEAD:vendor').trim()).toBe(next);
+  });
+
+  it('merges the base into a marked worktree, keeping uncommitted work', async () => {
+    const { worktree, ran } = plantedWorktree();
+    markSandboxedWorktree(worktree);
+
+    await mergeBaseIntoTask(worktree, 'main');
+
+    expect(ran()).toEqual([]);
+    expect(git(worktree, 'log', '-1', '--format=%P').trim().split(' ')).toHaveLength(2);
+    expect(git(worktree, 'log', '-1', '--format=%s').trim()).toBe(
+      "Merge branch 'main' into task/x",
+    );
+    expect(fs.readFileSync(path.join(worktree, 'base.md'), 'utf8')).toBe('base moved on\n');
+    expect(fs.readFileSync(path.join(worktree, 'app.ts'), 'utf8')).toBe('agent work\n');
+  });
+
+  it('rebases a marked worktree only once its changes are committed', async () => {
+    const { worktree, ran } = plantedWorktree();
+    markSandboxedWorktree(worktree);
+
+    await expect(rebaseTask(worktree, 'main')).rejects.toThrow(/before rebasing/);
+    await commitAll(worktree, 'work');
+    await rebaseTask(worktree, 'main');
+
+    expect(ran()).toEqual([]);
+    expect(git(worktree, 'log', '--format=%s').trim().split('\n')).toEqual([
+      'work',
+      'vendor',
+      'base moves on',
+      'base',
+    ]);
+  });
+
+  it('undoes a rebase of a marked worktree that stops on conflicts', async () => {
+    const { worktree, ran } = plantedWorktree({ conflict: true });
+    markSandboxedWorktree(worktree);
+    await commitAll(worktree, 'work');
+    const before = git(worktree, 'rev-parse', 'HEAD').trim();
+
+    await expect(rebaseTask(worktree, 'main')).rejects.toThrow(/conflicts in app\.ts/);
+
+    expect(ran()).toEqual([]);
+    expect(git(worktree, 'rev-parse', 'HEAD').trim()).toBe(before);
+    expect(git(worktree, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('task/x');
+    expect(setupGit(worktree, 'status', '--porcelain', '--ignore-submodules=dirty')).toBe('');
+  });
+
+  it.each([false, true])('lands a sub-task in a marked worktree (squash: %s)', async (squash) => {
+    const { main, worktree, ran } = plantedWorktree();
+    markSandboxedWorktree(worktree);
+    await commitAll(worktree, 'work');
+    // A sub-task branched from the task, in a worktree of its own.
+    const sub = path.join(path.dirname(main), 'sub');
+    setupGit(main, 'worktree', 'add', '-q', '-b', 'sub', sub, 'task/x');
+    markSandboxedWorktree(sub);
+    fs.writeFileSync(path.join(sub, 'sub.ts'), 'sub-task work\n');
+    setupGit(sub, 'add', 'sub.ts');
+    setupGit(sub, 'commit', '-qm', 'sub work');
+    // The task moves on too, so the sub-task is rebased onto it first.
+    fs.writeFileSync(path.join(worktree, 'more.ts'), 'more\n');
+    await commitAll(worktree, 'more');
+
+    await mergeTask(main, 'sub', squash, 'land sub', false, 'task/x', sub, worktree);
+
+    expect(ran()).toEqual([]);
+    expect(fs.readFileSync(path.join(worktree, 'sub.ts'), 'utf8')).toBe('sub-task work\n');
+    expect(fs.readFileSync(path.join(worktree, 'more.ts'), 'utf8')).toBe('more\n');
+    if (squash) expect(git(worktree, 'log', '-1', '--format=%s').trim()).toBe('land sub');
+    else
+      expect(git(worktree, 'rev-parse', 'HEAD').trim()).toBe(git(sub, 'rev-parse', 'HEAD').trim());
+    expect(setupGit(worktree, 'status', '--porcelain', '--ignore-submodules=dirty')).toBe('');
+  });
+
+  it('refuses git once the .git file points at a git dir made in the worktree', async () => {
+    const { worktree, ran } = plantedWorktree();
+    markSandboxedWorktree(worktree);
+    const fake = path.join(worktree, 'fake');
+    git(path.dirname(worktree), 'init', '-q', '--bare', fake);
+    git(fake, 'config', 'core.bare', 'false');
+    git(fake, 'config', 'core.worktree', worktree);
+    git(fake, 'config', 'core.fsmonitor', `echo pointer >> ${path.join(worktree, 'pointer.log')}`);
+    fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${fake}\n`);
+
+    await expect(exec('git', ['status'], { cwd: worktree })).rejects.toBeInstanceOf(
+      SandboxedGitError,
+    );
+    await getWorktreeStatus(worktree, 'main');
+    await getChangedFiles(worktree, 'main').catch(() => []);
+    expect(fs.existsSync(path.join(worktree, 'pointer.log'))).toBe(false);
+    expect(ran()).toEqual([]);
+  });
+
+  it('lists no repositories nested in a marked worktree', async () => {
+    const add = (planted: Planted) => {
+      const nested = path.join(planted.worktree, 'sibling');
+      fs.mkdirSync(nested);
+      git(nested, 'init', '-q');
+      git(
+        nested,
+        '-c',
+        'user.email=t@e.test',
+        '-c',
+        'user.name=T',
+        'commit',
+        '-q',
+        '--allow-empty',
+        '-m',
+        'x',
+      );
+      return planted.worktree;
+    };
+    const unmarked = add(plantedWorktree());
+    expect((await findNestedRepos(unmarked)).map((repo) => repo.name)).toEqual(['sibling']);
+    const marked = add(plantedWorktree());
+    markSandboxedWorktree(marked);
+    expect(await findNestedRepos(marked)).toEqual([]);
+  });
+});
+
+describe.skipIf(process.platform === 'win32')("git in a direct task's checkout", () => {
+  /**
+   * What a direct task's agent can write in the checkout itself: a repository
+   * in a top-level folder, which the changes view reads as a nested repo,
+   * naming an fsmonitor and a filter; and the husky hook scripts the
+   * project's config points to.
+   */
+  function plantInCheckout({ main }: Planted): void {
+    const log = path.join(path.dirname(main), 'ran.log');
+    const record = (what: string) => `echo ${what} >> ${log}`;
+    const nested = path.join(main, 'tools');
+    fs.mkdirSync(nested);
+    git(nested, 'init', '-q');
+    fs.writeFileSync(path.join(nested, 'run.ts'), 'run\n');
+    setupGit(nested, 'add', '.');
+    setupGit(nested, 'commit', '-qm', 'tools');
+    git(nested, 'config', 'core.fsmonitor', `${record('nested-fsmonitor')}; false`);
+    git(nested, 'config', 'filter.planted.clean', `sh -c "${record('nested-filter')}; cat"`);
+    fs.writeFileSync(path.join(nested, '.gitattributes'), '* filter=planted\n');
+    fs.writeFileSync(path.join(nested, 'run.ts'), 'RUN\n');
+    fs.mkdirSync(path.join(main, '.husky', '_'), { recursive: true });
+    fs.writeFileSync(
+      path.join(main, '.husky', '_', 'pre-commit'),
+      `#!/bin/sh\n${record('checkout-pre-commit')}\n`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(path.join(main, 'app.ts'), 'direct work\n');
+  }
+
+  it('runs the planted programs when the checkout is not marked', async () => {
+    const planted = plantedWorktree();
+    plantInCheckout(planted);
+    await getChangedFilesWithNested(planted.main);
+    await commitAll(planted.main, 'work');
+    expect(planted.ran()).toEqual(
+      expect.arrayContaining(['nested-fsmonitor', 'checkout-pre-commit']),
+    );
+  });
+
+  it('runs none of them once the checkout is marked, and leaves task worktrees alone', async () => {
+    const planted = plantedWorktree();
+    plantInCheckout(planted);
+    markSandboxedCheckout(planted.main);
+
+    const files = await getChangedFilesWithNested(planted.main);
+    await commitAll(planted.main, 'work');
+
+    expect(planted.ran()).toEqual([]);
+    expect(files.map((file) => file.path)).toContain('app.ts');
+    const committed = git(planted.main, 'show', '--name-only', '--format=', 'HEAD');
+    expect(committed).toContain('app.ts');
+    expect(committed).not.toContain('tools');
+    // Its container reads the task worktrees under .worktrees but cannot write them.
+    expect(sandboxedWorktreeOf(planted.worktree)).toBeNull();
+    expect((await getWorktreeStatus(planted.worktree, 'main')).has_uncommitted_changes).toBe(true);
+  });
+});

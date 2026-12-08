@@ -1,5 +1,3 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { realpath } from 'node:fs/promises';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -73,8 +71,9 @@ import type {
   TaskProposalRequest,
   TaskProposalResult,
 } from '../shared/delegation-types.js';
+import { exec } from '../ipc/git-exec.js';
+import { forgetSandboxedWorktree } from '../ipc/sandboxed-worktrees.js';
 
-const exec = promisify(execFile);
 const MAX_PROMPT_BYTES = 64 * 1024;
 // One sender may fill only a quarter of an inbox and a quarter of the global ceiling,
 // so a chatty agent cannot lock its peers out of a recipient or the project.
@@ -1860,6 +1859,9 @@ export class DelegationService {
   unregister(taskId: string): void {
     const task = this.tasks.get(taskId);
     if (task) task.closed = true;
+    // Its checkout stays; a later task there is no longer one a Docker agent writes.
+    if (task?.gitIsolation === 'direct' && task.dockerMode)
+      forgetSandboxedWorktree(task.worktreePath);
     this.forgetLaunches(taskId);
     this.expireMessages();
   }

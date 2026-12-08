@@ -16,6 +16,12 @@ import type {
 } from '../shared/delegation-types.js';
 import { DEFAULT_INDEPENDENT_TASKS_PER_CREATOR } from '../shared/coordinator-limits.js';
 import { setProjectWorktreeSettings } from '../ipc/project-worktree.js';
+import {
+  forgetSandboxedWorktree,
+  markSandboxedCheckout,
+  markSandboxedWorktree,
+  sandboxedWorktreeOf,
+} from '../ipc/sandboxed-worktrees.js';
 import type { CrossProjectReadRequest } from './cross-project-reads.js';
 
 const mocks = vi.hoisted(() => ({
@@ -443,6 +449,28 @@ describe('delegation authority and creation', () => {
 
     await service.request({ action: 'orchestrationSetting', enabled: false });
     expect(service.capabilities(pageTask)).toBeUndefined();
+  });
+
+  it("drops a direct Docker task's checkout mark when the task closes", async () => {
+    const checkout = '/direct-docker-checkout';
+    const worktree = '/external/docker-worktree';
+    await register('direct-docker', {
+      gitIsolation: 'direct',
+      worktreePath: checkout,
+      branchName: 'main',
+      dockerMode: true,
+    });
+    await register('docker-worktree', { worktreePath: worktree, dockerMode: true });
+    markSandboxedCheckout(checkout);
+    markSandboxedWorktree(worktree);
+
+    await service.request({ action: 'unregister', taskId: 'direct-docker' });
+    await service.request({ action: 'unregister', taskId: 'docker-worktree' });
+
+    expect(sandboxedWorktreeOf(checkout)).toBeNull();
+    // A worktree's mark goes when the worktree itself is removed.
+    expect(sandboxedWorktreeOf(worktree)).toBe(worktree);
+    forgetSandboxedWorktree(worktree);
   });
 
   it('lets a top-level task working in the checkout create independent tasks only', async () => {

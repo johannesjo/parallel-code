@@ -12,6 +12,7 @@ import { registerLogHandler, warn as logWarn } from './log.js';
 import { loadAppState } from './ipc/persistence.js';
 import { cancelAllConsults } from './ipc/ask-code.js';
 import { reconcileWorktreeIntents } from './ipc/worktree-intents.js';
+import { loadSandboxedWorktrees } from './ipc/sandboxed-worktrees.js';
 import { getUserDataDir } from './user-data-dir.js';
 import { installIpcTracing } from './ipc/trace.js';
 import { acceptIpcOnlyFrom } from './ipc/sender-guard.js';
@@ -129,9 +130,9 @@ function setupApplicationMenu(): void {
 
 /** Report task worktrees an interrupted creation left behind. Runs before the
  *  window exists, so no task can be created before the journal is open. */
-function reportOrphanedWorktrees(): void {
+function reportOrphanedWorktrees(savedState: string | null): void {
   const journal = path.join(getUserDataDir(), 'worktree-intents.json');
-  for (const orphan of reconcileWorktreeIntents(journal, loadAppState())) {
+  for (const orphan of reconcileWorktreeIntents(journal, savedState)) {
     logWarn('worktrees', 'orphaned worktree: task creation was interrupted before save', {
       ...orphan,
     });
@@ -303,7 +304,10 @@ if (shouldStartApp) {
     // agent that misses its hooks. Failure falls back to PTY heuristics.
     await startAgentHookRuntime(() => mainWindow);
     setupApplicationMenu();
-    reportOrphanedWorktrees();
+    const savedState = loadAppState();
+    // Before the window exists: the app runs git in task worktrees from then on.
+    loadSandboxedWorktrees(path.join(getUserDataDir(), 'sandboxed-worktrees.json'), savedState);
+    reportOrphanedWorktrees(savedState);
     createWindow();
     registerParallelCodeProtocol();
     // Linux/Windows cold start: the link is a launch argument.

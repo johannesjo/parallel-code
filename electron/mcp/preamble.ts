@@ -1,15 +1,11 @@
 import { randomUUID } from 'crypto';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { writeFileSync, readFileSync, existsSync, unlinkSync } from 'fs';
 import { readFile as fsReadFile, unlink as fsUnlink, lstat as fsLstat } from 'fs/promises';
 import { atomicWriteFile } from './atomic.js';
 import { info as logInfo, warn as logWarn } from '../log.js';
-import { plainPatchArgs } from '../ipc/git-exec.js';
+import { exec, plainPatchArgs } from '../ipc/git-exec.js';
 import { join } from 'path';
 import os from 'os';
-
-const execAsync = promisify(execFile);
 
 const PREAMBLE_MD_FILES = ['AGENTS.md', 'GEMINI.md', '.agent.md'] as const;
 
@@ -311,7 +307,7 @@ export async function buildNormalizedPreambleFileDiff(
 
   let baseContent = '';
   try {
-    const { stdout } = await execAsync('git', ['show', `${baseSha}:${filename}`], {
+    const { stdout } = await exec('git', ['show', `${baseSha}:${filename}`], {
       cwd: worktreePath,
       encoding: 'buffer',
     });
@@ -330,7 +326,7 @@ export async function buildNormalizedPreambleFileDiff(
     writeFileSync(tmpNorm, normalizedContent, encoding);
     let diffOut = '';
     try {
-      const { stdout } = await execAsync('git', [
+      const { stdout } = await exec('git', [
         'diff',
         '--no-index',
         '-U3',
