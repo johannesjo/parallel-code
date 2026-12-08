@@ -76,8 +76,18 @@ function invokedMode(card: CardDefinition) {
   return card.source.kind === 'check' ? card.source.mode : 'exit-code';
 }
 
-/** Runs a project check for a card in the task's worktree, through the card runner. */
-export function invokeCheck(task: Task, card: CardDefinition, check: ProjectCheck, diff: string) {
+/**
+ * Runs a project check for a card in the task's worktree, through the card
+ * runner. `askedByUser` says the user started this run: in a folder a Docker
+ * agent writes, the main process runs no other.
+ */
+export function invokeCheck(
+  task: Task,
+  card: CardDefinition,
+  check: ProjectCheck,
+  diff: string,
+  askedByUser: boolean,
+) {
   return invoke<CardCheckResult>(IPC.RunCardCheck, {
     taskId: task.id,
     cardId: card.id,
@@ -89,7 +99,13 @@ export function invokeCheck(task: Task, card: CardDefinition, check: ProjectChec
     taskName: task.name,
     previous: previousJson(task.id, card.id),
     diff,
+    askedByUser,
   });
+}
+
+/** Runs a card's check because the user asked for it; see `runCheck`. */
+export function runCheckCard(taskId: string, cardId: string): Promise<void> {
+  return runCheck(taskId, cardId, { askedByUser: true });
 }
 
 /**
@@ -97,11 +113,14 @@ export function invokeCheck(task: Task, card: CardDefinition, check: ProjectChec
  * fingerprint is read before the run, so a change during it makes the values
  * outdated once the tracker sees it; the run's own git snapshot marks it now.
  */
-export async function runCheckCard(
+async function runCheck(
   taskId: string,
   cardId: string,
-  /** The diff already read for this run; read here when absent. */
-  readDiff?: string,
+  run: {
+    askedByUser: boolean;
+    /** The diff already read for this run; read here when absent. */
+    diff?: string;
+  },
 ): Promise<void> {
   const task = store.tasks[taskId];
   const card = store.cardDefinitions.find((entry) => entry.id === cardId);
@@ -113,11 +132,13 @@ export async function runCheckCard(
   const current = () => generations.get(key) === generation;
   setRun(key, { ...runs[key], running: true });
   const at = Date.now();
-  const diff = readDiff ?? (await readTaskDiff(task));
-  const result = await invokeCheck(task, card, check, diff ?? '').catch((error: unknown) => {
-    if (current()) setRun(key, { error: errMessage(error) });
-    return undefined;
-  });
+  const diff = run.diff ?? (await readTaskDiff(task));
+  const result = await invokeCheck(task, card, check, diff ?? '', run.askedByUser).catch(
+    (error: unknown) => {
+      if (current()) setRun(key, { error: errMessage(error) });
+      return undefined;
+    },
+  );
   if (!result || !current()) return;
   // Saving the card replaces its definition; the result was made for a layout that may be gone.
   const saved = store.cardDefinitions.find((entry) => entry.id === cardId) !== card;
@@ -171,7 +192,7 @@ async function runUnlessCurrent(
     !run.changed &&
     !run.error;
   if (covered || run.running) return;
-  await runCheckCard(taskId, cardId, diff);
+  await runCheck(taskId, cardId, { askedByUser: false, diff });
 }
 
 function checkCardsFor(taskId: string, triggers: readonly CheckTrigger[]): string[] {

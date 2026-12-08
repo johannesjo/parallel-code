@@ -84,6 +84,7 @@ import { readCoverageSummary } from './coverage.js';
 import { loadEslintQualityFindings } from './eslint-quality-findings.js';
 import { buildVerifyEnv, validateVerifyCommand, verificationRunner } from './verify.js';
 import { cardRunKey, cardRunKeyPrefix, runCardCheck } from './card-check.js';
+import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { CARD_ID_PATTERN, CARD_PUBLISH_MAX_BYTES } from '../shared/card-publish.js';
 import {
   buildScriptInvocation,
@@ -1642,9 +1643,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
     assertString(args.diff, 'diff');
     assertOptionalString(args.taskName, 'taskName');
     assertOptionalString(args.previous, 'previous');
+    assertOptionalBoolean(args.askedByUser, 'askedByUser');
     if ((args.taskName?.length ?? 0) > 500) throw new Error('taskName too long');
     if ((args.previous?.length ?? 0) > CARD_PUBLISH_MAX_BYTES)
       throw new Error('previous too large');
+    // The check runs on this computer. In a folder a Docker agent writes it runs
+    // only when the user asks, whatever the renderer believes about the task.
+    if (args.askedByUser !== true && sandboxedWorktreeOf(worktreePath) !== null)
+      throw new Error("A Docker task's checks run only when you ask for them.");
     return runCardCheck(verificationRunner, {
       key: cardRunKey(args.taskId, args.cardId),
       worktreePath,

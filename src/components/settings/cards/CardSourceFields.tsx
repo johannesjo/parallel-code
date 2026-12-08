@@ -119,6 +119,10 @@ function ModelFields(props: DraftProps & { source: ModelSource }) {
           </For>
         </select>
       </label>
+      <p class="card-editor-hint">
+        With a check, it runs in a Docker task only on demand: the check runs on this computer, on
+        files the agent wrote.
+      </p>
       <label class="card-editor-field card-editor-stack">
         <span class="card-editor-label">Prompt</span>
         <textarea

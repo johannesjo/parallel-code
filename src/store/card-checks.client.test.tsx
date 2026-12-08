@@ -85,6 +85,8 @@ describe('runCheckCard', () => {
       baseBranch: 'main',
       diff: 'diff --git a/x b/x\n+x',
       previous: JSON.stringify(OLD.values),
+      // Started by a click: the main process runs it in a Docker task's folder too.
+      askedByUser: true,
     });
     const values = store.tasks.t1.cards?.[CARD.id];
     expect(values?.values.result).toEqual({
@@ -227,7 +229,11 @@ describe('check cards that run by themselves', () => {
     // The read after the run sees the same code, so the run is clean for the tests after it.
     mockDiff.reads = [`${DIFF}\n+turn`];
     await runAfterTurnCheckCards('t1', `${DIFF}\n+turn`);
-    expect(mockInvoke.mock.calls[0][1]).toMatchObject({ diff: `${DIFF}\n+turn` });
+    // Not asked for, so the main process refuses it in a folder a Docker agent writes.
+    expect(mockInvoke.mock.calls[0][1]).toMatchObject({
+      diff: `${DIFF}\n+turn`,
+      askedByUser: false,
+    });
   });
 
   it('holds an after-turn check when an approval arrives during the diff read', async () => {
@@ -286,6 +292,7 @@ describe('check cards that run by themselves', () => {
     expect(ran()).toBe(false);
     await runCheckCard('d1', CARD.id);
     expect(ran()).toBe(true);
+    expect(mockInvoke.mock.calls[0][1]).toMatchObject({ askedByUser: true });
   });
 
   it('never run by themselves in a sub-task of a Docker coordinator', async () => {

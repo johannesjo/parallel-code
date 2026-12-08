@@ -219,6 +219,7 @@ describe('runModelCard', () => {
     expect(mockInvoke.mock.calls[0][1]).toMatchObject({
       command: 'npm run lint',
       mode: 'exit-code',
+      askedByUser: false,
     });
     const { prompt } = mockRequest.mock.calls[0][0] as { prompt: string };
     expect(prompt).toContain('## Check "Lint": failed');
@@ -275,6 +276,33 @@ describe('runModelCard', () => {
     mockInvoke.mockResolvedValueOnce({ run: { status: 'passed', outputTail: '' } });
     answer('{"found":["requested"]}');
     await runModelCard('t1', 'risks', { force: true });
+    expect(mockRequest).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['a Docker task', { dockerMode: true }],
+    ['a sub-task of a Docker coordinator', { coordinatedBy: 'c1' }],
+  ])('runs a card with a check in %s only when asked', async (_kind, over) => {
+    setStore('tasks', 'c1', { ...(store.tasks.t1 as Task), id: 'c1', dockerMode: true });
+    setStore('tasks', 't1', over as Partial<Task>);
+    setStore('cardDefinitions', 0, 'source', { ...CARD.source, checkId: 'lint' } as never);
+    await runModelCard('t1', 'risks');
+    // Its check would run on this computer, on files the agent wrote.
+    expect(mockInvoke).not.toHaveBeenCalled();
+    expect(mockRequest).not.toHaveBeenCalled();
+    expect(getModelCardRun('t1', 'risks')).toEqual({});
+
+    mockInvoke.mockResolvedValueOnce({ run: { status: 'passed', exitCode: 0, outputTail: '' } });
+    answer('{"found":["asked"]}');
+    await runModelCard('t1', 'risks', { force: true });
+    expect(mockInvoke.mock.calls[0][1]).toMatchObject({ askedByUser: true });
+    expect(found()).toMatchObject({ items: [{ text: 'asked' }] });
+  });
+
+  it('fills a card without a check in a Docker task by itself', async () => {
+    setStore('tasks', 't1', 'dockerMode', true);
+    answer('{"found":["one"]}');
+    await runModelCard('t1', 'risks');
     expect(mockRequest).toHaveBeenCalledOnce();
   });
 });

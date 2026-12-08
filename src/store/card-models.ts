@@ -18,6 +18,7 @@ import { enabledCards, isCardEnabled } from './cards';
 import { getTaskChecks } from './check-suite-state';
 import { storeCardRun } from './card-values';
 import { store } from './core';
+import { runsInDocker } from './docker-task';
 import { isLiveTask, promptsSince, readTaskDiff } from './task-diff';
 import { areTaskAgentsSettled } from './taskStatus';
 import type { Task } from './types';
@@ -59,6 +60,10 @@ export function getModelCardRun(taskId: string, cardId: string): ModelCardRun {
   return runs[runKey(taskId, cardId)] ?? {};
 }
 
+function hasCheck(card: CardDefinition): boolean {
+  return card.source.kind === 'model' && Boolean(card.source.checkId);
+}
+
 function modelCard(cardId: string): CardDefinition | undefined {
   const card = store.cardDefinitions.find((entry) => entry.id === cardId);
   return card?.source.kind === 'model' ? card : undefined;
@@ -71,12 +76,17 @@ function isStillWanted(taskId: string, card: CardDefinition): boolean {
 }
 
 /** The card's check, run first so the model can explain its output. */
-async function checkInput(task: Task, card: CardDefinition, rawDiff: string | undefined) {
+async function checkInput(
+  task: Task,
+  card: CardDefinition,
+  rawDiff: string | undefined,
+  askedByUser: boolean,
+) {
   if (card.source.kind !== 'model' || !card.source.checkId) return undefined;
   const { checkId } = card.source;
   const check = getTaskChecks(task.id).find((entry) => entry.id === checkId);
   if (!check) throw new Error(`This project has no check "${checkId}".`);
-  const { run } = await invokeCheck(task, card, check, rawDiff ?? '');
+  const { run } = await invokeCheck(task, card, check, rawDiff ?? '', askedByUser);
   return { name: check.name, status: run.status, output: run.outputTail };
 }
 
@@ -132,7 +142,8 @@ async function requestValues(task: Task, card: CardDefinition, input: Captured, 
     isStillWanted(task.id, card) &&
     (force || source.trigger !== 'after-turn' || areTaskAgentsSettled(task.id));
   if (!canStart()) return undefined;
-  const check = await checkInput(task, card, input.rawDiff);
+  // Only the user forces a run.
+  const check = await checkInput(task, card, input.rawDiff, force);
   return cardRequests(async () => {
     // The agent can start a new turn while the attached check runs or the request is queued.
     if (!canStart()) return undefined;
@@ -189,6 +200,9 @@ export async function runModelCard(
   const task = store.tasks[taskId];
   const card = modelCard(cardId);
   if (!isLiveTask(task) || !card || !isCardEnabled(card, task.projectId)) return;
+  // A card's check runs on this computer, on files a Docker task's agent wrote,
+  // so there the card runs only when asked, as a check card does.
+  if (!options.force && hasCheck(card) && runsInDocker(task)) return;
   const key = runKey(taskId, cardId);
   if (inFlight.has(key)) {
     rerun.set(key, !!rerun.get(key) || !!options.force);
