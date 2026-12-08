@@ -1,15 +1,12 @@
 import { CONSULT_LIMITS } from '../shared/consult.js';
 import { spawn, type ChildProcess } from 'child_process';
-import { existsSync, readFileSync } from 'fs';
-import { homedir } from 'os';
-import { join } from 'path';
 import type { BrowserWindow } from 'electron';
 import { validateCommand, ENV_BLOCK_LIST } from './pty.js';
+import { restrictedClaudeLogin } from './claude-login.js';
 import { loadEnvFile } from './env-file.js';
 import { utf8Text } from './utf8-text.js';
 import { projectAgentEnv } from './project-env.js';
 import { neutralFolder, neutralFolderEnv, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
-import { warn as logWarn } from '../log.js';
 import { defaultCodexEffort, defaultCodexModel, listCodexModels } from './codex-models.js';
 import {
   ASK_CODE_CLAUDE_EFFORT,
@@ -122,56 +119,6 @@ export function askCodeEnv(envFile?: string, projectId?: string): Record<string,
   return filtered;
 }
 
-// Only what logs the CLI in: the rest of the file could run code (hooks) or
-// widen reads past the worktree (permissions.additionalDirectories).
-const LOGIN_SETTINGS = ['apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport'] as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function readUserSettings(env: Record<string, string>): Record<string, unknown> {
-  const file = join(env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
-  if (!existsSync(file)) return {};
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    return isRecord(parsed) ? parsed : {};
-  } catch (err) {
-    logWarn('askCode', 'Could not read the Claude settings for a review', {
-      file,
-      err: String(err),
-    });
-    return {};
-  }
-}
-
-/**
- * A request that reads the worktree runs `--restricted`, which skips the user's settings file, where
- * their Claude login or endpoint may live, so its login part is passed back:
- * the helper commands as `--settings`, and its `env` through the environment,
- * where an API key in it stays out of the process list.
- * shortcut: project and local settings stay skipped — pass them too if a
- * project ever sets its login there.
- */
-function reviewLogin(env: Record<string, string>): { args: string[]; env: Record<string, string> } {
-  const settings = readUserSettings(env);
-  const helpers = Object.fromEntries(
-    LOGIN_SETTINGS.filter((key) => typeof settings[key] === 'string').map((key) => [
-      key,
-      settings[key],
-    ]),
-  );
-  const extra = isRecord(settings.env) ? settings.env : {};
-  const loginEnv = { ...env };
-  for (const [key, value] of Object.entries(extra)) {
-    if (typeof value === 'string' && !ENV_BLOCK_LIST.has(key)) loginEnv[key] = value;
-  }
-  return {
-    args: Object.keys(helpers).length > 0 ? ['--settings', JSON.stringify(helpers)] : [],
-    env: loginEnv,
-  };
-}
-
 export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
   const { requestId, channelId, prompt, provider } = args;
 
@@ -214,7 +161,7 @@ function askAboutCodeClaude(
   validateCommand('claude');
   const baseEnv = askCodeEnv(envFile, args.projectId);
   const reads = readsWorktree(args.purpose);
-  const login = reads ? reviewLogin(baseEnv) : { args: [], env: baseEnv };
+  const login = reads ? restrictedClaudeLogin(baseEnv) : { args: [], env: baseEnv };
   // In a folder a Docker agent writes, the settings Claude Code loads there
   // (hooks, MCP servers, an API key helper) are the agent's to choose. A run
   // that reads the worktree loads none (--restricted); one that answers from

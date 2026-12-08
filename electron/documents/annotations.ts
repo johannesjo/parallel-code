@@ -14,7 +14,7 @@ import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { buildPtySpawnEnv, validateCommand } from '../ipc/pty.js';
 import { loadEnvFile } from '../ipc/env-file.js';
 import { truncateBytes } from './prompt.js';
-import { buildHeadlessLaunch, createHeadlessParser } from './agents.js';
+import { buildHeadlessLaunch, createHeadlessParser, dockerFolderLaunch } from './agents.js';
 import { documentAgentSupport } from './shared.js';
 import { validateDocumentPath, validateSha } from './runs.js';
 import type {
@@ -435,14 +435,18 @@ export async function askAnnotation(
   let proc: ChildProcess;
   try {
     const earlier = annotationThread(readAnnotations(projectRoot), annotation);
+    const { dockerFolder, env } = dockerFolderLaunch(
+      projectRoot,
+      buildPtySpawnEnv({}, envFile?.trim() ? loadEnvFile(envFile) : {}),
+    );
     const launch = buildHeadlessLaunch({
       agentId,
       command,
       prompt: buildAnnotationPrompt(annotation, earlier),
       newSessionId: randomUUID(),
       readOnly: true,
+      dockerFolder,
     });
-    const env = buildPtySpawnEnv({}, envFile?.trim() ? loadEnvFile(envFile) : {});
     proc = spawn(launch.command, launch.args, {
       cwd: projectRoot,
       env,

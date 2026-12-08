@@ -27,7 +27,7 @@ import { realpathOrResolve } from '../ipc/worktree-scripts.js';
 import { plainPatchArgs } from '../ipc/git-exec.js';
 import { mergeTrees } from '../ipc/git-merge-tree.js';
 import { git, gitCommit, gitOk, literalPathspec } from './git.js';
-import { buildHeadlessLaunch, createHeadlessParser } from './agents.js';
+import { buildHeadlessLaunch, createHeadlessParser, dockerFolderLaunch } from './agents.js';
 import { buildDocumentPrompt, parseDocumentRationale, type MergeCandidateInput } from './prompt.js';
 import { appendCandidateLog, ensureDocumentLogsExclude } from './logs.js';
 import { MAX_DOCUMENT_CANDIDATES, documentAgentSupport } from './shared.js';
@@ -1048,6 +1048,8 @@ function spawnCandidate(
   const active = activeRuns.get(run.id);
   if (!active) return;
 
+  const fileEnv = spec.envFile?.trim() ? loadEnvFile(spec.envFile) : {};
+  const { dockerFolder, env } = dockerFolderLaunch(projectRoot, buildPtySpawnEnv({}, fileEnv));
   const launch = buildHeadlessLaunch({
     agentId: spec.agentId,
     command: spec.command,
@@ -1056,9 +1058,8 @@ function spawnCandidate(
     newSessionId: randomUUID(),
     model: spec.model,
     effort: spec.effort,
+    dockerFolder,
   });
-  const fileEnv = spec.envFile?.trim() ? loadEnvFile(spec.envFile) : {};
-  const env = buildPtySpawnEnv({}, fileEnv);
   const parser = createHeadlessParser(spec.agentId);
 
   const proc = spawn(launch.command, launch.args, {
