@@ -6,6 +6,7 @@ import {
   createResource,
   createSignal,
   createUniqueId,
+  untrack,
 } from 'solid-js';
 import { Dialog } from './Dialog';
 import { DialogFooter } from './DialogFooter';
@@ -87,9 +88,11 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
     };
   };
 
-  createEffect(() => {
-    if (!props.open || !props.project) return;
+  let scanGeneration = 0;
 
+  async function scan(project: Project): Promise<void> {
+    const generation = ++scanGeneration;
+    const current = () => generation === scanGeneration;
     setLoading(true);
     setImporting(false);
     setError('');
@@ -97,41 +100,43 @@ export function ImportWorktreesDialog(props: ImportWorktreesDialogProps) {
     setSelectedPaths(new Set<string>());
     setChoices({});
 
-    void (async () => {
-      const project = props.project;
-      if (!project) {
-        setLoading(false);
-        return;
-      }
-      if (store.availableAgents.length === 0) {
-        await loadAgents();
-      }
-      const defaultAgent = store.lastAgentId
-        ? (store.availableAgents.find((agent) => agent.id === store.lastAgentId) ?? null)
-        : null;
-      setSelectedAgent(defaultAgent ?? store.availableAgents[0] ?? null);
+    if (store.availableAgents.length === 0) {
+      await loadAgents();
+      if (!current()) return;
+    }
+    const defaultAgent = store.lastAgentId
+      ? (store.availableAgents.find((agent) => agent.id === store.lastAgentId) ?? null)
+      : null;
+    setSelectedAgent(defaultAgent ?? store.availableAgents[0] ?? null);
 
-      const projectPath = getProjectPath(project.id);
-      if (!projectPath) {
-        setError('Project path not found');
-        setLoading(false);
-        return;
-      }
+    const projectPath = getProjectPath(project.id);
+    if (!projectPath) {
+      setError('Project path not found');
+      setLoading(false);
+      return;
+    }
 
-      try {
-        const nextCandidates =
-          props.initialCandidates ??
-          (await invoke<ImportableWorktree[]>(IPC.ListImportableWorktrees, {
-            projectRoot: projectPath,
-          }));
-        setCandidates(nextCandidates);
-        setSelectedPaths(new Set(nextCandidates.map((candidate) => candidate.path)));
-      } catch (err) {
-        setError(String(err));
-      } finally {
-        setLoading(false);
-      }
-    })();
+    try {
+      const nextCandidates =
+        props.initialCandidates ??
+        (await invoke<ImportableWorktree[]>(IPC.ListImportableWorktrees, {
+          projectRoot: projectPath,
+        }));
+      if (!current()) return;
+      setCandidates(nextCandidates);
+      setSelectedPaths(new Set(nextCandidates.map((candidate) => candidate.path)));
+    } catch (err) {
+      if (current()) setError(String(err));
+    } finally {
+      if (current()) setLoading(false);
+    }
+  }
+
+  // Only opening the dialog or switching project starts over. An import sets
+  // the last-used agent, and must not reset the dialog while it runs.
+  createEffect(() => {
+    const project = props.open ? props.project : null;
+    if (project) untrack(() => void scan(project));
   });
 
   function togglePath(path: string): void {
