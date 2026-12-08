@@ -26,6 +26,27 @@ describe('resolveDocumentLink', () => {
     expect(resolveDocumentLink('#100%', 'a.md')).toEqual({ kind: 'anchor', id: '100%' });
   });
 
+  it('decodes the escapes beside a percent sign that is not one', () => {
+    expect(resolveDocumentLink('my%20notes%20(100%).md', 'a.md')).toEqual({
+      kind: 'file',
+      path: 'my notes (100%).md',
+    });
+    expect(resolveDocumentLink('caf%C3%A9%20100%.md#d%C3%A9j%C3%A0%20vu', 'a.md')).toEqual({
+      kind: 'file',
+      path: 'café 100%.md',
+      anchor: 'déjà vu',
+    });
+    expect(resolveDocumentLink('#50%-off%20sale', 'a.md')).toEqual({
+      kind: 'anchor',
+      id: '50%-off sale',
+    });
+    // A Latin-1 byte is no UTF-8: it stays as written, and the space beside it still decodes.
+    expect(resolveDocumentLink('caf%E9%20menu.md', 'a.md')).toEqual({
+      kind: 'file',
+      path: 'caf%E9 menu.md',
+    });
+  });
+
   it('resolves relative paths against the document folder', () => {
     expect(resolveDocumentLink('./b.md', 'docs/a.md')).toEqual({ kind: 'file', path: 'docs/b.md' });
     expect(resolveDocumentLink('../readme.md#plan', 'docs/a.md')).toEqual({

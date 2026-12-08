@@ -11,13 +11,20 @@ export type DocumentLink =
 /** Only web pages: the app opens nothing else outside itself, mail and phone links included. */
 const EXTERNAL_RE = /^https?:/i;
 
-/** The text percent-decoded, or as written where it is no valid escape: a file may be named `100%.md`. */
+/**
+ * The text with each valid percent escape decoded and any other percent sign
+ * kept as written: a file may be named `100%.md`, and `my%20notes%20(100%).md`
+ * still names `my notes (100%).md`.
+ */
 function decoded(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
+  return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      // Not UTF-8 as a whole: decode the plain ASCII escapes and keep the rest.
+      return run.replace(/%[0-7][0-9a-f]/gi, (escape) => decodeURIComponent(escape));
+    }
+  });
 }
 
 /** Repo-relative path of `target` resolved from the document at `fromPath`. */
