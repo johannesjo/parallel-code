@@ -244,6 +244,9 @@ describe('Claude code Q&A model', () => {
     const dir = mkdtempSync(join(tmpdir(), 'claude-config-'));
     // Set by the agent's env file, not the app's own environment.
     vi.mocked(loadEnvFile).mockReturnValue({ CLAUDE_CONFIG_DIR: dir });
+    // The CLI inherits the app's environment, so a gateway the developer
+    // running the suite has configured would otherwise reach the plain run.
+    vi.stubEnv('ANTHROPIC_BASE_URL', undefined);
     const run = (purpose?: 'review') => {
       mockProc();
       const win = {
@@ -288,6 +291,7 @@ describe('Claude code Q&A model', () => {
       expect(plain.env.ANTHROPIC_BASE_URL).toBeUndefined();
     } finally {
       vi.mocked(loadEnvFile).mockReturnValue({});
+      vi.unstubAllEnvs();
       rmSync(dir, { recursive: true, force: true });
     }
   });

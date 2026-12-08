@@ -232,8 +232,9 @@ describe('openQuickEdit', () => {
     onQuickEditWarning(() => {});
   });
 
-  // Windows chmod only toggles read-only, so the spec cannot be made unreadable.
-  it.skipIf(process.platform === 'win32')(
+  // Windows chmod only toggles read-only, and root reads past any mode, so
+  // neither can make the spec unreadable.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     'reports a failing sync once until it works again, even as the error changes',
     async () => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });

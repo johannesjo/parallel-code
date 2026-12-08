@@ -1,5 +1,5 @@
 import { spawn } from 'child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -29,9 +29,20 @@ const run = () => start().result;
 const isAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
-    return true;
   } catch {
     // ESRCH: the process is gone.
+    return false;
+  }
+  // A server that left its group is reparented to PID 1 and, once killed,
+  // stays a zombie that still answers signal 0 until PID 1 reaps it. Init
+  // systems reap at once, but a container's PID 1 often never does.
+  if (!existsSync('/proc')) return true;
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    // The state follows the command name, which may itself hold parentheses.
+    return stat[stat.lastIndexOf(')') + 2] !== 'Z';
+  } catch {
+    // The process went between the two checks.
     return false;
   }
 };
