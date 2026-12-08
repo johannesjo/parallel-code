@@ -1,20 +1,11 @@
 // Picks the commit a new task worktree starts from, so projects whose local
 // base branch is never updated (work lands through PRs) don't start stale.
 
-import { exec } from './git-exec.js';
+import { exec, NON_INTERACTIVE_ENV } from './git-exec.js';
 import { debug as logDebug, warn as logWarn } from '../log.js';
 
 // Ceiling on how long a slow or unreachable remote delays task creation.
 const FETCH_TIMEOUT_MS = 10_000;
-// The app has no terminal to answer prompts in; fail instead of hanging.
-// SSH_ASKPASS_REQUIRE stops ssh popping a passphrase dialog without
-// overriding the user's own ssh command or config.
-const NON_INTERACTIVE_ENV = {
-  GIT_TERMINAL_PROMPT: '0',
-  GCM_INTERACTIVE: 'never',
-  SSH_ASKPASS_REQUIRE: 'never',
-};
-
 // Concurrent fetches into one repo race on ref locks; tasks created together share one.
 const inFlightFetches = new Map<string, Promise<void>>();
 
