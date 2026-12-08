@@ -1471,6 +1471,11 @@ export function getAgentMeta(agentId: string): {
     : null;
 }
 
+/** The Docker container an agent runs in, while its session lives; null outside Docker. */
+export function getAgentContainerName(agentId: string): string | null {
+  return sessions.get(agentId)?.containerName ?? null;
+}
+
 /** Return the current column width of an agent's PTY. */
 export function getAgentCols(agentId: string): number {
   const s = sessions.get(agentId);

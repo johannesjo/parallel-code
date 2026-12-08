@@ -52,6 +52,7 @@ const mocks = vi.hoisted(() => {
   const mockGetActiveAgentIds = vi.fn();
   const mockGetAgentMeta = vi.fn();
   const mockGetAgentInputBlocker = vi.fn();
+  const mockGetAgentContainerName = vi.fn();
   const mockGetChangedFiles = vi.fn();
   const mockGetAllFileDiffs = vi.fn();
   const mockGetDiffBaseSha = vi.fn();
@@ -94,6 +95,7 @@ const mocks = vi.hoisted(() => {
     mockGetActiveAgentIds,
     mockGetAgentMeta,
     mockGetAgentInputBlocker,
+    mockGetAgentContainerName,
     mockGetChangedFiles,
     mockGetAllFileDiffs,
     mockGetDiffBaseSha,
@@ -214,6 +216,7 @@ vi.mock('../ipc/pty.js', () => ({
   getActiveAgentIds: mocks.mockGetActiveAgentIds,
   getAgentMeta: mocks.mockGetAgentMeta,
   getAgentInputBlocker: mocks.mockGetAgentInputBlocker,
+  getAgentContainerName: mocks.mockGetAgentContainerName,
   onPtyEvent: mocks.mockOnPtyEvent,
 }));
 
@@ -310,6 +313,7 @@ export const {
   mockGetActiveAgentIds,
   mockGetAgentMeta,
   mockGetAgentInputBlocker,
+  mockGetAgentContainerName,
   mockGetChangedFiles,
   mockGetAllFileDiffs,
   mockGetDiffBaseSha,
@@ -392,6 +396,7 @@ export function resetCoordinatorMocks(): void {
   mockGetActiveAgentIds.mockReset().mockReturnValue([]);
   mockGetAgentMeta.mockReset().mockReturnValue(null);
   mockGetAgentInputBlocker.mockReset().mockReturnValue(null);
+  mockGetAgentContainerName.mockReset().mockReturnValue(null);
   mockGetAgentScrollback.mockReset();
   mockGetAgentScrollback.mockReturnValue(null);
   mockGetAgentPromptSnapshot.mockReset().mockReturnValue(null);

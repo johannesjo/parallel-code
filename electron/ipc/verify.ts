@@ -27,6 +27,10 @@ export interface VerifyRequest {
   env?: Record<string, string>;
   /** Background runs yield the CPU to the agents and the app. */
   lowPriority?: boolean;
+  /** Run inside this running Docker container, which mounts the worktree at the
+   *  same path, instead of on the host. A cancelled or timed-out run stops the
+   *  local `docker exec` client; the container goes when its agent does. */
+  container?: string;
   timeoutMs?: number;
   onOutput?: (chunk: string) => void;
 }
@@ -140,6 +144,28 @@ function exitOutcome(code: number | null, signal: NodeJS.Signals | null): EndRea
 }
 
 function spawnCommand(request: VerifyRequest, deps: SpawnDeps): Child {
+  if (request.container) {
+    // The container keeps its own environment; only the run's variables cross over.
+    const env = { ...request.env, NO_COLOR: '1', FORCE_COLOR: '0' };
+    return deps.spawnImpl(
+      'docker',
+      [
+        'exec',
+        '-w',
+        request.worktreePath,
+        ...Object.entries(env).flatMap(([name, value]) => ['-e', `${name}=${value}`]),
+        request.container,
+        'sh',
+        '-c',
+        request.command,
+      ],
+      {
+        cwd: request.worktreePath,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+      },
+    );
+  }
   const shellArgs = [deps.shell, '-c', request.command];
   // Started under `nice` rather than reniced after spawn, so nothing the shell
   // forks early runs at full priority. Both desktop targets ship `nice`.

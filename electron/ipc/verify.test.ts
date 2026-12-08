@@ -1,7 +1,9 @@
 import { execFileSync, type spawn } from 'child_process';
+import { EventEmitter } from 'events';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { PassThrough } from 'stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   buildVerifyEnv,
@@ -263,6 +265,52 @@ describe('verification runner', () => {
     });
 
     expect(run).toMatchObject({ status: 'error', exitCode: null, message: 'spawn ENOTDIR' });
+  });
+
+  it("runs in a Docker task's container with only the run's variables", async () => {
+    const calls: { file: string; args: readonly string[]; env: unknown }[] = [];
+    const spawnImpl = ((file: string, args: readonly string[], options: { env?: unknown }) => {
+      calls.push({ file, args, env: options.env });
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+      });
+      setImmediate(() => child.emit('close', 0, null));
+      return child;
+    }) as unknown as typeof spawn;
+    const worktreePath = tmpDir();
+
+    const run = await createVerificationRunner({ shell: '/bin/sh', spawnImpl }).start({
+      key: 't1',
+      worktreePath,
+      command: 'npm test',
+      container: 'parallel-code-child',
+      env: { PARALLEL_CODE_TASK_ID: 'task-1' },
+    });
+
+    expect(run.status).toBe('passed');
+    expect(calls).toEqual([
+      {
+        file: 'docker',
+        args: [
+          'exec',
+          '-w',
+          worktreePath,
+          '-e',
+          'PARALLEL_CODE_TASK_ID=task-1',
+          '-e',
+          'NO_COLOR=1',
+          '-e',
+          'FORCE_COLOR=0',
+          'parallel-code-child',
+          'sh',
+          '-c',
+          'npm test',
+        ],
+        // The host's environment, credentials included, stays out of the container.
+        env: undefined,
+      },
+    ]);
   });
 
   it('names a missing worktree instead of blaming the shell', async () => {

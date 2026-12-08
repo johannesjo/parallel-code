@@ -1425,7 +1425,12 @@ function TaskPanelBody(props: TaskPanelProps) {
             setSelectedCommit(selection);
           }}
           gitIsolation={props.task.gitIsolation}
-          findingProvider={devQualityFindingProvider ?? eslintQualityFindingProvider}
+          findingProvider={
+            devQualityFindingProvider ??
+            // Linting runs the worktree's ESLint and its config on the host. A Docker
+            // task's agent writes both, so like its checks this never runs unasked.
+            (props.task.dockerMode ? undefined : eslintQualityFindingProvider)
+          }
         />
       </Show>
       <EditProjectDialog
