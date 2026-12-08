@@ -15,6 +15,8 @@ export interface TaskCanvasBodyProps {
   onDirty: (dirty: boolean) => void;
   onSave: (write: CanvasWrite) => Promise<boolean>;
   editorRef: (api: CanvasEditorApi) => void;
+  /** See TaskCanvasEditor. */
+  saveOnClose?: () => boolean;
   /** False while the agent cannot take a prompt (asking a question, gone). */
   canSend: boolean;
   onSend: (instruction: string, selection: CanvasSelection) => Promise<boolean>;
@@ -67,6 +69,7 @@ export function TaskCanvasBody(props: TaskCanvasBodyProps) {
           onSave={props.onSave}
           onSelect={setSelection}
           ref={props.editorRef}
+          saveOnClose={props.saveOnClose}
         />
         <Show when={selection()}>
           {(passage) => (
