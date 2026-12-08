@@ -5,6 +5,7 @@ import { withViewTransition } from '../lib/viewTransition';
 import { openGitHubIssues } from '../store/github';
 import { openKanban } from '../store/kanban';
 import { openLibrary } from '../store/library-page';
+import { openProjectChat } from '../store/project-chat';
 import { isDocumentProject } from '../store/projects';
 import { isProjectMissing, showNotification, startProjectTask, store } from '../store/store';
 import type { Project } from '../store/types';
@@ -19,6 +20,7 @@ import {
   PencilIcon,
   PlanIcon,
   PlusIcon,
+  SparkleIcon,
   TrashIcon,
 } from './icons';
 /** Dialogs the menu opens; whoever renders the menu owns them. */
@@ -54,6 +56,12 @@ function viewItems(project: Project): MoreMenuItem[] {
       label: 'Plan board',
       icon: <PlanIcon size={14} />,
       run: () => withViewTransition(() => openKanban(project.id)),
+    },
+    {
+      label: 'Project chat',
+      icon: <SparkleIcon size={14} />,
+      title: "The project's agent: plans on the board, starts tasks and follows up on them",
+      run: () => withViewTransition(() => void openProjectChat(project.id)),
     },
     {
       label: 'GitHub issues',

@@ -1,5 +1,6 @@
 import type { PrBabysit } from '../lib/pr-babysit';
 import type { ProjectIconId } from '../lib/project-icon';
+import type { ProjectChatSettings } from '../lib/project-chat';
 import type { ProjectSchedule } from '../lib/schedules';
 import type { TeleportTarget } from '../lib/claude-session-url';
 import type {
@@ -208,6 +209,8 @@ export interface Project {
   documentTerminalAgentId?: string;
   /** False: new tasks' first prompts leave out the project memory. Unset means on. */
   memoryInPrompts?: boolean;
+  /** Project chat (the Plan page's coordinator); unset when every choice is the default. */
+  projectChat?: ProjectChatSettings;
   /** Recurring prompts that start a task. App state, for the same reason as `verifyCommand`. */
   schedules?: ProjectSchedule[];
   /** Super Productivity project that tasks of this project are tracked in. */

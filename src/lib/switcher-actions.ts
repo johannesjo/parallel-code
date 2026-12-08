@@ -38,6 +38,7 @@ export const ACTION_INFO: Record<string, ActionInfo> = {
   toggleFocusMode: { keywords: 'zen maximize tiles layout' },
   toggleBoardView: { keywords: 'kanban overview' },
   toggleGitHubIssues: { keywords: 'github issues pull requests pr' },
+  toggleProjectChat: { keywords: 'coordinator plan planner agent kanban' },
   openNextAttentionTask: { keywords: 'attention waiting blocked question' },
   openPreviousTask: { keywords: 'back last recent return toggle' },
   toggleHelp: { keywords: 'shortcuts keyboard keys' },

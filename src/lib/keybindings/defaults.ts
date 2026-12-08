@@ -421,6 +421,18 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     global: true,
   },
   {
+    id: 'app.toggle-project-chat',
+    layer: 'app',
+    category: 'App',
+    description: 'Toggle Project chat of the current project',
+    platform: 'both',
+    // Free on every platform and in the agents' TUIs; nothing nearer is.
+    key: 'Y',
+    modifiers: { cmdOrCtrl: true, shift: true },
+    action: 'toggleProjectChat',
+    global: true,
+  },
+  {
     id: 'app.nav.next-attention',
     layer: 'app',
     category: 'Navigation',

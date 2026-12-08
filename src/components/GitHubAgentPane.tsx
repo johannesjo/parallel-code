@@ -12,8 +12,10 @@ export interface AgentPaneState {
   setOpen: (open: boolean) => void;
 }
 
-// Until the user chooses, the pane is open only where the project already has an
-// agent task: opening the page must not start a paid session.
+// Until the user chooses, the GitHub page's pane is open only where the project
+// already has an agent task, so opening that page never starts an agent. Plan's
+// Project chat opens by default instead (projectChatOpenOnPlan): starting its CLI
+// sends nothing, so no turn is paid for until the user writes.
 export function createAgentPaneState(
   projectId: string,
   taskId = githubAgentTaskId(projectId),
@@ -38,6 +40,10 @@ export function GitHubAgentPane(props: {
   /** What to suggest asking; the GitHub page asks for issue lists. */
   hint?: JSX.Element;
   label?: string;
+  /** The pane's visible title; "Agent" by default. */
+  title?: string;
+  /** Controls beside the title, such as the pane's own menu. */
+  actions?: JSX.Element;
   /** Another page's own hidden agent; the GitHub page's by default. */
   taskId?: string;
 }) {
@@ -55,7 +61,8 @@ export function GitHubAgentPane(props: {
     <aside class="github-agent" aria-label={props.label ?? 'GitHub agent'}>
       <header>
         <div class="github-agent-title">
-          <strong>Agent</strong>
+          <strong>{props.title ?? 'Agent'}</strong>
+          {props.actions}
           {/* Shown only where the pane overlays the page and covers the Agent toggle. */}
           <button
             type="button"

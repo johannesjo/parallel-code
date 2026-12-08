@@ -115,6 +115,7 @@ import {
   triggerAction,
 } from './store/store';
 import { toggleGitHubIssues } from './store/github-issues-target';
+import { toggleProjectChat } from './store/project-chat';
 import { isGitHubUrl } from './lib/github-url';
 import { isClaudeSessionUrl } from './lib/claude-session-url';
 import { withLinkScheme } from './lib/dropped-link';
@@ -842,6 +843,7 @@ function App() {
       },
       toggleBoardView: () => withViewTransition(toggleBoardView),
       toggleGitHubIssues: () => toggleGitHubIssues(),
+      toggleProjectChat: () => toggleProjectChat(),
       openNextAttentionTask: (e) => cycleForward(e),
       openPreviousTask: () => cycleBack(),
       switchDocument: () => {

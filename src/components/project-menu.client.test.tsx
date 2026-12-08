@@ -23,6 +23,7 @@ it('offers a new task, the project views, its folder, settings and removal for a
   expect(labels(code)).toEqual([
     'New task',
     'Plan board',
+    'Project chat',
     'GitHub issues',
     'Library',
     'Memory',
@@ -57,6 +58,16 @@ it('opens the chosen view and dialogs', () => {
   expect(dialogs.editSettings).toHaveBeenCalledWith(code);
   run('Remove project…');
   expect(dialogs.remove).toHaveBeenCalledWith('code');
+});
+
+it('opens Plan with Project chat, even after the user closed it there', () => {
+  setStore('projects', [{ ...code, projectChat: { closed: true } }]);
+  projectMenuItems(code, false, dialogs)
+    .find((item) => item.label === 'Project chat')
+    ?.run?.();
+  expect(store.kanbanProjectId).toBe('code');
+  expect(store.boardView).toBe(true);
+  expect(store.projects[0].projectChat).toBeUndefined();
 });
 
 it('opens a blank new-task form for the project', () => {

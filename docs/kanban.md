@@ -88,13 +88,24 @@ Optional notes about the plan.
   merged version stays in the commit. Staged plan changes still block a
   merge, like any other uncommitted change.
 
-## Planning agent
+## Project chat
 
-**Plan with agent** opens a separate hidden agent session (not the GitHub
-page's) in the project checkout, with a planning prompt in its prompt box. It
-edits `KANBAN.md` directly and the plan highlights the cards that changed.
-An unsent draft in its prompt box is never replaced, and an open new-task
-draft has to be created or closed before the planner takes its place.
+Plan opens with **Project chat** beside the board: the project's own agent, a
+separate hidden session (not the GitHub page's) in the project checkout. It
+edits `KANBAN.md` directly, and the plan highlights the cards that changed; it
+can also start tasks and follow up on the ones it started. Opening Plan starts
+its CLI but sends nothing.
+
+- The **Project chat** toggle in Plan's heading opens or closes it, and the
+  project remembers a close. A task or new-task draft shown beside the board
+  takes the chat's place while it is open; the chat comes back when it closes.
+- **Project chat** in a project's menu, or **Toggle Project chat**
+  (⌘/Ctrl+Shift+Y), opens Plan with the chat and focuses its prompt box. The
+  shortcut closes the chat when Plan already shows it.
+- **Plan a goal…** in the chat's own **⋯** menu, or **Create and plan with
+  Project chat** on a project without a plan, puts a planning prompt in its
+  prompt box. An unsent draft there is never replaced, and an open new-task
+  draft has to be created or closed before the chat takes its place.
 
 ## GitHub issues
 

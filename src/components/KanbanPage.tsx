@@ -12,7 +12,7 @@ import {
   onMount,
   untrack,
 } from 'solid-js';
-import { createAgentPaneState, GitHubAgentPane, type AgentPaneState } from './GitHubAgentPane';
+import { GitHubAgentPane, type AgentPaneState } from './GitHubAgentPane';
 import { GitHubItemPicker } from './GitHubItemPicker';
 import { KanbanCardEditor, KanbanCardView, cardState, type EditorDraft } from './KanbanCard';
 import { KanbanMapView } from './KanbanMapView';
@@ -32,6 +32,7 @@ import {
 import { useCardMotion } from './task-board-motion';
 import { boardQuery, setBoardQuery } from './BoardSearch';
 import { MoreMenu } from './chat/MoreMenu';
+import { ProjectChatMenu } from './ProjectChatMenu';
 import { ResizablePanel, type PanelChild } from './ResizablePanel';
 import {
   ChevronDownIcon,
@@ -45,7 +46,9 @@ import {
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { store } from '../store/core';
 import { registerFocusFn, triggerFocus, unregisterFocusFn } from '../store/focused-panel';
-import { boardSidePanelOpen, closeBoardSidePanel } from '../store/project-pages';
+import { closeBoardSidePanel } from '../store/project-pages';
+import { projectChatOpenOnPlan, setProjectChatClosed } from '../store/project-chat';
+import { shortcutHint } from '../store/keybindings';
 import {
   prefillKanbanClusterPrompt,
   prefillKanbanPlanPrompt,
@@ -148,7 +151,11 @@ export function KanbanPage() {
 function KanbanLayout(props: { project: Project }) {
   const projectId = untrack(() => props.project.id);
   const agentTaskId = kanbanAgentTaskId(projectId);
-  const pane = createAgentPaneState(projectId, agentTaskId);
+  // Project chat first: open unless the user closed it here, which the project keeps.
+  const pane: AgentPaneState = {
+    open: () => projectChatOpenOnPlan(projectId),
+    setOpen: (open) => setProjectChatClosed(projectId, !open),
+  };
   const [overlaid, setOverlaid] = createSignal(false);
   let shell: HTMLDivElement | undefined;
   onMount(() => {
@@ -159,13 +166,9 @@ function KanbanLayout(props: { project: Project }) {
     observer.observe(shell);
     onCleanup(() => observer.disconnect());
   });
+  // Project chat and a task or draft beside the board take turns in one place;
+  // projectChatOpenOnPlan yields to the side panel without recording a close.
   const covered = () => overlaid() && pane.open();
-  // The planner and a task or draft beside the board take turns in one place.
-  createEffect(
-    on(boardSidePanelOpen, (open) => {
-      if (open) pane.setOpen(false);
-    }),
-  );
   function onKeyDown(e: KeyboardEvent) {
     if (e.key !== 'Escape' || e.defaultPrevented || !covered()) return;
     if ((e.target as HTMLElement).closest('.xterm, input, textarea, [contenteditable]')) return;
@@ -189,6 +192,8 @@ function KanbanLayout(props: { project: Project }) {
         agentPane={pane}
         taskId={agentTaskId}
         label="Project chat"
+        title="Project chat"
+        actions={<ProjectChatMenu project={props.project} />}
         hint="Works in the project checkout and edits KANBAN.md directly; the board follows. Ask it to break a goal into cards or start tasks; it can check on and message the tasks it starts."
       />
     ),
@@ -1031,16 +1036,17 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
     return types.includes(CARD_DRAG_TYPE) || types.includes(COLUMN_DRAG_TYPE);
   }
 
-  function openPlanner(prefill: (project: Project) => unknown = prefillKanbanPlanPrompt): void {
+  /** Shows Project chat, optionally with a prompt prefilled for the user to edit and send. */
+  function openPlanner(prefill?: (project: Project) => unknown): void {
     // Closing a draft discards what was typed in it, so it keeps its place.
     if (store.boardView && store.showNewTaskPanel) {
-      showNotification('Create or close the new task first; the planner opens in its place');
+      showNotification('Create or close the new task first; Project chat opens in its place');
       return;
     }
     batch(() => {
       closeBoardSidePanel();
       props.agentPane.setOpen(true);
-      prefill(props.project);
+      prefill?.(props.project);
     });
     queueMicrotask(() => triggerFocus(`${kanbanAgentTaskId(projectId)}:prompt`));
   }
@@ -1147,12 +1153,12 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
           <button
             type="button"
             aria-pressed={props.agentPane.open()}
-            title="Plan with an agent that edits KANBAN.md; the board follows"
+            title={`Show or hide Project chat: the project's agent, which plans in KANBAN.md, starts tasks and follows up on them${shortcutHint('app.toggle-project-chat')}`}
             onClick={() =>
               props.agentPane.open() ? props.agentPane.setOpen(false) : openPlanner()
             }
           >
-            <SparkleIcon /> Plan with agent
+            <SparkleIcon /> Project chat
           </button>
           {/* Reserved slot: the save state comes and goes without moving the row. */}
           <small class="kanban-save-state" classList={{ error: saveState() === 'error' }}>
@@ -1293,10 +1299,10 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
               type="button"
               onClick={() => {
                 void createBoard();
-                openPlanner();
+                openPlanner(prefillKanbanPlanPrompt);
               }}
             >
-              <SparkleIcon /> Create and plan with agent
+              <SparkleIcon /> Create and plan with Project chat
             </button>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
 import { KanbanPage } from './KanbanPage';
@@ -49,6 +50,7 @@ vi.mock('../store/navigation', async () => {
 });
 vi.mock('../store/projects', () => ({ getProjectPath: () => '/repo' }));
 vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
+vi.mock('../store/keybindings', () => ({ shortcutHint: () => '' }));
 vi.mock('../store/focused-panel', () => ({
   triggerFocus: vi.fn(),
   registerFocusFn: vi.fn(),
@@ -78,16 +80,11 @@ vi.mock('../store/github-agent', () => ({
 vi.mock('../store/tasks', () => ({ setPrefillPrompt: vi.fn(), uncollapseTask: vi.fn() }));
 vi.mock('../store/github', () => ({ readGitHubIssue: vi.fn(async () => ({ state: 'open' })) }));
 // The agent terminal needs Electron; the pane's own behavior is covered on the GitHub page.
-vi.mock('./GitHubAgentPane', async () => {
-  const { createSignal } = await import('solid-js');
-  return {
-    createAgentPaneState: () => {
-      const [open, setOpen] = createSignal(false);
-      return { open, setOpen };
-    },
-    GitHubAgentPane: (props: { label?: string }) => <aside aria-label={props.label} />,
-  };
-});
+vi.mock('./GitHubAgentPane', () => ({
+  GitHubAgentPane: (props: { label?: string; actions?: JSX.Element }) => (
+    <aside aria-label={props.label}>{props.actions}</aside>
+  ),
+}));
 
 const BOARD = `# Plan
 
@@ -180,6 +177,8 @@ beforeEach(() => {
       tasks: {},
       agents: {},
       showNewTaskPanel: false,
+      boardView: false,
+      boardPeek: false,
       githubIssuesProjectId: null,
       kanbanProjectId: 'p1',
       newTaskPrefillPrompt: null,
@@ -553,24 +552,66 @@ describe('KanbanPage', () => {
     expect(host.querySelector('.kanban-help')).not.toBeNull();
   });
 
-  it('opens the planning agent with a prefilled prompt', async () => {
+  const chatPane = () => host.querySelector('aside[aria-label="Project chat"]');
+
+  it('opens with Project chat beside the board, sending nothing', async () => {
     await mount();
-    button('Plan with agent').click();
+    expect(chatPane()).not.toBeNull();
+    expect(button('Project chat').getAttribute('aria-pressed')).toBe('true');
+    expect(setPrefillPrompt).not.toHaveBeenCalled();
+  });
+
+  it('remembers closing Project chat for the project', async () => {
+    await mount();
+    button('Project chat').click();
+    await settle();
+    expect(chatPane()).toBeNull();
+    expect(store.projects[0]).toMatchObject({ projectChat: { closed: true } });
+    dispose?.();
+    await mount();
+    expect(chatPane()).toBeNull();
+    button('Project chat').click();
+    await settle();
+    expect(chatPane()).not.toBeNull();
+    expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
+    // Opening only opens: planning a goal is its own action.
+    expect(setPrefillPrompt).not.toHaveBeenCalled();
+  });
+
+  it("plans a goal from Project chat's own menu", async () => {
+    await mount();
+    button('Project chat menu').click();
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => el.querySelector('.chat-menu-label')?.textContent === 'Plan a goal…',
+    );
+    if (!item) throw new Error('No Plan a goal item');
+    item.click();
     await settle();
     // The board's own planner, not the GitHub page's agent.
     expect(setPrefillPrompt).toHaveBeenCalledWith(
       'kanban-agent-p1',
       expect.stringContaining('KANBAN.md'),
     );
-    expect(host.querySelector('aside[aria-label="Project chat"]')).not.toBeNull();
+  });
+
+  it("gives a task beside the board the chat's place, then brings the chat back", async () => {
+    setStore({ boardView: true, boardPeek: true } as never);
+    await mount();
+    expect(chatPane()).toBeNull();
+    setStore({ boardPeek: false } as never);
+    await settle();
+    expect(chatPane()).not.toBeNull();
+    expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
   });
 
   it('leaves an open new-task draft in place instead of opening the planner over it', async () => {
     setStore({ boardView: true, showNewTaskPanel: true } as never);
     await mount();
-    button('Plan with agent').click();
+    expect(chatPane()).toBeNull();
+    button('Project chat').click();
     await settle();
-    expect(host.querySelector('aside[aria-label="Project chat"]')).toBeNull();
+    expect(chatPane()).toBeNull();
     expect(store.showNewTaskPanel).toBe(true);
     const { showNotification } = await import('../store/notification');
     expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('new task'));
@@ -589,8 +630,6 @@ describe('KanbanPage', () => {
       },
     );
     await mount();
-    button('Plan with agent').click();
-    await settle();
     const pane = host.querySelector<HTMLElement>('aside[aria-label="Project chat"]');
     if (!pane) throw new Error('No planner');
     const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
