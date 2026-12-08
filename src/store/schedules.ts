@@ -1,4 +1,4 @@
-// Scheduled runs: recurring prompts that start a task. The renderer hosts the
+// Scheduled runs: recurring prompts that start a task, or go to Project chat. The renderer hosts the
 // runner, as it does PR checks and status polling: it lives exactly as long as
 // the app, and background throttling is off. One 60-second timer starts due
 // runs and closes runs that had nothing to report. Time arithmetic and
@@ -31,14 +31,25 @@ import { codeProjects } from './projects';
 import { wasTaskOpened } from './opened-tasks';
 import { newTaskGitDefaults } from './task-git-defaults';
 import { pendingTaskSuggestions } from './task-suggestions';
+import { projectChatOutbox, sendToProjectChat } from './project-chat-send';
 import { closeTask, createTask } from './tasks';
 import { getAgentOutputTail, getTaskAttentionState } from './taskStatus';
 import type { Project, Task } from './types';
 
 export type ScheduleDraft = Pick<
   ProjectSchedule,
-  'name' | 'preset' | 'prompt' | 'agentId' | 'skipPermissions' | 'closeIfUnchanged' | 'enabled'
+  | 'name'
+  | 'preset'
+  | 'prompt'
+  | 'target'
+  | 'agentId'
+  | 'skipPermissions'
+  | 'closeIfUnchanged'
+  | 'enabled'
 >;
+
+/** What a run did: started a task, or went to Project chat, at once or to wait in its outbox. */
+export type ScheduleRun = { taskId: string } | { projectChat: 'sending' | 'waiting' };
 
 export function projectSchedules(projectId: string): ProjectSchedule[] {
   return store.projects.find((p) => p.id === projectId)?.schedules ?? [];
@@ -107,17 +118,21 @@ export function saveSchedule(
     !existing ||
     (draft.enabled && !existing.enabled) ||
     JSON.stringify(existing.preset) !== JSON.stringify(draft.preset);
+  const toChat = draft.target === 'project-chat';
   const schedule: ProjectSchedule = {
     ...(existing ?? { id: newScheduleId() }),
     name: draft.name.trim(),
     preset: draft.preset,
     prompt: draft.prompt,
     agentId: draft.agentId,
-    skipPermissions: draft.skipPermissions,
-    closeIfUnchanged: draft.closeIfUnchanged,
+    // Project chat runs in its own session: no permissions or close of their own.
+    skipPermissions: !toChat && draft.skipPermissions,
+    closeIfUnchanged: !toChat && draft.closeIfUnchanged,
     enabled: draft.enabled,
     activeSince: restart || !existing ? now.toISOString() : existing.activeSince,
   };
+  if (toChat) schedule.target = 'project-chat';
+  else delete schedule.target;
   if (draft.enabled) schedule.confirmed = scheduleFingerprint(draft);
   const schedules = projectSchedules(projectId);
   setStore(
@@ -192,8 +207,19 @@ export function installedAgent(agentId: string) {
   return store.availableAgents.find((a) => a.id === agentId && a.available !== false);
 }
 
+/** The run of a Project chat schedule that still waits in Project chat's outbox. */
+export function scheduleRunWaiting(projectId: string, scheduleId: string): boolean {
+  return projectChatOutbox(projectId).some(
+    (item) => item.kind === 'schedule' && item.scheduleId === scheduleId,
+  );
+}
+
 /** Why a run cannot start now, or null. */
 function runBlocker(project: Project, schedule: ProjectSchedule): string | null {
+  if (schedule.target === 'project-chat')
+    return scheduleRunWaiting(project.id, schedule.id)
+      ? 'The previous run still waits for Project chat.'
+      : null;
   if (!installedAgent(schedule.agentId)) return 'Its agent is not installed.';
   if (starting.has(schedule.id)) return 'A run is already starting.';
   if (openScheduledTask(schedule.id)) return 'The previous run is still open.';
@@ -213,7 +239,7 @@ async function startRun(
   scheduleId: string,
   slot: Date | null,
   now: Date,
-): Promise<string | null> {
+): Promise<ScheduleRun | null> {
   const project = store.projects.find((p) => p.id === projectId);
   const schedule = findSchedule(projectId, scheduleId);
   if (!project || !schedule) {
@@ -238,6 +264,29 @@ async function startRun(
     void saveState();
     if (!slot) throw new Error(blocked);
     return null;
+  }
+  if (schedule.target === 'project-chat') {
+    // No await between the check above and the outbox: a second run sees this one waiting.
+    const projectChat = sendToProjectChat(projectId, {
+      kind: 'schedule',
+      scheduleId,
+      name: schedule.name,
+      text: expandSchedulePrompt(schedule.prompt, schedule.lastRunAt),
+    });
+    if (!projectChat) {
+      if (!slot) throw new Error('The project is no longer open.');
+      return null;
+    }
+    updateSchedule(projectId, scheduleId, {
+      ...timed,
+      ...once,
+      lastRunAt: now.toISOString(),
+      lastTaskId: undefined,
+      missedAt: undefined,
+      skipped: undefined,
+    });
+    void saveState();
+    return { projectChat };
   }
   const agentDef = installedAgent(schedule.agentId);
   if (!agentDef) return null;
@@ -266,7 +315,7 @@ async function startRun(
     });
     updateSchedule(projectId, scheduleId, { lastTaskId: taskId });
     void saveState();
-    return taskId;
+    return { taskId };
   } catch (err) {
     updateSchedule(projectId, scheduleId, {
       // {{lastRun}} keeps pointing at the last run that started, so nothing is skipped over.
@@ -290,13 +339,13 @@ export async function runScheduleNow(
   projectId: string,
   scheduleId: string,
   options: { confirm?: boolean } = {},
-): Promise<string> {
+): Promise<ScheduleRun> {
   const schedule = findSchedule(projectId, scheduleId);
   if (options.confirm && schedule)
     updateSchedule(projectId, scheduleId, { confirmed: scheduleFingerprint(schedule) });
-  const taskId = await startRun(projectId, scheduleId, null, new Date());
-  if (!taskId) throw new Error('The run did not start.');
-  return taskId;
+  const run = await startRun(projectId, scheduleId, null, new Date());
+  if (!run) throw new Error('The run did not start.');
+  return run;
 }
 
 /** Starts due runs and records missed ones. Waits for the agent list before judging agents. */

@@ -1,0 +1,54 @@
+/* Project chat's tray above its prompt box, in the suggestion cards' style. */
+.project-chat-tray {
+  /* The pane's prompt column has no height of its own to take half of. */
+  max-height: 30vh;
+}
+
+.project-chat-tray-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.project-chat-tray-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+}
+
+.project-chat-tray-item > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.project-chat-tray-item > button {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.project-chat-tray-item > button:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.project-chat-tray-item > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .project-chat-tray-item > button {
+    transition: none;
+  }
+}

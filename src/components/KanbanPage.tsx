@@ -33,6 +33,7 @@ import { useCardMotion } from './task-board-motion';
 import { boardQuery, setBoardQuery } from './BoardSearch';
 import { MoreMenu } from './chat/MoreMenu';
 import { ProjectChatMenu } from './ProjectChatMenu';
+import { ProjectChatTray } from './ProjectChatTray';
 import { ResizablePanel, type PanelChild } from './ResizablePanel';
 import {
   ChevronDownIcon,
@@ -48,6 +49,7 @@ import { store } from '../store/core';
 import { registerFocusFn, triggerFocus, unregisterFocusFn } from '../store/focused-panel';
 import { closeBoardSidePanel } from '../store/project-pages';
 import { projectChatOpenOnPlan, setProjectChatClosed } from '../store/project-chat';
+import { projectChatWaitingCount } from '../store/project-chat-send';
 import { shortcutHint } from '../store/keybindings';
 import {
   prefillKanbanClusterPrompt,
@@ -194,6 +196,7 @@ function KanbanLayout(props: { project: Project }) {
         label="Project chat"
         title="Project chat"
         actions={<ProjectChatMenu project={props.project} />}
+        beforePrompt={<ProjectChatTray projectId={projectId} />}
         hint="Works in the project checkout and edits KANBAN.md directly; the board follows. Ask it to break a goal into cards or start tasks; it can check on and message the tasks it starts."
       />
     ),
@@ -328,6 +331,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
   );
   const [showHelp, setShowHelp] = createSignal(false);
   const [showPicker, setShowPicker] = createSignal(false);
+  const chatWaiting = () => projectChatWaitingCount(projectId);
   const [announcement, setAnnouncement] = createSignal('');
   const board = createMemo(() => {
     const value = text();
@@ -1160,6 +1164,14 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
           >
             <SparkleIcon /> Project chat
           </button>
+          {/* Reserved slot, hidden at zero: what waits comes and goes without moving the row. */}
+          <small
+            class="kanban-chat-waiting"
+            style={{ visibility: chatWaiting() ? 'visible' : 'hidden' }}
+            title="Task reports or scheduled prompts waiting above Project chat's prompt box"
+          >
+            {chatWaiting()} waiting
+          </small>
           {/* Reserved slot: the save state comes and goes without moving the row. */}
           <small class="kanban-save-state" classList={{ error: saveState() === 'error' }}>
             {saveLabel()}

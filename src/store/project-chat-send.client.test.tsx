@@ -1,0 +1,214 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { produce } from 'solid-js/store';
+import type { AgentDef } from '../ipc/types';
+import { setStore, store } from './core';
+import {
+  discardFromOutbox,
+  markProjectChatRendered,
+  projectChatBlocker,
+  projectChatWaitingCount,
+  PROJECT_CHAT_RETRY_MS,
+  resetProjectChatSendState,
+  sendToProjectChat,
+  startProjectChatOutbox,
+} from './project-chat-send';
+import type { Agent, Task } from './types';
+
+const mocks = vi.hoisted(() => ({
+  sendPrompt: vi.fn(),
+  idle: vi.fn(() => true),
+  settled: vi.fn(() => true),
+  tail: vi.fn(() => '> '),
+}));
+vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn() }));
+vi.mock('./tasks', () => ({ sendPrompt: mocks.sendPrompt }));
+vi.mock('./taskStatus', () => ({
+  isAgentIdle: mocks.idle,
+  isAgentSettled: mocks.settled,
+  getAgentOutputTail: mocks.tail,
+}));
+
+const CHAT = 'kanban-agent-proj';
+const claude = {
+  id: 'claude',
+  name: 'Claude',
+  command: 'claude',
+  args: [],
+  resume_args: ['--continue'],
+  skip_permissions_args: [],
+  description: '',
+} as AgentDef;
+
+function setup(agent: Partial<Agent> = {}, task: Partial<Task> = {}) {
+  setStore(
+    produce((s) => {
+      s.projects = [{ id: 'proj', name: 'Acme', path: '/repo', color: '#fff' }];
+      s.tasks = {
+        [CHAT]: {
+          id: CHAT,
+          name: 'Acme',
+          projectId: 'proj',
+          gitIsolation: 'none',
+          branchName: '',
+          worktreePath: '/repo',
+          agentIds: [CHAT],
+          shellAgentIds: [],
+          notes: '',
+          lastPrompt: '',
+          ...task,
+        } as Task,
+      };
+      s.agents = {
+        [CHAT]: {
+          id: CHAT,
+          taskId: CHAT,
+          def: claude,
+          resumed: false,
+          status: 'running',
+          exitCode: null,
+          signal: null,
+          lastOutput: [],
+          generation: 0,
+          ...agent,
+        } as Agent,
+      };
+    }),
+  );
+}
+
+const outbox = () => store.projects[0]?.projectChatOutbox ?? [];
+const schedule = (name: string) =>
+  ({ kind: 'schedule', scheduleId: 'sched_00000001', name, text: `Run ${name}.` }) as const;
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.sendPrompt.mockResolvedValue(undefined);
+  mocks.idle.mockReturnValue(true);
+  mocks.settled.mockReturnValue(true);
+  mocks.tail.mockReturnValue('> ');
+  resetProjectChatSendState();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  resetProjectChatSendState();
+  setStore(
+    produce((s) => {
+      s.projects = [];
+      s.tasks = {};
+      s.agents = {};
+    }),
+  );
+});
+
+describe('projectChatBlocker', () => {
+  it('needs the terminal mounted: a session nothing renders cannot be read', () => {
+    setup();
+    expect(projectChatBlocker('proj')).toBe('Project chat is not open');
+    const release = markProjectChatRendered('proj');
+    expect(projectChatBlocker('proj')).toBeNull();
+    release();
+    release();
+    expect(projectChatBlocker('proj')).toBe('Project chat is not open');
+  });
+
+  it('holds while the agent starts, works, asks or shows a session picker', () => {
+    setup();
+    markProjectChatRendered('proj');
+    mocks.tail.mockReturnValueOnce('');
+    expect(projectChatBlocker('proj')).toBe('Project chat is starting');
+    mocks.idle.mockReturnValueOnce(false);
+    expect(projectChatBlocker('proj')).toBe('Project chat is working');
+    mocks.settled.mockReturnValueOnce(false);
+    expect(projectChatBlocker('proj')).toBe('Project chat is waiting for an answer');
+    setup({ resumed: true, def: { ...claude, resume_args: ['--resume'] } });
+    expect(projectChatBlocker('proj')).toBe('Project chat shows a session picker');
+    setup({ status: 'exited' });
+    expect(projectChatBlocker('proj')).toBe('Project chat is not running');
+  });
+
+  it('never writes over the user: a draft, a prefill or a waiting instruction holds it', () => {
+    markProjectChatRendered('proj');
+    setup({}, { promptDraft: 'half a thought' });
+    expect(projectChatBlocker('proj')).toBe('Your draft in the task prompt is unsent');
+    setup({}, { prefillPrompt: 'Plan a goal' });
+    expect(projectChatBlocker('proj')).toBe('A prefilled prompt is unsent');
+    setup({}, { initialPrompt: 'Queued' });
+    expect(projectChatBlocker('proj')).toBe('Waiting for the task prompt to send first');
+  });
+});
+
+describe('sendToProjectChat', () => {
+  it('sends at once when Project chat can take it, then empties the outbox', async () => {
+    setup();
+    markProjectChatRendered('proj');
+    expect(sendToProjectChat('proj', schedule('Triage'))).toBe('sending');
+    expect(mocks.sendPrompt).toHaveBeenCalledWith(
+      CHAT,
+      CHAT,
+      expect.stringContaining('Scheduled prompt “Triage”'),
+      { appPrompt: false },
+    );
+    await flush();
+    expect(outbox()).toEqual([]);
+    expect(store.projects[0]?.projectChatOutbox).toBeUndefined();
+  });
+
+  it('waits in the outbox until Project chat can take one, then sends one per turn', async () => {
+    vi.useFakeTimers();
+    setup();
+    expect(sendToProjectChat('proj', schedule('First'))).toBe('waiting');
+    expect(
+      sendToProjectChat('proj', {
+        kind: 'reports',
+        reports: [{ key: 'task:a', name: 'A', event: 'turn-done', at: new Date().toISOString() }],
+      }),
+    ).toBe('waiting');
+    expect(projectChatWaitingCount('proj')).toBe(2);
+    const stop = startProjectChatOutbox();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mocks.sendPrompt).not.toHaveBeenCalled();
+
+    markProjectChatRendered('proj');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mocks.sendPrompt).toHaveBeenCalledOnce();
+    expect(mocks.sendPrompt.mock.calls[0][2]).toContain('“First”');
+    // Sending marked the agent busy; the reports wait for the turn to end.
+    mocks.idle.mockReturnValue(false);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(mocks.sendPrompt).toHaveBeenCalledOnce();
+    mocks.idle.mockReturnValue(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(mocks.sendPrompt).toHaveBeenCalledTimes(2);
+    expect(mocks.sendPrompt.mock.calls[1][2]).toContain('Task reports from the app');
+    expect(mocks.sendPrompt.mock.calls[1][3]).toEqual({ appPrompt: true });
+    expect(outbox()).toEqual([]);
+    stop();
+  });
+
+  it('keeps an item that failed to send and tries again after a pause', async () => {
+    vi.useFakeTimers();
+    setup();
+    markProjectChatRendered('proj');
+    mocks.sendPrompt.mockRejectedValueOnce(new Error('pty gone'));
+    const stop = startProjectChatOutbox();
+    expect(sendToProjectChat('proj', schedule('Triage'))).toBe('sending');
+    await vi.advanceTimersByTimeAsync(PROJECT_CHAT_RETRY_MS - 1_000);
+    expect(mocks.sendPrompt).toHaveBeenCalledOnce();
+    expect(outbox()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(mocks.sendPrompt).toHaveBeenCalledTimes(2);
+    expect(outbox()).toEqual([]);
+    stop();
+  });
+
+  it('lets the user discard what waits', () => {
+    setup();
+    sendToProjectChat('proj', schedule('Triage'));
+    const [item] = outbox();
+    discardFromOutbox('proj', item.id);
+    expect(outbox()).toEqual([]);
+    expect(sendToProjectChat('gone', schedule('Triage'))).toBeNull();
+  });
+});

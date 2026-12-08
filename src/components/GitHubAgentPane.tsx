@@ -44,6 +44,8 @@ export function GitHubAgentPane(props: {
   title?: string;
   /** Controls beside the title, such as the pane's own menu. */
   actions?: JSX.Element;
+  /** Above the prompt box, mounted exactly while the agent's terminal is. */
+  beforePrompt?: JSX.Element;
   /** Another page's own hidden agent; the GitHub page's by default. */
   taskId?: string;
 }) {
@@ -94,6 +96,7 @@ export function GitHubAgentPane(props: {
           </div>
         }
         onSelectAgent={(agentId) => setStore('tasks', taskId(), 'selectedAgentId', agentId)}
+        beforePrompt={props.beforePrompt}
       />
     </aside>
   );

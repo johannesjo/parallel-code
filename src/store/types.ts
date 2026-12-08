@@ -1,6 +1,7 @@
 import type { PrBabysit } from '../lib/pr-babysit';
 import type { ProjectIconId } from '../lib/project-icon';
 import type { ProjectChatSettings } from '../lib/project-chat';
+import type { ProjectChatOutboxItem, StagedTaskReports } from '../lib/project-chat-outbox';
 import type { ProjectSchedule } from '../lib/schedules';
 import type { TeleportTarget } from '../lib/claude-session-url';
 import type {
@@ -211,6 +212,10 @@ export interface Project {
   memoryInPrompts?: boolean;
   /** Project chat (the Plan page's coordinator); unset when every choice is the default. */
   projectChat?: ProjectChatSettings;
+  /** What waits until Project chat can take it, oldest first. */
+  projectChatOutbox?: ProjectChatOutboxItem[];
+  /** A task report batch waiting for the user above Project chat's prompt box. */
+  projectChatReports?: StagedTaskReports;
   /** Recurring prompts that start a task. App state, for the same reason as `verifyCommand`. */
   schedules?: ProjectSchedule[];
   /** Super Productivity project that tasks of this project are tracked in. */

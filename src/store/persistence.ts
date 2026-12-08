@@ -2,6 +2,7 @@ import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktre
 import { sanitizeRunCommands } from '../lib/run-commands';
 import { restoreSchedules } from '../lib/schedules';
 import { restoreProjectChatSettings } from '../lib/project-chat';
+import { restoreProjectChatOutbox, restoreStagedReports } from '../lib/project-chat-outbox';
 import { isPortBase } from '../lib/task-ports';
 import { isClaudeSessionId } from '../lib/claude-session-url';
 import { parseCompletionRecord } from '../../electron/shared/completion-report';
@@ -983,6 +984,8 @@ export async function loadState(): Promise<void> {
     p.evidenceChecks = parseProjectChecks(p.evidenceChecks);
     p.schedules = restoreSchedules(p.schedules);
     p.projectChat = restoreProjectChatSettings(p.projectChat);
+    p.projectChatOutbox = restoreProjectChatOutbox(p.projectChatOutbox);
+    p.projectChatReports = restoreStagedReports(p.projectChatReports);
     p.agentEnv = sanitizeEnvVars(p.agentEnv);
     p.worktreeSetupScript = sanitizeWorktreeScript(p.worktreeSetupScript);
     p.worktreeTeardownScript = sanitizeWorktreeScript(p.worktreeTeardownScript);

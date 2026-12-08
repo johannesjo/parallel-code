@@ -19,6 +19,8 @@ interface HiddenAgentPaneProps {
   onFileLink?: (filePath: string) => boolean;
   /** Defaults to selecting the agent of the active task. */
   onSelectAgent?: (agentId: string) => void;
+  /** Above the prompt box, mounted exactly while the terminal is. */
+  beforePrompt?: JSX.Element;
 }
 
 /**
@@ -50,6 +52,7 @@ export function HiddenAgentPane(props: HiddenAgentPaneProps) {
               visible={props.visible}
               onFileLink={props.onFileLink}
               onSelectAgent={props.onSelectAgent ?? setActiveAgent}
+              beforePrompt={props.beforePrompt}
             />
           );
         }}
@@ -63,6 +66,7 @@ function AgentTask(props: {
   visible: boolean;
   onFileLink?: (filePath: string) => boolean;
   onSelectAgent: (agentId: string) => void;
+  beforePrompt?: JSX.Element;
 }) {
   const resumed = () => store.agents[props.task.agentIds[0]]?.resumed === true;
   return (
@@ -79,6 +83,7 @@ function AgentTask(props: {
         />
       </div>
       <div class="docws-agent-prompt" onClick={() => setTaskFocusedPanel(props.task.id, 'prompt')}>
+        {props.beforePrompt}
         <Show when={resumed() && props.task.initialPrompt}>
           <div class="docws-muted">
             Review the terminal session before sending this instruction.

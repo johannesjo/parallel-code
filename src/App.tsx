@@ -116,6 +116,8 @@ import {
 } from './store/store';
 import { toggleGitHubIssues } from './store/github-issues-target';
 import { toggleProjectChat } from './store/project-chat';
+import { startProjectChatOutbox } from './store/project-chat-send';
+import { startProjectChatReports } from './store/project-chat-reports';
 import { isGitHubUrl } from './lib/github-url';
 import { isClaudeSessionUrl } from './lib/claude-session-url';
 import { withLinkScheme } from './lib/dropped-link';
@@ -683,6 +685,8 @@ function App() {
     const stopBackgroundTaskWatcher = startBackgroundTaskWatcher();
     const stopTurnWatcher = startTurnWatcher();
     const stopKanbanAutomation = startKanbanAutomation();
+    const stopProjectChatOutbox = startProjectChatOutbox();
+    const stopProjectChatReports = startProjectChatReports();
     const stopPrChecksSubscription = startPrChecksSubscription();
     const stopPrBabysitWatcher = startPrBabysitWatcher();
     const stopAutoBabysitWatcher = startAutoBabysitWatcher();
@@ -956,6 +960,8 @@ function App() {
       stopBackgroundTaskWatcher();
       stopTurnWatcher();
       stopKanbanAutomation();
+      stopProjectChatOutbox();
+      stopProjectChatReports();
       stopPrChecksSubscription();
       stopPrBabysitWatcher();
       stopAutoBabysitWatcher();

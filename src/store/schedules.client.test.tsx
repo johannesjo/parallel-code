@@ -159,7 +159,9 @@ describe('runDueSchedules', () => {
     expect(mocks.createTask).not.toHaveBeenCalled();
     expect(current()).toMatchObject({ missedAt: at(9).toISOString() });
     // Run now catches it up and clears the note.
-    await expect(runScheduleNow('proj', 'sched_00000001')).resolves.toBe('new-task');
+    await expect(runScheduleNow('proj', 'sched_00000001')).resolves.toEqual({
+      taskId: 'new-task',
+    });
     expect(current()?.missedAt).toBeUndefined();
   });
 
@@ -274,9 +276,9 @@ describe('runDueSchedules', () => {
     setup([schedule({ enabled: false, confirmed: undefined })]);
     await expect(runScheduleNow('proj', 'sched_00000001')).rejects.toThrow('Confirm');
     expect(mocks.createTask).not.toHaveBeenCalled();
-    await expect(runScheduleNow('proj', 'sched_00000001', { confirm: true })).resolves.toBe(
-      'new-task',
-    );
+    await expect(runScheduleNow('proj', 'sched_00000001', { confirm: true })).resolves.toEqual({
+      taskId: 'new-task',
+    });
     expect(current()?.confirmed).toBe(scheduleFingerprint(schedule()));
     expect(current()?.enabled).toBe(false);
   });
@@ -472,5 +474,83 @@ describe('saving schedules', () => {
     saveSchedule('proj', draft, undefined, at(9, 5));
     await runDueSchedules(at(9, 6));
     expect(mocks.createTask).not.toHaveBeenCalled();
+  });
+});
+
+describe('Project chat runs', () => {
+  const toChat = (fields: Partial<ProjectSchedule> = {}) =>
+    schedule({
+      target: 'project-chat',
+      agentId: '',
+      skipPermissions: false,
+      closeIfUnchanged: false,
+      ...fields,
+    });
+  const outbox = () => store.projects[0]?.projectChatOutbox ?? [];
+
+  it('sends the prompt to Project chat instead of starting a task', async () => {
+    setup([toChat()]);
+    await runDueSchedules(at(9, 2));
+    expect(mocks.createTask).not.toHaveBeenCalled();
+    // Project chat is not open here, so the prompt waits for it.
+    expect(outbox()).toMatchObject([
+      {
+        kind: 'schedule',
+        scheduleId: 'sched_00000001',
+        name: 'Nightly check',
+        text: 'Look at what changed since 2026-12-06T09:00:00.000Z.',
+      },
+    ]);
+    expect(current()).toMatchObject({
+      lastSlotAt: at(9).toISOString(),
+      lastRunAt: at(9, 2).toISOString(),
+    });
+    expect(mocks.saveState).toHaveBeenCalled();
+  });
+
+  it('skips a run while the previous one still waits', async () => {
+    setup([toChat({ preset: { kind: 'every-hours', hours: 1 } })]);
+    await runDueSchedules(new Date(2026, 11, 7, 9, 1));
+    await runDueSchedules(new Date(2026, 11, 7, 10, 1));
+    expect(outbox()).toHaveLength(1);
+    expect(current()?.skipped?.reason).toBe('The previous run still waits for Project chat.');
+    await expect(runScheduleNow('proj', 'sched_00000001')).rejects.toThrow('still waits');
+  });
+
+  it('runs now without an installed agent and says it went to Project chat', async () => {
+    setup([toChat()]);
+    setStore('availableAgents', []);
+    await expect(runScheduleNow('proj', 'sched_00000001')).resolves.toEqual({
+      projectChat: 'waiting',
+    });
+  });
+
+  it('saves a Project chat schedule without agent, permissions or close', () => {
+    setup([]);
+    const saved = saveSchedule(
+      'proj',
+      {
+        name: 'Triage',
+        preset: { kind: 'daily', time: '09:00' },
+        prompt: 'Triage new issues.',
+        target: 'project-chat',
+        agentId: 'claude',
+        skipPermissions: true,
+        closeIfUnchanged: true,
+        enabled: true,
+      },
+      undefined,
+      at(8),
+    );
+    expect(saved).toMatchObject({
+      target: 'project-chat',
+      skipPermissions: false,
+      closeIfUnchanged: false,
+      confirmed: scheduleFingerprint({ ...saved }),
+    });
+    // Back to a task: the target goes, and the run must be confirmed again.
+    const back = { ...saved, target: undefined, enabled: true };
+    expect(needsScheduleConfirmation(saved, back)).toBe(true);
+    expect(saveSchedule('proj', back, saved.id, at(8))).not.toHaveProperty('target');
   });
 });

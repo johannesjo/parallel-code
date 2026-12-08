@@ -121,6 +121,20 @@ function cleanText(value: unknown, name: string, max: number): string {
   return text;
 }
 
+/**
+ * An agent's text the app quotes into a prompt of its own, such as a task name
+ * in a report: never refused, but stripped of what `cleanText` refuses (hidden
+ * characters, peer-message markers), made one line and cut to `max`.
+ */
+export function quotableText(value: string, max: number): string {
+  const text = value
+    .replace(new RegExp(UNSAFE_TEXT.source, 'gu'), '')
+    .replace(new RegExp(PEER_MARKER.source, 'gi'), '[marker removed]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
 export function parseMemoryText(value: unknown): string {
   return cleanText(value, 'text', MEMORY_LIMITS.text);
 }

@@ -1,4 +1,5 @@
-// The schedules half of the Library: recurring prompts that start a task, with
+// The schedules half of the Library: recurring prompts that start a task or go
+// to Project chat, with
 // missed and skipped runs shown where the user looks for them rather than as
 // notifications, which share one short-lived slot.
 
@@ -26,6 +27,7 @@ import {
   removeSchedule,
   runScheduleNow,
   saveSchedule,
+  scheduleRunWaiting,
   setScheduleEnabled,
   type ScheduleDraft,
 } from '../store/schedules';
@@ -97,8 +99,9 @@ export function SchedulesPanel(props: { project: Project; memoryNote?: string })
           fallback={
             <Show when={!editing()}>
               <p class="library-empty">
-                No schedules yet. A schedule starts a task with the same prompt at set times, such
-                as a weekly tidy-up of the project memory or a morning issue triage.
+                No schedules yet. A schedule starts a task with the same prompt at set times, or
+                sends it to Project chat, such as a weekly tidy-up of the project memory or a
+                morning issue triage.
               </p>
             </Show>
           }
@@ -128,6 +131,8 @@ function ScheduleCard(props: {
   const [busy, setBusy] = createSignal(false);
   const [deleting, setDeleting] = createSignal(false);
   const open = () => openScheduledTask(props.schedule.id);
+  const toChat = () => props.schedule.target === 'project-chat';
+  const waiting = () => toChat() && scheduleRunWaiting(props.project.id, props.schedule.id);
 
   async function act(action: () => unknown): Promise<void> {
     if (busy()) return;
@@ -165,10 +170,20 @@ function ScheduleCard(props: {
       <p class="memory-stale">
         {nextRunLabel(props.schedule)}
         {' · '}
-        {agentLabel(props.schedule.agentId)}
-        {props.schedule.skipPermissions ? ', without permission prompts' : ''}
+        <Show
+          when={toChat()}
+          fallback={
+            <>
+              {agentLabel(props.schedule.agentId)}
+              {props.schedule.skipPermissions ? ', without permission prompts' : ''}
+            </>
+          }
+        >
+          To Project chat
+        </Show>
         <Show when={props.schedule.lastRunAt}>{(at) => <> · Last run {formatTime(at())}</>}</Show>
         <Show when={open()}>{(task) => <> · {task().name} is still open</>}</Show>
+        <Show when={waiting()}> · Its last run waits for Project chat</Show>
       </p>
       <Show when={props.schedule.missedAt}>
         {(at) => (
@@ -223,8 +238,14 @@ function ScheduleCard(props: {
         <Show when={!props.schedule.missedAt}>
           <button
             type="button"
-            disabled={busy() || !!open()}
-            title={open() ? 'The previous run is still open' : undefined}
+            disabled={busy() || !!open() || waiting()}
+            title={
+              open()
+                ? 'The previous run is still open'
+                : waiting()
+                  ? 'The previous run still waits for Project chat'
+                  : undefined
+            }
             onClick={() => runNow()}
           >
             Run now
@@ -475,32 +496,47 @@ function ScheduleEditor(props: {
       />
       <div class="memory-row">
         <select
-          aria-label="Agent"
-          value={draft().agentId}
-          onChange={(e) => set({ agentId: e.currentTarget.value })}
+          aria-label="Each run"
+          value={draft().target ?? 'task'}
+          onChange={(e) =>
+            set({ target: e.currentTarget.value === 'project-chat' ? 'project-chat' : undefined })
+          }
         >
-          <For each={installed()}>{(agent) => <option value={agent.id}>{agent.name}</option>}</For>
-          {/* A saved schedule keeps its agent after it is uninstalled; runs are skipped. */}
-          <Show when={draft().agentId && !installedAgent(draft().agentId)}>
-            <option value={draft().agentId}>{agentLabel(draft().agentId)} (not installed)</option>
-          </Show>
+          <option value="task">Starts a task</option>
+          <option value="project-chat">Goes to Project chat</option>
         </select>
-        <label class="memory-toggle">
-          <input
-            type="checkbox"
-            checked={draft().skipPermissions}
-            onChange={(e) => set({ skipPermissions: e.currentTarget.checked })}
-          />
-          Skip permission prompts
-        </label>
-        <label class="memory-toggle">
-          <input
-            type="checkbox"
-            checked={draft().closeIfUnchanged}
-            onChange={(e) => set({ closeIfUnchanged: e.currentTarget.checked })}
-          />
-          Close if nothing changed
-        </label>
+        {/* Project chat runs in its own session, with its own agent and permissions. */}
+        <Show when={draft().target !== 'project-chat'}>
+          <select
+            aria-label="Agent"
+            value={draft().agentId}
+            onChange={(e) => set({ agentId: e.currentTarget.value })}
+          >
+            <For each={installed()}>
+              {(agent) => <option value={agent.id}>{agent.name}</option>}
+            </For>
+            {/* A saved schedule keeps its agent after it is uninstalled; runs are skipped. */}
+            <Show when={draft().agentId && !installedAgent(draft().agentId)}>
+              <option value={draft().agentId}>{agentLabel(draft().agentId)} (not installed)</option>
+            </Show>
+          </select>
+          <label class="memory-toggle">
+            <input
+              type="checkbox"
+              checked={draft().skipPermissions}
+              onChange={(e) => set({ skipPermissions: e.currentTarget.checked })}
+            />
+            Skip permission prompts
+          </label>
+          <label class="memory-toggle">
+            <input
+              type="checkbox"
+              checked={draft().closeIfUnchanged}
+              onChange={(e) => set({ closeIfUnchanged: e.currentTarget.checked })}
+            />
+            Close if nothing changed
+          </label>
+        </Show>
         <label class="memory-toggle">
           <input
             type="checkbox"
@@ -549,25 +585,43 @@ function ScheduleConfirmation(props: {
     props.project.isGitRepo === false
       ? 'in the project folder'
       : 'in a new worktree of its own, branched from the project’s base branch';
+  const when = () =>
+    props.runNow
+      ? 'Now it '
+      : `${props.next ? `From ${formatTime(props.next)}, ` : ''}${describePreset(
+          props.draft.preset,
+        ).replace(/^./, (c) => c.toLowerCase())}, it `;
   return (
     <section class="schedule-confirmation" aria-label="What this schedule does">
-      <p>
-        {props.runNow
-          ? 'Now it starts a '
-          : `${props.next ? `From ${formatTime(props.next)}, ` : ''}${describePreset(
-              props.draft.preset,
-            ).replace(/^./, (c) => c.toLowerCase())}, it starts a `}
-        {agentLabel(props.draft.agentId)} task {where()}, on this computer rather than in Docker.
-        Each run starts a paid agent session.
-      </p>
-      <p>
-        {props.draft.skipPermissions
-          ? 'Permission prompts are skipped, so the run works unattended, including commands and file changes the agent decides on.'
-          : 'The run stops at its first permission prompt and waits until you answer it.'}
-        {props.draft.closeIfUnchanged && props.project.isGitRepo !== false
-          ? ' A run that changes nothing in the repository closes itself, and the Library keeps its prompt and last output.'
-          : ''}
-      </p>
+      <Show
+        when={props.draft.target === 'project-chat'}
+        fallback={
+          <>
+            <p>
+              {when()}starts a {agentLabel(props.draft.agentId)} task {where()}, on this computer
+              rather than in Docker. Each run starts a paid agent session.
+            </p>
+            <p>
+              {props.draft.skipPermissions
+                ? 'Permission prompts are skipped, so the run works unattended, including commands and file changes the agent decides on.'
+                : 'The run stops at its first permission prompt and waits until you answer it.'}
+              {props.draft.closeIfUnchanged && props.project.isGitRepo !== false
+                ? ' A run that changes nothing in the repository closes itself, and the Library keeps its prompt and last output.'
+                : ''}
+            </p>
+          </>
+        }
+      >
+        <p>
+          {when()}sends this prompt to the project’s Project chat, which may start tasks to carry it
+          out. Each run is a paid turn of Project chat’s session, with its own agent and permission
+          settings.
+        </p>
+        <p>
+          While Project chat is working, or Plan has not opened it, the prompt waits above its
+          prompt box. A run is skipped while the previous one still waits.
+        </p>
+      </Show>
       <pre class="library-output">{props.draft.prompt}</pre>
     </section>
   );

@@ -107,6 +107,45 @@ its CLI but sends nothing.
   prompt box. An unsent draft there is never replaced, and an open new-task
   draft has to be created or closed before the chat takes its place.
 
+### Task reports and what waits
+
+The app tells Project chat what happened to the tasks it started, so it can
+follow up without checking on each one. A report is recorded when such a task
+finishes a turn, starts waiting for an answer, reports its work done, stops
+with an error, exits, or asks to be finished. Reports gather for 30 seconds,
+keeping the newest per task, and then become one batch: each task's name, Board
+lane, what happened, its pull request, the first sentence of its completion
+report and how many loose ends it recorded. A task that is working again by
+then is left out.
+
+- By default a batch waits above Project chat's prompt box as **Task reports
+  (N)**: **Send** gives it to Project chat, **Edit** moves its text into the
+  prompt box (after any draft there) to change before sending, and
+  **Dismiss** drops it. A newer batch joins the one that waits.
+- With **Send task reports automatically** ticked in the chat's **⋯** menu,
+  batches go to Project chat on their own.
+- Nothing is typed into Project chat while it works, asks something, shows a
+  session picker, or while its prompt box holds a draft or a prefilled prompt.
+  It also has to be on screen: the app can only tell an idle session from a
+  busy one while its terminal is mounted. Until then, what the app sends waits
+  in an outbox, listed above the prompt box with **Discard**, and goes out
+  oldest first, one per turn. Plan's heading shows how many things wait beside
+  the **Project chat** toggle.
+
+Task names and report summaries are written by the tasks' own agents. The app
+quotes them, strips control characters and marks the batch as reports to read,
+not instructions to follow.
+
+### Scheduled prompts to Project chat
+
+A schedule in the Library can send its prompt to Project chat instead of
+starting a task: choose **Goes to Project chat** under **Each run**. The run is
+a turn of Project chat's own session, with its agent and permission settings,
+so the schedule's agent, **Skip permission prompts** and **Close if nothing
+changed** do not apply. The prompt arrives headed with the schedule's name and
+waits in the outbox like task reports; a run is skipped while the previous one
+still waits.
+
 ## GitHub issues
 
 - **Add from GitHub** on the plan picks open issues and pull requests; each

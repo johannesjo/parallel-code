@@ -830,6 +830,57 @@ describe('completion report persistence', () => {
     });
   });
 
+  it("keeps what waits for a project's Project chat across a restart", async () => {
+    const at = '2026-12-08T10:00:00.000Z';
+    const scheduled = {
+      id: 's1',
+      kind: 'schedule',
+      scheduleId: 'sched_0123abcd',
+      name: 'Triage',
+      text: 'Triage new issues.',
+      createdAt: at,
+    };
+    const staged = {
+      createdAt: at,
+      reports: [{ key: 'task:a', taskId: 'a', name: 'Fix login', event: 'waiting', at }],
+    };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [
+          {
+            id: 'project-1',
+            name: 'Repo',
+            path: '/repo',
+            color: 'hsl(0, 70%, 75%)',
+            projectChatOutbox: [scheduled, { id: 'x', kind: 'nope', createdAt: at }],
+            projectChatReports: staged,
+          },
+          {
+            id: 'project-2',
+            name: 'Other',
+            path: '/other',
+            color: 'hsl(0, 70%, 75%)',
+            projectChatOutbox: 'junk',
+            projectChatReports: { createdAt: at, reports: [] },
+          },
+        ],
+        taskOrder: [],
+        collapsedTaskOrder: [],
+        tasks: {},
+        activeTaskId: null,
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    const byId = (projects: Project[], id: string) => projects.find((p) => p.id === id);
+    expect(byId(store.projects, 'project-1')).toMatchObject({
+      projectChatOutbox: [scheduled],
+      projectChatReports: staged,
+    });
+    expect(byId(store.projects, 'project-2')?.projectChatOutbox).toBeUndefined();
+    expect(byId(store.projects, 'project-2')?.projectChatReports).toBeUndefined();
+  });
+
   it('registers a restored task without a malformed creator rather than not at all', async () => {
     mockInvoke.mockResolvedValueOnce(
       JSON.stringify({

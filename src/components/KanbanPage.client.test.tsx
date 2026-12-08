@@ -595,6 +595,55 @@ describe('KanbanPage', () => {
     );
   });
 
+  it('turns automatic task reports on and off from that menu', async () => {
+    await mount();
+    const tick = async () => {
+      button('Project chat menu').click();
+      await settle();
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
+        (el) =>
+          el.querySelector('.chat-menu-label')?.textContent === 'Send task reports automatically',
+      );
+      if (!item) throw new Error('No automatic reports item');
+      return item;
+    };
+    const off = await tick();
+    expect(off.getAttribute('aria-checked')).toBe('false');
+    off.click();
+    await settle();
+    expect(store.projects[0]).toMatchObject({ projectChat: { autoSendReports: true } });
+    const on = await tick();
+    expect(on.getAttribute('aria-checked')).toBe('true');
+    on.click();
+    await settle();
+    expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
+  });
+
+  it('counts what waits for Project chat beside its toggle, keeping its place at zero', async () => {
+    await mount();
+    const waiting = () => host.querySelector<HTMLElement>('.kanban-chat-waiting');
+    expect(waiting()?.style.visibility).toBe('hidden');
+    setStore('projects', 0, {
+      projectChatOutbox: [
+        {
+          id: 's1',
+          kind: 'schedule',
+          scheduleId: 'sched_00000001',
+          name: 'Triage',
+          text: 'Triage.',
+          createdAt: '2026-12-08T10:00:00.000Z',
+        },
+      ],
+      projectChatReports: {
+        createdAt: '2026-12-08T10:00:00.000Z',
+        reports: [{ key: 'task:a', name: 'A', event: 'turn-done', at: '2026-12-08T10:00:00.000Z' }],
+      },
+    } as never);
+    await settle();
+    expect(waiting()?.style.visibility).toBe('visible');
+    expect(waiting()?.textContent).toBe('2 waiting');
+  });
+
   it("gives a task beside the board the chat's place, then brings the chat back", async () => {
     setStore({ boardView: true, boardPeek: true } as never);
     await mount();
