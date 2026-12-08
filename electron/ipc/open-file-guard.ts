@@ -13,6 +13,26 @@ export async function opensAsProgram(
   platform: NodeJS.Platform = process.platform,
 ): Promise<boolean> {
   const real = await fs.promises.realpath(filePath).catch(() => filePath);
+  return runs(filePath, real, platform);
+}
+
+/**
+ * What the OS default app may open for `filePath`: the file it names, through
+ * any links, or why not. Opening that path, the one checked, rather than
+ * `filePath` keeps a link swapped after the check, or a dangling one filled in,
+ * from opening something unchecked.
+ */
+export async function defaultAppTarget(
+  filePath: string,
+  platform: NodeJS.Platform = process.platform,
+): Promise<{ path: string } | { refused: string }> {
+  const real = await fs.promises.realpath(filePath).catch(() => null);
+  if (real === null) return { refused: 'File not found' };
+  if (await runs(filePath, real, platform)) return { refused: 'Cannot open executable files' };
+  return { path: real };
+}
+
+async function runs(filePath: string, real: string, platform: NodeJS.Platform): Promise<boolean> {
   if (isExecutablePath(filePath, platform) || isExecutablePath(real, platform)) return true;
   if (platform === 'win32' || hasExtension(real)) return false;
   try {

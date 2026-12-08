@@ -30,7 +30,7 @@ import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
 import { setProjectWorktreeSettings } from './project-worktree.js';
 import { getResourceSnapshot } from './resources.js';
 import { editorLineArgs, spawnDetached, validateEditorCommand } from './open-file.js';
-import { editorWouldRun, opensAsProgram } from './open-file-guard.js';
+import { defaultAppTarget, editorWouldRun, opensAsProgram } from './open-file-guard.js';
 import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
 import {
   spawnAgent,
@@ -1820,10 +1820,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const filePath = expandHome(args.filePath);
     validatePath(filePath, 'filePath');
     // The default app would run these instead of showing them.
-    if (await opensAsProgram(filePath)) {
-      throw new Error('Cannot open executable files');
-    }
-    return shell.openPath(filePath);
+    const target = await defaultAppTarget(filePath);
+    if ('refused' in target) throw new Error(target.refused);
+    return shell.openPath(target.path);
   });
 
   ipcMain.handle(IPC.ReadFileText, async (_e, args) => {
@@ -2076,8 +2075,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
         });
       }
     }
-    if (executable) return 'Cannot open executable files';
-    return shell.openPath(absolute);
+    const target = await defaultAppTarget(absolute);
+    return 'refused' in target ? target.refused : shell.openPath(target.path);
   });
 
   ipcMain.handle(IPC.ShellOpenExternal, async (_e, args) => {

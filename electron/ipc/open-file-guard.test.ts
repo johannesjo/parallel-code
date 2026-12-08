@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { editorWouldRun, opensAsProgram } from './open-file-guard.js';
+import { defaultAppTarget, editorWouldRun, opensAsProgram } from './open-file-guard.js';
 
 const directories: string[] = [];
 
@@ -74,5 +74,34 @@ describe('editorWouldRun', () => {
     expect(await editorWouldRun('code', '/w/install.sh', 'linux')).toBe(false);
     expect(await editorWouldRun('C:/Tools/Code.exe', 'C:\\w\\setup.js', 'win32')).toBe(false);
     expect(await editorWouldRun('open', '/w/notes.md', 'darwin')).toBe(false);
+  });
+});
+
+// Links need privileges Windows test runners lack.
+describe.skipIf(process.platform === 'win32')('defaultAppTarget', () => {
+  it('opens the file a link names, the one it checked', async () => {
+    const dir = tempDir();
+    const notes = path.join(dir, 'notes.md');
+    fs.writeFileSync(notes, '# Notes\n');
+    fs.symlinkSync(notes, path.join(dir, 'link.md'));
+    expect(await defaultAppTarget(path.join(dir, 'link.md'), 'linux')).toEqual({
+      path: fs.realpathSync(notes),
+    });
+  });
+
+  it('refuses a link to nothing, which could be filled in before the open', async () => {
+    const dir = tempDir();
+    fs.symlinkSync(path.join(dir, 'later.command'), path.join(dir, 'notes.md'));
+    expect(await defaultAppTarget(path.join(dir, 'notes.md'), 'darwin')).toEqual({
+      refused: 'File not found',
+    });
+  });
+
+  it('refuses what the default app would run', async () => {
+    const dir = tempDir();
+    const script = file(dir, 'install.sh', 0o644);
+    expect(await defaultAppTarget(script, 'linux')).toEqual({
+      refused: 'Cannot open executable files',
+    });
   });
 });
