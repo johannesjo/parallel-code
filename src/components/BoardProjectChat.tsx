@@ -82,7 +82,11 @@ export function BoardChatBar() {
             <span>Ask Project chat…</span>
             <Show when={shortcutLabel()}>{(label) => <kbd>{label()}</kbd>}</Show>
           </button>
-          <span class="board-chat-status" title={chatStatus(projectId())}>
+          <span
+            class="board-chat-status"
+            classList={{ [`state-${getTaskAttentionState(kanbanAgentTaskId(projectId()))}`]: true }}
+            title={chatStatus(projectId())}
+          >
             {chatStatus(projectId())}
           </span>
         </div>

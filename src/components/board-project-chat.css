@@ -68,6 +68,13 @@
   color: var(--fg-muted);
   font-size: 12px;
 }
+/* Urgent states only, in the Needs you card's colours. */
+.board-chat-status.state-needs_input {
+  color: var(--warning);
+}
+.board-chat-status.state-error {
+  color: var(--error);
+}
 
 .board-chat-sheet {
   position: absolute;

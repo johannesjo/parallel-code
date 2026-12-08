@@ -71,8 +71,11 @@
 }
 
 /* Project chat's tray above its prompt box, in the suggestion cards' style. */
-.project-chat-tray {
-  /* The pane's prompt column has no height of its own to take half of. */
+.task-suggestions.project-chat-tray {
+  /* The pane's prompt column has no height of its own to take half of: a
+     percentage there sizes the column for every card, then shows half of
+     them, leaving the rest as a gap under the prompt box. Doubled class so
+     this wins over .task-suggestions, whose stylesheet may load later. */
   max-height: 30vh;
 }
 
