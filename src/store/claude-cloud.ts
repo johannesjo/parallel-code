@@ -2,6 +2,7 @@
 
 import { IPC } from '../../electron/ipc/channels';
 import type { RemoteCloudHandoff } from '../../electron/remote/protocol';
+import { UNSEEN_FILES_ERROR } from '../../electron/shared/commit-errors';
 import type { ChangedFile, CommitInfo } from '../ipc/types';
 import {
   buildCloudHandoffPrompt,
@@ -270,9 +271,18 @@ export async function commitForCloudHandoff(
     await invoke(IPC.CommitAll, {
       worktreePath: task.worktreePath,
       message: CLOUD_HANDOFF_COMMIT_MESSAGE,
+      // Checked again as it stages: a file can appear after this read, or a
+      // read that failed can have listed none.
+      allowedUntracked: [...shownUntracked],
     });
     return true;
   } catch (err) {
+    const message = errMessage(err);
+    const at = message.indexOf(UNSEEN_FILES_ERROR);
+    if (at >= 0)
+      throw new NewFilesSinceShownError(
+        `${message.slice(at)}. Look them over before a push publishes them.`,
+      );
     throw failed(err);
   }
 }

@@ -96,6 +96,30 @@ it('keeps the dialog open with the error when the push fails', async () => {
   expect(button('Start cloud session')).toBeDefined();
 });
 
+it('shows the files that appeared after a refused commit, leaving them out by default', async () => {
+  vi.mocked(fetchCloudHandoff)
+    .mockResolvedValueOnce({
+      ...AVAILABLE,
+      uncommitted: { count: 1, untracked: 0, paths: ['a.ts'] },
+    })
+    .mockResolvedValue({
+      ...AVAILABLE,
+      uncommitted: { count: 2, untracked: 1, paths: ['a.ts', '.env'] },
+    });
+  vi.mocked(startCloudHandoff).mockRejectedValueOnce(
+    new ApiError('New file .env appeared since this opened.', 500),
+  );
+  mount();
+  await vi.waitFor(() => expect(button('Start cloud session')).toBeDefined());
+  button('Start cloud session')?.click();
+  await vi.waitFor(() => expect(host.textContent).toContain('a.ts, .env'));
+  expect(host.textContent).toContain('appeared since this opened');
+  const commit = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(
+    (input) => input.parentElement?.textContent?.includes('Commit'),
+  );
+  expect(commit?.checked).toBe(false);
+});
+
 it('asks for a desktop update when the route is missing', async () => {
   vi.mocked(fetchCloudHandoff).mockRejectedValue(new ApiError('forbidden', 403));
   mount();

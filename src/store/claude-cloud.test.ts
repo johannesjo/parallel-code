@@ -29,6 +29,7 @@ import {
   cloudHandoffForMobile,
   cloudHandoffPrompt,
   commitForCloudHandoff,
+  NewFilesSinceShownError,
   loadCloudHandoffFacts,
   remoteControlAgent,
   runRemoteControl,
@@ -240,7 +241,25 @@ describe('committing for a handoff', () => {
     expect(await commitForCloudHandoff(task, ['seen.md', '.env.local'])).toBe(true);
     expect(invoke).toHaveBeenCalledWith(
       IPC.CommitAll,
-      expect.objectContaining({ worktreePath: '/wt' }),
+      expect.objectContaining({ worktreePath: '/wt', allowedUntracked: ['seen.md', '.env.local'] }),
+    );
+  });
+
+  // A file can appear after the read above, or a read that failed list none.
+  it('shows the new files when the commit finds one as it stages', async () => {
+    invoke.mockImplementation((channel: string) =>
+      channel === IPC.CommitAll
+        ? Promise.reject(
+            new Error(
+              "Error invoking remote method 'commit_all': Error: New files appeared since they were shown: late.txt",
+            ),
+          )
+        : Promise.resolve([{ path: 'a.ts', status: 'M' }]),
+    );
+    const refused = commitForCloudHandoff(setup({}), []);
+    await expect(refused).rejects.toBeInstanceOf(NewFilesSinceShownError);
+    await expect(refused).rejects.toThrow(
+      'New files appeared since they were shown: late.txt. Look them over',
     );
   });
 });

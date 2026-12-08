@@ -18,7 +18,7 @@ function errorText(err: unknown): string {
  * terminal of the task; the phone cannot show that terminal, so it says where to follow it.
  */
 export function CloudHandoffDialog(props: { taskId: string; onClose: () => void }) {
-  const [handoff] = createResource(
+  const [handoff, { refetch }] = createResource(
     () => props.taskId,
     (id) => fetchCloudHandoff(id),
   );
@@ -29,8 +29,10 @@ export function CloudHandoffDialog(props: { taskId: string; onClose: () => void 
   const [busy, setBusy] = createSignal(false);
   const [started, setStarted] = createSignal(false);
   const [error, setError] = createSignal('');
-  // Reading an errored resource throws, so only read it once it has loaded.
-  const loaded = () => (handoff.state === 'ready' ? handoff() : undefined);
+  // Reading an errored resource throws, so only read it once it has loaded. A
+  // reload keeps the form up, as it was, until the new facts arrive.
+  const loaded = () =>
+    handoff.state === 'ready' || handoff.state === 'refreshing' ? handoff.latest : undefined;
   const ready = () => {
     const value = loaded();
     return value?.available ? value : undefined;
@@ -69,6 +71,10 @@ export function CloudHandoffDialog(props: { taskId: string; onClose: () => void 
       setStarted(true);
     } catch (err) {
       setError(errorText(err));
+      // The desktop may have found new files, or committed after all: show what is
+      // there now, with the commit back on its default, which leaves new files out.
+      setCommit(undefined);
+      void refetch();
     } finally {
       setBusy(false);
     }
@@ -78,7 +84,7 @@ export function CloudHandoffDialog(props: { taskId: string; onClose: () => void 
     <div class="mobile-dialog-backdrop" role="presentation">
       <div class="mobile-dialog" role="dialog" aria-modal="true" aria-label="Continue in cloud">
         <h2 class="mobile-dialog-title">Continue in cloud</h2>
-        <Show when={handoff.loading}>
+        <Show when={handoff.state === 'pending'}>
           <p class="muted">Checking the task…</p>
         </Show>
         <Show when={handoff.error}>
@@ -159,7 +165,7 @@ export function CloudHandoffDialog(props: { taskId: string; onClose: () => void 
           <Show when={!started() && ready()}>
             <button
               class="mobile-button primary"
-              disabled={busy() || !prompt().trim()}
+              disabled={busy() || handoff.state === 'refreshing' || !prompt().trim()}
               onClick={() => void start()}
             >
               {busy() ? 'Starting…' : 'Start cloud session'}

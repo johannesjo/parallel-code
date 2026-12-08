@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { debug as logDebug } from '../log.js';
 import { exec, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
+import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
 import { originBranchState } from './git-origin-branch.js';
 import {
   detectDiffBase,
@@ -924,10 +925,65 @@ export async function listImportableWorktrees(projectRoot: string): Promise<Impo
   return filtered;
 }
 
-/** Stage all changes and commit in a worktree. */
-export async function commitAll(worktreePath: string, message: string): Promise<void> {
-  await exec('git', ['add', '-A'], { cwd: worktreePath });
+/**
+ * Stage all changes and commit in a worktree. With `allowedUntracked`, the
+ * untracked files a person saw before a push publishes the commit, it adds no
+ * other: it refuses before staging if one is there, failing closed when git
+ * cannot list them, and unstages and refuses one that appears while it stages.
+ */
+export async function commitAll(
+  worktreePath: string,
+  message: string,
+  allowedUntracked?: readonly string[],
+): Promise<void> {
+  if (allowedUntracked) {
+    // An untracked repository is listed as `dir/` but staged as `dir`.
+    const allowed = new Set(allowedUntracked.map((p) => p.replace(/\/$/, '')));
+    const refuse = (paths: string[]) =>
+      new Error(`${UNSEEN_FILES_ERROR}: ${paths.slice(0, 5).join(', ')}`);
+    const untracked = await gitPaths(worktreePath, [
+      'ls-files',
+      '-z',
+      '--others',
+      '--exclude-standard',
+    ]);
+    const unseen = untracked.map((p) => p.replace(/\/$/, '')).filter((p) => !allowed.has(p));
+    if (unseen.length > 0) throw refuse(unseen);
+    const addedBefore = new Set(await stagedAdditions(worktreePath));
+    await exec('git', ['add', '-A'], { cwd: worktreePath });
+    const late = (await stagedAdditions(worktreePath)).filter(
+      (p) => !addedBefore.has(p) && !allowed.has(p),
+    );
+    if (late.length > 0) {
+      for (let i = 0; i < late.length; i += 100) {
+        await exec('git', ['--literal-pathspecs', 'reset', '-q', '--', ...late.slice(i, i + 100)], {
+          cwd: worktreePath,
+        });
+      }
+      throw refuse(late);
+    }
+  } else {
+    await exec('git', ['add', '-A'], { cwd: worktreePath });
+  }
   await exec('git', ['commit', '-m', message], { cwd: worktreePath });
+}
+
+async function gitPaths(worktreePath: string, args: string[]): Promise<string[]> {
+  const { stdout } = await exec('git', args, { cwd: worktreePath, maxBuffer: MAX_BUFFER });
+  return stdout.split('\0').filter(Boolean);
+}
+
+/** Files the index adds to HEAD; without rename detection, which would hide one. */
+function stagedAdditions(worktreePath: string): Promise<string[]> {
+  return gitPaths(worktreePath, [
+    'diff',
+    '--cached',
+    '--no-renames',
+    '--name-only',
+    '--diff-filter=A',
+    '-z',
+    'HEAD',
+  ]);
 }
 
 /** Discard all uncommitted changes in a worktree (keeps committed work). */
