@@ -1324,6 +1324,10 @@
 .chat-activity-quiet > details[open] {
   flex-basis: 100%;
 }
+.chat-activity-working {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
 .chat-activity-more {
   display: inline-block;
   list-style: none;

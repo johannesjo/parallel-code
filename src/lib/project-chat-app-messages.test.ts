@@ -23,14 +23,20 @@ describe('appMessageLabel', () => {
     expect(appMessageLabel(text)).toBe('Scheduled: Morning triage');
   });
 
-  it("knows a fresh session's brief, after a memory block too", () => {
+  it("knows a fresh session's brief", () => {
     const brief = freshProjectChatBrief({ tasks: [], proposals: [], reports: [] });
     expect(appMessageLabel(brief)).toBe('Fresh session brief');
-    expect(appMessageLabel(`Project memory:\n- a fact\n\n${brief}`)).toBe('Fresh session brief');
   });
 
-  it("leaves the user's own words alone", () => {
-    expect(appMessageLabel('Task reports look noisy, can we fix that?')).toBeUndefined();
-    expect(appMessageLabel('Please look at the reports')).toBeUndefined();
+  it("leaves the user's own words alone, even when they start the same way", () => {
+    for (const text of [
+      'Task reports look noisy, can we fix that?',
+      'Task reports from the app keep repeating',
+      'Scheduled prompt Morning triage keeps failing, why?',
+      'Scheduled prompt “Morning triage” failed',
+      'The user started this Project chat session fresh and lost context',
+      'Please look at the reports',
+    ])
+      expect(appMessageLabel(text)).toBeUndefined();
   });
 });

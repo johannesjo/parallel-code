@@ -18,12 +18,15 @@ const STACK_BELOW_PX = 780;
  * it was. Stacked, its height is saved on its own, so it leaves that width be.
  */
 export function ProjectPageSplit(props: { project: Project; page: () => JSX.Element }) {
-  const [stacked, setStacked] = createSignal(false);
+  const [narrow, setNarrow] = createSignal(false);
+  // With a task open in its place the page is hidden, and the chat is all that
+  // is left; stacking would only reorder the panels and drop the chat's divider.
+  const stacked = () => narrow() && !threadReplacesPage();
   let shell: HTMLDivElement | undefined;
   onMount(() => {
     if (!shell || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(([entry]) =>
-      setStacked(entry.contentRect.width < STACK_BELOW_PX),
+      setNarrow(entry.contentRect.width < STACK_BELOW_PX),
     );
     observer.observe(shell);
     onCleanup(() => observer.disconnect());

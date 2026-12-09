@@ -2,13 +2,19 @@ import { Show, createSignal, onCleanup } from 'solid-js';
 import { withViewTransition } from '../lib/viewTransition';
 import { store } from '../store/core';
 import { closeBoardSidePanel } from '../store/project-pages';
-import { threadBeside } from '../store/project-thread-view';
+import { threadBeside, threadReplacesPage } from '../store/project-thread-view';
 import { closeProjectThread } from '../store/project-thread';
+import { setLibraryView } from '../store/library-page';
 import { deletePanelUserSize, getPanelUserSize, setPanelUserSize } from '../store/ui';
 import { focusBoardCard } from './task-board-keys';
 import { ArrowLeftIcon, ChevronRightSmallIcon } from './icons';
 
-const WIDTH_KEY = 'board:side-panel';
+const BOARD_WIDTH_KEY = 'board:side-panel';
+/** A task in the project page's place is sized on its own: half the room there is not Plan's width. */
+const THREAD_WIDTH_KEY = 'project-page:thread';
+function widthKey(): string {
+  return threadReplacesPage() ? THREAD_WIDTH_KEY : BOARD_WIDTH_KEY;
+}
 const MIN_WIDTH = 360;
 /** The board keeps this much room so its first lane stays readable. */
 const BOARD_MIN_WIDTH = 320;
@@ -27,7 +33,7 @@ function panelOnLeft(): boolean {
 
 /** The side panel's dragged width as a flex basis; unset falls back to the CSS default. */
 export function boardSidePanelBasis(): string | undefined {
-  const px = getPanelUserSize(WIDTH_KEY);
+  const px = getPanelUserSize(widthKey());
   return px === undefined ? undefined : `${px}px`;
 }
 
@@ -99,7 +105,7 @@ export function BoardSidePanelHandle() {
     const sign = widenSign();
     const onMove = (ev: MouseEvent) =>
       setPanelUserSize(
-        WIDTH_KEY,
+        widthKey(),
         Math.round(Math.max(MIN_WIDTH, Math.min(max, startWidth + sign * (ev.clientX - startX)))),
       );
     stopDrag = () => {
@@ -129,7 +135,7 @@ export function BoardSidePanelHandle() {
     if (!step || !panel) return;
     e.preventDefault();
     const width = clampWidth(panel, panel.getBoundingClientRect().width + step);
-    setPanelUserSize(WIDTH_KEY, width);
+    setPanelUserSize(widthKey(), width);
     setRange({ now: width, max: range()?.max ?? width });
   }
 
@@ -151,7 +157,7 @@ export function BoardSidePanelHandle() {
       }}
       onKeyDown={nudge}
       onDblClick={(e) => {
-        deletePanelUserSize([WIDTH_KEY]);
+        deletePanelUserSize([widthKey()]);
         if (e.currentTarget.parentElement) measure(e.currentTarget.parentElement);
       }}
     />
@@ -165,7 +171,15 @@ export function BoardSidePanelHandle() {
 export function ProjectThreadBack() {
   return (
     <div class="project-thread-back">
-      <button type="button" title="Back to Threads (Escape)" onClick={() => closeProjectThread()}>
+      <button
+        type="button"
+        title="Back to Threads"
+        onClick={() => {
+          // Opened from a link in the chat, the page may show another tab underneath.
+          setLibraryView('threads');
+          closeProjectThread();
+        }}
+      >
         <ArrowLeftIcon /> Threads
       </button>
     </div>

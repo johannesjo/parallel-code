@@ -38,7 +38,7 @@ export function LibraryHeader(props: {
   /** Says how many proposals wait, beside the Memory tab; plain text, no badge. */
   memoryNote?: string;
 }) {
-  const VIEWS = createMemo(() => projectViews(props.project.id));
+  const viewList = createMemo(() => projectViews(props.project.id));
   const current = () => shownLibraryView(props.project.id);
   // Missed runs wait here until the user runs or dismisses them.
   const missedNote = () => {
@@ -53,7 +53,7 @@ export function LibraryHeader(props: {
   const onKeyDown = (event: KeyboardEvent) => {
     // Alt+Left and the like belong to the app and the system, not to the tabs.
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const views = VIEWS();
+    const views = viewList();
     const index = views.findIndex((v) => v.view === current());
     const step: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
     let next: number | undefined;
@@ -87,7 +87,7 @@ export function LibraryHeader(props: {
         </small>
       </div>
       <div class="library-views" role="tablist" aria-label="Project views" onKeyDown={onKeyDown}>
-        <For each={VIEWS()}>
+        <For each={viewList()}>
           {(item) => (
             <button
               type="button"

@@ -3,11 +3,13 @@ import { render } from 'solid-js/web';
 import { produce, reconcile } from 'solid-js/store';
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { setStore, store } from '../store/core';
-import { libraryView, openLibrary } from '../store/library-page';
+import { libraryView, openLibrary, setLibraryView } from '../store/library-page';
+import { closeProjectThread } from '../store/project-thread';
 import type { Task } from '../store/types';
 import { LibraryPage } from './LibraryPage';
 import { threadLine } from './ProjectThreads';
-import { ProjectThreadBack } from './BoardSidePanel';
+import { ProjectThreadBack, boardSidePanelBasis } from './BoardSidePanel';
+import { deletePanelUserSize, setPanelUserSize } from '../store/ui';
 import { threadReplacesPage } from '../store/project-thread-view';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
@@ -117,14 +119,56 @@ it('opens a thread beside Project chat without leaving the page', async () => {
 it('goes back to the Threads list from a task open in its place', async () => {
   await settle();
   setStore('projects', 0, 'projectChatThreadTaskId', 'idle');
+  // Opened from a link in the chat while another tab showed.
+  setLibraryView('tasks');
   const back = document.createElement('div');
   document.body.append(back);
   const disposeBack = render(() => <ProjectThreadBack />, back);
   back.querySelector('button')?.click();
   expect(store.projects[0]?.projectChatThreadTaskId).toBeUndefined();
   expect(host.querySelector('.project-page-split')?.classList.contains('thread-open')).toBe(false);
+  expect(libraryView()).toBe('threads');
   disposeBack();
   back.remove();
+});
+
+const rowOf = (name: string) =>
+  [...host.querySelectorAll<HTMLButtonElement>('.thread-row')].find(
+    (b) => b.querySelector('.thread-name')?.textContent === name,
+  );
+
+it("keeps the other rows, and the focus on one, when a thread's state changes", async () => {
+  await settle();
+  const docs = rowOf('Update docs');
+  docs?.focus();
+  setStore('tasks', 'review', 'needsReview', false);
+  await settle();
+  expect(groups().map((g) => g.title)).toEqual(['Idle · 3']);
+  expect(rowOf('Update docs')).toBe(docs);
+  expect(document.activeElement).toBe(docs);
+});
+
+it("returns focus to the thread's row when the thread closes", async () => {
+  await settle();
+  rowOf('Update docs')?.click();
+  await settle();
+  (document.activeElement as HTMLElement | null)?.blur();
+  closeProjectThread();
+  await settle();
+  expect(document.activeElement).toBe(rowOf('Update docs'));
+});
+
+it("sizes a task in the page's place apart from Plan's side panel", async () => {
+  await settle();
+  setPanelUserSize('board:side-panel', 500);
+  expect(boardSidePanelBasis()).toBe('500px');
+  rowOf('Update docs')?.click();
+  await settle();
+  // Plan's width does not carry over; the CSS default (half the room) applies.
+  expect(boardSidePanelBasis()).toBeUndefined();
+  setPanelUserSize('project-page:thread', 700);
+  expect(boardSidePanelBasis()).toBe('700px');
+  deletePanelUserSize(['board:side-panel', 'project-page:thread']);
 });
 
 it('leads to History for closed tasks', async () => {

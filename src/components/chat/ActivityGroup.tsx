@@ -281,9 +281,18 @@ function ThreadLinks(props: { threads: ChatThread[] }) {
  */
 function QuietGroup(props: ActivityActions & { items: ChatItem[]; threads: ChatThread[] }) {
   const count = () => props.items.length;
+  const running = () => props.items.findLast((item) => item.activity?.status === 'running');
   return (
     <div class="chat-activity-group chat-activity-quiet">
       <ThreadLinks threads={props.threads} />
+      {/* Real ongoing work says so, muted; the call's name is on hover. */}
+      <Show when={running()}>
+        {(item) => (
+          <span class="chat-activity-working" title={item().activity?.label}>
+            Working…
+          </span>
+        )}
+      </Show>
       <details>
         <summary
           class="chat-activity-more"

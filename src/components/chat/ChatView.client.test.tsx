@@ -1302,6 +1302,34 @@ it('shows task reports the app sent a quiet chat as one line', async () => {
   expect(container.querySelector('.chat-app-message')).toBeNull();
 });
 
+it("keeps the user's own message in a quiet chat, even when it starts like the app's", async () => {
+  const typed = {
+    id: 'u',
+    kind: 'user' as const,
+    text: 'Scheduled prompt Morning triage keeps failing',
+  };
+  await update({ quiet: true, state: { ...props.state, items: [typed] } });
+  expect(container.querySelector('.chat-app-message')).toBeNull();
+  expect(container.querySelector('.chat-user-message')?.textContent).toBe(typed.text);
+});
+
+it('says a quiet run is still working, without naming its calls', async () => {
+  const running = {
+    id: 'c',
+    kind: 'tool' as const,
+    text: '',
+    activity: {
+      type: 'tool' as const,
+      label: 'mcp__parallel-code__list_created_tasks',
+      status: 'running' as const,
+    },
+  };
+  await update({ quiet: true, state: { ...props.state, status: 'working', items: [running] } });
+  const working = container.querySelector('.chat-activity-working');
+  expect(working?.textContent).toBe('Working…');
+  expect(working?.getAttribute('title')).toBe('mcp__parallel-code__list_created_tasks');
+});
+
 it('leaves a settled, highlighted answer alone while the agent works on', async () => {
   const answer = { id: 'a', kind: 'assistant' as const, text: 'Run:\n\n```ts\nconst a = 1;\n```' };
   await update({ state: { ...props.state, items: [...props.state.items, answer] } });

@@ -67,7 +67,8 @@ export function stateLabel(task: Task, state: CardTaskState): string {
   }
 }
 
-function firstLine(text: string | undefined): string {
+/** The first line of `text` with any text, trimmed; '' when there is none. */
+export function firstLine(text: string | undefined): string {
   return (
     (text ?? '')
       .split('\n')
