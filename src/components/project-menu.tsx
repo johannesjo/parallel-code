@@ -49,9 +49,9 @@ function viewItems(project: Project): MoreMenuItem[] {
     ];
   return [
     {
-      label: 'Overview',
+      label: 'Project page',
       icon: <InfoIcon size={14} />,
-      run: () => openLibrary(project.id, 'overview'),
+      run: () => openLibrary(project.id, 'threads'),
     },
     {
       label: 'New task',

@@ -514,7 +514,7 @@ export function Sidebar() {
   function openProjectRow(project: Project, event?: MouseEvent): void {
     if (isProjectMissing(project.id)) openProjectMenu(project, event);
     else if (isDocumentProject(project)) void openDocumentWorkspace(project.id);
-    else openLibrary(project.id, 'overview');
+    else openLibrary(project.id, 'threads');
   }
 
   /** Opens at the pointer, or below the row when the keyboard opened it. */

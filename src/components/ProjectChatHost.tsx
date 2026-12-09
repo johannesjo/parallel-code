@@ -50,7 +50,14 @@ function HostedProjectChat(props: { projectId: string }) {
     <div class="project-chat-body">
       {/* Keyed: a new place remounts the terminal, which re-attaches to the session. */}
       <Show when={placed()} keyed>
-        {(place) => <ProjectChatBody projectId={projectId} onScreen={place !== holder} />}
+        {(place) => (
+          <ProjectChatBody
+            projectId={projectId}
+            onScreen={place !== holder}
+            // The project page lists them in its Threads view beside the chat.
+            showTasks={!place.closest('.project-page-split')}
+          />
+        )}
       </Show>
     </div>
   ) as HTMLDivElement;
@@ -66,12 +73,14 @@ function HostedProjectChat(props: { projectId: string }) {
   return <div ref={holder} class="project-chat-holder" />;
 }
 
-function ProjectChatBody(props: { projectId: string; onScreen: boolean }) {
+function ProjectChatBody(props: { projectId: string; onScreen: boolean; showTasks: boolean }) {
   const taskId = kanbanAgentTaskId(untrack(() => props.projectId));
   return (
     <>
       {/* The tasks it started, as a task's own strip lists its subtasks. */}
-      <SubTaskStrip coordinatorTaskId={taskId} label="Tasks" />
+      <Show when={props.showTasks}>
+        <SubTaskStrip coordinatorTaskId={taskId} label="Tasks" />
+      </Show>
       <HiddenAgentPane
         task={store.tasks[taskId]}
         visible={props.onScreen}

@@ -17,9 +17,9 @@ export function bumpLibraryRevision(): void {
   setLibraryRevision((n) => n + 1);
 }
 
-export type LibraryView = 'overview' | 'tasks' | 'memory' | 'schedules';
-// Which part of the page shows: the project overview, finished tasks, the
-// project memory or its schedules.
+export type LibraryView = 'threads' | 'overview' | 'tasks' | 'memory' | 'schedules';
+// Which part of the page shows: the tasks Project chat follows, the project
+// overview, finished tasks, the project memory or its schedules.
 const [libraryView, setLibraryView] = createSignal<LibraryView>('tasks');
 export { libraryView, setLibraryView };
 

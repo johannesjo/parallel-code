@@ -253,16 +253,16 @@ it('moves between the views with the arrow keys, wrapping at the ends', async ()
   press('End');
   press('ArrowRight');
   await settle();
-  expect(selected()).toBe('library-tab-overview');
+  expect(selected()).toBe('library-tab-threads');
   press('ArrowLeft');
   await settle();
   expect(document.activeElement?.id).toBe('library-tab-memory');
   press('Home');
   await settle();
-  expect(selected()).toBe('library-tab-overview');
+  expect(selected()).toBe('library-tab-threads');
   document.activeElement?.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, bubbles: true }),
   );
   await settle();
-  expect(selected()).toBe('library-tab-overview');
+  expect(selected()).toBe('library-tab-threads');
 });

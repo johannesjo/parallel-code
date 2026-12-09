@@ -48,10 +48,10 @@ afterEach(() => {
   setStore('missingProjectIds', {});
 });
 
-it("opens a code project's overview on click", () => {
+it("opens a code project's page on its threads on click", () => {
   row('web')?.click();
   expect(store.libraryProjectId).toBe('web');
-  expect(libraryView()).toBe('overview');
+  expect(libraryView()).toBe('threads');
   expect(row('web')?.getAttribute('aria-haspopup')).toBeNull();
 });
 
@@ -71,7 +71,7 @@ it('still opens a document project as its workspace', () => {
 it("keeps a code project's full menu on right-click", () => {
   row('web')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
   const menu = document.querySelector('[role="menu"]')?.textContent ?? '';
-  expect(menu).toContain('Overview');
+  expect(menu).toContain('Project page');
   expect(menu).toContain('Settings');
   expect(menu).toContain('Remove project');
   expect(store.libraryProjectId).toBeNull();

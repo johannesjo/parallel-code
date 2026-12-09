@@ -576,3 +576,94 @@
 .overview-note.library-error {
   color: var(--error);
 }
+
+/* Threads: the tasks Project chat follows, one calm list grouped by what they
+   need. Only a waiting thread's glyph carries colour; the rows stay neutral. */
+.threads-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 24px;
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.threads-group h3 {
+  margin: 0 0 4px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-muted);
+}
+.threads-group h3 small {
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.threads-group ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1px;
+}
+.library-page .thread-row {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 10px;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
+}
+.library-page .thread-row:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.thread-row .task-board-glyph {
+  flex: 0 0 16px;
+  display: inline-flex;
+  justify-content: center;
+  padding-top: 2px;
+}
+.thread-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.thread-name,
+.thread-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-line {
+  color: var(--fg-muted);
+}
+.thread-meta {
+  flex-shrink: 0;
+  display: grid;
+  justify-items: end;
+  gap: 2px;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.threads-empty {
+  margin: 0;
+  padding: 4px 10px;
+  color: var(--fg-muted);
+}
+.library-page .threads-history {
+  justify-self: start;
+  padding: 3px 10px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.library-page .threads-history:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}

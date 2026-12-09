@@ -1,4 +1,4 @@
-// A project's page: its overview; the Library, one snapshot of every task that
+// A project's page: the tasks Project chat follows; its overview; the Library, one snapshot of every task that
 // left it, newest first, searchable by prompt and summary text, not only by
 // name; the project memory, which new tasks carry in their first prompt; and
 // its schedules.
@@ -35,10 +35,11 @@ import {
 } from '../store/library-page';
 import type { Project } from '../store/types';
 import { SyncIcon } from './icons';
-import { LibraryHeader } from './LibraryHeader';
+import { LibraryHeader, shownLibraryView } from './LibraryHeader';
 import { MemoryPanel, createProjectMemory } from './MemoryPanel';
 import { ProjectOverview } from './ProjectOverview';
 import { ProjectPageSplit } from './ProjectPageSplit';
+import { ProjectThreads } from './ProjectThreads';
 import { SchedulesPanel } from './SchedulesPanel';
 import './library.css';
 
@@ -69,7 +70,10 @@ function LibraryLayout(props: { project: Project }) {
     <section class="library-page" aria-labelledby="library-title">
       <LibraryHeader project={props.project} memoryNote={waiting()} />
       <Switch fallback={<FinishedTasks project={props.project} />}>
-        <Match when={libraryView() === 'overview'}>
+        <Match when={shownLibraryView(props.project.id) === 'threads'}>
+          <ProjectThreads project={props.project} />
+        </Match>
+        <Match when={shownLibraryView(props.project.id) === 'overview'}>
           <ProjectOverview project={props.project} memory={memory} />
         </Match>
         <Match when={libraryView() === 'memory'}>

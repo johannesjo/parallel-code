@@ -22,9 +22,9 @@ beforeEach(() => {
   setStore('newTaskPrefillPrompt', null);
 });
 
-it('offers the overview, a new task, the project views, its folder, settings and removal for a code project', () => {
+it('offers the project page, a new task, the project views, its folder, settings and removal for a code project', () => {
   expect(labels(code)).toEqual([
-    'Overview',
+    'Project page',
     'New task',
     'Plan',
     'Project chat',
@@ -58,9 +58,9 @@ it('opens the chosen view and dialogs', () => {
   expect(store.githubIssuesProjectId).toBe('code');
   run('Plan');
   expect(store.kanbanProjectId).toBe('code');
-  run('Overview');
+  run('Project page');
   expect(store.libraryProjectId).toBe('code');
-  expect(libraryView()).toBe('overview');
+  expect(libraryView()).toBe('threads');
   run('Settings…');
   expect(dialogs.editSettings).toHaveBeenCalledWith(code);
   run('Remove project…');
