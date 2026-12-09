@@ -1209,6 +1209,10 @@ textarea.mobile-input {
   width: 44px;
   height: 44px;
 }
+/* Wrapped code reaches the right edge; the always-shown copy button must not cover it. */
+.mobile-chat .chat-ui .chat-markdown.plan-markdown pre {
+  padding-right: 56px;
+}
 .mobile-chat
   .chat-ui
   :is(

@@ -159,12 +159,25 @@
 .chat-ui .chat-copy[data-copied='true']:enabled {
   color: var(--success);
 }
-/* The block scrolls sideways, so its copy button sits on a wrapper that does not. */
+/* The copy button sits on a wrapper so it stays put if the block ever scrolls. */
 .chat-code {
   position: relative;
 }
 .chat-markdown.plan-markdown .chat-code > pre {
   margin: 0;
+}
+/* Soft-wrap code in chat replies: the pane is narrow, and a sideways scroll hid
+   the end of long commands and paths. Copy still takes the unwrapped text. */
+.chat-ui .chat-markdown.plan-markdown pre,
+.chat-ui .chat-markdown.plan-markdown pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Wrapped lines reach the right edge; keep them clear of the copy button. Set
+   before the button's wrapper exists, so a block does not re-wrap when a reply
+   finishes streaming. */
+.chat-ui .chat-markdown.plan-markdown pre {
+  padding-right: 36px;
 }
 .chat-ui .chat-code > .chat-copy {
   position: absolute;
