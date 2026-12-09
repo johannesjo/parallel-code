@@ -1,11 +1,29 @@
 import './TaskSuggestionCards.css';
-import { Show } from 'solid-js';
+import { createSignal, Show } from 'solid-js';
 import { store } from '../store/core';
 import { finishRequest, finishRuntime, finishView } from '../store/finish-request-state';
 import { dismissFinishRequest, setFinishAutoMerge } from '../store/finish-requests';
 import { setPendingAction } from '../store/focus';
+import { showNotification } from '../store/notification';
+import { taskPrUrl } from '../store/task-prs';
+import { sendPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
+import { buildMergeConflictPrompt } from '../lib/github-prompts';
+import { errMessage } from '../lib/log';
+import { parseGitHubUrl } from '../lib/github-url';
 import { mergeFinishRequest } from './finish-request-merge';
+
+/** Asks the agent to clear the conflicts that stopped the merge, then to ask again. */
+function conflictPrompt(task: Task, note: string | undefined, prUrl: string | undefined): string {
+  const again = 'Then call request_finish again.';
+  const number = Number(prUrl && parseGitHubUrl(prUrl)?.number);
+  // A pushed branch takes the base in by a merge commit; a rebase would need a force push.
+  if (prUrl && number) return `${buildMergeConflictPrompt({ number, url: prUrl })}\n${again}`;
+  // The agent needs the conflict, not how the merge was started.
+  const why = note?.replace(/^Automatic merge stopped: /, '') ?? 'The merge stopped on conflicts.';
+  const base = task.baseBranch ?? 'the base branch';
+  return `${why} Rebase this branch on ${base}, resolve the conflicts, run the checks, and commit. ${again}`;
+}
 
 const issues = (numbers: readonly number[]) => numbers.map((n) => `#${n}`).join(', ');
 
@@ -26,8 +44,11 @@ export function FinishRequestCard(props: { task: Task }) {
     view()?.prNumber
       ? `through PR #${view()?.prNumber}`
       : `into ${props.task.baseBranch ?? 'the base branch'}`;
-  // Blocked, stale and failed requests need the dialog; the button keeps its place.
-  const needsDialog = () => ['blocked', 'stale', 'failed'].includes(view()?.kind ?? '');
+  // Merging again would stop on the same conflicts until the branch is rebased.
+  const conflicted = () => runtime().conflicts === true;
+  // Blocked, stale, failed and conflicted requests need the dialog; the button keeps its place.
+  const needsDialog = () =>
+    conflicted() || ['blocked', 'stale', 'failed'].includes(view()?.kind ?? '');
   // While checks run, the click approves merging once they pass, as GitHub's auto-merge does.
   const waiting = () => view()?.kind === 'waiting';
   const enabled = () =>
@@ -42,6 +63,23 @@ export function FinishRequestCard(props: { task: Task }) {
     if (view()?.needsClick) return ' · no CI to wait for, so Merge needs your click';
     if (view()?.confirming) return ' · confirming before merging, as you asked';
     return ' · merges by itself once ready, as you asked';
+  };
+  const [asking, setAsking] = createSignal(false);
+  // The agent rebases and asks again; its new commit turns this request stale.
+  const askAgent = async () => {
+    const agentId = props.task.agentIds[0];
+    if (!agentId) return;
+    const prUrl = (view()?.prNumber && taskPrUrl(props.task)) || undefined;
+    const prompt = conflictPrompt(props.task, runtime().note, prUrl);
+    setAsking(true);
+    try {
+      await sendPrompt(props.task.id, agentId, prompt);
+      showNotification(`Asked ${agentName()} to resolve the conflicts.`);
+    } catch (err) {
+      showNotification(`Could not ask ${agentName()}: ${errMessage(err)}`);
+    } finally {
+      setAsking(false);
+    }
   };
   const primary = () => {
     if (needsDialog()) setPendingAction({ type: 'finish', taskId: props.task.id });
@@ -62,8 +100,19 @@ export function FinishRequestCard(props: { task: Task }) {
             <p class="task-suggestion-tldr" role="status">
               {view()?.text}
               <Show when={req().userApproved}>{approvalNote()}</Show>
-              <Show when={runtime().note}>{(note) => <> · {note()}</>}</Show>
             </p>
+            {/* Its own line: a failed merge is what the user needs to read next. */}
+            <Show when={runtime().note}>
+              {(note) => (
+                <p
+                  class="task-suggestion-tldr"
+                  classList={{ 'finish-request-conflict': conflicted() }}
+                  role={conflicted() ? 'alert' : 'status'}
+                >
+                  {note()}
+                </p>
+              )}
+            </Show>
             <Show when={req().closes.length || req().followUps.length}>
               <p class="task-suggestion-tldr">
                 <Show when={req().closes.length}>
@@ -83,6 +132,19 @@ export function FinishRequestCard(props: { task: Task }) {
               >
                 {label()}
               </button>
+              {/* Gone once the agent's new commit turns the request stale. */}
+              <Show
+                when={conflicted() && view()?.kind !== 'stale' && props.task.agentIds.length > 0}
+              >
+                <button
+                  type="button"
+                  class="finish-request-ask"
+                  disabled={asking()}
+                  onClick={() => void askAgent()}
+                >
+                  Ask {agentName()} to fix
+                </button>
+              </Show>
               <button
                 type="button"
                 class="task-suggestion-dismiss"

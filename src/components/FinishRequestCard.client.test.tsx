@@ -1,13 +1,17 @@
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
-import { finishRequest } from '../store/finish-request-state';
+import { finishRequest, setFinishRuntime } from '../store/finish-request-state';
 import { setPrChecks } from '../store/pr-checks-state';
 import type { Task } from '../store/types';
 import { FinishRequestCard } from './FinishRequestCard';
 
-const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn() }));
+const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn(), sendPrompt: vi.fn() }));
 vi.mock('./finish-request-merge', () => ({ mergeFinishRequest: mocks.mergeFinishRequest }));
+vi.mock('../store/tasks', async (original) => ({
+  ...(await original<typeof import('../store/tasks')>()),
+  sendPrompt: mocks.sendPrompt,
+}));
 
 const SHA = 'abc1234def5678';
 let dispose: (() => void) | undefined;
@@ -50,6 +54,7 @@ afterEach(() => {
   dispose?.();
   document.body.innerHTML = '';
   setStore('pendingAction', null);
+  setFinishRuntime('t1', {});
   vi.clearAllMocks();
 });
 
@@ -180,4 +185,50 @@ it('says an approved PR with green checks is confirming them, while Merge still 
   expect(text).not.toContain('merges by itself');
   button('Merge')?.click();
   expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1');
+});
+
+it('after a merge stopped on conflicts, says so and offers the agent or the Finish dialog', async () => {
+  ask();
+  setFinishRuntime('t1', {
+    note: 'Merge stopped on conflicts in a.ts; nothing was merged.',
+    conflicts: true,
+  });
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'Merge stopped on conflicts in a.ts; nothing was merged.',
+  );
+  // Merging again would stop the same way.
+  expect(button('Merge')).toBeUndefined();
+  button('Open Finish')?.click();
+  expect(store.pendingAction).toEqual({ type: 'finish', taskId: 't1' });
+
+  button('Ask Codex to fix')?.click();
+  await vi.waitFor(() => expect(mocks.sendPrompt).toHaveBeenCalledTimes(1));
+  const [taskId, agentId, prompt] = mocks.sendPrompt.mock.calls[0] as [string, string, string];
+  expect([taskId, agentId]).toEqual(['t1', 'a1']);
+  expect(prompt).toContain('Rebase this branch on main');
+  expect(prompt).toContain('request_finish');
+});
+
+it('asks the agent to merge the base into a pushed PR branch, never to rebase it', async () => {
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  ask();
+  setFinishRuntime('t1', {
+    note: 'The branch has conflicts with its base branch.',
+    conflicts: true,
+  });
+  button('Ask Codex to fix')?.click();
+  await vi.waitFor(() => expect(mocks.sendPrompt).toHaveBeenCalledTimes(1));
+  const prompt = (mocks.sendPrompt.mock.calls[0] as string[])[2];
+  expect(prompt).toContain('Pull request #7');
+  expect(prompt).toContain('merge it into this branch');
+  expect(prompt).not.toContain('Rebase');
+  expect(prompt).toContain('request_finish');
+});
+
+it('drops the ask once the agent’s new commit turns the request stale', () => {
+  ask();
+  setFinishRuntime('t1', { note: 'Merge stopped on conflicts in a.ts.', conflicts: true });
+  expect(button('Ask Codex to fix')).toBeDefined();
+  setStore('taskGitStatus', 't1', { head_sha: 'fff9999eee8888', refreshedAt: 2 } as never);
+  expect(button('Ask Codex to fix')).toBeUndefined();
 });

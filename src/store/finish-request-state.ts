@@ -148,6 +148,8 @@ export function describeFinish(facts: FinishFacts): FinishView {
 export interface FinishRuntime {
   merging?: boolean;
   note?: string;
+  /** The last merge stopped on conflicts with the base, so merging again would too. */
+  conflicts?: boolean;
   // Kept while CI runs again on the same commit: a later green report with as
   // many checks is still the second look, e.g. after a slow check registered.
   firstGreen?: FirstGreen;

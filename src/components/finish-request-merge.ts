@@ -22,6 +22,10 @@ import type { Task } from '../store/types';
 import { closeIfMergedClean } from './close-after-pr-merge';
 import { prMergeBlocker } from './pr-actions';
 
+const IPC_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?/;
+// Worded by `mergeFailure` in electron/ipc/git-merge.ts and by `prMergeBlocker`.
+const CONFLICT_ERRORS = /stopped on conflicts|has conflicts with its base branch/;
+
 // A coordinator closes separately, as in the Finish dialog.
 const closesSeparately = (task: Task) => Boolean(task.delegationParent || task.coordinatorMode);
 
@@ -119,15 +123,18 @@ export async function mergeFinishRequest(taskId: string, unattended = false): Pr
   if (!task || !request || finishRuntime(taskId).merging) return;
   setFinishRuntime(taskId, { merging: true });
   let note: string;
+  let conflicts = false;
   try {
     const outcome = await mergeRequested(task, { headSha: request.headSha, unattended });
     if (outcome === 'merged') return;
     note = 'GitHub accepted the merge but has not merged it yet.';
   } catch (error) {
-    note = `${unattended ? 'Automatic merge stopped: ' : ''}${errMessage(error)}`;
+    const message = errMessage(error).replace(IPC_ERROR_PREFIX, '');
+    conflicts = CONFLICT_ERRORS.test(message);
+    note = `${unattended ? 'Automatic merge stopped: ' : ''}${message}`;
   }
   // Approval first: ending `merging` re-runs the watcher at once, and with the
   // approval still standing it would start the merge again.
   if (unattended) setFinishAutoMerge(taskId, false);
-  setFinishRuntime(taskId, { note });
+  setFinishRuntime(taskId, conflicts ? { note, conflicts } : { note });
 }

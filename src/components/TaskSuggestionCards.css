@@ -111,6 +111,16 @@
   min-width: 11.5em;
 }
 
+/* Conflicts block the merge: the one urgent line on the card. */
+.task-suggestion-tldr.finish-request-conflict {
+  color: var(--error);
+}
+
+/* The suggested way past conflicts: full-strength text, no fill. */
+.task-suggestion-actions .finish-request-ask {
+  color: var(--fg);
+}
+
 .task-suggestion-actions .task-suggestion-dismiss {
   border-color: transparent;
 }
