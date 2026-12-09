@@ -427,6 +427,10 @@ it('groups subtasks under their coordinator, naming it once in other lanes', () 
   expect(headings('Stopped')).toEqual(['↳ Subtasks of Add dark mode']);
   expect(cardNames('In pull request')).toEqual(['Add dark mode', 'Toggle']);
   expect(headings('In pull request')).toEqual([]);
+  // The heading opens the coordinator beside the board, as its own card would.
+  lane('Stopped')?.querySelector<HTMLButtonElement>('.task-board-family button')?.click();
+  expect(store.activeTaskId).toBe('pr');
+  expect(boardSidePanelOpen()).toBe(true);
   // A closed coordinator leaves no heading behind.
   setStore('tasks', 'pr', undefined as unknown as Task);
   expect(headings('Stopped')).toEqual([]);

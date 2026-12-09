@@ -15,6 +15,7 @@ import {
   unregisterFocusFn,
 } from '../store/store';
 import { BoardLane, BoardRail } from './board/BoardLane';
+import { openBeside } from './board/TaskStatus';
 import { boardChatAsks, closeBoardChat } from '../store/board-chat';
 import {
   BoardChatPanel,
@@ -85,10 +86,17 @@ function SubtaskHeading(props: { parentId: string }) {
   return (
     <Show when={store.tasks[props.parentId]}>
       {(parent) => (
-        <li class="task-board-family" title={`Subtasks of ${parent().name}`}>
-          <span aria-hidden="true">↳ </span>
-          <span class="dialog-sr-only">Subtasks of </span>
-          {parent().name}
+        <li class="task-board-family">
+          {/* Opens the coordinator beside the board, as its own card in another lane would. */}
+          <button
+            type="button"
+            title={`Subtasks of ${parent().name}`}
+            onClick={() => openBeside(parent())}
+          >
+            <span aria-hidden="true">↳ </span>
+            <span class="dialog-sr-only">Subtasks of </span>
+            {parent().name}
+          </button>
         </li>
       )}
     </Show>

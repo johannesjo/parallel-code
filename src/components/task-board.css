@@ -555,6 +555,24 @@ html[data-look^='islands-'] .task-board {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* Clickable, but stays a quiet label; hover alone says it opens the coordinator. */
+.task-board-family button {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.task-board-family button:hover {
+  color: var(--fg);
+  text-decoration: underline;
+}
 /* A closing task fades while its teardown runs; the card stays put. */
 .task-board-card.closing {
   opacity: 0.55;
