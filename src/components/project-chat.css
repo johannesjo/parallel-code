@@ -11,7 +11,7 @@
 
 /* Sized by its pane, so the tray below can cap itself at a share of it. */
 .project-chat-body {
-  container: project-chat / size;
+  container-type: size;
 }
 
 /* The project page with its Project chat on the left, or the page above its chat in a narrow window. */
