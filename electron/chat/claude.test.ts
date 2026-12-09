@@ -1176,14 +1176,17 @@ describe('Claude chat adapter', () => {
     const h = harness();
     await h.chat.start();
     await h.send();
+    // The real CLI ends an interrupted turn this way, and the result can arrive before
+    // the interrupt request resolves; the text is internal, not a failure.
+    h.controls.interrupt.mockImplementationOnce(() =>
+      h.emit({
+        type: 'result',
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use'],
+      }),
+    );
     await h.chat.interrupt();
-    // The real CLI ends an interrupted turn this way; the text is internal, not a failure.
-    await h.emit({
-      type: 'result',
-      subtype: 'error_during_execution',
-      is_error: true,
-      errors: ['[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use'],
-    });
     expect(h.chat.state.status).toBe('ready');
     expect(h.chat.state.error).toBeFalsy();
   });

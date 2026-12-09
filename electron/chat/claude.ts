@@ -526,8 +526,14 @@ export class ClaudeChat implements AgentChat {
       this.stop();
       return;
     }
-    await this.query.interrupt();
+    // Mark the stop first: the CLI's closing result can arrive before this request resolves.
     this.state.interrupted = true;
+    try {
+      await this.query.interrupt();
+    } catch (error) {
+      this.state.interrupted = false;
+      throw error;
+    }
     this.publish();
     // The result event marks the turn finished. Keep Send disabled until it arrives.
   }
