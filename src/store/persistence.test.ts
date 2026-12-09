@@ -99,6 +99,7 @@ beforeEach(async () => {
   setStore('autoStartRemoteAccess', false);
   setStore('terminalScreenReaderMode', false);
   setStore('preferUiMode', false);
+  setStore('showChatToolCalls', false);
 });
 
 describe('resolveIncomingPanelUserSize', () => {
@@ -2285,6 +2286,24 @@ describe('project task group collapsed persistence', () => {
 
     const saved = JSON.parse(mockInvoke.mock.calls[0][1].json);
     expect(saved.projects[0].tasksCollapsed).toBe(true);
+  });
+});
+
+describe('chat tool call preference persistence', () => {
+  it.each([true, false, undefined, 'true'])('restores only boolean true (%s)', async (value) => {
+    setStore('showChatToolCalls', true);
+    mockInvoke.mockResolvedValueOnce(basePayload({ showChatToolCalls: value }));
+    await loadState();
+    expect(store.showChatToolCalls).toBe(value === true);
+  });
+
+  it('saves the preference only when on', async () => {
+    setStore('showChatToolCalls', true);
+    await saveState();
+    expect(JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json).showChatToolCalls).toBe(true);
+    setStore('showChatToolCalls', false);
+    await saveState();
+    expect(JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json).showChatToolCalls).toBeUndefined();
   });
 });
 

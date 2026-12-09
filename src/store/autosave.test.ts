@@ -15,6 +15,17 @@ describe('autosave snapshot includes new-task-default fields', () => {
     }
   });
 
+  it('showChatToolCalls changes the snapshot', () => {
+    setStore('showChatToolCalls', false);
+    const before = persistedSnapshot();
+    setStore('showChatToolCalls', true);
+    try {
+      expect(persistedSnapshot()).not.toBe(before);
+    } finally {
+      setStore('showChatToolCalls', false);
+    }
+  });
+
   it('a remembered reasoning level changes the snapshot', () => {
     setStore('askCodeEffort', {});
     const before = persistedSnapshot();

@@ -689,6 +689,7 @@ export async function saveState(): Promise<void> {
     coordinatorControlHintDismissed: store.coordinatorControlHintDismissed || undefined,
     preferUiMode: store.preferUiMode || undefined,
     disableClaudeUiMode: store.disableClaudeUiMode || undefined,
+    showChatToolCalls: store.showChatToolCalls || undefined,
     defaultSkipPermissions: store.defaultSkipPermissions || undefined,
     defaultPropagateSkipPermissions: store.defaultPropagateSkipPermissions || undefined,
     // Default on: only an explicit opt-out is stored.
@@ -917,6 +918,7 @@ interface LegacyPersistedState {
   coordinatorControlHintDismissed?: unknown;
   preferUiMode?: unknown;
   disableClaudeUiMode?: unknown;
+  showChatToolCalls?: unknown;
   defaultSkipPermissions?: unknown;
   defaultPropagateSkipPermissions?: unknown;
   canvasOwnershipBadges?: unknown;
@@ -1343,6 +1345,7 @@ export async function loadState(): Promise<void> {
 
       s.preferUiMode = raw.preferUiMode === true;
       s.disableClaudeUiMode = raw.disableClaudeUiMode === true;
+      s.showChatToolCalls = raw.showChatToolCalls === true;
       s.defaultSkipPermissions = raw.defaultSkipPermissions === true;
       s.defaultPropagateSkipPermissions = raw.defaultPropagateSkipPermissions === true;
       s.canvasOwnershipBadges = raw.canvasOwnershipBadges !== false;

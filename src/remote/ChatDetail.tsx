@@ -51,6 +51,8 @@ export function ChatDetail(props: {
   // Frames are reconciled by item id, as on the desktop, so only changed messages re-render.
   const [chat, setChat] = createStore<{ state?: AgentChatState }>({});
   const [draft, setDraft] = createSignal(readLocal(draftKey));
+  // Kept on the phone: the desktop setting does not reach it.
+  const [showToolCalls, setShowToolCalls] = createSignal(readLocal('chat-tool-calls') === 'on');
   // eslint-disable-next-line solid/reactivity -- the screen is keyed on its agent
   onCleanup(watchChat(props.agentId, (next) => setChat('state', reconcile(next))));
   const agentName = () =>
@@ -96,6 +98,11 @@ export function ChatDetail(props: {
               disabled={!canControl() || status() !== 'connected'}
               active
               memoryScope={composerMemory(props.agentId)}
+              quiet={!showToolCalls()}
+              onQuiet={(quiet) => {
+                setShowToolCalls(!quiet);
+                writeLocal('chat-tool-calls', quiet ? '' : 'on');
+              }}
               onSelectModel={(model, reasoningEffort) =>
                 act('selectModel', { model, reasoningEffort })
               }

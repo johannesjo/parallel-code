@@ -794,6 +794,7 @@ export interface PersistedState {
   coordinatorControlHintDismissed?: boolean;
   preferUiMode?: boolean;
   disableClaudeUiMode?: boolean;
+  showChatToolCalls?: boolean;
   defaultSkipPermissions?: boolean;
   defaultPropagateSkipPermissions?: boolean;
   /** Show which canvas nodes the user owns (agents cannot edit them without override). */
@@ -1054,6 +1055,8 @@ export interface AppStore {
   preferUiMode: boolean;
   /** Keep Claude Code out of the chat view; its tasks run in the terminal only. */
   disableClaudeUiMode: boolean;
+  /** Chats list every tool call, not just what the calls produced. */
+  showChatToolCalls: boolean;
   defaultSkipPermissions: boolean;
   defaultPropagateSkipPermissions: boolean;
   canvasOwnershipBadges: boolean;

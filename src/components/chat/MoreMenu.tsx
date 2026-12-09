@@ -104,7 +104,7 @@ function MenuList(props: {
   const entries = (panel = menu) =>
     Array.from(
       panel?.querySelectorAll<HTMLButtonElement>(
-        ':is([role="menuitem"], [role="menuitemradio"]):not(:disabled)',
+        ':is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]):not(:disabled)',
       ) ?? [],
     );
 

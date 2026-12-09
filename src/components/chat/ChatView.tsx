@@ -50,6 +50,8 @@ export interface ChatProps {
   threadsIn?: (items: readonly ChatItem[]) => ChatThread[];
   /** Shows what the agent says and what its tool calls produced; see ActivityActions. */
   quiet?: boolean;
+  /** Lets the reader switch `quiet` from the More menu; the host keeps the choice. */
+  onQuiet?: (quiet: boolean) => void;
   onListFiles?: () => Promise<string[]>;
   /** Path to reference for a dropped file — worktree-relative when inside it — or
    *  undefined when it has no path on disk, such as an image dragged from a browser. */
@@ -236,6 +238,8 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
         permissionsDisabled={chat.permissionsDisabled}
         onPermissionMode={chat.onPermissionMode}
         onNewChat={chat.onNewChat}
+        quiet={chat.quiet}
+        onQuiet={chat.onQuiet}
         history={chat.history}
         onSearch={chat.hideToolbar ? () => openSearch?.() : undefined}
         textarea={(element) => (textarea = element)}

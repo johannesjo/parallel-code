@@ -14,6 +14,7 @@ import {
   type ChatPermissionMode,
 } from '../../electron/shared/agent-chat-types';
 import { store, setStore } from '../store/core';
+import { setShowChatToolCalls } from '../store/ui';
 import { noteAgentPrUrl } from '../store/printed-pr-links';
 import { agentChatProvider } from '../store/agent-chat';
 import { saveState } from '../store/persistence';
@@ -414,8 +415,9 @@ export function AgentChatView(props: {
               // The published tour is runtime state; after a restart there is none to open.
               onOpenTour={props.task.agentTour ? props.onOpenTour : undefined}
               threadsIn={(items) => chatThreadsIn(props.task.id, items)}
-              // Tool calls are how the agent got there; readers want the outcome.
-              quiet
+              // Tool calls are how the agent got there; most readers want the outcome.
+              quiet={!store.showChatToolCalls}
+              onQuiet={(quiet) => setShowChatToolCalls(!quiet)}
               permissionMode={current().permissionMode ?? props.task.chatPermissionMode}
               permissionsDisabled={props.task.skipPermissions}
               onPermissionMode={provider() === 'claude' ? selectPermissionMode : undefined}

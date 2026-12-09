@@ -65,6 +65,7 @@ export function structuralSnapshot(): string {
     agentTourFocus: store.agentTourFocus,
     preferUiMode: store.preferUiMode,
     disableClaudeUiMode: store.disableClaudeUiMode,
+    showChatToolCalls: store.showChatToolCalls,
     defaultSkipPermissions: store.defaultSkipPermissions,
     defaultPropagateSkipPermissions: store.defaultPropagateSkipPermissions,
     canvasOwnershipBadges: store.canvasOwnershipBadges,

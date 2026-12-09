@@ -277,6 +277,10 @@ export function setDisableClaudeUiMode(disabled: boolean): void {
   setStore('disableClaudeUiMode', disabled);
 }
 
+export function setShowChatToolCalls(show: boolean): void {
+  setStore('showChatToolCalls', show);
+}
+
 export function setDefaultSkipPermissions(enabled: boolean): void {
   setStore('defaultSkipPermissions', enabled);
 }

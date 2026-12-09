@@ -209,6 +209,7 @@ export {
   setWindowState,
   setPreferUiMode,
   setDisableClaudeUiMode,
+  setShowChatToolCalls,
   setDefaultSkipPermissions,
   setCanvasOwnershipBadges,
   setFinishReview,

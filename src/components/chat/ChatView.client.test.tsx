@@ -1318,8 +1318,9 @@ it('shows task reports the app sent a quiet chat as one line', async () => {
   const line = container.querySelector('.chat-app-message summary');
   expect(line?.textContent).toBe('2 task reports');
   expect(container.querySelector('.chat-user-turn')).toBeNull();
+  // The app wrote it, not the user, so showing tool calls does not unfold it.
   await update({ quiet: false });
-  expect(container.querySelector('.chat-app-message')).toBeNull();
+  expect(container.querySelector('.chat-app-message summary')?.textContent).toBe('2 task reports');
 });
 
 it("keeps the user's own message in a quiet chat, even when it starts like the app's", async () => {
@@ -1348,6 +1349,27 @@ it('says a quiet run is still working, without naming its calls', async () => {
   const working = container.querySelector('.chat-activity-working');
   expect(working?.textContent).toBe('Working…');
   expect(working?.getAttribute('title')).toBe('mcp__parallel-code__list_created_tasks');
+});
+
+it('offers to show tool calls from the More menu when the host lets the reader choose', async () => {
+  const toggle = () => document.querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]');
+  // Without a choice to offer, the phone's menu has nothing in it.
+  await update({ quiet: true });
+  expect(container.querySelector('[aria-label="More actions"]')).toBeNull();
+  const onQuiet = vi.fn();
+  await update({ onQuiet });
+  await act(() => button('More actions').click());
+  expect(toggle()?.textContent).toContain('Show tool calls');
+  expect(toggle()?.getAttribute('aria-checked')).toBe('false');
+  // The keyboard reaches it like any other entry.
+  expect(document.activeElement).toBe(toggle());
+  await act(() => toggle()?.click());
+  expect(onQuiet).toHaveBeenCalledWith(false);
+  await update({ quiet: false });
+  await act(() => button('More actions').click());
+  expect(toggle()?.getAttribute('aria-checked')).toBe('true');
+  await act(() => toggle()?.click());
+  expect(onQuiet).toHaveBeenLastCalledWith(true);
 });
 
 it('keeps what a quiet run changed, and its tour, outside the ⋯', async () => {

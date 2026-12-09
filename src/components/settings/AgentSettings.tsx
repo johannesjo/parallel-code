@@ -11,6 +11,7 @@ import {
   setMaxIndependentTasksPerCreator,
   setPreferUiMode,
   setDisableClaudeUiMode,
+  setShowChatToolCalls,
   setDefaultSkipPermissions,
   setDefaultPropagateSkipPermissions,
   setAutoBabysit,
@@ -75,6 +76,12 @@ export function AgentSettings() {
           checked={store.disableClaudeUiMode}
           onChange={setDisableClaudeUiMode}
           description="Claude conversations reopen in Terminal. An active Chat continues until you switch views."
+        />
+        <SettingsCheckboxRow
+          label="Show tool calls in Chat"
+          checked={store.showChatToolCalls}
+          onChange={setShowChatToolCalls}
+          description="List every command, file read and edit. Off: Chat shows what the agent changed, with the calls behind ⋯."
         />
         <SettingsCheckboxRow
           label="Dangerously skip all confirms by default"

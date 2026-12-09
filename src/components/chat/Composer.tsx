@@ -34,6 +34,8 @@ export interface ComposerProps {
   permissionsDisabled?: boolean;
   onPermissionMode?: (mode: ChatPermissionMode) => Promise<void>;
   onNewChat?: () => void;
+  quiet?: boolean;
+  onQuiet?: (quiet: boolean) => void;
   /** Earlier conversations the host can reopen, newest first. */
   history?: ChatHistoryEntry[];
   /** Set when search has no button of its own, so the menu offers it. */
@@ -102,6 +104,16 @@ export function Composer(props: ComposerProps) {
       : []),
     ...(props.onSearch
       ? [{ label: 'Search conversation', hint: `${mod}+F`, run: () => props.onSearch?.() }]
+      : []),
+    ...(props.onQuiet
+      ? [
+          {
+            label: 'Show tool calls',
+            checked: !props.quiet,
+            toggle: true,
+            run: () => props.onQuiet?.(!props.quiet),
+          },
+        ]
       : []),
     ...(props.history ?? []).map((entry) => ({
       label: entry.title,

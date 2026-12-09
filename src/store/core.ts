@@ -154,6 +154,7 @@ export const [store, setStore] = createStore<AppStore>({
   coordinatorControlHintDismissed: false,
   preferUiMode: false,
   disableClaudeUiMode: false,
+  showChatToolCalls: false,
   defaultSkipPermissions: false,
   defaultPropagateSkipPermissions: false,
   canvasOwnershipBadges: true,

@@ -241,7 +241,7 @@ function TranscriptEntry(
   );
   return (
     <Switch>
-      <Match when={props.item.kind === 'user' && props.quiet && appMessageLabel(props.item.text)}>
+      <Match when={props.item.kind === 'user' && appMessageLabel(props.item.text)}>
         {(label) => <AppMessage item={props.item} label={label()} />}
       </Match>
       <Match when={props.item.kind === 'user'}>
