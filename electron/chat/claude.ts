@@ -998,7 +998,10 @@ export class ClaudeChat implements AgentChat {
           outputTokens,
           scope: 'connection',
         };
-      if (message.is_error) {
+      // The CLI ends a turn the user stopped as an execution error whose text is an
+      // internal diagnostic; the stop was intended, so it is not a failure to show.
+      const stopped = this.state.interrupted && message.subtype === 'error_during_execution';
+      if (message.is_error && !stopped) {
         const error =
           contentText(message.errors) ||
           (Array.isArray(message.errors) ? message.errors.join('\n') : '') ||

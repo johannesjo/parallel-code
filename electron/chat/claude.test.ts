@@ -1172,6 +1172,22 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.status).toBe('ready');
   });
 
+  it('shows no error when the interrupted turn ends with the CLI diagnostic', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.chat.interrupt();
+    // The real CLI ends an interrupted turn this way; the text is internal, not a failure.
+    await h.emit({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      errors: ['[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use'],
+    });
+    expect(h.chat.state.status).toBe('ready');
+    expect(h.chat.state.error).toBeFalsy();
+  });
+
   it('rejects unacknowledged sends and pending approvals on close, without reviving the session', async () => {
     const h = harness();
     await h.chat.start();
