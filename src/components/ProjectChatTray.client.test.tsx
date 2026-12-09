@@ -290,6 +290,12 @@ it('does not offer keeping a suspended Project chat running', () => {
   expect(hasButton('Keep Project chat running')).toBe(false);
 });
 
+it('says staged reports are not sent without Send task reports automatically', () => {
+  setStore('projects', 0, 'projectChat', { autoSendReports: false });
+  dispose = render(() => <ProjectChatTray projectId="proj" />, host);
+  expect(host.textContent).toContain('Task reports (2), not sent yet');
+});
+
 it('says the terminal is mounted for as long as it is', () => {
   dispose = render(() => <ProjectChatTray projectId="proj" />, host);
   expect(projectChatRendered('proj')).toBe(true);
@@ -300,7 +306,10 @@ it('says the terminal is mounted for as long as it is', () => {
 
 it('shows staged reports for the user to send, and what waits for Project chat', () => {
   dispose = render(() => <ProjectChatTray projectId="proj" />, host);
-  expect(host.textContent).toContain('Task reports (2), not sent yet');
+  // Held by automatic sending, which is on by default.
+  expect(host.textContent).toContain(
+    'Task reports (2), sent within 10 minutes, or sooner with a report that needs a decision',
+  );
   expect(host.textContent).toContain('“Fix login” is waiting for an answer');
   expect(host.textContent).toContain('Scheduled: Triage');
   button('Send').click();

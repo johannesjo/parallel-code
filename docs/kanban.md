@@ -198,7 +198,10 @@ then is left out.
   prompt box (after any draft there) to change before sending, and
   **Dismiss** drops it. A newer batch joins the one that waits.
 - With **Send task reports automatically** ticked in the chat's **⋯** menu,
-  batches go to Project chat on their own.
+  batches go to Project chat on their own. Routine reports, such as a
+  finished turn, wait in the tray until a report that needs a decision goes
+  (a question, finished work, an error, an exit, a Finish request or a hand-over),
+  or for 10 minutes, after which those about tasks working again are dropped.
 - Nothing is typed into Project chat while it works, asks something, shows a
   session picker, or while its prompt box holds a draft or a prefilled prompt.
   Its terminal also has to be mounted, on Plan or kept running (below): the

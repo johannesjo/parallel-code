@@ -144,26 +144,28 @@ export function addToOutbox(
 
 const quote = (text: string) => `“${text}”`;
 
+// Each line says what Project chat is expected to do next: weaker models
+// follow up better on a report that states the next step than on a bare state.
 function eventLine(report: TaskReport): string {
   const name = quote(report.name);
   const lane = report.lane ? ` (${report.lane})` : '';
   switch (report.event) {
     case 'turn-done':
-      return `${name}${lane} finished a turn.`;
+      return `${name}${lane} finished a turn and is idle, with no question pending: nothing to do unless it should still be working.`;
     case 'waiting':
-      return `${name}${lane} is waiting for an answer.`;
+      return `${name}${lane} is waiting for an answer from the user; suggest one to the user if you know it.`;
     case 'review':
-      return `${name}${lane} reports its work done.`;
+      return `${name}${lane} reports its work done: tell the user what is left, if its report or loose ends say so; the user reviews and merges.`;
     case 'failed':
-      return `${name}${lane} stopped with an error.`;
+      return `${name}${lane} stopped with an error: read its output and tell the user the cause and a fix or retry.`;
     case 'exited':
-      return `${name}${lane}: its agent exited.`;
+      return `${name}${lane}: its agent exited. Tell the user if its work looks unfinished.`;
     case 'finish-request':
-      return `${name}${lane} asks to be finished; the user decides.`;
+      return `${name}${lane} asks to be finished; the user decides: nothing to do unless asked.`;
     case 'started':
-      return `The user started ${name} from your proposal.`;
+      return `The user started ${name} from your proposal: follow up when it reports.`;
     case 'dismissed':
-      return `The user dismissed your proposal ${name}.`;
+      return `The user dismissed your proposal ${name}: do not propose it again unless asked.`;
     case 'handed-over':
       return `The user handed ${name}${lane} to you: follow up on it as on the tasks you started.`;
     case 'taken-back':

@@ -4,6 +4,7 @@ import { For, Show, onCleanup, untrack } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { outboxItemLabel, taskReportLabel } from '../lib/project-chat-outbox';
 import {
+  autoSends,
   dismissStagedReports,
   editStagedReports,
   sendStagedReports,
@@ -51,7 +52,10 @@ export function ProjectChatTray(props: { projectId: string }) {
           {(batch) => (
             <article class="task-suggestion" aria-label="Task reports">
               <div class="task-suggestion-label">
-                Task reports ({batch().reports.length}), not sent yet
+                Task reports ({batch().reports.length}),{' '}
+                {autoSends(props.projectId)
+                  ? 'sent within 10 minutes, or sooner with a report that needs a decision'
+                  : 'not sent yet'}
               </div>
               <ul class="project-chat-tray-list">
                 <For each={batch().reports}>{(report) => <li>{taskReportLabel(report)}</li>}</For>

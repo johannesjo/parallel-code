@@ -194,7 +194,7 @@ describe('startFreshProjectChat', () => {
     startFreshProjectChat('proj');
     const brief = store.tasks[CHAT]?.initialPrompt ?? '';
     // The staged report is newer than the one that waited, and replaces it.
-    expect(brief).toContain('“Task owned” is waiting for an answer.');
+    expect(brief).toContain('“Task owned” is waiting for an answer from the user;');
     expect(brief).not.toContain('finished a turn');
     expect(brief).toContain('“Task gone”: its agent exited.');
     expect(store.projects[0]?.projectChatReports).toBeUndefined();

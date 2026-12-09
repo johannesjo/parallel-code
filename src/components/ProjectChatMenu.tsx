@@ -79,7 +79,7 @@ export function ProjectChatMenu(props: { project: Project }) {
     setting(
       'autoSendReports',
       'Send task reports automatically',
-      'Reports on the tasks Project chat follows go to it on their own, when it is idle; otherwise they wait above its prompt box for you to send',
+      'Reports on the tasks Project chat follows go to it on their own, when it is idle; routine ones, such as a finished turn, wait up to 10 minutes for one that needs a decision. Otherwise they wait above its prompt box for you to send',
     ),
     setting(
       'keepRunning',

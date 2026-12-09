@@ -63,7 +63,9 @@ describe('freshProjectChatBrief', () => {
   it('carries the reports the old session had not seen', () => {
     const brief = freshProjectChatBrief({ tasks: [detail()], proposals: [], reports: [report] });
     expect(brief).toContain('Task reports from the app');
-    expect(brief).toContain('- “Docs” (Needs you) is waiting for an answer.');
+    expect(brief).toContain(
+      '- “Docs” (Needs you) is waiting for an answer from the user; suggest one to the user if you know it.',
+    );
   });
 
   it('lists its proposals still waiting, so it does not propose them again', () => {

@@ -5,6 +5,8 @@
 // Finish request. Reports gather for 30 seconds per project, the newest per
 // task, then become one batch: staged above Project chat's prompt box for the
 // user, or sent through the outbox with "Send task reports automatically".
+// Automatic sending holds routine reports, such as a finished turn, until a
+// report that needs a decision goes out or they have waited 10 minutes.
 
 import { createEffect, createRoot, on } from 'solid-js';
 import { quotableText } from '../../electron/shared/memory';
@@ -135,11 +137,9 @@ export function reportToProjectChat(projectId: string, report: TaskReport): void
 // Superseded once the task works again: the turn, question or review is over.
 const OVER_WHEN_WORKING: ReadonlySet<TaskReportEvent> = new Set(['turn-done', 'waiting', 'review']);
 
-function endGathering(projectId: string): void {
-  gatherTimers.delete(projectId);
-  const gathered = [...(gathering.get(projectId)?.values() ?? [])];
-  gathering.delete(projectId);
-  const reports = gathered.flatMap((report) => {
+/** Reports as the Board shows their tasks now, without those a working task made moot. */
+function refreshReports(reports: TaskReport[]): TaskReport[] {
+  return reports.flatMap((report) => {
     const task = report.taskId ? store.tasks[report.taskId] : undefined;
     // Closed meanwhile, or not about a task: as it was heard.
     if (!task) return [report];
@@ -147,6 +147,12 @@ function endGathering(projectId: string): void {
     // Refreshed, keeping its key: a hand-over is reported apart from the task's own changes.
     return [{ ...taskReport(task, report.event, report.at), key: report.key }];
   });
+}
+
+function endGathering(projectId: string): void {
+  gatherTimers.delete(projectId);
+  const reports = refreshReports([...(gathering.get(projectId)?.values() ?? [])]);
+  gathering.delete(projectId);
   if (reports.length) deliverReports(projectId, reports);
 }
 
@@ -160,14 +166,21 @@ function setStaged(projectId: string, staged: StagedTaskReports | undefined): vo
   if (index >= 0) setStore('projects', index, { projectChatReports: staged });
 }
 
+/** Whether reports go to Project chat on their own: the setting, on unless turned off. */
+export const autoSends = (projectId: string) =>
+  projectChatSettingOn(projectChatSettings(projectId), 'autoSendReports');
+
 function deliverReports(projectId: string, reports: TaskReport[]): void {
   if (!store.projects.some((p) => p.id === projectId)) return;
   const staged = stagedTaskReports(projectId);
-  const merged = staged ? mergeReports(staged.reports, reports) : reports;
+  // Refreshed: a held report may be moot by now, its task working again.
+  const merged = staged ? mergeReports(refreshReports(staged.reports), reports) : reports;
+  const autoSend = autoSends(projectId);
   // One stream: a batch staged before the setting was turned on goes with it. With
   // the outbox full, the batch stays staged in the tray, where the user sees it.
   if (
-    projectChatSettingOn(projectChatSettings(projectId), 'autoSendReports') &&
+    autoSend &&
+    merged.some((report) => !ROUTINE_EVENTS.has(report.event)) &&
     sendToProjectChat(projectId, { kind: 'reports', reports: merged }) !== 'full'
   ) {
     if (staged) setStaged(projectId, undefined);
@@ -177,6 +190,46 @@ function deliverReports(projectId: string, reports: TaskReport[]): void {
     reports: merged,
     createdAt: staged?.createdAt ?? new Date().toISOString(),
   });
+}
+
+/** How long automatic sending holds a batch of routine reports before sending it. */
+export const ROUTINE_REPORT_HOLD_MS = 10 * 60_000;
+
+// Reports that need no decision. Each wakes Project chat for a turn, so automatic
+// sending holds them until a decision goes out or they have waited long enough.
+const ROUTINE_EVENTS: ReadonlySet<TaskReportEvent> = new Set([
+  'turn-done',
+  'started',
+  'dismissed',
+  'taken-back',
+]);
+const holdTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/** Arms the hold of the staged batch, counted from when it was staged; merges don't extend it. */
+function holdStagedReports(projectId: string): void {
+  const staged = stagedTaskReports(projectId);
+  if (!staged || holdTimers.has(projectId)) return;
+  const due = Date.parse(staged.createdAt) + ROUTINE_REPORT_HOLD_MS - Date.now();
+  holdTimers.set(
+    projectId,
+    // Clamped: a createdAt in the future (clock change) must not hold it longer.
+    setTimeout(() => endHold(projectId), Math.min(Math.max(0, due), ROUTINE_REPORT_HOLD_MS)),
+  );
+}
+
+function endHold(projectId: string): void {
+  holdTimers.delete(projectId);
+  const staged = stagedTaskReports(projectId);
+  // Sent, dismissed, or the user turned automatic sending off: theirs to send.
+  if (!staged || !autoSends(projectId)) return;
+  // Sent and staged anew since the hold began: the new batch gets its own.
+  if (Date.parse(staged.createdAt) + ROUTINE_REPORT_HOLD_MS > Date.now())
+    return holdStagedReports(projectId);
+  const reports = refreshReports(staged.reports);
+  if (reports.length && sendToProjectChat(projectId, { kind: 'reports', reports }) === 'full')
+    // Held anew, so the tray's "in 10 minutes" stays true and it is tried again.
+    return setStaged(projectId, { reports, createdAt: new Date().toISOString() });
+  setStaged(projectId, undefined);
 }
 
 /**
@@ -242,12 +295,19 @@ export function startProjectChatReports(): () => void {
         },
       ),
     );
+    // Arms the hold of every batch automatic sending holds: newly staged, staged
+    // before a restart (its hold may be over), or staged when the setting turns on.
+    createEffect(() => {
+      for (const project of store.projects)
+        if (project.projectChatReports && autoSends(project.id)) holdStagedReports(project.id);
+    });
     return disposeRoot;
   });
   return () => {
     dispose();
-    for (const timer of gatherTimers.values()) clearTimeout(timer);
+    for (const timer of [...gatherTimers.values(), ...holdTimers.values()]) clearTimeout(timer);
     gatherTimers.clear();
+    holdTimers.clear();
     gathering.clear();
   };
 }
