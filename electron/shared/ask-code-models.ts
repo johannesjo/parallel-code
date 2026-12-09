@@ -4,7 +4,7 @@ import { documentAgentSupport } from '../documents/shared.js';
 export const ASK_CODE_MODELS = { claude: 'sonnet', minimax: 'MiniMax-M3.1-Flash' } as const;
 
 /** Ordinary MiniMax choices; saved legacy/custom API model ids remain valid. */
-export const ASK_CODE_MINIMAX_MODELS = ['MiniMax-M3.1-Flash', 'MiniMax-M3'] as const;
+export const ASK_CODE_MINIMAX_MODELS = ['MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4'] as const;
 
 /** Which CLI or API answers code questions and generates tours. */
 export type AskCodeProvider = 'claude' | 'minimax' | 'codex';

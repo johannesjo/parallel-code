@@ -123,6 +123,26 @@ describe('askAboutCodeMinimax', () => {
     },
   );
 
+  it('reserves inline answer room for M4 adaptive thinking', async () => {
+    const { win, messages } = makeMockWin();
+    mockFetch.mockResolvedValueOnce(makeStreamResponse('data: [DONE]\n\n'));
+    askAboutCodeMinimax(win, {
+      requestId: 'm4-inline',
+      channelId: 'inline',
+      prompt: 'Explain this change.',
+      model: 'MiniMax-M4',
+    });
+    await waitForDone(messages);
+    const body = JSON.parse((mockFetch.mock.calls[0][1] as RequestInit).body as string);
+    expect(body).toMatchObject({
+      model: 'MiniMax-M4',
+      thinking: { type: 'adaptive' },
+      reasoning_effort: 'low',
+      reasoning_split: true,
+      max_tokens: 16_384,
+    });
+  });
+
   it('keeps the structured budget limited to the visible response for M3', async () => {
     const { win, messages } = makeMockWin();
     mockFetch.mockResolvedValueOnce(makeStreamResponse('data: [DONE]\n\n'));

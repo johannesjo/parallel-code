@@ -34,8 +34,8 @@ const MAX_TOKENS_INLINE = 2048;
  * conservative ~3 characters per token so a dense JSON response still fits.
  */
 const MAX_TOKENS_STRUCTURED = Math.ceil(UNDERSTANDING_MAX_OUTPUT_CHARS / 3);
-/** Flash reasoning shares max_tokens with the answer, so reserve room beyond the tour JSON. */
-const FLASH_THINKING_HEADROOM_TOKENS = 16_384;
+/** Adaptive reasoning shares max_tokens with the answer, so reserve room beyond the tour JSON. */
+const THINKING_HEADROOM_TOKENS = 16_384;
 export const MINIMAX_MODEL = ASK_CODE_MODELS.minimax;
 
 interface ThinkingFilterState {
@@ -91,7 +91,7 @@ export function askAboutCodeMinimax(win: BrowserWindow, args: MinimaxAskCodeRequ
   const { requestId, channelId, prompt } = args;
   const apiKey = storedApiKey;
   const model = args.model ?? MINIMAX_MODEL;
-  const isFlash = model === 'MiniMax-M3.1-Flash';
+  const requiresAdaptiveThinking = model === 'MiniMax-M3.1-Flash' || model === 'MiniMax-M4';
   const isM3 = model === 'MiniMax-M3';
 
   if (!apiKey) {
@@ -128,8 +128,8 @@ export function askAboutCodeMinimax(win: BrowserWindow, args: MinimaxAskCodeRequ
     },
     body: JSON.stringify({
       model,
-      // Flash always thinks; keep reasoning separate from answers and tour JSON.
-      ...(isFlash
+      // Flash and M4 always think; use a low effort for interactive answers and tours.
+      ...(requiresAdaptiveThinking
         ? { thinking: { type: 'adaptive' }, reasoning_effort: 'low' }
         : isM3
           ? { thinking: { type: 'disabled' } }
@@ -142,11 +142,11 @@ export function askAboutCodeMinimax(win: BrowserWindow, args: MinimaxAskCodeRequ
       ],
       // MiniMax temperature must be in (0.0, 1.0]
       temperature: 0.3,
-      // Thinking counts toward the budget. Flash needs room beyond the visible answer.
+      // Thinking counts toward the budget. Adaptive models need room beyond the visible answer.
       max_tokens: isStructuredPurpose(args.purpose)
-        ? MAX_TOKENS_STRUCTURED + (isFlash ? FLASH_THINKING_HEADROOM_TOKENS : 0)
-        : isFlash
-          ? FLASH_THINKING_HEADROOM_TOKENS
+        ? MAX_TOKENS_STRUCTURED + (requiresAdaptiveThinking ? THINKING_HEADROOM_TOKENS : 0)
+        : requiresAdaptiveThinking
+          ? THINKING_HEADROOM_TOKENS
           : MAX_TOKENS_INLINE,
       stream: true,
     }),
