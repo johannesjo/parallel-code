@@ -15,11 +15,13 @@ import { boardLaneOf, boardLaneTitle, boardTaskState } from '../components/task-
 import {
   mergeReports,
   PROJECT_CHAT_OUTBOX_LIMITS,
+  replyExcerpt,
   taskReportsText,
   type StagedTaskReports,
   type TaskReport,
   type TaskReportEvent,
 } from '../lib/project-chat-outbox';
+import { latestAgentMessage } from './agent-message';
 import { isAgentSuspended } from './agent-suspend';
 import { setStore, store } from './core';
 import { triggerFocus } from './focused-panel';
@@ -75,6 +77,18 @@ function firstSentence(text: string): string {
   return /^[\s\S]*?[.!?](?=\s|$)/.exec(trimmed)?.[0] ?? trimmed;
 }
 
+// A finished turn quotes the agent's own last reply, so Project chat needn't fetch
+// it; a terminal screen snapshot is no reply and is never quoted.
+function reportSummary(task: Task, event: TaskReportEvent): string {
+  if (event === 'turn-done') {
+    const message = latestAgentMessage(task, { thisTurn: true });
+    const excerpt = message.isReply ? replyExcerpt(message.text) : '';
+    if (excerpt) return excerpt;
+  }
+  const summary = task.completion?.result?.summary;
+  return summary ? quotableText(firstSentence(summary), PROJECT_CHAT_OUTBOX_LIMITS.summary) : '';
+}
+
 /** A task's report, with what the Board shows about it now. */
 export function taskReport(
   task: Task,
@@ -83,7 +97,7 @@ export function taskReport(
 ): TaskReport {
   const limits = PROJECT_CHAT_OUTBOX_LIMITS;
   const prUrl = taskPrUrl(task);
-  const summary = task.completion?.result?.summary;
+  const summary = reportSummary(task, event);
   const looseEnds = task.finishItems?.items.length ?? 0;
   return {
     key: `task:${task.id}`,
@@ -93,7 +107,7 @@ export function taskReport(
     event,
     at,
     ...(prUrl?.startsWith('https://') && prUrl.length <= limits.prUrl && { prUrl }),
-    ...(summary && { summary: quotableText(firstSentence(summary), limits.summary) }),
+    ...(summary && { summary }),
     ...(looseEnds > 0 && { looseEnds }),
   };
 }

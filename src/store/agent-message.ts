@@ -13,14 +13,18 @@ export interface AgentMessage {
 /**
  * The agent's own end-of-turn message: the selected pane's chat reply or
  * hook-reported message, else the newest one, else the visible terminal screen.
+ * With `thisTurn`, a chat reply counts only after the user's last message, so a
+ * turn that ended without one never shows the turn before's reply.
  */
-export function latestAgentMessage(task: Task): AgentMessage {
+export function latestAgentMessage(task: Task, { thisTurn = false } = {}): AgentMessage {
   const replies = new Map<string, { at: number; text: string }>();
   for (const agentId of task.agentIds) {
     if (isAgentChat(task, agentId)) {
-      const reply = store.agents[agentId]?.chatState?.items.findLast(
-        (item) => item.kind === 'assistant' && item.text.trim(),
-      );
+      const items = store.agents[agentId]?.chatState?.items ?? [];
+      const turnStart = thisTurn ? items.findLastIndex((item) => item.kind === 'user') + 1 : 0;
+      const reply = items
+        .slice(turnStart)
+        .findLast((item) => item.kind === 'assistant' && item.text.trim());
       // Chat items carry no time, so a hook-reported message counts as newer.
       if (reply?.kind === 'assistant') replies.set(agentId, { at: 0, text: reply.text.trim() });
       continue;

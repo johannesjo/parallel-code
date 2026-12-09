@@ -15,6 +15,8 @@ import type { Task } from './types';
 import { PROJECT_CHAT_OUTBOX_LIMITS, type ProjectChatOutboxItem } from '../lib/project-chat-outbox';
 
 const states = vi.hoisted(() => ({ get: (_id: string): string => 'idle' }));
+const lastMessage = vi.hoisted(() => ({ text: '', isReply: false }));
+vi.mock('./agent-message', () => ({ latestAgentMessage: () => lastMessage }));
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), Channel: vi.fn() }));
 vi.mock('../components/task-board-lanes', () => ({
   boardTaskState: (task: { id: string }) => states.get(task.id),
@@ -59,6 +61,7 @@ let stop: (() => void) | undefined;
 
 beforeEach(() => {
   vi.useFakeTimers();
+  Object.assign(lastMessage, { text: '', isReply: false });
   setCardStates({ owned: 'active', other: 'active' });
   setStore(
     produce((s) => {
@@ -155,6 +158,27 @@ describe('the watcher', () => {
     ]);
     // Staged for the user, not sent.
     expect(outbox()).toEqual([]);
+  });
+
+  it('quotes the agent’s last reply in a finished turn, never a screen snapshot', async () => {
+    Object.assign(lastMessage, {
+      text: `Fixed the login.\n${'More detail. '.repeat(40)}`,
+      isReply: true,
+    });
+    setCardStates({ owned: 'idle' });
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    const summary = staged()?.reports[0]?.summary ?? '';
+    expect(summary).toMatch(/^Fixed the login\. More detail\. .*…$/);
+    expect(summary.length).toBeLessThanOrEqual(PROJECT_CHAT_OUTBOX_LIMITS.summary);
+
+    // A screen snapshot is no reply: the completion report's first sentence stays.
+    dismissStagedReports('proj');
+    Object.assign(lastMessage, { text: '$ npm test', isReply: false });
+    setCardStates({ owned: 'active' });
+    await vi.advanceTimersByTimeAsync(0);
+    setCardStates({ owned: 'idle' });
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(staged()?.reports[0]?.summary).toBe('Login works again.');
   });
 
   it('says nothing about a task it has only just seen', async () => {

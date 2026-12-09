@@ -42,7 +42,10 @@ export interface TaskReport {
   lane?: string;
   event: TaskReportEvent;
   prUrl?: string;
-  /** The first sentence of the task's completion report. */
+  /**
+   * The first sentence of the task's completion report; for a finished turn,
+   * an excerpt of the agent's last reply when it has one.
+   */
   summary?: string;
   /** Loose ends the task's agent recorded for the Finish dialog. */
   looseEnds?: number;
@@ -82,6 +85,24 @@ export const PROJECT_CHAT_OUTBOX_LIMITS = {
   /** A scheduled prompt, as long as the schedule editor allows; a phone message is shorter. */
   text: 20_000,
 } as const;
+
+/**
+ * A short, quotable excerpt of an agent's reply, cut at a word boundary to at
+ * most `max` characters (with the ellipsis); empty when nothing quotable is left.
+ */
+export function replyExcerpt(
+  text: string,
+  max: number = PROJECT_CHAT_OUTBOX_LIMITS.summary,
+): string {
+  // Clean first: collapsing whitespace and removing hidden characters change the length.
+  const clean = quotableText(text, Number.MAX_SAFE_INTEGER);
+  if (clean.length <= max) return clean;
+  const head = clean.slice(0, max);
+  const space = head.lastIndexOf(' ');
+  // One unbroken word longer than half the room: cut it rather than say almost nothing.
+  const cut = space > max / 2 ? head.slice(0, space) : head.slice(0, max - 1);
+  return `${cut.trimEnd()}…`;
+}
 
 /** Merges a newer batch into an older one: one report per key, the newer winning, oldest first. */
 export function mergeReports(
