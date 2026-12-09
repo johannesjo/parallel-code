@@ -1516,6 +1516,31 @@ it('keeps a quiet chat answer visible when bookkeeping calls follow it', async (
   expect(answers.map((answer) => answer.textContent?.trim())).toEqual(['Fixed the login bug.']);
 });
 
+it('keeps a quiet chat answer visible when the agent checks something before its closing words', async () => {
+  const answer =
+    'Merge appears when the task has a worktree branch.\n\nFinish appears once the agent calls request_finish.';
+  const items: ChatItem[] = [
+    { id: 'a', kind: 'assistant', text: answer },
+    {
+      id: 'c',
+      kind: 'tool',
+      text: '',
+      activity: { type: 'tool', label: 'Bash', status: 'completed' },
+    },
+    { id: 'done', kind: 'assistant', text: 'Nothing changed.' },
+  ];
+  await update({ quiet: true, state: { ...props.state, items } });
+  const answers = Array.from(container.querySelectorAll('.chat-transcript > .chat-answer'));
+  expect(answers).toHaveLength(2);
+  expect(answers[0].textContent).toContain('Finish appears once the agent calls request_finish.');
+  // A long answer in one paragraph is not narration either.
+  const long = 'Merge appears for worktree tasks. '.repeat(8);
+  await update({
+    state: { ...props.state, items: [{ ...items[0], text: long }, ...items.slice(1)] },
+  });
+  expect(container.querySelectorAll('.chat-transcript > .chat-answer')).toHaveLength(2);
+});
+
 it("keeps a quiet run's ⋯ open while the agent goes on talking", async () => {
   const items: ChatItem[] = [
     { id: 'n1', kind: 'assistant', text: 'Let me check.' },

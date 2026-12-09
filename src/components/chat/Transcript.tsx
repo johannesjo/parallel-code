@@ -185,14 +185,23 @@ function publishedTour(item: ChatItem) {
   );
 }
 
+/** Narration is one short line ("Let me check…"). Agents also answer first and
+ *  then check something before their closing words; that answer has paragraphs
+ *  or lists, or runs long, and must stay visible. */
+const NARRATION_MAX = 200;
+function isNarration(text: string) {
+  return text.length <= NARRATION_MAX && !text.trim().includes('\n');
+}
+
 /** Whether `items[index]` belongs to a run of tool calls. In a quiet chat, so does
- *  narration that leads into a call ("Let me check…") when the agent says more
- *  later in the turn. The turn's last message stays, even when bookkeeping calls
- *  (publishing a card, requesting finish) follow it. */
+ *  narration that leads into a call when the agent says more later in the turn.
+ *  The turn's last message stays, even when bookkeeping calls (publishing a card,
+ *  requesting finish) follow it. */
 function inRun(items: readonly ChatItem[], index: number, quiet: boolean | undefined) {
   const item = items[index];
   if (item?.kind === 'tool') return true;
   if (!quiet || item?.kind !== 'assistant' || items[index + 1]?.kind !== 'tool') return false;
+  if (!isNarration(item.text)) return false;
   // The turn ends at the next thing the user did.
   for (let i = index + 2; i < items.length; i++) {
     if (items[i].kind === 'assistant') return true;
