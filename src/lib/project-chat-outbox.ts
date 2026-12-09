@@ -184,7 +184,7 @@ function reportLine(report: TaskReport): string {
   if (report.summary) parts.push(`Its report: ${quote(report.summary)}`);
   else if (report.taskId && ANSWER_EVENTS.has(report.event))
     parts.push(
-      `Its answer is not quoted: get_agent_output reads it, with the session IDs list_created_tasks gives for task ${report.taskId} (none listed: ask the user).`,
+      `Its answer is not quoted: get_agent_output reads it, with the session IDs list_created_tasks gives for task ${report.taskId}.`,
     );
   if (report.looseEnds)
     parts.push(

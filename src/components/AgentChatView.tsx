@@ -162,6 +162,8 @@ export function AgentChatView(props: {
         model: frontDesk?.model || undefined,
         effort: frontDesk?.effort || undefined,
         channelId: channel.id,
+        // As for the terminal: lists the tools; each consult checks the setting when it starts.
+        consultTools: store.consultEnabled || isKanbanAgentTaskId(props.task.id),
       });
       if (disposed || !store.agents[props.agentId]) return;
       setStore('agents', props.agentId, 'canvasTools', result?.canvasTools === true);

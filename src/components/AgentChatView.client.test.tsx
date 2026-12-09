@@ -534,7 +534,7 @@ describe('Codex chat view', () => {
     expect(task().codexChatThreadId).toBe('saved-thread');
   });
 
-  it('starts Project chat on its front desk model and leaves other chats on their own', async () => {
+  it('starts Project chat on its front desk model and with consult; leaves other chats on their own', async () => {
     setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
     setStore('agents', 'agent-1', 'def', 'command', 'claude');
     setStore('agents', 'agent-1', 'def', 'args', ['--model', 'opus', '--effort', 'xhigh']);
@@ -548,12 +548,12 @@ describe('Codex chat view', () => {
       container,
     );
     await tick();
-    expect(start()).toMatchObject({ model: 'sonnet', effort: 'low' });
+    expect(start()).toMatchObject({ model: 'sonnet', effort: 'low', consultTools: true });
     dispose();
     mocks.invoke.mockClear();
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
     await tick();
-    expect(start()).toMatchObject({ model: undefined, effort: undefined });
+    expect(start()).toMatchObject({ model: undefined, effort: undefined, consultTools: false });
   });
 
   it('remembers a Claude conversation that so far holds only ! commands', async () => {

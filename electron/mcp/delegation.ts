@@ -2,6 +2,7 @@ import { realpath } from 'node:fs/promises';
 import { basename, isAbsolute, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Coordinator } from './coordinator.js';
+import type { AgentChat } from '../chat/types.js';
 import type { CoordinatedTask } from './types.js';
 import { parseSignalDoneInput } from '../shared/completion-report.js';
 import { CLOSE_SUGGESTION_REASON_MAX } from '../shared/close-suggestion.js';
@@ -47,6 +48,7 @@ import {
   writeAgentPrompt,
   killAgent,
 } from '../ipc/pty.js';
+import { chatAcceptsPrompt, chatForSession, chatTranscript } from '../chat/peer-sessions.js';
 import { deleteTask } from '../ipc/tasks.js';
 import { errMessage, warn as logWarn } from '../log.js';
 import { projectTeardownOptions } from '../ipc/project-worktree.js';
@@ -103,6 +105,8 @@ const WAITING_FOR_INPUT: Record<NonNullable<ReturnType<typeof getAgentInputBlock
   'unsent-input': 'Recipient has unsent input in its terminal',
   'recent-input': 'Waiting for recent input in the recipient to settle',
 };
+// How often waiting messages to Chat view sessions retry; the renderer polls terminals at 1s.
+const CHAT_DELIVERY_INTERVAL_MS = 1_000;
 // Peer text is untrusted; the envelope keeps it from reading as a user instruction.
 // Markers stay distinct on one line because the non-bracketed paste flattens newlines.
 const PEER_BEGIN = '--- begin peer message ---';
@@ -176,10 +180,11 @@ function isCheckoutCreator(task: Authority): boolean {
 }
 
 /**
- * Whether peers can read and prompt this session: it runs in an agent terminal. A Chat view
- * session calls tools too, but has no scrollback to read and no terminal to deliver to.
+ * Whether peers can read and prompt this session: it runs in an agent terminal, or in the
+ * Chat view, whose transcript peers read and whose send action delivers their prompts.
  */
 function isPeerTarget(session: SessionCaller): boolean {
+  if (chatForSession(session.agentId)) return true;
   const meta = getAgentMeta(session.agentId);
   return !!meta && !meta.isShell;
 }
@@ -272,6 +277,7 @@ export class DelegationService {
   private readonly messageWaiters = new Set<() => void>();
   private readonly delivering = new Set<string>();
   private readonly readyMessages = new Map<string, number>();
+  private chatDeliveryTimer: ReturnType<typeof setInterval> | undefined;
   private readonly closes = new Map<string, Promise<{ detachedChildIds: string[] }>>();
   private readonly crossProject: ReturnType<typeof createCrossProjectReads>;
 
@@ -1284,9 +1290,7 @@ export class DelegationService {
         maxBytes > 65_536
       )
         throw new DelegationError('maxBytes must be between 1 and 65536');
-      const raw = getAgentScrollback(target.agentId);
-      if (raw === null) throw new DelegationError('Recipient exited', 404);
-      const decoded = Buffer.from(stripAnsi(Buffer.from(raw, 'base64').toString('utf8')));
+      const decoded = this.sessionOutput(target.agentId);
       return {
         ...this.projectOf(this.requireTask(target.taskId)),
         output: decoded.subarray(Math.max(0, decoded.length - maxBytes)).toString('utf8'),
@@ -1295,6 +1299,15 @@ export class DelegationService {
       };
     }
     return this.queueMessage(caller, target, params);
+  }
+
+  /** What a peer reads of a session: its terminal scrollback, or its chat transcript. */
+  private sessionOutput(agentId: string): Buffer {
+    const chat = chatForSession(agentId);
+    if (chat) return Buffer.from(chatTranscript(chat.state));
+    const raw = getAgentScrollback(agentId);
+    if (raw === null) throw new DelegationError('Recipient exited', 404);
+    return Buffer.from(stripAnsi(Buffer.from(raw, 'base64').toString('utf8')));
   }
 
   private queueMessage(
@@ -1362,7 +1375,39 @@ export class DelegationService {
     this.messageRequests.set(caller.sessionInstanceId, requests);
     this.messageRequestCount++;
     this.messageChanged(message);
+    if (chatForSession(target.agentId)) this.scheduleChatDelivery();
     return this.receipt(message);
+  }
+
+  /**
+   * The renderer grants terminal deliveries, guarding the task composer's draft; a chat
+   * has no terminal input to guard and takes a message only while idle, so main retries
+   * its waiting messages here until none is left.
+   */
+  private scheduleChatDelivery(): void {
+    if (this.chatDeliveryTimer) return;
+    const tick = () => {
+      const waiting = [...this.messages.values()].filter(
+        (m) => m.state === 'waiting' && chatForSession(m.recipient.agentId),
+      );
+      if (!waiting.length) {
+        clearInterval(this.chatDeliveryTimer);
+        this.chatDeliveryTimer = undefined;
+        return;
+      }
+      if (!this.orchestrationEnabled) return;
+      // deliverMessage keeps each recipient's order: all but its first waiting message return.
+      for (const message of waiting)
+        void this.deliverMessage(message).catch((error: unknown) =>
+          logWarn('delegation', 'Chat message delivery failed', {
+            deliveryId: message.deliveryId,
+            err: errMessage(error),
+          }),
+        );
+    };
+    this.chatDeliveryTimer = setInterval(tick, CHAT_DELIVERY_INTERVAL_MS);
+    this.chatDeliveryTimer.unref?.();
+    tick();
   }
 
   private receipt(message: PeerMessage): {
@@ -1472,6 +1517,8 @@ export class DelegationService {
       )
         throw new DelegationError('Recipient changed or delivery was canceled');
     };
+    const chat = chatForSession(agentId);
+    if (chat) return this.deliverToChat(message, chat, assertCurrent);
     const snapshot = getAgentPromptSnapshot(agentId);
     const readiness = snapshot ? getAgentPromptReadiness(snapshot.text) : undefined;
     if (!readiness?.ready) {
@@ -1520,6 +1567,41 @@ export class DelegationService {
       this.delivering.delete(agentId);
       // A still-waiting message already reported any new reason.
       if (message.state !== 'waiting') this.messageChanged(message);
+    }
+  }
+
+  /** A chat's idle state is exact, unlike a terminal's prompt, so it needs no settling time. */
+  private async deliverToChat(
+    message: PeerMessage,
+    chat: AgentChat,
+    assertCurrent: () => void,
+  ): Promise<void> {
+    if (!chatAcceptsPrompt(chat)) {
+      this.setWaitingReason(
+        message,
+        chat.state.requests.length
+          ? 'Recipient is waiting for an answer in Chat'
+          : 'Recipient is working',
+      );
+      return;
+    }
+    const agentId = message.recipient.agentId;
+    this.delivering.add(agentId);
+    try {
+      assertCurrent();
+      await chat.send(
+        message.origin === 'user' ? message.prompt : peerEnvelope(message.sender, message.prompt),
+      );
+      message.state = 'delivered';
+      message.reason = undefined;
+    } catch (error) {
+      // The chat may have started the turn before failing; never send it twice.
+      message.state = 'closed';
+      message.deliveryFailed = true;
+      message.reason = `Delivery failed; inspect the recipient before resending: ${errMessage(error)}`;
+    } finally {
+      this.delivering.delete(agentId);
+      this.messageChanged(message);
     }
   }
 

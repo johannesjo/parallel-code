@@ -24,6 +24,8 @@ import {
   sandboxedWorktreeOf,
 } from '../ipc/sandboxed-worktrees.js';
 import type { CrossProjectReadRequest } from './cross-project-reads.js';
+import type { AgentChat } from '../chat/types.js';
+import type { AgentChatState, ChatItem } from '../shared/agent-chat-types.js';
 
 const mocks = vi.hoisted(() => ({
   git: vi.fn(),
@@ -58,6 +60,22 @@ vi.mock('./canvas-config.js', () => ({
     command === 'codex' && !args.includes('--mcp-config'),
 }));
 const { DelegationService } = await import('./delegation.js');
+const { linkChatSession } = await import('../chat/peer-sessions.js');
+
+const unlinks: Array<() => void> = [];
+/** A Chat view session as peers see it: its state and its send action. */
+function fakeChat(items: ChatItem[]) {
+  const state: AgentChatState = { status: 'ready', items, requests: [] };
+  return {
+    state,
+    send: vi.fn(async (_text: string) => {
+      state.status = 'working';
+    }),
+  } as unknown as AgentChat & {
+    state: AgentChatState;
+    send: Mock<(text: string) => Promise<void>>;
+  };
+}
 const head = 'a'.repeat(40);
 const completion: CompletionRecord = {
   id: 'completion-1',
@@ -257,6 +275,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  for (const unlink of unlinks.splice(0)) unlink();
 });
 
 describe('delegation authority and creation', () => {
@@ -1193,28 +1212,76 @@ describe('held peer messages and access', () => {
     ).resolves.toMatchObject({ output: 'Hello peer', truncated: false });
   });
 
-  // A Chat view session calls tools but has no terminal to read or deliver a prompt to.
-  it('lists and targets only sessions with a terminal', async () => {
+  // A Chat view session has no terminal: peers read its transcript and its send action
+  // takes their prompts. Its tool session's agent ID is its own, unknown to the PTY layer.
+  it('lists, reads and prompts a Chat view session once it is idle', async () => {
+    vi.useFakeTimers();
     await register('parent');
     await register('peer');
     policy(true);
     const parent = session('parent'),
       chat = session('peer', 'chat-instance');
     chat.agentId = 'chat-canvas-id';
-    const terminal = session('peer');
     mocks.meta.mockImplementation((agentId: string) =>
       agentId === chat.agentId ? undefined : { agentId, isShell: false },
     );
-    await expect(service.callTool(parent, 'list_agent_sessions', {})).resolves.toEqual([
-      expect.objectContaining({ agentId: terminal.agentId }),
+    const peerChat = fakeChat([
+      { id: '1', kind: 'user', text: 'Fix the login' },
+      { id: '2', kind: 'assistant', text: 'Fixed it; tests pass.' },
     ]);
+    unlinks.push(linkChatSession(chat.agentId, () => peerChat));
+    const target = { agentId: chat.agentId, sessionInstanceId: chat.sessionInstanceId };
+
+    await expect(service.callTool(parent, 'list_agent_sessions', {})).resolves.toEqual([
+      expect.objectContaining(target),
+    ]);
+    await expect(service.callTool(parent, 'get_agent_output', target)).resolves.toMatchObject({
+      output: '> Fix the login\n\nFixed it; tests pass.',
+      truncated: false,
+    });
+
+    // A working chat refuses input, so the prompt waits and says why.
+    peerChat.state.status = 'working';
+    const receipt = await send(parent, chat);
+    expect(receipt).toMatchObject({ state: 'waiting', reason: 'Recipient is working' });
+    expect(peerChat.send).not.toHaveBeenCalled();
+    peerChat.state.status = 'ready';
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(peerChat.send).toHaveBeenCalledOnce();
+    expect(peerChat.send.mock.calls[0]?.[0]).toContain('agent agent-parent in task parent');
+    expect(peerChat.send.mock.calls[0]?.[0]).toContain('Please inspect this');
     await expect(
-      service.callTool(parent, 'get_agent_output', {
-        agentId: chat.agentId,
-        sessionInstanceId: chat.sessionInstanceId,
-      }),
-    ).rejects.toThrow('Recipient unavailable');
-    await expect(send(parent, chat)).rejects.toThrow('Recipient unavailable');
+      service.callTool(parent, 'wait_for_agent_prompt', { deliveryId: receipt.deliveryId }),
+    ).resolves.toMatchObject({ state: 'delivered' });
+    expect(mocks.writePrompt).not.toHaveBeenCalled();
+
+    // An ended chat is gone, as an exited terminal is.
+    peerChat.state.status = 'closed';
+    await expect(service.callTool(parent, 'list_agent_sessions', {})).resolves.toEqual([]);
+    await expect(service.callTool(parent, 'get_agent_output', target)).rejects.toThrow(
+      'Recipient unavailable',
+    );
+  });
+
+  it('fails a chat delivery once without resending it', async () => {
+    vi.useFakeTimers();
+    await register('parent');
+    await register('peer');
+    policy(true);
+    const parent = session('parent'),
+      chat = session('peer', 'chat-instance');
+    chat.agentId = 'chat-canvas-id';
+    const peerChat = fakeChat([]);
+    peerChat.send.mockRejectedValue(new Error('Claude chat stopped'));
+    unlinks.push(linkChatSession(chat.agentId, () => peerChat));
+    await send(parent, chat);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(peerChat.send).toHaveBeenCalledOnce();
+    expect(service.state('peer').messages[0]).toMatchObject({
+      state: 'closed',
+      deliveryFailed: true,
+      reason: expect.stringContaining('Claude chat stopped'),
+    });
   });
 
   it('lets a top-level peer read another top-level task diff only after opt-in', async () => {
@@ -2786,6 +2853,24 @@ describe('project coordinator', () => {
         {},
       ),
     ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  // Without the session IDs Project chat could not read a Chat task's answer or prompt it.
+  it('gives the session IDs of a task it follows whose agent runs in the Chat view', async () => {
+    const lead = await coordinator();
+    await register('owned', { createdByTaskId: coordinatorId });
+    const chat = session('owned', 'chat-instance');
+    chat.agentId = 'chat-canvas-id';
+    mocks.meta.mockImplementation((agentId: string) =>
+      agentId === chat.agentId ? undefined : { agentId, isShell: false },
+    );
+    unlinks.push(linkChatSession(chat.agentId, () => fakeChat([])));
+    await expect(service.callTool(lead, 'list_created_tasks', {})).resolves.toEqual([
+      expect.objectContaining({
+        taskId: 'owned',
+        sessions: [{ agentId: 'chat-canvas-id', sessionInstanceId: 'chat-instance' }],
+      }),
+    ]);
   });
 
   it('checks the merge impact of a task it follows, and of no other', async () => {

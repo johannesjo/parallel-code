@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../ipc/pty.js', () => ({
   getAgentPromptSnapshot: vi.fn(),
@@ -16,6 +16,9 @@ import { getAgentPromptReadiness } from '../shared/prompt-detect.js';
 import { deliverConsultNotice } from './consult-notice.js';
 import type { ConsultService } from './consult.js';
 import { consultNoticeText } from '../shared/consult.js';
+import { linkChatSession } from '../chat/peer-sessions.js';
+import type { AgentChat } from '../chat/types.js';
+import type { AgentChatState } from '../shared/agent-chat-types.js';
 
 const NOTICE = { agentId: 'a1', text: '[Parallel Code] Codex answered your consult c1.' };
 
@@ -118,5 +121,54 @@ describe('deliverConsultNotice', () => {
     await deliverConsultNotice(s, 'c-fail', 4_000);
     await deliverConsultNotice(s, 'c-fail', 6_000);
     expect(writeAgentPrompt).toHaveBeenCalledTimes(1);
+  });
+
+  describe('to a Chat view session', () => {
+    const unlinks: Array<() => void> = [];
+    afterEach(() => {
+      for (const unlink of unlinks.splice(0)) unlink();
+    });
+    function chat(status: AgentChatState['status'], send = vi.fn(async () => {})) {
+      const state: AgentChatState = { status, items: [], requests: [] };
+      unlinks.push(
+        linkChatSession(NOTICE.agentId, () => ({ state, send }) as unknown as AgentChat),
+      );
+      return { state, send };
+    }
+
+    it('sends the notice as a message once the chat is idle, with no settling time', async () => {
+      const s = service();
+      const c = chat('working');
+      await deliverConsultNotice(s, 'c-chat', 0);
+      expect(c.send).not.toHaveBeenCalled();
+      expect(s.setNotice).not.toHaveBeenCalled();
+      c.state.status = 'ready';
+      await deliverConsultNotice(s, 'c-chat', 500);
+      expect(c.send).toHaveBeenCalledWith(NOTICE.text);
+      expect(s.setNotice).toHaveBeenCalledWith('c-chat', 'delivered');
+      // It never needed a terminal, so it was neither typed nor dropped.
+      expect(getAgentPromptSnapshot).not.toHaveBeenCalled();
+      expect(writeAgentPrompt).not.toHaveBeenCalled();
+    });
+
+    it('waits while the chat asks the user something', async () => {
+      const s = service();
+      const c = chat('ready');
+      c.state.requests.push({} as AgentChatState['requests'][number]);
+      await deliverConsultNotice(s, 'c-asking', 0);
+      expect(c.send).not.toHaveBeenCalled();
+    });
+
+    it('marks a send that threw as failed and never retries it', async () => {
+      const s = service();
+      const c = chat(
+        'ready',
+        vi.fn(async () => Promise.reject(new Error('stopped'))),
+      );
+      await deliverConsultNotice(s, 'c-chat-fail', 0);
+      await deliverConsultNotice(s, 'c-chat-fail', 1_000);
+      expect(s.setNotice).toHaveBeenCalledWith('c-chat-fail', 'failed');
+      expect(c.send).toHaveBeenCalledOnce();
+    });
   });
 });

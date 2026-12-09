@@ -6,6 +6,7 @@ import { registerAllHandlers } from './register.js';
 import { IPC } from './channels.js';
 import * as chats from '../chat/sessions.js';
 import type { AgentChat } from '../chat/types.js';
+import { chatForSession } from '../chat/peer-sessions.js';
 
 const { handlers } = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, args: Record<string, unknown>) => unknown>(),
@@ -113,8 +114,8 @@ describe('starting a chat', () => {
   });
 
   // A chat continuing Project chat's terminal session once relaunched it without these.
-  it("keeps Project chat's coordinator tools in Chat", async () => {
-    const { started, result } = start({});
+  it("keeps Project chat's coordinator tools in Chat, and lets peers reach it", async () => {
+    const { started, result } = start({ consultTools: true });
     const delegate = (request: Record<string, unknown>) =>
       handlers.get(IPC.DelegationRequest)?.(undefined, request);
     await delegate({ action: 'orchestrationSetting', enabled: true });
@@ -145,6 +146,16 @@ describe('starting a chat', () => {
         expect.arrayContaining(['--session-profile', 'page', '--allow-create', '--peer-tools']),
       );
       expect(serverArgs).not.toContain('--canvas-only');
+      expect(serverArgs).toContain('--consult-tools');
+      // Peers address the chat by its tool session's agent ID, which names its config file.
+      const sessionAgentId = /parallel-code-canvas-(.+)\.json$/.exec(launch?.args[1] ?? '')?.[1];
+      const chat = { state: { status: 'ready', items: [], requests: [] } } as unknown as AgentChat;
+      vi.spyOn(chats, 'findAgentChat').mockImplementation((id) =>
+        id === 'agent' ? chat : undefined,
+      );
+      expect(chatForSession(sessionAgentId ?? '')).toBe(chat);
+      launch?.dispose();
+      expect(chatForSession(sessionAgentId ?? '')).toBeUndefined();
     } finally {
       launch?.dispose();
     }

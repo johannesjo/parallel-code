@@ -1,5 +1,7 @@
 import { getAgentInputBlocker, getAgentPromptSnapshot, writeAgentPrompt } from '../ipc/pty.js';
 import { getAgentPromptReadiness } from '../shared/prompt-detect.js';
+import { chatAcceptsPrompt, chatForSession } from '../chat/peer-sessions.js';
+import type { AgentChat } from '../chat/types.js';
 import { warn as logWarn } from '../log.js';
 import type { ConsultService } from './consult.js';
 
@@ -16,9 +18,10 @@ const delivering = new Set<string>();
 
 /**
  * Types a finished consult's one-line notice into the asking agent once its prompt is
- * ready. The renderer calls this only when its own checks pass (no unsent draft, the
- * session alive); this side owns the terminal checks and the write. A write that may have
- * landed is never retried, so a notice is typed at most once.
+ * ready, or sends it as a message when the agent runs in the Chat view. The renderer
+ * calls this only when its own checks pass (no unsent draft, the session alive); this
+ * side owns the terminal checks and the write. A write that may have landed is never
+ * retried, so a notice is typed at most once.
  */
 export async function deliverConsultNotice(
   service: ConsultService,
@@ -31,6 +34,8 @@ export async function deliverConsultNotice(
     return;
   }
   if (delivering.has(notice.agentId)) return;
+  const chat = chatForSession(notice.agentId);
+  if (chat) return deliverToChat(service, consultId, chat, notice);
   const snapshot = getAgentPromptSnapshot(notice.agentId);
   if (!snapshot) {
     // The renderer saw the session alive, so no terminal here means it ended.
@@ -62,6 +67,30 @@ export async function deliverConsultNotice(
   } catch (error) {
     service.setNotice(consultId, 'failed');
     logWarn('consult', 'Consult notice delivery failed', { consultId, err: String(error) });
+  } finally {
+    delivering.delete(notice.agentId);
+  }
+}
+
+/** A chat takes the notice as a message once idle; its idle state needs no settling time. */
+async function deliverToChat(
+  service: ConsultService,
+  consultId: string,
+  chat: AgentChat,
+  notice: { agentId: string; text: string },
+): Promise<void> {
+  if (!chatAcceptsPrompt(chat)) return;
+  delivering.add(notice.agentId);
+  try {
+    await chat.send(notice.text);
+    service.setNotice(consultId, 'delivered');
+  } catch (error) {
+    // The chat may have started the turn before failing; never send it twice.
+    service.setNotice(consultId, 'failed');
+    logWarn('consult', 'Consult notice delivery to Chat failed', {
+      consultId,
+      err: String(error),
+    });
   } finally {
     delivering.delete(notice.agentId);
   }

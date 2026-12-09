@@ -14,6 +14,7 @@ import {
   findAgentChat,
   onAgentChatsChanged,
 } from '../chat/sessions.js';
+import { linkChatSession } from '../chat/peer-sessions.js';
 import { runChatAction } from '../chat/actions.js';
 import { isChatPermissionMode } from '../shared/agent-chat-types.js';
 import {
@@ -580,6 +581,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       assertOptionalString(args.projectId, 'projectId');
       assertOptionalString(args.threadId, 'threadId');
       assertOptionalBoolean(args.skipPermissions, 'skipPermissions');
+      assertOptionalBoolean(args.consultTools, 'consultTools');
       if (args.permissionMode !== undefined && !isChatPermissionMode(args.permissionMode))
         throw new Error('Invalid permission mode.');
       // Full ids such as claude-opus-5-5 come from an agent's own args, so no alias list here.
@@ -596,6 +598,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
       const taskId = args.taskId;
       const command = args.command;
       const cwd = args.cwd as string;
+      const agentId = args.agentId;
+      const consultTools = args.consultTools === true;
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(taskId)) throw new Error('Invalid chat task ID.');
       const result = await startAgentChat(
         {
@@ -649,7 +653,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
               () => active,
               capabilities && { sessionInstanceId: crypto.randomUUID(), capabilities },
             );
-            unregister = () => server.unregisterCanvasAgent(canvasId);
+            // Peers reach the chat through this session: they read its transcript and their
+            // prompts go through its send action, as consult notices do.
+            // A closing chat disposes its session at once, unlinking it, so the agent's
+            // current chat is always the one this session was prepared for.
+            const unlink = linkChatSession(canvasId, () => findAgentChat(agentId));
+            unregister = () => {
+              unlink();
+              server.unregisterCanvasAgent(canvasId);
+            };
             const serverPath = hostMcpServerPath();
             const launchArgs = prepareCanvasMcpArgs({
               command,
@@ -660,6 +672,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
               port: server.port,
               token,
               sessionCapabilities: capabilities,
+              consultTools,
             });
             return { args: launchArgs, dispose };
           } catch (error) {

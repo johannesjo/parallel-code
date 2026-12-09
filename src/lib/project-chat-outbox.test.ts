@@ -15,7 +15,7 @@ import {
 } from './project-chat-outbox';
 
 const ANSWER_POINTER = (taskId: string) =>
-  `Its answer is not quoted: get_agent_output reads it, with the session IDs list_created_tasks gives for task ${taskId} (none listed: ask the user).`;
+  `Its answer is not quoted: get_agent_output reads it, with the session IDs list_created_tasks gives for task ${taskId}.`;
 const AT = '2026-12-08T10:00:00.000Z';
 
 function report(key: string, fields: Partial<TaskReport> = {}): TaskReport {

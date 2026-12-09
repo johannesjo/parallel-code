@@ -1699,7 +1699,7 @@ export function startRemoteServer(opts: {
         if (req.method !== 'GET' && req.method !== 'POST')
           return jsonEnd(405, { error: 'Method not allowed' });
         if (route === 'consults') {
-          // The notice goes to the asking agent's terminal, so only a token tied to one agent asks.
+          // The notice goes to the asking agent's terminal or chat, so only a token tied to one agent asks.
           if (tokenClass !== 'canvas' || !canvas)
             return jsonEnd(403, { error: 'Only a task’s own agent can consult another agent.' });
           if (req.method !== 'POST') return jsonEnd(405, { error: 'Method not allowed' });
