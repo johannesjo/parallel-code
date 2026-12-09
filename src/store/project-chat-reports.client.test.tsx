@@ -182,6 +182,26 @@ describe('the watcher', () => {
     expect(staged()?.reports[0]?.summary).toBe('Login works again.');
   });
 
+  // Project chat's own tasks are top-level: they never send a completion report.
+  it("carries a top-level task's Bottom line verdict as its report", async () => {
+    const verdict = { type: 'line' as const, text: 'Ready to merge. Retries now back off.' };
+    setStore('tasks', 'owned', 'completion', undefined);
+    setStore('tasks', 'owned', 'cards', { 'bottom-line': { values: { verdict }, at: 1 } });
+    setCardStates({ owned: 'idle', other: 'idle' });
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(staged()?.reports[0]?.summary).toBe('Ready to merge. Retries now back off.');
+  });
+
+  it('skips a Bottom line published before the task was last prompted', async () => {
+    const verdict = { type: 'line' as const, text: 'Ready to merge.' };
+    setStore('tasks', 'owned', 'completion', undefined);
+    setStore('tasks', 'owned', 'cards', { 'bottom-line': { values: { verdict }, at: 1_000 } });
+    setStore('tasks', 'owned', 'lastInputAt', new Date(2_000).toISOString());
+    setCardStates({ owned: 'idle', other: 'idle' });
+    await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);
+    expect(staged()?.reports[0]?.summary).toBeUndefined();
+  });
+
   it('says nothing about a task it has only just seen', async () => {
     setStore('tasks', 'fresh', task('fresh'));
     await vi.advanceTimersByTimeAsync(REPORT_GATHER_MS);

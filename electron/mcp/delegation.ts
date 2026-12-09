@@ -176,6 +176,15 @@ function isCheckoutCreator(task: Authority): boolean {
 }
 
 /**
+ * Whether peers can read and prompt this session: it runs in an agent terminal. A Chat view
+ * session calls tools too, but has no scrollback to read and no terminal to deliver to.
+ */
+function isPeerTarget(session: SessionCaller): boolean {
+  const meta = getAgentMeta(session.agentId);
+  return !!meta && !meta.isShell;
+}
+
+/**
  * Whether `git worktree list --porcelain -z` output names `realPath`. Git prints
  * each path as recorded, which need not be canonical (forward slashes on
  * Windows, a symlinked parent), so listed paths are compared by real path.
@@ -835,7 +844,7 @@ export class DelegationService {
         // Paused delegation holds every message, the coordinator's included.
         messagesPaused: task.delegationPaused === true || task.coordinatorMessagesHeld === true,
         sessions: sessions
-          .filter((s) => s.taskId === task.taskId && !getAgentMeta(s.agentId)?.isShell)
+          .filter((s) => s.taskId === task.taskId && isPeerTarget(s))
           .map((s) => ({ agentId: s.agentId, sessionInstanceId: s.sessionInstanceId })),
       };
     });
@@ -1196,7 +1205,7 @@ export class DelegationService {
     if (
       !target ||
       target.agentId === caller.agentId ||
-      getAgentMeta(agentId)?.isShell ||
+      !isPeerTarget(target) ||
       (!across && !this.canContact(caller.taskId, target.taskId))
     )
       throw new DelegationError(
@@ -1230,7 +1239,7 @@ export class DelegationService {
         .filter(
           (s) =>
             s.agentId !== caller.agentId &&
-            !getAgentMeta(s.agentId)?.isShell &&
+            isPeerTarget(s) &&
             (this.canContact(caller.taskId, s.taskId) || this.listableAcross(caller, s.taskId)),
         )
         .map((s) => ({ ...this.peer(s), readOnly: !this.canContact(caller.taskId, s.taskId) }));

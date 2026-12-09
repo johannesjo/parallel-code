@@ -640,7 +640,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
           };
           try {
             const server = await transport.ensureForMcp(false);
-            const token = server.registerCanvasAgent(taskId, canvasId, () => active);
+            // The same task tools as its terminal: a chat often continues the terminal's
+            // conversation, and Project chat must keep reading and creating its tasks.
+            const capabilities = delegation.capabilities(taskId);
+            const token = server.registerCanvasAgent(
+              taskId,
+              canvasId,
+              () => active,
+              capabilities && { sessionInstanceId: crypto.randomUUID(), capabilities },
+            );
             unregister = () => server.unregisterCanvasAgent(canvasId);
             const serverPath = hostMcpServerPath();
             const launchArgs = prepareCanvasMcpArgs({
@@ -651,6 +659,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
               serverPath,
               port: server.port,
               token,
+              sessionCapabilities: capabilities,
             });
             return { args: launchArgs, dispose };
           } catch (error) {

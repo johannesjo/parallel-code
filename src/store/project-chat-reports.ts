@@ -13,6 +13,7 @@ import { quotableText } from '../../electron/shared/memory';
 import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import type { CardTaskState } from '../components/board/task-state';
 import { taskPrUrl } from '../components/pr-actions';
+import { BOTTOM_LINE_CARD_ID, TLDR_CARD_ID } from '../lib/card-gallery';
 import { boardLaneOf, boardLaneTitle, boardTaskState } from '../components/task-board-lanes';
 import {
   mergeReports,
@@ -79,8 +80,21 @@ function firstSentence(text: string): string {
   return /^[\s\S]*?[.!?](?=\s|$)/.exec(trimmed)?.[0] ?? trimmed;
 }
 
+/**
+ * A one-line card slot the task's agent published, such as the Bottom line's verdict. A card
+ * older than the task's last prompt answers an earlier turn, so it is not this turn's report.
+ */
+function cardLine(task: Task, cardId: string, slotId: string): string | undefined {
+  const card = task.cards?.[cardId];
+  if (!card || (task.lastInputAt && card.at < Date.parse(task.lastInputAt))) return undefined;
+  const slot = card.values[slotId];
+  return slot?.type === 'line' ? slot.text.trim() || undefined : undefined;
+}
+
 // A finished turn quotes the agent's own last reply, so Project chat needn't fetch
-// it; a terminal screen snapshot is no reply and is never quoted.
+// it; a terminal screen snapshot is no reply and is never quoted. Without a reply
+// or a completion report (top-level tasks never send one), the Bottom line or
+// TL;DR card the agent published stands in.
 function reportSummary(task: Task, event: TaskReportEvent): string {
   if (event === 'turn-done') {
     const message = latestAgentMessage(task, { thisTurn: true });
@@ -88,7 +102,11 @@ function reportSummary(task: Task, event: TaskReportEvent): string {
     if (excerpt) return excerpt;
   }
   const summary = task.completion?.result?.summary;
-  return summary ? quotableText(firstSentence(summary), PROJECT_CHAT_OUTBOX_LIMITS.summary) : '';
+  const text =
+    (summary && firstSentence(summary)) ||
+    cardLine(task, BOTTOM_LINE_CARD_ID, 'verdict') ||
+    cardLine(task, TLDR_CARD_ID, 'gist');
+  return text ? quotableText(text, PROJECT_CHAT_OUTBOX_LIMITS.summary) : '';
 }
 
 /** A task's report, with what the Board shows about it now. */

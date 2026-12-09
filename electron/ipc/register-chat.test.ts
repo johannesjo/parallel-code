@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
 import os from 'node:os';
 import { registerAllHandlers } from './register.js';
 import { IPC } from './channels.js';
@@ -27,6 +28,11 @@ vi.mock('./pty.js', async (original) => ({
   ...(await original<typeof import('./pty.js')>()),
   // Chat startup resolves its command in PATH; CI has no agent CLI installed.
   validateCommand: vi.fn(),
+}));
+// The MCP bundle exists only in a build; the chat's config only has to name a readable file.
+vi.mock('./mcp-paths.js', async (original) => ({
+  ...(await original<typeof import('./mcp-paths.js')>()),
+  hostMcpServerPath: () => `${process.cwd()}/package.json`,
 }));
 
 afterEach(() => {
@@ -104,6 +110,44 @@ describe('starting a chat', () => {
       expect.any(Function),
       expect.any(Function),
     );
+  });
+
+  // A chat continuing Project chat's terminal session once relaunched it without these.
+  it("keeps Project chat's coordinator tools in Chat", async () => {
+    const { started, result } = start({});
+    const delegate = (request: Record<string, unknown>) =>
+      handlers.get(IPC.DelegationRequest)?.(undefined, request);
+    await delegate({ action: 'orchestrationSetting', enabled: true });
+    await delegate({
+      action: 'register',
+      task: {
+        taskId: 'kanban-agent-p1',
+        name: 'Project',
+        projectId: 'p1',
+        projectRoot: os.tmpdir(),
+        worktreePath: os.tmpdir(),
+        branchName: '',
+        gitIsolation: 'none',
+        agentCommand: 'claude',
+        agentArgs: [],
+      },
+    });
+    await result;
+    const prepare = started.mock.calls[0]?.[2];
+    const launch = await prepare?.();
+    try {
+      expect(launch?.args[0]).toBe('--mcp-config');
+      const config = JSON.parse(fs.readFileSync(launch?.args[1] ?? '', 'utf8')) as {
+        mcpServers: { 'parallel-code': { args: string[] } };
+      };
+      const serverArgs = config.mcpServers['parallel-code'].args;
+      expect(serverArgs).toEqual(
+        expect.arrayContaining(['--session-profile', 'page', '--allow-create', '--peer-tools']),
+      );
+      expect(serverArgs).not.toContain('--canvas-only');
+    } finally {
+      launch?.dispose();
+    }
   });
 
   it.each([

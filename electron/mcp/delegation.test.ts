@@ -1193,6 +1193,30 @@ describe('held peer messages and access', () => {
     ).resolves.toMatchObject({ output: 'Hello peer', truncated: false });
   });
 
+  // A Chat view session calls tools but has no terminal to read or deliver a prompt to.
+  it('lists and targets only sessions with a terminal', async () => {
+    await register('parent');
+    await register('peer');
+    policy(true);
+    const parent = session('parent'),
+      chat = session('peer', 'chat-instance');
+    chat.agentId = 'chat-canvas-id';
+    const terminal = session('peer');
+    mocks.meta.mockImplementation((agentId: string) =>
+      agentId === chat.agentId ? undefined : { agentId, isShell: false },
+    );
+    await expect(service.callTool(parent, 'list_agent_sessions', {})).resolves.toEqual([
+      expect.objectContaining({ agentId: terminal.agentId }),
+    ]);
+    await expect(
+      service.callTool(parent, 'get_agent_output', {
+        agentId: chat.agentId,
+        sessionInstanceId: chat.sessionInstanceId,
+      }),
+    ).rejects.toThrow('Recipient unavailable');
+    await expect(send(parent, chat)).rejects.toThrow('Recipient unavailable');
+  });
+
   it('lets a top-level peer read another top-level task diff only after opt-in', async () => {
     await register('parent');
     await register('peer');
