@@ -1,7 +1,7 @@
-// Project chat on the running-tasks Board: a prompt bar under the lanes opens
-// one project's chat in a panel over them. The Board shows every project, so
-// it picks whose chat: the one the user picked under the current project
-// filter, else the filtered project, else the last one picked, else the first.
+// Project chat on the running-tasks Board: its shortcut or a Needs you card
+// opens one project's chat in a panel over the lanes. The Board shows every
+// project, so it picks whose chat: the one last opened under the current project
+// filter, else the filtered project, else the last one opened, else the first.
 // Not saved: a restart starts from the filter again.
 
 import { createSignal } from 'solid-js';
@@ -34,7 +34,7 @@ export function boardChatProjects(): Project[] {
   return codeProjects().filter((p) => isPlannableProject(p.id));
 }
 
-/** Whose Project chat the Board's prompt bar and panel show; null without a code project. */
+/** Whose Project chat the Board's panel shows; null without a code project. */
 export function boardChatProjectId(): string | null {
   const filter = taskProjectFilter();
   const pick = picked();
@@ -44,7 +44,7 @@ export function boardChatProjectId(): string | null {
   return boardChatProjects()[0]?.id ?? null;
 }
 
-/** Shows this project's chat in the bar, and in the panel if it is open. */
+/** Shows this project's chat in the panel, now if it is open, else when it next opens. */
 export function pickBoardChatProject(projectId: string): void {
   setPicked({ projectId, filter: taskProjectFilter() });
 }
@@ -59,7 +59,7 @@ export function boardChatShows(projectId: string): boolean {
   return boardChatOpen() && boardChatProjectId() === projectId;
 }
 
-/** Opens the panel with the project's chat (the bar's own by default) and focuses its prompt box. */
+/** Opens the panel with the project's chat (the Board's chosen one by default) and focuses its prompt box. */
 export function openBoardChat(projectId = boardChatProjectId()): void {
   if (!projectId || !isPlannableProject(projectId)) return;
   pickBoardChatProject(projectId);
@@ -77,7 +77,7 @@ export function boardChatHasFocus(): boolean {
   return document.activeElement?.closest('.board-chat-sheet') instanceof Element;
 }
 
-/** The shortcut on the Board: closes the panel, or opens it for the bar's project. */
+/** The shortcut on the Board: closes the panel, or opens it for the Board's chosen project. */
 export function toggleBoardChat(): void {
   if (boardChatOpen()) {
     closeBoardChat();

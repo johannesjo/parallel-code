@@ -17,7 +17,6 @@ import {
 import { BoardLane, BoardRail } from './board/BoardLane';
 import { boardChatAsks, closeBoardChat } from '../store/board-chat';
 import {
-  BoardChatBar,
   BoardChatPanel,
   ProjectChatAskCards,
   ProposedLane,
@@ -317,7 +316,6 @@ export function TaskBoard() {
           )}
         </Index>
       </div>
-      <BoardChatBar />
       <BoardChatPanel />
       <FeatureHint
         id="board-lanes"

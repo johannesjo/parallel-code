@@ -1,7 +1,6 @@
 import './board-project-chat.css';
 import { For, Show, untrack } from 'solid-js';
 import { kanbanAgentTaskId } from '../documents/task-id';
-import { formatKeyCombo } from '../lib/keybindings/format';
 import {
   boardChatAsks,
   boardChatOpen,
@@ -10,15 +9,11 @@ import {
   boardChatShows,
   closeBoardChat,
   openBoardChat,
-  pickBoardChatProject,
 } from '../store/board-chat';
 import { store } from '../store/core';
 import { openKanban } from '../store/kanban';
-import { resolvedBindings, shortcutHint } from '../store/keybindings';
-import { projectChatWaitingCount } from '../store/project-chat-send';
 import { taskProposals } from '../store/task-proposals';
 import { taskProjectFilter } from '../store/task-project-filter';
-import { getTaskAttentionState } from '../store/taskStatus';
 import type { Project } from '../store/types';
 import { BoardLane } from './board/BoardLane';
 import { TaskGlyph } from './board/TaskStatus';
@@ -27,75 +22,7 @@ import { ProjectChatPane } from './ProjectChatHost';
 import { BoardProjectLabel } from './TaskBoardCard';
 import { TaskProposalCards } from './TaskSuggestionCards';
 
-const SHORTCUT_ID = 'app.toggle-project-chat';
-
-/** What the project's Project chat is doing, as one plain line for the bar. */
-function chatStatus(projectId: string): string {
-  const taskId = kanbanAgentTaskId(projectId);
-  const agentId = store.tasks[taskId]?.agentIds[0];
-  const running = agentId !== undefined && store.agents[agentId]?.status === 'running';
-  const attention = getTaskAttentionState(taskId);
-  let state = 'Idle';
-  if (attention === 'error') state = 'Stopped with an error';
-  else if (!running) state = 'Not running';
-  else if (attention === 'needs_input') state = 'Asks you something';
-  else if (attention === 'active') state = 'Working';
-  const waiting = projectChatWaitingCount(projectId);
-  return waiting > 0 ? `${state} · ${waiting} waiting` : state;
-}
-
-function shortcutLabel(): string {
-  const binding = resolvedBindings().find((b) => b.id === SHORTCUT_ID);
-  return binding ? formatKeyCombo(binding) : '';
-}
-
-/**
- * Under the lanes: whose Project chat, what it is doing, and the field that
- * opens it over the board. The field opens the chat's own prompt box rather
- * than sending, so drafts, reports and proposals work as on Plan.
- */
-export function BoardChatBar() {
-  return (
-    <Show when={boardChatProjectId()}>
-      {(projectId) => (
-        <div class="board-chat-bar">
-          <select
-            class="board-chat-project"
-            aria-label="Project chat's project"
-            onChange={(e) => pickBoardChatProject(e.currentTarget.value)}
-          >
-            <For each={boardChatProjects()}>
-              {(p) => (
-                <option value={p.id} selected={p.id === projectId()}>
-                  {p.name}
-                </option>
-              )}
-            </For>
-          </select>
-          <button
-            type="button"
-            class="board-chat-open"
-            aria-expanded={boardChatOpen()}
-            title={`Ask this project's agent to plan, start tasks or follow up on them${shortcutHint(SHORTCUT_ID)}`}
-            onClick={() => (boardChatOpen() ? closeBoardChat() : openBoardChat())}
-          >
-            <span>Ask Project chat…</span>
-            <Show when={shortcutLabel()}>{(label) => <kbd>{label()}</kbd>}</Show>
-          </button>
-          <span
-            class="board-chat-status"
-            classList={{ [`state-${getTaskAttentionState(kanbanAgentTaskId(projectId()))}`]: true }}
-            title={chatStatus(projectId())}
-          >
-            {chatStatus(projectId())}
-          </span>
-        </div>
-      )}
-    </Show>
-  );
-}
-
-/** Over the lanes, above the bar: the bar's project's Project chat, as on Plan. */
+/** Over the lanes: the Board's chosen project's Project chat, as on Plan. */
 export function BoardChatPanel() {
   return (
     <Show when={boardChatOpen() && boardChatProjectId()}>

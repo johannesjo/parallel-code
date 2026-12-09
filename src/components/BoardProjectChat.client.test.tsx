@@ -9,16 +9,12 @@ import {
   boardChatProjectId,
   pickBoardChatProject,
   resetBoardChatState,
+  toggleBoardChat,
 } from '../store/board-chat';
 import { setStore } from '../store/core';
 import type { Task } from '../store/types';
 import { boardHasFocus } from './task-board-keys';
-import {
-  BoardChatBar,
-  BoardChatPanel,
-  ProjectChatAskCards,
-  ProposedLane,
-} from './BoardProjectChat';
+import { BoardChatPanel, ProjectChatAskCards, ProposedLane } from './BoardProjectChat';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})), Channel: vi.fn() }));
 // The chat itself has its own tests; here only which project the panel shows matters.
@@ -67,7 +63,7 @@ function chatTask(projectId: string, titles: string[] = []): Task {
 let host: HTMLDivElement;
 let dispose: (() => void) | undefined;
 
-/** The button by its text; the bar's field also shows its shortcut after it. */
+/** The button by its text or label. */
 function button(name: string): HTMLButtonElement {
   const found = [...host.querySelectorAll('button')].find(
     (b) =>
@@ -117,25 +113,14 @@ describe('which project the Board chats with', () => {
   });
 });
 
-describe('BoardChatBar and BoardChatPanel', () => {
-  it("opens the bar's project's chat over the board and closes it again", () => {
-    dispose = render(
-      () => (
-        <>
-          <BoardChatBar />
-          <BoardChatPanel />
-        </>
-      ),
-      host,
-    );
+describe('BoardChatPanel', () => {
+  it("opens the chosen project's chat over the board and closes it again", () => {
+    dispose = render(() => <BoardChatPanel />, host);
     expect(host.querySelector('.chat-stub')).toBeNull();
-    const select = host.querySelector('select');
-    if (!select) throw new Error('No project picker');
-    select.value = 'api';
-    select.dispatchEvent(new Event('change'));
-    button('Ask Project chat…').click();
+    setStore('taskProjectFilter', 'api');
+    toggleBoardChat();
     expect(host.querySelector('.chat-stub')?.getAttribute('data-project')).toBe('api');
-    button('Ask Project chat…').click();
+    toggleBoardChat();
     expect(host.querySelector('.chat-stub')).toBeNull();
   });
 
@@ -144,13 +129,12 @@ describe('BoardChatBar and BoardChatPanel', () => {
     dispose = render(
       () => (
         <section class="task-board">
-          <BoardChatBar />
           <BoardChatPanel />
         </section>
       ),
       host,
     );
-    button('Ask Project chat…').click();
+    toggleBoardChat();
     const sheet = host.querySelector('.board-chat-sheet');
     if (!sheet) throw new Error('No panel');
     const field = document.createElement('input');
@@ -163,7 +147,7 @@ describe('BoardChatBar and BoardChatPanel', () => {
     sheet.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(boardChatOpen()).toBe(false);
 
-    button('Ask Project chat…').click();
+    toggleBoardChat();
     setStore('kanbanProjectId', 'web');
     expect(host.querySelector('.board-chat-sheet')).toBeNull();
   });
