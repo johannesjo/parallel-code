@@ -3163,10 +3163,14 @@ textarea::placeholder {
 /* CSS-only collapse animation. The grid-rows trick lets the row collapse from
    1fr → 0fr without measuring the children. The intermediate `.projects-clip`
    provides the `overflow: hidden` clip without stealing scroll from the inner
-   list (which needs its own overflow-y: auto). */
+   list (which needs its own overflow-y: auto). On a short window the sidebar
+   section shrinks below the list's max-height; `min-height: 0` here and the
+   flex column on the clip pass that squeeze down so the list scrolls instead
+   of spilling over the controls below it. */
 .projects-collapser {
   display: grid;
   grid-template-rows: 1fr;
+  min-height: 0;
   opacity: 1;
   transition:
     grid-template-rows var(--motion-enter) var(--ease-out),
@@ -3179,6 +3183,8 @@ textarea::placeholder {
 }
 
 .projects-clip {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
