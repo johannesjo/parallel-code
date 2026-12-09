@@ -122,6 +122,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('replaces the default empty state with the one the host gives', async () => {
+  const empty = () => container.querySelector('.chat-empty')?.textContent ?? '';
+  await update({ state: { ...props.state, items: [] } });
+  expect(empty()).toContain('What would you like to work on?');
+
+  await update({ empty: { title: 'Plan the project', text: 'Describe a goal.' } });
+  expect(empty()).toBe('Plan the projectDescribe a goal.');
+});
+
 it('keeps a rejected draft in the composer and exposes its focus to the app', async () => {
   send.mockRejectedValueOnce(new Error('Agent disconnected'));
   await update();

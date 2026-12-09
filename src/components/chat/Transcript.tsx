@@ -24,7 +24,15 @@ type TranscriptProps = ActivityActions & {
   state: AgentChatState;
   /** The user's message while the agent has yet to confirm it. */
   pending?: { text: string; images: ChatImage[] };
+  /** Replaces the default invitation shown before the first message. */
+  empty?: ChatEmptyState;
 };
+
+/** What an empty conversation invites the user to do. */
+export interface ChatEmptyState {
+  title: string;
+  text: string;
+}
 
 function CopyButton(props: { text: string; label?: string }) {
   const [copied, setCopied] = createSignal(false);
@@ -221,10 +229,10 @@ export function Transcript(props: TranscriptProps) {
         when={props.state.items.length || props.pending}
         fallback={
           <div class="chat-empty">
-            <strong>What would you like to work on?</strong>
+            <strong>{props.empty?.title ?? 'What would you like to work on?'}</strong>
             <p>
-              Describe a change or ask about the code. Type @ or drop files to reference them; paste
-              or drop images.
+              {props.empty?.text ??
+                'Describe a change or ask about the code. Type @ or drop files to reference them; paste or drop images.'}
             </p>
           </div>
         }

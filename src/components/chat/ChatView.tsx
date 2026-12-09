@@ -12,7 +12,7 @@ import { createComposer, createComposerMemory } from './composer-state';
 import { enableCopyOnSelect } from './copy-on-select';
 import { FILE_LINK_PREFIX } from './chat-markdown';
 import { focusRequestCard, type RespondToRequest } from './RequestCard';
-import { Transcript } from './Transcript';
+import { Transcript, type ChatEmptyState } from './Transcript';
 import { TranscriptSearch } from './TranscriptSearch';
 import { DiffIcon } from '../icons';
 import './chat.css';
@@ -61,6 +61,8 @@ export interface ChatProps {
   onNewChat?: () => void;
   /** Earlier conversations offered in the same menu as New chat. */
   history?: ChatHistoryEntry[];
+  /** Replaces the default invitation shown before the first message. */
+  empty?: ChatEmptyState;
 }
 
 // Task objects are weak keys, so closing a task also releases its unsent image data.
@@ -212,6 +214,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
           onOpenFile={chat.onOpenFile}
           onOpenTour={chat.onOpenTour}
           threadsIn={chat.threadsIn}
+          empty={chat.empty}
         />
       </ChatScroll>
       <Composer

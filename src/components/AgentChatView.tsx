@@ -5,6 +5,7 @@ import {
   type ChatStateMessage,
 } from '../../electron/shared/chat-patch';
 import { frontDeskFor } from '../store/project-chat-models';
+import { isKanbanAgentTaskId } from '../documents/task-id';
 import { reconcile, unwrap } from 'solid-js/store';
 import { Channel, invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
@@ -43,6 +44,13 @@ import './AgentChatView.css';
 
 // Reopening a pane reattaches to its agent, including a first prompt still in flight.
 const initialPromptReceipts = new Map<string, Promise<void>>();
+
+// Project chat plans and delegates rather than editing code itself, so the
+// generic "describe a change" invitation would point people the wrong way.
+const PROJECT_CHAT_EMPTY = {
+  title: 'What should this project do next?',
+  text: 'Describe a goal to plan it on the board, ask it to start tasks, or ask how running tasks are going.',
+};
 
 export function AgentChatView(props: {
   task: Task;
@@ -397,6 +405,7 @@ export function AgentChatView(props: {
             <ChatView
               {...callbacks}
               hideToolbar
+              empty={isKanbanAgentTaskId(props.task.id) ? PROJECT_CHAT_EMPTY : undefined}
               onNewChat={() => void connect(true)}
               history={history()}
               onReview={props.onReview ? reviewFile : undefined}
