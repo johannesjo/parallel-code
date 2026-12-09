@@ -549,14 +549,13 @@ html[data-look^='islands-'] .task-board {
 /* Names the coordinator above its subtasks when it sits in another lane. */
 .task-board-family {
   margin: 4px 0 -2px 2px;
-  overflow: hidden;
   font-size: 12px;
   color: var(--fg-muted);
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 /* Clickable, but stays a quiet label; hover alone says it opens the coordinator. */
+/* The button clips the name, not the row, so its focus ring stays visible. */
 .task-board-family button {
+  display: block;
   max-width: 100%;
   overflow: hidden;
   padding: 0;

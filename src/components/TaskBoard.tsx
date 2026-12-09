@@ -90,7 +90,7 @@ function SubtaskHeading(props: { parentId: string }) {
           {/* Opens the coordinator beside the board, as its own card in another lane would. */}
           <button
             type="button"
-            title={`Subtasks of ${parent().name}`}
+            title={`Open ${parent().name}`}
             onClick={() => openBeside(parent())}
           >
             <span aria-hidden="true">↳ </span>
