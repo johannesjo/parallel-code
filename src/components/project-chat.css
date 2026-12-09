@@ -9,6 +9,11 @@
   flex-direction: column;
 }
 
+/* Sized by its pane, so the tray below can cap itself at a share of it. */
+.project-chat-body {
+  container: project-chat / size;
+}
+
 /* The project page with its Project chat on the left, or the page above its chat in a narrow window. */
 .project-page-split {
   display: flex;
@@ -75,8 +80,10 @@
   /* The pane's prompt column has no height of its own to take half of: a
      percentage there sizes the column for every card, then shows half of
      them, leaving the rest as a gap under the prompt box. Doubled class so
-     this wins over .task-suggestions, whose stylesheet may load later. */
-  max-height: 30vh;
+     this wins over .task-suggestions, whose stylesheet may load later.
+     The chat body's height caps it too: stacked under the project page in a
+     narrow window, 30vh alone left the conversation no room at all. */
+  max-height: min(30vh, 33cqh);
 }
 
 .project-chat-tray-list {
