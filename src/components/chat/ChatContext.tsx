@@ -1,6 +1,8 @@
 import { For, Show, batch, createEffect, createSignal, onCleanup } from 'solid-js';
 import { validateChatImages, type ChatImage } from '../../../electron/shared/agent-chat-types';
 import { CheckIcon } from '../icons';
+import { ImageAnnotator } from './ImageAnnotator';
+import { notesFor, type ImageNote } from './image-notes';
 
 export async function readChatImages(files: File[]): Promise<ChatImage[]> {
   if (files.length > 4 || files.reduce((size, file) => size + file.size, 0) > 6 * 1024 * 1024)
@@ -33,6 +35,7 @@ export function ChatContext(props: {
   open: boolean;
   onFiles: (files: string[]) => void;
   onRemoveImage: (index: number) => void;
+  onCommentImage: (image: ChatImage, notes: ImageNote[]) => Promise<void>;
   onClose: () => void;
   onListFiles?: () => Promise<string[]>;
 }) {
@@ -40,6 +43,24 @@ export function ChatContext(props: {
   const [query, setQuery] = createSignal('');
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal('');
+  const [commenting, setCommenting] = createSignal<ChatImage>();
+  const [commentError, setCommentError] = createSignal('');
+  const [savingComments, setSavingComments] = createSignal(false);
+  const closeComments = () =>
+    batch(() => {
+      setCommenting(undefined);
+      setCommentError('');
+    });
+  const saveComments = (image: ChatImage, notes: ImageNote[]) => {
+    // Drawing takes a moment on a large screenshot; a second Done must not redraw it.
+    if (savingComments()) return;
+    setSavingComments(true);
+    props
+      .onCommentImage(image, notes)
+      .then(closeComments)
+      .catch((err: unknown) => setCommentError(String(err)))
+      .finally(() => setSavingComments(false));
+  };
   // Each opening lists the files afresh; a listing that lands after closing is dropped.
   createEffect(() => {
     if (!props.open) return;
@@ -120,17 +141,49 @@ export function ChatContext(props: {
         </For>
         <For each={props.images}>
           {(image, index) => (
-            <button
-              disabled={props.disabled}
-              title={`Remove ${image.name}`}
-              onClick={() => props.onRemoveImage(index())}
-            >
-              <img src={`data:${image.mediaType};base64,${image.data}`} alt="" />
-              {image.name} ×
-            </button>
+            <span class="chat-image-chip">
+              <button
+                disabled={props.disabled}
+                title={`Comment on parts of ${image.name}`}
+                onClick={() => {
+                  setCommentError('');
+                  setCommenting(image);
+                }}
+              >
+                <img src={`data:${image.mediaType};base64,${image.data}`} alt="" />
+                {image.name}
+                <Show when={notesFor(image)?.notes.length}>
+                  {(count) => (
+                    <small>
+                      · {count()} {count() === 1 ? 'comment' : 'comments'}
+                    </small>
+                  )}
+                </Show>
+              </button>
+              <button
+                disabled={props.disabled}
+                aria-label={`Remove ${image.name}`}
+                title={`Remove ${image.name}`}
+                onClick={() => props.onRemoveImage(index())}
+              >
+                ×
+              </button>
+            </span>
           )}
         </For>
       </div>
+      <Show when={commenting()}>
+        {(image) => (
+          <ImageAnnotator
+            image={notesFor(image())?.original ?? image()}
+            initialNotes={notesFor(image())?.notes ?? []}
+            error={commentError()}
+            saving={savingComments()}
+            onSave={(notes) => saveComments(image(), notes)}
+            onClose={closeComments}
+          />
+        )}
+      </Show>
     </div>
   );
 }

@@ -1134,6 +1134,94 @@
   object-fit: cover;
   border-radius: 3px;
 }
+.chat-image-chip {
+  display: flex;
+  max-width: 100%;
+}
+.chat-image-chip > button:first-child {
+  min-width: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.chat-image-chip > button:last-child {
+  border-left: none;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.chat-image-chip small {
+  color: var(--fg-muted);
+}
+.image-annotator-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.image-annotator {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+/* Shrink-wraps the image so markers placed in percent land on the pixels they mark. */
+.image-annotator-canvas {
+  position: relative;
+  align-self: center;
+  line-height: 0;
+  cursor: crosshair;
+  user-select: none;
+  touch-action: none;
+}
+.image-annotator-canvas img {
+  max-width: 100%;
+  max-height: 62vh;
+}
+.image-note-area {
+  position: absolute;
+  border: 2px solid #ff2d55;
+  pointer-events: none;
+}
+.image-note-badge {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  color: #fff;
+  background: #ff2d55;
+  border: 1.5px solid #fff;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+.image-annotator > input {
+  padding: 6px 8px;
+  color: var(--fg);
+  border: 1px solid;
+  border-radius: var(--radius-sm);
+}
+.image-annotator-notes {
+  margin: 0;
+  padding-left: 20px;
+  max-height: 20vh;
+  overflow: auto;
+}
+.image-annotator-notes li {
+  padding: 2px 0;
+}
+.image-annotator-notes li span {
+  overflow-wrap: anywhere;
+}
+.image-annotator-notes button {
+  margin-left: 6px;
+  color: var(--fg-muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
 .chat-image {
   max-width: min(240px, 100%);
   max-height: 180px;

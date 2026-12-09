@@ -1120,6 +1120,86 @@ it('retains image context when delivery fails', async () => {
   expect(props.draft).toBe('Keep my draft');
 });
 
+it('sends comments made on parts of an attached screenshot', async () => {
+  // happy-dom has no image decoder or canvas; stand-ins record the drawn markers.
+  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined);
+  const drawn: string[] = [];
+  const context = new Proxy(
+    { canvas: { width: 100, height: 100 } },
+    {
+      get: (target, key) =>
+        key === 'canvas'
+          ? target.canvas
+          : (...args: unknown[]) => key === 'fillText' && drawn.push(String(args[0])),
+      set: () => true,
+    },
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    context as unknown as CanvasRenderingContext2D,
+  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(
+    'data:image/png;base64,TUFSSw==',
+  );
+  const openComments = () =>
+    container.querySelector<HTMLButtonElement>('[title="Comment on parts of screen.png"]')?.click();
+  await drop([screenshot()]);
+  await act(() => openComments());
+  const press = (type: string, x: number) =>
+    document
+      .querySelector('.image-annotator-canvas')
+      ?.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: x }) as PointerEvent,
+      );
+  await act(() => {
+    press('pointerdown', 10);
+    press('pointerup', 40);
+  });
+  const field = () => {
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="Comment"]');
+    if (!input) throw new Error('Comment field is missing');
+    return input;
+  };
+  const clickDone = () =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
+      .find((element) => element.textContent === 'Done')
+      ?.click();
+  field().value = 'Make this button bigger';
+  await act(() => field().dispatchEvent(new InputEvent('input', { bubbles: true })));
+  await act(() =>
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+  );
+  await act(() => clickDone());
+  expect(document.querySelector('.image-annotator')).toBeNull();
+  expect(drawn).toEqual(['1']);
+  expect(container.querySelector('.chat-context-chips')?.textContent).toContain('1 comment');
+
+  // Reopening edits the same comments; removing them all restores the plain image.
+  await act(() => openComments());
+  expect(document.querySelector('.image-annotator-notes')?.textContent).toContain(
+    'Make this button bigger',
+  );
+  await act(() =>
+    document.querySelector<HTMLButtonElement>('[aria-label="Remove comment 1"]')?.click(),
+  );
+  await act(() => clickDone());
+  expect(container.querySelector('.chat-context-chips')?.textContent).not.toContain('comment');
+  await act(() => openComments());
+  await act(() => {
+    press('pointerdown', 10);
+    press('pointerup', 10);
+  });
+  field().value = 'Make this button bigger';
+  await act(() => field().dispatchEvent(new InputEvent('input', { bubbles: true })));
+  // Done keeps a comment typed but not yet confirmed with Enter.
+  await act(() => clickDone());
+
+  await act(() => button('Send message').click());
+  expect(send).toHaveBeenLastCalledWith(
+    'Keep my draft\n\nComments on image 1 (screen.png), numbered like the markers drawn on it:\n1. Make this button bigger',
+    [{ name: 'screen.png', mediaType: 'image/png', data: 'TUFSSw==' }],
+  );
+});
+
 it('keeps each conversation’s unsent attachments to itself', async () => {
   await update({ onListFiles: async () => ['src/app.ts'] });
   await pickFile('src/app.ts');

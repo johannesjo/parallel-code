@@ -319,6 +319,7 @@ export function Composer(props: ComposerProps) {
           open={mention.open()}
           onFiles={c.setFiles}
           onRemoveImage={c.removeImage}
+          onCommentImage={c.commentImage}
           onClose={mention.close}
           onListFiles={props.onListFiles}
         />

@@ -5,6 +5,7 @@ import {
   type ChatImage,
 } from '../../../electron/shared/agent-chat-types';
 import { readChatImages } from './ChatContext';
+import { annotate, notesFor, notesText, type ImageNote } from './image-notes';
 
 export interface QueuedMessage {
   text: string;
@@ -143,9 +144,10 @@ export function createComposer(
     }
   }
 
-  const composedText = (text: string, referenced = files()) =>
+  const composedText = (text: string, referenced = files(), attached = images()) =>
     [
       text.trim(),
+      notesText(attached),
       referenced.length
         ? `Referenced files:\n${referenced.map((file) => JSON.stringify(file)).join('\n')}`
         : '',
@@ -167,7 +169,7 @@ export function createComposer(
     const shell = props.onShell && shellCommand(text) !== undefined;
     const attached = shell ? [] : images();
     const referenced = shell ? [] : files();
-    const message = shell ? text.trim() : composedText(text, referenced);
+    const message = shell ? text.trim() : composedText(text, referenced, attached);
     return { shell, attached, referenced, message };
   }
 
@@ -303,7 +305,9 @@ export function createComposer(
     setError('');
     try {
       const added = await readChatImages(selected);
-      if (!disposed) setImages(validateChatImages([...images(), ...added]));
+      // Validates the total but keeps the attached objects: their comments are keyed by them.
+      validateChatImages([...images(), ...added]);
+      if (!disposed) setImages([...images(), ...added]);
     } catch (err) {
       if (!disposed) setError(String(err));
     } finally {
@@ -334,9 +338,18 @@ export function createComposer(
     if (props.draft.trim() && !window.confirm('Replace the unsent draft with this prompt?'))
       return false;
     props.onDraft(text);
-    setImages(attached);
+    // The text already lists any comments; copies keep them from being listed twice.
+    setImages(attached.map((image) => ({ ...image })));
     setFiles([]);
     return true;
+  }
+
+  /** Replaces an attached image's comments, redrawing its markers from the original. */
+  async function commentImage(image: ChatImage, notes: ImageNote[]) {
+    const rendered = await annotate(notesFor(image)?.original ?? image, notes);
+    const next = images().map((entry) => (entry === image ? rendered : entry));
+    validateChatImages(next);
+    setImages(next);
   }
 
   function editQueued(entry: QueuedMessage) {
@@ -354,6 +367,7 @@ export function createComposer(
     files,
     setFiles,
     removeImage: (index: number) => setImages(images().filter((_, i) => i !== index)),
+    commentImage,
     pendingMessage,
     queue,
     queuePaused,
