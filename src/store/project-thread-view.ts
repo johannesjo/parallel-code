@@ -32,3 +32,11 @@ export function projectThreadId(): string | null {
 export function threadBeside(): boolean {
   return projectThreadId() !== null && !vizSidePanelOpen();
 }
+
+/**
+ * The thread takes the project page's place beside Project chat, so the page
+ * reads chat | task, as Claude Projects does; on Plan it sits beside the board.
+ */
+export function threadReplacesPage(): boolean {
+  return threadBeside() && store.libraryProjectId !== null;
+}

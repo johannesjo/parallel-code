@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onMount, type JSX } from 'solid-js';
+import { threadReplacesPage } from '../store/project-thread-view';
 import type { Project } from '../store/types';
 import type { AgentPaneState } from './GitHubAgentPane';
 import { ProjectChatPane } from './ProjectChatHost';
@@ -43,7 +44,12 @@ export function ProjectPageSplit(props: { project: Project; page: () => JSX.Elem
     ),
   };
   return (
-    <div class="project-page-split" classList={{ stacked: stacked() }} ref={shell}>
+    <div
+      class="project-page-split"
+      // A task open beside the chat takes the page's place: see project-chat.css.
+      classList={{ stacked: stacked(), 'thread-open': threadReplacesPage() }}
+      ref={shell}
+    >
       {/* The same children, only reordered, so switching keeps the chat's terminal.
           Stacked, the page comes first so its header stays at the top. */}
       <ResizablePanel

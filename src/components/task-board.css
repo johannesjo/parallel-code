@@ -1004,6 +1004,33 @@ main.board-panel-left > .plan-board-shell {
 main:has(> .task-workspace.project-thread) > .project-page-split {
   min-width: 320px;
 }
+/* In the project page's place, the task gets about half the room by default. */
+.task-workspace.project-thread.replaces-page {
+  flex-basis: clamp(440px, 50%, 900px);
+}
+/* Back to the Threads list: a plain line above the task, quiet until hovered. */
+.project-thread-back {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.project-thread-back button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.project-thread-back button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
 /* Too narrow for both beside the sidebar: the task covers the page until it
    is closed. */
 @media (max-width: 1000px) {

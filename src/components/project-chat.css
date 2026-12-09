@@ -229,3 +229,16 @@
     transition: none;
   }
 }
+
+/* A task open beside Project chat takes the page's place, so the page reads
+   chat | task. The page stays mounted, only hidden, and the chat widens into
+   its room; the task's own panel keeps its width and resize handle
+   (task-board.css). Child combinators: the chat holds resizable panels too. */
+.project-page-split.thread-open > .github-page > .rp-cell:not(:has(.github-agent)),
+.project-page-split.thread-open > .github-page > .resize-handle {
+  display: none;
+}
+.project-page-split.thread-open > .github-page > .rp-cell:has(.github-agent) {
+  /* Overrides the cell's saved size, which leaves room for the page. */
+  flex: 1 1 0 !important;
+}

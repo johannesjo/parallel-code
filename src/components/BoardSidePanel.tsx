@@ -3,9 +3,10 @@ import { withViewTransition } from '../lib/viewTransition';
 import { store } from '../store/core';
 import { closeBoardSidePanel } from '../store/project-pages';
 import { threadBeside } from '../store/project-thread-view';
+import { closeProjectThread } from '../store/project-thread';
 import { deletePanelUserSize, getPanelUserSize, setPanelUserSize } from '../store/ui';
 import { focusBoardCard } from './task-board-keys';
-import { ChevronRightSmallIcon } from './icons';
+import { ArrowLeftIcon, ChevronRightSmallIcon } from './icons';
 
 const WIDTH_KEY = 'board:side-panel';
 const MIN_WIDTH = 360;
@@ -154,5 +155,19 @@ export function BoardSidePanelHandle() {
         if (e.currentTarget.parentElement) measure(e.currentTarget.parentElement);
       }}
     />
+  );
+}
+
+/**
+ * Above a task open in the project page's place: back to the Threads list it
+ * came from. Routine, so plain text that firms up on hover.
+ */
+export function ProjectThreadBack() {
+  return (
+    <div class="project-thread-back">
+      <button type="button" title="Back to Threads (Escape)" onClick={() => closeProjectThread()}>
+        <ArrowLeftIcon /> Threads
+      </button>
+    </div>
   );
 }

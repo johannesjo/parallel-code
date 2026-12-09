@@ -10,6 +10,7 @@ import { TaskCycleList } from './components/TaskCycleList';
 import {
   BoardSidePanelClose,
   BoardSidePanelHandle,
+  ProjectThreadBack,
   boardSidePanelBasis,
   closeSidePanel,
 } from './components/BoardSidePanel';
@@ -22,7 +23,7 @@ import {
 } from './store/project-pages';
 import { boardChatHasFocus, boardChatOpen, closeBoardChat } from './store/board-chat';
 import { closeProjectThread, syncThreadWithActive } from './store/project-thread';
-import { projectThreadId, threadBeside } from './store/project-thread-view';
+import { projectThreadId, threadBeside, threadReplacesPage } from './store/project-thread-view';
 import '@xterm/xterm/css/xterm.css';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
@@ -1185,6 +1186,7 @@ function App() {
             classList={{
               'board-side-panel': sidePanel(),
               'project-thread': threadBeside(),
+              'replaces-page': threadReplacesPage(),
               'panel-left': panelLeft(),
               'viz-side-panel': vizSidePanelOpen(),
             }}
@@ -1201,6 +1203,9 @@ function App() {
             <Show when={sidePanel()}>
               <BoardSidePanelHandle />
               <BoardSidePanelClose onClose={threadBeside() ? closeProjectThread : undefined} />
+            </Show>
+            <Show when={threadReplacesPage()}>
+              <ProjectThreadBack />
             </Show>
             <TilingLayout />
           </div>

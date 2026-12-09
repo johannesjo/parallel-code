@@ -7,6 +7,8 @@ import { libraryView, openLibrary } from '../store/library-page';
 import type { Task } from '../store/types';
 import { LibraryPage } from './LibraryPage';
 import { threadLine } from './ProjectThreads';
+import { ProjectThreadBack } from './BoardSidePanel';
+import { threadReplacesPage } from '../store/project-thread-view';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: mockInvoke, Channel: vi.fn(), fireAndForget: vi.fn() }));
@@ -107,6 +109,22 @@ it('opens a thread beside Project chat without leaving the page', async () => {
   row?.click();
   expect(store.libraryProjectId).toBe('web');
   expect(store.projects[0]?.projectChatThreadTaskId).toBe('idle');
+  // The task takes the page's place beside the chat.
+  expect(threadReplacesPage()).toBe(true);
+  expect(host.querySelector('.project-page-split')?.classList.contains('thread-open')).toBe(true);
+});
+
+it('goes back to the Threads list from a task open in its place', async () => {
+  await settle();
+  setStore('projects', 0, 'projectChatThreadTaskId', 'idle');
+  const back = document.createElement('div');
+  document.body.append(back);
+  const disposeBack = render(() => <ProjectThreadBack />, back);
+  back.querySelector('button')?.click();
+  expect(store.projects[0]?.projectChatThreadTaskId).toBeUndefined();
+  expect(host.querySelector('.project-page-split')?.classList.contains('thread-open')).toBe(false);
+  disposeBack();
+  back.remove();
 });
 
 it('leads to History for closed tasks', async () => {
