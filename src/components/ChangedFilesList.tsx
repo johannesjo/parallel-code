@@ -63,6 +63,11 @@ interface ChangedFilesListProps {
   branchName?: string | null;
   /** Base branch for diff comparison (e.g. 'main', 'develop'). Undefined = auto-detect. */
   baseBranch?: string;
+  /**
+   * Newest commit of the task. A change refetches the list, because only the
+   * active task polls and work committed in another visible task would stay unseen.
+   */
+  headCommit?: string;
   /** Reports coverage changes when task or base coverage data refreshes. */
   onCoverageComparisonChange?: (comparison: CoverageComparison | null) => void;
   /** Reports the listed files whenever the list refreshes. */
@@ -773,6 +778,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
     const branchName = props.branchName;
     const baseBranch = props.baseBranch;
     const selection = props.selectedCommit;
+    void props.headCommit;
     const singleCommitHash = isCommitHashSelection(selection) ? selection : null;
     const uncommittedOnly = isUncommittedSelection(selection);
     const comparisonEnabled = hasCoverageArtifact() || hasBaseCoverageArtifact();

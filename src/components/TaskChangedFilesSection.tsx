@@ -211,6 +211,8 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
           projectRoot={getProject(props.task.projectId)?.path}
           branchName={props.task.branchName}
           baseBranch={diffBaseBranch()}
+          // Commits are listed oldest first.
+          headCommit={props.commitList[props.commitList.length - 1]?.hash}
           isActive={props.isActive}
           panelFocused={isPanelFocused(props.task.id, 'changed-files')}
           coverageReportPath={coverageReportPath()}

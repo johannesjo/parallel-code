@@ -1,3 +1,4 @@
+import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
@@ -507,6 +508,33 @@ describe('ChangedFilesList polling', () => {
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
+  });
+
+  it('refetches on a new commit while the task is not active', async () => {
+    let listed: ChangedFile[] = [];
+    vi.mocked(invoke).mockImplementation(((channel: string) => {
+      if (channel === IPC.GetChangedFiles) return Promise.resolve(listed);
+      return Promise.resolve([]);
+    }) as typeof invoke);
+    const [headCommit, setHeadCommit] = createSignal<string | undefined>(undefined);
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(
+        () => <ChangedFilesList worktreePath="/task" isActive={false} headCommit={headCommit()} />,
+        container,
+      ),
+    );
+    await waitFor(
+      () => vi.mocked(invoke).mock.calls.filter(([ch]) => ch === IPC.GetChangedFiles).length === 1,
+    );
+    expect(container.querySelector('.file-row')).toBeNull();
+
+    listed = [
+      { path: 'src/child.ts', status: 'A', lines_added: 4, lines_removed: 0, committed: true },
+    ];
+    setHeadCommit('abc123');
+    await waitFor(() => container.querySelector('span[title="src/child.ts"]') !== null);
   });
 });
 
