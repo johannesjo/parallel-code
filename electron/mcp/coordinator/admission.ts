@@ -82,8 +82,11 @@ export function reserveChildRestart(
     }
   };
   if (c.integratingTaskIds.has(taskId)) throw new Error('Task integration is in progress.');
-  // Replacing an existing PTY does not consume an additional task slot.
-  if (isChildInFlight(task)) return Object.assign(() => {}, { assertAllowed });
+  // Replacing an existing PTY does not consume an additional task slot. A child marked
+  // to close is the user's to reopen; once running it counts again, so the coordinator
+  // cannot use close suggestions to exceed its limit.
+  if (isChildInFlight(task) || task.closeSuggestion)
+    return Object.assign(() => {}, { assertAllowed });
   const parentId = task.coordinatorTaskId;
   const pending = c.pendingCreateCounts.get(parentId) ?? 0;
   const limit = clampCoordinatorConcurrentTasks(

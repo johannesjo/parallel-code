@@ -6704,6 +6704,24 @@ describe('Coordinator createTask — concurrency enforcement', () => {
     expect(() => coordinator.reserveChildRestart(child.id)).toThrow(/concurrency limit/);
     release();
   });
+
+  it('keeps counting a running child the coordinator suggested closing', async () => {
+    coordinator.setMaxConcurrentSubTasks('coord-1', 1);
+    const child = await coordinator.createTask({ name: 'a', coordinatorTaskId: 'coord-1' });
+    coordinator.suggestClose(child.id, 'Superseded');
+    await expect(
+      coordinator.createTask({ name: 'b', coordinatorTaskId: 'coord-1' }),
+    ).rejects.toThrow(/concurrency limit/);
+  });
+
+  it('restarts a child marked to close even when every slot is taken', async () => {
+    coordinator.setMaxConcurrentSubTasks('coord-1', 1);
+    const child = await coordinator.createTask({ name: 'a', coordinatorTaskId: 'coord-1' });
+    coordinator.suggestClose(child.id, 'Superseded');
+    getExitHandler()(child.agentId, { exitCode: 0 });
+    await coordinator.createTask({ name: 'b', coordinatorTaskId: 'coord-1' });
+    expect(() => coordinator.reserveChildRestart(child.id)).not.toThrow();
+  });
 });
 
 // ─── Hook events — authoritative sub-task state ───────────────────────────────
