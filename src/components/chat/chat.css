@@ -1307,8 +1307,9 @@
   color: var(--error);
 }
 
-/* A quiet conversation (Project chat): a run of tool calls is only the tasks it
-   started, then a small ⋯ that opens the calls. Nothing here asks for attention. */
+/* A quiet conversation: a run of tool calls is only what it produced (tasks it
+   started, files it changed), then a small ⋯ that opens the calls and the
+   narration between them. Nothing here asks for attention. */
 .chat-activity-quiet {
   display: flex;
   flex-wrap: wrap;
@@ -1324,7 +1325,20 @@
 .chat-activity-quiet > details[open] {
   flex-basis: 100%;
 }
-.chat-activity-working {
+.chat-activity-working,
+.chat-activity-changed,
+.chat-activity-quiet > .chat-activity-outcome {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.chat-activity-changed {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+/* The agent's narration between calls, kept for whoever opens the ⋯. */
+.chat-activity-narration {
+  margin: 4px 0;
   color: var(--fg-muted);
   font-size: 12px;
 }

@@ -48,7 +48,7 @@ export interface ChatProps {
   onOpenTour?: () => void;
   /** Links the tasks the agent started where it started them; omitted on the phone. */
   threadsIn?: (items: readonly ChatItem[]) => ChatThread[];
-  /** Shows only what the agent says and the tasks it starts; see ActivityActions. */
+  /** Shows what the agent says and what its tool calls produced; see ActivityActions. */
   quiet?: boolean;
   onListFiles?: () => Promise<string[]>;
   /** Path to reference for a dropped file — worktree-relative when inside it — or

@@ -414,8 +414,8 @@ export function AgentChatView(props: {
               // The published tour is runtime state; after a restart there is none to open.
               onOpenTour={props.task.agentTour ? props.onOpenTour : undefined}
               threadsIn={(items) => chatThreadsIn(props.task.id, items)}
-              // Project chat's own tool calls are bookkeeping; its tasks do the work.
-              quiet={isKanbanAgentTaskId(props.task.id)}
+              // Tool calls are how the agent got there; readers want the outcome.
+              quiet
               permissionMode={current().permissionMode ?? props.task.chatPermissionMode}
               permissionsDisabled={props.task.skipPermissions}
               onPermissionMode={provider() === 'claude' ? selectPermissionMode : undefined}

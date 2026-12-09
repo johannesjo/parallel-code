@@ -185,21 +185,50 @@ function publishedTour(item: ChatItem) {
   );
 }
 
-/** Consecutive tool items render as one group, headed by the first of them. */
+/** Whether `items[index]` belongs to a run of tool calls. In a quiet chat, so does
+ *  narration that leads into a call ("Let me check…") when the agent says more
+ *  later in the turn. The turn's last message stays, even when bookkeeping calls
+ *  (publishing a card, requesting finish) follow it. */
+function inRun(items: readonly ChatItem[], index: number, quiet: boolean | undefined) {
+  const item = items[index];
+  if (item?.kind === 'tool') return true;
+  if (!quiet || item?.kind !== 'assistant' || items[index + 1]?.kind !== 'tool') return false;
+  // The turn ends at the next thing the user did.
+  for (let i = index + 2; i < items.length; i++) {
+    if (items[i].kind === 'assistant') return true;
+    if (items[i].kind !== 'tool') return false;
+  }
+  return false;
+}
+
+/** Consecutive run items render as one group at the run's first tool call, so the
+ *  group stays mounted (and its ⋯ open) when narration before that call joins
+ *  the run later. Such narration renders nothing itself; it sits just above. */
 function TranscriptEntry(
   props: TranscriptProps & { item: ChatItem; index: number; latestTour?: ChatItem },
 ) {
   const items = () => props.state.items;
+  const quiet = () => props.quiet;
   // Memos, so that a frame appending one item re-runs only what that item changes:
   // every entry reads the item list, but few of their answers move.
-  const startsRun = createMemo(
-    () => props.index === 0 || items()[props.index - 1]?.kind !== 'tool',
-  );
+  const member = createMemo(() => inRun(items(), props.index, quiet()));
+  const headsRun = createMemo(() => {
+    if (props.item.kind !== 'tool') return false;
+    const before = props.index - 1;
+    if (before < 0 || !inRun(items(), before, quiet())) return true;
+    // Narration only joins a run right before a call, so one item back decides.
+    return (
+      items()[before].kind === 'assistant' && (before === 0 || !inRun(items(), before - 1, quiet()))
+    );
+  });
   const run = createMemo(
     () => {
       const members: ChatItem[] = [];
-      if (!startsRun()) return members;
-      for (let i = props.index; i < items().length && items()[i].kind === 'tool'; i++)
+      if (!headsRun()) return members;
+      const lead = items()[props.index - 1];
+      if (lead?.kind === 'assistant' && inRun(items(), props.index - 1, quiet()))
+        members.push(lead);
+      for (let i = props.index; i < items().length && inRun(items(), i, quiet()); i++)
         members.push(items()[i]);
       return members;
     },
@@ -221,10 +250,10 @@ function TranscriptEntry(
       <Match when={props.item.kind === 'shell'}>
         <ShellMessage item={props.item} />
       </Match>
-      <Match when={props.item.kind === 'assistant'}>
+      <Match when={props.item.kind === 'assistant' && !member()}>
         <AssistantMessage item={props.item} streaming={streaming()} />
       </Match>
-      <Match when={props.item.kind === 'tool' && startsRun()}>
+      <Match when={headsRun()}>
         <ActivityGroup
           items={run()}
           onReview={props.onReview}

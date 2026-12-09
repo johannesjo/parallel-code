@@ -1283,9 +1283,29 @@ it('shows a quiet chat only the tasks a tool run started, and its calls behind �
   expect(button('↳ Fix login· Working').closest('details')).toBeNull();
   const more = container.querySelector<HTMLElement>('.chat-activity-more');
   expect(more?.getAttribute('aria-label')).toBe('Show 1 operation');
-  // A failure is not bookkeeping: the full summary comes back so it cannot be missed.
+  // Agents retry failed calls routinely: a failure is named beside the ⋯, not opened.
   await update({ state: { ...props.state, items: [call('c', 'failed')] } });
-  expect(container.querySelector('.chat-activity-summary')?.textContent).toContain('1 failed');
+  expect(container.querySelector('.chat-activity-summary')).toBeNull();
+  const outcome = container.querySelector('.chat-activity-quiet > .chat-activity-outcome');
+  expect(outcome?.textContent).toBe('1 failed');
+  expect(container.querySelector<HTMLDetailsElement>('.chat-activity-quiet details')?.open).toBe(
+    false,
+  );
+  const declined = {
+    ...call('d', 'completed'),
+    activity: { ...call('d', 'completed').activity, status: 'declined' as const },
+  };
+  const stopped = {
+    ...call('s', 'completed'),
+    activity: { ...call('s', 'completed').activity, status: 'interrupted' as const },
+  };
+  await update({ state: { ...props.state, items: [call('c', 'failed'), declined, stopped] } });
+  const outcomes = container.querySelectorAll('.chat-activity-quiet > .chat-activity-outcome');
+  expect(Array.from(outcomes, (o) => o.textContent)).toEqual([
+    '1 failed',
+    '1 declined',
+    '1 stopped',
+  ]);
 });
 
 it('shows task reports the app sent a quiet chat as one line', async () => {
@@ -1328,6 +1348,131 @@ it('says a quiet run is still working, without naming its calls', async () => {
   const working = container.querySelector('.chat-activity-working');
   expect(working?.textContent).toBe('Working…');
   expect(working?.getAttribute('title')).toBe('mcp__parallel-code__list_created_tasks');
+});
+
+it('keeps what a quiet run changed, and its tour, outside the ⋯', async () => {
+  const onReview = vi.fn();
+  const onOpenTour = vi.fn();
+  const edit = {
+    id: 'edit',
+    kind: 'tool' as const,
+    text: '',
+    activity: {
+      type: 'files' as const,
+      files: ['src/app.ts', 'src/b.ts'],
+      label: 'src/app.ts',
+      status: 'completed' as const,
+      diffs: [{ path: 'src/app.ts', diff: '@@ -1 +1,2 @@\n-a\n+b\n+c', added: 2, removed: 1 }],
+    },
+  };
+  const tour = {
+    id: 'tour',
+    kind: 'tool' as const,
+    text: '',
+    activity: {
+      type: 'tool' as const,
+      label: 'mcp__parallel-code__tour_publish',
+      status: 'completed' as const,
+    },
+  };
+  await update({
+    quiet: true,
+    onReview,
+    onOpenTour,
+    state: { ...props.state, items: [edit, tour] },
+  });
+  const group = container.querySelector('.chat-activity-quiet');
+  const outside = (selector: string) => group?.querySelector(`:scope > ${selector}`);
+  expect(outside('.chat-activity-changed')?.textContent).toBe('2 files changed+2 −1');
+  await act(() => button('Review changes ↗').click());
+  expect(onReview).toHaveBeenCalledWith();
+  expect(button('Review changes ↗').closest('details')).toBeNull();
+  await act(() => button('Open tour ↗').click());
+  expect(onOpenTour).toHaveBeenCalledOnce();
+});
+
+it('keeps a quiet chat answer visible when bookkeeping calls follow it', async () => {
+  const items: ChatItem[] = [
+    { id: 'n', kind: 'assistant', text: 'Let me check.' },
+    {
+      id: 'c',
+      kind: 'tool',
+      text: '',
+      activity: { type: 'tool', label: 'Read', status: 'completed' },
+    },
+    { id: 'done', kind: 'assistant', text: 'Fixed the login bug.' },
+    {
+      id: 'card',
+      kind: 'tool',
+      text: '',
+      activity: { type: 'tool', label: 'mcp__parallel-code__card_publish', status: 'completed' },
+    },
+    { id: 'u2', kind: 'user', text: 'Thanks' },
+  ];
+  await update({ quiet: true, state: { ...props.state, items } });
+  const answers = Array.from(container.querySelectorAll('.chat-transcript > .chat-answer'));
+  expect(answers.map((answer) => answer.textContent?.trim())).toEqual(['Fixed the login bug.']);
+});
+
+it("keeps a quiet run's ⋯ open while the agent goes on talking", async () => {
+  const items: ChatItem[] = [
+    { id: 'n1', kind: 'assistant', text: 'Let me check.' },
+    {
+      id: 'c1',
+      kind: 'tool',
+      text: '',
+      activity: { type: 'tool', label: 'Read', status: 'completed' },
+    },
+  ];
+  await update({ quiet: true, state: { ...props.state, status: 'working', items } });
+  const more = () => container.querySelector<HTMLDetailsElement>('.chat-activity-quiet details');
+  const opened = more();
+  await act(() => opened?.querySelector('summary')?.click());
+  expect(opened?.open).toBe(true);
+  // The agent says more, so its first line becomes narration that joins the run.
+  await update({
+    state: {
+      ...props.state,
+      status: 'working',
+      items: [...items, { id: 'n2', kind: 'assistant', text: 'Found it.' }],
+    },
+  });
+  expect(more()).toBe(opened);
+  expect(opened?.open).toBe(true);
+  expect(opened?.querySelector('.chat-activity-narration')?.textContent?.trim()).toBe(
+    'Let me check.',
+  );
+});
+
+it('folds the narration between tool calls of a quiet chat behind the ⋯', async () => {
+  const call = (id: string) => ({
+    id,
+    kind: 'tool' as const,
+    text: '',
+    activity: { type: 'tool' as const, label: 'Read', status: 'completed' as const },
+  });
+  const say = (id: string, text: string) => ({ id, kind: 'assistant' as const, text });
+  const items: ChatItem[] = [
+    say('n1', 'Let me look at the store.'),
+    call('c1'),
+    say('n2', 'Now the view.'),
+    call('c2'),
+    say('done', 'The bug is in the view.'),
+  ];
+  await update({ quiet: true, state: { ...props.state, items } });
+  const answers = Array.from(container.querySelectorAll('.chat-transcript > .chat-answer'));
+  expect(answers.map((answer) => answer.textContent?.trim())).toEqual(['The bug is in the view.']);
+  const groups = container.querySelectorAll('.chat-activity-quiet');
+  expect(groups).toHaveLength(1);
+  const more = groups[0].querySelector<HTMLElement>('.chat-activity-more');
+  expect(more?.getAttribute('aria-label')).toBe('Show 2 operations');
+  await act(() => more?.click());
+  expect(groups[0].querySelector('.chat-activity-narration')?.textContent?.trim()).toBe(
+    'Let me look at the store.',
+  );
+  // A chat that is not quiet keeps each message where the agent said it.
+  await update({ quiet: false });
+  expect(container.querySelectorAll('.chat-transcript > .chat-answer')).toHaveLength(3);
 });
 
 it('leaves a settled, highlighted answer alone while the agent works on', async () => {
