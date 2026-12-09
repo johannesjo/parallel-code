@@ -15,7 +15,8 @@ import type {
   ChatItem,
 } from '../../../electron/shared/agent-chat-types';
 import { errMessage, warn } from '../../lib/log';
-import { CheckIcon, CopyIcon } from '../icons';
+import { appMessageLabel } from '../../lib/project-chat-app-messages';
+import { CheckIcon, ChevronRightIcon, CopyIcon } from '../icons';
 import { ActivityGroup, CommandOutput, type ActivityActions } from './ActivityGroup';
 import { createChatMarkdown } from './chat-markdown';
 import { createReveal } from './create-reveal';
@@ -57,6 +58,23 @@ function CopyButton(props: { text: string; label?: string }) {
     >
       {copied() ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
     </button>
+  );
+}
+
+/** A message the app sent, such as task reports: one line the reader can open. */
+function AppMessage(props: { item: ChatItem; label: string }) {
+  return (
+    <div data-chat-id={props.item.id} class="chat-app-message">
+      <details>
+        <summary>
+          <span class="chat-activity-chevron" aria-hidden="true">
+            <ChevronRightIcon size={14} />
+          </span>
+          {props.label}
+        </summary>
+        <pre>{props.item.text}</pre>
+      </details>
+    </div>
   );
 }
 
@@ -194,6 +212,9 @@ function TranscriptEntry(
   );
   return (
     <Switch>
+      <Match when={props.item.kind === 'user' && props.quiet && appMessageLabel(props.item.text)}>
+        {(label) => <AppMessage item={props.item} label={label()} />}
+      </Match>
       <Match when={props.item.kind === 'user'}>
         <UserMessage item={props.item} />
       </Match>
@@ -209,6 +230,7 @@ function TranscriptEntry(
           onReview={props.onReview}
           onOpenFile={props.onOpenFile}
           threadsIn={props.threadsIn}
+          quiet={props.quiet}
           // Only the newest tour is held, so only the run that published it opens it.
           onOpenTour={
             props.latestTour && run().includes(props.latestTour) ? props.onOpenTour : undefined

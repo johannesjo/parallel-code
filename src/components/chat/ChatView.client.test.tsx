@@ -1265,6 +1265,43 @@ it('links the task a tool run started beside that run', async () => {
   expect(open).toHaveBeenCalledOnce();
 });
 
+it('shows a quiet chat only the tasks a tool run started, and its calls behind ⋯', async () => {
+  const call = (id: string, status: 'completed' | 'failed') => ({
+    id,
+    kind: 'tool' as const,
+    text: '"id": "t1"',
+    activity: { type: 'tool' as const, label: 'mcp__parallel-code__create_task', status },
+  });
+  await update({
+    quiet: true,
+    state: { ...props.state, items: [call('c', 'completed')] },
+    threadsIn: () => [
+      { taskId: 't1', name: 'Fix login', status: 'Working', urgent: false, open: vi.fn() },
+    ],
+  });
+  expect(container.querySelector('.chat-activity-summary')).toBeNull();
+  expect(button('↳ Fix login· Working').closest('details')).toBeNull();
+  const more = container.querySelector<HTMLElement>('.chat-activity-more');
+  expect(more?.getAttribute('aria-label')).toBe('Show 1 operation');
+  // A failure is not bookkeeping: the full summary comes back so it cannot be missed.
+  await update({ state: { ...props.state, items: [call('c', 'failed')] } });
+  expect(container.querySelector('.chat-activity-summary')?.textContent).toContain('1 failed');
+});
+
+it('shows task reports the app sent a quiet chat as one line', async () => {
+  const reports = {
+    id: 'r',
+    kind: 'user' as const,
+    text: 'Task reports from the app, the newest state of each task you follow.\n- “A” finished.\n- “B” failed.',
+  };
+  await update({ quiet: true, state: { ...props.state, items: [reports] } });
+  const line = container.querySelector('.chat-app-message summary');
+  expect(line?.textContent).toBe('2 task reports');
+  expect(container.querySelector('.chat-user-turn')).toBeNull();
+  await update({ quiet: false });
+  expect(container.querySelector('.chat-app-message')).toBeNull();
+});
+
 it('leaves a settled, highlighted answer alone while the agent works on', async () => {
   const answer = { id: 'a', kind: 'assistant' as const, text: 'Run:\n\n```ts\nconst a = 1;\n```' };
   await update({ state: { ...props.state, items: [...props.state.items, answer] } });

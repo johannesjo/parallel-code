@@ -90,6 +90,9 @@ function proposalLine(proposal: BriefProposal): string {
  * its proposals still waiting for the user, the reports the old session
  * had not seen, and the old session's handover note. The memory block follows it, as it follows any first prompt.
  */
+/** How the brief starts, so the transcript can tell it from the user's own message. */
+export const FRESH_BRIEF_HEAD = 'The user started this Project chat session fresh';
+
 export function freshProjectChatBrief(input: {
   tasks: readonly BriefTask[];
   proposals: readonly BriefProposal[];
@@ -98,7 +101,7 @@ export function freshProjectChatBrief(input: {
   handoverNote?: string;
 }): string {
   const lines = [
-    'The user started this Project chat session fresh, from the app. The earlier conversation stays in the session history; this brief is what the app knows now.',
+    `${FRESH_BRIEF_HEAD}, from the app. The earlier conversation stays in the session history; this brief is what the app knows now.`,
     '',
     'The project’s board is KANBAN.md in the project checkout. Read it before you plan or change cards.',
     '',

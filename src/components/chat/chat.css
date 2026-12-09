@@ -1306,3 +1306,71 @@
 .chat-shell-turn[data-status='failed'] .chat-speaker {
   color: var(--error);
 }
+
+/* A quiet conversation (Project chat): a run of tool calls is only the tasks it
+   started, then a small ⋯ that opens the calls. Nothing here asks for attention. */
+.chat-activity-quiet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.chat-activity-quiet > .chat-review {
+  margin-top: 0;
+}
+.chat-activity-quiet > details {
+  flex-basis: auto;
+}
+.chat-activity-quiet > details[open] {
+  flex-basis: 100%;
+}
+.chat-activity-more {
+  display: inline-block;
+  list-style: none;
+  cursor: pointer;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  color: var(--fg-subtle);
+  letter-spacing: 1px;
+}
+.chat-activity-more::-webkit-details-marker {
+  display: none;
+}
+.chat-activity-more:hover {
+  color: var(--fg);
+  background: var(--chat-surface);
+}
+.chat-activity-quiet > details[open] > .chat-activity-more {
+  margin-bottom: 6px;
+}
+
+/* A message the app sent (task reports, a schedule, a fresh session's brief):
+   one muted line, so it reads as context rather than as something the user said. */
+.chat-app-message summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.chat-app-message summary::-webkit-details-marker {
+  display: none;
+}
+.chat-app-message summary:hover {
+  color: var(--fg);
+}
+.chat-app-message details[open] .chat-activity-chevron {
+  transform: rotate(90deg);
+}
+.chat-app-message pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-size: 12px;
+}

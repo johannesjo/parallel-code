@@ -48,6 +48,8 @@ export interface ChatProps {
   onOpenTour?: () => void;
   /** Links the tasks the agent started where it started them; omitted on the phone. */
   threadsIn?: (items: readonly ChatItem[]) => ChatThread[];
+  /** Shows only what the agent says and the tasks it starts; see ActivityActions. */
+  quiet?: boolean;
   onListFiles?: () => Promise<string[]>;
   /** Path to reference for a dropped file — worktree-relative when inside it — or
    *  undefined when it has no path on disk, such as an image dragged from a browser. */
@@ -214,6 +216,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
           onOpenFile={chat.onOpenFile}
           onOpenTour={chat.onOpenTour}
           threadsIn={chat.threadsIn}
+          quiet={chat.quiet}
           empty={chat.empty}
         />
       </ChatScroll>
