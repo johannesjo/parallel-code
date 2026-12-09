@@ -190,7 +190,7 @@ function KanbanLayout(props: { project: Project }) {
       <ProjectChatPane
         project={props.project}
         agentPane={pane}
-        hint="Works in the project checkout and edits KANBAN.md directly; the board follows. Ask it to break a goal into cards or start tasks; it can check on and message the tasks it starts."
+        hint="Works in the project checkout: plans cards in KANBAN.md, starts tasks and checks on them."
       />
     ),
   };
