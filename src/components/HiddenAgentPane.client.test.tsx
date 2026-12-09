@@ -9,9 +9,9 @@ vi.mock('./TaskAITerminal', () => ({ TaskAITerminal: () => <div class="agent-ter
 vi.mock('./PromptInput', () => ({ PromptInput: () => <textarea class="terminal-prompt" /> }));
 vi.mock('../documents/agent-task', () => ({ rearmDocumentAgents: vi.fn() }));
 
-const task = (view: 'chat' | undefined): Task =>
+const task = (view: 'chat' | undefined, id = 'kanban-agent-proj'): Task =>
   ({
-    id: 'kanban-agent-proj',
+    id,
     name: 'Project chat',
     projectId: 'proj',
     gitIsolation: 'none',
@@ -66,5 +66,12 @@ describe('HiddenAgentPane', () => {
   it('shows no terminal prompt box in chat view', () => {
     mount(task('chat'));
     expect(host.querySelector('.terminal-prompt')).toBeNull();
+  });
+
+  // A document workspace queues an instruction for a busy agent, and only the
+  // terminal prompt box sends it once the agent is free.
+  it('keeps the terminal prompt box for other agents in chat view', () => {
+    mount(task('chat', 'doc-agent-proj'));
+    expect(host.querySelector('.terminal-prompt')).not.toBeNull();
   });
 });
