@@ -34,6 +34,7 @@ import {
   projectChatEditRefusal,
 } from '../agent-hooks/project-chat-guard.js';
 import { chatSettingSources, launchPermissionMode, settingsDefaultMode } from './settings-mode.js';
+import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 
@@ -74,6 +75,24 @@ const contentText = (value: unknown): string =>
 
 /** How long a view switch waits for the CLI to finish shutting down. */
 const RELEASE_TIMEOUT_MS = 5000;
+
+/**
+ * How Project chat writes. The user reads it for decisions, as the coordinator
+ * chat in Claude Projects; the app lists its tasks beside it, and the tasks
+ * hold the detail. Kept out of the MCP server instructions, which a client may
+ * cut at 2048 characters and which every Project chat agent gets.
+ */
+export const PROJECT_CHAT_STYLE =
+  'You are Project chat, the project’s coordinator. The user reads this conversation for decisions, so reply in one to three short sentences: what you started, decided or need from them. When you start a task, say in one line what it will do, such as "Starting on the seam line, checking every march." Leave out tool calls, file lists and steps; the app lists your tasks beside this chat with what each is doing. Start a task to investigate code rather than reading it yourself. Use more words only when the user asks for detail or a decision needs it.';
+
+/** The system prompt: Claude Code's own, with Project chat's style added for Project chat. */
+export function chatSystemPrompt(taskId: string | undefined) {
+  return {
+    type: 'preset' as const,
+    preset: 'claude_code' as const,
+    ...(taskId && isKanbanAgentTaskId(taskId) ? { append: PROJECT_CHAT_STYLE } : {}),
+  };
+}
 
 /**
  * Project chat's edit guard for the chat view. A PreToolUse hook, unlike canUseTool,
@@ -213,7 +232,7 @@ export class ClaudeChat implements AgentChat {
         env: this.opts.env,
         pathToClaudeCodeExecutable: this.opts.command,
         ...(resume ? { resume: sessionId } : { sessionId }),
-        systemPrompt: { type: 'preset', preset: 'claude_code' },
+        systemPrompt: chatSystemPrompt(this.opts.taskId),
         settingSources: chatSettingSources(),
         ...(this.opts.model ? { model: this.opts.model } : {}),
         ...(this.opts.effort ? { effort: this.opts.effort as EffortLevel } : {}),

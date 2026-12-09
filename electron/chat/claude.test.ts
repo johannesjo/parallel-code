@@ -364,6 +364,18 @@ describe('Claude chat adapter', () => {
     expect(h.options()).toMatchObject({ model: 'sonnet', effort: 'low' });
   });
 
+  it('adds the short, decision-first writing style for Project chat only', async () => {
+    const project = harness([], undefined, { taskId: 'kanban-agent-p1' });
+    await project.chat.start();
+    expect(project.options().systemPrompt).toMatchObject({
+      preset: 'claude_code',
+      append: expect.stringContaining('one to three short sentences'),
+    });
+    const task = harness([], undefined, { taskId: 'task-1' });
+    await task.chat.start();
+    expect(task.options().systemPrompt).not.toHaveProperty('append');
+  });
+
   it('starts an explicit local session, preserves normal settings, and loads model capabilities', async () => {
     const h = harness();
     await h.chat.start();
