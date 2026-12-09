@@ -37,6 +37,7 @@ import { chatSettingSources, launchPermissionMode, settingsDefaultMode } from '.
 import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
+import { sdkExtraArgs, skippedFlagsNote } from './extra-args.js';
 
 type ClaudeSDK = Pick<
   typeof import('@anthropic-ai/claude-agent-sdk'),
@@ -225,6 +226,8 @@ export class ClaudeChat implements AgentChat {
       ? ('bypassPermissions' as const)
       : (this.opts.permissionMode ?? launchPermissionMode(settingsMode) ?? 'auto');
     this.launchedMode = permissionMode;
+    const userFlags = sdkExtraArgs(this.opts.extraArgs ?? []);
+    this.state.flagsNote = skippedFlagsNote(userFlags.skipped);
     this.query = sdk.query({
       prompt: this.prompts(),
       options: {
@@ -238,6 +241,8 @@ export class ClaudeChat implements AgentChat {
         ...(this.opts.effort ? { effort: this.opts.effort as EffortLevel } : {}),
         includePartialMessages: true,
         extraArgs: {
+          // sdkExtraArgs leaves out the flags the chat sets itself, such as --model.
+          ...userFlags.extraArgs,
           'replay-user-messages': null,
           ...(this.opts.mcpArgs?.[0] === '--mcp-config'
             ? { 'mcp-config': this.opts.mcpArgs[1] }

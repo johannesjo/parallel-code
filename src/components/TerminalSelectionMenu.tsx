@@ -32,6 +32,8 @@ export function TerminalSelectionMenu(props: {
   actions?: TerminalLinkAction[];
   /** Actions on the terminal's own process, listed last. */
   paneActions?: TerminalLinkAction[];
+  /** Names the menu for screen readers; "Terminal actions" by default. */
+  label?: string;
   /** A second click right after the one that opened the menu: the user meant a double-click. */
   onDoubleClick?: () => void;
   onClose: (restoreFocus?: boolean) => void;
@@ -83,7 +85,7 @@ export function TerminalSelectionMenu(props: {
         ref={menu}
         class="terminal-selection-menu"
         role="menu"
-        aria-label="Terminal actions"
+        aria-label={props.label ?? 'Terminal actions'}
         tabIndex={-1}
         style={{ left: `${position().x}px`, top: `${position().y}px` }}
         onKeyDown={(e) => {

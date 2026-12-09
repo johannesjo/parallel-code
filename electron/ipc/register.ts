@@ -582,6 +582,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       assertOptionalString(args.threadId, 'threadId');
       assertOptionalBoolean(args.skipPermissions, 'skipPermissions');
       assertOptionalBoolean(args.consultTools, 'consultTools');
+      if (args.extraArgs !== undefined) assertStringArray(args.extraArgs, 'extraArgs');
       if (args.permissionMode !== undefined && !isChatPermissionMode(args.permissionMode))
         throw new Error('Invalid permission mode.');
       // Full ids such as claude-opus-5-5 come from an agent's own args, so no alias list here.
@@ -613,6 +614,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
           permissionMode: args.permissionMode,
           model: args.model,
           effort: args.effort,
+          extraArgs: args.extraArgs,
           env: buildPtySpawnEnv(
             {},
             args.envFile ? loadEnvFile(args.envFile) : {},

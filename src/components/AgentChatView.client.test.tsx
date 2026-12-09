@@ -513,6 +513,55 @@ describe('Codex chat view', () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith(IPC.KillAgent, expect.anything());
   });
 
+  it('resumes a Claude chat on the same session with flags picked from its context menu', async () => {
+    setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
+    setStore('agents', 'agent-1', 'def', 'command', 'claude');
+    setStore('tasks', 'task-1', 'claudeChatSessionId', 'claude-saved');
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    await vi.waitFor(() => expect(mocks.chatProps?.disabled).toBe(false));
+    container
+      .querySelector('.mock-chat')
+      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 }));
+    const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (button) => button.textContent === 'Resume with flags…',
+    );
+    item?.click();
+    const field = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>('input[aria-label="Extra flags"]');
+      expect(input).not.toBeNull();
+      return input as HTMLInputElement;
+    });
+    field.value = '--chrome';
+    field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await vi.waitFor(() =>
+      expect(mocks.invoke).toHaveBeenLastCalledWith(
+        IPC.AgentChat,
+        expect.objectContaining({
+          action: 'start',
+          // The session the chat is running, which the fixture's live state names.
+          threadId: 'thread-1',
+          extraArgs: ['--chrome'],
+        }),
+      ),
+    );
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.AgentChat, {
+      action: 'stop',
+      agentId: 'agent-1',
+    });
+    expect(store.agents['agent-1'].def.extra_args).toEqual(['--chrome']);
+  });
+
+  it('leaves text fields and Codex chats without a selection to their own right-click', async () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    container.querySelector('.mock-chat')?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
   it('uses Claude labels and its own session id without replacing the Codex conversation', async () => {
     setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
     setStore('agents', 'agent-1', 'def', 'command', 'claude');

@@ -47,6 +47,8 @@ export interface ChatStartOptions {
   permissionMode?: ChatPermissionMode;
   /** App-owned, task-scoped MCP configuration generated at session startup. */
   mcpArgs?: string[];
+  /** The pane's extra CLI flags, such as --chrome, set with "Resume with flags…". Claude only. */
+  extraArgs?: string[];
   /** The model and reasoning level the session starts with; the CLI's own when unset. */
   model?: string;
   effort?: string;

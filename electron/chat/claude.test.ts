@@ -257,6 +257,20 @@ describe('Claude chat adapter', () => {
     });
   });
 
+  it('passes the pane flags such as --chrome and notes the ones it left out', async () => {
+    const h = harness([], undefined, {
+      mcpArgs: ['--mcp-config', '/tmp/canvas.json'],
+      extraArgs: ['--chrome', '--mcp-config', '/tmp/other.json', '-c'],
+    });
+    await h.chat.start();
+    expect(h.options().extraArgs).toEqual({
+      chrome: null,
+      'replay-user-messages': null,
+      'mcp-config': '/tmp/canvas.json',
+    });
+    expect(h.chat.state.flagsNote).toContain('--mcp-config /tmp/other.json, -c');
+  });
+
   it('preserves edit arguments after the result arrives', async () => {
     const h = harness();
     await h.chat.start();

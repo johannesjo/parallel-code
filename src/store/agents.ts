@@ -206,6 +206,14 @@ export function restartAgent(agentId: string, useResumeArgs: boolean): void {
  */
 export function resumeAgentWithFlags(agentId: string, extraArgs: string[]): void {
   if (!store.agents[agentId]) return;
+  setAgentExtraArgs(agentId, extraArgs);
+  restartAgent(agentId, true);
+  void saveState();
+}
+
+/** Set `extraArgs` for every later launch of the pane (an empty list clears them); callers save. */
+export function setAgentExtraArgs(agentId: string, extraArgs: string[]): void {
+  if (!store.agents[agentId]) return;
   setStore(
     produce((s) => {
       // A fresh object: the pane's def may be the shared default's object, and
@@ -215,8 +223,6 @@ export function resumeAgentWithFlags(agentId: string, extraArgs: string[]): void
       s.agents[agentId].def = def;
     }),
   );
-  restartAgent(agentId, true);
-  void saveState();
 }
 
 export function switchAgent(agentId: string, newDef: AgentDef): void {

@@ -13,8 +13,12 @@ function parseFlags(text: string): string[] {
 /**
  * "Resume with flags…": relaunches an agent pane with extra CLI flags, keeping
  * its conversation. `open` shows the dialog, pre-filled with the pane's flags.
+ * `resume` relaunches; a chat pane passes its own, since it has no terminal to restart.
  */
-export function createResumeWithFlags(agentId: () => string): {
+export function createResumeWithFlags(
+  agentId: () => string,
+  resume: (agentId: string, flags: string[]) => void = resumeAgentWithFlags,
+): {
   open: () => void;
   Dialog: () => JSX.Element;
 } {
@@ -24,7 +28,7 @@ export function createResumeWithFlags(agentId: () => string): {
   const submit = () => {
     const text = draft();
     setDraft(null);
-    if (text !== null) resumeAgentWithFlags(agentId(), parseFlags(text));
+    if (text !== null) resume(agentId(), parseFlags(text));
   };
 
   const Dialog = () => (

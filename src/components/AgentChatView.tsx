@@ -38,6 +38,9 @@ import { isImagePath } from '../../electron/shared/image-file';
 import { ChatView, type ChatActions, type ChatProps } from './chat/ChatView';
 import { chatThreadsIn } from './agent-chat-threads';
 import { SyncIcon } from './icons';
+import { TerminalSelectionMenu, type TerminalLinkAction } from './TerminalSelectionMenu';
+import { createResumeWithFlags } from './resume-with-flags';
+import { setAgentExtraArgs } from '../store/agents';
 import { createImageViewer } from './ImageViewer';
 import type { ChangedFile } from '../ipc/types';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
@@ -162,6 +165,8 @@ export function AgentChatView(props: {
         permissionMode: props.task.chatPermissionMode,
         model: frontDesk?.model || undefined,
         effort: frontDesk?.effort || undefined,
+        // Flags such as --chrome from "Resume with flags…"; Codex's app-server takes none.
+        extraArgs: provider() === 'claude' ? agent.def.extra_args : undefined,
         channelId: channel.id,
         // As for the terminal: lists the tools; each consult checks the setting when it starts.
         consultTools: store.consultEnabled || isKanbanAgentTaskId(props.task.id),
@@ -198,6 +203,36 @@ export function AgentChatView(props: {
     } finally {
       setConnecting(undefined);
     }
+  }
+  // Flags only apply when the CLI starts, so restart the session on the same thread.
+  const resumeWithFlags = createResumeWithFlags(
+    () => props.agentId,
+    (agentId, flags) => {
+      setAgentExtraArgs(agentId, flags);
+      void saveState();
+      void connect(true, state()?.threadId ?? props.task[sessionKey()]);
+    },
+  );
+  const paneActions = (): TerminalLinkAction[] =>
+    provider() === 'claude'
+      ? [
+          {
+            label: 'Resume with flags…',
+            icon: () => <SyncIcon size={14} />,
+            title: 'Restart this chat and continue its conversation with extra CLI flags.',
+            disabled: !!connecting(),
+            run: resumeWithFlags.open,
+          },
+        ]
+      : [];
+  const [menu, setMenu] = createSignal<{ x: number; y: number; text: string }>();
+  function openMenu(event: MouseEvent) {
+    // Text fields keep the platform's own editing menu.
+    if ((event.target as Element).closest('textarea, input, [contenteditable="true"]')) return;
+    const text = window.getSelection()?.toString() ?? '';
+    if (!text && !paneActions().length) return;
+    event.preventDefault();
+    setMenu({ x: event.clientX, y: event.clientY, text });
   }
   async function selectPermissionMode(mode: ChatPermissionMode) {
     setError('');
@@ -398,9 +433,18 @@ export function AgentChatView(props: {
     }
   });
   return (
-    <div ref={root} class="codex-chat" role="region" aria-label={`${agentName()} conversation`}>
+    <div
+      ref={root}
+      class="codex-chat"
+      role="region"
+      aria-label={`${agentName()} conversation`}
+      onContextMenu={openMenu}
+    >
       <Show when={state()?.permissionNote}>
         <p class="codex-chat-note">{state()?.permissionNote}</p>
+      </Show>
+      <Show when={state()?.flagsNote}>
+        <p class="codex-chat-note">{state()?.flagsNote}</p>
       </Show>
       <div class="codex-chat-island">
         <Show when={state()}>
@@ -451,6 +495,23 @@ export function AgentChatView(props: {
         </div>
       </Show>
       {imageViewer.view()}
+      <Show when={menu()}>
+        {(at) => (
+          <TerminalSelectionMenu
+            x={at().x}
+            y={at().y}
+            text={at().text}
+            label="Chat actions"
+            recipients={[]}
+            paneActions={paneActions()}
+            onClose={(restoreFocus) => {
+              setMenu(undefined);
+              if (restoreFocus !== false) focusUnlessBusy();
+            }}
+          />
+        )}
+      </Show>
+      <resumeWithFlags.Dialog />
     </div>
   );
 }

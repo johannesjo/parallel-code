@@ -120,6 +120,8 @@ export interface AgentChatState {
   permissionMode?: string;
   /** Why the running mode differs from the one the user configured, if it does. */
   permissionNote?: string;
+  /** Which of the pane's extra CLI flags the chat left out, and why. */
+  flagsNote?: string;
 }
 
 export function readContextUsage(
