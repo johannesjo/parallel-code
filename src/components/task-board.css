@@ -994,6 +994,31 @@ main.board-panel-left > .plan-board-shell {
   right: -3px;
 }
 
+/* A task Project chat opened sits right of the project page or Plan, after
+   the page in the row whatever their order in the document. A little
+   narrower by default, so a wide window keeps the chat beside the page. */
+.task-workspace.project-thread {
+  order: 1;
+  flex-basis: clamp(400px, 30%, 600px);
+}
+main:has(> .task-workspace.project-thread) > .project-page-split {
+  min-width: 320px;
+}
+/* Too narrow for both beside the sidebar: the task covers the page until it
+   is closed. */
+@media (max-width: 1000px) {
+  main:has(> .task-workspace.project-thread) > :is(.project-page-split, .plan-board-shell) {
+    display: none;
+  }
+  .task-workspace.project-thread {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .task-workspace.project-thread > .board-side-panel-handle {
+    display: none;
+  }
+}
+
 /* View changes run as view transitions (src/lib/viewTransition.ts). The board
    and the task workspace each get a snapshot; snapshots keep their size and
    crop rather than stretch, so terminals never look squashed. */

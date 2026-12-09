@@ -1,0 +1,34 @@
+// Which task, if any, shows beside Project chat. Kept apart from opening and
+// closing threads (project-thread.ts) so focus and terminal visibility can ask
+// without importing navigation.
+
+import { store } from './core';
+import { boardShown } from './project-pages';
+import { vizSidePanelOpen } from './visualizations';
+
+/**
+ * The project whose page or Plan is on screen. A project without Project chat
+ * (a document project) never gets a thread: only tasks Project chat follows open one.
+ */
+export function shownProjectId(): string | null {
+  return store.libraryProjectId ?? (boardShown() ? store.kanbanProjectId : null);
+}
+
+/**
+ * The task open beside the shown project's Project chat, while it is still open.
+ * A new-task draft takes its place until the draft is sent or cancelled.
+ */
+export function projectThreadId(): string | null {
+  if (store.showNewTaskPanel) return null;
+  const projectId = shownProjectId();
+  const id = store.projects.find((p) => p.id === projectId)?.projectChatThreadTaskId;
+  const task = id ? store.tasks[id] : undefined;
+  // An archived task would restart its agent when shown, so it is left out.
+  // Snoozing forgets the thread (background-tasks.ts): showing it would wake it.
+  return task && !task.collapsed && task.projectId === projectId ? task.id : null;
+}
+
+/** The thread is shown in the side panel; the visualizations panel covers it. */
+export function threadBeside(): boolean {
+  return projectThreadId() !== null && !vizSidePanelOpen();
+}

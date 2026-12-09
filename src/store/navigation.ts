@@ -57,8 +57,12 @@ export function openItemName(id: string): string {
   );
 }
 
-/** `keepBoard` keeps the all-tasks board showing; see `closeProjectPages`. */
-export function setActiveTask(id: string, opts: { keepBoard?: boolean } = {}): void {
+/** `keepBoard` keeps the all-tasks board showing; see `closeProjectPages`.
+ *  `besidePage` keeps Plan or the project page too: the task shows to its right. */
+export function setActiveTask(
+  id: string,
+  opts: { keepBoard?: boolean; besidePage?: boolean } = {},
+): void {
   // Its panel lives on the GitHub page or the board, which an active task would close.
   if (isProjectPageAgentTaskId(id)) return;
   const task = store.tasks[id];
@@ -74,7 +78,7 @@ export function setActiveTask(id: string, opts: { keepBoard?: boolean } = {}): v
     });
   }
   if (!isDocument && !matchesTaskProjectFilter(id)) setStore('taskProjectFilter', null);
-  closeProjectPages(opts);
+  if (!opts.besidePage) closeProjectPages(opts);
   setStore('newTaskPanelFocused', false);
   setStore('placeholderFocused', false);
   let activeAgentId: string | null = null;

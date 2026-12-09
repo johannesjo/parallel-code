@@ -1,5 +1,6 @@
 import { store, setStore } from './core';
 import { boardSidePanelOpen } from './project-pages';
+import { threadBeside } from './project-thread-view';
 import { vizSidePanelOpen } from './visualizations';
 import { prefersMotion } from '../lib/reducedMotion';
 
@@ -157,11 +158,11 @@ export function isTaskColumnHighlighted(taskId: string | null): boolean {
 
 /**
  * Whether the workspace shows a single column (focus mode, the board's side
- * panel, the task beside the Visualizations view), so the active one needs no
- * ring to stand out. A new-task draft replaces that column until it closes.
+ * panel, the task beside the Visualizations view or Project chat), so the active
+ * one needs no ring to stand out. A new-task draft replaces that column until it closes.
  */
 export function isSoloTaskColumn(): boolean {
-  return boardSidePanelOpen() || vizSidePanelOpen() || store.focusMode;
+  return boardSidePanelOpen() || vizSidePanelOpen() || threadBeside() || store.focusMode;
 }
 
 export function isPanelFocusedPrefix(taskId: string, prefix: string): boolean {

@@ -222,6 +222,13 @@ function moveTaskToBack(
     });
     setStore('tasks', taskId, 'snoozedUntil', snapshot.snoozedUntil);
     setStore('tasks', taskId, 'snoozedUntilCi', snapshot.untilCi);
+    // Shown beside Project chat again, it would count as opened and wake.
+    setStore(
+      'projects',
+      (p) => !!p.projectChatThreadTaskId && block.includes(p.projectChatThreadTaskId),
+      'projectChatThreadTaskId',
+      undefined,
+    );
     setStore('taskOrder', [...remaining, ...block]);
     if (store.activeTaskId && block.includes(store.activeTaskId)) {
       // As on close: the neighbour is not what the user put beside the page.

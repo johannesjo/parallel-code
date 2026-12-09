@@ -2,6 +2,7 @@ import { Show, createSignal, onCleanup } from 'solid-js';
 import { withViewTransition } from '../lib/viewTransition';
 import { store } from '../store/core';
 import { closeBoardSidePanel } from '../store/project-pages';
+import { threadBeside } from '../store/project-thread-view';
 import { deletePanelUserSize, getPanelUserSize, setPanelUserSize } from '../store/ui';
 import { focusBoardCard } from './task-board-keys';
 import { ChevronRightSmallIcon } from './icons';
@@ -15,7 +16,12 @@ const KEY_STEPS: Record<string, number> = { ArrowLeft: 24, ArrowRight: -24 };
 
 /** -1 when the panel sits right of the board, so a leftward move widens it. */
 function widenSign(): number {
-  return store.boardSidePanelLeft ? 1 : -1;
+  return panelOnLeft() ? 1 : -1;
+}
+
+/** A task Project chat opened always sits on the right, whatever Plan's setting. */
+function panelOnLeft(): boolean {
+  return store.boardSidePanelLeft && !threadBeside();
 }
 
 /** The side panel's dragged width as a flex basis; unset falls back to the CSS default. */
@@ -40,9 +46,10 @@ export function closeSidePanel(): void {
 /**
  * Sits on the panel's edge facing the board, the boundary it collapses, so it
  * stays clear of the task header's own close button, which closes the task.
- * A draft gets none: only its own Cancel discards it.
+ * A draft gets none: only its own Cancel discards it. `onClose` replaces closing
+ * Plan's side panel, for a task Project chat opened.
  */
-export function BoardSidePanelClose() {
+export function BoardSidePanelClose(props: { onClose?: () => void }) {
   return (
     <Show when={!store.showNewTaskPanel}>
       <button
@@ -50,12 +57,12 @@ export function BoardSidePanelClose() {
         class="board-side-panel-close"
         title="Close side panel (Escape)"
         aria-label="Close side panel"
-        onClick={() => closeSidePanel()}
+        onClick={() => (props.onClose ?? closeSidePanel)()}
       >
         {/* Points the way the panel leaves: towards its own edge of the window. */}
         <ChevronRightSmallIcon
           size={10}
-          style={{ transform: store.boardSidePanelLeft ? 'scaleX(-1)' : undefined }}
+          style={{ transform: panelOnLeft() ? 'scaleX(-1)' : undefined }}
         />
       </button>
     </Show>
@@ -64,7 +71,9 @@ export function BoardSidePanelClose() {
 
 /** Clamps a panel width so both the panel and the board beside it stay usable. */
 function clampWidth(panel: HTMLElement, width: number): number {
-  const board = document.querySelector('.task-board');
+  // Beside Project chat on the project page, the page gives way as the board does.
+  const board =
+    document.querySelector('.task-board') ?? document.querySelector('.project-page-split');
   const panelWidth = panel.getBoundingClientRect().width;
   const room = board ? board.getBoundingClientRect().width - BOARD_MIN_WIDTH : 0;
   return Math.round(Math.max(MIN_WIDTH, Math.min(panelWidth + room, width)));

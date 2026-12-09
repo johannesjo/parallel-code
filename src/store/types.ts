@@ -219,6 +219,8 @@ export interface Project {
   projectChatOutbox?: ProjectChatOutboxItem[];
   /** A task report batch waiting for the user above Project chat's prompt box. */
   projectChatReports?: StagedTaskReports;
+  /** The task open to the right of Project chat on Plan and the project page. */
+  projectChatThreadTaskId?: string;
   /** Recurring prompts that start a task. App state, for the same reason as `verifyCommand`. */
   schedules?: ProjectSchedule[];
   /** Super Productivity project that tasks of this project are tracked in. */

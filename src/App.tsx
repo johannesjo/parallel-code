@@ -21,6 +21,8 @@ import {
   projectPageOpen,
 } from './store/project-pages';
 import { boardChatHasFocus, boardChatOpen, closeBoardChat } from './store/board-chat';
+import { closeProjectThread, syncThreadWithActive } from './store/project-thread';
+import { projectThreadId, threadBeside } from './store/project-thread-view';
 import '@xterm/xterm/css/xterm.css';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/500.css';
@@ -43,6 +45,7 @@ import {
   createSignal,
   createMemo,
   lazy,
+  on,
 } from 'solid-js';
 import { invoke } from './lib/ipc';
 import { IPC } from '../electron/ipc/channels';
@@ -293,6 +296,15 @@ function App() {
   const bare = () => !stateLoaded() || welcome();
   // The Visualizations view borrows the workspace while it shows a task beside its page.
   const besideBoard = () => boardSidePanelOpen() && !vizSidePanelOpen();
+  // A task Project chat opened shows to its right, always on the right, as in Claude Projects.
+  const sidePanel = () => besideBoard() || threadBeside();
+  const panelLeft = () => besideBoard() && !threadBeside() && store.boardSidePanelLeft;
+  createEffect(
+    on(
+      () => [projectThreadId(), store.activeTaskId] as [string | null, string | null],
+      syncThreadWithActive,
+    ),
+  );
   let dragCounter = 0;
 
   function closeArena() {
@@ -907,11 +919,17 @@ function App() {
           // The Project chat panel over the lanes closes before the board.
           if (boardChatOpen()) closeBoardChat();
           else if (store.boardPeek) closeSidePanel();
+          else if (projectThreadId()) closeProjectThread();
           // A plan steps back to its project's running tasks before the board closes.
           else if (store.kanbanProjectId) withViewTransition(showPlanTasks);
           // closeBoard, not a toggle: the update runs a frame later, so a
           // repeated Escape would otherwise reopen the board.
           else withViewTransition(closeBoard);
+          return;
+        }
+        // The task Project chat opened beside the project page closes first.
+        if (projectPageOpen() && projectThreadId()) {
+          closeProjectThread();
           return;
         }
         // Not global, so an Escape typed into the agent terminal still
@@ -1147,7 +1165,7 @@ function App() {
         <main
           style={{ flex: '1', display: bare() ? 'none' : 'flex', overflow: 'hidden' }}
           classList={{
-            'board-panel-left': besideBoard() && store.boardSidePanelLeft,
+            'board-panel-left': panelLeft(),
             'viz-side-open': vizSidePanelOpen(),
           }}
         >
@@ -1165,21 +1183,24 @@ function App() {
           <div
             class="task-workspace"
             classList={{
-              'board-side-panel': besideBoard(),
-              'panel-left': besideBoard() && store.boardSidePanelLeft,
+              'board-side-panel': sidePanel(),
+              'project-thread': threadBeside(),
+              'panel-left': panelLeft(),
               'viz-side-panel': vizSidePanelOpen(),
             }}
             style={{
               display:
-                !vizSidePanelOpen() && (projectPageOpen() || boardCoversWorkspace())
+                !threadBeside() &&
+                !vizSidePanelOpen() &&
+                (projectPageOpen() || boardCoversWorkspace())
                   ? 'none'
                   : undefined,
-              'flex-basis': besideBoard() ? boardSidePanelBasis() : undefined,
+              'flex-basis': sidePanel() ? boardSidePanelBasis() : undefined,
             }}
           >
-            <Show when={besideBoard()}>
+            <Show when={sidePanel()}>
               <BoardSidePanelHandle />
-              <BoardSidePanelClose />
+              <BoardSidePanelClose onClose={threadBeside() ? closeProjectThread : undefined} />
             </Show>
             <TilingLayout />
           </div>

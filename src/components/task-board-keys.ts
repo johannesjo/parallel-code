@@ -1,6 +1,7 @@
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { store, setStore } from '../store/core';
 import { boardShown, boardSidePanelOpen, towardBoard } from '../store/project-pages';
+import { threadBeside } from '../store/project-thread-view';
 import {
   focusBoardSidePanel,
   focusSidebar,
@@ -172,7 +173,8 @@ function boardKeysEnabled(): boolean {
 /** Whether the board, rather than a task's panes or the sidebar, takes the navigation keys. */
 function boardTakesKeys(): boolean {
   if (boardHasFocus()) return true;
-  return !store.sidebarFocused && !boardSidePanelOpen();
+  // A task Project chat opened keeps the keys its panes have, as the side panel does.
+  return !store.sidebarFocused && !boardSidePanelOpen() && !threadBeside();
 }
 
 /** Whether the side panel, rather than the board or the sidebar, has the keyboard. */

@@ -863,6 +863,7 @@ describe('completion report persistence', () => {
             color: 'hsl(0, 70%, 75%)',
             projectChatOutbox: [scheduled, { id: 'x', kind: 'nope', createdAt: at }],
             projectChatReports: staged,
+            projectChatThreadTaskId: 'a',
           },
           {
             id: 'project-2',
@@ -871,6 +872,7 @@ describe('completion report persistence', () => {
             color: 'hsl(0, 70%, 75%)',
             projectChatOutbox: 'junk',
             projectChatReports: { createdAt: at, reports: [] },
+            projectChatThreadTaskId: 42,
           },
         ],
         taskOrder: [],
@@ -885,8 +887,10 @@ describe('completion report persistence', () => {
     expect(byId(store.projects, 'project-1')).toMatchObject({
       projectChatOutbox: [scheduled],
       projectChatReports: staged,
+      projectChatThreadTaskId: 'a',
     });
     expect(byId(store.projects, 'project-2')?.projectChatOutbox).toBeUndefined();
+    expect(byId(store.projects, 'project-2')?.projectChatThreadTaskId).toBeUndefined();
     expect(byId(store.projects, 'project-2')?.projectChatReports).toBeUndefined();
   });
 

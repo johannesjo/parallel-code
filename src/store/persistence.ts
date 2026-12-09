@@ -995,6 +995,9 @@ export async function loadState(): Promise<void> {
     p.projectChatModels = restoreProjectChatModels(p.projectChatModels);
     p.projectChatOutbox = restoreProjectChatOutbox(p.projectChatOutbox);
     p.projectChatReports = restoreStagedReports(p.projectChatReports);
+    // A task closed since is skipped when shown; see projectThreadId.
+    p.projectChatThreadTaskId =
+      typeof p.projectChatThreadTaskId === 'string' ? p.projectChatThreadTaskId : undefined;
     p.agentEnv = sanitizeEnvVars(p.agentEnv);
     p.worktreeSetupScript = sanitizeWorktreeScript(p.worktreeSetupScript);
     p.worktreeTeardownScript = sanitizeWorktreeScript(p.worktreeTeardownScript);

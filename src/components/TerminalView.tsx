@@ -47,6 +47,7 @@ import { isLandedTaskState } from '../store/landing';
 import { taskPortEnv } from '../store/task-ports';
 import { isSoloTaskColumn } from '../store/focused-panel';
 import { boardCoversWorkspace } from '../store/project-pages';
+import { threadBeside } from '../store/project-thread-view';
 import { errMessage, warn as logWarn } from '../lib/log';
 import {
   registerTerminal,
@@ -1248,7 +1249,7 @@ export function TerminalView(props: TerminalViewProps) {
     const paneOnScreen = createMemo(() =>
       isTerminalPaneOnScreen({
         focusMode: isSoloTaskColumn(),
-        workspaceCovered: boardCoversWorkspace(),
+        workspaceCovered: boardCoversWorkspace() && !threadBeside(),
         activeTaskId: store.activeTaskId,
         taskId,
         viewportVisibility: store.taskViewportVisibility[taskId],

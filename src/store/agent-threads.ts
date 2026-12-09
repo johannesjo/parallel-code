@@ -4,6 +4,7 @@
 import { coordinatorFollows } from '../../electron/shared/project-page-agents';
 import { store } from './core';
 import { activateTaskFromPointer } from './navigation';
+import { openProjectThread } from './project-thread';
 import type { Task } from './types';
 
 /** Whether `task` is one of `ownerTaskId`'s threads: a subtask it coordinates or,
@@ -24,8 +25,9 @@ export function agentThreads(ownerTaskId: string): Task[] {
   });
 }
 
-/** Opens a thread's task where it lives, leaving whichever page showed the mention. */
+/** Opens a thread's task to the right of Project chat when that is on screen;
+ *  otherwise where it lives, leaving whichever page showed the mention. */
 export function openThread(taskId: string): void {
   if (store.tasks[taskId]?.collapsed) return;
-  activateTaskFromPointer(taskId);
+  if (!openProjectThread(taskId)) activateTaskFromPointer(taskId);
 }

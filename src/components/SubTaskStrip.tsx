@@ -1,7 +1,7 @@
 import './Delegation.css';
 import { For, Show, createMemo, createSignal, createUniqueId, onMount } from 'solid-js';
-import { store, activateTaskFromPointer, getTaskDotStatus, showNotification } from '../store/store';
-import { agentThreads } from '../store/agent-threads';
+import { store, getTaskDotStatus, showNotification } from '../store/store';
+import { agentThreads, openThread } from '../store/agent-threads';
 import { getChildAttentionSummary } from '../store/sidebar-attention';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
@@ -250,7 +250,7 @@ export function SubTaskStrip(props: SubTaskStripProps) {
                         data-keeps-task-in-background
                         onClick={(e) => {
                           e.stopPropagation();
-                          activateTaskFromPointer(task.id);
+                          openThread(task.id);
                         }}
                         title={`${task.name} — ${tone()?.label ?? getDotTooltip(getTaskDotStatus(task.id), getTaskAttentionState(task.id), task.id)}${tone()?.detail ? `: ${tone()?.detail}` : ''}`}
                         data-urgent={tone()?.urgent ? '' : undefined}
