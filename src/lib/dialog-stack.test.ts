@@ -40,6 +40,20 @@ describe('dialog-stack', () => {
     expect(isTopmost('c')).toBe(true);
   });
 
+  it('skips a hidden dialog and gives it its rank back when shown again', () => {
+    let backgrounded = false;
+    const hidden = () => backgrounded;
+    pushDialog('task-a-finish', hidden);
+    pushDialog('task-a-confirm', hidden);
+    backgrounded = true;
+    expect(topDialog()).toBe(null);
+    pushDialog('task-b-close');
+    expect(topDialog()).toBe('task-b-close');
+    popDialog('task-b-close');
+    backgrounded = false;
+    expect(topDialog()).toBe('task-a-confirm');
+  });
+
   it('pushing the same id twice does not double it', () => {
     pushDialog('a');
     pushDialog('a');

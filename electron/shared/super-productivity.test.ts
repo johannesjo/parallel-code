@@ -6,7 +6,12 @@ import {
   decideSpFocusAction,
   parseParallelCodeUrl,
   resolveSpTitleSync,
+  shouldLeaveSpToday,
+  shouldPlanSpForToday,
+  spTodayStr,
   SP_MAX_TITLE_LENGTH,
+  toLocalDayStr,
+  toSpGroupTitle,
   toSpTitle,
   type SpTaskSummary,
 } from './super-productivity.js';
@@ -21,7 +26,7 @@ describe('decideSpFocusAction', () => {
   it('tracks when nothing is being tracked', () => {
     expect(
       decideSpFocusAction({
-        tracking: { current: null, isBreak: false },
+        tracking: { current: null, isBreak: false, otherDevice: null },
         ownSpTaskId: 'own',
         ownSpTaskIsDone: false,
         linkedSpTaskIds: linked,
@@ -32,7 +37,7 @@ describe('decideSpFocusAction', () => {
   it('tracks a not-yet-linked task (it will be created) when nothing is tracked', () => {
     expect(
       decideSpFocusAction({
-        tracking: { current: null, isBreak: false },
+        tracking: { current: null, isBreak: false, otherDevice: null },
         ownSpTaskId: null,
         ownSpTaskIsDone: false,
         linkedSpTaskIds: linked,
@@ -43,7 +48,7 @@ describe('decideSpFocusAction', () => {
   it('switches away from another Parallel Code task', () => {
     expect(
       decideSpFocusAction({
-        tracking: { current: spTask('other-pc'), isBreak: false },
+        tracking: { current: spTask('other-pc'), isBreak: false, otherDevice: null },
         ownSpTaskId: 'own',
         ownSpTaskIsDone: false,
         linkedSpTaskIds: linked,
@@ -54,7 +59,11 @@ describe('decideSpFocusAction', () => {
   it('treats a subtask of a linked task as Parallel Code work', () => {
     expect(
       decideSpFocusAction({
-        tracking: { current: spTask('sub', { parentId: 'other-pc' }), isBreak: false },
+        tracking: {
+          current: spTask('sub', { parentId: 'other-pc' }),
+          isBreak: false,
+          otherDevice: null,
+        },
         ownSpTaskId: 'own',
         ownSpTaskIsDone: false,
         linkedSpTaskIds: linked,
@@ -66,7 +75,7 @@ describe('decideSpFocusAction', () => {
     for (const current of [spTask('own'), spTask('sub', { parentId: 'own' })]) {
       expect(
         decideSpFocusAction({
-          tracking: { current, isBreak: false },
+          tracking: { current, isBreak: false, otherDevice: null },
           ownSpTaskId: 'own',
           ownSpTaskIsDone: false,
           linkedSpTaskIds: linked,
@@ -78,7 +87,11 @@ describe('decideSpFocusAction', () => {
   it('never takes over a task that is not Parallel Code work', () => {
     expect(
       decideSpFocusAction({
-        tracking: { current: spTask('email', { title: 'Answer email' }), isBreak: false },
+        tracking: {
+          current: spTask('email', { title: 'Answer email' }),
+          isBreak: false,
+          otherDevice: null,
+        },
         ownSpTaskId: 'own',
         ownSpTaskIsDone: false,
         linkedSpTaskIds: linked,
@@ -89,7 +102,40 @@ describe('decideSpFocusAction', () => {
   it('asks instead of starting during a break', () => {
     expect(
       decideSpFocusAction({
-        tracking: { current: null, isBreak: true },
+        tracking: { current: null, isBreak: true, otherDevice: null },
+        ownSpTaskId: 'own',
+        ownSpTaskIsDone: false,
+        linkedSpTaskIds: linked,
+      }),
+    ).toEqual({ kind: 'banner', reason: 'break' });
+  });
+
+  it('asks instead of taking over tracking on another device', () => {
+    expect(
+      decideSpFocusAction({
+        tracking: { current: null, isBreak: false, otherDevice: 'Android' },
+        ownSpTaskId: 'own',
+        ownSpTaskIsDone: false,
+        linkedSpTaskIds: linked,
+      }),
+    ).toEqual({ kind: 'banner', reason: 'other_device', trackingTitle: 'Android' });
+  });
+
+  it('leaves its own task alone even while another device tracks', () => {
+    expect(
+      decideSpFocusAction({
+        tracking: { current: spTask('own'), isBreak: false, otherDevice: 'Android' },
+        ownSpTaskId: 'own',
+        ownSpTaskIsDone: false,
+        linkedSpTaskIds: linked,
+      }),
+    ).toEqual({ kind: 'none' });
+  });
+
+  it('reports a break before another device', () => {
+    expect(
+      decideSpFocusAction({
+        tracking: { current: null, isBreak: true, otherDevice: 'Android' },
         ownSpTaskId: 'own',
         ownSpTaskIsDone: false,
         linkedSpTaskIds: linked,
@@ -100,7 +146,7 @@ describe('decideSpFocusAction', () => {
   it('asks instead of starting a duplicate when the linked task is gone', () => {
     expect(
       decideSpFocusAction({
-        tracking: { current: null, isBreak: false },
+        tracking: { current: null, isBreak: false, otherDevice: null },
         ownSpTaskId: null,
         ownSpTaskIsDone: false,
         ownSpTaskMissing: true,
@@ -112,7 +158,7 @@ describe('decideSpFocusAction', () => {
   it('asks instead of reopening a task completed in Super Productivity', () => {
     expect(
       decideSpFocusAction({
-        tracking: { current: null, isBreak: false },
+        tracking: { current: null, isBreak: false, otherDevice: null },
         ownSpTaskId: 'own',
         ownSpTaskIsDone: true,
         linkedSpTaskIds: linked,
@@ -238,5 +284,62 @@ describe('toSpTitle', () => {
     const title = toSpTitle('x'.repeat(SP_MAX_TITLE_LENGTH + 20));
     expect(title).toHaveLength(SP_MAX_TITLE_LENGTH);
     expect(title.endsWith('…')).toBe(true);
+  });
+});
+
+describe('shouldLeaveSpToday', () => {
+  const today = '2026-11-11';
+  it('takes tasks planned for today or an earlier day off Today', () => {
+    expect(shouldLeaveSpToday({ dueDay: today }, today)).toBe(true);
+    expect(shouldLeaveSpToday({ dueDay: '2026-11-09' }, today)).toBe(true);
+  });
+  it('keeps tasks planned for a later day, for a time, done, or not planned', () => {
+    expect(shouldLeaveSpToday({ dueDay: '2026-11-12' }, today)).toBe(false);
+    expect(shouldLeaveSpToday({ dueWithTime: 1, dueDay: null }, today)).toBe(false);
+    expect(shouldLeaveSpToday({ dueDay: today, isDone: true }, today)).toBe(false);
+    expect(shouldLeaveSpToday({ dueDay: null }, today)).toBe(false);
+    expect(shouldLeaveSpToday({}, today)).toBe(false);
+  });
+});
+
+describe('toLocalDayStr', () => {
+  it('formats the local calendar day', () => {
+    expect(toLocalDayStr(new Date(2026, 0, 5, 23, 59))).toBe('2026-01-05');
+  });
+});
+
+describe('shouldPlanSpForToday', () => {
+  const today = '2026-11-11';
+  it('plans an open task that is not planned for today', () => {
+    expect(shouldPlanSpForToday({ dueDay: null }, today)).toBe(true);
+    expect(shouldPlanSpForToday({ dueDay: '2026-11-10' }, today)).toBe(true);
+    expect(shouldPlanSpForToday({ dueDay: '2026-11-12' }, today)).toBe(true);
+  });
+  it('only plans an unplanned task when asked to', () => {
+    expect(shouldPlanSpForToday({ dueDay: null }, today, true)).toBe(true);
+    expect(shouldPlanSpForToday({ dueDay: '2026-11-20' }, today, true)).toBe(false);
+  });
+  it('leaves tasks planned for today, for a time, or done', () => {
+    expect(shouldPlanSpForToday({ dueDay: today }, today)).toBe(false);
+    expect(shouldPlanSpForToday({ dueWithTime: 1 }, today)).toBe(false);
+    expect(shouldPlanSpForToday({ isDone: true }, today)).toBe(false);
+  });
+});
+
+describe('toSpGroupTitle', () => {
+  it('names the group after the project', () => {
+    expect(toSpGroupTitle(' web ')).toBe('web');
+  });
+});
+
+describe('spTodayStr', () => {
+  const now = new Date(2026, 10, 12, 1);
+  it("prefers Super Productivity's logical day", () => {
+    expect(spTodayStr({ todayStr: '2026-11-11' }, now)).toBe('2026-11-11');
+  });
+  it('falls back to the local date', () => {
+    expect(spTodayStr({}, now)).toBe('2026-11-12');
+    expect(spTodayStr({ todayStr: 'nope' }, now)).toBe('2026-11-12');
+    expect(spTodayStr(null, now)).toBe('2026-11-12');
   });
 });

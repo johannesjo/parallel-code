@@ -1,5 +1,12 @@
 import { Show, batch, createEffect, createSignal, onCleanup, onMount } from 'solid-js';
-import { reconcile } from 'solid-js/store';
+import {
+  applyChatStatePatch,
+  isChatStatePatch,
+  type ChatStateMessage,
+} from '../../electron/shared/chat-patch';
+import { frontDeskFor } from '../store/project-chat-models';
+import { isKanbanAgentTaskId } from '../documents/task-id';
+import { reconcile, unwrap } from 'solid-js/store';
 import { Channel, invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import {
@@ -7,11 +14,14 @@ import {
   type ChatPermissionMode,
 } from '../../electron/shared/agent-chat-types';
 import { store, setStore } from '../store/core';
+import { noteAgentPrUrl } from '../store/printed-pr-links';
 import { agentChatProvider } from '../store/agent-chat';
 import { saveState } from '../store/persistence';
+import { rememberFromPrompt } from '../store/memory';
 import {
   sendPrompt,
   setTaskPromptDraft,
+  setTaskPromptDraftActive,
   clearPrefillPrompt,
   clearInitialPrompt,
 } from '../store/tasks';
@@ -20,11 +30,27 @@ import { registerFocusFn, unregisterFocusFn, setTaskFocusedPanel } from '../stor
 import type { Task } from '../store/types';
 import { isLandedTaskState } from '../store/landing';
 import { openFileInEditor, revealItemInDir } from '../lib/shell';
+import { terminalLinkFilePath, terminalLinkLine } from '../lib/terminalLinks';
 import { openCanvasDocument } from '../store/canvas';
 import { isMarkdownPath } from '../lib/canvas-tabs';
+import { isImagePath } from '../../electron/shared/image-file';
 import { ChatView, type ChatActions, type ChatProps } from './chat/ChatView';
+import { chatThreadsIn } from './agent-chat-threads';
 import { SyncIcon } from './icons';
+import { createImageViewer } from './ImageViewer';
+import type { ChangedFile } from '../ipc/types';
+import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
 import './AgentChatView.css';
+
+// Reopening a pane reattaches to its agent, including a first prompt still in flight.
+const initialPromptReceipts = new Map<string, Promise<void>>();
+
+// Project chat plans and delegates rather than editing code itself, so the
+// generic "describe a change" invitation would point people the wrong way.
+const PROJECT_CHAT_EMPTY = {
+  title: 'What should this project do next?',
+  text: 'Describe a goal to plan it on the board, ask it to start tasks, or ask how running tasks are going.',
+};
 
 export function AgentChatView(props: {
   task: Task;
@@ -32,7 +58,7 @@ export function AgentChatView(props: {
   /** Every tiled task keeps its chat mounted, so only the focused pane may take focus. */
   active: boolean;
   onReady?: (focus: () => void) => void;
-  onReview?: (path?: string) => void;
+  onReview?: (path?: string, line?: number) => void;
   onOpenTour?: () => void;
 }) {
   const provider = () => agentChatProvider(props.agentId);
@@ -47,11 +73,17 @@ export function AgentChatView(props: {
   let actions: ChatActions | undefined;
   let root: HTMLDivElement | undefined;
   let disposed = false;
-  const [connecting, setConnecting] = createSignal(false);
-  const channel = new Channel<AgentChatState>();
-  channel.onmessage = (next) => {
+  const [connecting, setConnecting] = createSignal<'starting' | 'sending-initial'>();
+  const channel = new Channel<ChatStateMessage>();
+  channel.onmessage = (message) => {
     if (disposed || !store.agents[props.agentId]) return;
+    const next = isChatStatePatch(message)
+      ? applyChatStatePatch(unwrap(store.agents[props.agentId]?.chatState), message)
+      : message;
+    // A patch on a state this view no longer has: the backend's next full state repairs it.
+    if (!next) return;
     batch(() => {
+      if (next.printedPrUrl) noteAgentPrUrl(props.agentId, props.task.id, next.printedPrUrl);
       // A `!` command starts a conversation as surely as a message does.
       const firstPrompt = next.items.find((item) => item.kind === 'user' || item.kind === 'shell');
       if (
@@ -98,7 +130,7 @@ export function AgentChatView(props: {
       )
     )
       return;
-    setConnecting(true);
+    setConnecting('starting');
     setError('');
     try {
       if (fresh) {
@@ -113,6 +145,8 @@ export function AgentChatView(props: {
       }
       const agent = store.agents[props.agentId];
       if (!agent) return;
+      // Project chat's front desk; other chats keep starting on the CLI's own model.
+      const frontDesk = frontDeskFor(props.task, agent.def);
       const result = await invoke<{ canvasTools?: boolean } | undefined>(IPC.AgentChat, {
         action: 'start',
         provider: provider(),
@@ -125,6 +159,8 @@ export function AgentChatView(props: {
         threadId: props.task[sessionKey()],
         skipPermissions: props.task.skipPermissions,
         permissionMode: props.task.chatPermissionMode,
+        model: frontDesk?.model || undefined,
+        effort: frontDesk?.effort || undefined,
         channelId: channel.id,
       });
       if (disposed || !store.agents[props.agentId]) return;
@@ -133,11 +169,19 @@ export function AgentChatView(props: {
       // Start the chat before sending so the backend has a session to receive it.
       const initialPrompt = !fresh ? props.task.initialPrompt : undefined;
       const draft = props.task.promptDraft?.trim();
-      if (initialPrompt && (!draft || draft === initialPrompt.trim())) {
+      const agentId = props.agentId;
+      let receipt = initialPromptReceipts.get(agentId);
+      if (initialPrompt && (receipt || !draft || draft === initialPrompt.trim())) {
+        setConnecting('sending-initial');
         try {
-          await sendPrompt(props.task.id, props.agentId, initialPrompt);
-          if (!disposed && props.task.promptDraft?.trim() === initialPrompt.trim())
-            setTaskPromptDraft(props.task.id, '');
+          if (!receipt) {
+            if (draft) setTaskPromptDraft(props.task.id, '');
+            receipt = sendPrompt(props.task.id, agentId, initialPrompt).finally(() => {
+              initialPromptReceipts.delete(agentId);
+            });
+            initialPromptReceipts.set(agentId, receipt);
+          }
+          await receipt;
         } catch (error) {
           // Keep the queue for a manual reconnect, and surface the text in an
           // empty composer so a failed first send can also be retried by hand.
@@ -149,7 +193,7 @@ export function AgentChatView(props: {
     } catch (error) {
       if (!disposed) setError(String(error));
     } finally {
-      setConnecting(false);
+      setConnecting(undefined);
     }
   }
   async function selectPermissionMode(mode: ChatPermissionMode) {
@@ -171,10 +215,26 @@ export function AgentChatView(props: {
   async function runShell(command: string) {
     await invoke(IPC.AgentChat, { action: 'shell', agentId: props.agentId, command });
   }
-  const relativePath = (path: string) =>
-    path.startsWith(`${props.task.worktreePath}/`)
-      ? path.slice(props.task.worktreePath.length + 1)
-      : path;
+  const windowsWorktree = () => /^(?:[a-z]:[\\/]|\\\\)/i.test(props.task.worktreePath);
+  function relativePath(path: string): string {
+    const root = props.task.worktreePath;
+    if (windowsWorktree()) {
+      const normalized = path.replaceAll('\\', '/');
+      const prefix = root.replaceAll('\\', '/').replace(/\/$/, '') + '/';
+      return normalized.toLowerCase().startsWith(prefix.toLowerCase())
+        ? normalized.slice(prefix.length)
+        : normalized;
+    }
+    const prefix = root.endsWith('/') ? root : root + '/';
+    return path.startsWith(prefix) ? path.slice(prefix.length) : path;
+  }
+  let fileOpenRequest = 0;
+  const imageViewer = createImageViewer();
+  /** Main expands ~/ and checks the path; the viewer shows why one is refused. */
+  const imageFilePath = (path: string, absolute: boolean) =>
+    absolute || path.startsWith('~/')
+      ? path
+      : `${props.task.worktreePath.replace(/[\\/]$/, '')}/${path}`;
   function reviewFile(path?: string) {
     props.onReview?.(path ? relativePath(path) : undefined);
   }
@@ -197,14 +257,13 @@ export function AgentChatView(props: {
       const path = window.electron.getPathForFile?.(file) ?? '';
       return path ? relativePath(path) : undefined;
     },
-    onOpenFile: (path) => {
-      // The shell opens files, so remove agent citation locations before routing.
-      const relative = relativePath(path.replace(/:\d+(?::\d+)?$/, '')).replace(/^\.\//, '');
-      if (
-        isMarkdownPath(relative) &&
-        !relative.startsWith('/') &&
-        !relative.split('/').includes('..')
-      ) {
+    onOpenFile: async (path) => {
+      const request = ++fileOpenRequest;
+      const relative = relativePath(terminalLinkFilePath(path)).replace(/^\.\//, '');
+      const line = terminalLinkLine(path);
+      const editorCommand = store.editorCommand.trim();
+      const absolute = /^(?:\/|[a-z]:[\\/])/i.test(relative);
+      if (isMarkdownPath(relative) && !absolute && !relative.split('/').includes('..')) {
         const taskId = props.task.id;
         openCanvasDocument(taskId, relative);
         // The enclosing agent pane selects itself as this click bubbles. Reveal
@@ -213,14 +272,43 @@ export function AgentChatView(props: {
           if (!disposed && store.activeTaskId === taskId) setTaskFocusedPanel(taskId, 'canvas');
         });
       }
+      // Showing an image runs nothing, so one outside the worktree may open too.
+      else if (isImagePath(relative)) {
+        imageViewer.show(imageFilePath(relative, absolute));
+      }
       // Outside the worktree (a dropped download, say) the editor channel refuses the
       // path, and opening it with its default app would run whatever an agent cites.
-      else if (relative.startsWith('/'))
-        void revealItemInDir(relative).catch((error) => setError(String(error)));
-      else
-        void openFileInEditor(props.task.worktreePath, relative).catch((error) =>
-          setError(String(error)),
+      else if (absolute) {
+        await revealItemInDir(relative).catch((error) => setError(String(error)));
+      } else {
+        if (
+          line &&
+          !editorCommand &&
+          props.onReview &&
+          !isLandedTaskState(props.task.landingState)
+        ) {
+          // A citation refers to the worktree even while the changes panel shows an older commit.
+          const files = await invoke<ChangedFile[]>(IPC.GetChangedFiles, {
+            worktreePath: props.task.worktreePath,
+            baseBranch: getTaskDiffBaseBranch(props.task.gitIsolation, props.task.baseBranch),
+          }).catch(() => []);
+          if (disposed || request !== fileOpenRequest) return;
+          const current = files.filter((file) => file.status !== 'D');
+          let match = current.find((file) => file.path === relative);
+          if (!match && windowsWorktree()) {
+            const folded = relative.toLowerCase();
+            const candidates = current.filter((file) => file.path.toLowerCase() === folded);
+            if (candidates.length === 1) match = candidates[0];
+          }
+          if (match) {
+            props.onReview(match.path, line);
+            return;
+          }
+        }
+        await openFileInEditor(props.task.worktreePath, relative, { line, editorCommand }).catch(
+          (error) => setError(String(error)),
         );
+      }
     },
     onSelectModel: (model, reasoningEffort) =>
       invoke(IPC.AgentChat, {
@@ -234,7 +322,8 @@ export function AgentChatView(props: {
     onSend: async (text, images) => {
       await sendPrompt(props.task.id, props.agentId, text, { images });
       if (props.task.initialPrompt) clearInitialPrompt(props.task.id);
-      if (props.task.promptDraft?.trim() === text) setTaskPromptDraft(props.task.id, '');
+      // Sent by hand from the composer: "remember that…" also saves a note.
+      void rememberFromPrompt(props.task.id, text);
     },
     onStop: () => invoke(IPC.AgentChat, { action: 'interrupt', agentId: props.agentId }),
     onRespond: (request, decision, answers) =>
@@ -300,6 +389,9 @@ export function AgentChatView(props: {
     if (prefill !== undefined) {
       setTaskPromptDraft(props.task.id, prefill);
       clearPrefillPrompt(props.task.id);
+      // Only the terminal prompt input clears this flag, so the chat must not keep it:
+      // left set, it holds back staged notifications and shows "waiting for your draft".
+      setTaskPromptDraftActive(props.task.id, false);
     }
   });
   return (
@@ -313,20 +405,28 @@ export function AgentChatView(props: {
             <ChatView
               {...callbacks}
               hideToolbar
+              empty={isKanbanAgentTaskId(props.task.id) ? PROJECT_CHAT_EMPTY : undefined}
               onNewChat={() => void connect(true)}
               history={history()}
               onReview={props.onReview ? reviewFile : undefined}
               // The published tour is runtime state; after a restart there is none to open.
               onOpenTour={props.task.agentTour ? props.onOpenTour : undefined}
+              threadsIn={(items) => chatThreadsIn(props.task.id, items)}
+              // Project chat's own tool calls are bookkeeping; its tasks do the work.
+              quiet={isKanbanAgentTaskId(props.task.id)}
               permissionMode={current().permissionMode ?? props.task.chatPermissionMode}
               permissionsDisabled={props.task.skipPermissions}
               onPermissionMode={provider() === 'claude' ? selectPermissionMode : undefined}
-              onShell={provider() === 'claude' ? runShell : undefined}
+              onShell={runShell}
               agentName={agentName()}
               state={current()}
               memoryScope={props.task}
               draft={props.task.promptDraft ?? ''}
-              disabled={connecting() || isLandedTaskState(props.task.landingState)}
+              disabled={
+                connecting() === 'starting' ||
+                (connecting() === 'sending-initial' && current().status !== 'working') ||
+                isLandedTaskState(props.task.landingState)
+              }
               // Only a focused panel with something to answer may take the keyboard;
               // every tiled task keeps its chat mounted.
               active={current().requests.length > 0 && props.active}
@@ -338,7 +438,7 @@ export function AgentChatView(props: {
         <div role="alert" class="codex-chat-error">
           {error() || state()?.error || 'Disconnected.'}
           <Show when={error() || state()?.status === 'closed'}>
-            <button class="btn-with-icon" disabled={connecting()} onClick={() => void connect()}>
+            <button class="btn-with-icon" disabled={!!connecting()} onClick={() => void connect()}>
               <SyncIcon size={12} />
               Reconnect
             </button>
@@ -346,6 +446,7 @@ export function AgentChatView(props: {
           </Show>
         </div>
       </Show>
+      {imageViewer.view()}
     </div>
   );
 }

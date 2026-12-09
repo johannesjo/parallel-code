@@ -1,13 +1,15 @@
 #!/bin/sh
-commit_msg=$(cat "$1")
+# Only the subject counts: the first line that is not blank or a comment git
+# left for the editor. Matching any line would let a body line pass for it.
+subject=$(grep -v '^#' "$1" | sed -n '/[^[:space:]]/{p;q;}')
 
-# Allow merge commits, revert commits, and fixup/squash commits
-if echo "$commit_msg" | grep -qE "^(Merge|Revert|fixup!|squash!)"; then
+# Allow merge commits, revert commits, and fixup/squash/amend commits
+if echo "$subject" | grep -qE "^(Merge|Revert|fixup!|squash!|amend!)"; then
   exit 0
 fi
 
-# Enforce conventional commit format: type(scope): message
-if ! echo "$commit_msg" | grep -qE "^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\(.+\))?: .{1,}"; then
+# Enforce conventional commit format: type(scope): message, with `!` for a breaking change
+if ! echo "$subject" | grep -qE "^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\(.+\))?!?: .+"; then
   echo ""
   echo "Invalid commit message format."
   echo "Expected: type(scope): description"

@@ -890,6 +890,25 @@
 .chat-activity-group > .chat-review {
   margin-top: 6px;
 }
+/* A task the agent started: plain like other routine links, unless it waits for the user. */
+.chat-thread {
+  display: flex;
+  gap: 4px;
+  max-width: 100%;
+  text-align: left;
+}
+.chat-thread-name {
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-thread-status {
+  flex: none;
+}
+.chat-thread[data-urgent] .chat-thread-status {
+  color: var(--warning);
+}
 .chat-file {
   display: flex;
   gap: 8px;
@@ -906,20 +925,48 @@
 }
 .chat-plan {
   font-size: 12px;
-  margin-bottom: 6px;
-  max-height: 22cqh;
-  overflow: auto;
 }
 .chat-plan summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding-inline: 4px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
+}
+.chat-plan summary:hover {
+  background: var(--chat-surface);
+}
+.chat-plan summary > svg,
+.chat-plan-count {
+  flex: none;
   color: var(--fg-muted);
 }
+.chat-plan[open] summary > svg {
+  transform: rotate(90deg);
+}
+.chat-plan-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-plan-count {
+  font-variant-numeric: tabular-nums;
+}
 .chat-plan ol {
+  max-height: 22cqh;
+  overflow-y: auto;
   list-style: none;
-  margin: 8px 0;
-  padding: 0;
+  margin: 0 0 4px;
+  padding: 0 0 0 24px;
 }
 .chat-plan li {
+  display: grid;
+  grid-template-columns: 1em minmax(0, 1fr);
+  gap: 6px;
+  overflow-wrap: anywhere;
   padding: 3px 0;
 }
 .chat-plan li[data-status='completed'] {
@@ -1258,4 +1305,76 @@
 }
 .chat-shell-turn[data-status='failed'] .chat-speaker {
   color: var(--error);
+}
+
+/* A quiet conversation (Project chat): a run of tool calls is only the tasks it
+   started, then a small ⋯ that opens the calls. Nothing here asks for attention. */
+.chat-activity-quiet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.chat-activity-quiet > .chat-review {
+  margin-top: 0;
+}
+.chat-activity-quiet > details {
+  flex-basis: auto;
+}
+.chat-activity-quiet > details[open] {
+  flex-basis: 100%;
+}
+.chat-activity-working {
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.chat-activity-more {
+  display: inline-block;
+  list-style: none;
+  cursor: pointer;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  color: var(--fg-subtle);
+  letter-spacing: 1px;
+}
+.chat-activity-more::-webkit-details-marker {
+  display: none;
+}
+.chat-activity-more:hover {
+  color: var(--fg);
+  background: var(--chat-surface);
+}
+.chat-activity-quiet > details[open] > .chat-activity-more {
+  margin-bottom: 6px;
+}
+
+/* A message the app sent (task reports, a schedule, a fresh session's brief):
+   one muted line, so it reads as context rather than as something the user said. */
+.chat-app-message summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.chat-app-message summary::-webkit-details-marker {
+  display: none;
+}
+.chat-app-message summary:hover {
+  color: var(--fg);
+}
+.chat-app-message details[open] .chat-activity-chevron {
+  transform: rotate(90deg);
+}
+.chat-app-message pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-sm);
+  color: var(--fg-muted);
+  font-size: 12px;
 }

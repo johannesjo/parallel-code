@@ -122,6 +122,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it('replaces the default empty state with the one the host gives', async () => {
+  const empty = () => container.querySelector('.chat-empty')?.textContent ?? '';
+  await update({ state: { ...props.state, items: [] } });
+  expect(empty()).toContain('What would you like to work on?');
+
+  await update({ empty: { title: 'Plan the project', text: 'Describe a goal.' } });
+  expect(empty()).toBe('Plan the projectDescribe a goal.');
+});
+
 it('keeps a rejected draft in the composer and exposes its focus to the app', async () => {
   send.mockRejectedValueOnce(new Error('Agent disconnected'));
   await update();
@@ -157,16 +166,43 @@ it('empties the composer at once and shows the message as sending until the agen
   expect(container.querySelectorAll('.chat-user-message')).toHaveLength(2);
 });
 
-it('puts a failed message back without overwriting what the user typed since', async () => {
-  let reject = (_error: Error) => {};
-  send.mockImplementationOnce(() => new Promise<void>((_, fail) => (reject = fail)));
+it.each(['text', 'image'])(
+  'keeps a rejected message separate from a new %s draft',
+  async (kind) => {
+    let reject = (_error: Error) => {};
+    send.mockImplementationOnce(() => new Promise<void>((_, fail) => (reject = fail)));
+    if (kind === 'text') await drop([screenshot()]);
+    await act(() => enter());
+    expect(composer().value).toBe('');
+    if (kind === 'text') await update({ draft: 'Something newer' });
+    else await drop([screenshot()]);
+    await act(() => reject(new Error('Agent disconnected')));
+    expect(container.querySelector('.chat-user-sending')).toBeNull();
+    expect(composer().value).toBe(kind === 'text' ? 'Something newer' : '');
+    expect(container.querySelectorAll('.chat-context-chips img')).toHaveLength(
+      kind === 'text' ? 0 : 1,
+    );
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Agent disconnected');
+    expect(container.querySelector('.chat-queue')?.textContent).toContain('Keep my draft');
+    await act(() => button('Retry queued message').click());
+    expect(send).toHaveBeenLastCalledWith(
+      'Keep my draft',
+      kind === 'text' ? [expect.objectContaining({ name: 'screen.png' })] : [],
+    );
+  },
+);
+
+it('keeps the submitted message visible and its conversation open until a fresh frame arrives', async () => {
+  await update({ onNewChat: vi.fn() });
   await act(() => enter());
-  expect(composer().value).toBe('');
-  await update({ draft: 'Something newer' });
-  await act(() => reject(new Error('Agent disconnected')));
+  await act(() => button('More actions').click());
+  const newChat = () => document.querySelector<HTMLButtonElement>('[role="menuitem"]');
+  expect(newChat()?.textContent).toBe('New chat');
+  expect(newChat()?.disabled).toBe(true);
+  expect(container.querySelector('.chat-user-sending')?.textContent).toContain('Keep my draft');
+  await update({ state: { ...props.state, startedAt: 1 } });
+  expect(newChat()?.disabled).toBe(false);
   expect(container.querySelector('.chat-user-sending')).toBeNull();
-  expect(composer().value).toBe('Something newer');
-  expect(container.querySelector('[role="alert"]')?.textContent).toContain('Agent disconnected');
 });
 
 it('keeps an in-progress draft focused when a request arrives', async () => {
@@ -266,6 +302,49 @@ it('queues during execution, then sends once after the agent becomes ready', asy
   expect(send).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledWith('Keep my draft', []);
   expect(container.querySelector('.chat-queue')).toBeNull();
+});
+
+it('queues follow-ups while the agent is still acknowledging the current message', async () => {
+  let accept = () => {};
+  send.mockImplementationOnce(() => new Promise<void>((resolve) => (accept = resolve)));
+  await act(() => enter());
+  await update({ draft: 'Follow-up', state: { ...props.state, status: 'working' } });
+  await drop([screenshot()]);
+  expect(container.querySelector('.chat-context-chips')?.textContent).toContain('screen.png');
+  expect(button('Queue message').disabled).toBe(false);
+  await act(() => enter());
+  expect(composer().value).toBe('');
+  expect(container.querySelector('.chat-queue')?.textContent).toContain('Follow-up');
+  await act(() => accept());
+  expect(send).toHaveBeenCalledTimes(1);
+  await update({ state: { ...props.state, status: 'ready' } });
+  expect(send.mock.calls).toEqual([
+    ['Keep my draft', []],
+    ['Follow-up', [expect.objectContaining({ name: 'screen.png' })]],
+  ]);
+});
+
+it('waits for the next turn when a send receipt arrives before its chat frame', async () => {
+  await update({ state: { ...props.state, status: 'working', startedAt: 1 } });
+  await act(() => enter());
+  await update({ draft: 'Second follow-up' });
+  await act(() => enter());
+  await update({ state: { ...props.state, status: 'ready', error: 'Previous turn failed' } });
+  await act(() => button('Retry queued message').click());
+  expect(button('Retry queued message').disabled).toBe(true);
+  expect(send.mock.calls).toEqual([['Keep my draft', []]]);
+  await update({ draft: 'Third follow-up' });
+  await act(() => button('Queue message').click());
+  expect(send).toHaveBeenCalledTimes(1);
+  // A throttled phone frame can skip the entire working interval of a short turn.
+  await update({ state: { ...props.state, startedAt: 2, error: undefined } });
+  expect(send.mock.calls).toEqual([
+    ['Keep my draft', []],
+    ['Second follow-up', []],
+  ]);
+  await update({ state: { ...props.state, startedAt: 3 } });
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(send).toHaveBeenLastCalledWith('Third follow-up', []);
 });
 
 /** A mid-turn reader scrolled 100px into a log where the bottom is 700px down. */
@@ -482,13 +561,22 @@ it('routes markdown file links with locations without intercepting external link
         {
           id: 'links',
           kind: 'assistant',
-          text: '[Source](/worktree/src/app.ts:12:3) [Readme](README.md:12) [Relative](src/app.ts:4) [Space](docs/design%20notes.md:9) [Web](https://example.com:123) [Email](mailto:dev@example.com) [Unsafe](javascript:alert%281%29) `README.md:12`',
+          text: '[Source](/worktree/src/app.ts:12:3) [Readme](README.md:12) [Relative](src/app.ts:4) [Space](docs/design%20notes.md:9) [Lines](src/app.ts#L14-L17) [Section](docs/guide.md#setup) [Web](https://example.com:123) [Email](mailto:dev@example.com) [Unsafe](javascript:alert%281%29) `README.md:12`',
         },
       ],
     },
   });
   const links = Array.from(container.querySelectorAll('a'));
-  for (const label of ['Source', 'Readme', 'Relative', 'Space', 'Web', 'Email']) {
+  for (const label of [
+    'Source',
+    'Readme',
+    'Relative',
+    'Space',
+    'Lines',
+    'Section',
+    'Web',
+    'Email',
+  ]) {
     const link = links.find((link) => link.textContent === label);
     expect(link, label).toBeDefined();
     await act(() =>
@@ -500,6 +588,8 @@ it('routes markdown file links with locations without intercepting external link
     ['README.md:12'],
     ['src/app.ts:4'],
     ['docs/design notes.md:9'],
+    ['src/app.ts:14'],
+    ['docs/guide.md'],
   ]);
   expect(links.some((link) => link.getAttribute('href')?.startsWith('javascript:'))).toBe(false);
   expect(container.querySelector('code')?.textContent).toBe('README.md:12');
@@ -796,7 +886,7 @@ it('completes Codex skills with dollar syntax from either trigger', async () => 
   expect(send).not.toHaveBeenCalled();
   await act(() => enter());
   expect(send).toHaveBeenLastCalledWith('$review', []);
-  await update({ draft: '' });
+  await update({ state: { ...props.state, startedAt: 1 } });
   await type('$review');
   await act(() => enter());
   expect(send).toHaveBeenCalledTimes(2);
@@ -809,8 +899,8 @@ it('sends a fully typed command and leaves a dismissed or unmatched slash alone'
   expect(suggestions()[0]).toEqual({ text: '/review <pr>Review the diff', selected: true });
   await act(() => enter());
   expect(send).toHaveBeenLastCalledWith('/review', []);
+  await update({ state: { ...props.state, startedAt: 1 } });
   // A name typed in other case is corrected rather than sent as the agent might not know it.
-  await update({ draft: '' });
   await type('/Compact');
   await act(() => enter());
   expect(props.draft).toBe('/compact ');
@@ -1006,6 +1096,20 @@ it('keeps queued work when the chat view is remounted and pauses delivery', asyn
   expect(container.querySelector('.chat-queue')?.textContent).toContain('Queue paused');
 });
 
+it('removes a delivered queue entry even if the chat reopens before its receipt', async () => {
+  let accept = () => {};
+  send.mockImplementationOnce(() => new Promise<void>((resolve) => (accept = resolve)));
+  await update({ state: { ...props.state, status: 'working' } });
+  await act(() => enter());
+  await update({ state: { ...props.state, status: 'ready' } });
+  dispose?.();
+  mount();
+  expect(button('Retry queued message').disabled).toBe(true);
+  await act(() => accept());
+  expect(container.querySelector('.chat-queue')).toBeNull();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 it('retains image context when delivery fails', async () => {
   await update();
   await drop([screenshot()]);
@@ -1134,6 +1238,98 @@ it('offers a published tour beside the tool run that published it', async () => 
   expect(container.textContent).not.toContain('Open tour');
 });
 
+it('links the task a tool run started beside that run', async () => {
+  const open = vi.fn();
+  const call = {
+    id: 'c',
+    kind: 'tool' as const,
+    text: '"id": "t1"',
+    activity: {
+      type: 'tool' as const,
+      label: 'mcp__parallel-code__create_task',
+      status: 'completed' as const,
+    },
+  };
+  await update({
+    state: { ...props.state, items: [call] },
+    threadsIn: (items) =>
+      // Frames reach the view cloned, so the run is found by id.
+      items.some((item) => item.id === call.id)
+        ? [{ taskId: 't1', name: 'Fix login', status: 'Waiting for input', urgent: true, open }]
+        : [],
+  });
+  const link = button('↳ Fix login· Waiting for input');
+  expect(link.closest('details')).toBeNull();
+  expect(link.hasAttribute('data-urgent')).toBe(true);
+  await act(() => link.click());
+  expect(open).toHaveBeenCalledOnce();
+});
+
+it('shows a quiet chat only the tasks a tool run started, and its calls behind ⋯', async () => {
+  const call = (id: string, status: 'completed' | 'failed') => ({
+    id,
+    kind: 'tool' as const,
+    text: '"id": "t1"',
+    activity: { type: 'tool' as const, label: 'mcp__parallel-code__create_task', status },
+  });
+  await update({
+    quiet: true,
+    state: { ...props.state, items: [call('c', 'completed')] },
+    threadsIn: () => [
+      { taskId: 't1', name: 'Fix login', status: 'Working', urgent: false, open: vi.fn() },
+    ],
+  });
+  expect(container.querySelector('.chat-activity-summary')).toBeNull();
+  expect(button('↳ Fix login· Working').closest('details')).toBeNull();
+  const more = container.querySelector<HTMLElement>('.chat-activity-more');
+  expect(more?.getAttribute('aria-label')).toBe('Show 1 operation');
+  // A failure is not bookkeeping: the full summary comes back so it cannot be missed.
+  await update({ state: { ...props.state, items: [call('c', 'failed')] } });
+  expect(container.querySelector('.chat-activity-summary')?.textContent).toContain('1 failed');
+});
+
+it('shows task reports the app sent a quiet chat as one line', async () => {
+  const reports = {
+    id: 'r',
+    kind: 'user' as const,
+    text: 'Task reports from the app, the newest state of each task you follow.\n- “A” finished.\n- “B” failed.',
+  };
+  await update({ quiet: true, state: { ...props.state, items: [reports] } });
+  const line = container.querySelector('.chat-app-message summary');
+  expect(line?.textContent).toBe('2 task reports');
+  expect(container.querySelector('.chat-user-turn')).toBeNull();
+  await update({ quiet: false });
+  expect(container.querySelector('.chat-app-message')).toBeNull();
+});
+
+it("keeps the user's own message in a quiet chat, even when it starts like the app's", async () => {
+  const typed = {
+    id: 'u',
+    kind: 'user' as const,
+    text: 'Scheduled prompt Morning triage keeps failing',
+  };
+  await update({ quiet: true, state: { ...props.state, items: [typed] } });
+  expect(container.querySelector('.chat-app-message')).toBeNull();
+  expect(container.querySelector('.chat-user-message')?.textContent).toBe(typed.text);
+});
+
+it('says a quiet run is still working, without naming its calls', async () => {
+  const running = {
+    id: 'c',
+    kind: 'tool' as const,
+    text: '',
+    activity: {
+      type: 'tool' as const,
+      label: 'mcp__parallel-code__list_created_tasks',
+      status: 'running' as const,
+    },
+  };
+  await update({ quiet: true, state: { ...props.state, status: 'working', items: [running] } });
+  const working = container.querySelector('.chat-activity-working');
+  expect(working?.textContent).toBe('Working…');
+  expect(working?.getAttribute('title')).toBe('mcp__parallel-code__list_created_tasks');
+});
+
 it('leaves a settled, highlighted answer alone while the agent works on', async () => {
   const answer = { id: 'a', kind: 'assistant' as const, text: 'Run:\n\n```ts\nconst a = 1;\n```' };
   await update({ state: { ...props.state, items: [...props.state.items, answer] } });
@@ -1192,11 +1388,14 @@ it('puts a message that failed after the view closed back for the next view', as
   );
   dispose?.();
   await act(() => fail(new Error('Disconnected')));
-  expect(props.draft).toBe('Keep my draft');
   mount();
   await settle();
-  expect(composer().value).toBe('Keep my draft');
-  expect(container.querySelector('.chat-context-chips')?.textContent).toContain('screen.png');
+  expect(composer().value).toBe('');
+  expect(container.querySelector('.chat-queue')?.textContent).toContain('Keep my draft');
+  await act(() => button('Retry queued message').click());
+  expect(send).toHaveBeenLastCalledWith('Keep my draft', [
+    expect.objectContaining({ name: 'screen.png' }),
+  ]);
 });
 
 it('keeps the chosen model selected when the model list grows in place', async () => {

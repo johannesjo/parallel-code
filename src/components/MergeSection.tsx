@@ -102,6 +102,27 @@ export function MergeBlockers(props: MergeSectionProps & { showBaseSync: boolean
           </Show>
         </div>
       </Show>
+      <Show when={props.state.alreadyLanded() || props.state.nothingToMerge()}>
+        <div
+          role="status"
+          style={{
+            // Nothing needs attention: the work is in, closing the task is all that is left.
+            padding: '8px 12px',
+            'border-radius': 'var(--radius-md)',
+            border: `1px solid ${theme.border}`,
+            'margin-bottom': '12px',
+            'font-size': '13px',
+          }}
+        >
+          <Show
+            when={props.state.alreadyLanded()}
+            fallback="This branch has no commits ahead of its base and no uncommitted changes."
+          >
+            Already in {props.state.baseBranchName()}: every commit on this branch is there, so
+            nothing is left to merge.
+          </Show>
+        </div>
+      </Show>
       <Show when={props.state.worktreeStatus()?.has_uncommitted_changes}>
         <div
           style={{
@@ -113,7 +134,14 @@ export function MergeBlockers(props: MergeSectionProps & { showBaseSync: boolean
           Uncommitted changes in the worktree are not part of this merge.
         </div>
       </Show>
-      <Show when={props.state.targetUncommitted()}>
+      {/* No merge runs once the branch has landed or holds nothing, so the base checkout's changes do not matter. */}
+      <Show
+        when={
+          !props.state.alreadyLanded() &&
+          !props.state.nothingToMerge() &&
+          props.state.targetUncommitted()
+        }
+      >
         {(target) => (
           <div
             data-testid="target-uncommitted"
@@ -139,7 +167,12 @@ export function MergeBlockers(props: MergeSectionProps & { showBaseSync: boolean
           </div>
         )}
       </Show>
-      <Show when={!props.state.worktreeStatus.loading && !props.state.hasCommittedChangesToMerge()}>
+      <Show
+        when={
+          props.state.worktreeStatus()?.has_uncommitted_changes &&
+          !props.state.hasCommittedChangesToMerge()
+        }
+      >
         <div
           style={{
             ...bannerStyle(theme.warning),
@@ -153,7 +186,15 @@ export function MergeBlockers(props: MergeSectionProps & { showBaseSync: boolean
       </Show>
       {/* Before the conflict banner: it explains conflicts that banner lists. */}
       <BaseUpstreamNotice task={props.task} state={props.state} />
-      <Show when={props.showBaseSync}>
+      {/* Bringing the base in does nothing for finishing when no merge will run. */}
+      <Show
+        when={
+          props.showBaseSync &&
+          !props.state.alreadyLanded() &&
+          // Shown while the worktree status loads, so it does not pop in afterwards.
+          (props.state.worktreeStatus.loading || props.state.hasCommittedChangesToMerge())
+        }
+      >
         <MergeConflictBanner task={props.task} state={props.state} onDone={props.onDone} />
       </Show>
       {/* Outside the conflict banner: that one hides once the base is in. */}
@@ -205,7 +246,7 @@ export function MergeChanges(props: MergeSectionProps) {
             branchName={props.task.branchName}
             isActive={props.open}
             onFileClick={props.onDiffFileClick}
-            baseBranch={props.task.baseBranch}
+            baseBranch={props.state.targetBranch()}
             coverageReportPath={getProject(props.task.projectId)?.coverageReportPath}
             onCoverageComparisonChange={props.state.setCoverageComparison}
           />
@@ -262,7 +303,23 @@ export function MergeOptions(props: Pick<MergeSectionProps, 'task' | 'state'>) {
           />
           Squash commits
         </label>
+        <Show when={props.state.basedOnParent()}>
+          <label style={optionStyle}>
+            <input
+              type="checkbox"
+              checked={props.state.mergeIntoMain()}
+              onChange={(e) => void props.state.setMergeIntoMain(e.currentTarget.checked)}
+              style={{ cursor: 'pointer' }}
+            />
+            Merge into the main branch instead
+          </label>
+        </Show>
       </div>
+      <Show when={props.state.mergeIntoMain()}>
+        <p style={{ 'font-size': '12px', color: theme.fgMuted, margin: '6px 0 0' }}>
+          Also brings the parent task's commits from before this sub-task started.
+        </p>
+      </Show>
       <Show when={!props.task.externalWorktree && props.state.requiresSeparateClose()}>
         <p style={{ 'font-size': '12px', color: theme.fgMuted, margin: '6px 0 0' }}>
           Merge first, then close this task to detach its children safely.

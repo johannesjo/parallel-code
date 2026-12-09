@@ -15,6 +15,8 @@ interface MenuEntry {
   group?: string;
   /** Makes the entry one of a set of choices; the chosen one shows a check. */
   checked?: boolean;
+  /** With `checked`: an on/off choice of its own, a checkbox, not one of a set. */
+  toggle?: boolean;
 }
 
 export type MenuAction = MenuEntry & { run: () => void; children?: never };
@@ -38,7 +40,13 @@ function MenuButtons(props: {
           </Show>
           <button
             type="button"
-            role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+            role={
+              item.checked === undefined
+                ? 'menuitem'
+                : item.toggle
+                  ? 'menuitemcheckbox'
+                  : 'menuitemradio'
+            }
             aria-checked={item.checked}
             title={item.title}
             disabled={item.disabled}
@@ -87,6 +95,7 @@ function MenuList(props: {
   position: BelowAnchor;
   label: string;
   onClose: () => void;
+  layer?: string;
 }) {
   let menu: HTMLDivElement | undefined;
   let submenu: HTMLDivElement | undefined;
@@ -193,7 +202,11 @@ function MenuList(props: {
   });
   return (
     <Portal>
-      <div class="chat-menu-backdrop" onClick={() => props.onClose()}>
+      <div
+        class="chat-menu-backdrop"
+        style={{ 'z-index': props.layer }}
+        onClick={() => props.onClose()}
+      >
         <div
           ref={menu}
           class="chat-menu"
@@ -270,6 +283,8 @@ export function MoreMenu(props: {
   /** Show only the icon; the label becomes the button's tooltip and name. */
   iconOnly?: boolean;
   class?: string;
+  /** The stacking layer the open menu takes, for a trigger in a dialog raised above menus. */
+  layer?: string;
 }) {
   let button: HTMLButtonElement | undefined;
   const [open, setOpen] = createSignal(false);
@@ -309,6 +324,7 @@ export function MoreMenu(props: {
           position={position()}
           label={props.label ?? 'More actions'}
           onClose={() => setOpen(false)}
+          layer={props.layer}
         />
       </Show>
     </>

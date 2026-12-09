@@ -14,12 +14,16 @@ import {
   getTaskAttentionState,
   getTaskOpenQuestion,
   getAgentOutputTail,
+  taskPrBoardStatus,
   stripAnsi,
 } from './taskStatus';
 import { taskUsesAgentChat } from './agent-chat';
-import { getPrChecks, prBoardStatus } from './pr-checks-state';
-import { taskPrUrl } from './pr-checks';
+import { isAgentSuspended } from './agent-suspend';
+import { getPrChecks } from './pr-checks-state';
+import { hasOpenTaskPr } from './pr-babysit';
+import { taskLeadPr, taskLinkedPrUrl } from './task-prs';
 import { fireAndForget } from '../lib/ipc';
+import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { boardLaneOf } from '../components/task-board-lanes';
 import { IPC } from '../../electron/ipc/channels';
 import type {
@@ -65,22 +69,29 @@ export function remoteChatPreview(state: AgentChatState | undefined): string {
   return (reply?.text.trim().split('\n').at(-1) ?? '').trim().slice(0, 300);
 }
 
-/** A merged PR no longer gates anything, and 'none' means GitHub reported no checks. */
-function remoteCiStatus(taskId: string): RemoteCiStatus | undefined {
-  const checks = getPrChecks(taskId);
+/** A merged PR no longer gates anything, and 'none' means GitHub reported no checks.
+ *  The phone reads success as "Ready to merge", so green CI that GitHub would not
+ *  merge yet is left out; the PR row names what holds it back. */
+function remoteCiStatus(task: Task): RemoteCiStatus | undefined {
+  const lead = taskLeadPr(task);
+  const checks = lead && getPrChecks(lead.watchId);
   if (!checks || checks.merged || checks.overall === 'none') return undefined;
+  if (checks.overall === 'success' && taskPrBoardStatus(task.id, lead.watchId)?.kind !== 'ready')
+    return undefined;
   return checks.overall;
 }
 
 /** The board card's PR row: the PR, the checks' status line, and whether babysitting is on. */
 function remotePr(task: Task): RemoteTaskPr | undefined {
-  const url = taskPrUrl(task);
+  const url = taskLinkedPrUrl(task);
   if (!url) return undefined;
-  const status = prBoardStatus(getPrChecks(task.id));
+  const lead = taskLeadPr(task);
+  const status = lead && taskPrBoardStatus(task.id, lead.watchId);
   return {
     url,
     ...(status && { label: status.label, kind: status.kind }),
-    ...(task.prBabysit && { babysit: true }),
+    // Babysit outlives a closed PR while the task's other PRs are not all known.
+    ...(task.prBabysit && hasOpenTaskPr(task.id) && { babysit: true }),
   };
 }
 
@@ -114,9 +125,11 @@ export function startRemoteStatusSync(): () => void {
           | 'lastLine'
           | 'taskName'
           | 'collapsed'
+          | 'suspended'
           | 'ci'
           | 'lane'
           | 'pr'
+          | 'waiting'
         >
       > = {};
       for (const taskId of [...store.taskOrder, ...store.collapsedTaskOrder]) {
@@ -134,7 +147,8 @@ export function startRemoteStatusSync(): () => void {
         contexts[taskId] = {
           taskName: task.name,
           collapsed: Boolean(task.collapsed),
-          ci: remoteCiStatus(taskId),
+          suspended: isAgentSuspended(agent),
+          ci: remoteCiStatus(task),
           lane: boardLaneOf(task),
           projectName: project?.name ?? '',
           projectColor: project?.color ?? '',
@@ -151,6 +165,32 @@ export function startRemoteStatusSync(): () => void {
             : agentId
               ? remoteOutputPreview(getAgentOutputTail(agentId))
               : '',
+        };
+      }
+
+      // Each project's Project chat, which phones pin above the tasks. It is not
+      // on the board, so it has no lane; it is listed while its task exists,
+      // running or not, since a message to it waits until it runs.
+      for (const project of store.projects) {
+        if (project.kind === 'document') continue;
+        const chatId = kanbanAgentTaskId(project.id);
+        const chat = store.tasks[chatId];
+        if (!chat) continue;
+        statuses[chatId] = getTaskOpenQuestion(chatId)
+          ? 'needs_input'
+          : getTaskAttentionState(chatId);
+        const agentId = chat.agentIds[0];
+        const agent = agentId ? store.agents[agentId] : undefined;
+        const waiting = project.projectChatOutbox?.length ?? 0;
+        contexts[chatId] = {
+          taskName: 'Project chat',
+          projectName: project.name,
+          projectColor: project.color ?? '',
+          projectIcon: project.icon ?? '',
+          agentName: agent?.def.name ?? '',
+          suspended: isAgentSuspended(agent),
+          lastLine: agentId ? remoteOutputPreview(getAgentOutputTail(agentId)) : '',
+          ...(waiting > 0 && { waiting }),
         };
       }
 

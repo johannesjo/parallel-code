@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { checkMergeStatus } from './git.js';
+import { join, resolve } from 'node:path';
+import { checkMergeStatus, getWorktreeStatus } from './git.js';
 
 const directories: string[] = [];
 function git(cwd: string, ...args: string[]): string {
@@ -53,8 +53,90 @@ describe('checkMergeStatus remote state', () => {
     expect((await checkMergeStatus(child, 'main')).remote).toBe('differs');
   });
 
+  it('counts the commits each side lacks once they differ', async () => {
+    const child = fixture(true);
+    expect((await checkMergeStatus(child, 'main')).remote_divergence).toBeUndefined();
+    git(child, 'push', '-u', 'origin', 'child');
+    expect((await checkMergeStatus(child, 'main')).remote_divergence).toBeUndefined();
+    commit(child, 'more.txt');
+    commit(child, 'even-more.txt');
+    expect((await checkMergeStatus(child, 'main')).remote_divergence).toEqual({
+      ahead: 2,
+      behind: 0,
+    });
+    // Back to the base: origin's copy now has the one commit the branch lost.
+    git(child, 'reset', '--hard', 'main');
+    expect((await checkMergeStatus(child, 'main')).remote_divergence).toEqual({
+      ahead: 0,
+      behind: 1,
+    });
+    commit(child, 'other.txt');
+    expect((await checkMergeStatus(child, 'main')).remote_divergence).toEqual({
+      ahead: 1,
+      behind: 1,
+    });
+  });
+
+  it("dates origin's copy by the last fetch or push, and not before either", async () => {
+    const child = fixture(true);
+    expect((await checkMergeStatus(child, 'main')).remote_seen_at).toBeUndefined();
+    const before = Date.now() - 1_000;
+    git(child, 'push', '-u', 'origin', 'child');
+    const pushed = (await checkMergeStatus(child, 'main')).remote_seen_at;
+    expect(pushed).toBeGreaterThanOrEqual(before);
+    expect(pushed).toBeLessThanOrEqual(Date.now());
+  });
+
+  it('counts a fetch that changed nothing as fresh too', async () => {
+    const child = fixture(true);
+    git(child, 'push', '-u', 'origin', 'child');
+    // Back-date the push, so only the fetch can make the date recent.
+    const logs = git(child, 'rev-parse', '--git-common-dir');
+    const reflog = resolve(child, logs, 'logs/refs/remotes/origin/child');
+    writeFileSync(reflog, readFileSync(reflog, 'utf8').replace(/ \d{10} /g, ' 1000000000 '));
+    expect((await checkMergeStatus(child, 'main')).remote_seen_at).toBe(1_000_000_000_000);
+    const before = Date.now() - 1_000;
+    git(child, 'fetch', 'origin');
+    expect((await checkMergeStatus(child, 'main')).remote_seen_at).toBeGreaterThanOrEqual(before);
+  });
+
+  it('ignores a fetch that did not bring this branch', async () => {
+    const child = fixture(true);
+    git(child, 'push', '-u', 'origin', 'child');
+    git(child, 'push', 'origin', 'main');
+    const logs = git(child, 'rev-parse', '--git-common-dir');
+    const reflog = resolve(child, logs, 'logs/refs/remotes/origin/child');
+    writeFileSync(reflog, readFileSync(reflog, 'utf8').replace(/ \d{10} /g, ' 1000000000 '));
+    git(child, 'fetch', 'origin', 'main');
+    expect((await checkMergeStatus(child, 'main')).remote_seen_at).toBe(1_000_000_000_000);
+  });
+
   it('reports nothing for a repository without an origin', async () => {
     const child = fixture(false);
     expect((await checkMergeStatus(child, 'main')).remote).toBeUndefined();
+  });
+});
+
+describe('getWorktreeStatus remote state', () => {
+  it('follows a branch from never pushed to pushed to ahead of origin', async () => {
+    const child = fixture(true);
+    expect(await getWorktreeStatus(child, 'main')).toMatchObject({ remote: 'unpushed' });
+    git(child, 'push', '-u', 'origin', 'child');
+    const pushed = await getWorktreeStatus(child, 'main');
+    expect(pushed.remote).toBe('pushed');
+    expect(pushed.remote_divergence).toBeUndefined();
+    commit(child, 'more.txt');
+    expect(await getWorktreeStatus(child, 'main')).toMatchObject({
+      remote: 'differs',
+      remote_divergence: { ahead: 1, behind: 0 },
+    });
+  });
+
+  it('reports nothing without an origin or on a detached HEAD', async () => {
+    expect((await getWorktreeStatus(fixture(false), 'main')).remote).toBeUndefined();
+    const child = fixture(true);
+    git(child, 'push', '-u', 'origin', 'child');
+    git(child, 'checkout', '--detach');
+    expect((await getWorktreeStatus(child, 'main')).remote).toBeUndefined();
   });
 });

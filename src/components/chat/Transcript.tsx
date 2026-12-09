@@ -15,7 +15,8 @@ import type {
   ChatItem,
 } from '../../../electron/shared/agent-chat-types';
 import { errMessage, warn } from '../../lib/log';
-import { CheckIcon, CopyIcon } from '../icons';
+import { appMessageLabel } from '../../lib/project-chat-app-messages';
+import { CheckIcon, ChevronRightIcon, CopyIcon } from '../icons';
 import { ActivityGroup, CommandOutput, type ActivityActions } from './ActivityGroup';
 import { createChatMarkdown } from './chat-markdown';
 import { createReveal } from './create-reveal';
@@ -24,7 +25,15 @@ type TranscriptProps = ActivityActions & {
   state: AgentChatState;
   /** The user's message while the agent has yet to confirm it. */
   pending?: { text: string; images: ChatImage[] };
+  /** Replaces the default invitation shown before the first message. */
+  empty?: ChatEmptyState;
 };
+
+/** What an empty conversation invites the user to do. */
+export interface ChatEmptyState {
+  title: string;
+  text: string;
+}
 
 function CopyButton(props: { text: string; label?: string }) {
   const [copied, setCopied] = createSignal(false);
@@ -49,6 +58,23 @@ function CopyButton(props: { text: string; label?: string }) {
     >
       {copied() ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
     </button>
+  );
+}
+
+/** A message the app sent, such as task reports: one line the reader can open. */
+function AppMessage(props: { item: ChatItem; label: string }) {
+  return (
+    <div data-chat-id={props.item.id} class="chat-app-message">
+      <details>
+        <summary>
+          <span class="chat-activity-chevron" aria-hidden="true">
+            <ChevronRightIcon size={14} />
+          </span>
+          {props.label}
+        </summary>
+        <pre>{props.item.text}</pre>
+      </details>
+    </div>
   );
 }
 
@@ -186,6 +212,9 @@ function TranscriptEntry(
   );
   return (
     <Switch>
+      <Match when={props.item.kind === 'user' && props.quiet && appMessageLabel(props.item.text)}>
+        {(label) => <AppMessage item={props.item} label={label()} />}
+      </Match>
       <Match when={props.item.kind === 'user'}>
         <UserMessage item={props.item} />
       </Match>
@@ -200,6 +229,8 @@ function TranscriptEntry(
           items={run()}
           onReview={props.onReview}
           onOpenFile={props.onOpenFile}
+          threadsIn={props.threadsIn}
+          quiet={props.quiet}
           // Only the newest tour is held, so only the run that published it opens it.
           onOpenTour={
             props.latestTour && run().includes(props.latestTour) ? props.onOpenTour : undefined
@@ -220,10 +251,10 @@ export function Transcript(props: TranscriptProps) {
         when={props.state.items.length || props.pending}
         fallback={
           <div class="chat-empty">
-            <strong>What would you like to work on?</strong>
+            <strong>{props.empty?.title ?? 'What would you like to work on?'}</strong>
             <p>
-              Describe a change or ask about the code. Type @ or drop files to reference them; paste
-              or drop images.
+              {props.empty?.text ??
+                'Describe a change or ask about the code. Type @ or drop files to reference them; paste or drop images.'}
             </p>
           </div>
         }

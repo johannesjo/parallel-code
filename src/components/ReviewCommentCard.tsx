@@ -98,11 +98,16 @@ export function ReviewCommentCard(props: ReviewCommentCardProps) {
             value={editText()}
             onInput={(e) => setEditText(e.currentTarget.value)}
             onKeyDown={(e) => {
+              if (e.isComposing) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
                 saveEdit();
               }
-              if (e.key === 'Escape') cancelEdit();
+              if (e.key === 'Escape') {
+                // Handled here: the viewer's dialog closes on an Escape nobody took.
+                e.preventDefault();
+                cancelEdit();
+              }
             }}
             onBlur={saveEdit}
             style={{

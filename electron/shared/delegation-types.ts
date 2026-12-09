@@ -15,6 +15,11 @@ export interface SessionCaller {
   capabilities: SessionCapabilities;
 }
 
+/** A session tool call; `signal` aborts when the agent's HTTP request closes before the reply. */
+export interface SessionRequest extends SessionCaller {
+  signal?: AbortSignal;
+}
+
 export interface TaskAuthorityInput {
   taskId: string;
   name: string;
@@ -24,6 +29,10 @@ export interface TaskAuthorityInput {
   branchName: string;
   gitIsolation: 'worktree' | 'direct' | 'none';
   parentTaskId?: string;
+  /** The project-level agent that created this independent task and may follow up on it. */
+  createdByTaskId?: string;
+  /** The project's Project chat, which the user handed this task to; it follows up on it too. */
+  handedToTaskId?: string;
   coordinatorMode?: boolean;
   autoMergeChildren?: boolean;
   autoSendChildUpdates?: boolean;
@@ -32,6 +41,8 @@ export interface TaskAuthorityInput {
   externalWorktree?: boolean;
   integrationPolicy?: IntegrationPolicy;
   delegationPaused?: boolean;
+  /** Messages from the project coordinator wait; everything else carries on. */
+  coordinatorMessagesHeld?: boolean;
   agentCommand: string;
   agentArgs: string[];
   agentEnvFile?: string;
@@ -43,7 +54,14 @@ export interface TaskAuthorityInput {
 
 export interface ProjectDelegationPolicy {
   projectId: string;
+  /** Shown to agents on peer results and to the user in cross-project read confirmations. */
+  projectName: string;
   allowPeerAccess: boolean;
+  /**
+   * Project chat's create_task leaves a proposal for the user to start instead
+   * of a task. On unless `false`, so a push that leaves it out fails safe.
+   */
+  confirmTasks?: boolean;
 }
 
 export interface DelegationSnapshot {
@@ -58,8 +76,57 @@ export interface IndependentTaskRequest {
   creatorTaskId: string;
   name: string;
   prompt: string;
+  /** A card title on the project's KANBAN.md to link the task to, as starting it there would. */
+  card?: string;
+  /** The agent's request ID: the renderer still knows a request Project chat proposed. */
+  requestId: string;
   /** Pass to `assertIndependentLaunch` right before the agent starts. */
   launchId: string;
+}
+
+/**
+ * The renderer's answer to an independent task request: the task it started or, for a
+ * request Project chat proposed before a restart made the main process forget it, where
+ * that proposal stands, which the main process parses.
+ */
+export type IndependentTaskResult = { taskId: string } | { proposal: unknown };
+
+/**
+ * Project chat's create_task while the user confirms tasks first: the renderer keeps it
+ * as a proposal card on Project chat's task, and a repeated request finds the same card.
+ */
+export type TaskProposalRequest =
+  | {
+      action: 'propose';
+      creatorTaskId: string;
+      requestId: string;
+      name: string;
+      prompt: string;
+      card?: string;
+    }
+  /** The proposals still waiting, for list_created_tasks. */
+  | { action: 'list'; creatorTaskId: string };
+
+/** Where a proposal stands. The user's answer, started or dismissed, is final. */
+export type TaskProposalResult =
+  | { status: 'awaiting_approval'; proposalId: string }
+  | { status: 'started'; proposalId: string; taskId?: string }
+  | { status: 'dismissed'; proposalId: string };
+
+/** A proposal still waiting for the user, as list_created_tasks shows it. */
+export interface WaitingTaskProposal {
+  proposalId: string;
+  name: string;
+}
+
+/** An agent's request to bring an existing worktree of its project back as a top-level
+ *  task; the renderer imports it like the Import Worktrees dialog does. */
+export interface ImportWorktreeRequest {
+  creatorTaskId: string;
+  path: string;
+  /** Resume this recorded session; without it the newest one in the worktree. */
+  sessionId?: string;
+  cleanupOnClose: boolean;
 }
 
 export interface DelegateAssignment {
@@ -91,6 +158,8 @@ export interface PeerSession {
   agentId: string;
   sessionInstanceId: string;
   taskId: string;
+  projectId: string;
+  projectName: string;
   name: string;
   agentLabel: string;
   branchName: string;
@@ -116,7 +185,11 @@ export type DelegationRequest =
   | { action: 'unregister'; taskId: string }
   | { action: 'projectPolicy'; policy: ProjectDelegationPolicy }
   | { action: 'orchestrationSetting'; enabled: boolean }
+  | { action: 'crossProjectReadSetting'; enabled: boolean }
   | { action: 'pause'; taskId: string; paused: boolean }
+  | { action: 'holdCoordinatorMessages'; taskId: string; held: boolean }
+  /** Hands a top-level task to its project's Project chat; `to: null` takes it back. */
+  | { action: 'handOver'; taskId: string; to: string | null }
   | { action: 'childLimit'; taskId: string; limit: number }
   | { action: 'inbox'; taskId: string }
   | { action: 'handoffSessions'; taskId: string }
@@ -148,12 +221,13 @@ export type DelegationRequest =
   | { action: 'state'; taskId: string }
   | { action: 'closeParent'; taskId: string; deleteBranch?: boolean }
   | { action: 'detachChild'; taskId: string }
-  | { action: 'assertIndependentLaunch'; launchId: string };
+  | { action: 'assertIndependentLaunch'; launchId: string; taskId?: string };
 
 export interface DelegationState {
   attempts: DelegationAttempt[];
   messages: PeerMessage[];
   paused: boolean;
+  coordinatorMessagesHeld?: boolean;
 }
 
 export type DelegationChanged =

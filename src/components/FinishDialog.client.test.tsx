@@ -1,4 +1,5 @@
-import { Show, type JSX } from 'solid-js';
+import { Show, batch, createSignal, type JSX } from 'solid-js';
+import { createStore } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { closeTaskNow } from './CloseTaskDialog';
@@ -6,11 +7,23 @@ import { FinishDialog } from './FinishDialog';
 import { invoke } from '../lib/ipc';
 import { setStore } from '../store/core';
 import { showNotification } from '../store/notification';
-import { getPrChecks, getTaskChecks, mergeTask, pushTask, sendPrompt, store } from '../store/store';
+import {
+  getPrChecks,
+  getProjectBaseBranch,
+  getTaskChecks,
+  mergeTask,
+  pushTask,
+  refreshBranchFacts,
+  searchTaskPrs,
+  sendPrompt,
+  store,
+  type TaskPrSearch,
+} from '../store/store';
 import {
   getPullRequestDetails,
   markPullRequestReadyForTask,
   mergePullRequestForTask,
+  refreshPrChecks,
   stageFailedChecksPrompt,
 } from '../store/github';
 import { IPC } from '../../electron/ipc/channels';
@@ -19,21 +32,27 @@ import type { PullRequestDetails } from '../ipc/types';
 import type { Task } from '../store/types';
 
 vi.mock('../store/store', () => ({
-  store: { agents: {} },
+  store: { agents: {}, tasks: {} },
   backgroundVerifyEnabled: () => false,
+  enabledCards: () => [],
+  runFinishCards: vi.fn(),
+  runFinishCheckCards: vi.fn(async () => undefined),
   cancelTaskVerification: vi.fn(async () => true),
   getBackgroundVerifyHold: () => undefined,
   runBackgroundVerify: vi.fn(async () => undefined),
   runTaskVerification: vi.fn(async () => undefined),
   stageVerificationFailurePrompt: vi.fn(() => false),
-  getProject: () => undefined,
+  getProject: (id: string) => (id === 'project' ? { id, path: '/repo' } : undefined),
+  getProjectBaseBranch: vi.fn(async () => 'main'),
   getProjectPath: () => '/repo',
   getPrChecks: vi.fn(() => undefined),
   getVerifyCommand: () => undefined,
+  searchTaskPrs: vi.fn(async () => 'done'),
   getTaskChecks: vi.fn(() => []),
   getCheckSuiteUiState: () => ({}),
   isCheckSuiteBusy: () => false,
   mergeTask: vi.fn(async () => {}),
+  refreshBranchFacts: vi.fn(async () => undefined),
   pushTask: vi.fn(async () => {}),
   sendPrompt: vi.fn(),
   updateTaskBranch: vi.fn(),
@@ -47,7 +66,12 @@ vi.mock('../lib/ipc', () => ({
         { hash: 'b2', message: 'fix: tweak thing', body: 'Because reasons.' },
       ];
     if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
-    return { current_branch: 'task/parent', has_committed_changes: true, head_sha: 'local' };
+    return {
+      current_branch: 'task/parent',
+      has_committed_changes: true,
+      has_uncommitted_changes: false,
+      head_sha: 'local',
+    };
   }),
   Channel: class {
     onmessage: ((text: string) => void) | null = null;
@@ -56,20 +80,26 @@ vi.mock('../lib/ipc', () => ({
 }));
 vi.mock('./ConfirmDialog', () => ({
   ConfirmDialog: (props: {
+    open: boolean;
     message: JSX.Element;
     confirmLabel: string;
     confirmDisabled?: boolean;
+    confirmFocusable?: boolean;
     extraActions?: JSX.Element;
     footerNote?: string;
+    footerNoteBlocks?: boolean;
     onConfirm: () => void;
   }) => (
-    <div>
+    <div data-testid="finish" hidden={!props.open}>
       {props.message}
       {props.extraActions}
-      <span data-testid="footer-note">{props.footerNote}</span>
+      <span data-testid="footer-note" data-blocks={String(!!props.footerNoteBlocks)}>
+        {props.footerNote}
+      </span>
       <button
         data-testid="confirm"
         disabled={props.confirmDisabled}
+        data-focusable={String(!!props.confirmFocusable)}
         onClick={() => props.onConfirm()}
       >
         {props.confirmLabel}
@@ -86,11 +116,37 @@ vi.mock('./ChangeTourButton', () => ({
   ),
 }));
 const refreshCodeFingerprint = vi.hoisted(() => vi.fn(() => Promise.resolve()));
-vi.mock('../store/task-brief', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../store/task-brief')>()),
+vi.mock('../store/task-diff', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../store/task-diff')>()),
   refreshCodeFingerprint,
 }));
-vi.mock('./ChangedFilesList', () => ({ ChangedFilesList: () => null }));
+// Covered by its own tests; here only whether it shows and how it hands back.
+vi.mock('./CreatePrDialog', () => ({
+  CreatePrDialog: (props: {
+    open: boolean;
+    backLabel: string;
+    onClose: () => void;
+    onCreated: (created: { url: string; existed: boolean; draft: boolean }) => void;
+  }) => (
+    <Show when={props.open}>
+      <div data-testid="create-pr">
+        <button onClick={() => props.onClose()}>{props.backLabel}</button>
+        <button
+          onClick={() =>
+            props.onCreated({ url: 'https://github.com/o/r/pull/7', existed: false, draft: false })
+          }
+        >
+          Create PR
+        </button>
+      </div>
+    </Show>
+  ),
+}));
+vi.mock('./ChangedFilesList', () => ({
+  ChangedFilesList: (props: { baseBranch?: string }) => (
+    <div data-testid="changed-files" data-base={props.baseBranch} />
+  ),
+}));
 // Covered by its own tests; its store imports reach past this file's mocks.
 const reviewProps = vi.hoisted(() => ({
   current: undefined as
@@ -118,6 +174,7 @@ vi.mock('../store/github', () => ({
   getPullRequestDetails: vi.fn(),
   markPullRequestReadyForTask: vi.fn(),
   mergePullRequestForTask: vi.fn(),
+  refreshPrChecks: vi.fn(),
   stageFailedChecksPrompt: vi.fn(),
   stageReviewFeedbackPrompt: vi.fn(),
 }));
@@ -193,8 +250,18 @@ afterEach(() => {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 const confirmButton = () => document.querySelector<HTMLButtonElement>('[data-testid="confirm"]');
+/** Whether the footer note is styled as something to fix before confirming. */
+const footerNoteBlocks = () =>
+  document.querySelector('[data-testid="footer-note"]')?.getAttribute('data-blocks');
 const button = (text: string) =>
   [...document.querySelectorAll('button')].find((candidate) => candidate.textContent === text);
+/** Picks how "Update branch" brings the base in, from its chevron menu. */
+const pickUpdateRoute = (label: string) => {
+  document.querySelector<HTMLButtonElement>('[aria-label="Update branch by"]')?.click();
+  [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+    .find((row) => row.textContent === label)
+    ?.click();
+};
 
 function task(overrides: Partial<Task> = {}): Task {
   return {
@@ -228,7 +295,12 @@ const reported = () =>
   task({ verification: { checks: [{ name: 'Tests', command: 'npm test', result: 'passed' }] } });
 
 function mount(
-  options: { task?: Task; tour?: ChangeTourController; initialCleanup?: boolean } = {},
+  options: {
+    task?: Task;
+    tour?: ChangeTourController;
+    initialCleanup?: boolean;
+    initialCreatePr?: boolean;
+  } = {},
 ) {
   const handlers = {
     onClose: vi.fn(),
@@ -244,7 +316,7 @@ function mount(
         open
         task={options.task ?? task()}
         initialCleanup={options.initialCleanup ?? true}
-        initialCreatePr={false}
+        initialCreatePr={options.initialCreatePr ?? false}
         tour={options.tour ?? tour()}
         onTourClick={() => {}}
         onPushStart={() => {}}
@@ -303,6 +375,121 @@ describe('FinishDialog merge', () => {
     expect(mergeTask).toHaveBeenCalled();
   });
 
+  // A sub-task's base is its parent's long task branch, which overflowed the button.
+  const parentBranch = 'task/for-finish-dialog-for-sub-tasks-the-f879f6';
+  const withCoordinator = () => {
+    store.tasks.coordinator = task({ id: 'coordinator', branchName: parentBranch });
+    onTestFinished(() => {
+      delete store.tasks.coordinator;
+    });
+  };
+  const mainOption = () =>
+    [...document.querySelectorAll('label')].find((l) =>
+      l.textContent?.includes('Merge into the main branch instead'),
+    );
+
+  it.each([
+    [parentBranch, 'Merge into parent task'],
+    ['main', 'Merge into local main'],
+  ])('names the parent only when a sub-task merges into it: %s', async (base, label) => {
+    withCoordinator();
+    mount({ task: task({ id: 'child', coordinatedBy: 'coordinator', baseBranch: base }) });
+    await flush();
+    expect(confirmButton()?.textContent).toBe(label);
+    // Main is already the target of a main-based sub-task, so only a parent-based one offers it.
+    expect(!!mainOption()).toBe(base === parentBranch);
+  });
+
+  it('lets a parent-based sub-task merge into main instead', async () => {
+    withCoordinator();
+    mount({ task: task({ id: 'child', coordinatedBy: 'coordinator', baseBranch: parentBranch }) });
+    await flush();
+    mainOption()?.querySelector('input')?.click();
+    await flush();
+    expect(confirmButton()?.textContent).toBe('Merge into local main');
+    expect(document.body.textContent).toContain("Also brings the parent task's commits");
+    expect(invoke).toHaveBeenCalledWith(
+      IPC.CheckMergeStatus,
+      expect.objectContaining({ baseBranch: 'main' }),
+    );
+    confirmButton()?.click();
+    expect(mergeTask).toHaveBeenCalledWith(
+      'child',
+      expect.objectContaining({ baseBranch: 'main' }),
+    );
+  });
+
+  it('compares files and updates the branch against main once chosen', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 2 };
+      if (channel === IPC.MergeBaseIntoTask) return undefined;
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    withCoordinator();
+    mount({ task: task({ id: 'child', coordinatedBy: 'coordinator', baseBranch: parentBranch }) });
+    await flush();
+    const files = () => document.querySelector<HTMLElement>('[data-testid="changed-files"]');
+    expect(files()?.dataset.base).toBe(parentBranch);
+    mainOption()?.querySelector('input')?.click();
+    await flush();
+    expect(files()?.dataset.base).toBe('main');
+    pickUpdateRoute('Merge commit');
+    button('Update branch')?.click();
+    expect(invoke).toHaveBeenCalledWith(IPC.MergeBaseIntoTask, {
+      worktreePath: '/repo/.worktrees/parent',
+      baseBranch: 'main',
+    });
+  });
+
+  it('offers no main option under a direct-mode coordinator working on main', async () => {
+    store.tasks.coordinator = task({
+      id: 'coordinator',
+      branchName: 'main',
+      gitIsolation: 'direct',
+    });
+    onTestFinished(() => {
+      delete store.tasks.coordinator;
+    });
+    mount({ task: task({ id: 'child', coordinatedBy: 'coordinator', baseBranch: 'main' }) });
+    await flush();
+    expect(confirmButton()?.textContent).toBe('Merge into local main');
+    expect(mainOption()).toBeUndefined();
+  });
+
+  it('drops an update outcome from the parent once main is chosen', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 2 };
+      if (channel === IPC.MergeBaseIntoTask) return undefined;
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    withCoordinator();
+    mount({ task: task({ id: 'child', coordinatedBy: 'coordinator', baseBranch: parentBranch }) });
+    await flush();
+    pickUpdateRoute('Merge commit');
+    button('Update branch')?.click();
+    await flush();
+    await flush();
+    expect(document.querySelector('[role="status"]')?.textContent).toContain('Merged');
+    mainOption()?.querySelector('input')?.click();
+    await flush();
+    expect(document.querySelector('[role="status"]')?.textContent ?? '').not.toContain('Merged');
+  });
+
+  it('stays on the parent when the main branch cannot be found', async () => {
+    vi.mocked(getProjectBaseBranch).mockRejectedValueOnce(new Error('no main branch'));
+    withCoordinator();
+    mount({ task: task({ id: 'child', coordinatedBy: 'coordinator', baseBranch: parentBranch }) });
+    await flush();
+    const box = mainOption()?.querySelector('input');
+    box?.click();
+    await flush();
+    expect(box?.checked).toBe(false);
+    expect(confirmButton()?.textContent).toBe('Merge into parent task');
+    expect(document.body.textContent).toContain('no main branch');
+  });
+
   it('prefills the squash description once commits load, if ticked before', async () => {
     mount();
     const squash = [...document.querySelectorAll('label')].find((l) =>
@@ -340,6 +527,8 @@ describe('FinishDialog merge', () => {
     expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
       'Add a commit title.',
     );
+    // Stays beside the buttons: a row appearing mid-typing would move them.
+    expect(footerNoteBlocks()).toBe('false');
     if (title) {
       title.value = 'feat: thing';
       title.dispatchEvent(new Event('input', { bubbles: true }));
@@ -352,8 +541,99 @@ describe('FinishDialog merge', () => {
   });
 });
 
+describe('FinishDialog opened for Create PR', () => {
+  const button = (name: string) =>
+    [...document.querySelectorAll('button')].find((b) => b.textContent === name);
+  const finish = () => document.querySelector<HTMLElement>('[data-testid="finish"]');
+  const finishHidden = () => finish()?.hidden;
+
+  it('shows only Create pull request, and cancelling it closes everything', () => {
+    const handlers = mount({ initialCreatePr: true });
+    expect(document.querySelector('[data-testid="create-pr"]')).not.toBeNull();
+    expect(finishHidden()).toBe(true);
+    button('Cancel')?.click();
+    expect(handlers.onClose).toHaveBeenCalled();
+  });
+
+  it('closes everything once the PR is created', () => {
+    const handlers = mount({ initialCreatePr: true });
+    button('Create PR')?.click();
+    expect(showNotification).toHaveBeenCalledWith('Created pull request #7', expect.anything());
+    expect(handlers.onClose).toHaveBeenCalled();
+  });
+
+  it('opens Finish alone otherwise', () => {
+    mount();
+    expect(finishHidden()).toBe(false);
+    expect(document.querySelector('[data-testid="create-pr"]')).toBeNull();
+  });
+
+  // Reopens the same dialog in another mode, as TaskPanel does.
+  function mountSwitchable(initialCreatePr: boolean) {
+    const [open, setOpen] = createSignal(true);
+    const [createPr, setCreatePr] = createSignal(initialCreatePr);
+    dispose = render(
+      () => (
+        <FinishDialog
+          open={open()}
+          task={task()}
+          initialCleanup
+          initialCreatePr={createPr()}
+          tour={tour()}
+          onTourClick={() => {}}
+          onPushStart={() => {}}
+          onDiffFileClick={() => {}}
+          onClose={() => setOpen(false)}
+          onCloseTask={() => {}}
+          onOpenPullRequest={() => {}}
+          onPushDone={() => {}}
+          onRegenerateTour={() => {}}
+          onConfigureChecks={() => {}}
+        />
+      ),
+      document.body,
+    );
+    // Opened again the way TaskPanel does it: mode and open in one batch.
+    const reopen = (asCreatePr: boolean) =>
+      batch(() => {
+        setCreatePr(asCreatePr);
+        setOpen(true);
+      });
+    return { open, setOpen, reopen };
+  }
+
+  it('never shows Finish when reopened for Create PR after a plain Finish', () => {
+    const { setOpen, reopen } = mountSwitchable(false);
+    setOpen(false);
+    // Any toggle of `hidden` means Finish was shown for a render before hiding again.
+    const observer = new MutationObserver(() => {});
+    observer.observe(document.body, { attributeFilter: ['hidden'], subtree: true });
+    reopen(true);
+    const toggles = observer.takeRecords().filter((r) => r.target === finish());
+    observer.disconnect();
+    expect(finishHidden()).toBe(true);
+    expect(toggles).toEqual([]);
+  });
+
+  it('never shows Create PR when reopened as Finish after cancelling Create PR alone', () => {
+    const { open, reopen } = mountSwitchable(true);
+    button('Cancel')?.click();
+    expect(open()).toBe(false);
+    const observer = new MutationObserver(() => {});
+    observer.observe(document.body, { childList: true, subtree: true });
+    reopen(false);
+    const mounted = observer
+      .takeRecords()
+      .flatMap((r) => [...r.addedNodes])
+      .some((n) => n instanceof HTMLElement && n.dataset.testid === 'create-pr');
+    observer.disconnect();
+    expect(mounted).toBe(false);
+    expect(finishHidden()).toBe(false);
+  });
+});
+
 describe('FinishDialog push', () => {
-  it('offers Push beside Merge only while origin lacks the branch head', async () => {
+  it('keeps Push beside Merge, usable only while origin lacks the branch head', async () => {
     let remote = 'pushed';
     mockInvoke((channel) => {
       if (channel === IPC.GetBranchLog) return '';
@@ -363,7 +643,9 @@ describe('FinishDialog push', () => {
     });
     mount();
     await flush();
-    expect(button('Push')).toBeUndefined();
+    // Always in the footer, so the Tab count to Merge never changes.
+    expect(button('Push')?.getAttribute('aria-disabled')).toBe('true');
+    expect(button('Push')?.title).toBe('Already pushed.');
     dispose?.();
     document.body.replaceChildren();
     remote = 'unpushed';
@@ -371,7 +653,20 @@ describe('FinishDialog push', () => {
     await flush();
     // A local merge needs no push, so Merge stays the main action.
     expect(button('Push')?.className).toContain('btn-secondary');
+    expect(button('Push')?.getAttribute('aria-disabled')).toBe('false');
     expect(confirmButton()?.textContent).toBe('Merge into local main');
+  });
+
+  it('shows the whole footer while the status is still loading', async () => {
+    mockInvoke(() => new Promise(() => {}));
+    mount();
+    await flush();
+    // Reachable by Tab though not ready, so Tab Tab Enter lands on Merge and does nothing yet.
+    expect(button('Push')?.getAttribute('aria-disabled')).toBe('true');
+    expect(button('Push')?.disabled).toBe(false);
+    expect(confirmButton()?.textContent).toBe('Merge into local main');
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(confirmButton()?.dataset.focusable).toBe('true');
   });
 
   it('keeps Push for conflicts, but not for a worktree on another branch or one still being read', async () => {
@@ -390,7 +685,7 @@ describe('FinishDialog push', () => {
     await flush();
     // Conflicts block the merge only; pushing is how a PR gets them resolved.
     expect(confirmButton()?.disabled).toBe(true);
-    expect(button('Push')?.disabled).toBe(false);
+    expect(button('Push')?.getAttribute('aria-disabled')).toBe('false');
 
     for (const [answer, reason] of [
       [
@@ -404,7 +699,7 @@ describe('FinishDialog push', () => {
       status = answer;
       mount();
       await flush();
-      expect(button('Push')?.disabled).toBe(true);
+      expect(button('Push')?.getAttribute('aria-disabled')).toBe('true');
       expect(button('Push')?.title).toContain(reason);
     }
   });
@@ -466,9 +761,10 @@ describe('FinishDialog base sync', () => {
     expect(document.body.textContent).toContain(
       "They also change 1 of this branch's files: src/a.ts. Test again afterwards.",
     );
-    expect(button('Rebase')).toBeDefined();
+    expect(button('Update branch')).toBeDefined();
     expect(confirmButton()?.textContent).toBe('Merge into local main');
-    button('Merge')?.click();
+    pickUpdateRoute('Merge commit');
+    button('Update branch')?.click();
     expect(invoke).toHaveBeenCalledWith(IPC.MergeBaseIntoTask, {
       worktreePath: '/repo/.worktrees/parent',
       baseBranch: 'main',
@@ -491,9 +787,7 @@ describe('FinishDialog base sync', () => {
     });
     mount({ task: task({ baseBranch: 'main' }) });
     await flush();
-    expect(document.body.textContent).toContain(
-      "main has 1 new commit. No overlap with this branch's files.",
-    );
+    expect(document.body.textContent).toContain('main has 1 new commit · no overlap');
   });
 
   it('claims no overlap when the merge check could not tell', async () => {
@@ -504,8 +798,39 @@ describe('FinishDialog base sync', () => {
     });
     mount({ task: task({ baseBranch: 'main' }) });
     await flush();
-    expect(document.body.textContent).toContain('main has 1 new commit.');
-    expect(document.body.textContent).not.toContain('No overlap');
+    expect(document.body.textContent).toContain('main has 1 new commit');
+    expect(document.body.textContent).not.toContain('no overlap');
+  });
+
+  it('offers no base sync when the branch has nothing to merge', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 4 };
+      // Uncommitted work: a branch with none at all offers Close task instead.
+      return {
+        current_branch: 'task/parent',
+        has_committed_changes: false,
+        has_uncommitted_changes: true,
+      };
+    });
+    mount({ task: task({ baseBranch: 'main' }) });
+    await flush();
+    expect(document.body.textContent).toContain('Nothing to merge');
+    expect(document.body.textContent).not.toContain('new commits');
+    expect(button('Update branch')).toBeUndefined();
+  });
+
+  it('offers no base sync once the branch already landed in the base', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return { conflicting_files: [], main_ahead_count: 2, already_landed: true };
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    mount({ task: task({ baseBranch: 'main' }) });
+    await flush();
+    expect(document.body.textContent).toContain('nothing is left to merge');
+    expect(document.body.textContent).not.toContain('new commits');
   });
 
   it('brings the base in over uncommitted changes the base does not touch', async () => {
@@ -520,8 +845,7 @@ describe('FinishDialog base sync', () => {
     });
     mount({ task: task({ baseBranch: 'main' }) });
     await flush();
-    expect(button('Rebase')?.disabled).toBe(false);
-    expect(button('Merge')?.disabled).toBe(false);
+    expect(button('Update branch')?.disabled).toBe(false);
   });
 
   it('asks to commit uncommitted changes the base changed too', async () => {
@@ -548,6 +872,17 @@ describe('FinishDialog base sync', () => {
     expect(button('Merge')?.disabled).toBe(true);
   });
 
+  it("lists the agent's loose ends under Before you merge", async () => {
+    mount({
+      task: task({ finishItems: { items: ['Remove the DEBUG_SYNC flag'], publishedAt: 1 } }),
+    });
+    await flush();
+    const section = [...document.querySelectorAll('section')].find((el) =>
+      el.querySelector('h3')?.textContent?.includes('Before you merge'),
+    );
+    expect(section?.textContent).toContain('Remove the DEBUG_SYNC flag');
+  });
+
   it('asks the agent to resolve the conflicting files', async () => {
     mockInvoke((channel) => {
       if (channel === IPC.GetBranchLog) return '';
@@ -571,6 +906,41 @@ describe('FinishDialog base sync', () => {
     );
   });
 
+  it('updates the branch through the agent once picked from the menu', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 1 };
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    vi.mocked(sendPrompt).mockResolvedValue(undefined);
+    store.agents = { agent: { status: 'running' } } as unknown as typeof store.agents;
+    onTestFinished(() => {
+      store.agents = {};
+    });
+    const handlers = mount({ task: task({ baseBranch: 'main', agentIds: ['agent'] }) });
+    await flush();
+    pickUpdateRoute('Rebase with AI');
+    button('Update branch')?.click();
+    expect(handlers.onClose).toHaveBeenCalled();
+    expect(sendPrompt).toHaveBeenCalledWith('parent', 'agent', 'rebase on main branch');
+    expect(invoke).not.toHaveBeenCalledWith(IPC.RebaseTask, expect.anything());
+  });
+
+  it('rereads the branch facts after an update, which moves the branch off what origin has', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 1 };
+      if (channel === IPC.RebaseTask) return undefined;
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    mount({ task: task({ baseBranch: 'main' }) });
+    await flush();
+    vi.mocked(refreshBranchFacts).mockClear();
+    button('Update branch')?.click();
+    await flush();
+    expect(refreshBranchFacts).toHaveBeenCalledWith('parent');
+  });
+
   it('offers a way out when a rebase stops on conflicts the merge check did not predict', async () => {
     mockInvoke((channel) => {
       if (channel === IPC.GetBranchLog) return '';
@@ -588,8 +958,10 @@ describe('FinishDialog base sync', () => {
     });
     mount({ task: task({ baseBranch: 'main', agentIds: ['agent'] }) });
     await flush();
-    button('Rebase')?.click();
+    vi.mocked(refreshBranchFacts).mockClear();
+    button('Update branch')?.click();
     await flush();
+    expect(refreshBranchFacts).not.toHaveBeenCalled();
     const text = document.body.textContent ?? '';
     expect(text).toContain(
       'Rebase stopped on conflicts in src/a.ts and was undone; the branch is unchanged.',
@@ -605,6 +977,26 @@ describe('FinishDialog base sync', () => {
     );
   });
 
+  it('offers no merge instead when the merge check could not run', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return { conflicting_files: [], main_ahead_count: 1, conflicts_unknown: true };
+      if (channel === IPC.RebaseTask)
+        throw new Error(
+          'Rebase stopped on conflicts in src/a.ts and was undone; the branch is unchanged.',
+        );
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    mount({ task: task({ baseBranch: 'main' }) });
+    await flush();
+    button('Update branch')?.click();
+    await flush();
+    expect(document.body.textContent).toContain('Rebase stopped on conflicts');
+    // Nothing says a merge commit would go through: the check did not run.
+    expect(document.body.textContent).not.toContain('into the branch instead');
+  });
+
   it('offers no merge instead when a rebase fails for another reason', async () => {
     mockInvoke((channel) => {
       if (channel === IPC.GetBranchLog) return '';
@@ -614,7 +1006,7 @@ describe('FinishDialog base sync', () => {
     });
     mount({ task: task({ baseBranch: 'main' }) });
     await flush();
-    button('Rebase')?.click();
+    button('Update branch')?.click();
     await flush();
     expect(document.body.textContent).toContain('Rebase failed: index.lock exists');
     expect(document.body.textContent).not.toContain('instead');
@@ -666,20 +1058,7 @@ describe('FinishDialog merge blocker', () => {
     expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
       'Commit or stash the changes in main that this merge touches.',
     );
-  });
-
-  it('says next to the disabled merge button why it is disabled', async () => {
-    mockInvoke((channel) => {
-      if (channel === IPC.GetBranchLog) return '';
-      if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
-      return { current_branch: 'task/parent', has_committed_changes: false };
-    });
-    mount();
-    await flush();
-    expect(confirmButton()?.disabled).toBe(true);
-    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
-      'No commits on this branch yet.',
-    );
+    expect(footerNoteBlocks()).toBe('true');
   });
 
   it('asks for a commit when the changes are not committed yet', async () => {
@@ -690,6 +1069,7 @@ describe('FinishDialog merge blocker', () => {
         current_branch: 'task/parent',
         has_committed_changes: false,
         has_uncommitted_changes: true,
+        has_commits_ahead: false,
       };
     });
     mount();
@@ -697,8 +1077,145 @@ describe('FinishDialog merge blocker', () => {
     expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
       'Commit the changes to merge them.',
     );
+    expect(confirmButton()?.textContent).not.toBe('Close task');
+    expect(confirmButton()?.disabled).toBe(true);
     // Nothing to merge yet, so no merge options either.
     expect(document.body.textContent).not.toContain('Squash commits');
+  });
+});
+
+describe('FinishDialog with the branch already on the base', () => {
+  it('says nothing is left to merge and offers to close the task', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return {
+          conflicting_files: [],
+          main_ahead_count: 0,
+          already_landed: true,
+          remote: 'unpushed',
+          target_uncommitted: { path: '/repo', files: ['a.ts'], overlap: ['a.ts'] },
+        };
+      return { current_branch: 'task/parent', has_committed_changes: true };
+    });
+    const handlers = mount();
+    await flush();
+    expect(document.body.textContent).toContain(
+      'Already in main: every commit on this branch is there, so nothing is left to merge.',
+    );
+    // No merge runs, so the base checkout's changes block nothing.
+    expect(document.querySelector('[data-testid="target-uncommitted"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('Squash commits');
+    // Pushing or opening a PR for work already in the base achieves nothing.
+    expect(document.querySelector('section[aria-label="Pull request"]')).toBeNull();
+    expect(button('Push')?.getAttribute('aria-disabled')).toBe('true');
+    button('Push')?.click();
+    expect(pushTask).not.toHaveBeenCalled();
+    expect(confirmButton()?.textContent).toBe('Close task');
+    expect(confirmButton()?.disabled).toBe(false);
+    confirmButton()?.click();
+    expect(mergeTask).not.toHaveBeenCalled();
+    expect(handlers.onCloseTask).toHaveBeenCalled();
+  });
+});
+
+describe('FinishDialog with no work on the branch', () => {
+  it('says nothing is left to merge and offers to close the task', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return {
+          conflicting_files: [],
+          main_ahead_count: 3,
+          remote: 'unpushed',
+          target_uncommitted: { path: '/repo', files: ['a.ts'], overlap: ['a.ts'] },
+        };
+      return {
+        current_branch: 'task/parent',
+        has_committed_changes: false,
+        has_commits_ahead: false,
+        has_uncommitted_changes: false,
+      };
+    });
+    const handlers = mount();
+    await flush();
+    expect(invoke).toHaveBeenCalledWith(
+      IPC.GetWorktreeStatus,
+      expect.objectContaining({ forTaskClose: true }),
+    );
+    expect(document.body.textContent).toContain(
+      'This branch has no commits ahead of its base and no uncommitted changes.',
+    );
+    expect(document.querySelector('[data-testid="target-uncommitted"]')).toBeNull();
+    // The quiet notice says it all; no warning that the merge has nothing to bring in.
+    expect(document.body.textContent).not.toContain('Nothing to merge:');
+    // An empty branch has nothing to push or to open a PR with.
+    expect(document.querySelector('section[aria-label="Pull request"]')).toBeNull();
+    expect(button('Push')?.getAttribute('aria-disabled')).toBe('true');
+    expect(button('Push')?.getAttribute('title')).toBe('Nothing to push.');
+    button('Push')?.click();
+    expect(pushTask).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe('');
+    expect(confirmButton()?.textContent).toBe('Close task');
+    expect(confirmButton()?.disabled).toBe(false);
+    confirmButton()?.click();
+    expect(mergeTask).not.toHaveBeenCalled();
+    expect(handlers.onCloseTask).toHaveBeenCalled();
+  });
+
+  it.each([
+    { ahead: true, reason: 'Review the branch history before merging.' },
+    { ahead: undefined, reason: 'Could not confirm whether this branch has commits to merge.' },
+  ])('keeps the task open when commits ahead is $ahead', async ({ ahead, reason }) => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
+      return {
+        current_branch: 'task/parent',
+        has_committed_changes: false,
+        has_commits_ahead: ahead,
+        has_uncommitted_changes: false,
+      };
+    });
+    mount();
+    await flush();
+    expect(confirmButton()?.textContent).not.toBe('Close task');
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toContain(reason);
+  });
+
+  it("does not offer to close while the worktree is off the task's branch", async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
+      // The other branch may hold the task's work.
+      return {
+        current_branch: 'task/other',
+        has_commits_ahead: false,
+        has_uncommitted_changes: false,
+      };
+    });
+    mount();
+    await flush();
+    expect(document.body.textContent).not.toContain('nothing is left to merge');
+    expect(confirmButton()?.textContent).not.toBe('Close task');
+    expect(confirmButton()?.disabled).toBe(true);
+  });
+});
+
+describe('FinishDialog with landed commits on another branch', () => {
+  it("does not call the task landed while the worktree is off the task's branch", async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return { conflicting_files: [], main_ahead_count: 0, already_landed: true };
+      return { current_branch: 'task/other', has_committed_changes: true };
+    });
+    mount();
+    await flush();
+    expect(document.body.textContent).not.toContain('nothing is left to merge');
+    expect(confirmButton()?.textContent).not.toBe('Close task');
+    expect(confirmButton()?.disabled).toBe(true);
   });
 });
 
@@ -841,6 +1358,12 @@ describe('FinishDialog GitHub', () => {
     mount({ task: task({ githubUrl: 'https://github.com/o/r/issues/2' }) });
     expect(document.querySelector('section[aria-label="Pull request"]')).toBeNull();
     expect(button('PR #2 details…')).toBeUndefined();
+    expect(refreshPrChecks).not.toHaveBeenCalled();
+  });
+
+  it('re-checks the PR on GitHub when opened, so the board learns of a merge too', () => {
+    mount({ task: task({ id: 't-pr', prUrl: 'https://github.com/o/r/pull/42' }) });
+    expect(refreshPrChecks).toHaveBeenCalledWith('t-pr');
   });
 
   it.each(['prUrl', 'githubUrl'] as const)(
@@ -944,7 +1467,10 @@ describe('FinishDialog base sync with an open PR', () => {
     mount({ task: task({ baseBranch: 'main', prUrl: PR_URL }) });
     await flush();
     expect(document.body.textContent).toContain('main has 3 new commits');
-    expect(button('Merge')).toBeDefined();
+    // Rebasing a branch behind a PR would need a force-push.
+    button('Update branch')?.click();
+    expect(invoke).toHaveBeenCalledWith(IPC.MergeBaseIntoTask, expect.anything());
+    expect(invoke).not.toHaveBeenCalledWith(IPC.RebaseTask, expect.anything());
   });
 
   it('leaves a moved base alone once the PR merged', async () => {
@@ -963,12 +1489,16 @@ describe('FinishDialog base sync with an open PR', () => {
     expect(document.body.textContent).toContain('main has 3 new commits');
   });
 
-  it('shows local conflicts with the base even while GitHub can merge', async () => {
-    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails());
+  // GitHub merges against its own base; the local one may hold commits it never saw.
+  it.each([
+    ['MERGEABLE' as const, false],
+    ['UNKNOWN' as const, true],
+  ])('shows local conflicts with the base while GitHub says %s: %s', async (mergeable, shown) => {
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails({ mergeable }));
     baseMovedOn(['src/a.ts']);
     mount({ task: task({ baseBranch: 'main', prUrl: PR_URL }) });
     await flush();
-    expect(document.body.textContent).toContain('Conflicts with main in 1 file');
+    expect(document.body.textContent?.includes('Conflicts with main in 1 file')).toBe(shown);
   });
 });
 
@@ -1018,6 +1548,32 @@ describe('FinishDialog with an open PR', () => {
     expect(closeTaskNow).not.toHaveBeenCalled();
     expect(handlers.onCloseTask).toHaveBeenCalled();
   });
+
+  it.each([
+    { current_branch: null, head_sha: null },
+    { current_branch: 'another-branch', head_sha: 'local' },
+    { current_branch: 'task/parent', head_sha: 'new-commit' },
+  ])(
+    'asks before closing when the checkout changes during the PR merge ($head_sha, $current_branch)',
+    async (afterMerge) => {
+      mockInvoke((channel) => {
+        if (channel === IPC.GetBranchLog) return '';
+        if (channel === IPC.CheckMergeStatus) return { conflicting_files: [], main_ahead_count: 0 };
+        const checkout = vi.mocked(mergePullRequestForTask).mock.calls.length
+          ? afterMerge
+          : { current_branch: 'task/parent', head_sha: 'local' };
+        return { ...checkout, has_uncommitted_changes: false };
+      });
+      vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails());
+      vi.mocked(mergePullRequestForTask).mockResolvedValueOnce(true);
+      const handlers = mount({ task: task({ prUrl: PR_URL }) });
+      await flush();
+      confirmButton()?.click();
+      await flush();
+      expect(closeTaskNow).not.toHaveBeenCalled();
+      expect(handlers.onCloseTask).toHaveBeenCalledOnce();
+    },
+  );
 
   it('asks before closing a merged task with uncommitted changes', async () => {
     mockInvoke((channel) => {
@@ -1077,16 +1633,29 @@ describe('FinishDialog with an open PR', () => {
     expect(handlers.onCloseTask).toHaveBeenCalled();
   });
 
-  it('makes Push the main action while the PR lacks the latest local commit', async () => {
+  it('quiets a footer note that only waits on a check', async () => {
+    vi.mocked(getPullRequestDetails).mockReturnValue(new Promise(() => {}));
+    mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
+      'Checking the pull request…',
+    );
+    expect(footerNoteBlocks()).toBe('false');
+  });
+
+  it('keeps Merge the main action, waiting on Push, while the PR lacks the latest local commit', async () => {
     vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails({ headRefOid: 'older' }));
     mount({ task: task({ prUrl: PR_URL }) });
     await flush();
-    expect(confirmButton()?.textContent).toBe('Push');
-    expect(confirmButton()?.disabled).toBe(false);
+    // A main button that turned into Push would push on a key meant to merge.
+    expect(confirmButton()?.textContent).toBe('Squash and merge on GitHub');
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(button('Push')?.getAttribute('aria-disabled')).toBe('false');
     expect(button('Merge as is')?.disabled).toBe(false);
     expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
-      'The PR is missing your latest commits.',
+      'The PR is missing your latest commits. Push first.',
     );
+    expect(footerNoteBlocks()).toBe('true');
   });
 
   it('holds the push to the PR while the worktree is on another branch', async () => {
@@ -1099,7 +1668,7 @@ describe('FinishDialog with an open PR', () => {
     });
     mount({ task: task({ prUrl: PR_URL }) });
     await flush();
-    expect(confirmButton()?.textContent).toBe('Push');
+    expect(button('Push')?.getAttribute('aria-disabled')).toBe('true');
     expect(confirmButton()?.disabled).toBe(true);
     expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toContain(
       "not on this task's branch",
@@ -1137,6 +1706,23 @@ describe('FinishDialog with an open PR', () => {
     );
   });
 
+  it('keeps the draft note quiet while another PR action runs', async () => {
+    vi.mocked(getPullRequestDetails).mockResolvedValue(
+      prDetails({ isDraft: true, mergeStateStatus: 'DRAFT' }),
+    );
+    vi.mocked(markPullRequestReadyForTask).mockReturnValueOnce(new Promise(() => {}));
+    mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    button('Mark ready for review')?.click();
+    await flush();
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
+      'Marks the draft ready for review first.',
+    );
+    // Nothing to fix: it says what Merge also does, so it must not jump to a warning row.
+    expect(footerNoteBlocks()).toBe('false');
+  });
+
   it('marks a draft PR ready for review without merging it', async () => {
     vi.mocked(getPullRequestDetails).mockResolvedValueOnce(
       prDetails({ isDraft: true, mergeStateStatus: 'DRAFT' }),
@@ -1168,6 +1754,8 @@ describe('FinishDialog with an open PR', () => {
     expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toContain(
       'Marks the draft ready for review first',
     );
+    // Says what Merge also does; nothing to fix first.
+    expect(footerNoteBlocks()).toBe('false');
     confirmButton()?.click();
     await flush();
     await flush();
@@ -1278,27 +1866,32 @@ describe('FinishDialog with an open PR', () => {
     });
   });
 
-  it('can merge locally instead, and switch back', async () => {
+  it('offers no local merge while the PR is open', async () => {
     vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails());
     mount({ task: task({ prUrl: PR_URL }) });
     await flush();
-    button('Merge locally instead')?.click();
-    expect(confirmButton()?.textContent).toBe('Merge into local main');
-    button('Use PR #42 instead')?.click();
     expect(confirmButton()?.textContent).toBe('Squash and merge on GitHub');
-    button('Merge locally instead')?.click();
-    confirmButton()?.click();
-    expect(mergeTask).toHaveBeenCalled();
-    expect(mergePullRequestForTask).not.toHaveBeenCalled();
+    expect(button('Merge locally instead')).toBeUndefined();
   });
 
-  it('falls back to a local merge when the PR cannot be loaded', async () => {
-    vi.mocked(getPullRequestDetails).mockRejectedValue(new Error('gh: not logged in'));
+  it('keeps the PR merge when the PR cannot be loaded, and retries', async () => {
+    vi.mocked(getPullRequestDetails).mockRejectedValueOnce(new Error('gh: not logged in'));
     mount({ task: task({ prUrl: PR_URL }) });
     await flush();
     await flush();
-    expect(confirmButton()?.textContent).toBe('Merge into local main');
+    expect(confirmButton()?.textContent).toBe('Merge on GitHub');
+    expect(confirmButton()?.disabled).toBe(true);
     expect(document.body.textContent).toContain('gh: not logged in');
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
+      'Could not load the pull request.',
+    );
+    confirmButton()?.click();
+    expect(mergeTask).not.toHaveBeenCalled();
+
+    button('Merge locally anyway')?.click();
+    expect(confirmButton()?.textContent).toBe('Merge into local main');
+    confirmButton()?.click();
+    expect(mergeTask).toHaveBeenCalled();
   });
 
   it('stages a Fix CI prompt and closes so it can be reviewed', async () => {
@@ -1357,16 +1950,87 @@ describe('FinishDialog with an open PR', () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('head moved');
   });
 
+  // Such as a contributor's PR the task started from, or the task's own work an
+  // agent pushed under another branch name: its head is the worktree's HEAD.
   it.each([
-    [{ state: 'CLOSED' as const }, 'PR #42 is closed'],
-    [{ headRefName: 'someone/else' }, 'PR #42 is on someone/else'],
-    [{ headRefName: 'someone/else', state: 'MERGED' as const }, 'PR #42 is on someone/else'],
-  ])('merges locally when the PR cannot carry the work: %j', async (overrides, note) => {
-    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails(overrides));
+    [{}, 'Squash and merge on GitHub'],
+    [{ state: 'MERGED' as const }, 'Close task'],
+  ])("takes another branch's PR holding exactly this task's work: %j", async (overrides, label) => {
+    vi.mocked(getPullRequestDetails).mockResolvedValue(
+      prDetails({ headRefName: 'fix/elsewhere', ...overrides }),
+    );
+    mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    expect(confirmButton()?.textContent).toBe(label);
+    expect(document.body.textContent).not.toContain('merges locally');
+  });
+
+  it("offers a local merge beside another branch's PR, and a push of the task branch", async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return { conflicting_files: [], main_ahead_count: 0, remote: 'unpushed' };
+      return { current_branch: 'task/parent', has_committed_changes: true, head_sha: 'local' };
+    });
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails({ headRefName: 'fix/elsewhere' }));
+    mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    expect(confirmButton()?.disabled).toBe(false);
+    expect(document.body.textContent).toContain(
+      "PR #42 is on fix/elsewhere, not this task's branch.",
+    );
+    expect(button('Push')?.getAttribute('aria-disabled')).toBe('false');
+    button('Merge locally instead')?.click();
+    expect(confirmButton()?.textContent).toBe('Merge into local main');
+  });
+
+  it("holds another branch's PR until the worktree HEAD is known", async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.GetWorktreeStatus) return new Promise(() => {});
+      return { conflicting_files: [], main_ahead_count: 0 };
+    });
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails({ headRefName: 'fix/elsewhere' }));
+    mount({ task: task({ prUrl: PR_URL }) });
+    await flush();
+    expect(confirmButton()?.textContent).toBe('Squash and merge on GitHub');
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
+      'Checking the branch…',
+    );
+  });
+
+  it('merges locally when the PR is closed', async () => {
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails({ state: 'CLOSED' }));
     mount({ task: task({ githubUrl: PR_URL }) });
     await flush();
     expect(confirmButton()?.textContent).toBe('Merge into local main');
-    expect(document.body.textContent).toContain(note);
+    expect(document.body.textContent).toContain('PR #42 is closed');
+  });
+
+  // Push updates this task's branch, never the PR's, so the PR cannot get the
+  // newer commits from here; it stays the route, and a local merge is a choice.
+  it("keeps another branch's PR the route while it lacks the latest commits", async () => {
+    vi.mocked(getPullRequestDetails).mockResolvedValue(
+      prDetails({ headRefName: 'someone/else', headRefOid: 'older' }),
+    );
+    mount({ task: task({ githubUrl: PR_URL }) });
+    await flush();
+    expect(confirmButton()?.textContent).toBe('Squash and merge on GitHub');
+    expect(confirmButton()?.disabled).toBe(true);
+    // Push stays on offer for the task's branch, so the note says where it goes.
+    expect(document.querySelector('[data-testid="footer-note"]')?.textContent).toBe(
+      'PR #42 is missing your latest commits; Push updates task/parent, not someone/else.',
+    );
+    expect(footerNoteBlocks()).toBe('true');
+    expect(document.body.textContent).toContain(
+      "Push updates only this task's branch, not the PR's. Merge without them",
+    );
+    expect(button('Merge as is')?.disabled).toBe(false);
+    button('Merge locally instead')?.click();
+    expect(confirmButton()?.textContent).toBe('Merge into local main');
+    button('Use PR #42 instead')?.click();
+    expect(confirmButton()?.textContent).toBe('Squash and merge on GitHub');
   });
 
   it('clears the push-first blocker once a push lands on the PR', async () => {
@@ -1374,8 +2038,7 @@ describe('FinishDialog with an open PR', () => {
     vi.mocked(getPullRequestDetails).mockResolvedValueOnce(prDetails());
     mount({ task: task({ prUrl: PR_URL }) });
     await flush();
-    expect(confirmButton()?.textContent).toBe('Push');
-    confirmButton()?.click();
+    button('Push')?.click();
     await flush();
     await flush();
     expect(confirmButton()?.disabled).toBe(false);
@@ -1400,16 +2063,73 @@ describe('FinishDialog with an open PR', () => {
     expect(button('Address review')).toBeUndefined();
   });
 
-  it('offers a local merge for commits made after the PR merged', async () => {
-    vi.mocked(getPullRequestDetails).mockResolvedValue(
-      prDetails({ state: 'MERGED', headRefOid: 'older' }),
-    );
-    mount({ task: task({ prUrl: PR_URL }) });
+  it.each(['task/parent', 'fix/elsewhere'])(
+    'offers a local merge for commits made after the PR on %s merged',
+    async (headRefName) => {
+      vi.mocked(getPullRequestDetails).mockResolvedValue(
+        prDetails({ state: 'MERGED', headRefOid: 'older', headRefName }),
+      );
+      mount({ task: task({ prUrl: PR_URL }) });
+      await flush();
+      expect(confirmButton()?.textContent).toBe('Close task');
+      expect(document.body.textContent).toContain('commits that are not in PR #42');
+      button('Merge locally instead')?.click();
+      expect(confirmButton()?.textContent).toBe('Merge into local main');
+    },
+  );
+});
+
+describe('FinishDialog without a known PR', () => {
+  const footerNote = () => document.querySelector('[data-testid="footer-note"]')?.textContent;
+
+  it('holds the local merge until GitHub was asked for a PR', async () => {
+    let answer: (result: TaskPrSearch) => void = () => {};
+    vi.mocked(searchTaskPrs).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    mount();
     await flush();
-    expect(confirmButton()?.textContent).toBe('Close task');
-    expect(document.body.textContent).toContain('commits that are not in PR #42');
-    button('Merge locally instead')?.click();
+    expect(searchTaskPrs).toHaveBeenCalledWith('parent');
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(footerNote()).toBe('Checking GitHub for a pull request…');
+    confirmButton()?.click();
+    expect(mergeTask).not.toHaveBeenCalled();
+
+    answer('done');
+    await flush();
+    expect(confirmButton()?.disabled).toBe(false);
     expect(confirmButton()?.textContent).toBe('Merge into local main');
+  });
+
+  it('switches to the GitHub merge when the check finds a PR', async () => {
+    const [current, setCurrent] = createStore(task());
+    vi.mocked(searchTaskPrs).mockImplementationOnce(async () => {
+      setCurrent('prUrl', PR_URL);
+      return 'done';
+    });
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails());
+    mount({ task: current });
+    await flush();
+    await flush();
+    expect(confirmButton()?.textContent).toBe('Squash and merge on GitHub');
+    expect(mergeTask).not.toHaveBeenCalled();
+  });
+
+  it('merges locally after a failed check only by explicit choice', async () => {
+    vi.mocked(searchTaskPrs).mockResolvedValueOnce('failed');
+    mount();
+    await flush();
+    expect(confirmButton()?.disabled).toBe(true);
+    expect(footerNote()).toBe('Could not check GitHub for a pull request.');
+
+    vi.mocked(searchTaskPrs).mockResolvedValueOnce('failed');
+    button('Retry')?.click();
+    await flush();
+    expect(searchTaskPrs).toHaveBeenCalledTimes(2);
+    expect(confirmButton()?.disabled).toBe(true);
+
+    button('Merge locally anyway')?.click();
+    expect(confirmButton()?.disabled).toBe(false);
+    confirmButton()?.click();
+    expect(mergeTask).toHaveBeenCalled();
   });
 });
 
@@ -1538,6 +2258,10 @@ describe('FinishDialog base upstream', () => {
         'That is the likely cause of the conflicts in guide.md.',
     );
     expect(text()).toContain('e1ff6d7 docs: add guide');
+    // It explains the conflict, so it opens on its own.
+    expect(document.querySelector<HTMLDetailsElement>('[data-testid="base-upstream"]')?.open).toBe(
+      true,
+    );
 
     button('Reset main to origin/main…')?.click();
     await flush();
@@ -1554,5 +2278,130 @@ describe('FinishDialog base upstream', () => {
     });
     expect(document.querySelector('[data-testid="base-upstream"]')).toBeNull();
     expect(text()).toContain('Reset main to its upstream. It was at bbbbbbbbbb.');
+  });
+
+  it('keeps a diverged base folded when it explains no conflict, even with nothing to merge', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return {
+          conflicting_files: [],
+          main_ahead_count: 0,
+          base_upstream: {
+            upstream: 'origin/main',
+            head: 'b'.repeat(40),
+            behind: 3,
+            local_count: 4,
+            local_commits: [{ hash: 'e1ff6d7', subject: 'docs: add guide' }],
+            differing_files: [],
+          },
+        };
+      return { current_branch: 'task/parent', has_committed_changes: false };
+    });
+    mount({ task: task({ baseBranch: 'main' }) });
+    await flush();
+    const notice = document.querySelector<HTMLDetailsElement>('[data-testid="base-upstream"]');
+    expect(notice?.open).toBe(false);
+    expect(notice?.querySelector('summary')?.textContent).toBe(
+      'Local main has 4 commits not on origin/main and is 3 behind it.',
+    );
+    expect(button('Reset main to origin/main…')).toBeDefined();
+  });
+});
+
+describe('FinishDialog memory proposals', () => {
+  const proposal = {
+    id: 'mem_00000000000000a1',
+    text: 'Tokens refresh five minutes early.',
+    summary: 'Tokens refresh early',
+    kind: 'fact',
+    status: 'proposed',
+    source: { kind: 'agent', taskId: 'parent', taskName: 'Parent' },
+    createdAt: new Date(0).toISOString(),
+  };
+
+  it('accepts ticked entries only once the merge succeeds', async () => {
+    setStore('projects', [{ id: 'project', name: 'Project', path: '/repo', color: '#fff' }]);
+    const original = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (channel: string, args?: Record<string, unknown>) =>
+      channel === IPC.MemoryRead
+        ? { entries: [proposal], staleness: {}, base: 'main' }
+        : original?.(channel, args),
+    );
+    onTestFinished(() => {
+      if (original) vi.mocked(invoke).mockImplementation(original);
+      setStore('projects', []);
+    });
+    vi.mocked(mergeTask).mockRejectedValueOnce(new Error('Merge conflict'));
+    const handlers = mount();
+    await flush();
+    await flush();
+
+    const box = [...document.querySelectorAll('label')]
+      .find((label) => label.textContent?.includes('Tokens refresh early'))
+      ?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (!box) throw new Error('no proposal');
+    box.click();
+    confirmButton()?.click();
+    await flush();
+    const accepted = () =>
+      vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.MemoryChange);
+    expect(handlers.onClose).not.toHaveBeenCalled();
+    expect(accepted()).toEqual([]);
+
+    confirmButton()?.click();
+    await flush();
+    expect(handlers.onClose).toHaveBeenCalled();
+    expect(accepted()).toEqual([
+      [
+        IPC.MemoryChange,
+        {
+          projectId: 'project',
+          projectPath: '/repo',
+          change: { action: 'accept', id: proposal.id },
+        },
+      ],
+    ]);
+  });
+
+  it('accepts two ticked entries that replace the same one, the first replacing it', async () => {
+    const old = { ...proposal, id: 'mem_00000000000000a0', status: 'active', summary: 'Old' };
+    const first = { ...proposal, supersedes: [old.id] };
+    const second = {
+      ...proposal,
+      id: 'mem_00000000000000a2',
+      summary: 'Tokens rotate daily',
+      supersedes: [old.id],
+    };
+    setStore('projects', [{ id: 'project', name: 'Project', path: '/repo', color: '#fff' }]);
+    const original = vi.mocked(invoke).getMockImplementation();
+    vi.mocked(invoke).mockImplementation(async (channel: string, args?: Record<string, unknown>) =>
+      channel === IPC.MemoryRead
+        ? { entries: [old, first, second], staleness: {}, base: 'main' }
+        : original?.(channel, args),
+    );
+    onTestFinished(() => {
+      if (original) vi.mocked(invoke).mockImplementation(original);
+      setStore('projects', []);
+    });
+    mount();
+    await flush();
+    await flush();
+    for (const summary of ['Tokens refresh early', 'Tokens rotate daily'])
+      [...document.querySelectorAll('label')]
+        .find((label) => label.textContent?.includes(summary))
+        ?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+        ?.click();
+    confirmButton()?.click();
+    await flush();
+    await flush();
+    const changes = vi
+      .mocked(invoke)
+      .mock.calls.filter(([channel]) => channel === IPC.MemoryChange)
+      .map(([, args]) => (args as { change: unknown }).change);
+    expect(changes).toEqual([
+      { action: 'accept', id: first.id },
+      { action: 'accept', id: second.id, edits: { supersedes: [] } },
+    ]);
   });
 });

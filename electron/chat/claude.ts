@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type {
   CanUseTool,
+  EffortLevel,
+  HookCallbackMatcher,
+  HookEvent,
   PermissionResult,
   PermissionUpdate,
   Query,
@@ -16,6 +19,7 @@ import type {
 } from '../shared/agent-chat-types.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
 import { readContextUsage } from '../shared/agent-chat-types.js';
+import { parseTodoWriteInput } from '../shared/agent-plan.js';
 import {
   describePermissionUpdates,
   describeToolCall,
@@ -25,7 +29,13 @@ import {
 } from './describe.js';
 import { runShellCommand, type ShellRun } from './shell-command.js';
 import { appliedDiffs, proposedDiffs } from './claude-diffs.js';
+import {
+  PROJECT_CHAT_GUARD_MATCHER,
+  projectChatEditRefusal,
+} from '../agent-hooks/project-chat-guard.js';
 import { chatSettingSources, launchPermissionMode, settingsDefaultMode } from './settings-mode.js';
+import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
+import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 
 type ClaudeSDK = Pick<
@@ -66,6 +76,47 @@ const contentText = (value: unknown): string =>
 /** How long a view switch waits for the CLI to finish shutting down. */
 const RELEASE_TIMEOUT_MS = 5000;
 
+/**
+ * How Project chat writes. The user reads it for decisions, as the coordinator
+ * chat in Claude Projects; the app lists its tasks beside it, and the tasks
+ * hold the detail. Kept out of the MCP server instructions, which a client may
+ * cut at 2048 characters and which every Project chat agent gets.
+ */
+export const PROJECT_CHAT_STYLE =
+  'You are Project chat, the project’s coordinator. The user reads this conversation for decisions, so reply in one to three short sentences: what you started, decided or need from them. When you start a task, say in one line what it will do, such as "Starting on the seam line, checking every march." Leave out tool calls, file lists and steps; the app lists your tasks beside this chat with what each is doing. Start a task to investigate code rather than reading it yourself. Use more words only when the user asks for detail or a decision needs it.';
+
+/** The system prompt: Claude Code's own, with Project chat's style added for Project chat. */
+export function chatSystemPrompt(taskId: string | undefined) {
+  return {
+    type: 'preset' as const,
+    preset: 'claude_code' as const,
+    ...(taskId && isKanbanAgentTaskId(taskId) ? { append: PROJECT_CHAT_STYLE } : {}),
+  };
+}
+
+/**
+ * Project chat's edit guard for the chat view. A PreToolUse hook, unlike canUseTool,
+ * also runs for edits the permission mode approves without asking.
+ */
+function projectChatGuardHooks(
+  taskId: string | undefined,
+  projectRoot: string,
+): Partial<Record<HookEvent, HookCallbackMatcher[]>> {
+  const guard: HookCallbackMatcher['hooks'][number] = async (input) => {
+    if (input.hook_event_name !== 'PreToolUse') return {};
+    const reason = projectChatEditRefusal(taskId, input.tool_input, projectRoot);
+    if (!reason) return {};
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: 'deny',
+        permissionDecisionReason: reason,
+      },
+    };
+  };
+  return { PreToolUse: [{ matcher: PROJECT_CHAT_GUARD_MATCHER, hooks: [guard] }] };
+}
+
 /** Owns one local Claude Code session. The SDK and binary own authentication and execution. */
 export class ClaudeChat implements AgentChat {
   readonly state: AgentChatState = { status: 'starting', items: [], requests: [] };
@@ -102,6 +153,8 @@ export class ClaudeChat implements AgentChat {
   /** The item each complete text block landed on, so a repeat lands there too. */
   private shownText = new Map<string, string>();
   private publishTimer?: ReturnType<typeof setTimeout>;
+  /** Items changed since the last state sent; a streaming tick sends only these. */
+  private changedItems = new Set<string>();
   /** Launch output only: before the first prompt it cannot contain tool arguments. */
   private launchDiagnostics: string[] = [];
   private connecting = true;
@@ -115,7 +168,7 @@ export class ClaudeChat implements AgentChat {
   constructor(
     private sdk: ClaudeSDK | undefined,
     private opts: ChatStartOptions,
-    private sendState: (state: AgentChatState) => void,
+    private sendState: (state: ChatStateMessage) => void,
   ) {}
 
   async start(): Promise<void> {
@@ -179,8 +232,10 @@ export class ClaudeChat implements AgentChat {
         env: this.opts.env,
         pathToClaudeCodeExecutable: this.opts.command,
         ...(resume ? { resume: sessionId } : { sessionId }),
-        systemPrompt: { type: 'preset', preset: 'claude_code' },
+        systemPrompt: chatSystemPrompt(this.opts.taskId),
         settingSources: chatSettingSources(),
+        ...(this.opts.model ? { model: this.opts.model } : {}),
+        ...(this.opts.effort ? { effort: this.opts.effort as EffortLevel } : {}),
         includePartialMessages: true,
         extraArgs: {
           'replay-user-messages': null,
@@ -192,6 +247,7 @@ export class ClaudeChat implements AgentChat {
         permissionMode,
         ...(this.opts.skipPermissions ? { allowDangerouslySkipPermissions: true } : {}),
         canUseTool: this.canUseTool,
+        hooks: projectChatGuardHooks(this.opts.taskId, this.opts.cwd),
         // Diagnostics can include private tool arguments once a session is running.
         // Keep the launch output only, and never forward the rest to the UI or log.
         stderr: (line) => {
@@ -242,7 +298,7 @@ export class ClaudeChat implements AgentChat {
       'Your settings use bypassPermissions, which chat does not turn on by itself. This chat uses Auto instead; switch the task to skip permissions to run without prompts.';
   }
 
-  subscribe(publish: (state: AgentChatState) => void): void {
+  subscribe(publish: (state: ChatStateMessage) => void): void {
     this.sendState = publish;
     this.publish();
   }
@@ -412,7 +468,7 @@ export class ClaudeChat implements AgentChat {
       env: this.opts.env,
       onOutput: () => {
         shown(stripAnsi(run.output()));
-        if (!this.publishTimer) this.publishTimer = setTimeout(() => this.publish(), 50);
+        this.schedulePatch();
       },
     });
     this.shell = run;
@@ -611,16 +667,30 @@ export class ClaudeChat implements AgentChat {
   }
   private settleActivities(): void {
     for (const item of this.state.items)
-      if (item.activity?.status === 'running')
+      if (item.activity?.status === 'running') {
         item.activity = { ...item.activity, status: 'interrupted' };
+        this.changedItems.add(item.id);
+      }
   }
   private publish(): void {
     if (this.publishTimer) clearTimeout(this.publishTimer);
     this.publishTimer = undefined;
+    this.changedItems.clear();
     this.sendState(this.state);
     for (const listener of this.observers) listener(this.state);
   }
+  /** Coalesces streamed output; the renderer gets only the items that changed. */
+  private schedulePatch(): void {
+    this.publishTimer ??= setTimeout(() => {
+      this.publishTimer = undefined;
+      const patch = chatStatePatch(this.state, this.changedItems);
+      this.changedItems.clear();
+      this.sendState(patch);
+      for (const listener of this.observers) listener(this.state);
+    }, 50);
+  }
   private upsert(item: ChatItem): void {
+    this.changedItems.add(item.id);
     const index = this.state.items.findIndex((existing) => existing.id === item.id);
     if (index < 0) this.state.items.push(item);
     else this.state.items[index] = item;
@@ -779,7 +849,7 @@ export class ClaudeChat implements AgentChat {
           kind: 'assistant',
           text: (item?.text ?? '') + string(record(event.delta).text),
         });
-        if (!this.publishTimer) this.publishTimer = setTimeout(() => this.publish(), 50);
+        this.schedulePatch();
         return;
       }
     } else if (message.type === 'assistant' || message.type === 'user') {
@@ -839,20 +909,8 @@ export class ClaudeChat implements AgentChat {
               : ['Edit', 'Write', 'MultiEdit'].includes(tool)
                 ? 'files'
                 : 'tool';
-          if (tool === 'TodoWrite' && Array.isArray(input.todos)) {
-            this.state.plan = input.todos.map((value) => {
-              const todo = record(value);
-              return {
-                step: string(todo.content),
-                status:
-                  todo.status === 'completed'
-                    ? 'completed'
-                    : todo.status === 'in_progress'
-                      ? 'in_progress'
-                      : 'pending',
-              };
-            });
-          }
+          const todos = tool === 'TodoWrite' ? parseTodoWriteInput(input) : undefined;
+          if (todos) this.state.plan = todos;
           const diffs = proposedDiffs(tool, input);
           this.upsert({
             id: string(block.id),

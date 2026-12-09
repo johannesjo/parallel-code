@@ -28,6 +28,67 @@ function makeClient(): MCPClient {
   } as unknown as MCPClient;
 }
 
+describe('consult tools', () => {
+  const consultClient = () =>
+    ({
+      consult: vi.fn().mockResolvedValue({ consultId: 'c1', state: 'running' }),
+    }) as unknown as MCPClient;
+
+  it('are refused unless the session was launched with them', async () => {
+    const client = consultClient();
+    const result = await handleMCPToolCall(
+      { client, taskId: 'task-1', coordinatorId: '', canvasOnly: true },
+      'consult',
+      { agent: 'codex', question: 'Q', requestId: 'r1' },
+    );
+    expect(result).toMatchObject({ isError: true });
+    expect(client.consult).not.toHaveBeenCalled();
+  });
+
+  it('send only the known fields to the task-scoped route', async () => {
+    const client = consultClient();
+    const context = {
+      client,
+      taskId: 'task-1',
+      coordinatorId: '',
+      canvasOnly: true,
+      consultTools: true,
+    };
+    const started = await handleMCPToolCall(context, 'consult', {
+      agent: 'codex',
+      question: 'Q',
+      requestId: 'r1',
+      extra: 'dropped',
+    });
+    expect(started).not.toHaveProperty('isError');
+    expect(client.consult).toHaveBeenCalledWith('task-1', {
+      action: 'start',
+      agent: 'codex',
+      question: 'Q',
+      requestId: 'r1',
+    });
+    await handleMCPToolCall(context, 'consult_result', { consultId: 'c1' });
+    expect(client.consult).toHaveBeenLastCalledWith('task-1', {
+      action: 'result',
+      consultId: 'c1',
+    });
+    await handleMCPToolCall(context, 'consult_cancel', { consultId: 'c1' });
+    expect(client.consult).toHaveBeenLastCalledWith('task-1', {
+      action: 'cancel',
+      consultId: 'c1',
+    });
+  });
+
+  it('parses the launch flag', () => {
+    expect(parseArgs(['--url', 'http://x', '--task-id', 't', '--canvas-only'])).toMatchObject({
+      consultTools: false,
+    });
+    expect(
+      parseArgs(['--url', 'http://x', '--task-id', 't', '--canvas-only', '--consult-tools']),
+    ).toMatchObject({ consultTools: true });
+  });
+});
+
 describe('MCP server tool handling', () => {
   it('rejects create_task without a prompt before calling the backend', async () => {
     const client = makeClient();
@@ -452,9 +513,11 @@ describe('structured MCP completion contracts', () => {
           expect(output).toHaveProperty('structuredContent', { tasks: result });
         if (name === 'signal_done') {
           if (session)
-            expect(context.client.callSessionTool).toHaveBeenCalledWith('signal_done', {
-              result: report,
-            });
+            expect(context.client.callSessionTool).toHaveBeenCalledWith(
+              'signal_done',
+              { result: report },
+              undefined,
+            );
           else expect(context.client.signalDone).toHaveBeenCalledWith('child', { result: report });
         }
       },
@@ -510,7 +573,8 @@ describe('structured MCP completion contracts', () => {
         content: [{ text: 'Error: Completion signal was rejected.' }],
       });
       expect(output).not.toHaveProperty('structuredContent');
-      if (session) expect(context.client.callSessionTool).toHaveBeenCalledWith('signal_done', {});
+      if (session)
+        expect(context.client.callSessionTool).toHaveBeenCalledWith('signal_done', {}, undefined);
       else expect(context.client.signalDone).toHaveBeenCalledWith('child', {});
     },
   );
@@ -710,6 +774,77 @@ describe('mind map tools', () => {
     expect(client.publishConfidence).toHaveBeenCalledTimes(1);
   });
 
+  it('publishes a card for the session task, the Confidence card included', async () => {
+    const client = {
+      publishCard: vi.fn().mockResolvedValue({ ok: true, card: 'notes' }),
+      publishConfidence: vi.fn(),
+    } as unknown as MCPClient;
+    const context = { client, taskId: 'own-task', coordinatorId: '', canvasOnly: true };
+    const notes = { card: 'notes', values: { note: 'Ready' } };
+    expect(
+      await handleMCPToolCall(context, 'card_publish', { ...notes, taskId: 'other' }),
+    ).not.toHaveProperty('isError');
+    expect(client.publishCard).toHaveBeenCalledWith('own-task', notes);
+
+    // The app checks the classic payload against the editable card; it arrives as sent.
+    const rating = {
+      card: 'confidence',
+      values: { scores: [{ label: 'C', score: 90, why: 'x' }] },
+    };
+    await handleMCPToolCall(context, 'card_publish', rating);
+    expect(client.publishCard).toHaveBeenLastCalledWith('own-task', rating);
+    expect(
+      await handleMCPToolCall(context, 'card_publish', { card: 'Notes!', values: {} }),
+    ).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('card id') }] });
+    expect(client.publishCard).toHaveBeenCalledTimes(2);
+    expect(client.publishConfidence).not.toHaveBeenCalled();
+  });
+
+  it('lets a coordinator session list and publish cards for itself', async () => {
+    const client = {
+      listCards: vi.fn().mockResolvedValue({ cards: [] }),
+      publishCard: vi.fn().mockResolvedValue({ ok: true, card: 'notes' }),
+    } as unknown as MCPClient;
+    const context = { client, taskId: '', coordinatorId: 'coord-1', canvasOnly: false };
+    expect(await handleMCPToolCall(context, 'card_list', {})).not.toHaveProperty('isError');
+    expect(client.listCards).toHaveBeenCalledWith('coord-1');
+    const notes = { card: 'notes', values: { note: 'Ready' } };
+    expect(await handleMCPToolCall(context, 'card_publish', notes)).not.toHaveProperty('isError');
+    expect(client.publishCard).toHaveBeenCalledWith('coord-1', notes);
+  });
+
+  it('reads and changes card definitions for the session task', async () => {
+    const client = {
+      readCardConfig: vi.fn().mockResolvedValue({ cards: [] }),
+      changeCardConfig: vi.fn().mockResolvedValue({ status: 'saved' }),
+    } as unknown as MCPClient;
+    const context = { client, taskId: 'own-task', coordinatorId: '', canvasOnly: true };
+    expect(await handleMCPToolCall(context, 'card_config_read', {})).not.toHaveProperty('isError');
+    expect(client.readCardConfig).toHaveBeenCalledWith('own-task');
+
+    const card = { id: 'risks', name: 'Risks' };
+    expect(
+      await handleMCPToolCall(context, 'card_config_save', { card, position: 0, taskId: 'other' }),
+    ).toMatchObject({ content: [{ text: expect.stringContaining('saved') }] });
+    expect(client.changeCardConfig).toHaveBeenCalledWith('own-task', {
+      action: 'save',
+      card,
+      position: 0,
+    });
+    await handleMCPToolCall(context, 'card_config_remove', { card: 'risks' });
+    expect(client.changeCardConfig).toHaveBeenLastCalledWith('own-task', {
+      action: 'remove',
+      card: 'risks',
+    });
+    expect(
+      await handleMCPToolCall(context, 'card_config_remove', { card: 'My Risks' }),
+    ).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('card id') }] });
+    expect(
+      await handleMCPToolCall({ ...context, taskId: '' }, 'card_config_read', {}),
+    ).toMatchObject({ isError: true });
+    expect(client.changeCardConfig).toHaveBeenCalledTimes(2);
+  });
+
   it('publishes a pull request draft only for a task session and rejects one without a title', async () => {
     const client = {
       publishPrDraft: vi.fn().mockResolvedValue({ ok: true, title: 'Fix' }),
@@ -734,6 +869,148 @@ describe('mind map tools', () => {
       await handleMCPToolCall(coordinator, 'pr_draft_publish', { title: 'Fix', body: '' }),
     ).toMatchObject({ isError: true });
     expect(client.publishPrDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('publishes finish items only for a task session and rejects too many before transport', async () => {
+    const client = {
+      publishFinishItems: vi.fn().mockResolvedValue({ ok: true, items: 1 }),
+    } as unknown as MCPClient;
+    const context = { client, taskId: 'own-task', coordinatorId: '', canvasOnly: true };
+    expect(
+      await handleMCPToolCall(context, 'finish_items_publish', {
+        items: ['  Drop the\n flag ', 'drop the flag'],
+        taskId: 'other',
+      }),
+    ).not.toHaveProperty('isError');
+    expect(client.publishFinishItems).toHaveBeenCalledWith('own-task', ['Drop the flag']);
+    const nine = Array.from({ length: 9 }, (_, i) => `Item ${i}`);
+    expect(await handleMCPToolCall(context, 'finish_items_publish', { items: nine })).toMatchObject(
+      { isError: true, content: [{ text: expect.stringContaining('At most 8') }] },
+    );
+    const coordinator = { ...context, taskId: '', coordinatorId: 'coord-1', canvasOnly: false };
+    expect(
+      await handleMCPToolCall(coordinator, 'finish_items_publish', { items: [] }),
+    ).toMatchObject({ isError: true });
+    expect(client.publishFinishItems).toHaveBeenCalledTimes(1);
+  });
+
+  it('queues and withdraws task suggestions only for a task session, validated before transport', async () => {
+    const client = {
+      changeTaskSuggestions: vi
+        .fn()
+        .mockResolvedValue({ action: 'suggest', suggestionId: 'suggestion_ab12cd34' }),
+    } as unknown as MCPClient;
+    const context = { client, taskId: 'own-task', coordinatorId: '', canvasOnly: true };
+    const suggestion = {
+      title: '  Fix stale\n README badge ',
+      tldr: 'The badge points at a removed workflow.',
+      prompt: 'Update README.md.',
+      taskId: 'other',
+    };
+    expect(await handleMCPToolCall(context, 'suggest_task', suggestion)).not.toHaveProperty(
+      'isError',
+    );
+    expect(client.changeTaskSuggestions).toHaveBeenCalledWith('own-task', {
+      action: 'suggest',
+      title: 'Fix stale README badge',
+      tldr: 'The badge points at a removed workflow.',
+      prompt: 'Update README.md.',
+    });
+    expect(
+      await handleMCPToolCall(context, 'withdraw_task_suggestion', {
+        suggestionId: 'suggestion_ab12cd34',
+        reason: 'Fixed here',
+      }),
+    ).not.toHaveProperty('isError');
+    expect(client.changeTaskSuggestions).toHaveBeenLastCalledWith('own-task', {
+      action: 'withdraw',
+      suggestionId: 'suggestion_ab12cd34',
+      reason: 'Fixed here',
+    });
+    expect(
+      await handleMCPToolCall(context, 'suggest_task', { ...suggestion, title: 'x'.repeat(81) }),
+    ).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('at most 80') }] });
+    expect(
+      await handleMCPToolCall(context, 'withdraw_task_suggestion', { suggestionId: 'task-1' }),
+    ).toMatchObject({ isError: true });
+    const coordinator = { ...context, taskId: '', coordinatorId: 'coord-1', canvasOnly: false };
+    expect(await handleMCPToolCall(coordinator, 'suggest_task', suggestion)).toMatchObject({
+      isError: true,
+    });
+    expect(client.changeTaskSuggestions).toHaveBeenCalledTimes(2);
+  });
+
+  it('offers a visualization only for a task session, checked before transport', async () => {
+    const client = {
+      offerVisualization: vi.fn().mockResolvedValue({ status: 'waiting', name: 'Rain radar' }),
+    } as unknown as MCPClient;
+    const context = { client, taskId: 'own-task', coordinatorId: '', canvasOnly: true };
+    const offer = { name: '  Rain\n radar ', html: '<p>rain</p>', taskId: 'other' };
+    expect(await handleMCPToolCall(context, 'visualization_save', offer)).not.toHaveProperty(
+      'isError',
+    );
+    expect(client.offerVisualization).toHaveBeenCalledWith('own-task', {
+      name: 'Rain radar',
+      html: '<p>rain</p>',
+    });
+    expect(
+      await handleMCPToolCall(context, 'visualization_save', { ...offer, html: '' }),
+    ).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining('html must not be empty.') }],
+    });
+    const coordinator = { ...context, taskId: '', coordinatorId: 'coord-1', canvasOnly: false };
+    expect(await handleMCPToolCall(coordinator, 'visualization_save', offer)).toMatchObject({
+      isError: true,
+    });
+    expect(client.offerVisualization).toHaveBeenCalledTimes(1);
+  });
+
+  it('requests the finish of the session task only, and refuses other arguments', async () => {
+    const client = {
+      requestFinish: vi
+        .fn()
+        .mockResolvedValue({ status: 'waiting', message: 'Nothing is merged yet.' }),
+    } as unknown as MCPClient;
+    const ordinary = { profile: 'ordinary' as const, canCreate: false, peers: false };
+    const context = {
+      client,
+      taskId: 'own-task',
+      coordinatorId: '',
+      sessionCapabilities: ordinary,
+    };
+    const input = { closes: [12], followUps: [34], userApproved: true };
+    expect(await handleMCPToolCall(context, 'request_finish', input)).toMatchObject({
+      content: [{ text: expect.stringContaining('"status": "waiting"') }],
+    });
+    expect(client.requestFinish).toHaveBeenCalledWith('own-task', input);
+    const canvasOnly = { client, taskId: 'own-task', coordinatorId: '', canvasOnly: true };
+    expect(await handleMCPToolCall(canvasOnly, 'request_finish', undefined)).not.toHaveProperty(
+      'isError',
+    );
+    expect(client.requestFinish).toHaveBeenLastCalledWith('own-task', {
+      closes: [],
+      followUps: [],
+      userApproved: false,
+    });
+    for (const params of [{ taskId: 'other' }, { branch: 'main' }, { projectId: 'p' }, []])
+      expect(await handleMCPToolCall(context, 'request_finish', params)).toMatchObject({
+        isError: true,
+        content: [{ text: expect.stringContaining('request_finish takes') }],
+      });
+    expect(
+      await handleMCPToolCall(context, 'request_finish', { userApproved: 'yes' }),
+    ).toMatchObject({ isError: true });
+    const child = {
+      ...context,
+      sessionCapabilities: { profile: 'child-automatic' as const, canCreate: false, peers: false },
+    };
+    expect(await handleMCPToolCall(child, 'request_finish', {})).toMatchObject({ isError: true });
+    const legacyChild = { client, taskId: 'child', coordinatorId: '' };
+    expect(await handleMCPToolCall(legacyChild, 'request_finish', {})).toMatchObject({
+      isError: true,
+    });
+    expect(client.requestFinish).toHaveBeenCalledTimes(2);
   });
 
   it('publishes a GitHub list for the session task and rejects a malformed one before transport', async () => {
@@ -762,6 +1039,60 @@ describe('mind map tools', () => {
     );
     expect(result).toMatchObject({ isError: true });
     expect(client.publishGitHubList).not.toHaveBeenCalled();
+  });
+
+  it('reads the whole served memory, or only the entries asked for by id', async () => {
+    const served = [
+      { id: 'mem_00000000000000aa', kind: 'fact', summary: 'A', text: 'A.' },
+      { id: 'mem_00000000000000bb', kind: 'decision', summary: 'B', text: 'B.' },
+    ];
+    const client = { readMemory: vi.fn().mockResolvedValue({ entries: served }) };
+    const call = (params: unknown) =>
+      handleMCPToolCall(
+        { client: client as unknown as MCPClient, taskId: 'task-1', coordinatorId: '' },
+        'memory_read',
+        params,
+      );
+    const text = (result: Awaited<ReturnType<typeof call>>) =>
+      JSON.parse((result as { content: { text: string }[] }).content[0].text);
+
+    expect(text(await call({}))).toEqual({ entries: served });
+    expect(text(await call({ ids: ['mem_00000000000000bb', 'mem_00000000000000cc'] }))).toEqual({
+      entries: [served[1]],
+      notFound: ['mem_00000000000000cc'],
+    });
+    expect(client.readMemory).toHaveBeenCalledWith('task-1');
+    // Malformed ids never reach the app.
+    client.readMemory.mockClear();
+    expect(await call({ ids: ['../x'] })).toMatchObject({ isError: true });
+    expect(client.readMemory).not.toHaveBeenCalled();
+  });
+
+  it('searches and reads the Library, refusing malformed input before the app', async () => {
+    const client = {
+      searchLibrary: vi.fn().mockResolvedValue({ note: 'n', total: 0, entries: [] }),
+      readLibrary: vi.fn().mockResolvedValue({ note: 'n', entry: { id: 'x' } }),
+    };
+    const call = (name: string, params: unknown) =>
+      handleMCPToolCall(
+        { client: client as unknown as MCPClient, taskId: 'task-1', coordinatorId: '' },
+        name,
+        params,
+      );
+    const id = '0b8e7a52-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
+
+    expect(await call('library_search', { query: 'sync' })).not.toHaveProperty('isError');
+    expect(client.searchLibrary).toHaveBeenCalledWith('task-1', { query: 'sync', limit: 10 });
+    expect(await call('library_read', { id })).not.toHaveProperty('isError');
+    expect(client.readLibrary).toHaveBeenCalledWith('task-1', id);
+
+    vi.clearAllMocks();
+    for (const params of [{}, { query: 'x', limit: 26 }, { query: 7 }])
+      expect(await call('library_search', params)).toMatchObject({ isError: true });
+    for (const params of [{}, { id: '../memory' }, { id: `${id}/..` }])
+      expect(await call('library_read', params)).toMatchObject({ isError: true });
+    expect(client.searchLibrary).not.toHaveBeenCalled();
+    expect(client.readLibrary).not.toHaveBeenCalled();
   });
 
   it('refuses tour_publish without a task-scoped session', async () => {
@@ -925,7 +1256,7 @@ describe('capability-bound sessions', () => {
       params,
     );
     expect(result).not.toHaveProperty('isError');
-    expect(client.callSessionTool).toHaveBeenCalledWith('create_task', params);
+    expect(client.callSessionTool).toHaveBeenCalledWith('create_task', params, undefined);
     expect(client.createTask).not.toHaveBeenCalled();
   });
 
@@ -968,19 +1299,27 @@ describe('capability-bound sessions', () => {
       sessionCapabilities: capabilities,
     };
     await handleMCPToolCall(context, 'wait_for_signal_done', {});
-    expect(client.callSessionTool).toHaveBeenLastCalledWith('wait_for_signal_done', {
-      timeoutMs: 30000,
-    });
+    expect(client.callSessionTool).toHaveBeenLastCalledWith(
+      'wait_for_signal_done',
+      {
+        timeoutMs: 30000,
+      },
+      undefined,
+    );
     await handleMCPToolCall(context, 'wait_for_agent_prompt', {
       deliveryId: 'delivery',
       lastObservedState: 'waiting',
       timeoutMs: 90000,
     });
-    expect(client.callSessionTool).toHaveBeenLastCalledWith('wait_for_agent_prompt', {
-      deliveryId: 'delivery',
-      lastObservedState: 'waiting',
-      timeoutMs: 60000,
-    });
+    expect(client.callSessionTool).toHaveBeenLastCalledWith(
+      'wait_for_agent_prompt',
+      {
+        deliveryId: 'delivery',
+        lastObservedState: 'waiting',
+        timeoutMs: 60000,
+      },
+      undefined,
+    );
     for (const timeoutMs of [0, -1, NaN, Infinity, '30000'])
       expect(await handleMCPToolCall(context, 'wait_for_signal_done', { timeoutMs })).toMatchObject(
         { isError: true },
@@ -1073,7 +1412,7 @@ describe('legacy dispatch hardening', () => {
     });
     expect(client.waitForIdle).toHaveBeenLastCalledWith('t', 240_000);
     await handleMCPToolCall({ client, ...coordinator }, 'wait_for_signal_done', {});
-    expect(client.waitForSignalDone).toHaveBeenLastCalledWith('coord-1', 240_000);
+    expect(client.waitForSignalDone).toHaveBeenLastCalledWith('coord-1', 240_000, undefined);
     for (const timeoutMs of [0, -5, NaN, Infinity, '10'])
       expect(
         await handleMCPToolCall({ client, ...coordinator }, 'wait_for_signal_done', { timeoutMs }),
@@ -1106,5 +1445,47 @@ describe('legacy dispatch hardening', () => {
     expect(
       await handleMCPToolCall({ client, ...coordinator }, 'get_task_output', { taskId: 't' }),
     ).toEqual({ content: [{ type: 'text', text: '' }] });
+  });
+});
+
+describe('tool call cancellation', () => {
+  it('forwards the cancel signal to a legacy signal wait', async () => {
+    const { signal } = new AbortController();
+    const client = {
+      waitForSignalDone: vi.fn().mockResolvedValue({ remaining: 0 }),
+    } as unknown as MCPClient;
+
+    await handleMCPToolCall(
+      { client, taskId: '', coordinatorId: 'coord-1', signal },
+      'wait_for_signal_done',
+      {},
+    );
+
+    expect(client.waitForSignalDone).toHaveBeenCalledWith('coord-1', expect.any(Number), signal);
+  });
+
+  it('forwards the cancel signal to session tool calls', async () => {
+    const { signal } = new AbortController();
+    const client = {
+      callSessionTool: vi.fn().mockResolvedValue({ remaining: 0 }),
+    } as unknown as MCPClient;
+
+    await handleMCPToolCall(
+      {
+        client,
+        taskId: 'parent',
+        coordinatorId: '',
+        sessionCapabilities: { profile: 'ordinary', canCreate: true, peers: false },
+        signal,
+      },
+      'wait_for_signal_done',
+      {},
+    );
+
+    expect(client.callSessionTool).toHaveBeenCalledWith(
+      'wait_for_signal_done',
+      { timeoutMs: 30_000 },
+      signal,
+    );
   });
 });

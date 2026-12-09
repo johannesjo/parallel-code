@@ -112,7 +112,7 @@ it('keeps the setting enabled and reports a rejected backend change', async () =
 it('toggles the global UI mode preference in Agents settings', () => {
   selectTab('Agents');
   const label = [...document.querySelectorAll('label')].find((element) =>
-    element.textContent?.includes('Always prefer UI mode'),
+    element.textContent?.includes('Start supported tasks in Chat'),
   );
   const checkbox = label?.querySelector('input');
   expect(checkbox).toBeDefined();
@@ -190,7 +190,7 @@ it('moves selection and focus between tabs with arrow, Home and End keys', () =>
   const press = (key: string) =>
     document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   tabs()[0].focus();
-  expect(tabs().map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1, -1]);
+  expect(tabs().map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
 
   press('ArrowLeft');
   expect(document.activeElement?.textContent).toBe('Experimental');
@@ -221,4 +221,25 @@ it('keeps the propagate default in place but disabled while orchestration is off
   expect(label?.querySelector('input')?.disabled).toBe(true);
   setStore('mcpOrchestrationEnabled', true);
   expect(label?.querySelector('input')?.disabled).toBe(false);
+});
+
+it('opens a pre-filled bug report from the General tab', () => {
+  setStore('availableAgents', [
+    { id: 'claude-code', name: 'Claude Code', available: true },
+    { id: 'codex', name: 'Codex CLI', available: false },
+  ] as typeof store.availableAgents);
+  const button = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (element) => element.textContent === 'Report a bug',
+  );
+  if (!button) throw new Error('Missing Report a bug button');
+  button.click();
+  const url = new URL(
+    (
+      vi.mocked(invoke).mock.calls.find(([channel]) => channel === IPC.ShellOpenExternal)?.[1] as {
+        url: string;
+      }
+    ).url,
+  );
+  expect(url.searchParams.get('template')).toBe('bug_report.yml');
+  expect(url.searchParams.get('agents')).toBe('Claude Code');
 });

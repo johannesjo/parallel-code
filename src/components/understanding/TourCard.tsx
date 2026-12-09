@@ -29,6 +29,22 @@ function FileGlyph() {
   return <FileIcon size={9} height={11} />;
 }
 
+/** A card's places in the code, each opened for the reader to check the claim. */
+export function TourRefs(props: { refs: TourRef[]; onOpen: (ref: TourRef) => void }) {
+  return (
+    <div class="understanding-refs">
+      <For each={props.refs}>
+        {(ref) => (
+          <button class="understanding-ref" type="button" onClick={() => props.onOpen(ref)}>
+            <FileGlyph />
+            {refLabel(ref)}
+          </button>
+        )}
+      </For>
+    </div>
+  );
+}
+
 /**
  * One tour card: label, title, optional evidence (diagram or comparison),
  * markdown body, a slide's points and notes, source quote, why-it-matters, refs.
@@ -203,20 +219,7 @@ export function TourCard(props: {
         )}
       </Show>
       <Show when={props.card.refs.length > 0 && props.onOpenRef}>
-        <div class="understanding-refs">
-          <For each={props.card.refs}>
-            {(ref) => (
-              <button
-                class="understanding-ref"
-                type="button"
-                onClick={() => props.onOpenRef?.(ref)}
-              >
-                <FileGlyph />
-                {refLabel(ref)}
-              </button>
-            )}
-          </For>
-        </div>
+        {(open) => <TourRefs refs={props.card.refs} onOpen={open()} />}
       </Show>
       <Show when={props.omitted?.length}>
         <p class="understanding-omitted" style={{ color: theme.fgMuted }}>

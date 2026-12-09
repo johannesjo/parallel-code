@@ -1,3 +1,5 @@
+import type { PlanStep } from './agent-plan.js';
+
 export interface ChatItem {
   id: string;
   /** 'shell' is a command the user ran with `!`; it carries a command activity. */
@@ -89,6 +91,8 @@ export interface ChatCommand {
 }
 
 export interface AgentChatState {
+  /** Latest PR link in completed agent output, pending the task's branch ownership check. */
+  printedPrUrl?: string;
   model?: string;
   reasoningEffort?: string;
   models?: ChatModel[];
@@ -111,7 +115,7 @@ export interface AgentChatState {
     /** Claude's cumulative SDK accounting restarts when the connection resumes. */
     scope: 'conversation' | 'connection';
   };
-  plan?: { step: string; status: 'pending' | 'in_progress' | 'completed' }[];
+  plan?: PlanStep[];
   /** The mode the agent reports it is actually running in, once it says so. */
   permissionMode?: string;
   /** Why the running mode differs from the one the user configured, if it does. */

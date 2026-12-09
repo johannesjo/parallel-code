@@ -21,7 +21,7 @@ export function handleMenuKeyDown(e: KeyboardEvent, close: () => void): void {
     e.key === 'ArrowDown'
       ? items[(at + 1) % items.length]
       : e.key === 'ArrowUp'
-        ? items[(at - 1 + items.length) % items.length]
+        ? items[(at <= 0 ? items.length : at) - 1]
         : e.key === 'Home'
           ? items[0]
           : e.key === 'End'

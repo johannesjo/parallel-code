@@ -1,9 +1,12 @@
 import { batch } from 'solid-js';
 import { store, setStore } from './core';
+import { vizSidePanelOpen } from './visualizations';
 
-/** Whether a project page (GitHub issues) covers the task area. */
+/** Whether a project page (GitHub issues or the Library) covers the task area. */
 export function projectPageOpen(): boolean {
-  return store.projects.some((p) => p.id === store.githubIssuesProjectId);
+  return store.projects.some(
+    (p) => p.id === store.githubIssuesProjectId || p.id === store.libraryProjectId,
+  );
 }
 
 /**
@@ -19,9 +22,10 @@ export function boardSidePanelOpen(): boolean {
   return store.boardView && (store.boardPeek || store.showNewTaskPanel);
 }
 
-/** Whether the all-tasks board hides the task workspace: open, without its side panel. */
+/** Whether the all-tasks board hides the task workspace: open, without its side
+ *  panel, and with no task shown beside the Visualizations view over it. */
 export function boardCoversWorkspace(): boolean {
-  return store.boardView && !boardSidePanelOpen();
+  return store.boardView && !boardSidePanelOpen() && !vizSidePanelOpen();
 }
 
 /** Opens the board's side panel; the task to show is whichever becomes active. */
@@ -62,6 +66,7 @@ export function closeBoard(): void {
 export function closeProjectPages(opts: { keepBoard?: boolean } = {}): void {
   batch(() => {
     setStore('githubIssuesProjectId', null);
+    setStore('libraryProjectId', null);
     if (!opts.keepBoard && !boardSidePanelOpen()) closeBoard();
   });
 }

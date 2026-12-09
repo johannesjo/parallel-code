@@ -526,6 +526,122 @@ describe('createWorktree', () => {
   }
 });
 
+describe('createWorktree copy mode', () => {
+  function ignoredRepository(): string {
+    const root = initRepository();
+    fs.writeFileSync(path.join(root, '.gitignore'), '.env\nconfig/\n', 'utf8');
+    git(root, ['add', '.gitignore']);
+    git(root, [
+      '-c',
+      'user.name=Parallel Code Tests',
+      '-c',
+      'user.email=tests@parallel-code.local',
+      'commit',
+      '-m',
+      'ignore',
+    ]);
+    fs.writeFileSync(path.join(root, '.env'), 'SECRET=main\n', 'utf8');
+    fs.mkdirSync(path.join(root, 'config'));
+    fs.writeFileSync(path.join(root, 'config', 'local.json'), '{"a":1}\n', 'utf8');
+    return root;
+  }
+
+  it('copies a file and a directory instead of linking them', async () => {
+    const root = ignoredRepository();
+    const { path: worktreePath } = await createWorktree(root, 'task/copy', [], undefined, false, [
+      '.env',
+      'config',
+    ]);
+
+    const envCopy = path.join(worktreePath, '.env');
+    expect(fs.lstatSync(envCopy).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(envCopy, 'utf8')).toBe('SECRET=main\n');
+    expect(fs.lstatSync(path.join(worktreePath, 'config')).isDirectory()).toBe(true);
+
+    // Isolated: a write in the worktree never reaches the main checkout.
+    fs.writeFileSync(envCopy, 'SECRET=task\n', 'utf8');
+    expect(fs.readFileSync(path.join(root, '.env'), 'utf8')).toBe('SECRET=main\n');
+    // The branch's own .gitignore still hides the copies.
+    expect(git(worktreePath, ['status', '--porcelain', '--', '.env', 'config'])).toBe('');
+  });
+
+  it('copies rather than links a name sent in both lists', async () => {
+    const root = ignoredRepository();
+    const { path: worktreePath } = await createWorktree(
+      root,
+      'task/both',
+      ['.env'],
+      undefined,
+      false,
+      ['.env'],
+    );
+    expect(fs.lstatSync(path.join(worktreePath, '.env')).isSymbolicLink()).toBe(false);
+  });
+
+  it('rejects names that could escape the worktree or are reserved', async () => {
+    const root = ignoredRepository();
+    fs.mkdirSync(path.join(root, '.claude'));
+    const { path: worktreePath } = await createWorktree(root, 'task/escape', [], undefined, false, [
+      '../outside',
+      '.claude',
+      'config/local.json',
+    ]);
+    expect(fs.existsSync(path.join(path.dirname(root), 'outside'))).toBe(false);
+    expect(fs.existsSync(path.join(worktreePath, 'config'))).toBe(false);
+    // .claude is seeded by the sandbox setup as a real directory, never copied wholesale.
+    expect(fs.lstatSync(path.join(worktreePath, '.claude')).isSymbolicLink()).toBe(false);
+  });
+
+  it('keeps symlinks inside a copy as links, and removal never follows them', async () => {
+    const root = ignoredRepository();
+    const precious = path.join(root, 'tracked.txt');
+    fs.symlinkSync(precious, path.join(root, 'config', 'link-to-main'));
+    fs.mkdirSync(path.join(root, 'config', 'nested'));
+    fs.symlinkSync(root, path.join(root, 'config', 'nested', 'main-checkout'));
+
+    const { path: worktreePath } = await createWorktree(root, 'task/links', [], undefined, false, [
+      'config',
+    ]);
+    const copiedLink = path.join(worktreePath, 'config', 'link-to-main');
+    expect(fs.lstatSync(copiedLink).isSymbolicLink()).toBe(true);
+    expect(fs.readlinkSync(copiedLink)).toBe(precious);
+
+    await removeWorktree(root, 'task/links', true, worktreePath);
+
+    expect(fs.existsSync(worktreePath)).toBe(false);
+    expect(fs.readFileSync(precious, 'utf8')).toBe('initial\n');
+    expect(fs.existsSync(path.join(root, 'config', 'local.json'))).toBe(true);
+  });
+
+  it('copies what a top-level symlinked entry points at, so the copy never dangles', async () => {
+    const root = ignoredRepository();
+    const shared = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-shared-'));
+    tempDirs.push(shared);
+    fs.writeFileSync(path.join(shared, 'env'), 'SHARED=1\n', 'utf8');
+    fs.rmSync(path.join(root, '.env'));
+    fs.symlinkSync(path.relative(root, path.join(shared, 'env')), path.join(root, '.env'));
+
+    const { path: worktreePath } = await createWorktree(
+      root,
+      'task/linked-env',
+      [],
+      undefined,
+      false,
+      ['.env'],
+    );
+    const copy = path.join(worktreePath, '.env');
+    expect(fs.lstatSync(copy).isSymbolicLink()).toBe(false);
+    expect(fs.readFileSync(copy, 'utf8')).toBe('SHARED=1\n');
+  });
+
+  it('leaves a project without copies exactly as before', async () => {
+    const root = ignoredRepository();
+    const { path: worktreePath } = await createWorktree(root, 'task/plain', ['.env']);
+    expect(fs.lstatSync(path.join(worktreePath, '.env')).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(worktreePath, 'config'))).toBe(false);
+  });
+});
+
 describe('sandbox setup lifecycle', () => {
   function pauseDirectoryCopy() {
     const copy = fs.promises.cp.bind(fs.promises);
@@ -688,6 +804,89 @@ describe('ensureSymlinkExcludes', () => {
   );
 });
 
+describe('claude settings placeholder excludes', () => {
+  const excludePath = (root: string) => path.join(root, '.git', 'info', 'exclude');
+
+  it('hides seeded settings placeholders from git status in a new worktree', async () => {
+    const root = initRepository();
+
+    const { path: worktreePath } = await createWorktree(root, 'task-claude-exclude', []);
+
+    expect(fs.readFileSync(path.join(worktreePath, '.claude', 'settings.json'), 'utf8')).toBe(
+      '{}\n',
+    );
+    expect(git(worktreePath, ['status', '--porcelain'])).toBe('');
+    const exclude = fs.readFileSync(excludePath(root), 'utf8');
+    expect(exclude).toContain('/.claude/settings.json');
+    expect(exclude).toContain('/.claude/settings.local.json');
+  });
+
+  it('hides placeholders seeded into the main checkout and un-hides real content', async () => {
+    const root = initRepository();
+
+    await ensureClaudeSandboxFiles(root, root);
+    expect(git(root, ['status', '--porcelain'])).toBe('');
+
+    // A settings file with real content must surface again — and only it.
+    fs.writeFileSync(path.join(root, '.claude', 'settings.json'), '{"permissions":{}}\n');
+    await ensureClaudeSandboxFiles(root, root);
+
+    const status = git(root, ['status', '--porcelain']);
+    expect(status).toContain('.claude');
+    const exclude = fs.readFileSync(excludePath(root), 'utf8');
+    expect(exclude).not.toContain('/.claude/settings.json');
+    expect(exclude).toContain('/.claude/settings.local.json');
+  });
+
+  it('keeps a real settings.json seeded from the source visible in the worktree', async () => {
+    const root = initRepository();
+    fs.mkdirSync(path.join(root, '.claude'));
+    fs.writeFileSync(path.join(root, '.claude', 'settings.json'), '{"permissions":{}}\n');
+
+    const { path: worktreePath } = await createWorktree(root, 'task-claude-real', []);
+
+    const status = git(worktreePath, ['status', '--porcelain']);
+    expect(status).toContain('.claude');
+    const exclude = fs.readFileSync(excludePath(root), 'utf8');
+    expect(exclude).not.toContain('/.claude/settings.json');
+    expect(exclude).toContain('/.claude/settings.local.json');
+  });
+
+  it('keeps a real settings.json in the main checkout visible when spawning in a worktree', async () => {
+    const root = initRepository();
+    const { path: worktreePath } = await createWorktree(root, 'task-two-checkout', []);
+
+    // The worktree holds only placeholders; the main checkout gains real settings.
+    fs.mkdirSync(path.join(root, '.claude'));
+    fs.writeFileSync(path.join(root, '.claude', 'settings.json'), '{"permissions":{}}\n');
+    fs.writeFileSync(path.join(root, '.claude', 'settings.local.json'), '{}\n');
+
+    await ensureClaudeSandboxFiles(worktreePath, root);
+
+    // The shared exclude pattern applies to every checkout — a real file in
+    // the main checkout must stay visible even though the worktree's own copy
+    // is still a placeholder.
+    expect(git(root, ['status', '--porcelain'])).toContain('.claude');
+    const exclude = fs.readFileSync(excludePath(root), 'utf8');
+    expect(exclude).not.toContain('/.claude/settings.json');
+    expect(exclude).toContain('/.claude/settings.local.json');
+  });
+
+  it('removes only its own managed entries, never identical user-written ones', async () => {
+    const root = initRepository();
+    fs.appendFileSync(excludePath(root), '/.claude/settings.json\n/custom-entry\n');
+
+    await ensureClaudeSandboxFiles(root, root);
+    fs.writeFileSync(path.join(root, '.claude', 'settings.json'), '{"a":1}\n');
+    await ensureClaudeSandboxFiles(root, root);
+
+    const exclude = fs.readFileSync(excludePath(root), 'utf8');
+    // The user's own identical line and unrelated entries survive the removal.
+    expect(exclude).toContain('/.claude/settings.json');
+    expect(exclude).toContain('/custom-entry');
+  });
+});
+
 describe('ensureClaudeSandboxFiles', () => {
   function makeWorktreeDir(): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parallel-code-claude-worktree-'));
@@ -717,6 +916,49 @@ describe('ensureClaudeSandboxFiles', () => {
 
     expect(fs.existsSync(path.join(worktreePath, '.claude', 'plans'))).toBe(false);
     expect(fs.existsSync(path.join(worktreePath, '.claude', 'steps.json'))).toBe(false);
+  });
+
+  it('removes links left by the old seeding but keeps links the repository holds', async () => {
+    const root = initRepository();
+    fs.mkdirSync(path.join(root, '.claude', 'commands'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'AGENTS.md'), '# rules\n');
+
+    const worktreePath = makeWorktreeDir();
+    const claudeDir = path.join(worktreePath, '.claude');
+    fs.mkdirSync(claudeDir);
+    fs.symlinkSync(path.join(root, '.claude', 'commands'), path.join(claudeDir, 'commands'));
+    fs.symlinkSync('../AGENTS.md', path.join(claudeDir, 'rules.md'));
+    await ensureClaudeSandboxFiles(worktreePath, root);
+
+    // The legacy link became a real directory seeded from the source.
+    expect(fs.lstatSync(path.join(claudeDir, 'commands')).isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(claudeDir, 'rules.md')).isSymbolicLink()).toBe(true);
+  });
+
+  it('keeps every link in the main checkout itself', async () => {
+    const root = initRepository();
+    fs.mkdirSync(path.join(root, '.claude'));
+    fs.symlinkSync('../AGENTS.md', path.join(root, '.claude', 'CLAUDE.md'));
+    await ensureClaudeSandboxFiles(root, root);
+    expect(fs.lstatSync(path.join(root, '.claude', 'CLAUDE.md')).isSymbolicLink()).toBe(true);
+  });
+
+  it('writes nothing through a linked .claude or a dangling settings link', async () => {
+    const root = initRepository();
+    const outside = makeWorktreeDir();
+    const linked = makeWorktreeDir();
+    fs.rmSync(linked, { recursive: true });
+    fs.mkdirSync(linked);
+    fs.symlinkSync(outside, path.join(linked, '.claude'));
+    await ensureClaudeSandboxFiles(linked, root);
+    expect(fs.readdirSync(outside)).toEqual([]);
+
+    const worktreePath = makeWorktreeDir();
+    fs.mkdirSync(path.join(worktreePath, '.claude'));
+    const target = path.join(outside, 'created-by-link');
+    fs.symlinkSync(target, path.join(worktreePath, '.claude', 'settings.json'));
+    await ensureClaudeSandboxFiles(worktreePath, root);
+    expect(fs.existsSync(target)).toBe(false);
   });
 
   it('still seeds ordinary .claude/ entries (e.g. skills/) from the source', async () => {

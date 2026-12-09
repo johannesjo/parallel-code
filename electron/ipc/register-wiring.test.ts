@@ -16,10 +16,11 @@ import { registerAllHandlers } from './register.js';
 
 type Handler = (event: unknown, args: Record<string, unknown>) => unknown;
 
-const { handlers, duplicates, onPtyEvent } = vi.hoisted(() => ({
+const { handlers, duplicates, onPtyEvent, showOpenDialog } = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, args: Record<string, unknown>) => unknown>(),
   duplicates: [] as string[],
   onPtyEvent: vi.fn((_event: string, _listener: (agentId: string) => void) => () => {}),
+  showOpenDialog: vi.fn(),
 }));
 
 vi.mock('electron', () => ({
@@ -33,7 +34,7 @@ vi.mock('electron', () => ({
     },
   },
   app: { getPath: () => os.tmpdir(), isPackaged: false },
-  dialog: {},
+  dialog: { showOpenDialog },
   shell: {},
   clipboard: {},
   BrowserWindow: {},
@@ -60,8 +61,10 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.LogFromRenderer,
   // Main → renderer only.
   IPC.AgentHookEvent,
+  IPC.AgentBackgroundWork,
   IPC.ClaudeUsageChanged,
   IPC.BrowserState,
+  IPC.ConsultChanged,
   IPC.DelegationChanged,
   IPC.DocumentAnnotationEvent,
   IPC.DocumentChanged,
@@ -72,17 +75,31 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.MCP_CoordinatorOrphanedNotification,
   IPC.MCP_OpenCanvasRequest,
   IPC.MCP_PublishConfidenceRequest,
+  IPC.MCP_ListCardsRequest,
+  IPC.MCP_PublishCardRequest,
+  IPC.MCP_ReadCardConfigRequest,
+  IPC.MCP_ChangeCardConfigRequest,
   IPC.MCP_PublishTourRequest,
   IPC.MCP_PublishGitHubListRequest,
   IPC.MCP_PublishPrDraftRequest,
+  IPC.MCP_PublishFinishItemsRequest,
+  IPC.MCP_TaskSuggestionRequest,
+  IPC.MCP_VisualizationOfferRequest,
+  IPC.MCP_FinishRequest,
+  IPC.MCP_ConsultContextRequest,
+  IPC.MCP_MemoryContextRequest,
+  IPC.MCP_CreatedTasksRequest,
+  IPC.MCP_TaskProposalRequest,
+  IPC.MCP_MergeImpactRequest,
+  IPC.MemoryChanged,
   IPC.MCP_CreateIndependentTaskRequest,
+  IPC.MCP_ImportWorktreeRequest,
   IPC.MCP_ReadMindMapRequest,
   IPC.MCP_ReadReasoningRequest,
   IPC.MCP_StaleUrlWarning,
   IPC.MCP_TaskCleanupFailed,
   IPC.MCP_TaskClosed,
   IPC.MCP_TaskCreated,
-  IPC.MCP_TaskHydrated,
   IPC.MCP_TaskStateSync,
   IPC.MCP_UpdateMindMapRequest,
   IPC.MCP_UpdateReasoningRequest,
@@ -99,6 +116,9 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.Remote_GetMergeReadinessRequest,
   IPC.Remote_GetFixCiPromptRequest,
   IPC.Remote_SendFixCiPromptRequest,
+  IPC.Remote_GetCloudHandoffRequest,
+  IPC.Remote_StartCloudHandoffRequest,
+  IPC.Remote_SendProjectChatRequest,
   IPC.Remote_MergeTaskRequest,
   IPC.Remote_SetNotesRequest,
   IPC.SuperProductivityOpenTaskRequested,
@@ -189,7 +209,8 @@ describe('registerAllHandlers wiring', () => {
         'minimize',
         'restore',
         'show',
-        // pr-checks.ts polls only while the window is visible
+        // pr-checks.ts polls only while the window is visible, and again on focus
+        'focus',
         'hide',
         'minimize',
         'restore',
@@ -199,6 +220,49 @@ describe('registerAllHandlers wiring', () => {
       ]),
     );
     expect(onPtyEvent.mock.calls.map(([event]) => event)).toEqual(['exit']);
+  });
+});
+
+it('only sends coverage data when the renderer needs a new snapshot', async () => {
+  const repoRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'coverage-poll-'));
+  try {
+    const reportPath = 'lcov.info';
+    const file = path.join(repoRoot, reportPath);
+    fs.writeFileSync(file, 'SF:a.ts\nDA:1,1');
+    register();
+    const handler = handlers.get(IPC.GetCoverageSummary);
+    const poll = (knownRevision?: string) =>
+      handler?.(undefined, { repoRoot, reportPath, knownRevision });
+    const first = (await poll()) as { revision: string };
+    expect(first.revision).toEqual(expect.any(String));
+    expect(await poll(first.revision)).toBe('unchanged');
+
+    fs.writeFileSync(file, 'SF:a.ts\nDA:1,0\nDA:2,0');
+    expect(await poll(first.revision)).toMatchObject({
+      revision: expect.not.stringMatching(first.revision),
+      totals: { lines: { covered: 0, total: 2 } },
+    });
+    fs.unlinkSync(file);
+    expect(await poll(first.revision)).toBeNull();
+  } finally {
+    fs.rmSync(repoRoot, { recursive: true, force: true });
+  }
+});
+
+describe('DialogOpen', () => {
+  it('reopens in the folder last picked from, ignoring cancels', async () => {
+    register();
+    const open = handlers.get(IPC.DialogOpen);
+    const defaultPaths = () => showOpenDialog.mock.calls.map(([, opts]) => opts.defaultPath);
+
+    showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/home/u/code/app'] });
+    expect(await open?.(undefined, { directory: true })).toBe('/home/u/code/app');
+    showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    expect(await open?.(undefined, { directory: true })).toBeNull();
+    showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+    await open?.(undefined, {});
+
+    expect(defaultPaths()).toEqual([undefined, '/home/u/code', '/home/u/code']);
   });
 });
 
@@ -249,6 +313,66 @@ describe('StartMCPServer for Antigravity', () => {
           }),
         ),
       ).rejects.toThrow(/tracked/);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('StartMCPServer with an existing config file', () => {
+  it.each(['null', '[]'])(
+    'refuses a config holding %s before touching coordinator state',
+    async (content) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), 'start-mcp-not-object-'));
+      try {
+        execFileSync('git', ['init', '-q'], { cwd: root });
+        fs.mkdirSync(path.join(root, '.agents'));
+        fs.writeFileSync(path.join(root, '.agents', 'mcp_config.json'), content);
+        register();
+        const start = handlers.get(IPC.StartMCPServer);
+
+        await expect(
+          Promise.resolve(
+            start?.(undefined, {
+              coordinatorTaskId: '12345678-1234-4234-8234-123456789abc',
+              projectId: 'project',
+              projectRoot: root,
+              agentCommand: 'agy',
+            }),
+          ),
+        ).rejects.toThrow(/must hold a JSON object/);
+        expect(fs.readFileSync(path.join(root, '.agents', 'mcp_config.json'), 'utf8')).toBe(
+          content,
+        );
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
+});
+
+describe('StartMCPServer for a Docker coordinator', () => {
+  it('refuses a tracked .mcp.json before touching coordinator state', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'start-mcp-docker-tracked-'));
+    try {
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      fs.writeFileSync(path.join(root, '.mcp.json'), '{}');
+      execFileSync('git', ['add', '.mcp.json'], { cwd: root });
+      register();
+      const start = handlers.get(IPC.StartMCPServer);
+
+      await expect(
+        Promise.resolve(
+          start?.(undefined, {
+            coordinatorTaskId: '12345678-1234-4234-8234-123456789abc',
+            projectId: 'project',
+            projectRoot: root,
+            agentCommand: 'claude',
+            dockerContainerName: 'parallel-code-test',
+          }),
+        ),
+      ).rejects.toThrow(/tracked/);
+      expect(fs.readFileSync(path.join(root, '.mcp.json'), 'utf8')).toBe('{}');
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

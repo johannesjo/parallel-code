@@ -1,4 +1,4 @@
-import { sanitizeBranchPrefix, toBranchName } from '../lib/branch-name';
+import { renderBranchName } from '../../electron/shared/branch-name';
 import { sectionLabelStyle } from '../lib/theme';
 import { DownloadIcon } from './icons';
 import { SegmentedButtons } from './SegmentedButtons';
@@ -23,7 +23,11 @@ export function ProjectTaskSection(props: ProjectTaskSectionProps) {
   const form = () => props.form;
   return (
     <ProjectSection title="Branches and worktrees">
-      <ProjectField label="Branch prefix">
+      <ProjectField
+        label="Branch name"
+        aside="prefix or pattern"
+        hint="A prefix like task, or a pattern with {name}, {date} (YYYY-MM-DD) and {id}, e.g. session/you/{date}-{name}."
+      >
         {(id) => (
           <>
             <input
@@ -41,10 +45,18 @@ export function ProjectTaskSection(props: ProjectTaskSectionProps) {
               style={{
                 ...projectHintStyle,
                 'font-family': "'JetBrains Mono', monospace",
+                // One line, so a long pattern doesn't grow the form while typing.
+                'white-space': 'nowrap',
+                overflow: 'hidden',
+                'text-overflow': 'ellipsis',
                 visibility: form().branchPrefix().trim() ? 'visible' : 'hidden',
               }}
             >
-              {sanitizeBranchPrefix(form().branchPrefix())}/{toBranchName('example-branch-name')}
+              {renderBranchName(form().branchPrefix(), {
+                name: 'Example task name',
+                id: '…',
+                date: new Date(),
+              })}
             </div>
           </>
         )}
@@ -64,6 +76,13 @@ export function ProjectTaskSection(props: ProjectTaskSectionProps) {
           />
         )}
       </ProjectField>
+
+      <ProjectCheckbox
+        label="Start new tasks from the local base branch"
+        description="Off: fetch the base branch first and start from the remote when the local branch is behind it."
+        checked={form().startFromLocalBase()}
+        onChange={(checked) => form().setStartFromLocalBase(checked)}
+      />
 
       <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
         <span style={sectionLabelStyle}>Default Git isolation</span>

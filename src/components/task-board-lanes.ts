@@ -1,17 +1,20 @@
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { store } from '../store/core';
 import { isTaskBackgrounded } from '../store/background-tasks';
-import { getPrBabysit, isPrBabysitStuck } from '../store/pr-babysit';
-import { getPrChecks, isPrReadyToMerge } from '../store/pr-checks-state';
+import { isPrBabysat } from '../store/pr-babysit';
+import { getPrChecks, getTaskExtraPrs, pullRequestsLane } from '../store/pr-checks-state';
+import { awaitsOpenPr, taskPrsChecks } from '../store/task-prs';
+import { isTaskReadyToMergeLocally } from '../store/local-merge';
 import { getProject } from '../store/projects';
 import { sortByProjectGroup } from '../store/sidebar-order';
 import { matchesTaskProjectFilter } from '../store/task-project-filter';
-import { getTaskOpenQuestion } from '../store/taskStatus';
+import { taskWrapUp } from '../store/task-wrap-up';
+import { getTaskOpenQuestion, worktreeDiffersFromPr } from '../store/taskStatus';
 import type { Task } from '../store/types';
 import { cardTaskState, finishCheckLabel, type CardTaskState } from './board/task-state';
 import { holdWorking } from './task-board-hold';
 
-export type BoardLaneId = 'needs' | 'working' | 'stopped' | 'pr' | 'ready' | 'snoozed';
+export type BoardLaneId = 'needs' | 'working' | 'stopped' | 'pr' | 'ready' | 'done' | 'snoozed';
 
 export interface BoardLane {
   id: BoardLaneId;
@@ -21,15 +24,22 @@ export interface BoardLane {
 
 // Left to right. Stopped sits next to Needs you so everything waiting on you
 // is together; Working and In pull request need nothing from you yet. Ready to
-// merge follows the pull requests it graduates from.
+// merge follows the pull requests it graduates from, and also holds tasks
+// without one whose review and checks passed on their current code. Done comes
+// last: merged with nothing left to keep, so the task only waits to be closed.
 const LANE_TITLES: Record<BoardLaneId, string> = {
   needs: 'Needs you',
   stopped: 'Stopped',
   working: 'Working',
   pr: 'In pull request',
   ready: 'Ready to merge',
+  done: 'Done',
   snoozed: 'Snoozed & minimized',
 };
+
+export function boardLaneTitle(id: BoardLaneId): string {
+  return LANE_TITLES[id];
+}
 
 /** A task's state as the board shows it, with short pauses in work smoothed over.
  *  A closing task's agents are stopped on purpose, so their exit is no failure. */
@@ -47,6 +57,41 @@ export function boardCheckLabel(task: Task): string {
   return finishCheckLabel(task);
 }
 
+/** Whether a task, or a subtask under it, is at work: an agent or a Finish check runs. */
+function isFamilyWorking(task: Task, seen: Set<string>): boolean {
+  if (task.closingStatus) return false;
+  if (boardTaskState(task) === 'active' || boardCheckLabel(task) !== '') return true;
+  return workingSubtaskCount(task, seen) > 0;
+}
+
+/** How many of a coordinator's open subtasks are at work. `seen` stops a
+ *  `coordinatedBy` cycle from bad persisted data recursing forever. */
+function workingSubtaskCount(task: Task, seen = new Set<string>()): number {
+  seen.add(task.id);
+  return Object.values(store.tasks).filter(
+    (child) =>
+      child?.coordinatedBy === task.id &&
+      !seen.has(child.id) &&
+      !isHiddenAgentTaskId(child.id) &&
+      isFamilyWorking(child, seen),
+  ).length;
+}
+
+/**
+ * "Waiting on 2 subtasks" while a coordinator has nothing of its own going on
+ * but its subtasks work; '' otherwise. The app prompts the coordinator again
+ * with their results, so it waits on them, not on you.
+ */
+export function subtaskWaitLabel(task: Task): string {
+  if (task.closingStatus) return '';
+  const state = boardTaskState(task);
+  if (state !== 'idle' && state !== 'ready') return '';
+  if (boardCheckLabel(task) !== '') return '';
+  const count = workingSubtaskCount(task);
+  if (count === 0) return '';
+  return `Waiting on ${count} subtask${count === 1 ? '' : 's'}`;
+}
+
 /** Where a task sits on the board: the first of these checks that claims it. */
 export function boardLaneOf(task: Task): BoardLaneId {
   // A close that failed leaves a worktree behind until someone retries.
@@ -58,29 +103,33 @@ export function boardLaneOf(task: Task): BoardLaneId {
   // A review or check started from Finish is still work in progress: the
   // task needs you again once it has a result.
   const checking = boardCheckLabel(task) !== '';
-  if (state === 'review' && !checking) return 'needs';
+  // A subtask that signalled done with a PR open waits on that PR, so the PR
+  // checks below decide.
+  const babysat = isPrBabysat(task.id);
+  if (state === 'review' && !checking && !awaitsOpenPr(task, babysat)) return 'needs';
   // Minimized tasks never wake, so they join the snoozed ones only while
   // nothing needs you; otherwise a question would wait unseen in the rail.
   if (task.collapsed) return 'snoozed';
-  if (state === 'active' || checking) return 'working';
-  if (task.prUrl) return pullRequestLane(task.id);
+  if (state === 'active' || checking || subtaskWaitLabel(task)) return 'working';
+  // Additional PRs count too, e.g. one in a nested repository with none in the task's own.
+  const checks = taskPrsChecks(task);
+  // A source link alone may point to the PR this task reviews on a separate branch.
+  const sourceIsTaskBranch = getPrChecks(task.id)?.headRefName === task.branchName;
+  if (checks.length && (task.prUrl || sourceIsTaskBranch || getTaskExtraPrs(task.id).length)) {
+    const wrap = taskWrapUp(task);
+    if (wrap.done) return 'done';
+    // Merged with something left over: nothing waits on GitHub any more, only on
+    // you. Until git status says what is left, the task stays where it was.
+    if (wrap.merged && wrap.looseEnds.length > 0) return 'stopped';
+    const lane = pullRequestsLane(checks, babysat);
+    return lane === 'ready' && worktreeDiffersFromPr(task.id) ? 'needs' : lane;
+  }
+  // Finished work the app's review and checks vouch for can merge without a
+  // look; a new commit takes it back out, since the review no longer covers it.
+  if (isTaskReadyToMergeLocally(task)) return 'ready';
   // Ready vs idle hinges on whether the agent committed, not on what you do
   // next, so they share a lane and the card's label tells them apart.
   return 'stopped';
-}
-
-/** A pull request waits on you when GitHub says it cannot merge as it is, or
- *  when it can; otherwise on CI or reviewers. Babysit sends CI failures back to
- *  the agent, so those wait on it until Babysit gives up or gets stuck. */
-function pullRequestLane(taskId: string): BoardLaneId {
-  const checks = getPrChecks(taskId);
-  if (!checks || checks.merged) return 'pr';
-  if (isPrReadyToMerge(checks)) return 'ready';
-  if (checks.mergeable === 'CONFLICTING' || checks.reviewDecision === 'CHANGES_REQUESTED')
-    return 'needs';
-  if (checks.overall === 'failure' && (!getPrBabysit(taskId) || isPrBabysitStuck(taskId)))
-    return 'needs';
-  return 'pr';
 }
 
 function matchesQuery(task: Task, query: string): boolean {

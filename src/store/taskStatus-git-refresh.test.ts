@@ -6,6 +6,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 // exact behavior the flag-lifecycle regressions cover.
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock('../lib/ipc', () => ({ invoke: invokeMock }));
+const windowState = vi.hoisted(() => ({ visible: true }));
+vi.mock('../lib/windowVisibility', () => ({ isWindowVisible: () => windowState.visible }));
 vi.mock('../lib/log', async (importOriginal) => ({
   // Keep the real errMessage; only silence the log channels.
   ...(await importOriginal<typeof import('../lib/log')>()),
@@ -22,7 +24,13 @@ import {
   clearTaskGitStatusTracking,
   getBranchDivergence,
   markAgentBusy,
+  isTaskTerminalBusy,
+  getTaskAttentionState,
+  isAgentIdle,
+  markAgentOutput,
   clearAgentActivity,
+  startTaskStatusPolling,
+  stopTaskStatusPolling,
 } from './taskStatus';
 import { undoBranchAdoption } from './task-branch';
 import { IPC } from '../../electron/ipc/channels';
@@ -101,6 +109,7 @@ function worktreeStatusCalls(taskId: string): unknown[] {
 
 afterEach(() => {
   invokeMock.mockReset();
+  windowState.visible = true;
   for (const agentId of seededAgentIds.splice(0)) {
     clearAgentActivity(agentId);
     setStore('agents', agentId, undefined as unknown as Agent);
@@ -140,6 +149,34 @@ describe('refreshTaskStatus snapshot flag lifecycle', () => {
     expect(snapshot.stale).toBe(false);
     expect(snapshot.current_branch).toBe('task/t-flags');
     expect(snapshot.refreshedAt).toBeGreaterThan(1_000);
+  });
+
+  it('drops the commit and line counts a later refresh no longer reports', async () => {
+    seedTask('t-unreadable');
+    setStore('taskGitStatus', 't-unreadable', {
+      ...worktreeStatus('task/t-unreadable'),
+      has_commits_ahead: true,
+      head_sha: 'abc123',
+      lines_added: 12,
+      lines_removed: 3,
+      refreshedAt: 1_000,
+    });
+    // An unreadable worktree reports none of the optional fields.
+    invokeMock.mockResolvedValue({
+      has_committed_changes: false,
+      has_uncommitted_changes: false,
+      current_branch: null,
+      base_branch: null,
+    } satisfies WorktreeStatus);
+
+    refreshTaskStatus('t-unreadable');
+    await flush();
+
+    const snapshot = store.taskGitStatus['t-unreadable'];
+    expect(snapshot.has_commits_ahead).toBeUndefined();
+    expect(snapshot.head_sha).toBeUndefined();
+    expect(snapshot.lines_added).toBeUndefined();
+    expect(snapshot.lines_removed).toBeUndefined();
   });
 
   it('adopts the switched branch again after the snapshot went stale', async () => {
@@ -298,5 +335,113 @@ describe('git status freshness', () => {
     await refreshAllTaskGitStatus();
 
     expect(worktreeStatusCalls('t-busy')).toHaveLength(0);
+  });
+
+  it('leaves the active task to its fast timer while the window is visible', async () => {
+    const previousActive = store.activeTaskId;
+    seedTask('t-active');
+    setStore('taskOrder', [...store.taskOrder, 't-active']);
+    setStore('activeTaskId', 't-active');
+    invokeMock.mockResolvedValue(worktreeStatus('task/t-active'));
+    try {
+      await refreshAllTaskGitStatus();
+      expect(worktreeStatusCalls('t-active')).toHaveLength(0);
+
+      // The fast timer pauses while hidden; the sweep must keep the snapshot
+      // from going stale and dropping the task from ready.
+      windowState.visible = false;
+      await refreshAllTaskGitStatus();
+      expect(worktreeStatusCalls('t-active')).toHaveLength(1);
+    } finally {
+      setStore('activeTaskId', previousActive);
+    }
+  });
+
+  it('keeps a ready task’s quiet terminal busy until the foreground job ends', async () => {
+    const taskId = 'quiet-task';
+    const shell = 'quiet-shell';
+    seedTask(taskId);
+    setStore('taskOrder', [...store.taskOrder, taskId]);
+    setStore('tasks', taskId, 'shellAgentIds', [shell]);
+    let jobs = [shell];
+    invokeMock.mockImplementation(async (channel) =>
+      channel === IPC.ListBusyShellIds ? jobs : worktreeStatus('task/quiet-task'),
+    );
+    vi.useFakeTimers();
+    try {
+      startTaskStatusPolling();
+      markAgentOutput(shell, new TextEncoder().encode('running...'), taskId);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(getTaskAttentionState(taskId)).toBe('ready');
+      expect(isTaskTerminalBusy(taskId)).toBe(true);
+      expect(isAgentIdle(shell)).toBe(false);
+      jobs = [];
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(isTaskTerminalBusy(taskId)).toBe(false);
+      expect(isAgentIdle(shell)).toBe(true);
+    } finally {
+      stopTaskStatusPolling();
+      clearAgentActivity(shell);
+      vi.useRealTimers();
+    }
+  });
+
+  it('allows one outstanding shell sample and discards it after polling stops', async () => {
+    seedTask('slow-task');
+    setStore('taskOrder', [...store.taskOrder, 'slow-task']);
+    setStore('tasks', 'slow-task', 'shellAgentIds', ['slow-shell']);
+    let finishSample: (shells: string[]) => void = () => {};
+    const sample = new Promise<string[]>((resolve) => {
+      finishSample = resolve;
+    });
+    invokeMock.mockImplementation(async (channel) =>
+      channel === IPC.ListBusyShellIds ? sample : worktreeStatus('task/slow-task'),
+    );
+    vi.useFakeTimers();
+    try {
+      startTaskStatusPolling();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(
+        invokeMock.mock.calls.filter(([channel]) => channel === IPC.ListBusyShellIds),
+      ).toHaveLength(1);
+      stopTaskStatusPolling();
+      finishSample(['slow-shell']);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(isAgentIdle('slow-shell')).toBe(true);
+    } finally {
+      stopTaskStatusPolling();
+      vi.useRealTimers();
+    }
+  });
+
+  it('pauses the 5s active-task poll while the window is hidden', async () => {
+    const previousActive = store.activeTaskId;
+    seedTask('t-poll');
+    setStore('taskOrder', [...store.taskOrder, 't-poll']);
+    setStore('activeTaskId', 't-poll');
+    invokeMock.mockResolvedValue(worktreeStatus('task/t-poll'));
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      startTaskStatusPolling();
+      await flush();
+      expect(worktreeStatusCalls('t-poll')).toHaveLength(1);
+
+      windowState.visible = false;
+      // Three 5s ticks, all well inside the 30s+ background sweep interval.
+      for (let tick = 0; tick < 3; tick++) {
+        vi.advanceTimersByTime(5_000);
+        await flush();
+      }
+      expect(worktreeStatusCalls('t-poll')).toHaveLength(1);
+
+      windowState.visible = true;
+      vi.advanceTimersByTime(5_000);
+      await flush();
+      expect(worktreeStatusCalls('t-poll')).toHaveLength(2);
+    } finally {
+      stopTaskStatusPolling();
+      vi.useRealTimers();
+      setStore('activeTaskId', previousActive);
+    }
   });
 });

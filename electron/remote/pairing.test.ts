@@ -327,6 +327,41 @@ describe('paired-mobile routes', () => {
     });
   });
 
+  it('refuses a task whose body finished uploading after its phone was forgotten', async () => {
+    await stop();
+    const srv = await startServer();
+    const paired = await pair();
+    const body = JSON.stringify({ projectId: 'proj-1', name: 'Fix bug', prompt: 'Investigate' });
+    const request = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: '/api/mobile/tasks',
+      agent: false,
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${paired}`,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+        Expect: '100-continue',
+      },
+    });
+    const response = new Promise<number>((resolve, reject) => {
+      request.on('error', reject);
+      request.on('response', (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode ?? 0));
+      });
+    });
+    const acceptedHeaders = new Promise<void>((resolve) => request.once('continue', resolve));
+    request.flushHeaders();
+    await acceptedHeaders;
+    request.write(body.slice(0, -1));
+    srv.forgetRememberedDevices();
+    request.end(body.slice(-1));
+    expect(await response).toBe(401);
+    expect(createTaskFromMobile).not.toHaveBeenCalled();
+  });
+
   it('paired token can list agents and their models', async () => {
     const paired = await pair();
     const res = await req('GET', '/api/mobile/agents', paired);

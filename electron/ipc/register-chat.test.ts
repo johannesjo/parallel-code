@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import fs from 'node:fs';
 import os from 'node:os';
 import { registerAllHandlers } from './register.js';
 import { IPC } from './channels.js';
@@ -22,6 +23,16 @@ vi.mock('electron', () => ({
   clipboard: {},
   BrowserWindow: {},
   Notification: {},
+}));
+vi.mock('./pty.js', async (original) => ({
+  ...(await original<typeof import('./pty.js')>()),
+  // Chat startup resolves its command in PATH; CI has no agent CLI installed.
+  validateCommand: vi.fn(),
+}));
+// The MCP bundle exists only in a build; the chat's config only has to name a readable file.
+vi.mock('./mcp-paths.js', async (original) => ({
+  ...(await original<typeof import('./mcp-paths.js')>()),
+  hostMcpServerPath: () => `${process.cwd()}/package.json`,
 }));
 
 afterEach(() => {
@@ -66,4 +77,86 @@ it('rejects an attachment that is not a supported image before it reaches the ag
     ),
   ).rejects.toThrow('Attach a PNG, JPEG, WebP, or GIF image.');
   expect(send).not.toHaveBeenCalled();
+});
+
+describe('starting a chat', () => {
+  const start = (args: Record<string, unknown>) => {
+    registerWithChat();
+    const started = vi
+      .spyOn(chats, 'startAgentChat')
+      .mockResolvedValue({ state: {} } as unknown as Awaited<
+        ReturnType<typeof chats.startAgentChat>
+      >);
+    const result = Promise.resolve().then(() =>
+      handlers.get(IPC.AgentChat)?.(undefined, {
+        action: 'start',
+        provider: 'claude',
+        agentId: 'agent',
+        taskId: 'kanban-agent-p1',
+        command: 'claude',
+        cwd: os.tmpdir(),
+        channelId: '9b2f8c1e-4d3a-4f6b-8e7d-1a2b3c4d5e6f',
+        ...args,
+      }),
+    );
+    return { started, result };
+  };
+
+  it('passes the chosen model and effort to the agent', async () => {
+    const { started, result } = start({ model: 'sonnet', effort: 'low' });
+    await result;
+    expect(started).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'sonnet', effort: 'low' }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+  });
+
+  // A chat continuing Project chat's terminal session once relaunched it without these.
+  it("keeps Project chat's coordinator tools in Chat", async () => {
+    const { started, result } = start({});
+    const delegate = (request: Record<string, unknown>) =>
+      handlers.get(IPC.DelegationRequest)?.(undefined, request);
+    await delegate({ action: 'orchestrationSetting', enabled: true });
+    await delegate({
+      action: 'register',
+      task: {
+        taskId: 'kanban-agent-p1',
+        name: 'Project',
+        projectId: 'p1',
+        projectRoot: os.tmpdir(),
+        worktreePath: os.tmpdir(),
+        branchName: '',
+        gitIsolation: 'none',
+        agentCommand: 'claude',
+        agentArgs: [],
+      },
+    });
+    await result;
+    const prepare = started.mock.calls[0]?.[2];
+    const launch = await prepare?.();
+    try {
+      expect(launch?.args[0]).toBe('--mcp-config');
+      const config = JSON.parse(fs.readFileSync(launch?.args[1] ?? '', 'utf8')) as {
+        mcpServers: { 'parallel-code': { args: string[] } };
+      };
+      const serverArgs = config.mcpServers['parallel-code'].args;
+      expect(serverArgs).toEqual(
+        expect.arrayContaining(['--session-profile', 'page', '--allow-create', '--peer-tools']),
+      );
+      expect(serverArgs).not.toContain('--canvas-only');
+    } finally {
+      launch?.dispose();
+    }
+  });
+
+  it.each([
+    [{ model: '--dangerously-skip-permissions' }, 'Invalid chat model.'],
+    [{ model: 'sonnet; rm' }, 'Invalid chat model.'],
+    [{ effort: 'ultra' }, 'Invalid reasoning effort.'],
+  ])('rejects %o before starting anything', async (args, message) => {
+    const { started, result } = start(args);
+    await expect(result).rejects.toThrow(message);
+    expect(started).not.toHaveBeenCalled();
+  });
 });

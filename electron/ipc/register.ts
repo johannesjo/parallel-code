@@ -1,4 +1,4 @@
-import { ipcMain, dialog, shell, app, clipboard, BrowserWindow, Notification } from 'electron';
+import { ipcMain, dialog, shell, app, BrowserWindow, Notification } from 'electron';
 import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
@@ -22,12 +22,16 @@ import {
   handoffCodexTerminal,
   handoffClaudeTerminal,
 } from './pty.js';
+import { resolveClipboardPaste } from './clipboard-paste.js';
+import { readImageDataUrl } from './image-file.js';
 import { loadEnvFile } from './env-file.js';
+import { registerAttentionHandlers } from './register-attention.js';
 import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
+import { setProjectWorktreeSettings } from './project-worktree.js';
 import { getResourceSnapshot } from './resources.js';
 import { editorLineArgs, spawnDetached, validateEditorCommand } from './open-file.js';
-import { isExecutablePath } from '../shared/executable-path.js';
-import { appendGitInfoExcludeBlock } from './git-exclude.js';
+import { defaultAppTarget, editorTarget, opensAsProgram } from './open-file-guard.js';
+import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
 import {
   spawnAgent,
   writeToAgent,
@@ -36,6 +40,8 @@ import {
   resumeAgent,
   killAgent,
   countRunningAgents,
+  listRunningAgentIds,
+  listBusyShellIds,
   killAllAgents,
   getAgentMeta,
   notifyAgentListChanged,
@@ -52,6 +58,7 @@ import {
   readPlanForWorktree,
 } from './plans.js';
 import { readFileTourContext } from './understanding-context.js';
+import { verifyTourCitations } from './tour-citations.js';
 import { saveTourFile } from './tour-files.js';
 import { readKanbanBoard, writeKanbanBoard } from './kanban.js';
 import { listThinkingTours } from './thinking-tours.js';
@@ -76,6 +83,18 @@ import { detectTaskPrs } from './task-prs.js';
 import { readCoverageSummary } from './coverage.js';
 import { loadEslintQualityFindings } from './eslint-quality-findings.js';
 import { buildVerifyEnv, validateVerifyCommand, verificationRunner } from './verify.js';
+import { cardRunKey, cardRunKeyPrefix, runCardCheck } from './card-check.js';
+import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
+import { CARD_ID_PATTERN, CARD_PUBLISH_MAX_BYTES } from '../shared/card-publish.js';
+import {
+  buildScriptInvocation,
+  buildWorktreeScriptEnv,
+  describeWorktreeScriptFailure,
+  optionalWorktreeScript,
+  runWorktreeScript,
+  validateWorktreeScript,
+  waitForWorktreeScripts,
+} from './worktree-scripts.js';
 import { scanChange } from './change-scan.js';
 import {
   startRemoteServer,
@@ -90,11 +109,15 @@ import type {
   RemoteBoardLane,
   RemoteCiStatus,
   RemoteCloseResult,
+  RemoteCloudHandoff,
   RemoteMergeReadiness,
+  RemoteProjectChatSendResult,
   RemoteTaskContext,
   RemoteTaskDiff,
 } from '../remote/protocol.js';
 import { REMOTE_BOARD_LANES } from '../remote/protocol.js';
+import type { IndependentTaskResult } from '../shared/delegation-types.js';
+import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { getUserDataDir } from '../user-data-dir.js';
 import {
@@ -106,8 +129,13 @@ import type { MindMapDocument, MindMapUpdate } from '../shared/mindmap.js';
 import type { CanvasRequest } from '../shared/canvas-view.js';
 import type { AgentTourPayload } from '../shared/agent-tour.js';
 import type { ConfidencePayload } from '../shared/task-confidence.js';
+import type { CardPublishRequest } from '../shared/card-publish.js';
+import type { CardConfigChange } from '../shared/card-config.js';
 import type { PrDraft } from '../shared/pr-draft.js';
 import type { GitHubCustomList } from '../shared/github-list.js';
+import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
+import type { VisualizationOffer, VisualizationOfferResult } from '../shared/visualization.js';
+import type { FinishRequestInput, FinishRequestResult } from '../shared/finish-request.js';
 import {
   buildMcpLaunchArgs,
   isAntigravityCommand,
@@ -121,6 +149,7 @@ import {
   getCurrentBranch,
   getChangedFilesFromBranch,
   getAllFileDiffsFromBranch,
+  readDiffSource,
   getFileDiffFromBranch,
   getWorktreeStatus,
   listImportableWorktrees,
@@ -136,7 +165,10 @@ import {
   resetBaseToUpstream,
   mergeBaseIntoTask,
   createWorktree,
+  worktreePathFor,
   removeWorktree,
+  removeWorktreeLocked,
+  worktreeCleanupWarning,
   isGitRepo,
   getBranches,
   checkoutBranch,
@@ -144,6 +176,7 @@ import {
   getCommitChangedFiles,
   getCommitDiffs,
 } from './git.js';
+import { getMergeImpact } from './git-merge-impact.js';
 import {
   findNestedRepos,
   getAllFileDiffsWithNested,
@@ -153,10 +186,15 @@ import {
   getUncommittedFileDiffsWithNested,
 } from './nested-repos.js';
 import { createPrTask, createTask, deleteTask } from './tasks.js';
+import { taskStartPoint } from './git-start-point.js';
 import { settleWorktreeIntents } from './worktree-intents.js';
 import { windowNotifier } from './window-notifier.js';
 import { createMcpRuntime } from './mcp-runtime.js';
-import { getDockerMcpServerDestPath, hostMcpServerPath } from './mcp-paths.js';
+import {
+  copyMcpServerIntoMount,
+  getDockerMcpServerDestPath,
+  hostMcpServerPath,
+} from './mcp-paths.js';
 import { listAgents } from './agents.js';
 import {
   saveAppState,
@@ -174,6 +212,7 @@ import {
   quitAndInstallUpdate,
 } from './updater.js';
 import { askAboutCode, cancelAskAboutCode } from './ask-code.js';
+import { consultBridge, registerConsultHandlers } from '../mcp/consult-register.js';
 import { approveTaskScreens, cancelTaskScreens, captureTaskScreens } from './task-screens.js';
 import { setMinimaxApiKey } from './ask-code-minimax.js';
 import { isStructuredPurpose } from './ask-code-purpose.js';
@@ -199,6 +238,11 @@ import {
   validatePath,
 } from './validate.js';
 import { registerDocumentHandlers } from '../documents/register.js';
+import { registerProjectDataHandlers } from '../projects/register.js';
+import { createAgentMemoryOps } from '../projects/memory-agent.js';
+import { createAgentLibraryOps } from '../projects/library-agent.js';
+import { parseCreatedTaskDetails } from '../shared/created-tasks.js';
+import { registerVoiceHandlers } from '../voice/register.js';
 import { registerSuperProductivityHandlers } from '../super-productivity/register.js';
 import { registerGitHubHandlers } from '../github/register.js';
 import { listSessionsForCwd } from '../sessions/scan.js';
@@ -206,6 +250,7 @@ import { validateBranchName as sharedValidateBranchName, validateUUID } from '..
 import { debug as logDebug, warn as logWarn, errMessage } from '../log.js';
 import { getMCPRemoteServerUrl, detectStaleDockerMCPUrl } from '../mcp/config.js';
 import { redactServerUrl } from '../remote/server.js';
+import { readTailscaleState } from '../remote/tailscale-status.js';
 
 export function selectMcpJsonDir(worktreePath: string | undefined, projectRoot: string): string {
   return worktreePath ?? projectRoot;
@@ -214,6 +259,28 @@ export function selectMcpJsonDir(worktreePath: string | undefined, projectRoot: 
 /** Workspace MCP file the coordinator's agent discovers; agy has no `--mcp-config` flag. */
 export function selectMcpJsonFile(agentCommand: string | undefined): string {
   return agentCommand && isAntigravityCommand(agentCommand) ? ANTIGRAVITY_MCP_CONFIG : '.mcp.json';
+}
+
+/**
+ * Whether to merge the coordinator token into the workspace `.mcp.json`. A tracked file
+ * would carry the token into a commit: skip it when a launch flag already carries the
+ * config, and refuse to start when the agent can only discover the server from the file.
+ */
+export function shouldWriteMcpJson(dir: string, agentNeedsFile: boolean): boolean {
+  if (agentNeedsFile) {
+    if (isTrackedByGit(dir, '.mcp.json'))
+      throw new Error(
+        '.mcp.json is tracked by Git; a commit would publish its MCP token. Untrack it or run the coordinator without Docker.',
+      );
+    return true;
+  }
+  try {
+    if (!isTrackedByGit(dir, '.mcp.json')) return true;
+    logWarn('mcp', '.mcp.json is tracked by Git; passing the MCP config only by launch flag');
+  } catch (err) {
+    logWarn('mcp', `Not writing .mcp.json: ${errMessage(err)}`);
+  }
+  return false;
 }
 
 export interface CoordinatorMCPConfigOpts {
@@ -354,6 +421,9 @@ export async function openExternalHttpUrl(
 
 const validateBranchName = sharedValidateBranchName;
 
+/** Other open tasks one merge-impact check compares; each costs two in-memory merges. */
+const MAX_MERGE_IMPACT_CANDIDATES = 30;
+
 type IpcArgs = Record<string, unknown>;
 
 function absolutePathArg(args: IpcArgs, key: string): string {
@@ -425,49 +495,6 @@ function getOptionalImageTag(value: unknown): string | undefined {
   return imageTag;
 }
 
-/** First file URL on the clipboard, or null if none.
- *  macOS uses `public.file-url` (one URL per call).
- *  Linux file managers vary:
- *    - Files (Nautilus), Nemo, etc. publish `x-special/gnome-copied-files`
- *      as `<verb>\nfile:///path1\nfile:///path2`, where <verb> is `copy`
- *      or `cut`. This is the dominant Linux desktop format and MUST be
- *      checked before `text/uri-list` because some apps publish both
- *      flavours and the GNOME flavour is the authoritative one.
- *    - Falls back to `text/uri-list` (newline-separated) for KDE, Xfce,
- *      and any cross-desktop publisher that follows RFC 2483. */
-function readClipboardFileUrl(formats: string[]): string | null {
-  if (formats.includes('public.file-url')) {
-    const url = clipboard.read('public.file-url').trim();
-    if (url) return url;
-  }
-  if (formats.includes('x-special/gnome-copied-files')) {
-    const payload = clipboard.read('x-special/gnome-copied-files');
-    // First line is the verb (copy/cut); subsequent lines are file URLs.
-    const lines = payload.split('\n');
-    for (let i = 1; i < lines.length; i++) {
-      const trimmed = lines[i].trim();
-      if (trimmed.startsWith('file://')) return trimmed;
-    }
-  }
-  if (formats.includes('text/uri-list')) {
-    const list = clipboard.read('text/uri-list');
-    for (const line of list.split('\n')) {
-      const trimmed = line.trim();
-      if (trimmed && !trimmed.startsWith('#') && trimmed.startsWith('file://')) return trimmed;
-    }
-  }
-  return null;
-}
-
-/** Convert a file:// URL to an absolute path, returning '' on failure. */
-function fileUrlToPath(url: string): string {
-  try {
-    return fileURLToPath(url);
-  } catch {
-    return '';
-  }
-}
-
 /** Strip path separators and clamp to a sane length so a renderer-supplied
  *  filename can't escape the temp dir. Falls back to a generic name when empty.
  *  Always appends a 6-char random suffix so two same-name drops landing in the
@@ -514,13 +541,13 @@ function createThrottledForwarder(
   };
 }
 
-/**
- * Append a local-only entry to a worktree's `.git/info/exclude`, idempotent on
- * `marker`. Resolves linked-worktree gitdir files (relative or absolute) and
- * creates `info/` if missing. Best-effort: never throws, since failing to
- * git-exclude a generated file must not block coordinator startup.
- */
+/** A model name or id as CLIs take it, before it becomes a CLI argument. */
+const CHAT_MODEL = /^[A-Za-z0-9][\w.[\]-]{0,99}$/;
+
 export function registerAllHandlers(win: BrowserWindow): void {
+  const notifyMemoryChanged = (projectId: string) => {
+    if (!win.isDestroyed()) win.webContents.send(IPC.MemoryChanged, { projectId });
+  };
   const notify = windowNotifier(win);
   ipcMain.handle(IPC.AgentHookSnapshot, () => getAgentActivitySnapshot());
   ipcMain.handle(IPC.AgentChat, async (_event, args: Record<string, unknown>) => {
@@ -555,6 +582,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
       assertOptionalBoolean(args.skipPermissions, 'skipPermissions');
       if (args.permissionMode !== undefined && !isChatPermissionMode(args.permissionMode))
         throw new Error('Invalid permission mode.');
+      // Full ids such as claude-opus-5-5 come from an agent's own args, so no alias list here.
+      if (
+        args.model !== undefined &&
+        !(typeof args.model === 'string' && CHAT_MODEL.test(args.model))
+      )
+        throw new Error('Invalid chat model.');
+      if (args.effort !== undefined && !isAskCodeEffort(args.provider, args.effort))
+        throw new Error('Invalid reasoning effort.');
       assertString(args.channelId, 'channelId');
       validateUUID(args.channelId, 'channelId');
       const channel = `channel:${args.channelId}`;
@@ -572,6 +607,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
           threadId: args.threadId,
           skipPermissions: args.skipPermissions,
           permissionMode: args.permissionMode,
+          model: args.model,
+          effort: args.effort,
           env: buildPtySpawnEnv(
             {},
             args.envFile ? loadEnvFile(args.envFile) : {},
@@ -603,7 +640,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
           };
           try {
             const server = await transport.ensureForMcp(false);
-            const token = server.registerCanvasAgent(taskId, canvasId, () => active);
+            // The same task tools as its terminal: a chat often continues the terminal's
+            // conversation, and Project chat must keep reading and creating its tasks.
+            const capabilities = delegation.capabilities(taskId);
+            const token = server.registerCanvasAgent(
+              taskId,
+              canvasId,
+              () => active,
+              capabilities && { sessionInstanceId: crypto.randomUUID(), capabilities },
+            );
             unregister = () => server.unregisterCanvasAgent(canvasId);
             const serverPath = hostMcpServerPath();
             const launchArgs = prepareCanvasMcpArgs({
@@ -614,6 +659,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
               serverPath,
               port: server.port,
               token,
+              sessionCapabilities: capabilities,
             });
             return { args: launchArgs, dispose };
           } catch (error) {
@@ -663,7 +709,39 @@ export function registerAllHandlers(win: BrowserWindow): void {
     rememberedDevicesPath: () => path.join(getUserDataDir(), 'paired-phones.json'),
     onCoordinatorLoaded: () => registerCoordinatorHandlers(),
     createIndependentTask: (request) =>
-      callRenderer<{ taskId: string }>(IPC.MCP_CreateIndependentTaskRequest, { ...request }),
+      callRenderer<IndependentTaskResult>(IPC.MCP_CreateIndependentTaskRequest, { ...request }),
+    importWorktree: (request) =>
+      callRenderer<{ taskId: string; resumedSessionId: string | null }>(
+        IPC.MCP_ImportWorktreeRequest,
+        { ...request },
+      ),
+    createdTaskDetails: async (request) =>
+      parseCreatedTaskDetails(
+        // A status read: a stalled renderer must not hold the coordinator for minutes.
+        await callRenderer<unknown>(IPC.MCP_CreatedTasksRequest, { ...request }, 10_000),
+        request.taskIds,
+      ),
+    // Only a card to add or read, so a stalled renderer gets no long wait either.
+    taskProposals: (request) =>
+      callRenderer<unknown>(IPC.MCP_TaskProposalRequest, { ...request }, 10_000),
+    // Up to 30 in-memory merges in a large repository can take a while.
+    mergeImpact: (request) =>
+      callRenderer<unknown>(IPC.MCP_MergeImpactRequest, { ...request }, 60_000),
+    confirmCrossProjectRead: async (request) => {
+      if (win.isDestroyed()) throw new Error('Desktop app is not available');
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question',
+        title: 'Allow reading another project?',
+        message: `An agent in project "${request.projectName}" wants to read tasks in project "${request.targetProjectName}".`,
+        // Task names can come from agents, so the name stays out of the headline the user acts on.
+        detail: `Asking task: ${request.taskName.slice(0, 80)}\n\nIf you allow it, this agent session can read the output and diffs of that project’s top-level tasks until the session ends. It cannot send them prompts or change anything there.`,
+        buttons: ['Allow', 'Deny'],
+        // Deny is the default: Enter or Escape on an unexpected dialog must not grant access.
+        defaultId: 1,
+        cancelId: 1,
+      });
+      return response === 0;
+    },
   });
   const { transport, delegation, pendingSpawns, canvasOwners, wideBindAgents, needsWideBind } = mcp;
   const taskNames = new Map<string, string>();
@@ -673,11 +751,21 @@ export function registerAllHandlers(win: BrowserWindow): void {
   // (it depends on reactive terminal/git/steps state), so main just caches it.
   const taskAttention = new Map<string, RemoteAttentionState>();
   const taskContext = new Map<string, RemoteTaskContext>();
+  // Not part of the context: a task that has a process again must not keep the flag.
+  const suspendedTasks = new Set<string>();
 
   // --- MCP coordinator (lazy — only loaded when coordinator mode is enabled) ---
   let coordinatorHandlersRegistered = false;
   let lastMcpConfigPath: string | null = null;
-  ipcMain.handle(IPC.DelegationRequest, (_event, request) => delegation.request(request));
+  const consults = registerConsultHandlers(win, callRenderer);
+  ipcMain.handle(IPC.DelegationRequest, async (_event, request) => {
+    // A closed task's consults stop with it, before a parent's worktree is removed.
+    const { action, taskId } = request as { action?: unknown; taskId?: unknown };
+    if (action === 'closeParent' && typeof taskId === 'string') consults.closeTask(taskId);
+    const result = await delegation.request(request);
+    if (action === 'unregister' && typeof taskId === 'string') consults.closeTask(taskId);
+    return result;
+  });
 
   // --- PTY commands ---
   ipcMain.handle(IPC.SpawnAgent, async (_e, args) => {
@@ -692,11 +780,29 @@ export function registerAllHandlers(win: BrowserWindow): void {
     assertOptionalBoolean(args.shareDockerAgentAuth, 'shareDockerAgentAuth');
     assertOptionalBoolean(args.attachExisting, 'attachExisting');
     assertOptionalBoolean(args.canvasMcp, 'canvasMcp');
+    assertOptionalBoolean(args.consultTools, 'consultTools');
     if (args.managedMcpLaunchArgs !== undefined)
       assertStringArray(args.managedMcpLaunchArgs, 'managedMcpLaunchArgs');
     assertOptionalString(args.envFile, 'envFile');
     assertOptionalString(args.projectId, 'projectId');
     if (args.cwd) validatePath(args.cwd, 'cwd');
+    // A project setup script runs in a task terminal of its own. The main
+    // process picks the shell and flags, so the renderer never builds a
+    // `-c` command line. A reattach to a running session ignores the command.
+    args = { ...args, windowsVerbatimArgs: undefined };
+    if (args.shellScript !== undefined) {
+      const script = optionalWorktreeScript(args.shellScript, 'shellScript');
+      if (script) {
+        if (!args.isShell) throw new Error('shellScript is only allowed for shell terminals');
+        const invocation = buildScriptInvocation(script, { docker: args.dockerMode === true });
+        args = {
+          ...args,
+          command: invocation.file,
+          args: invocation.args,
+          windowsVerbatimArgs: invocation.windowsVerbatimArguments === true,
+        };
+      }
+    }
     // Restarted Docker sub-tasks need the coordinator's MCP dir too; derive it
     // here so the renderer cannot choose host paths to mount.
     args = {
@@ -914,8 +1020,12 @@ export function registerAllHandlers(win: BrowserWindow): void {
       assertString(args.taskId, 'taskId');
       if (mcp.coordinator()?.isAutomationWriteInFlight(args.taskId)) return false;
     }
-    return writeToAgent(args.agentId, args.data);
+    return writeToAgent(args.agentId, args.data, args.stopOnQuestion === true);
   });
+  registerAttentionHandlers(
+    win,
+    (taskId) => mcp.coordinator()?.isAutomationWriteInFlight(taskId) ?? false,
+  );
   ipcMain.handle(IPC.ResizeAgent, (_e, args) => {
     assertString(args.agentId, 'agentId');
     assertInt(args.cols, 'cols');
@@ -936,6 +1046,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
     return killAgent(args.agentId);
   });
   ipcMain.handle(IPC.CountRunningAgents, () => countRunningAgents());
+  ipcMain.handle(IPC.ListBusyShellIds, () => listBusyShellIds());
+  ipcMain.handle(IPC.ListRunningAgentIds, () => listRunningAgentIds());
   ipcMain.handle(IPC.KillAllAgents, () => {
     pendingSpawns.clear();
     return killAllAgents();
@@ -978,20 +1090,29 @@ export function registerAllHandlers(win: BrowserWindow): void {
   });
 
   // --- Task commands ---
-  ipcMain.handle(IPC.CreateTask, (_e, args) => {
+  ipcMain.handle(IPC.CreateTask, async (_e, args) => {
     assertString(args.name, 'name');
     validatePath(args.projectRoot, 'projectRoot');
     assertStringArray(args.symlinkDirs, 'symlinkDirs');
+    if (args.copyDirs !== undefined) assertStringArray(args.copyDirs, 'copyDirs');
     assertOptionalString(args.branchPrefix, 'branchPrefix');
     assertOptionalString(args.baseBranch, 'baseBranch');
+    assertOptionalBoolean(args.startFromLocalBase, 'startFromLocalBase');
     const baseBranch = args.baseBranch || undefined;
     if (baseBranch) validateBranchName(baseBranch, 'baseBranch');
+    const startPoint = await taskStartPoint(
+      args.projectRoot,
+      baseBranch,
+      args.startFromLocalBase === true,
+    );
     const result = createTask(
       args.name,
       args.projectRoot,
       args.symlinkDirs,
       args.branchPrefix ?? 'task',
       baseBranch,
+      startPoint,
+      args.copyDirs ?? [],
     );
     result
       .then((r: { id: string }) => taskNames.set(r.id, args.name))
@@ -1004,6 +1125,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     assertString(args.name, 'name');
     validatePath(args.projectRoot, 'projectRoot');
     assertStringArray(args.symlinkDirs, 'symlinkDirs');
+    if (args.copyDirs !== undefined) assertStringArray(args.copyDirs, 'copyDirs');
     assertOptionalString(args.branchPrefix, 'branchPrefix');
     if (!Number.isInteger(args.prNumber) || args.prNumber <= 0) {
       throw new Error('prNumber must be a positive integer');
@@ -1013,6 +1135,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       args.prNumber,
       args.symlinkDirs,
       args.branchPrefix ?? 'task',
+      args.copyDirs ?? [],
     );
     result
       .then((r: { id: string }) => taskNames.set(r.id, args.name))
@@ -1027,10 +1150,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
     validateBranchName(args.branchName, 'branchName');
     assertBoolean(args.deleteBranch, 'deleteBranch');
     assertOptionalString(args.taskId, 'taskId');
+    // Validated before anything is killed or removed.
+    const teardownScript = optionalWorktreeScript(args.teardownScript, 'teardownScript');
     // A verify run still going would keep writing into the worktree being deleted.
     if (args.taskId) {
+      consults.closeTask(args.taskId);
       verificationRunner.cancel(args.taskId);
       verificationRunner.cancelPrefix(suiteKeyPrefix(args.taskId));
+      verificationRunner.cancelPrefix(cardRunKeyPrefix(args.taskId));
     }
     const authority = args.taskId ? delegation.getTask(args.taskId) : undefined;
     if (authority?.delegationParent || authority?.coordinatorMode)
@@ -1042,6 +1169,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
       deleteBranch: args.deleteBranch,
       projectRoot: args.projectRoot,
       worktreePath: optionalWorktreePath(args),
+      teardownScript,
+      teardownEnv: teardownScript ? projectAgentEnv(args.projectId) : undefined,
     });
     if (args.taskId) delegation.unregister(args.taskId);
     return result;
@@ -1069,6 +1198,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const branchName = branchNameArg(args);
     return getAllFileDiffsFromBranch(projectRoot, branchName, optionalBaseBranch(args));
   });
+  ipcMain.handle(IPC.ReadDiffSource, (_e, args) => {
+    const worktreePath = worktreePathArg(args);
+    assertString(args.filePath, 'filePath');
+    return readDiffSource(worktreePath, args.filePath);
+  });
   ipcMain.handle(IPC.GetFileDiff, (_e, args) => {
     const worktreePath = worktreePathArg(args);
     validateRelativePath(args.filePath, 'filePath');
@@ -1091,12 +1225,13 @@ export function registerAllHandlers(win: BrowserWindow): void {
   });
   ipcMain.handle(IPC.GetWorktreeStatus, (_e, args) => {
     const worktreePath = worktreePathArg(args);
-    return getWorktreeStatus(worktreePath, optionalBaseBranch(args));
+    return getWorktreeStatus(worktreePath, optionalBaseBranch(args), args.forTaskClose === true);
   });
   ipcMain.handle(IPC.CommitAll, (_e, args) => {
     const worktreePath = worktreePathArg(args);
     assertString(args.message, 'message');
-    return commitAll(worktreePath, args.message);
+    if (args.shownPaths !== undefined) assertStringArray(args.shownPaths, 'shownPaths');
+    return commitAll(worktreePath, args.message, args.shownPaths);
   });
   ipcMain.handle(IPC.DiscardUncommitted, (_e, args) => {
     return discardUncommitted(worktreePathArg(args));
@@ -1106,6 +1241,40 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const projectRoot = args.projectRoot ? projectRootArg(args) : undefined;
     return checkMergeStatus(worktreePath, optionalBaseBranch(args), projectRoot);
   });
+  ipcMain.handle(IPC.GetMergeImpact, (_e, args) => {
+    const projectRoot = projectRootArg(args);
+    const branch = branchNameArg(args);
+    const base = validateBranchName(args.baseBranch, 'baseBranch');
+    assertOptionalBoolean(args.viaPullRequest, 'viaPullRequest');
+    if (!Array.isArray(args.candidates)) throw new Error('candidates must be an array');
+    if (args.candidates.length > MAX_MERGE_IMPACT_CANDIDATES) {
+      throw new Error(`candidates has more than ${MAX_MERGE_IMPACT_CANDIDATES} entries`);
+    }
+    const candidates = (args.candidates as unknown[]).map((raw, i) => {
+      if (!raw || typeof raw !== 'object') throw new Error(`candidates[${i}] must be an object`);
+      const candidate = raw as IpcArgs;
+      assertString(candidate.taskId, `candidates[${i}].taskId`);
+      const worktreePath = optionalWorktreePath(candidate);
+      // One unusual branch name, which git may accept, leaves only that task unchecked.
+      try {
+        const branch = validateBranchName(candidate.branch, `candidates[${i}].branch`);
+        return { taskId: candidate.taskId, branch, worktreePath };
+      } catch {
+        return {
+          taskId: candidate.taskId,
+          branch: '',
+          unusable: 'its branch name could not be used',
+        };
+      }
+    });
+    return getMergeImpact({
+      projectRoot,
+      branch,
+      base,
+      viaPullRequest: args.viaPullRequest === true,
+      candidates,
+    });
+  });
   ipcMain.handle(IPC.MergeTask, async (_e, args) => {
     const projectRoot = projectRootArg(args);
     const branchName = branchNameArg(args);
@@ -1113,20 +1282,66 @@ export function registerAllHandlers(win: BrowserWindow): void {
     assertOptionalString(args.message, 'message');
     assertOptionalBoolean(args.cleanup, 'cleanup');
     assertOptionalBoolean(args.allowDirtyTarget, 'allowDirtyTarget');
+    const teardownScript = optionalWorktreeScript(args.teardownScript, 'teardownScript');
+    if (args.agentIds !== undefined) assertStringArray(args.agentIds, 'agentIds');
+    assertOptionalString(args.projectId, 'projectId');
     await delegation.assertDirectMergeAllowed(projectRoot, branchName, args.cleanup ?? false);
     const baseBranch = optionalBaseBranch(args);
     const worktreePath = optionalWorktreePath(args);
-    const result = await mergeTask(
+    const cleanup = args.cleanup ?? false;
+    // With a teardown script the merge keeps the worktree, the script runs
+    // outside the repo lock, and the worktree is removed afterwards, so a
+    // failed merge never tears anything down.
+    const deferCleanup = cleanup && teardownScript !== undefined;
+    const target = worktreePath ?? worktreePathFor(projectRoot, branchName);
+    // Without a teardown, the merge removes the worktree itself: let a suspend
+    // or resume script still running there end first (teardown queues behind it).
+    if (cleanup && !deferCleanup) await waitForWorktreeScripts(target);
+    let result = await mergeTask(
       projectRoot,
       branchName,
       args.squash,
       args.message ?? null,
-      args.cleanup ?? false,
+      cleanup && !deferCleanup,
       baseBranch,
       worktreePath,
       undefined,
       args.allowDirtyTarget ?? false,
     );
+    if (deferCleanup && teardownScript) {
+      // The branch is merged and about to be deleted: stop the task's agents
+      // and shells first, so nothing commits work that `branch -D` would drop
+      // and teardown never races live processes.
+      for (const agentId of args.agentIds ?? []) {
+        try {
+          killAgent(agentId);
+        } catch {
+          /* already gone */
+        }
+      }
+      const teardown = await runWorktreeScript({
+        worktreePath: target,
+        projectRoot,
+        script: teardownScript,
+        env: {
+          ...projectAgentEnv(args.projectId),
+          ...buildWorktreeScriptEnv({ projectRoot, worktreePath: target, branchName }),
+        },
+      });
+      // The merge has landed: a failed removal is a warning, like the script's.
+      const cleanupWarning = await removeWorktreeLocked(
+        projectRoot,
+        branchName,
+        true,
+        worktreePath,
+      ).then(
+        () => undefined,
+        (err: unknown) => worktreeCleanupWarning(target, branchName, err),
+      );
+      const teardownWarning = describeWorktreeScriptFailure('Teardown', teardown);
+      const warning = [result.warning, teardownWarning, cleanupWarning].filter(Boolean).join(' ');
+      if (warning) result = { ...result, warning };
+    }
     // The merge already happened; failing to tell the parent must not report it as failed.
     await delegation
       .recordDirectMerge(projectRoot, branchName)
@@ -1163,12 +1378,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.GetNestedRepos, (_e, args) => {
     return findNestedRepos(worktreePathArg(args));
   });
-  ipcMain.handle(IPC.GetCoverageSummary, (_e, args) => {
+  ipcMain.handle(IPC.GetCoverageSummary, async (_e, args) => {
     validatePath(args.repoRoot, 'repoRoot');
     assertOptionalString(args.reportPath, 'reportPath');
     const reportPath = args.reportPath?.trim() || undefined;
     if (reportPath) validateRelativePath(reportPath, 'reportPath');
-    return readCoverageSummary(args.repoRoot, reportPath);
+    assertOptionalString(args.knownRevision, 'knownRevision');
+    const summary = await readCoverageSummary(args.repoRoot, reportPath);
+    return summary?.revision && summary.revision === args.knownRevision ? 'unchanged' : summary;
   });
   ipcMain.handle(IPC.ListSessions, (_e, args) => {
     validatePath(args.cwd, 'cwd');
@@ -1323,8 +1540,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
   });
 
   ipcMain.handle(IPC.CheckPathExists, (_e, args) => {
-    validatePath(args.path, 'path');
-    return fs.existsSync(args.path);
+    assertString(args.path, 'path');
+    // Terminal links check ~/ paths too.
+    const filePath = expandHome(args.path);
+    validatePath(filePath, 'path');
+    return fs.existsSync(filePath);
   });
 
   // --- Plan watcher cleanup ---
@@ -1370,7 +1590,13 @@ export function registerAllHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.DetectPrForBranch, (_e, args) => {
     validatePath(args.worktreePath, 'worktreePath');
     validateBranchName(args.branchName, 'branchName');
-    return detectTaskPrs(args.worktreePath, args.branchName).catch((err: unknown) => {
+    assertOptionalString(args.printedPrUrl, 'printedPrUrl');
+    // Only compared to branch names, never passed to git.
+    assertOptionalString(args.baseBranch, 'baseBranch');
+    return detectTaskPrs(args.worktreePath, args.branchName, {
+      printedPrUrl: args.printedPrUrl || undefined,
+      baseBranch: args.baseBranch || undefined,
+    }).catch((err: unknown) => {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (isGhMissingError(err)) {
         return { url: null, unavailable: 'missing' };
@@ -1380,12 +1606,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
         return { url: null, unavailable: 'auth' };
       }
       console.warn('[pr-checks] branch PR detection failed:', (err as Error)?.message ?? err);
-      return { url: null };
+      // Unlisted, not PR-less: Finish then asks before merging locally.
+      return { url: null, failedRepos: ['.'] };
     });
   });
   ipcMain.handle(IPC.RefreshPrChecksWatcher, (_e, args) => {
     assertString(args.taskId, 'taskId');
-    refreshPrChecksWatcher(args.taskId);
+    assertBoolean(args.pushed, 'pushed');
+    refreshPrChecksWatcher(args.taskId, args.pushed);
   });
 
   // --- Local ESLint quality findings ---
@@ -1419,6 +1647,45 @@ export function registerAllHandlers(win: BrowserWindow): void {
       onOutput: (chunk) => {
         if (!win.isDestroyed()) win.webContents.send(channel, chunk);
       },
+    });
+  });
+  ipcMain.handle(IPC.RunCardCheck, (_e, args) => {
+    assertString(args.taskId, 'taskId');
+    if (
+      typeof args.cardId !== 'string' ||
+      args.cardId.length > 40 ||
+      !CARD_ID_PATTERN.test(args.cardId)
+    )
+      throw new Error('cardId must be a card id');
+    const worktreePath = worktreePathArg(args);
+    validateVerifyCommand(args.command);
+    if (args.mode !== 'exit-code' && args.mode !== 'json')
+      throw new Error('mode must be exit-code or json');
+    assertOptionalString(args.branchName, 'branchName');
+    const baseBranch = optionalBaseBranch(args);
+    assertString(args.diff, 'diff');
+    assertOptionalString(args.taskName, 'taskName');
+    assertOptionalString(args.previous, 'previous');
+    assertOptionalBoolean(args.askedByUser, 'askedByUser');
+    if ((args.taskName?.length ?? 0) > 500) throw new Error('taskName too long');
+    if ((args.previous?.length ?? 0) > CARD_PUBLISH_MAX_BYTES)
+      throw new Error('previous too large');
+    // The check runs on this computer. In a folder a Docker agent writes it runs
+    // only when the user asks, whatever the renderer believes about the task.
+    if (args.askedByUser !== true && sandboxedWorktreeOf(worktreePath) !== null)
+      throw new Error("A Docker task's checks run only when you ask for them.");
+    return runCardCheck(verificationRunner, {
+      key: cardRunKey(args.taskId, args.cardId),
+      worktreePath,
+      command: args.command,
+      mode: args.mode,
+      env: {
+        ...buildVerifyEnv({ taskId: args.taskId, branchName: args.branchName, worktreePath }),
+        PC_TASK_NAME: args.taskName ?? '',
+        PC_BASE_BRANCH: baseBranch ?? '',
+      },
+      previous: args.previous,
+      diff: args.diff,
     });
   });
   ipcMain.handle(IPC.CancelTaskVerification, (_e, args) => {
@@ -1470,18 +1737,56 @@ export function registerAllHandlers(win: BrowserWindow): void {
     setProjectAgentEnv(args.projectId, args.env);
   });
 
+  ipcMain.handle(IPC.SetProjectWorktreeSettings, (_e, args) => {
+    assertString(args.projectId, 'projectId');
+    setProjectWorktreeSettings(args.projectId, args);
+  });
+
+  // A project's suspend or resume script, run headless in the worktree of a
+  // task being minimized or restored. The renderer does not wait on it to
+  // change the layout; a failure comes back as a warning to show.
+  ipcMain.handle(IPC.RunWorktreeLifecycleScript, async (_e, args) => {
+    if (args.kind !== 'suspend' && args.kind !== 'resume')
+      throw new Error('kind must be "suspend" or "resume"');
+    const projectRoot = projectRootArg(args);
+    const worktreePath = worktreePathArg(args);
+    const branchName = args.branchName ? branchNameArg(args) : undefined;
+    assertOptionalString(args.projectId, 'projectId');
+    validateWorktreeScript(args.script, 'script');
+    const result = await runWorktreeScript({
+      worktreePath,
+      projectRoot,
+      script: args.script,
+      env: {
+        ...projectAgentEnv(args.projectId),
+        ...buildWorktreeScriptEnv({ projectRoot, worktreePath, branchName }),
+      },
+    });
+    const warning = describeWorktreeScriptFailure(
+      args.kind === 'suspend' ? 'Suspend' : 'Resume',
+      result,
+    );
+    return warning ? { warning } : {};
+  });
+
   ipcMain.handle(IPC.SetMinimaxApiKey, (_e, args) => {
     assertString(args.key, 'key');
     setMinimaxApiKey(args.key);
   });
 
   ipcMain.handle(IPC.AskAboutCode, (_e, args) => {
-    if (args.purpose !== undefined && !isStructuredPurpose(args.purpose))
+    // A consult runs only through the consult service, which owns its caps and notice.
+    if (
+      args.purpose !== undefined &&
+      (!isStructuredPurpose(args.purpose) || args.purpose === 'consult')
+    )
       throw new Error('Invalid code Q&A purpose');
     assertString(args.requestId, 'requestId');
     assertString(args.prompt, 'prompt');
     assertString(args.onOutput?.__CHANNEL_ID__, 'channelId');
-    validatePath(args.cwd, 'cwd');
+    // Resource samples are app-wide and need no repository context.
+    const cwd = args.purpose === 'resources' ? path.dirname(process.execPath) : args.cwd;
+    validatePath(cwd, 'cwd');
     const provider = askCodeProvider(args.provider);
     // Validate provider-specific model values before they reach a CLI or API backend.
     if (args.model !== undefined && !isAskCodeModel(provider, args.model))
@@ -1495,7 +1800,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       requestId: args.requestId,
       channelId: args.onOutput.__CHANNEL_ID__,
       prompt: args.prompt,
-      cwd: args.cwd,
+      cwd,
       provider,
       model: args.model,
       effort: args.effort,
@@ -1541,19 +1846,20 @@ export function registerAllHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.ListCodexModels, () => listCodexModels());
 
   registerDocumentHandlers(win);
+  registerProjectDataHandlers(notifyMemoryChanged);
+  registerVoiceHandlers(win);
   registerSuperProductivityHandlers();
   registerGitHubHandlers();
 
   // --- File links ---
-  ipcMain.handle(IPC.OpenPath, (_e, args) => {
+  ipcMain.handle(IPC.OpenPath, async (_e, args) => {
     assertString(args.filePath, 'filePath');
     const filePath = expandHome(args.filePath);
     validatePath(filePath, 'filePath');
-    // Block executable extensions to prevent accidental code execution
-    if (isExecutablePath(filePath)) {
-      throw new Error('Cannot open executable files');
-    }
-    return shell.openPath(filePath);
+    // The default app would run these instead of showing them.
+    const target = await defaultAppTarget(filePath);
+    if ('refused' in target) throw new Error(target.refused);
+    return shell.openPath(target.path);
   });
 
   ipcMain.handle(IPC.ReadFileText, async (_e, args) => {
@@ -1570,10 +1876,22 @@ export function registerAllHandlers(win: BrowserWindow): void {
     return fs.promises.readFile(filePath, 'utf8');
   });
 
+  ipcMain.handle(IPC.ReadImageFile, (_e, args) => {
+    assertString(args.filePath, 'filePath');
+    const filePath = expandHome(args.filePath);
+    validatePath(filePath, 'filePath');
+    return readImageDataUrl(filePath);
+  });
+
   ipcMain.handle(IPC.ReadFileTourContext, (_e, args) => {
     validatePath(args.worktreePath, 'worktreePath');
     assertString(args.filePath, 'filePath');
     return readFileTourContext(args.worktreePath, args.filePath);
+  });
+
+  ipcMain.handle(IPC.VerifyTourCitations, (_e, args) => {
+    validatePath(args.worktreePath, 'worktreePath');
+    return verifyTourCitations(args.worktreePath, args.citations);
   });
 
   ipcMain.handle(IPC.SaveTourFile, (_e, args) => {
@@ -1593,35 +1911,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
   );
 
   // --- Clipboard ---
-  const clipboardImagePath = path.join(os.tmpdir(), 'parallel-code-clipboard.png');
-
-  // Resolve the most useful representation of the current clipboard contents
-  // for pasting into a terminal. Order of preference:
-  //   1. file references (Finder copy, Nautilus copy, etc.) → return absolute path
-  //   2. raster image (screenshot, image-app copy)         → save PNG to tmp + return path
-  //   3. plain text                                        → return as-is
-  //
-  // Without (1), copying an image file from Finder gives only the basename via
-  // navigator.clipboard.readText(), which is useless to a CLI agent that needs a
-  // path it can stat. macOS exposes file copies via the 'public.file-url' format,
-  // Linux via 'text/uri-list'. Windows is not a published target.
   ipcMain.handle(IPC.ResolveClipboardPaste, async () => {
     try {
-      const formats = clipboard.availableFormats();
-      const fileUrl = readClipboardFileUrl(formats);
-      if (fileUrl) {
-        const filePath = fileUrlToPath(fileUrl);
-        if (filePath) return { kind: 'file', path: filePath };
-      }
-      const img = clipboard.readImage();
-      if (!img.isEmpty()) {
-        const buf = img.toPNG();
-        await fs.promises.writeFile(clipboardImagePath, buf);
-        return { kind: 'image', path: clipboardImagePath };
-      }
-      const text = clipboard.readText();
-      if (text) return { kind: 'text', text };
-      return { kind: 'empty' };
+      return await resolveClipboardPaste();
     } catch (e) {
       console.error('[clipboard] resolveClipboardPaste failed:', e);
       return { kind: 'empty' };
@@ -1739,18 +2031,6 @@ export function registerAllHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.WindowClose, () => win.close());
   ipcMain.handle(IPC.WindowForceClose, () => win.destroy());
   ipcMain.handle(IPC.WindowHide, () => win.hide());
-  ipcMain.handle(IPC.WindowMaximize, () => win.maximize());
-  ipcMain.handle(IPC.WindowUnmaximize, () => win.unmaximize());
-  ipcMain.handle(IPC.WindowSetSize, (_e, args) => {
-    assertInt(args.width, 'width');
-    assertInt(args.height, 'height');
-    return win.setSize(args.width, args.height);
-  });
-  ipcMain.handle(IPC.WindowSetPosition, (_e, args) => {
-    assertInt(args.x, 'x');
-    assertInt(args.y, 'y');
-    return win.setPosition(args.x, args.y);
-  });
   ipcMain.handle(IPC.WindowGetPosition, () => {
     const [x, y] = win.getPosition();
     return { x, y };
@@ -1785,13 +2065,18 @@ export function registerAllHandlers(win: BrowserWindow): void {
     return result.response;
   });
 
+  // Since Electron 43 a dialog without defaultPath always opens in Downloads, so the
+  // OS no longer restores the last-used folder; remember it ourselves.
+  // shortcut: per-session only — persist it if users miss it across restarts.
+  let lastDialogDir: string | undefined;
   ipcMain.handle(IPC.DialogOpen, async (_e, args) => {
     const properties: Array<'openDirectory' | 'openFile' | 'multiSelections'> = [];
     if (args?.directory) properties.push('openDirectory');
     else properties.push('openFile');
     if (args?.multiple) properties.push('multiSelections');
-    const result = await dialog.showOpenDialog(win, { properties });
+    const result = await dialog.showOpenDialog(win, { properties, defaultPath: lastDialogDir });
     if (result.canceled) return null;
+    if (result.filePaths[0]) lastDialogDir = path.dirname(result.filePaths[0]);
     return args?.multiple ? result.filePaths : (result.filePaths[0] ?? null);
   });
 
@@ -1809,31 +2094,42 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const absolute = path.join(args.worktreePath, args.filePath);
     // Only the configured editor can jump to a line; the OS default app cannot.
     const line = args.line;
-    if (Number.isInteger(line) && line > 0 && args.editorCommand) {
+    const jump = Number.isInteger(line) && line > 0;
+    // The default app would run a script instead of showing it, so a script
+    // opens in the editor even without a line, and nowhere when there is none.
+    const executable = await opensAsProgram(absolute);
+    if ((jump || executable) && args.editorCommand) {
       const cmd = validateEditorCommand(args.editorCommand);
+      // An editor set to `open`, `xdg-open` or a shell would run it all the same.
+      const target = await editorTarget(cmd, absolute);
+      if ('refused' in target) return target.refused;
       try {
-        await spawnDetached(cmd, editorLineArgs(cmd, absolute, line));
+        await spawnDetached(cmd, jump ? editorLineArgs(cmd, target.path, line) : [target.path]);
         return '';
       } catch (err) {
-        logWarn('shell', 'Editor launch failed; opening with the default app', {
+        logWarn('shell', 'Editor launch failed', {
+          fallback: executable ? 'none' : 'default app',
           error: errMessage(err),
         });
       }
     }
-    // The default app would run a script instead of showing it.
-    if (isExecutablePath(absolute)) return 'Cannot open executable files';
-    return shell.openPath(absolute);
+    const target = await defaultAppTarget(absolute);
+    return 'refused' in target ? target.refused : shell.openPath(target.path);
   });
 
   ipcMain.handle(IPC.ShellOpenExternal, async (_e, args) => {
     await openExternalHttpUrl(args.url);
   });
 
-  ipcMain.handle(IPC.ShellOpenInEditor, (_e, args) => {
+  ipcMain.handle(IPC.ShellOpenInEditor, async (_e, args) => {
     assertString(args.worktreePath, 'worktreePath');
     const target = expandHome(args.worktreePath);
     validatePath(target, 'worktreePath');
-    return spawnDetached(validateEditorCommand(args.editorCommand), [target]);
+    const cmd = validateEditorCommand(args.editorCommand);
+    // A macOS app bundle is a folder, which `open` would launch.
+    const opened = await editorTarget(cmd, target);
+    if ('refused' in opened) throw new Error(opened.refused);
+    return spawnDetached(cmd, [opened.path]);
   });
 
   // --- Mobile task-creation bridge (paired phones) ---
@@ -1847,7 +2143,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
     { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
   >();
 
-  function callRenderer<T>(channel: IPC, payload: Record<string, unknown>): Promise<T> {
+  function callRenderer<T>(
+    channel: IPC,
+    payload: Record<string, unknown>,
+    timeoutMs = 120_000,
+  ): Promise<T> {
     const reqId = crypto.randomUUID();
     return new Promise<T>((resolve, reject) => {
       if (win.isDestroyed()) {
@@ -1861,7 +2161,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       const timer = setTimeout(() => {
         pendingRemoteRequests.delete(reqId);
         reject(new Error('Desktop app did not respond'));
-      }, 120_000);
+      }, timeoutMs);
       pendingRemoteRequests.set(reqId, { resolve: resolve as (v: unknown) => void, reject, timer });
       win.webContents.send(channel, { reqId, ...payload });
     });
@@ -1879,7 +2179,23 @@ export function registerAllHandlers(win: BrowserWindow): void {
     },
   );
 
+  // The renderer owns tasks, so it says which project a task belongs to.
+  const resolveTaskProject = (taskId: string) =>
+    callRenderer<unknown>(IPC.MCP_MemoryContextRequest, { taskId });
+  const agentMemory = createAgentMemoryOps({
+    root: getUserDataDir,
+    resolveTask: resolveTaskProject,
+    onChanged: notifyMemoryChanged,
+  });
+  const agentLibrary = createAgentLibraryOps({
+    root: getUserDataDir,
+    resolveTask: resolveTaskProject,
+  });
   const mobileTaskBridge = {
+    readMemory: agentMemory.readMemory,
+    proposeMemory: agentMemory.proposeMemory,
+    searchLibrary: agentLibrary.searchLibrary,
+    readLibrary: agentLibrary.readLibrary,
     readReasoning: (taskId: string) =>
       callRenderer<ReasoningDocument>(IPC.MCP_ReadReasoningRequest, { taskId }),
     updateReasoning: (taskId: string, update: ReasoningUpdate) =>
@@ -1896,8 +2212,24 @@ export function registerAllHandlers(win: BrowserWindow): void {
       callRenderer<{ ok: boolean }>(IPC.MCP_PublishTourRequest, { taskId, payload }),
     publishConfidence: (taskId: string, payload: ConfidencePayload) =>
       callRenderer<{ ok: boolean }>(IPC.MCP_PublishConfidenceRequest, { taskId, payload }),
+    listCards: (taskId: string) => callRenderer<unknown>(IPC.MCP_ListCardsRequest, { taskId }),
+    publishCard: (taskId: string, request: CardPublishRequest) =>
+      callRenderer<{ ok: boolean }>(IPC.MCP_PublishCardRequest, { taskId, ...request }),
+    readCardConfig: (taskId: string) =>
+      callRenderer<unknown>(IPC.MCP_ReadCardConfigRequest, { taskId }),
+    changeCardConfig: (taskId: string, change: CardConfigChange) =>
+      callRenderer<unknown>(IPC.MCP_ChangeCardConfigRequest, { taskId, change }),
     publishPrDraft: (taskId: string, draft: PrDraft) =>
       callRenderer<{ ok: boolean }>(IPC.MCP_PublishPrDraftRequest, { taskId, draft }),
+    publishFinishItems: (taskId: string, items: string[]) =>
+      callRenderer<{ ok: boolean }>(IPC.MCP_PublishFinishItemsRequest, { taskId, items }),
+    changeTaskSuggestions: (taskId: string, request: TaskSuggestionRequest) =>
+      callRenderer<TaskSuggestionResult>(IPC.MCP_TaskSuggestionRequest, { taskId, request }),
+    offerVisualization: (taskId: string, offer: VisualizationOffer) =>
+      callRenderer<VisualizationOfferResult>(IPC.MCP_VisualizationOfferRequest, { taskId, offer }),
+    requestFinish: (taskId: string, input: FinishRequestInput) =>
+      callRenderer<FinishRequestResult>(IPC.MCP_FinishRequest, { taskId, input }),
+    consult: consultBridge(consults),
     publishGitHubList: (taskId: string, list: GitHubCustomList) =>
       callRenderer<{ ok: boolean }>(IPC.MCP_PublishGitHubListRequest, { taskId, list }),
     getProjects: () => callRenderer<RemoteProject[]>(IPC.Remote_GetProjectsRequest, {}),
@@ -1922,6 +2254,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
       callRenderer<{ ok: boolean }>(IPC.Remote_SendFixCiPromptRequest, { taskId, prompt }).then(
         () => {},
       ),
+    getCloudHandoff: (taskId: string) =>
+      callRenderer<RemoteCloudHandoff>(IPC.Remote_GetCloudHandoffRequest, { taskId }),
+    startCloudHandoff: (req: { taskId: string; prompt: string; push: boolean; commit: boolean }) =>
+      // The commit and push run the repository's hooks, which can take minutes; a timeout
+      // while they still run would invite a retry that starts a second session.
+      callRenderer<{ ok: boolean }>(IPC.Remote_StartCloudHandoffRequest, req, 15 * 60_000).then(
+        () => {},
+      ),
     mergeTaskFromMobile: (req: { taskId: string; squash: boolean; cleanup: boolean }) =>
       callRenderer<{ ok: boolean }>(IPC.Remote_MergeTaskRequest, req).then(() => {}),
     getTaskAttention: (taskId: string): RemoteAttentionState => taskAttention.get(taskId) ?? 'idle',
@@ -1933,6 +2273,10 @@ export function registerAllHandlers(win: BrowserWindow): void {
       }
       return result;
     },
+    getSuspendedTaskIds: (): string[] => [...suspendedTasks],
+    getProjectChatTaskIds: (): string[] => [...taskContext.keys()].filter(isKanbanAgentTaskId),
+    sendToProjectChatFromMobile: (req: { projectId: string; text: string }) =>
+      callRenderer<RemoteProjectChatSendResult>(IPC.Remote_SendProjectChatRequest, req),
   };
 
   const remoteServerOptions = (): Omit<
@@ -1986,9 +2330,11 @@ export function registerAllHandlers(win: BrowserWindow): void {
             lastLine?: unknown;
             taskName?: unknown;
             collapsed?: unknown;
+            suspended?: unknown;
             ci?: unknown;
             lane?: unknown;
             pr?: unknown;
+            waiting?: unknown;
           }
         >;
       },
@@ -1997,12 +2343,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
       if (!statuses || typeof statuses !== 'object') return;
       taskAttention.clear();
       taskContext.clear();
+      suspendedTasks.clear();
       if (args.contexts && typeof args.contexts === 'object') {
         for (const [taskId, context] of Object.entries(args.contexts)) {
           if (!context || typeof context !== 'object') continue;
           const taskName =
             typeof context.taskName === 'string' ? context.taskName.slice(0, 200) : undefined;
           if (taskName) taskNames.set(taskId, taskName);
+          if (context.suspended === true) suspendedTasks.add(taskId);
           taskContext.set(taskId, {
             taskName,
             collapsed: Boolean(context.collapsed),
@@ -2021,6 +2369,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
               ? (context.lane as RemoteBoardLane)
               : undefined,
             pr: sanitizeRemotePr(context.pr),
+            ...(typeof context.waiting === 'number' &&
+              Number.isInteger(context.waiting) &&
+              context.waiting > 0 && { waiting: Math.min(context.waiting, 99) }),
           });
         }
       }
@@ -2061,6 +2412,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
       port: server.port,
     };
   });
+
+  ipcMain.handle(IPC.GetTailscaleState, () => readTailscaleState());
 
   // --- MCP server management ---
 
@@ -2196,6 +2549,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
           reviewRevision?: number;
           signalDoneAt?: string;
           signalDoneConsumed?: boolean;
+          closeSuggestion?: import('../shared/close-suggestion.js').CloseSuggestion;
+          archived?: boolean;
           verification?: import('../mcp/types.js').SubtaskVerification;
           landingState?: import('../mcp/types.js').LandingState;
           landingReason?: string;
@@ -2256,6 +2611,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
           reviewRevision: args.reviewRevision,
           signalDoneAt: args.signalDoneAt,
           signalDoneConsumed: args.signalDoneConsumed,
+          closeSuggestion: args.closeSuggestion,
+          archived: args.archived === true,
           verification: args.verification,
           landingState: args.landingState,
           landingReason: args.landingReason,
@@ -2266,10 +2623,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
           preambleFileExistedBefore: args.preambleFileExistedBefore,
           initialPrompt: args.initialPrompt,
         });
-        // Signal to renderer that MCP hydration is complete — gates TerminalView auto-spawn.
-        if (!win.isDestroyed()) {
-          win.webContents.send(IPC.MCP_TaskHydrated, { taskId: args.id });
-        }
+        // The renderer marks the child ready from this result, after storing its launch args.
         return result;
       },
     );
@@ -2307,7 +2661,13 @@ export function registerAllHandlers(win: BrowserWindow): void {
       let worktreeMcpPath: string | undefined;
       let mcpFileExistedBefore = false;
       let existingMcpContent: Record<string, unknown> = {};
-      if (mcpJsonDir) {
+      // Outside Docker every agent but agy gets the config by launch flag, and Codex always does.
+      const agentNeedsMcpJson =
+        Boolean(args.dockerContainerName) && !isCodexCommand(args.agentCommand ?? 'claude');
+      if (
+        mcpJsonDir &&
+        (mcpJsonFile !== '.mcp.json' || shouldWriteMcpJson(mcpJsonDir, agentNeedsMcpJson))
+      ) {
         // Before the read: a linked `.agents` would put the token in another checkout.
         if (mcpJsonFile === ANTIGRAVITY_MCP_CONFIG) prepareAntigravityConfigDir(mcpJsonDir);
         worktreeMcpPath = path.join(mcpJsonDir, mcpJsonFile);
@@ -2319,13 +2679,21 @@ export function registerAllHandlers(win: BrowserWindow): void {
           } catch (e) {
             throw new Error(`Failed to read ${worktreeMcpPath}: ${String(e)}`);
           }
+          let parsed: unknown;
           try {
-            existingMcpContent = JSON.parse(rawContent) as Record<string, unknown>;
+            parsed = JSON.parse(rawContent);
           } catch {
             throw new Error(
               `${worktreeMcpPath} contains invalid JSON — fix or remove it before starting the coordinator`,
             );
           }
+          // `null` or an array parses, but the merge below needs an object.
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            throw new Error(
+              `${worktreeMcpPath} must hold a JSON object — fix or remove it before starting the coordinator`,
+            );
+          }
+          existingMcpContent = parsed as Record<string, unknown>;
         }
       }
 
@@ -2397,8 +2765,8 @@ export function registerAllHandlers(win: BrowserWindow): void {
       // All pure computation done. Now commit side effects: coordinator state mutations,
       // Docker filesystem writes, MCP config file writes.
       if (dockerMcpServerPath) {
-        fs.mkdirSync(path.dirname(dockerMcpServerPath), { recursive: true });
-        fs.copyFileSync(hostServerPath, dockerMcpServerPath); // nosemgrep: semgrep.copyfilesync-side-effect -- all pure computation (mcpConfig, mergedMcpJson) is done above; this is correctly ordered
+        // All pure computation (mcpConfig, mergedMcpJson) is done above.
+        copyMcpServerIntoMount(hostServerPath, dockerMcpServerPath);
         coordinator.setDockerContainerName(args.coordinatorTaskId, args.dockerContainerName ?? '');
         coordinator.setDockerImage(args.coordinatorTaskId, args.dockerImage ?? null);
         console.warn('[MCP] Docker mode: copied MCP server to', dockerMcpServerPath);

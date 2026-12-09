@@ -6,7 +6,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { store, setStore } from './core';
 import type { Task } from './types';
 import { linkNewTaskToSp, startSpOpenListener } from './superProductivityOpen';
-import { refreshSpConnection } from './superProductivity';
+import { dismissSpBanner, refreshSpConnection, spBanner } from './superProductivity';
 
 const { mockInvoke } = vi.hoisted(() => ({ mockInvoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: mockInvoke, Channel: vi.fn() }));
@@ -43,7 +43,7 @@ describe('open a Super Productivity task in Parallel Code', () => {
       }
       if (channel === IPC.SuperProductivityRenameTask) return { ok: true, value: null };
       if (channel === IPC.SuperProductivityGetTracking) {
-        return { ok: true, value: { current: null, isBreak: false } };
+        return { ok: true, value: { current: null, isBreak: false, otherDevice: null } };
       }
       if (channel === IPC.SuperProductivityStartTracking) return { ok: true, value: null };
       if (channel === IPC.SuperProductivityGetState) return 'connected';
@@ -80,7 +80,10 @@ describe('open a Super Productivity task in Parallel Code', () => {
     ]);
   });
 
-  afterEach(() => stop?.());
+  afterEach(() => {
+    stop?.();
+    dismissSpBanner();
+  });
 
   it('pre-fills the New Task form with title, notes, issue link and matched project', async () => {
     stop = startSpOpenListener();
@@ -149,6 +152,49 @@ describe('open a Super Productivity task in Parallel Code', () => {
       expect(mockInvoke).toHaveBeenCalledWith(IPC.SuperProductivityStartTracking, {
         taskId: 'sp-9',
       }),
+    );
+  });
+
+  it('asks instead of taking over tracking that runs on another device', async () => {
+    const base = mockInvoke.getMockImplementation();
+    mockInvoke.mockImplementation(async (channel: string, args?: Record<string, unknown>) =>
+      channel === IPC.SuperProductivityGetTracking
+        ? { ok: true, value: { current: null, isBreak: false, otherDevice: 'Android' } }
+        : base?.(channel, args),
+    );
+    setStore('tasks', 'b', { id: 'b', name: 'Fix login' } as Task);
+    linkNewTaskToSp('b', { taskId: 'sp-9', title: 'Fix login', projectId: 'sp-other' }, 'other');
+    await vi.waitFor(() =>
+      expect(spBanner()).toEqual({ taskId: 'b', reason: 'other_device', trackingTitle: 'Android' }),
+    );
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.SuperProductivityStartTracking, {
+      taskId: 'sp-9',
+    });
+  });
+
+  it("keeps the focused task's banner when a task in the background meets another device", async () => {
+    const base = mockInvoke.getMockImplementation();
+    mockInvoke.mockImplementation(async (channel: string, args?: Record<string, unknown>) =>
+      channel === IPC.SuperProductivityGetTracking
+        ? { ok: true, value: { current: null, isBreak: false, otherDevice: 'Android' } }
+        : base?.(channel, args),
+    );
+    setStore('tasks', 'a', { id: 'a', name: 'Focused' } as Task);
+    setStore('activeTaskId', 'a');
+    setStore('tasks', 'b', { id: 'b', name: 'Fix login' } as Task);
+    linkNewTaskToSp('a', { taskId: 'sp-8', title: 'Focused', projectId: 'sp-other' }, 'other');
+    await vi.waitFor(() => expect(spBanner()?.taskId).toBe('a'));
+    linkNewTaskToSp('b', { taskId: 'sp-9', title: 'Fix login', projectId: 'sp-other' }, 'other');
+    await vi.waitFor(() =>
+      expect(
+        mockInvoke.mock.calls.filter(([c]) => c === IPC.SuperProductivityGetTracking),
+      ).toHaveLength(2),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(spBanner()?.taskId).toBe('a');
+    expect(mockInvoke).not.toHaveBeenCalledWith(
+      IPC.SuperProductivityStartTracking,
+      expect.anything(),
     );
   });
 

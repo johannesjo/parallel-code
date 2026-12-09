@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ensureHiddenAgentTask } from '../documents/agent-task';
-import { ensureGitHubAgentTask } from './github-agent';
+import { ensureGitHubAgentTask, ensureProjectAgentTask } from './github-agent';
 import type { AgentDef } from '../ipc/types';
 import { markTaskMcpPending, markTaskMcpReady } from './tasks';
 import type { Project, Task } from './types';
@@ -11,7 +11,9 @@ const mockStore = vi.hoisted(() => ({
   tasks: {} as Record<string, Task>,
   agents: {} as Record<string, { def: Partial<AgentDef> }>,
 }));
-vi.mock('./core', () => ({ store: mockStore }));
+const setStore = vi.hoisted(() => vi.fn());
+vi.mock('./core', () => ({ store: mockStore, setStore }));
+vi.mock('./agent-chat', () => ({ supportsAgentChat: () => true }));
 const loadState = vi.hoisted(() => ({ loaded: true, failed: false }));
 vi.mock('./agents', () => ({
   agentsLoaded: () => loadState.loaded,
@@ -124,4 +126,18 @@ it('still starts the page agent when its registration fails', async () => {
   ensureGitHubAgentTask(project);
   await vi.waitFor(() => expect(markTaskMcpReady).toHaveBeenCalledWith('gh-agent-p'));
   warn.mockRestore();
+});
+
+it('starts Project chat, and only Project chat, in the chat view', () => {
+  const hidden = (id: string) => ({ id, agentIds: [id] }) as unknown as Task;
+  vi.mocked(ensureHiddenAgentTask).mockImplementation((id) => hidden(id));
+  ensureProjectAgentTask('kanban-agent-p', project);
+  expect(setStore).toHaveBeenCalledWith('tasks', 'kanban-agent-p', 'mainAgentView', 'chat');
+  setStore.mockClear();
+  ensureGitHubAgentTask(project);
+  expect(setStore).not.toHaveBeenCalled();
+  // An existing Project chat keeps the view the user left it in.
+  mockStore.tasks = { 'kanban-agent-p': hidden('kanban-agent-p') };
+  ensureProjectAgentTask('kanban-agent-p', project);
+  expect(setStore).not.toHaveBeenCalled();
 });

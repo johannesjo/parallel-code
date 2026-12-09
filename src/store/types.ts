@@ -1,5 +1,10 @@
 import type { PrBabysit } from '../lib/pr-babysit';
 import type { ProjectIconId } from '../lib/project-icon';
+import type { ProjectChatSettings } from '../lib/project-chat';
+import type { ProjectChatModels } from '../lib/project-chat-models';
+import type { ProjectChatOutboxItem, StagedTaskReports } from '../lib/project-chat-outbox';
+import type { ProjectSchedule } from '../lib/schedules';
+import type { TeleportTarget } from '../lib/claude-session-url';
 import type {
   CompletionRecord,
   SubtaskVerification,
@@ -26,8 +31,15 @@ import type {
 import type { ChatPermissionMode, ChatSession } from '../../electron/shared/agent-chat-types';
 import type { AskCodeProvider } from '../../electron/shared/ask-code-models';
 import type { BriefModelId, TaskNameModelId } from '../../electron/shared/task-name-model';
-import type { BriefBarFields, TaskBriefRecord } from '../lib/task-brief';
-import type { TaskConfidence } from '../lib/task-confidence';
+import type { CardDefinition, CardValues } from '../lib/cards';
+import type { VizPage } from '../viz/types';
+import type { TaskFacts } from '../lib/app-facts';
+import type { PlanStep } from '../../electron/shared/agent-plan';
+import type { CloseSuggestion } from '../../electron/shared/close-suggestion';
+import type { TaskVisit } from '../lib/task-visit';
+import type { TaskFinishItems } from '../lib/finish-items';
+import type { TaskFinishRequest } from '../../electron/shared/finish-request';
+import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
 import type { ReviewDismissal } from '../lib/review-summary';
 import type { ReviewModelSettings } from '../lib/task-review';
 import type { CheckSuite, ProjectCheck } from '../../electron/shared/checks';
@@ -94,6 +106,24 @@ export interface TerminalBookmark {
   command: string;
 }
 
+/** A named dev server a task can start, stop and open in its browser preview. */
+export interface RunCommand {
+  id: string;
+  name: string;
+  command: string;
+  /** Address to open in the preview; `$PARALLEL_CODE_PORT` is filled in per task. */
+  url?: string;
+}
+
+/** How a saved include-list entry reaches a new worktree. */
+export type WorktreeIncludeMode = 'symlink' | 'copy';
+
+export interface WorktreeInclude {
+  /** Root-level name in the main checkout, e.g. `node_modules` or `.env`. */
+  name: string;
+  mode: WorktreeIncludeMode;
+}
+
 export interface Project {
   allowPeerAccess?: boolean;
   id: string;
@@ -102,10 +132,14 @@ export interface Project {
   color: string;
   /** Optional glyph shown instead of the color square, tinted with `color`. */
   icon?: ProjectIconId;
-  branchPrefix?: string; // default "task" if unset
+  /** Plain prefix ("task") or full pattern with {name}, {date}, {id}; default "task". */
+  branchPrefix?: string;
   deleteBranchOnClose?: boolean; // default true if unset
   defaultGitIsolation?: GitIsolationMode;
   defaultBaseBranch?: string;
+  /** New tasks branch from the local base as is. Unset: the app fetches the
+   *  base's upstream first and starts from it when the local base is behind. */
+  startFromLocalBase?: boolean;
   /** Coverage artifact path relative to the repo root. */
   coverageReportPath?: string;
   /** Shell command the app runs in a task worktree to verify it (exit 0 = pass).
@@ -113,7 +147,7 @@ export interface Project {
    *  clone run arbitrary commands on the host. */
   verifyCommand?: string;
   /** Env vars for agents and shells in this project's tasks, sub-tasks
-   *  included, and for the app's one-off agent calls there (briefs, reviews,
+   *  included, and for the app's one-off agent calls there (cards, reviews,
    *  tours, code questions, task screens, chat), but not inside Docker
    *  containers. Values may be secrets: they stay out of logs and the phone
    *  API, and reach the main process only through `SetProjectAgentEnv`.
@@ -130,6 +164,24 @@ export interface Project {
    *  user first picks; empty means the reviewer alone. */
   reviewChecks?: string[];
   terminalBookmarks?: TerminalBookmark[];
+  /** Dev servers offered in each task's shell toolbar. App state, for the
+   *  same reason as `verifyCommand`. */
+  runCommands?: RunCommand[];
+  /** Commands run in a visible terminal of each new worktree task, right
+   *  after the worktree exists. App state, for the same reason as
+   *  `verifyCommand`. Unset means no setup step at all. */
+  worktreeSetupScript?: string;
+  /** Commands run in a task's worktree before the app removes it. */
+  worktreeTeardownScript?: string;
+  /** Commands run headless in a task's worktree when the task is minimized
+   *  with its agents stopped, e.g. to stop services it started. */
+  worktreeSuspendScript?: string;
+  /** Commands run headless in the worktree when a task the suspend script
+   *  ran for is restored. */
+  worktreeResumeScript?: string;
+  /** Saved choice of git-ignored root entries to bring into new worktrees.
+   *  Unset keeps the per-task picker with its built-in defaults. */
+  worktreeIncludes?: WorktreeInclude[];
   isGitRepo?: boolean; // undefined treated as true for backward compat
   tasksCollapsed?: boolean; // sidebar task group, defaults to expanded
   /** Document workspaces (experimental): a project whose surface is one
@@ -157,16 +209,34 @@ export interface Project {
   documentModels?: Record<string, DocumentModelChoice[]>;
   /** Agent running in the workspace's interactive terminal. */
   documentTerminalAgentId?: string;
+  /** False: new tasks' first prompts leave out the project memory. Unset means on. */
+  memoryInPrompts?: boolean;
+  /** Project chat (the Plan page's coordinator); unset when every choice is the default. */
+  projectChat?: ProjectChatSettings;
+  /** Project chat's front desk and strategist models; unset uses the defaults. */
+  projectChatModels?: ProjectChatModels;
+  /** What waits until Project chat can take it, oldest first. */
+  projectChatOutbox?: ProjectChatOutboxItem[];
+  /** A task report batch waiting for the user above Project chat's prompt box. */
+  projectChatReports?: StagedTaskReports;
+  /** The task open to the right of Project chat on Plan and the project page. */
+  projectChatThreadTaskId?: string;
+  /** Recurring prompts that start a task. App state, for the same reason as `verifyCommand`. */
+  schedules?: ProjectSchedule[];
   /** Super Productivity project that tasks of this project are tracked in. */
   superProductivityProjectId?: string;
+  /** Super Productivity task this project's tasks are created under while
+   *  grouping is on (see superProductivityGroupTasks). */
+  superProductivityGroupTaskId?: string;
 }
 
 /** The Kanban card a new task was started from; see src/store/kanban.ts. */
 export interface KanbanNewTaskSource {
   projectId: string;
   title: string;
-  column: string;
-  ref: { column: number; card: number };
+  /** Where the card was when the task was started there; an agent names a card by title only. */
+  column?: string;
+  ref?: { column: number; card: number };
 }
 
 /** A Super Productivity task the New Task form was opened from. */
@@ -181,6 +251,12 @@ export interface SuperProductivityLink {
   taskId: string;
   /** Last title both apps agreed on — the base for the three-way title sync. */
   syncedTitle: string;
+  /** The project's group task the linked task was created under, if any. */
+  groupTaskId?: string;
+  /** Set while the task is set aside (minimized or snoozed) once that was
+   *  handled: true when Parallel Code took it off Super Productivity's Today
+   *  (and puts it back on restore), false when it wasn't there. */
+  offToday?: boolean;
 }
 
 export interface DocumentModelChoice {
@@ -213,8 +289,17 @@ export interface Agent {
   generation: number;
   /** The session generation that already received the canvas tool guidance with a prompt. */
   canvasGuidanceGeneration?: number;
+  /** The session generation that `/remote-control` was sent to; a restart ends Remote Control. */
+  remoteControlGeneration?: number;
   spawnDelayMs?: number;
   attachExisting?: boolean;
+}
+
+export interface TaskAgentPlan {
+  steps: PlanStep[];
+  /** A shell command that failed during the step in progress; cleared by the next list. */
+  failedCommand?: string;
+  updatedAt: number;
 }
 
 /** A task side panel can show a worktree document, the browser preview, a mind map, or its reasoning graph. */
@@ -229,6 +314,13 @@ export interface PromptHistoryEntry {
   text: string;
   sentAt?: number;
   agentId?: string;
+}
+
+/** The session a plan was planned in, kept when the plan is handed to a fresh
+ *  session. `command` guards against resuming it with a different CLI. */
+export interface PlanHandoff {
+  sessionId: string;
+  command: string;
 }
 
 export interface Task {
@@ -246,8 +338,6 @@ export interface Task {
   id: string;
   name: string;
   nameIsAutoGenerated?: boolean;
-  /** The name came from a model, so the first task brief may still replace it. */
-  nameFromModel?: boolean;
   projectId: string;
   branchName: string;
   worktreePath: string;
@@ -258,9 +348,9 @@ export interface Task {
    *  whichever session in the worktree happens to be newest. */
   agentSessionIds?: Record<string, string>;
   /** Claude web session the first pane teleports on its first launch
-   *  (`claude --teleport <id>`); see buildTaskAgentArgs. Not persisted: after a
-   *  restart the pane resumes instead. */
-  teleportSessionId?: string;
+   *  (`claude --teleport [id]`; no id lets the user pick one in the CLI); see
+   *  buildTaskAgentArgs. Not persisted: after a restart the pane resumes instead. */
+  teleport?: TeleportTarget;
   selectedAgentId?: string;
   /** Layout for a task's AI terminals when it has more than one agent.
    *  'split' (default) tiles them side by side; 'tabs' shows only the selected
@@ -293,31 +383,53 @@ export interface Task {
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;
+  /** Made as a Docker coordinator's sub-task: its container also mounts the
+   *  folder its worktree is in and its git dir, as the coordinator's does, so
+   *  its agent can commit. Kept once it is detached from the coordinator. */
+  dockerSubTask?: boolean;
   githubUrl?: string;
   prUrl?: string;
+  /** claude.ai session the latest cloud handoff started, read from its terminal.
+   *  Persisted: it is the only way back to that session after a restart. */
+  cloudSessionId?: string;
   superProductivity?: SuperProductivityLink;
   /** Absolute return time for a timed snooze, retained across app restarts. */
   snoozedUntil?: number;
   /** Backgrounded until the PR checks stop pending, retained across app restarts. */
   snoozedUntilCi?: boolean;
-  /** Auto-sends the PR's CI failures to the agent while set. */
+  /** Auto-sends the PR's CI failures and merge conflicts to the agent while set. */
   prBabysit?: PrBabysit;
+  /** PR URLs auto-babysit already turned Babysit on for (or tried to), so each gets one try. */
+  autoBabysatPrs?: string[];
   collapsed?: boolean;
   savedAgentDef?: AgentDef;
   savedAgentDefs?: AgentDef[];
   /** Session ownership in savedAgentDefs order while pane IDs are absent. */
   savedAgentSessionIds?: (string | null)[];
+  /** A collapsed coordinated child's pane IDs, reused on restore so its coordinator keeps tracking them. */
+  savedAgentIds?: string[];
+  /** Sidebar shows this coordinator's archived (collapsed) children; UI-only, not persisted. */
+  archivedChildrenShown?: boolean;
   savedSelectedAgentIndex?: number;
   savedPromptedAgentIndexes?: number[];
+  /** The project's suspend script ran when this task was minimized, so
+   *  restoring it runs the resume script. Persisted, so a restore after a
+   *  restart resumes only the tasks that were suspended. */
+  worktreeSuspended?: boolean;
   planContent?: string;
   planFileName?: string;
   /** Worktree-relative path of the plan file, for opening it on the canvas. Not persisted. */
   planPath?: string;
+  /** The planning conversation an approved plan was handed away from, so the
+   *  user can go back to it. Always about the first pane. */
+  planHandoff?: PlanHandoff;
   /** What is open in the task's canvas column, one tab each, in strip order. */
   canvasTabs?: CanvasTab[];
   /** Key (see canvasTabKey) of the tab in front. */
   canvasActiveTab?: string;
   browserUrl?: string;
+  /** First port of the task's block (see src/lib/task-ports.ts); kept so servers keep their address. */
+  portBase?: number;
   /** Task references are independent of authored graph content and execution state. */
   canvasTaskLinks?: CanvasTaskLink[];
   mindMap?: MindMapDocument;
@@ -346,10 +458,17 @@ export interface Task {
    *  restart (app or machine) doesn't discard what the user typed but never
    *  sent. Cleared on send. */
   promptDraft?: string;
+  /** Shows the prompt box for a staged draft while the user keeps it hidden
+   *  in Settings; cleared on send. Restored from a non-empty draft. */
+  promptInputRevealed?: boolean;
   terminalInputPending?: boolean;
   terminalInputPendingFromQuestion?: boolean;
+  /** A pasted prompt awaiting review in its original terminal launch. */
+  interruptedPromptPaste?: { agentId: string; generation: number };
   delegationParent?: boolean;
   delegationPaused?: boolean;
+  /** Messages from the project coordinator wait; the task and its sub-tasks carry on. */
+  coordinatorMessagesHeld?: boolean;
   integrationPolicy?: IntegrationPolicy;
   autoMergeChildren?: boolean;
   autoSendChildUpdates?: boolean;
@@ -358,6 +477,15 @@ export interface Task {
   propagateSkipPermissions?: boolean;
   maxConcurrentTasks?: number;
   coordinatedBy?: string;
+  /** The task whose agent created this independent task: it counts against that
+   *  creator's cap, and the project coordinator (the Plan page's agent) follows up
+   *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
+  createdByTaskId?: string;
+  /** The project's Project chat (the Plan page's agent), which the user handed this
+   *  task to: it follows up on it as on the tasks it created, outside their cap. */
+  handedToTaskId?: string;
+  /** The project schedule that started this task; see src/store/schedules.ts. */
+  scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';
   automationWriteInFlight?: boolean;
   mcpConfigPath?: string;
@@ -368,6 +496,8 @@ export interface Task {
   signalDoneReceived?: boolean;
   signalDoneAt?: string;
   signalDoneConsumed?: boolean;
+  /** The coordinator no longer needs this child and asks the user to close it. */
+  closeSuggestion?: CloseSuggestion;
   needsReview?: boolean;
   verification?: SubtaskVerification;
   /** Latest app-run verify command result. Distinct from `verification`,
@@ -378,14 +508,22 @@ export interface Task {
   /** Latest check suite: the change scan and the check runs. Keeps its old
    *  persisted name so saved state loads without a migration. */
   evidence?: CheckSuite;
-  /** Snapshot of the work so far, rewritten by a cheap model after each agent turn. */
-  brief?: TaskBriefRecord;
-  /** Runtime-only: a brief is being written, or the last attempt failed. */
-  briefStatus?: { state: 'generating' } | { state: 'failed'; message: string };
+  /** The lead agent's own to-do list, from its last TodoWrite. */
+  agentPlan?: TaskAgentPlan;
+  /** Card values, keyed by card id. */
+  cards?: Record<string, CardValues>;
   /** Runtime-only: newest diff fingerprint read, which ratings are compared against. */
   codeFingerprint?: { fingerprint: string; at: number };
-  /** Latest rating: from a review, or published by the agent through `confidence_publish`. */
-  confidence?: TaskConfidence;
+  /** Runtime-only: what the fingerprint tracker gathered for app-fact cards. */
+  facts?: TaskFacts;
+  /** When the user last had this task open, the baseline for "since you looked". */
+  lastVisit?: TaskVisit;
+  /** Loose ends the agent recorded through `finish_items_publish`, shown in the Finish dialog. */
+  finishItems?: TaskFinishItems;
+  /** The agent's `request_finish`: the commit it declared ready, shown as a Finish card. */
+  finishRequest?: TaskFinishRequest;
+  /** Separate tasks the agent suggested through `suggest_task`, previewed before anything starts. */
+  taskSuggestions?: TaskSuggestion[];
   /** Runtime-only: a review is running, or the last one failed. */
   reviewStatus?: { state: 'running'; startedAt: number } | { state: 'failed'; message: string };
   /** Review risks the user set aside, keyed by review item id, with their reason. */
@@ -421,8 +559,6 @@ export interface PersistedTask {
   id: string;
   name: string;
   nameIsAutoGenerated?: boolean;
-  /** The name came from a model, so the first task brief may still replace it. */
-  nameFromModel?: boolean;
   projectId: string;
   branchName: string;
   worktreePath: string;
@@ -446,8 +582,11 @@ export interface PersistedTask {
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;
+  dockerSubTask?: boolean;
   githubUrl?: string;
   prUrl?: string;
+  /** Validated on load. */
+  cloudSessionId?: unknown;
   /** Validated on load. */
   superProductivity?: unknown;
   savedInitialPrompt?: string;
@@ -455,18 +594,22 @@ export interface PersistedTask {
   snoozedUntil?: number;
   /** Backgrounded until the PR checks stop pending, retained across app restarts. */
   snoozedUntilCi?: boolean;
-  /** Auto-sends the PR's CI failures to the agent while set. */
+  /** Auto-sends the PR's CI failures and merge conflicts to the agent while set. */
   prBabysit?: PrBabysit;
+  /** PR URLs auto-babysit already turned Babysit on for (or tried to), so each gets one try. */
+  autoBabysatPrs?: string[];
   collapsed?: boolean;
   savedAgentSessionIds?: (string | null)[];
   savedSelectedAgentIndex?: number;
   savedPromptedAgentIndexes?: number[];
+  worktreeSuspended?: boolean;
   planFileName?: string;
   /** Before tabs the canvas held one file; read for migration, no longer written. */
   canvasPath?: string;
   canvasTabs?: CanvasTab[];
   canvasActiveTab?: string;
   browserUrl?: string;
+  portBase?: number;
   canvasTaskLinks?: CanvasTaskLink[];
   /** Validated on load; an unreadable value is kept and written back unchanged. */
   mindMap?: unknown;
@@ -478,6 +621,8 @@ export interface PersistedTask {
   branchOfferDismissed?: string;
   delegationParent?: boolean;
   delegationPaused?: boolean;
+  /** Messages from the project coordinator wait; the task and its sub-tasks carry on. */
+  coordinatorMessagesHeld?: boolean;
   integrationPolicy?: IntegrationPolicy;
   autoMergeChildren?: boolean;
   autoSendChildUpdates?: boolean;
@@ -486,6 +631,15 @@ export interface PersistedTask {
   propagateSkipPermissions?: boolean;
   maxConcurrentTasks?: number;
   coordinatedBy?: string;
+  /** The task whose agent created this independent task: it counts against that
+   *  creator's cap, and the project coordinator (the Plan page's agent) follows up
+   *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
+  createdByTaskId?: string;
+  /** The project's Project chat (the Plan page's agent), which the user handed this
+   *  task to: it follows up on it as on the tasks it created, outside their cap. */
+  handedToTaskId?: string;
+  /** The project schedule that started this task; see src/store/schedules.ts. */
+  scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';
   mcpConfigPath?: string;
   preambleFileExistedBefore?: boolean;
@@ -494,6 +648,8 @@ export interface PersistedTask {
   signalDoneReceived?: boolean;
   signalDoneAt?: string;
   signalDoneConsumed?: boolean;
+  /** The coordinator no longer needs this child and asks the user to close it. */
+  closeSuggestion?: CloseSuggestion;
   needsReview?: boolean;
   verification?: SubtaskVerification;
   verificationRun?: VerificationRun;
@@ -502,9 +658,21 @@ export interface PersistedTask {
   /** Validated on load. */
   evidence?: unknown;
   /** Validated on load. */
-  brief?: unknown;
+  cards?: unknown;
   /** Validated on load. */
+  agentPlan?: unknown;
+  /** Validated on load. */
+  planHandoff?: unknown;
+  /** A rating saved before the Confidence card held it; restored into `cards.confidence`. */
   confidence?: unknown;
+  /** Validated on load. */
+  lastVisit?: unknown;
+  /** Validated on load. */
+  finishItems?: unknown;
+  /** Validated on load. */
+  finishRequest?: unknown;
+  /** Validated on load. */
+  taskSuggestions?: unknown;
   /** Validated on load. */
   reviewDismissed?: unknown;
   /** Validated on load. */
@@ -569,11 +737,17 @@ export interface PersistedState {
   autoTrustFolders?: boolean;
   showPlans?: boolean;
   kanbanHideDetails?: boolean;
+  docTourCards?: boolean;
+  agentTourFocus?: boolean;
   modelTaskNames?: boolean;
+  autoBabysit?: boolean;
   taskNameModel?: TaskNameModelId;
-  taskBriefs?: boolean;
-  briefBarFields?: BriefBarFields;
   briefModel?: BriefModelId;
+  showCards?: boolean;
+  cards?: unknown;
+  cardsOfferPending?: boolean;
+  /** Set once the Links card was added; a user who removes it keeps it removed. */
+  linksCardAdded?: boolean;
   reviewGuidance?: string;
   showSidebarTips?: boolean;
   showSidebarProgress?: boolean;
@@ -584,6 +758,7 @@ export interface PersistedState {
   editorCommand?: string;
   dockerImage?: string;
   shareDockerAgentAuth?: boolean;
+  consultEnabled?: boolean;
   askCodeProvider?: AskCodeProvider;
   askCodeModel?: string;
   askCodeEffort?: Partial<Record<AskCodeProvider, string>>;
@@ -592,8 +767,12 @@ export interface PersistedState {
   keybindingMigrationDismissed?: boolean;
   featureHintsEnabled?: boolean;
   seenFeatureHints?: FeatureHintId[];
+  superProductivityGroupTasks?: boolean;
+  superProductivityMinFocusMs?: number;
   taskIdeas?: TaskIdea[];
   lastIdeaProjectId?: string | null;
+  visualizations?: VizPage[];
+  activeVisualizationId?: string;
   focusMode?: boolean;
   boardView?: boolean;
   boardSidePanelLeft?: boolean;
@@ -605,7 +784,10 @@ export interface PersistedState {
   darkThemePreset?: LookPreset;
   darkThemeCustomId?: string | null;
   mcpOrchestrationEnabled?: boolean;
+  allowCrossProjectReads?: boolean;
   documentWorkspacesEnabled?: boolean;
+  voiceToursEnabled?: boolean;
+  voiceSpeed?: number;
   documentFullWidth?: boolean;
   coordinatorNotificationDelayMs?: number;
   maxIndependentTasksPerCreator?: number;
@@ -618,6 +800,8 @@ export interface PersistedState {
   canvasOwnershipBadges?: boolean;
   /** Offer a review line in the Finish dialog. */
   finishReview?: boolean;
+  /** Start every restored agent when the app opens; `false` leaves them suspended. */
+  resumeAgentsOnLaunch?: boolean;
   /** Which model reviews a task's work. */
   reviewModel?: ReviewModelSettings;
   autoStartRemoteAccess?: boolean;
@@ -646,7 +830,8 @@ export interface UsageState {
 export type PanelId = string;
 
 export interface PendingAction {
-  type: 'close' | 'finish' | 'create-pr';
+  /** `create-pr` creates a draft PR in one click; `write-pr` opens Finish's form for it. */
+  type: 'close' | 'finish' | 'create-pr' | 'write-pr';
   taskId: string;
   /** Finish with "delete branch and worktree after merge" pre-checked. */
   closeAfter?: boolean;
@@ -661,6 +846,8 @@ export interface RemoteAccess {
   tailscaleUrl: string | null;
   connectedClients: number;
 }
+
+export type SettingsTab = 'general' | 'appearance' | 'agents' | 'ai' | 'cards' | 'experimental';
 
 export interface AppStore {
   projects: Project[];
@@ -699,6 +886,8 @@ export interface AppStore {
   placeholderFocusedButton: 'add-task' | 'add-terminal';
   showHelpDialog: boolean;
   showSettingsDialog: boolean;
+  /** A tab asked for by whoever opened Settings; the dialog switches to it and clears this. */
+  settingsTabRequest: SettingsTab | null;
   pendingAction: PendingAction | null;
   notification: string | null;
   /** The notice describes ongoing work (see showProgressNotification). */
@@ -722,13 +911,23 @@ export interface AppStore {
   showPlans: boolean;
   /** Plan cards leave out their description and checklist. */
   kanbanHideDetails: boolean;
+  /** A task's plan and document tours show as cards, not on the text itself. */
+  docTourCards: boolean;
+  /** An agent's tour plays on a page of its own cards, not as cards. */
+  agentTourFocus: boolean;
   /** Opt-in: ask a cheap model for a short title when a task is named from its prompt. */
   modelTaskNames: boolean;
+  /** Opt-in: turn Babysit on by itself once for each new PR of a task. */
+  autoBabysit: boolean;
   taskNameModel: TaskNameModelId;
-  /** Opt-in: write a task brief after each agent turn. */
-  taskBriefs: boolean;
-  briefBarFields: BriefBarFields;
+  /** The default AI model: AI cards set to "default", and PR drafts. */
   briefModel: BriefModelId;
+  /** Master switch for cards: off, none run or show. */
+  showCards: boolean;
+  /** Card definitions in display order, built-in ones included. */
+  cardDefinitions: CardDefinition[];
+  /** An install from before cards has not yet answered the offer to turn the free ones on. */
+  cardsOfferPending: boolean;
   /** The user's own notes for the task reviewer, added to its instructions. */
   reviewGuidance: string;
   showSidebarTips: boolean;
@@ -745,6 +944,8 @@ export interface AppStore {
   dockerImage: string;
   dockerAvailable: boolean;
   shareDockerAgentAuth: boolean;
+  /** Agents may consult Claude Code or Codex through Parallel Code; off by default. */
+  consultEnabled: boolean;
   askCodeProvider: AskCodeProvider;
   /** CLI model alias or slug used for code Q&A and tours; empty lets the CLI choose. */
   askCodeModel: string;
@@ -768,6 +969,8 @@ export interface AppStore {
     kanban?: KanbanNewTaskSource;
     /** Set when the form was opened from a board idea; the idea goes once the task exists. */
     ideaId?: string;
+    /** Set when the form was opened from an agent's task suggestion; it counts as started once the task exists. */
+    taskSuggestion?: { taskId: string; suggestionId: string };
     /** Settings of a draft offered again after its creation failed. */
     agentId?: string;
     gitIsolation?: GitIsolationMode;
@@ -779,9 +982,21 @@ export interface AppStore {
   /** Persisted: start the remote (Connect Phone) server automatically on launch. */
   autoStartRemoteAccess: boolean;
   githubIssuesProjectId: string | null;
+  /** Project whose page (overview, Library, memory, schedules) covers the task area. */
+  libraryProjectId: string | null;
+  /** Label the next issue browser session starts filtered by; consumed when the page opens. */
+  githubIssuesLabel: string | null;
   /** Project whose Kanban board occupies the task area. */
   kanbanProjectId: string | null;
   showArena: boolean;
+  /** The Visualizations view covers the window. */
+  showVisualizations: boolean;
+  /** The Visualizations view shows the active task beside its page; never persisted. */
+  vizSidePanel: boolean;
+  /** Visualizations the user added, oldest first; the built-in ones are not stored. */
+  visualizations: VizPage[];
+  /** The visualization last shown; null, or an id no longer known, means the built-in one. */
+  activeVisualizationId: string | null;
   /** The thinking space: how it opens, or null when closed. */
   thinkingSpace: 'list' | 'new' | null;
   keybindingPreset: string;
@@ -791,6 +1006,12 @@ export interface AppStore {
   /** One-time feature tips; on for new installs, off for installs that predate them. */
   featureHintsEnabled: boolean;
   seenFeatureHints: FeatureHintId[];
+  /** Create Super Productivity tasks under one task per project, so its Today
+   *  shows one row per project. Off by default. */
+  superProductivityGroupTasks: boolean;
+  /** How long a task must have had focus, added up across visits, before it is
+   *  added to Super Productivity (one of SP_MIN_FOCUS_CHOICES_MS). */
+  superProductivityMinFocusMs: number;
   /** Ideas waiting in the board's Ideas lane, newest first. */
   taskIdeas: TaskIdea[];
   /** The project the last idea went to; the add-idea dialog starts there. */
@@ -815,7 +1036,13 @@ export interface AppStore {
   darkThemePreset: LookPreset;
   darkThemeCustomId: string | null;
   mcpOrchestrationEnabled: boolean;
+  /** Opt-in: top-level agents may read (never prompt) tasks in other projects, confirmed per session. */
+  allowCrossProjectReads: boolean;
   documentWorkspacesEnabled: boolean;
+  /** Experimental: on-page tours can be narrated aloud and asked by voice. */
+  voiceToursEnabled: boolean;
+  /** Narration speed, one of VOICE_SPEEDS; 1 is the voice's natural pace. */
+  voiceSpeed: number;
   /** Let the rendered document take the whole column instead of a reading width. */
   documentFullWidth: boolean;
   /** Project whose document workspace is open in the task area. */
@@ -831,6 +1058,7 @@ export interface AppStore {
   defaultPropagateSkipPermissions: boolean;
   canvasOwnershipBadges: boolean;
   finishReview: boolean;
+  resumeAgentsOnLaunch: boolean;
   reviewModel: ReviewModelSettings;
   mcpStatus: MCPStatus;
   usage: Record<UsageProvider, UsageState>;

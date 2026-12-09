@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, on } from 'solid-js';
+import { For, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
 import { getDeepActiveElement } from '../../lib/dom-focus';
 import type {
   ChatDecision,
@@ -34,6 +34,15 @@ const NEXT_KEYS = new Set(['ArrowDown', 'ArrowRight']);
 const PREVIOUS_KEYS = new Set(['ArrowUp', 'ArrowLeft']);
 
 /**
+ * Cards holding focus the app gave them rather than the user. Keys pressed then
+ * may have been meant for the composer, so Enter answers, as the hint says, but
+ * the Space after a typed word must not approve anything. Focus arriving without
+ * a Tab or a press on the card counts as given, such as a closing dialog handing
+ * it back; Tab, the arrow keys or the pointer hand the card to the user.
+ */
+const placedFocus = new WeakSet<Element>();
+
+/**
  * Gives the keyboard to a request card's default choice so Enter alone answers it.
  * Questions have nothing safe to preselect, so they start on their first control.
  * Returns whether the card now holds focus.
@@ -44,7 +53,9 @@ export function focusRequestCard(card: Element | null | undefined): boolean {
     card.querySelector<HTMLElement>('.chat-request-default') ??
     card.querySelector<HTMLElement>('button, input')
   )?.focus();
-  return card.contains(getDeepActiveElement());
+  const holds = card.contains(getDeepActiveElement());
+  if (holds) placedFocus.add(card);
+  return holds;
 }
 
 /**
@@ -65,6 +76,33 @@ export function RequestCard(props: {
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal('');
   let card: HTMLElement | undefined;
+  const userFocus = () => card && placedFocus.delete(card);
+  // Set while a Tab or a press on the card moves focus. Focus moves as that input's
+  // default action, in the same task, so the mark ends with the task.
+  let navigating = false;
+  let navigationTimer: ReturnType<typeof setTimeout> | undefined;
+  const navigate = () => {
+    navigating = true;
+    clearTimeout(navigationTimer);
+    navigationTimer = setTimeout(() => (navigating = false));
+  };
+  // Captured on the document: a Tab's keydown fires on the element focus is leaving.
+  const onTab = (event: KeyboardEvent) => {
+    if (event.key === 'Tab' && !event.altKey && !event.ctrlKey && !event.metaKey) navigate();
+  };
+  document.addEventListener('keydown', onTab, true);
+  onCleanup(() => {
+    document.removeEventListener('keydown', onTab, true);
+    clearTimeout(navigationTimer);
+  });
+  /** Focus arriving from outside is the user's only if they moved it here: a dialog
+   *  handing it back as it closes looks just like a visit by Tab. */
+  const arrive = (event: FocusEvent) => {
+    const from = event.relatedTarget;
+    if (!card || (from instanceof Node && card.contains(from))) return;
+    if (navigating) placedFocus.delete(card);
+    else placedFocus.add(card);
+  };
   const allowIsDefault = () => props.request.kind === 'approval' && !props.request.defaultToNo;
   // Only an approval can be remembered; an answer to a question is not a permission.
   const canRemember = () =>
@@ -138,6 +176,20 @@ export function RequestCard(props: {
     if (props.request.kind === 'question') return '';
     return allowIsDefault() ? 'Enter allows once' : 'Enter declines';
   };
+  /** Swallows a Space on a button the app focused; returns whether it did. */
+  const ignoreStraySpace = (event: KeyboardEvent): boolean => {
+    if (event.key === 'Tab' || NEXT_KEYS.has(event.key) || PREVIOUS_KEYS.has(event.key))
+      userFocus();
+    if (
+      !card ||
+      !placedFocus.has(card) ||
+      event.key !== ' ' ||
+      !(event.target instanceof HTMLButtonElement)
+    )
+      return false;
+    event.preventDefault();
+    return true;
+  };
   /** Arrow keys walk the card's choices like a menu; text inputs keep them for the caret. */
   const moveFocus = (event: KeyboardEvent) => {
     const step = NEXT_KEYS.has(event.key) ? 1 : PREVIOUS_KEYS.has(event.key) ? -1 : 0;
@@ -167,7 +219,16 @@ export function RequestCard(props: {
       data-default={props.request.defaultToNo ? 'decline' : 'allow'}
       aria-label={`${props.agentName} request`}
       ref={card}
-      onKeyDown={moveFocus}
+      onKeyDown={(event) => {
+        if (!ignoreStraySpace(event)) moveFocus(event);
+      }}
+      // A button clicks on Space's keyup, so that is swallowed as well.
+      onKeyUp={ignoreStraySpace}
+      onPointerDown={() => {
+        userFocus();
+        navigate();
+      }}
+      onFocusIn={arrive}
     >
       <strong>
         {props.request.kind === 'question'

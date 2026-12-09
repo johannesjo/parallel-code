@@ -289,6 +289,11 @@ class RemoteClient(
         useActiveComputer()
     }
 
+    /** Reconnect the computer in use through its address on the other network (Wi-Fi or Tailscale). */
+    override fun switchNetwork() {
+        if (credentials.switchNetwork()) useActiveComputer()
+    }
+
     /** Name a saved computer; a blank name clears the one it had. */
     override fun rename(baseUrl: String, alias: String?) {
         credentials.rename(baseUrl, alias)
@@ -500,6 +505,23 @@ class RemoteClient(
     }
 
     private fun fixCiPath(taskId: String) = "/api/mobile/tasks/${encodePath(taskId)}/fix-ci"
+
+    /** Whether the task can continue in a claude.ai cloud session, with its default prompt. Paired only. */
+    override suspend fun fetchCloudHandoff(taskId: String): CloudHandoff =
+        parseCloudHandoff(api("GET", cloudPath(taskId), null, pairedTokenOrThrow(), slow = true))
+
+    /** Push the branch when asked, then start the cloud session on the desktop. */
+    override suspend fun startCloudHandoff(taskId: String, prompt: String, push: Boolean) {
+        api(
+            "POST",
+            cloudPath(taskId),
+            JSONObject().put("prompt", prompt).put("push", push),
+            pairedTokenOrThrow(),
+            slow = true,
+        )
+    }
+
+    private fun cloudPath(taskId: String) = "/api/mobile/tasks/${encodePath(taskId)}/cloud"
 
     private val _usage = MutableStateFlow<List<ProviderUsage>>(emptyList())
 
@@ -900,11 +922,17 @@ class RemoteClient(
                 viewSize?.let { (agentId, cols, rows) -> if (agentId == msg.agentId && viewSizeSent) buffer.resize(cols, rows) }
                 terminalListeners[msg.agentId]?.toList()?.forEach { it.onScrollback(msg.data, msg.cols, msg.rows) }
             }
+            // Without this the phone keeps the old width and garbles everything written after a resize.
+            is ServerMessage.TerminalSize -> terminalBuffers[msg.agentId]?.resize(msg.cols, msg.rows)
             is ServerMessage.Output -> {
                 terminalBuffers[msg.agentId]?.onOutput(msg.data)
                 terminalListeners[msg.agentId]?.toList()?.forEach { it.onOutput(msg.data) }
             }
             is ServerMessage.Chat -> chats[msg.agentId]?.value = msg.state
+            is ServerMessage.Addresses -> {
+                credentials.saveAddresses(msg.wifi, msg.tailscale, msg.lan)
+                _computers.value = credentials.computers
+            }
             is ServerMessage.InputResult -> {
                 val result = pending.remove(msg.requestId) ?: return
                 if (msg.ok) {
@@ -917,6 +945,7 @@ class RemoteClient(
     }
 
     private fun onDisconnect(code: Int) {
+        val failedToConnect = _state.value.status == ConnectionStatus.CONNECTING
         closeSocket()
         // 4001: the desktop rejected the token. A stale paired token falls back to view-only; a
         // stale QR-code token needs a fresh scan. 4003: this phone lost its typing rights.
@@ -941,6 +970,12 @@ class RemoteClient(
         if (mustWaitForVpn()) {
             _state.update { it.copy(status = ConnectionStatus.WAITING_FOR_VPN, canControl = false) }
             return
+        }
+        // A desktop on Wi-Fi and Ethernet loses one address when that interface goes away; retry
+        // through its next one. A drop after connecting retries the same address first.
+        if (failedToConnect && code == CLOSE_ABNORMAL && credentials.switchLanAddress()) {
+            _computers.value = credentials.computers
+            _state.update { it.copy(link = credentials.link) }
         }
         reconnectJob = scope.launch {
             delay(RECONNECT_DELAY_MS)

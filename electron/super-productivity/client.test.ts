@@ -102,8 +102,82 @@ describe('createSpClient', () => {
       value: {
         current: { id: 't1', title: 'Fix', isDone: false, projectId: null, parentId: 'parent' },
         isBreak: true,
+        otherDevice: null,
       },
     });
+  });
+
+  it('reads which other device is tracking from /status', async () => {
+    const client = createSpClient({
+      getToken: () => 'tok',
+      fetchImpl: fakeFetch((_m, path) => {
+        if (path === '/status') {
+          return ok({
+            currentTask: null,
+            currentTaskId: null,
+            taskCount: 3,
+            trackingOnOtherDevice: { taskId: 't9', deviceLabel: 'Android', sinceTs: 1_700_000_000 },
+          });
+        }
+        return path === '/focus' ? ok({ timer: null }) : ok(null);
+      }),
+    });
+    expect(await client.getTracking()).toEqual({
+      ok: true,
+      value: { current: null, isBreak: false, otherDevice: 'Android' },
+    });
+  });
+
+  it('treats a missing or malformed device field as no other device', async () => {
+    const statuses: { status: number; json: unknown }[] = [
+      ok({ currentTask: null, currentTaskId: null, taskCount: 0 }),
+      ok({ trackingOnOtherDevice: null }),
+      ok({ trackingOnOtherDevice: 'Android' }),
+      ok('nonsense'),
+    ];
+    for (const status of statuses) {
+      const client = createSpClient({
+        getToken: () => 'tok',
+        fetchImpl: fakeFetch((_m, path) => {
+          if (path === '/status') return status;
+          return path === '/focus' ? ok({ timer: null }) : ok(null);
+        }),
+      });
+      expect(await client.getTracking()).toEqual({
+        ok: true,
+        value: { current: null, isBreak: false, otherDevice: null },
+      });
+    }
+  });
+
+  it('counts a device without a usable name as another device', async () => {
+    for (const deviceLabel of ['', '  ', 42, undefined]) {
+      const client = createSpClient({
+        getToken: () => 'tok',
+        fetchImpl: fakeFetch((_m, path) => {
+          if (path === '/status')
+            return ok({ trackingOnOtherDevice: { taskId: 't9', deviceLabel } });
+          return path === '/focus' ? ok({ timer: null }) : ok(null);
+        }),
+      });
+      expect(await client.getTracking()).toEqual({
+        ok: true,
+        value: { current: null, isBreak: false, otherDevice: 'another device' },
+      });
+    }
+  });
+
+  it('fails when /status fails: an unknown device must not count as none', async () => {
+    const client = createSpClient({
+      getToken: () => 'tok',
+      fetchImpl: fakeFetch((_m, path) => {
+        if (path === '/status') {
+          return { status: 500, json: { ok: false, error: { code: 'INTERNAL', message: 'x' } } };
+        }
+        return path === '/focus' ? ok({ timer: null }) : ok(null);
+      }),
+    });
+    expect(await client.getTracking()).toMatchObject({ ok: false });
   });
 
   it('asks for literal titles on create and rename', async () => {
@@ -267,5 +341,57 @@ describe('createSpClient', () => {
       ),
     });
     expect(await client.getTracking()).toMatchObject({ ok: false, reason: 'error' });
+  });
+
+  it('takes a task planned for today off Today, and leaves others alone', async () => {
+    const tasks: Record<string, Record<string, unknown>> = {
+      today: { id: 'today', title: 'A', dueDay: '2026-11-11' },
+      later: { id: 'later', title: 'B', dueDay: '2026-11-12' },
+    };
+    const patches: [string, unknown][] = [];
+    const fetchImpl = fakeFetch((method, path, body) => {
+      if (path === '/status') return ok({ todayStr: '2026-11-11' });
+      const id = path.split('/')[2];
+      if (method === 'PATCH') patches.push([id, body]);
+      return tasks[id]
+        ? ok(tasks[id])
+        : { status: 404, json: { ok: false, error: { code: 'TASK_NOT_FOUND' } } };
+    });
+    // Super Productivity's logical day wins over the local date.
+    const client = createSpClient({
+      getToken: () => 'tok',
+      fetchImpl,
+      now: () => new Date(2026, 10, 12, 1),
+    });
+    expect(await client.removeFromToday('today')).toEqual({ ok: true, value: true });
+    expect(await client.removeFromToday('later')).toEqual({ ok: true, value: false });
+    expect(await client.removeFromToday('gone')).toMatchObject({
+      ok: false,
+      reason: 'not_found',
+    });
+    expect(patches).toEqual([['today', { dueDay: null }]]);
+  });
+
+  it('plans a task for today unless it already is', async () => {
+    const tasks: Record<string, Record<string, unknown>> = {
+      g: { id: 'g', title: 'G', dueDay: null },
+      planned: { id: 'planned', title: 'P', dueDay: '2026-11-11' },
+    };
+    const patches: [string, unknown][] = [];
+    const fetchImpl = fakeFetch((method, path, body) => {
+      // An older Super Productivity: no logical day, so the local date is used.
+      if (path === '/status') return ok({});
+      const id = path.split('/')[2];
+      if (method === 'PATCH') patches.push([id, body]);
+      return ok(tasks[id]);
+    });
+    const client = createSpClient({
+      getToken: () => 'tok',
+      fetchImpl,
+      now: () => new Date(2026, 10, 11, 12),
+    });
+    expect(await client.planForToday('g')).toEqual({ ok: true, value: true });
+    expect(await client.planForToday('planned')).toEqual({ ok: true, value: false });
+    expect(patches).toEqual([['g', { dueDay: '2026-11-11' }]]);
   });
 });

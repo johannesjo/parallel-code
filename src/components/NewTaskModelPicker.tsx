@@ -3,15 +3,9 @@ import { ASK_CODE_CLAUDE_MODELS } from '../../electron/shared/ask-code-models';
 import { reasoningEffortLabel } from '../../electron/shared/chat-messages';
 import { codexModels, loadCodexModels } from '../lib/codex-models';
 import { effortInArgs, modelInArgs } from '../lib/agent-args';
-import { effortChoices } from './AgentModelMenu';
+import { effortChoices } from '../lib/ask-code-model';
 import { theme } from '../lib/theme';
 import type { AgentDef } from '../ipc/types';
-
-/** Claude Code and Codex take a model and reasoning level; other agents keep their own args. */
-export function modelProvider(agent: AgentDef): 'claude' | 'codex' | undefined {
-  const name = agent.command.split('/').pop();
-  return name === 'claude' || name === 'codex' ? name : undefined;
-}
 
 /**
  * Model and reasoning level for a new task. Empty means "Default": no flag is

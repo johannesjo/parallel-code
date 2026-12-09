@@ -70,7 +70,8 @@ vi.mock('../lib/ipc', () => ({
   invoke: vi.fn().mockResolvedValue(undefined),
 }));
 
-vi.mock('./pr-checks-state', () => ({
+vi.mock('./pr-checks-state', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./pr-checks-state')>()),
   getPrChecks: (taskId: string) => mockPrChecks[taskId],
 }));
 
@@ -117,6 +118,7 @@ import {
   markAgentOutput,
   isAgentIdle,
   clearAgentActivity,
+  forgetAgentOutput,
 } from './taskStatus';
 import {
   AGENT_HOOK_STALE_MS,
@@ -124,7 +126,11 @@ import {
   applyAgentHookEvent,
   getAgentHookStatus,
 } from './agentHookStatus';
-import { getTaskActivityTooltip } from './taskStatus';
+import { getTaskActivityTooltip, isTaskTerminalAsking, isTaskTerminalBusy } from './taskStatus';
+import { canvasActivationInput } from './canvas-activation';
+import { activationBlocker } from '../investigation/live-activation';
+import { activityLine } from '../components/board/task-state';
+import type { Task } from './types';
 
 const CLAUDE_DECLINE_FOCUSED_TRUST_DIALOG = [
   ' WebFetch(domain:registry.npmjs.org),',
@@ -280,12 +286,74 @@ describe('normalizeCurrentFrame', () => {
 // looksLikeQuestion
 // ---------------------------------------------------------------------------
 describe('looksLikeQuestion', () => {
+  it("detects Codex's update menu, which has no question mark (#336)", () => {
+    const tail = [
+      '› Ask Codex to do anything',
+      '? for shortcuts',
+      'Update available · 0.166.0 → 99.0.0',
+      '› 1. Update now (runs `npm install -g @openai/codex`)',
+      '2. Skip',
+      '3. Skip until next version',
+      'enter continue · esc skip',
+    ].join('\n');
+    expect(looksLikeQuestion(tail)).toBe(true);
+  });
+
+  it("does not join Codex's update notice and its footer into one question", () => {
+    // Codex 0.167.2 at start, drawn row by row with cursor moves; the prompt row
+    // was drawn earlier and is not repainted, so only the redrawn rows follow.
+    const frame = [
+      '\x1b[1;3H│ ✨ Update available! 0.167.2 -> 0.170.0 │',
+      '\x1b[2;3H│ See https://github.com/openai/codex for installation │',
+      '\x1b[5;3H>_ OpenAI Codex (v0.167.2)',
+      '\x1b[22;3HGPT-6-Luna default · /home/user/tmp/pc-demo…',
+      '\x1b[23;3H← for agents · ? for shortcuts     ⚠ 1 warning · f2 to view',
+    ].join('');
+    expect(looksLikeQuestion(frame)).toBe(false);
+    // A question wrapped onto the next row still counts.
+    expect(looksLikeQuestion(`${frame}\x1b[8;3HAllow writing outside the`)).toBe(false);
+    expect(looksLikeQuestion(`${frame}\x1b[8;3HAllow writing outside the\x1b[9;3Hworkspace?`)).toBe(
+      true,
+    );
+    // Codex draws a row word by word, each word with its own cursor move.
+    expect(
+      looksLikeQuestion(
+        `${frame}\x1b[8;3HAllow\x1b[8;9Hwriting outside the\x1b[9;3Hworkspace\x1b[9;13H?`,
+      ),
+    ).toBe(true);
+    // Rows a partial repaint draws apart do not join: a progress row and the footer.
+    expect(looksLikeQuestion(`${frame}\x1b[8;3HWaiting to continue\x1b[23;3H? for shortcuts`)).toBe(
+      false,
+    );
+    // A question that fits on one of those rows still counts.
+    expect(looksLikeQuestion(`${frame}\x1b[8;3HWould you like to run the following command?`)).toBe(
+      true,
+    );
+  });
+
+  it('detects the update menu with spaces lost in a cursor-positioned redraw', () => {
+    expect(looksLikeQuestion('›1.Updatenow(runs`npm install -g @openai/codex`)2.Skip')).toBe(true);
+  });
+
   it('detects Y/n confirmation prompt', () => {
     expect(looksLikeQuestion('Install packages? [Y/n] ')).toBe(true);
   });
 
   it('detects y/N confirmation prompt', () => {
     expect(looksLikeQuestion('Continue? [y/N] ')).toBe(true);
+  });
+
+  it('keeps a hookless task waiting on a confirmation drawn below an old prompt', () => {
+    setMockTask('task-1', { agentIds: ['agent-1'] });
+    setMockAgent('agent-1');
+    const encode = (text: string) => new TextEncoder().encode(text);
+    markAgentOutput('agent-1', encode('❯\r\n'), 'task-1');
+    markAgentOutput('agent-1', encode('Continue? [Y/n] '), 'task-1');
+    vi.advanceTimersByTime(16_000);
+    expect(getTaskAttentionState('task-1')).toBe('needs_input');
+
+    markAgentOutput('agent-1', encode('\r\n❯ '), 'task-1');
+    expect(getTaskAttentionState('task-1')).toBe('idle');
   });
 
   it('detects normal trust dialog with spaces', () => {
@@ -655,17 +723,22 @@ describe('looksLikeQuestion', () => {
     expect(looksLikeQuestion(asking)).toBe(true);
   });
 
-  it('keeps an idle agent quiet when its reply lands after the prompt was drawn', () => {
+  it.each([
+    'Would you like me to continue with the docs?',
+    'The installer printed: Continue? [Y/n]',
+    'Installer output:\r\n' + 'line of output\r\n'.repeat(100) + 'Continue? [Y/n]',
+  ])('keeps an idle agent quiet when history is inserted above its composer: %s', (reply) => {
     // Renderers that insert history above an unchanged composer (Codex's
     // scroll-region inserts) emit the reply after the prompt in the stream.
     const idle = [
       '› ',
       '  gpt-5.5 · ~/project',
       '\x1b[1;20r\x1b[20;1H',
-      '• Tests pass. Would you like me to continue with the docs?',
+      `• ${reply}`,
       '\x1b[r',
     ].join('\r\n');
     expect(looksLikeQuestion(idle)).toBe(false);
+    expect(looksLikeQuestion(idle + '\r\nContinue? [Y/n]')).toBe(true);
   });
 });
 
@@ -852,6 +925,51 @@ describe('isAutoTrustSettling', () => {
       expect(enterWasSent()).toBe(true);
     });
 
+    it.each(['', '› Draft text', 'Do you trust this folder?', '❯ Yes'])(
+      'waits when a redraw replaces the dialog with %j before Enter',
+      (replacement) => {
+        markAgentOutput('agent-1', encode(CLAUDE_TRUST_DIALOG), 'task-1');
+        markAgentOutput('agent-1', encode(screenClear + replacement), 'task-1');
+        vi.advanceTimersByTime(300);
+        expect(enterWasSent()).toBe(false);
+      },
+    );
+
+    it('ignores a superseded trust dialog during background analysis', () => {
+      mockActiveTaskId = 'other';
+      const redraw = CLAUDE_TRUST_DIALOG + screenClear + 'Continue? [y/N]';
+      markAgentOutput('agent-1', encode(redraw), 'task-1');
+      vi.advanceTimersByTime(1_200);
+      expect(enterWasSent()).toBe(false);
+      expect(isAgentAskingQuestion('agent-1')).toBe(true);
+    });
+
+    it('waits through an erase-line split from the rest of a redraw', () => {
+      markAgentOutput('agent-1', encode(CLAUDE_TRUST_DIALOG), 'task-1');
+      markAgentOutput('agent-1', encode('\x1b[2K'), 'task-1');
+      vi.advanceTimersByTime(60);
+      expect(enterWasSent()).toBe(false);
+      markAgentOutput('agent-1', encode('\x1b[1A' + CLAUDE_TRUST_DIALOG), 'task-1');
+      vi.advanceTimersByTime(300);
+      expect(enterWasSent()).toBe(true);
+    });
+
+    it('surfaces the dialog if auto-trust is turned off before Enter', () => {
+      markAgentOutput('agent-1', encode(CLAUDE_TRUST_DIALOG), 'task-1');
+      mockAutoTrustFolders = false;
+      vi.advanceTimersByTime(60);
+      expect(enterWasSent()).toBe(false);
+      expect(isAgentAskingQuestion('agent-1')).toBe(true);
+    });
+
+    it('withdraws a scheduled confirmation when Claude overwrites the dialog in place', () => {
+      markAgentOutput('agent-1', encode(CLAUDE_TRUST_DIALOG), 'task-1');
+      markAgentOutput('agent-1', encode('\x1b[2K\x1b[1A'.repeat(3) + 'Continue? [y/N]'), 'task-1');
+      vi.advanceTimersByTime(300);
+      expect(enterWasSent()).toBe(false);
+      expect(isAgentAskingQuestion('agent-1')).toBe(true);
+    });
+
     it('reads the focused option from a ● radio marker, as Gemini CLI draws it', () => {
       const gemini = (marks: [string, string, string]) =>
         [
@@ -894,16 +1012,19 @@ describe('isAutoTrustSettling', () => {
       );
     });
 
-    it('stays blocked after the blocked frame scrolls out of the tail', () => {
-      markAgentOutput('agent-1', encode(CLAUDE_DECLINE_FOCUSED_TRUST_DIALOG), 'task-1');
-      vi.advanceTimersByTime(500);
-      // Redraws alone overflow the 16 KB tail while the dialog stays on screen.
-      const redraws = (screenClear + CLAUDE_DECLINE_DIALOG_ARROW_REDRAW).repeat(60);
-      markAgentOutput('agent-1', encode(redraws), 'task-1');
-      vi.advanceTimersByTime(2_100);
+    it.each(['', screenClear])(
+      'remembers a decline after the frame leaves the tail (clear %j)',
+      (clear) => {
+        markAgentOutput('agent-1', encode(CLAUDE_DECLINE_FOCUSED_TRUST_DIALOG + clear), 'task-1');
+        vi.advanceTimersByTime(500);
+        // Redraws alone overflow the 16 KB tail while the dialog stays on screen.
+        const redraws = (screenClear + CLAUDE_DECLINE_DIALOG_ARROW_REDRAW).repeat(60);
+        markAgentOutput('agent-1', encode(redraws), 'task-1');
+        vi.advanceTimersByTime(2_100);
 
-      expect(enterWasSent()).toBe(false);
-    });
+        expect(enterWasSent()).toBe(false);
+      },
+    );
 
     it('accepts a later dialog once the blocked one has left the tail', () => {
       markAgentOutput('agent-1', encode(CLAUDE_DECLINE_FOCUSED_TRUST_DIALOG), 'task-1');
@@ -1275,6 +1396,59 @@ describe('terminal redraw activity', () => {
   });
 
   describe('shell terminals are not agent composers', () => {
+    it.each([
+      'user@host:~/repo$ ',
+      'root@host:/repo# ',
+      '[user@host repo]$ ',
+      'PS C:\\repo> ',
+      '\x1b[32muser@host\x1b[0m:~/repo$ \x1b[?2004h',
+    ])('stops the task spinner when the shell returns to %s', (prompt) => {
+      setMockTask('task-1', { agentIds: [], shellAgentIds: ['shell-1'] });
+      markAgentOutput('shell-1', encode('Running tests...\r\n'), 'task-1');
+      expect(getTaskAttentionState('task-1')).toBe('shell_busy');
+
+      markAgentOutput('shell-1', encode('Done\r\n' + prompt), 'task-1');
+      expect(getTaskAttentionState('task-1')).toBe('idle');
+    });
+
+    it('does not let agent-like command output hide a returned shell prompt', () => {
+      setMockTask('task-1', { agentIds: [], shellAgentIds: ['shell-1'] });
+      markAgentOutput('shell-1', encode('Working (1s)\r\nDone\r\nuser@host:~/repo$ '), 'task-1');
+      expect(getTaskAttentionState('task-1')).toBe('idle');
+    });
+
+    // Claude run inside a shell draws `❯` while it works; only shell-only
+    // prompts may override its working indicator.
+    it('keeps an agent working inside a shell busy at its ❯ composer', () => {
+      setMockTask('task-1', { agentIds: [], shellAgentIds: ['shell-1'] });
+      markAgentOutput('shell-1', encode('✳ Working… (3s · esc to interrupt)\r\n❯ '), 'task-1');
+      expect(getTaskAttentionState('task-1')).toBe('shell_busy');
+    });
+
+    // `\bupdate\b.*\?` would read this prompt as a question.
+    it('does not read a question-like shell prompt as needing input', () => {
+      setMockTask('task-1', { agentIds: [], shellAgentIds: ['shell-1'] });
+      markAgentOutput('shell-1', encode('Done\r\nuser@host:~/update-tool (main?)$ '), 'task-1');
+      expect(getTaskAttentionState('task-1')).toBe('idle');
+    });
+
+    it('recognizes a background standalone shell prompt split across chunks', () => {
+      mockTerminals['term-1'] = { id: 'term-1', name: 'Terminal 1', agentId: 'shell-1' };
+      markAgentOutput('shell-1', encode('Done\r\nuser@host:~/repo'), 'term-1');
+      expect(isAgentIdle('shell-1')).toBe(false);
+      markAgentOutput('shell-1', encode('$ '), 'term-1');
+      expect(isAgentIdle('shell-1')).toBe(true);
+    });
+
+    it.each(['Progress: 100%', 'Cost: 10$', 'user@host:~/repo$ npm test\r\nRunning tests...'])(
+      'keeps real output active: %s',
+      (output) => {
+        setMockTask('task-1', { agentIds: [], shellAgentIds: ['shell-1'] });
+        markAgentOutput('shell-1', encode(output), 'task-1');
+        expect(getTaskAttentionState('task-1')).toBe('shell_busy');
+      },
+    );
+
     // A shell running Vim or a Starship-themed prompt can show an
     // AGENT_READY_TAIL_PATTERNS match (e.g. "-- INSERT --") on a line that
     // isn't the terminal's last line. That must not arm the 2s agent-prompt
@@ -1321,6 +1495,34 @@ describe('task attention state', () => {
     expect(getTaskAttentionState('task-1')).toBe('ready');
     expect(getTaskDotStatus('task-1')).toBe('ready');
     expect(taskNeedsAttention('task-1')).toBe(false);
+  });
+
+  it('keeps a busy terminal visible on a ready or review task without ranking it higher', () => {
+    setMockTask('task-1', { agentIds: [], shellAgentIds: ['shell-1'] });
+    mockTaskGitStatus['task-1'] = {
+      has_committed_changes: true,
+      has_uncommitted_changes: false,
+      current_branch: 'task/example',
+      refreshedAt: Date.now(),
+    };
+    expect(isTaskTerminalBusy('task-1')).toBe(false);
+
+    markAgentSpawned('shell-1');
+    expect(getTaskAttentionState('task-1')).toBe('ready');
+    expect(isTaskTerminalBusy('task-1')).toBe(true);
+
+    setMockTask('task-1', { agentIds: [], shellAgentIds: ['shell-1'], needsReview: true });
+    expect(getTaskAttentionState('task-1')).toBe('review');
+    expect(isTaskTerminalBusy('task-1')).toBe(true);
+  });
+
+  it('leaves a working agent in charge of the activity when a shell is also busy', () => {
+    setMockTask('task-1', { agentIds: ['agent-1'], shellAgentIds: ['shell-1'] });
+    setMockAgent('agent-1', { status: 'running' });
+    markAgentSpawned('agent-1');
+    markAgentSpawned('shell-1');
+    expect(getTaskAttentionState('task-1')).toBe('active');
+    expect(isTaskTerminalBusy('task-1')).toBe(false);
   });
 
   it.each([
@@ -1428,6 +1630,51 @@ describe('task attention state', () => {
     expect(getTaskAttentionState('task-1')).toBe('shell_busy');
     expect(getTaskDotStatus('task-1')).toBe('waiting');
     expect(taskNeedsAttention('task-1')).toBe(false);
+  });
+
+  it('names the terminal when only a task shell is asking', () => {
+    setMockTask('task-1', { agentIds: ['agent-1'], shellAgentIds: ['shell-1'] });
+    setMockAgent('agent-1', { status: 'running' });
+    markAgentSpawned('agent-1');
+    // oh-my-zsh's default update mode stops a new shell at this prompt.
+    markAgentOutput(
+      'shell-1',
+      new TextEncoder().encode('[oh-my-zsh] Would you like to update? [Y/n] '),
+      'task-1',
+    );
+    vi.advanceTimersByTime(1_000);
+
+    expect(getTaskAttentionState('task-1')).toBe('needs_input');
+    expect(isTaskTerminalAsking('task-1')).toBe(true);
+
+    markAgentOutput(
+      'agent-1',
+      new TextEncoder().encode('Do you want to proceed?\r\n❯ 1. Yes\r\n  2. No'),
+      'task-1',
+    );
+    vi.advanceTimersByTime(1_000);
+    expect(isTaskTerminalAsking('task-1')).toBe(false);
+  });
+
+  it('does not keep asking once a shell command has finished', () => {
+    setMockTask('task-1', { agentIds: [], shellAgentIds: ['shell-1'] });
+    // A finished command left a question in the output; the shell is back at a
+    // prompt the agent-prompt patterns do not know.
+    const output = 'Do you want to continue? [Y/n] y\r\nUpdated 3 packages\r\nλ ';
+    markAgentOutput('shell-1', new TextEncoder().encode(output), 'task-1');
+    vi.advanceTimersByTime(1_000);
+
+    expect(getTaskAttentionState('task-1')).not.toBe('needs_input');
+  });
+
+  it('clears an answered shell question once the prompt sets the cursor shape', () => {
+    setMockTask('task-1', { agentIds: [], shellAgentIds: ['shell-1'] });
+    // zsh draws its prompt, then switches to a bar cursor (`ESC [ 5 SP q`).
+    const output = 'Proceed? [y/N] y\r\nDone\r\n~/x on main\r\n❯ \x1b[5 q';
+    markAgentOutput('shell-1', new TextEncoder().encode(output), 'task-1');
+    vi.advanceTimersByTime(1_000);
+
+    expect(getTaskAttentionState('task-1')).not.toBe('needs_input');
   });
 
   it('still reports ready while a task shell keeps producing output', () => {
@@ -1844,6 +2091,67 @@ describe('hook-reported agent status', () => {
     expect(getTaskOpenQuestion('task-1')?.agentId).toBe('agent-1');
   });
 
+  it('does not revive an old terminal question when a subtask finishes off screen', () => {
+    setMockTask('task-1', { agentIds: ['agent-1'], coordinatedBy: 'parent' });
+    markAgentOutput('agent-1', new TextEncoder().encode('Continue? [Y/n]'), 'task-1');
+    expect(getTaskAttentionState('task-1')).toBe('needs_input');
+    forgetAgentOutput('agent-1');
+
+    vi.advanceTimersByTime(1);
+    hook('agent-1', 'working');
+    expect(getTaskAttentionState('task-1')).toBe('active');
+    vi.advanceTimersByTime(1);
+    hook('agent-1', 'done', 'Stop');
+
+    expect(getTaskAttentionState('task-1')).toBe('idle');
+    expect(getTaskOpenQuestions('task-1')).toEqual([]);
+    expect(getTaskActivityTooltip('task-1')).toContain('Turn finished');
+
+    // Cursor/focus housekeeping does not make the old dialog current again.
+    vi.advanceTimersByTime(1_200);
+    markAgentOutput('agent-1', new TextEncoder().encode('\x1b[?25h'), 'task-1');
+    expect(getTaskAttentionState('task-1')).toBe('idle');
+    expect(getTaskOpenQuestions('task-1')).toEqual([]);
+
+    // Fresh terminal evidence may still report a new, hookless question.
+    vi.advanceTimersByTime(1_200);
+    markAgentOutput('agent-1', new TextEncoder().encode('Continue? [Y/n]'), 'task-1');
+    expect(getTaskAttentionState('task-1')).toBe('needs_input');
+    expect(getTaskOpenQuestion('task-1')?.agentId).toBe('agent-1');
+  });
+
+  it('lets Stop win over an answered dialog that only lingers on screen', () => {
+    // Codex repaints only changed rows, so later output never redraws the dialog.
+    markAgentOutput('agent-1', new TextEncoder().encode('Allow this command?\r\n'), 'task-1');
+    expect(getTaskAttentionState('task-1')).toBe('needs_input');
+    vi.advanceTimersByTime(1_200);
+    markAgentOutput('agent-1', new TextEncoder().encode('Working (1s)'), 'task-1');
+    vi.advanceTimersByTime(1_200);
+    hook('agent-1', 'done', 'Stop');
+    markAgentOutput('agent-1', new TextEncoder().encode(' Ran touch'), 'task-1');
+    vi.advanceTimersByTime(1_200);
+
+    expect(getTaskAttentionState('task-1')).toBe('idle');
+    expect(getTaskOpenQuestions('task-1')).toEqual([]);
+
+    // Drawing the question again makes it current.
+    markAgentOutput('agent-1', new TextEncoder().encode('\r\nAllow this command?'), 'task-1');
+    vi.advanceTimersByTime(1_200);
+    expect(getTaskAttentionState('task-1')).toBe('needs_input');
+  });
+
+  it('does not refresh an old question when delayed analysis runs after Stop', () => {
+    markAgentOutput('agent-1', new TextEncoder().encode('Starting...'), 'task-1');
+    vi.advanceTimersByTime(1);
+    markAgentOutput('agent-1', new TextEncoder().encode('\nContinue? [Y/n]'), 'task-1');
+    vi.advanceTimersByTime(1);
+    hook('agent-1', 'done', 'Stop');
+    vi.advanceTimersByTime(1_200);
+
+    expect(getTaskAttentionState('task-1')).toBe('idle');
+    expect(getTaskOpenQuestions('task-1')).toEqual([]);
+  });
+
   it('reports a failed turn as an error until the next turn starts', () => {
     hook('agent-1', 'working');
     hook('agent-1', 'done', 'StopFailure');
@@ -1924,5 +2232,192 @@ describe('hook-reported agent status', () => {
     vi.setSystemTime(new Date('2026-05-10T10:00:01.600Z'));
     markAgentOutput('agent-1', new TextEncoder().encode('Building 3'), 'task-1');
     expect(getTaskActivityTooltip('task-1')).toContain(observedAt('2026-05-10T10:00:01Z'));
+  });
+
+  // A lost `Stop` leaves the hook at `working`. Recorded Claude Code 2.1 repaints
+  // about every 0.1 s mid-turn (0.34 s at most) with its input box on screen,
+  // and goes silent at that prompt once the turn ends.
+  describe('stalled Claude turn', () => {
+    const encode = (text: string) => new TextEncoder().encode(text);
+    const inputBox = [
+      '────────────────────────────────',
+      '❯ ',
+      '────────────────────────────────',
+      '⏵⏵ accept edits on (shift+tab to cycle)',
+    ].join('\r\n');
+    const workingFrame = (seconds: number) =>
+      `\x1b[H\x1b[2J✻ Running… (${seconds}s · esc to interrupt)\r\n${inputBox}`;
+    const doneFrame = `\x1b[H\x1b[2J✻ Worked for 7s\r\n${inputBox}`;
+    const permissionDialog = [
+      '\x1b[H\x1b[2J Bash command',
+      '   npm test',
+      ' Do you want to proceed?',
+      ' ❯ 1. Yes',
+      '   2. No, and tell Claude what to do differently (esc)',
+    ].join('\r\n');
+
+    function claudeWorks(durationMs: number, gapMs = 100): void {
+      for (let elapsed = gapMs; elapsed <= durationMs; elapsed += gapMs) {
+        vi.advanceTimersByTime(gapMs);
+        markAgentOutput('agent-1', encode(workingFrame(Math.floor(elapsed / 1000))), 'task-1');
+      }
+    }
+
+    function finishTurnWithoutStop(): void {
+      hook('agent-1', 'working');
+      claudeWorks(7_000);
+      markAgentOutput('agent-1', encode(doneFrame), 'task-1');
+    }
+
+    beforeEach(() => {
+      setMockAgent('agent-1', { status: 'running', def: { command: 'claude' } });
+    });
+
+    it('stops reporting working once Claude sits silent at its prompt', () => {
+      finishTurnWithoutStop();
+      expect(getTaskAttentionState('task-1')).toBe('active');
+
+      vi.advanceTimersByTime(2_000);
+
+      expect(getAgentHookStatus('agent-1')?.state).toBe('working');
+      expect(isAgentIdle('agent-1')).toBe(true);
+      expect(getTaskAttentionState('task-1')).toBe('idle');
+      expect(getTaskDotStatus('task-1')).toBe('waiting');
+      expect(getTaskActivityTooltip('task-1')).toContain('No ongoing activity detected');
+    });
+
+    it('lets the canvases take a request once the stalled turn has gone quiet', () => {
+      setMockAgent('agent-1', { status: 'running', def: { command: 'claude' }, canvasTools: true });
+      const blocker = () => activationBlocker(canvasActivationInput({}, 'agent-1'));
+      finishTurnWithoutStop();
+      expect(blocker()).toBe('The agent is still working.');
+
+      vi.advanceTimersByTime(2_000);
+
+      expect(blocker()).toBe('');
+    });
+
+    it('drops the tool line from the board card once the stalled turn has gone quiet', () => {
+      const card = () => activityLine(mockTasks['task-1'] as Task).text;
+      applyAgentHookEvent({
+        agentId: 'agent-1',
+        taskId: 'task-1',
+        state: 'working',
+        event: 'PreToolUse',
+        toolName: 'Bash',
+        detail: 'npm test',
+        at: Date.now(),
+      });
+      claudeWorks(7_000);
+      markAgentOutput('agent-1', encode(doneFrame), 'task-1');
+      expect(card()).toBe('Bash · npm test');
+
+      vi.advanceTimersByTime(2_000);
+
+      expect(card()).not.toContain('Bash');
+    });
+
+    it('reports working again as soon as Claude repaints', () => {
+      finishTurnWithoutStop();
+      vi.advanceTimersByTime(2_000);
+
+      claudeWorks(100);
+
+      expect(getTaskAttentionState('task-1')).toBe('active');
+    });
+
+    it.each(['Running tests…', 'Printing a shell marker: $'])(
+      'keeps a quiet tool working after %j',
+      (line) => {
+        hook('agent-1', 'working', 'PreToolUse');
+        vi.advanceTimersByTime(1_000);
+        markAgentOutput('agent-1', encode(line), 'task-1');
+        vi.advanceTimersByTime(15_000);
+        expect(getTaskAttentionState('task-1')).toBe('active');
+      },
+    );
+
+    it('restores Working when a tool reports progress after a quiet prompt', () => {
+      finishTurnWithoutStop();
+      vi.advanceTimersByTime(2_000);
+      expect(getTaskAttentionState('task-1')).toBe('idle');
+      hook('agent-1', 'working', 'PostToolUse');
+      expect(getTaskAttentionState('task-1')).toBe('active');
+    });
+
+    it('keeps reporting working while Claude repaints with its prompt visible', () => {
+      hook('agent-1', 'working');
+      claudeWorks(10_000, 340);
+
+      expect(isAgentIdle('agent-1')).toBe(false);
+      expect(getTaskAttentionState('task-1')).toBe('active');
+    });
+
+    it('keeps reporting working while background work runs behind the idle prompt', () => {
+      finishTurnWithoutStop();
+      applyAgentHookEvent({
+        agentId: 'agent-1',
+        taskId: 'task-1',
+        state: 'working',
+        event: 'SubagentRunning',
+        background: true,
+        at: Date.now(),
+      });
+
+      vi.advanceTimersByTime(60_000);
+
+      expect(getTaskAttentionState('task-1')).toBe('active');
+    });
+
+    it('keeps reporting working when the only output predates the turn', () => {
+      markAgentOutput('agent-1', encode(doneFrame), 'task-1');
+      vi.advanceTimersByTime(5_000);
+      hook('agent-1', 'working');
+
+      vi.advanceTimersByTime(60_000);
+
+      expect(getTaskAttentionState('task-1')).toBe('active');
+    });
+
+    it('keeps reporting working after reattaching before any output arrives', () => {
+      hook('agent-1', 'working');
+      markAgentSpawned('agent-1');
+
+      vi.advanceTimersByTime(20_000);
+
+      expect(getTaskAttentionState('task-1')).toBe('active');
+    });
+
+    it('keeps reporting working after its terminal unmounts mid-turn', () => {
+      hook('agent-1', 'working');
+      claudeWorks(3_000);
+      forgetAgentOutput('agent-1');
+
+      vi.advanceTimersByTime(20_000);
+
+      expect(getTaskAttentionState('task-1')).toBe('active');
+    });
+
+    it('leaves a non-Claude agent to its hook', () => {
+      setMockAgent('agent-1', { status: 'running', def: { command: 'codex' } });
+      finishTurnWithoutStop();
+
+      vi.advanceTimersByTime(2_000);
+
+      expect(isAgentIdle('agent-1')).toBe(false);
+      expect(getTaskAttentionState('task-1')).toBe('active');
+    });
+
+    it('shows a dialog left on screen once the stalled turn has gone quiet', () => {
+      hook('agent-1', 'working');
+      claudeWorks(1_000);
+      markAgentOutput('agent-1', encode(permissionDialog), 'task-1');
+
+      vi.advanceTimersByTime(15_000);
+
+      expect(getTaskAttentionState('task-1')).toBe('needs_input');
+      expect(getTaskOpenQuestion('task-1')?.agentId).toBe('agent-1');
+      expect(getTaskActivityTooltip('task-1')).toContain('Waiting for input');
+    });
   });
 });

@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 
 // DOMPurify needs a DOM; sanitization itself is its job, not this module's.
-vi.mock('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
+// Callable too: the Markdown sanitizer makes an instance of its own.
+vi.mock('dompurify', () => {
+  const purify = { sanitize: (html: string) => html, addHook: () => {} };
+  return { default: Object.assign(() => purify, purify) };
+});
 
 import { renderHtmlBlocks, scopePageCss } from './html-blocks';
 import { sectionRange } from './markdown-blocks';
@@ -113,7 +117,7 @@ describe('scopePageCss', () => {
   it('wraps the rules in @scope for the given root', () => {
     const css = scopePageCss('h1 { color: red }', '[data-page="main"]');
     expect(css).toContain(
-      '@scope ([data-page="main"]) to (.docws-marker-anchor, .docws-section-btn, .docws-block-actions) {',
+      '@scope ([data-page="main"]) to (.docws-marker-anchor, .docws-section-btn, .docws-passage-btn, .docws-block-actions) {',
     );
     expect(css.indexOf(':where(:scope, :scope *) { margin: revert;')).toBeLessThan(
       css.indexOf('h1 {'),
@@ -162,6 +166,122 @@ describe('scopePageCss', () => {
     expect((css.match(/{/g) ?? []).length).toBe((css.match(/}/g) ?? []).length);
     expect(css.trimEnd().endsWith('}')).toBe(true);
     expect(css).not.toContain('}\n} .docws-marker-anchor');
+  });
+
+  it.each([
+    [
+      'a quoted brace',
+      'x { content: "{" }} .docws-marker-anchor { display: none }',
+      'x { content: "{" } .docws-marker-anchor',
+    ],
+    [
+      'an escaped brace',
+      'x\\{ } .docws-marker-anchor { display: none }',
+      'x\\{  .docws-marker-anchor',
+    ],
+    [
+      'a brace in an unquoted url',
+      'x { background: url({) }} .docws-marker-anchor { display: none }',
+      'x { background: url({) } .docws-marker-anchor',
+    ],
+    // Each name below is `url` to the browser, so the brace is inside a url.
+    [
+      'a brace in a url named with an escape',
+      'x { background: u\\rl({) }} .docws-marker-anchor { display: none }',
+      'x { background: u\\rl({) } .docws-marker-anchor',
+    ],
+    [
+      'a brace in a url named with a hex escape',
+      'x { background: \\75 rl({) }} .docws-marker-anchor { display: none }',
+      'x { background: \\75 rl({) } .docws-marker-anchor',
+    ],
+    [
+      'a brace in a url whose first letter is escaped',
+      'x { background: \\url({) }} .docws-marker-anchor { display: none }',
+      'x { background: \\url({) } .docws-marker-anchor',
+    ],
+    // A form feed is a newline to the browser, so the string ends at it.
+    [
+      'a brace after a form feed that ends a string',
+      'x { content: "A\f}} .docws-marker-anchor { display: none }',
+      'x { content: "A\n} .docws-marker-anchor',
+    ],
+    // A hex escape takes the whitespace after it, so the string runs on past
+    // the newline and the brace on the next line is inside it.
+    [
+      'a brace a hex escape carries past the end of the line',
+      'x { content: "\\41\n{" }} .docws-marker-anchor { display: none }',
+      'x { content: "\\41\n{" } .docws-marker-anchor',
+    ],
+    [
+      'a brace six hex digits carry past a CRLF',
+      "x { content: '\\00004a\r\n{' }} .docws-marker-anchor { display: none }",
+      "x { content: '\\00004a\n{' } .docws-marker-anchor",
+    ],
+    // `#url(` is a hash and a bracket, not a url, so the string inside it ends
+    // at its own quote and the brace after it is the browser's.
+    [
+      'a brace after a hash named url',
+      'x { a: #url(a ")" } ) }\n} .docws-marker-anchor { display: none }',
+      'x { a: #url(a ")" } ) \n .docws-marker-anchor',
+    ],
+  ])('keeps %s from closing the scope early', (_name, sheet, kept) => {
+    // The browser reads no block in the brace, so the closer after it would end
+    // the @scope wrapper and the next rule would style the app. It is dropped.
+    expect(scopePageCss(sheet, '.r')).toContain(kept);
+  });
+
+  it('hoists only the font face, not the rules after a brace in its string', () => {
+    const css = scopePageCss(
+      '@font-face { font-family: F; src: local("{") }\nbody * { visibility: hidden }',
+      '.r',
+    );
+    const scopeAt = css.indexOf('@scope');
+    expect(css.slice(0, scopeAt)).toContain('@font-face');
+    expect(css.slice(0, scopeAt)).not.toContain('visibility');
+    expect(css.indexOf(':scope * { visibility: hidden }')).toBeGreaterThan(scopeAt);
+  });
+
+  // Deleted, the inner comment would join the outer slashes and stars into a
+  // second one, and deleting that would join `url` to its bracket.
+  it('keeps a comment from joining the tokens around it into a url', () => {
+    const css = scopePageCss('x { background: url//**/**/({) }} .a { b: c }', '.r');
+    expect(css).toContain('x { background: url//**/**/({) }} .a { b: c }');
+  });
+
+  it('keeps a comment inside a selector from making its parts descendants', () => {
+    const css = scopePageCss(
+      '.a/* x */.b { c: d }\nbody/**/.dark { e: f }\n.g /* h */ .i { j: k }\n/*! v1 */:root { --l: m }',
+      '.r',
+    );
+    expect(css).toContain('.a/**/.b { c: d }');
+    expect(css).toContain(':scope/**/.dark { e: f }');
+    expect(css).toContain('.g   .i { j: k }');
+    expect(css).toContain(' :scope { --l: m }');
+  });
+
+  it.each([
+    ['ends at a semicolon', '@font-face; .docws-marker-anchor { display: none }'],
+    ['meets a stray brace', '@font-face } .a { } .docws-marker-anchor { display: none }'],
+  ])('hoists only the font face when it %s before any block', (_name, sheet) => {
+    const css = scopePageCss(sheet, '.r');
+    const scopeAt = css.indexOf('@scope');
+    expect(css.slice(0, scopeAt).trim()).toMatch(/^@font-face ?;$/);
+    expect(css.indexOf('.docws-marker-anchor { display: none }')).toBeGreaterThan(scopeAt);
+  });
+
+  it('balances again after a universal selector copies a quote into the sheet', () => {
+    // The string running to the end of the sheet ends at its `:scope` twin's
+    // quote, so the browser reads `{}}` after it, whose second brace would
+    // close the scope.
+    const css = scopePageCss('*:s("):t{}}.a{b:c}', '.r');
+    expect(css).toContain('*:s("):t, :scope:s("):t {}.a{b:c}\n}');
+  });
+
+  it('keeps a comment opener inside a string as text', () => {
+    const css = scopePageCss('p::before { content: "/*" }\nh1 { color: red }', '.r');
+    expect(css).toContain('p::before { content: "/*" }');
+    expect(css).toContain('h1 { color: red }');
   });
 
   it('closes what the page left open instead of letting it swallow the wrapper', () => {

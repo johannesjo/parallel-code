@@ -5,6 +5,7 @@ import {
   setAutoTrustFolders,
   setDesktopNotificationsEnabled,
   setEditorCommand,
+  setResumeAgentsOnLaunch,
   setVerboseLogging,
   updateStatus,
   checkForUpdates,
@@ -12,6 +13,9 @@ import {
 import { setFeatureHintsEnabled } from '../../store/onboarding';
 import { SuperProductivitySettings } from '../SuperProductivitySettings';
 import { SyncIcon } from '../icons';
+import { invoke } from '../../lib/ipc';
+import { IPC } from '../../../electron/ipc/channels';
+import { buildIssueUrl, describeRuntime, type IssueKind } from '../../lib/issue-report';
 import {
   SettingsCard,
   SettingsCheckboxRow,
@@ -20,7 +24,7 @@ import {
 } from './settings-ui';
 
 export function GeneralSettings() {
-  // Styles shared across the Updates section's rows, buttons and messages.
+  // Styles shared across the Updates and Feedback sections' rows, buttons and messages.
   const updateRowStyle = {
     display: 'flex',
     'align-items': 'center',
@@ -38,6 +42,15 @@ export function GeneralSettings() {
     opacity: disabled ? '0.6' : '1',
   });
   const updateMessageStyle = (color: string) => ({ 'font-size': '12px', color });
+
+  const openIssue = (kind: IssueKind) => {
+    const url = buildIssueUrl(kind, {
+      version: updateStatus().currentVersion,
+      runtime: describeRuntime(navigator.userAgent),
+      agents: store.availableAgents.filter((a) => a.available !== false).map((a) => a.name),
+    });
+    void invoke(IPC.ShellOpenExternal, { url });
+  };
 
   // Phases that permit a manual check. An allow-list keeps a future phase
   // from defaulting to "shown" the way excluding non-checkable phases would.
@@ -57,6 +70,12 @@ export function GeneralSettings() {
           checked={store.desktopNotificationsEnabled}
           onChange={setDesktopNotificationsEnabled}
           description="Show native notifications when tasks finish or need attention"
+        />
+        <SettingsCheckboxRow
+          label="Resume agents on launch"
+          checked={store.resumeAgentsOnLaunch}
+          onChange={setResumeAgentsOnLaunch}
+          description="Start the agent of every open task when the app opens. When off, they wait, suspended, until you click Resume. The task you last had open and coordinator tasks with their sub-tasks still start"
         />
         <SettingsCheckboxRow
           label="Show feature tips"
@@ -97,6 +116,34 @@ export function GeneralSettings() {
       </SettingsSection>
       <SettingsSection title="Super Productivity">
         <SuperProductivitySettings />
+      </SettingsSection>
+      <SettingsSection title="Feedback">
+        <SettingsCard gap="10px">
+          <div style={{ ...updateRowStyle, 'flex-wrap': 'wrap' }}>
+            <span
+              style={{ ...updateMessageStyle(theme.fgSubtle), flex: '1', 'min-width': '200px' }}
+            >
+              Opens a GitHub issue with the app version, OS and detected agents filled in. Nothing
+              is sent until you submit it.
+            </span>
+            <div style={{ display: 'flex', gap: '8px', 'flex-shrink': '0' }}>
+              <button
+                type="button"
+                onClick={() => openIssue('bug')}
+                style={updateSecondaryButtonStyle(false)}
+              >
+                Report a bug
+              </button>
+              <button
+                type="button"
+                onClick={() => openIssue('feature')}
+                style={updateSecondaryButtonStyle(false)}
+              >
+                Suggest a feature
+              </button>
+            </div>
+          </div>
+        </SettingsCard>
       </SettingsSection>
       <SettingsSection title="Diagnostics">
         <SettingsCheckboxRow
@@ -165,9 +212,12 @@ export function GeneralSettings() {
                   <div
                     style={{
                       height: '100%',
-                      width: `${updateStatus().downloadPercent}%`,
+                      // scaleX, not width: progress events arrive often and a width
+                      // transition relayouts on every frame.
+                      transform: `scaleX(${updateStatus().downloadPercent / 100})`,
+                      'transform-origin': 'left',
                       background: theme.accent,
-                      transition: 'width 0.2s',
+                      transition: 'transform var(--motion-enter) var(--ease-out)',
                     }}
                   />
                 </div>

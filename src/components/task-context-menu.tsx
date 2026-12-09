@@ -10,7 +10,20 @@ import { ContextMenu, type MoreMenuItem } from './chat/MoreMenu';
 import { CloseTaskDialog } from './CloseTaskDialog';
 import { CloseIcon, ExternalLinkIcon, GitMergeIcon, GitPullRequestIcon, UndoIcon } from './icons';
 import { taskPrUrl } from './pr-actions';
+import { taskLinkedPrUrl } from '../store/task-prs';
 import { laterMenuItems } from './task-later-menu';
+import { CloudHandoffDialog } from './CloudHandoffDialog';
+import { claudeAiActions } from './claude-ai-actions';
+import { confirm } from '../lib/dialog';
+import { errMessage } from '../lib/log';
+import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
+import { openProjectChat } from '../store/project-chat';
+import {
+  handOverBlocker,
+  handTaskToProjectChat,
+  handedToProjectChat,
+  takeTaskBack,
+} from '../store/project-chat-handover';
 
 interface TaskMenuActions {
   /** Shows the task where it was right-clicked; Finish runs in the task's panel, so it opens it first. */
@@ -18,6 +31,7 @@ interface TaskMenuActions {
   /** Where the task opens in the board's side panel, moving that panel across. */
   openOnOtherSide?: () => void;
   confirmClose: () => void;
+  confirmCloudHandoff: () => void;
 }
 
 /** Ending actions: Finish opens the task with its dialog requested; Close confirms in place. */
@@ -37,36 +51,98 @@ function endMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
       setPendingAction({ type: 'finish', taskId: task.id, closeAfter });
     },
   };
-  // Opens Finish too, with Create pull request on top, so it lands back there.
-  const createPr = {
-    label: 'Create pull request…',
+  // The task's panel runs both, so it opens first; the form lands back in Finish.
+  const prItem = (type: 'create-pr' | 'write-pr', label: string, title: string) => ({
+    label,
+    title,
     icon: <GitPullRequestIcon size={14} />,
     run: () => {
       actions.open();
-      setPendingAction({ type: 'create-pr', taskId: task.id });
+      setPendingAction({ type, taskId: task.id });
     },
-  };
+  });
+  const createPr = [
+    prItem(
+      'create-pr',
+      'Create draft pull request',
+      'Pushes, drafts a description and opens a draft PR on GitHub.',
+    ),
+    prItem('write-pr', 'Write pull request…', 'Write or edit the title and description first.'),
+  ];
   return [
     ...(canFinish ? [finish] : []),
-    ...(canFinish && !taskPrUrl(task) ? [createPr] : []),
+    ...(canFinish && !taskPrUrl(task) ? createPr : []),
     { label: 'Close', icon: <CloseIcon size={14} />, run: actions.confirmClose },
+  ];
+}
+
+/** Hands the task over once the user agrees, asking first for one that skips permission prompts. */
+async function handOver(task: Task): Promise<void> {
+  if (
+    task.skipPermissions &&
+    !(await confirm(
+      `“${task.name}” runs without permission prompts. Project chat will be able to send it prompts, and its agent will act on them without asking you.`,
+      { title: 'Hand to Project chat?', okLabel: 'Hand over' },
+    ))
+  )
+    return;
+  try {
+    await handTaskToProjectChat(task.id);
+    showNotification('Project chat follows this task now.', {
+      action: { label: 'Open Project chat', run: () => openProjectChat(task.projectId) },
+    });
+  } catch (error) {
+    showNotification(`Could not hand the task over: ${errMessage(error)}`, {
+      durationMs: NOTIFICATION_ERROR_MS,
+    });
+  }
+}
+
+function takeBack(task: Task): void {
+  takeTaskBack(task.id).catch((error: unknown) =>
+    showNotification(`Could not take the task back: ${errMessage(error)}`, {
+      durationMs: NOTIFICATION_ERROR_MS,
+    }),
+  );
+}
+
+/** Project chat follows up on a handed task as on the ones it started, until it is taken back. */
+function projectChatMenuItems(task: Task): MoreMenuItem[] {
+  if (handedToProjectChat(task))
+    return [
+      {
+        label: 'Take back from Project chat',
+        title: 'Project chat stops following this task; messages it queued for it are dropped.',
+        run: () => takeBack(task),
+      },
+    ];
+  if (handOverBlocker(task)) return [];
+  return [
+    {
+      label: 'Hand to Project chat',
+      title:
+        'Project chat follows up on it as on the tasks it started: it gets reports on it and may send it prompts.',
+      run: () => void handOver(task),
+    },
   ];
 }
 
 function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
   const otherSide = actions.openOnOtherSide;
+  // The PR the card links, which may be one in a nested repository.
+  const prUrl = taskLinkedPrUrl(task);
   const opens: MoreMenuItem[] = [
     { label: 'Open', run: actions.open },
     // Moving the panel lives here rather than on the panel, which rarely needs it.
     ...(otherSide
       ? [{ label: `Open on the ${store.boardSidePanelLeft ? 'right' : 'left'}`, run: otherSide }]
       : []),
-    ...(task.prUrl
+    ...(prUrl
       ? [
           {
             label: 'Open PR in browser',
             icon: <ExternalLinkIcon size={14} />,
-            run: () => void invoke(IPC.ShellOpenExternal, { url: task.prUrl }),
+            run: () => void invoke(IPC.ShellOpenExternal, { url: prUrl }),
           },
         ]
       : []),
@@ -83,7 +159,13 @@ function taskMenuItems(task: Task, actions: TaskMenuActions): MoreMenuItem[] {
         },
       ]
     : laterMenuItems(task);
-  return [...opens, ...setAside, ...endMenuItems(task, actions)];
+  return [
+    ...opens,
+    ...claudeAiActions(task, actions, 'task').map((action) => ({ ...action, icon: action.icon() })),
+    ...projectChatMenuItems(task),
+    ...setAside,
+    ...endMenuItems(task, actions),
+  ];
 }
 
 const stop = (event: Event) => event.stopPropagation();
@@ -109,10 +191,12 @@ export function createTaskContextMenu(options: {
   // shortcut: the row hosts the dialog, so it vanishes if the row unmounts (a tray entry
   // resolving, a card changing lane) — an app-level close-dialog host if that bites.
   const [confirmingClose, setConfirmingClose] = createSignal(false);
+  const [confirmingCloud, setConfirmingCloud] = createSignal(false);
   const actions = {
     open: options.open,
     openOnOtherSide: options.openOnOtherSide,
     confirmClose: () => setConfirmingClose(true),
+    confirmCloudHandoff: () => setConfirmingCloud(true),
   };
   return {
     onContextMenu: (event) => {
@@ -137,6 +221,12 @@ export function createTaskContextMenu(options: {
           open={confirmingClose()}
           task={options.task()}
           onDone={() => setConfirmingClose(false)}
+        />
+        <CloudHandoffDialog
+          open={confirmingCloud()}
+          task={options.task()}
+          showTask={options.open}
+          onDone={() => setConfirmingCloud(false)}
         />
       </div>
     ),

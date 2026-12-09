@@ -20,12 +20,16 @@ import {
   type UnderstandingTourController,
 } from '../lib/create-understanding-tour';
 import type { Task } from '../store/types';
+import { taskPlanHandoffBlocker } from '../store/plan-handoff';
 
 interface TaskNotesBodyProps {
   task: Task;
   agentId: string;
   onPlanFullscreen: () => void;
+  /** The card tours: what the Agent Tour button reports on. */
   understanding: UnderstandingTourController;
+  /** The plan's tour, which plays on the plan itself: what Take Tour reports on. */
+  planTour: UnderstandingTourController;
   onPlanTour: () => void;
   /** Opens the tour the agent published for this task, if there is one. */
   onAgentTour?: () => void;
@@ -54,7 +58,10 @@ function hasTourFooter(task: Task): boolean {
  * a host shorter than the pane clips its bottom edge, focus ring included.
  */
 export function notesMinHeight(task: Task): number {
-  const editor = store.focusMode ? 240 : SUPPORT_PANE_MIN_HEIGHT;
+  // Focus mode's taller floor is for the stacked row; in the split side column
+  // notes can be dragged down to the normal floor, focus mode or not.
+  const tall = store.focusMode && !store.taskSplitMode[task.id];
+  const editor = tall ? 240 : SUPPORT_PANE_MIN_HEIGHT;
   return editor + (hasTourFooter(task) ? TOUR_FOOTER_HEIGHT : 0);
 }
 
@@ -184,7 +191,11 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
                       Detected automatically: the most recently changed plan file in this worktree.
                       Writing a newer one replaces it here.
                     </p>
-                    <p class="tour-hint-action">Click to open it.</p>
+                    <p class="tour-hint-action">
+                      {taskPlanHandoffBlocker(props.task.id)
+                        ? 'Click to open it.'
+                        : 'Click to open it, or to implement it in a fresh session.'}
+                    </p>
                   </>
                 )}
               >
@@ -202,7 +213,7 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
               </HoverHint>
               <UnderstandButton
                 label="Take Tour"
-                tour={props.understanding}
+                tour={props.planTour}
                 kind="plan"
                 subject={planTourSubject(props.task)}
                 onClick={() => props.onPlanTour()}

@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
 import type { Project } from '../store/types';
+import { boardChatShows, resetBoardChatState } from '../store/board-chat';
+import { libraryView } from '../store/library-page';
 import { projectMenuItems } from './project-menu';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
@@ -15,15 +17,21 @@ beforeEach(() => {
   setStore('editorCommand', '');
   setStore('kanbanProjectId', null);
   setStore('githubIssuesProjectId', null);
+  setStore('libraryProjectId', null);
   setStore('showNewTaskPanel', false);
   setStore('newTaskPrefillPrompt', null);
 });
 
-it('offers a new task, the project views, its folder, settings and removal for a code project', () => {
+it('offers the project page, a new task, the project views, its folder, settings and removal for a code project', () => {
   expect(labels(code)).toEqual([
+    'Project page',
     'New task',
-    'Plan board',
+    'Plan',
+    'Project chat',
     'GitHub issues',
+    'History',
+    'Memory',
+    'Schedules',
     'Show in file manager',
     'Settings…',
     'Remove project…',
@@ -48,12 +56,38 @@ it('opens the chosen view and dialogs', () => {
   const run = (label: string) => items.find((item) => item.label === label)?.run?.();
   run('GitHub issues');
   expect(store.githubIssuesProjectId).toBe('code');
-  run('Plan board');
+  run('Plan');
   expect(store.kanbanProjectId).toBe('code');
+  run('Project page');
+  expect(store.libraryProjectId).toBe('code');
+  expect(libraryView()).toBe('threads');
   run('Settings…');
   expect(dialogs.editSettings).toHaveBeenCalledWith(code);
   run('Remove project…');
   expect(dialogs.remove).toHaveBeenCalledWith('code');
+});
+
+it('opens Plan with Project chat, even after the user closed it there', () => {
+  setStore('projects', [{ ...code, projectChat: { closed: true } }]);
+  // Off the running-tasks Board, which opens the chat in its own panel instead.
+  setStore('boardView', false);
+  projectMenuItems(code, false, dialogs)
+    .find((item) => item.label === 'Project chat')
+    ?.run?.();
+  expect(store.kanbanProjectId).toBe('code');
+  expect(store.boardView).toBe(true);
+  expect(store.projects[0].projectChat).toBeUndefined();
+});
+
+it("opens Project chat in the running-tasks Board's panel, staying on the Board", () => {
+  setStore('projects', [code]);
+  setStore('boardView', true);
+  projectMenuItems(code, false, dialogs)
+    .find((item) => item.label === 'Project chat')
+    ?.run?.();
+  expect(store.kanbanProjectId).toBeNull();
+  expect(boardChatShows('code')).toBe(true);
+  resetBoardChatState();
 });
 
 it('opens a blank new-task form for the project', () => {

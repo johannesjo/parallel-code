@@ -52,6 +52,8 @@ export function CandidateRefinement(props: {
   function onKeyDown(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
     e.stopPropagation();
+    // An Escape that ends an IME conversion keeps the form.
+    if (e.isComposing) return;
     close();
   }
 

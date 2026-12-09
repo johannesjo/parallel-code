@@ -1,3 +1,7 @@
+/** Electron IPC forwards thrown errors to the renderer as text. */
+export const AGENT_INPUT_WAITING_MESSAGE =
+  'The agent needs your input. Check its terminal before sending another prompt.';
+
 function isCsiTerminator(ch: string): boolean {
   const code = ch.charCodeAt(0);
   return code >= 0x40 && code <= 0x7e;
@@ -88,8 +92,15 @@ export function hasTerminalDraftActivity(data: string): boolean {
   return false;
 }
 
-export function nextTerminalInputPending(currentPending: boolean, data: string): boolean {
+// Plain Enter in the kitty keyboard protocol, unmodified or with modifier 1 (none).
+const KITTY_ENTER = new Set(['\x1b[13u', '\x1b[13;1u']);
+
+function scanTerminalInput(
+  currentPending: boolean,
+  data: string,
+): { pending: boolean; submitted: boolean } {
   let pending = currentPending;
+  let submitted = false;
   let inPaste = false;
   for (let i = 0; i < data.length; i++) {
     const ch = data[i];
@@ -98,11 +109,16 @@ export function nextTerminalInputPending(currentPending: boolean, data: string):
       const sequence = data.slice(i, end + 1);
       if (sequence === '\x1b[200~') inPaste = true;
       else if (sequence === '\x1b[201~') inPaste = false;
+      else if (!inPaste && pending && KITTY_ENTER.has(sequence)) {
+        submitted = true;
+        pending = false;
+      }
       i = end;
     } else if (inPaste) {
       // Newlines inside bracketed paste insert text; only a later Enter submits.
       pending = true;
     } else if (ch === '\r' || ch === '\n' || ch === '\x03' || ch === '\x15') {
+      if (pending && (ch === '\r' || ch === '\n')) submitted = true;
       pending = false;
     } else if (ch === '\x7f') {
       // Backspace: can't know if line is now empty without a char counter; leave pending unchanged.
@@ -110,5 +126,30 @@ export function nextTerminalInputPending(currentPending: boolean, data: string):
       pending = true;
     }
   }
-  return pending;
+  return { pending, submitted };
+}
+
+export function nextTerminalInputPending(currentPending: boolean, data: string): boolean {
+  return scanTerminalInput(currentPending, data).pending;
+}
+
+/** Whether input sends a draft to the agent. The draft may be typed in the same
+ *  chunk as its Enter: the phone and pasted text arrive that way. */
+export function submitsTerminalDraft(currentPending: boolean, data: string): boolean {
+  return scanTerminalInput(currentPending, data).submitted;
+}
+
+/** Whether `data` sends a draft, and whether one is pending after it. */
+export function followTerminalDraft(
+  currentPending: boolean,
+  data: string,
+): { submitted: boolean; pending: boolean } {
+  // History recall can populate a draft without printable input. Cursor,
+  // editing and function keys, Escape and Backspace preserve a draft but
+  // cannot create one on an empty line.
+  const draftActivity = hasTerminalUserActivity(data) && hasTerminalDraftActivity(data);
+  return {
+    submitted: submitsTerminalDraft(currentPending, data),
+    pending: nextTerminalInputPending(currentPending || draftActivity, data),
+  };
 }

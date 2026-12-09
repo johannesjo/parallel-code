@@ -336,13 +336,18 @@ html[data-look^='islands-'] .task-board {
   overflow: hidden;
 }
 /* Beside the side panel the board keeps room for a lane (the panel gives way
-   first), and lanes it cuts off fade out rather than end at a hard edge. */
+   first), stacks its lanes sooner (below), and lanes it cuts off fade out
+   rather than end at a hard edge. */
 .task-board:has(+ .task-workspace.board-side-panel),
 .plan-board-shell:has(+ .task-workspace.board-side-panel) {
   min-width: 320px;
+  --beside-task: 1;
 }
-.task-board:has(+ .task-workspace.board-side-panel) .task-board-lanes {
-  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+/* Only lanes side by side get cut off; a stacked board (below) has none. */
+@container task-board (width > 800px) {
+  .task-board:has(+ .task-workspace.board-side-panel) .task-board-lanes {
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
 }
 .task-board-empty {
   position: absolute;
@@ -457,8 +462,10 @@ html[data-look^='islands-'] .task-board {
 }
 
 /* Too narrow for lanes side by side: stack them in one scrolling column.
+   Beside an open task the task matters more, so lanes stay side by side only
+   while about 3⅓ fit: 20px padding + 3 × (212px lane + 20px gap) + 71px ≈ 800px.
    task-board-keys reads this flex-direction to step arrows across lanes. */
-@container task-board (max-width: 550px) {
+@container task-board (max-width: 550px) or ((max-width: 800px) and style(--beside-task: 1)) {
   .task-board-lanes {
     flex-direction: column;
     mask-image: none;
@@ -674,6 +681,17 @@ html[data-look^='islands-'] .task-board {
   font: 11px/16px var(--font-mono, monospace);
   color: var(--fg-muted);
 }
+/* The agent's question keeps its line breaks. A long dialog is cut at the top,
+   since its last line asks the question; the peek shows it whole. */
+.task-board-activity.question {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: auto;
+  max-height: 96px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .task-board-activity.branch {
   color: var(--fg-subtle, var(--fg-muted));
 }
@@ -682,10 +700,14 @@ html[data-look^='islands-'] .task-board {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 16px;
+  min-height: 16px;
   margin: 0;
   padding-left: 17px;
   min-width: 0;
+}
+/* Badges stay on a wrapped question's first line. */
+.task-board-line:has(> .question) {
+  align-items: flex-start;
 }
 .task-board-line > .task-board-activity {
   flex: 1;
@@ -740,6 +762,54 @@ html[data-look^='islands-'] .task-board {
 .task-board-status-text {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* Running CI: the dots build up ("", ".", "..", "...") and restart. Each dot
+   keeps its width while hidden, so the label never shifts. */
+.task-board-dots > span {
+  animation: 1.6s steps(1, end) infinite;
+}
+.task-board-dots > span:nth-child(1) {
+  animation-name: board-dot-1;
+}
+.task-board-dots > span:nth-child(2) {
+  animation-name: board-dot-2;
+}
+.task-board-dots > span:nth-child(3) {
+  animation-name: board-dot-3;
+}
+@keyframes board-dot-1 {
+  0% {
+    opacity: 0;
+  }
+  25%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes board-dot-2 {
+  0% {
+    opacity: 0;
+  }
+  50%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes board-dot-3 {
+  0% {
+    opacity: 0;
+  }
+  75%,
+  100% {
+    opacity: 1;
+  }
+}
+/* Matches the per-dot rules' specificity and follows them, so it wins: all
+   three dots stay visible, a plain "CI running...". */
+@media (prefers-reduced-motion: reduce) {
+  .task-board-dots > span:nth-child(n) {
+    animation: none;
+  }
 }
 .task-board-status.warning {
   color: var(--warning);
@@ -802,12 +872,20 @@ html[data-look^='islands-'] .task-board {
   font-weight: 500;
   color: var(--warning);
 }
+.task-board-ask.pr-head-mismatch {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
 .state-error .task-board-ask-label,
 .close-failed .task-board-ask-label {
   color: var(--error);
 }
 .state-review .task-board-ask-label {
   color: var(--fg);
+}
+.task-board-ask.quiet .task-board-ask-label {
+  font-weight: 400;
+  color: var(--fg-muted);
 }
 /* Primary by full-strength text, not colour. */
 .task-board-act {
@@ -914,6 +992,58 @@ main.board-panel-left > .plan-board-shell {
 .task-workspace.board-side-panel.panel-left > .resize-handle.board-side-panel-handle {
   left: auto;
   right: -3px;
+}
+
+/* A task Project chat opened sits right of the project page or Plan, after
+   the page in the row whatever their order in the document. A little
+   narrower by default, so a wide window keeps the chat beside the page. */
+.task-workspace.project-thread {
+  order: 1;
+  flex-basis: clamp(400px, 30%, 600px);
+}
+main:has(> .task-workspace.project-thread) > .project-page-split {
+  min-width: 320px;
+}
+/* In the project page's place, the task gets about half the room by default. */
+.task-workspace.project-thread.replaces-page {
+  flex-basis: clamp(440px, 50%, 900px);
+}
+/* Back to the Threads list: a plain line above the task, quiet until hovered. */
+.project-thread-back {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 2px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.project-thread-back button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.project-thread-back button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+/* Too narrow for both beside the sidebar: the task covers the page until it
+   is closed. */
+@media (max-width: 1000px) {
+  main:has(> .task-workspace.project-thread) > :is(.project-page-split, .plan-board-shell) {
+    display: none;
+  }
+  .task-workspace.project-thread {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .task-workspace.project-thread > .board-side-panel-handle {
+    display: none;
+  }
 }
 
 /* View changes run as view transitions (src/lib/viewTransition.ts). The board
@@ -1164,4 +1294,41 @@ main.board-panel-left > .plan-board-shell {
 .task-workspace.board-side-panel.panel-left > .board-side-panel-close {
   left: auto;
   right: -8px;
+}
+
+/* Answers read off the agent's dialog. The first choice, the dialog's own
+   default, is marked by full-strength text; the rest stay muted. */
+.task-board-answers {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.task-board-answers .task-board-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: 0;
+  padding: 0 8px;
+  color: var(--fg-muted);
+  font-weight: 400;
+}
+.task-board-answers .task-board-act.primary {
+  color: var(--fg);
+  font-weight: 500;
+}
+/* Pressed: the choices fade while the agent redraws, so a click visibly took. */
+.task-board-answers .task-board-act:disabled {
+  opacity: 0.5;
+  cursor: default;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.task-board-answer-n {
+  font: 10px var(--font-mono);
+  color: var(--fg-subtle);
+}
+.task-board-answer-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

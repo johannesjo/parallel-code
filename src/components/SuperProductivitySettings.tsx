@@ -1,13 +1,21 @@
-import { createSignal, onMount, Show, type JSX } from 'solid-js';
+import { createSignal, For, onMount, Show, type JSX } from 'solid-js';
 import {
   connectSuperProductivity,
   disconnectSuperProductivity,
   refreshSpConnection,
+  setSpGroupTasks,
+  setSpMinFocusMs,
   spConnection,
+  store,
 } from '../store/store';
+import { SettingsCheckboxRow, settingsFieldStyle } from './settings/settings-ui';
 import { theme } from '../lib/theme';
 import { errMessage } from '../lib/log';
-import type { SpConnectionState } from '../../electron/shared/super-productivity';
+import {
+  SP_FOCUS_SETTLE_MS,
+  SP_MIN_FOCUS_CHOICES_MS,
+  type SpConnectionState,
+} from '../../electron/shared/super-productivity';
 import { CloseIcon, PlugIcon, SyncIcon } from './icons';
 
 /** IPC errors arrive as "Error invoking remote method '…': Error: <message>". */
@@ -27,6 +35,13 @@ const STATUS_TEXT: Record<SpConnectionState, string> = {
   unauthorized: 'Super Productivity rejected the token — paste the current one',
   not_ready: 'Super Productivity is still starting',
 };
+
+function minFocusLabel(ms: number): string {
+  if (ms === SP_FOCUS_SETTLE_MS) return '1.5 seconds (default)';
+  if (ms < 60_000) return `${ms / 1000} seconds`;
+  const minutes = ms / 60_000;
+  return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+}
 
 const buttonStyle = (primary: boolean): JSX.CSSProperties => ({
   padding: '6px 14px',
@@ -153,6 +168,35 @@ export function SuperProductivitySettings() {
             Disconnect
           </button>
         </div>
+        <SettingsCheckboxRow
+          label="Group tasks by project"
+          checked={store.superProductivityGroupTasks}
+          onChange={setSpGroupTasks}
+          description="Create new tasks as subtasks of one task named after the project, so Super Productivity's Today shows one row per project"
+        />
+        <label
+          style={{ display: 'flex', 'flex-direction': 'column', gap: '2px', padding: '8px 0' }}
+        >
+          <span
+            style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'font-size': '14px' }}
+          >
+            <span style={{ color: theme.fg }}>Minimum focus time</span>
+            <select
+              value={String(store.superProductivityMinFocusMs)}
+              onChange={(e) => setSpMinFocusMs(Number(e.currentTarget.value))}
+              style={{ ...settingsFieldStyle, 'font-size': '13px', cursor: 'pointer' }}
+            >
+              <For each={SP_MIN_FOCUS_CHOICES_MS}>
+                {(ms) => <option value={String(ms)}>{minFocusLabel(ms)}</option>}
+              </For>
+            </select>
+          </span>
+          <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
+            How long you focus a task here, added up across visits, before it is added to Super
+            Productivity and tracked. Until then, Super Productivity keeps tracking what it tracked
+            before.
+          </span>
+        </label>
       </Show>
       <Show when={error()}>
         <div role="alert" style={{ 'font-size': '12px', color: theme.error }}>

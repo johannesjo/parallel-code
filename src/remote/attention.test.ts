@@ -44,6 +44,19 @@ describe('agentStatusDisplay', () => {
     expect(agentStatusDisplay({ status: 'exited', attention: 'error' }).label).toBe('Error');
   });
 
+  it('says a stopped Project chat is not running unless it crashed', () => {
+    const chat = { status: 'exited', projectChat: 'project-1' } as const;
+    expect(agentStatusDisplay({ ...chat, attention: 'idle' }).label).toBe('Not running');
+    expect(agentStatusDisplay({ ...chat, attention: 'ready' }).label).toBe('Not running');
+    expect(agentStatusDisplay({ ...chat, attention: 'error' }).label).toBe('Error');
+    expect(agentStatusDisplay({ ...chat, attention: 'idle', suspended: true }).label).toBe(
+      'Suspended',
+    );
+    expect(
+      agentStatusDisplay({ status: 'running', projectChat: 'project-1', attention: 'ready' }).label,
+    ).toBe('Ready');
+  });
+
   it('names a ready task by its PR checks', () => {
     const ready = { status: 'running', attention: 'ready' } as const;
     expect(agentStatusDisplay({ ...ready, ci: 'success' }).label).toBe('Ready to merge');
@@ -61,6 +74,20 @@ describe('agentStatusDisplay', () => {
       agentStatusDisplay({ status: 'running', attention: 'idle', ci: 'failure', collapsed: true })
         .label,
     ).toBe('Minimized');
+  });
+});
+
+describe('a suspended task', () => {
+  const suspended = { status: 'exited', attention: 'idle', suspended: true } as const;
+
+  it('reads as suspended and calm, not as exited or failed', () => {
+    expect(agentStatusDisplay(suspended)).toMatchObject({ label: 'Suspended', glow: false });
+    expect(agentStatusDisplay({ ...suspended, attention: 'ready' }).label).toBe('Suspended');
+    expect(needsYou(suspended)).toBe(false);
+  });
+
+  it('still reports failed CI, which needs the user either way', () => {
+    expect(agentStatusDisplay({ ...suspended, ci: 'failure' }).label).toBe('CI failed');
   });
 });
 

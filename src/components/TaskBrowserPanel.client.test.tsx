@@ -1,12 +1,19 @@
+import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
+import { confirm } from '../lib/dialog';
 import { invoke } from '../lib/ipc';
 import { appendBrowserReference, markBrowserFocused, setTaskFocusedPanel } from '../store/store';
 import { TaskBrowserPanel } from './TaskBrowserPanel';
 
+const [navigateRequest, setNavigateRequest] = createSignal<
+  { url: string; seq: number } | undefined
+>();
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => undefined) }));
+vi.mock('../lib/dialog', () => ({ confirm: vi.fn(async () => false) }));
 vi.mock('../store/store', () => ({
+  browserNavigateRequest: () => navigateRequest(),
   appendBrowserReference: vi.fn(),
   markBrowserFocused: vi.fn(),
   setTaskBrowserUrl: vi.fn(),
@@ -21,6 +28,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  setNavigateRequest(undefined);
 });
 
 function mount(onClose = vi.fn()) {
@@ -154,4 +162,85 @@ it('hides the native view throughout task, terminal, and sidebar drags', async (
   document.body.classList.remove('dragging-task');
   tick(1);
   expect(invoke).toHaveBeenLastCalledWith(IPC.BrowserBounds, { id, bounds });
+});
+
+it('navigates an open preview when a run is opened, once per request', async () => {
+  setNavigateRequest({ url: 'http://localhost:1/', seq: 1 });
+  mount();
+  await Promise.resolve();
+  await Promise.resolve();
+  const create = vi.mocked(invoke).mock.calls.find(([, args]) => args?.action === 'create')?.[1];
+  const navigations = () =>
+    vi.mocked(invoke).mock.calls.filter(([, args]) => args?.action === 'navigate');
+  // A request older than the panel is already its initial address.
+  expect(navigations()).toHaveLength(0);
+  setNavigateRequest({ url: 'http://localhost:20040', seq: 2 });
+  expect(invoke).toHaveBeenCalledWith(IPC.BrowserCommand, {
+    id: create?.id,
+    action: 'navigate',
+    url: 'http://localhost:20040',
+  });
+  expect(navigations()).toHaveLength(1);
+});
+
+it('warns before opening a local file and opens it only once confirmed', async () => {
+  const { container } = mount();
+  await Promise.resolve();
+  await Promise.resolve();
+  const input = container.querySelector('input');
+  if (!input) throw new Error('Address field missing');
+  input.value = '/tmp/site/index.html';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  const submit = async () => {
+    container
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  const navigations = () =>
+    vi.mocked(invoke).mock.calls.filter(([, args]) => args?.action === 'navigate');
+
+  await submit();
+  expect(confirm).toHaveBeenCalledWith(
+    expect.stringContaining('/tmp/site/index.html'),
+    expect.objectContaining({ kind: 'warning' }),
+  );
+  expect(navigations()).toHaveLength(0);
+
+  vi.mocked(confirm).mockResolvedValueOnce(true);
+  await submit();
+  expect(navigations()).toEqual([
+    [
+      IPC.BrowserCommand,
+      expect.objectContaining({ url: '/tmp/site/index.html', confirmedFile: true }),
+    ],
+  ]);
+});
+
+it('drops a confirmed file once a newer address was opened during its warning', async () => {
+  const { container } = mount();
+  await Promise.resolve();
+  await Promise.resolve();
+  let answer: (ok: boolean) => void = () => undefined;
+  vi.mocked(confirm).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  const input = container.querySelector('input');
+  if (!input) throw new Error('Address field missing');
+  const go = (value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    container
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  };
+  go('/tmp/site/index.html');
+  go('localhost:5173');
+  answer(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  const urls = vi
+    .mocked(invoke)
+    .mock.calls.filter(([, args]) => args?.action === 'navigate')
+    .map(([, args]) => args?.url);
+  expect(urls).toEqual(['localhost:5173']);
 });

@@ -19,7 +19,8 @@ vi.mock('../lib/shell', () => ({
 vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke }));
 
 import { IPC } from '../../electron/ipc/channels';
-import { fileLinkKind, fileLinkMenu, worktreeRelativePath } from './file-link-menu';
+import { fileLinkKind, isBinaryPath } from '../lib/file-kind';
+import { fileLinkMenu, worktreeRelativePath } from './file-link-menu';
 
 const worktreePath = '/repo/wt';
 function context() {
@@ -49,6 +50,13 @@ it('sorts paths into the kinds that decide their destinations', () => {
   expect(fileLinkKind('a/shot.png')).toBe('binary');
   expect(fileLinkKind('a/build.sh')).toBe('executable');
   expect(fileLinkKind('a/main.ts')).toBe('text');
+});
+
+it('treats images, videos and other media as binary', () => {
+  for (const path of ['a/x.avif', 'a/x.M4V', 'a/x.avi', 'a/x.mkv', 'a/x.mp4', 'a/x.jpeg']) {
+    expect(isBinaryPath(path)).toBe(true);
+  }
+  expect(isBinaryPath('a/mkv.ts')).toBe(false);
 });
 
 it('resolves only paths inside the worktree', () => {
@@ -296,11 +304,11 @@ it('reports a default-app failure that main returns as a message', async () => {
   );
 });
 
-it('offers a folder open, reveal or copy, and opens it on Cmd/Ctrl+click', () => {
+it('offers a folder open or copy, and opens it on Cmd/Ctrl+click', () => {
   mocks.store.editorCommand = 'code';
   expect(fileLinkKind('/repo/wt/src.d/')).toBe('folder');
   const menu = fileLinkMenu('/repo/wt/src.d/', undefined, context());
-  expect(menu.actions.map((a) => a.label)).toEqual(['Open folder', 'Show in folder', 'Copy path']);
+  expect(menu.actions.map((a) => a.label)).toEqual(['Open folder', 'Copy path']);
   menu.open?.();
   expect(mocks.invoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/repo/wt/src.d/' });
   expect(mocks.openInEditor).not.toHaveBeenCalled();
@@ -338,4 +346,78 @@ it('keeps the usual menu for files the task did not change', () => {
   );
   fileLinkMenu('/repo/wt/docs/plan.md', undefined, ctx).open?.();
   expect(ctx.openDialog).toHaveBeenCalledWith('/repo/wt/docs/plan.md');
+});
+
+it('opens a changed image, video or PDF with the default app, keeping its diff in the menu', () => {
+  const open = vi.fn();
+  const ctx = { ...context(), changes: { has: () => true, open } };
+  for (const filePath of ['/repo/wt/docs/shot.PNG', '/repo/wt/demo.mp4', '/repo/wt/spec.pdf']) {
+    const menu = fileLinkMenu(filePath, undefined, ctx);
+    expect(menu.actions.map((a) => a.label)).toEqual([
+      'Open with default app',
+      'Open in changes',
+      'Show in folder',
+      'Copy path',
+    ]);
+    expect(menu.actions[1]?.title).toBeUndefined();
+    menu.open?.();
+    expect(mocks.invoke).toHaveBeenLastCalledWith(IPC.OpenPath, { filePath });
+  }
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('opens an image in the in-app viewer where the task has one, keeping the default app', () => {
+  const openImage = vi.fn();
+  const menu = fileLinkMenu('/repo/wt/docs/shot.PNG', undefined, { ...context(), openImage });
+  expect(menu.actions.map((a) => a.label)).toEqual([
+    'Open in viewer',
+    'Open with default app',
+    'Show in folder',
+    'Copy path',
+  ]);
+  menu.open?.();
+  expect(openImage).toHaveBeenCalledWith('/repo/wt/docs/shot.PNG');
+  run(menu, 'Open with default app');
+  expect(mocks.invoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/repo/wt/docs/shot.PNG' });
+});
+
+it('opens a changed image in the viewer rather than its diff, which cannot show it', () => {
+  const openImage = vi.fn();
+  const changes = { has: () => true, open: vi.fn() };
+  const menu = fileLinkMenu('/repo/wt/shot.png', undefined, { ...context(), openImage, changes });
+  expect(menu.actions.map((a) => a.label).slice(0, 3)).toEqual([
+    'Open in viewer',
+    'Open with default app',
+    'Open in changes',
+  ]);
+  menu.open?.();
+  expect(openImage).toHaveBeenCalledWith('/repo/wt/shot.png');
+  expect(changes.open).not.toHaveBeenCalled();
+});
+
+it('keeps videos, PDFs and unresolved image paths out of the viewer', () => {
+  const openImage = vi.fn();
+  for (const filePath of ['/repo/wt/demo.mp4', '/repo/wt/spec.pdf', 'shot.png']) {
+    const menu = fileLinkMenu(filePath, undefined, { ...context(), openImage });
+    expect(menu.actions.map((a) => a.label)).not.toContain('Open in viewer');
+    menu.open?.();
+  }
+  expect(openImage).not.toHaveBeenCalled();
+});
+
+it('opens images in the viewer from a Windows terminal, whose links resolve to drive paths', () => {
+  const openImage = vi.fn();
+  const ctx = { ...context(), worktreePath: 'C:\\repo\\wt', openImage };
+  fileLinkMenu('C:\\repo\\wt/shot.png', undefined, ctx).open?.();
+  expect(openImage).toHaveBeenCalledWith('C:\\repo\\wt/shot.png');
+});
+
+it('opens a Windows terminal’s drive paths in the editor, not the default app', () => {
+  mocks.store.editorCommand = 'code';
+  const ctx = { ...context(), worktreePath: 'C:\\repo\\wt' };
+  const menu = fileLinkMenu('C:\\repo\\wt\\scripts\\setup.ts', undefined, ctx);
+  menu.open?.();
+  expect(mocks.openInEditor).toHaveBeenCalledWith('code', 'C:\\repo\\wt\\scripts\\setup.ts');
+  expect(mocks.invoke).not.toHaveBeenCalled();
+  expect(menu.actions.map((a) => a.label)).toContain('Show in folder');
 });

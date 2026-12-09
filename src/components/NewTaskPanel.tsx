@@ -4,6 +4,8 @@ import type { AppStore, KanbanNewTaskSource, SpNewTaskSource } from '../store/ty
 import { linkNewTaskToSp } from '../store/superProductivityOpen';
 import { linkNewTaskToKanbanCard } from '../store/kanban';
 import { removeTaskIdea } from '../store/ideas';
+import { holdTaskSuggestion } from '../store/task-suggestions';
+import { markSuggestionStarted, proposalCreatorFor } from '../store/task-proposals';
 import { nameTaskWithModel } from '../store/model-task-name';
 import { activeFeatureHint, markFeatureHintSeen } from '../store/onboarding';
 import { createTaskInBackground, registerOpenDraft } from '../store/task-creation';
@@ -19,14 +21,13 @@ import {
   on,
   untrack,
 } from 'solid-js';
-import type { JSX } from 'solid-js';
 import { createFocusRestore } from '../lib/focus-restore';
 import { topDialog } from '../lib/dialog-stack';
 import { registerFocusFn, unregisterFocusFn } from '../store/focused-panel';
 import { setStore } from '../store/core';
 import {
   ChevronRightThinIcon,
-  ContainerIcon,
+  CloudIcon,
   FolderIcon,
   GitBranchIcon,
   GitHubIcon,
@@ -34,6 +35,12 @@ import {
   SyncIcon,
 } from './icons';
 import { ConfirmDialog } from './ConfirmDialog';
+import {
+  AgentAutomationOptions,
+  CheckboxOption,
+  DockerTaskOptions,
+  InlineBanner,
+} from './NewTaskOptions';
 import { errMessage } from '../lib/log';
 import { withViewTransition } from '../lib/viewTransition';
 import { invoke } from '../lib/ipc';
@@ -54,21 +61,20 @@ import {
   getGitHubDropDefaults,
   setPrefillPrompt,
   setDockerAvailable,
-  setDockerImage,
   codeProjects,
 } from '../store/store';
 import type { GitIsolationMode } from '../store/types';
-import {
-  toBranchName,
-  sanitizeBranchPrefix,
-  findBranchPrefixConflict,
-  branchPrefixConflictError,
-} from '../lib/branch-name';
+import { findBranchPrefixConflict, branchPrefixConflictError } from '../lib/branch-name';
+import { normalizeBranchPattern, renderBranchName } from '../../electron/shared/branch-name';
 import { SegmentedButtons } from './SegmentedButtons';
 import { autoTaskNameFromPrompt, nextDefaultTaskName } from '../lib/clean-task-name';
 import { isAgentInstalled, pickDefaultAgent } from '../lib/default-agent';
 import { extractGitHubUrl, parseGitHubUrl } from '../lib/github-url';
-import { parseClaudeSessionUrl } from '../lib/claude-session-url';
+import {
+  CLAUDE_SESSIONS_URL,
+  parseTeleportTarget,
+  type TeleportTarget,
+} from '../lib/claude-session-url';
 import { sessionAgentForCommand } from '../../electron/shared/session-record';
 import { buildIssuePrompt, buildPrTaskPrompt, workItemTaskName } from '../lib/github-prompts';
 import { getGitHubIssue, getPullRequestDetails, readGitHubIssue } from '../store/github';
@@ -79,10 +85,12 @@ import {
   shouldProbeSymlinkCandidates,
   symlinkProbeBlocksSubmit,
 } from '../lib/symlink-candidates';
+import { splitIncludeSelection } from '../lib/worktree-includes';
 import { theme, sectionLabelStyle, bannerStyle } from '../lib/theme';
 import { isMac } from '../lib/platform';
 import { AgentSelector } from './AgentSelector';
-import { NewTaskModelPicker, modelProvider } from './NewTaskModelPicker';
+import { NewTaskModelPicker } from './NewTaskModelPicker';
+import { modelProvider } from '../lib/agent-args';
 import { reviewerWithModel } from '../lib/agent-handoff';
 import { FeatureHint } from './FeatureHint';
 import { BranchPrefixField } from './BranchPrefixField';
@@ -91,12 +99,10 @@ import { ProjectSelect } from './ProjectSelect';
 import { SymlinkDirPicker } from './SymlinkDirPicker';
 import { isSupportedDelegationAgent } from '../store/delegation';
 import type { AgentDef, GitHubWorkItem, GitIgnoredEntry } from '../ipc/types';
-import { DEFAULT_DOCKER_IMAGE, PROJECT_DOCKERFILE_RELATIVE_PATH } from '../lib/docker';
+import { DEFAULT_DOCKER_IMAGE } from '../lib/docker';
 import {
   clampCoordinatorConcurrentTasks,
   DEFAULT_COORDINATOR_CONCURRENT_TASKS,
-  MAX_COORDINATOR_CONCURRENT_TASKS,
-  MIN_COORDINATOR_CONCURRENT_TASKS,
 } from '../lib/coordinator-limits';
 
 /** Follows the user's prompt, so their own description of the work stays first. */
@@ -112,62 +118,6 @@ const SPLIT_TIP_PAUSE_MS = 1500;
 interface NewTaskPanelProps {
   open: boolean;
   onClose: () => void;
-}
-
-export function CheckboxOption(props: {
-  label: JSX.Element;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  title?: string;
-  disabled?: boolean;
-  paddingLeft?: string;
-}) {
-  return (
-    <label
-      title={props.title}
-      style={{
-        display: 'flex',
-        'align-items': 'center',
-        gap: '8px',
-        'font-size': '13px',
-        color: theme.fg,
-        cursor: props.disabled ? 'not-allowed' : 'pointer',
-        'padding-left': props.paddingLeft,
-      }}
-    >
-      <input
-        type="checkbox"
-        checked={props.checked}
-        disabled={props.disabled}
-        onChange={(e) => !props.disabled && props.onChange(e.currentTarget.checked)}
-        style={{
-          'accent-color': theme.accent,
-          cursor: props.disabled ? 'not-allowed' : 'inherit',
-          opacity: props.disabled ? '0.5' : '1',
-        }}
-      />
-      {props.label}
-    </label>
-  );
-}
-
-export function InlineBanner(props: { color: string; children: JSX.Element; fontSize?: string }) {
-  return (
-    <div
-      style={{
-        ...bannerStyle(props.color),
-        'font-size': props.fontSize ?? '13px',
-      }}
-    >
-      {props.children}
-    </div>
-  );
-}
-
-interface ProjectDockerfileInfo {
-  dockerfilePath: string;
-  imageTag: string;
-  buildContext: string;
 }
 
 const isClaudeCommand = (command: string) => sessionAgentForCommand(command) === 'claude';
@@ -187,257 +137,11 @@ function teleportProjectId(): string | null {
 }
 
 /** `session_011CUabcd…` → "Teleport 011CUabc": short, and the branch is
- *  replaced by the session's own once teleport checks it out. */
-function teleportTaskName(sessionId: string): string {
-  return `Teleport ${sessionId.replace(/^session_/, '').slice(0, 8)}`;
-}
-
-function DockerTaskOptions(props: {
-  dockerMode: boolean;
-  setDockerMode: (enabled: boolean) => void;
-  orchestrationEnabled: boolean;
-  projectDockerfile: ProjectDockerfileInfo | null;
-  dockerImageReady: boolean | null;
-  dockerBuilding: boolean;
-  dockerBuildOutput: string;
-  dockerBuildError: string;
-  setBuildOutputRef: (el: HTMLPreElement) => void;
-  onBuildImage: () => void;
-}) {
-  return (
-    <Show when={store.dockerAvailable}>
-      <div
-        data-nav-field="docker-mode"
-        style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}
-      >
-        <CheckboxOption
-          label="Run in Docker container"
-          checked={props.dockerMode}
-          onChange={props.setDockerMode}
-        />
-        <Show when={props.dockerMode}>
-          <InlineBanner color={theme.success ?? theme.accent}>
-            <>
-              The agent will run inside a Docker container. Only the project directory is mounted —
-              files outside the project are protected from accidental deletion.
-              <Show when={store.shareDockerAgentAuth}>
-                {' '}
-                Agent credentials are shared across containers.
-              </Show>
-            </>
-          </InlineBanner>
-          <Show when={props.orchestrationEnabled && isMac}>
-            <InlineBanner color={theme.warning} fontSize="12px">
-              Agent orchestration + Docker on macOS: the MCP server binds to all network interfaces
-              so sub-task containers can reach it via host.docker.internal. The port is reachable
-              from other hosts on your local network (token-protected).
-            </InlineBanner>
-          </Show>
-          <Show when={props.projectDockerfile}>
-            <div
-              style={{
-                'font-size': '12px',
-                color: theme.accent,
-                display: 'flex',
-                'align-items': 'center',
-                gap: '4px',
-              }}
-            >
-              <FolderIcon size={12} />
-              Using project Dockerfile:{' '}
-              <code style={{ 'font-family': "'JetBrains Mono', monospace" }}>
-                {PROJECT_DOCKERFILE_RELATIVE_PATH}
-              </code>
-            </div>
-          </Show>
-          <Show when={!props.projectDockerfile}>
-            <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-              <label style={{ 'font-size': '12px', color: theme.fgMuted, 'white-space': 'nowrap' }}>
-                Image:
-              </label>
-              <input
-                type="text"
-                value={store.dockerImage}
-                onInput={(e) => setDockerImage(e.currentTarget.value)}
-                placeholder={DEFAULT_DOCKER_IMAGE}
-                style={{
-                  flex: '1',
-                  background: theme.bgInput,
-                  border: `1px solid ${theme.border}`,
-                  'border-radius': 'var(--radius-sm)',
-                  padding: '5px 10px',
-                  color: theme.fg,
-                  'font-size': '13px',
-                  'font-family': "'JetBrains Mono', monospace",
-                  outline: 'none',
-                }}
-              />
-            </div>
-          </Show>
-          <Show when={props.dockerImageReady === false && !props.dockerBuilding}>
-            <div
-              style={{
-                display: 'flex',
-                'align-items': 'center',
-                gap: '8px',
-                'font-size': '12px',
-                color: theme.fgMuted,
-              }}
-            >
-              <span>Image not found locally.</span>
-              <Show
-                when={
-                  props.projectDockerfile ||
-                  store.dockerImage === DEFAULT_DOCKER_IMAGE ||
-                  !store.dockerImage
-                }
-              >
-                <button
-                  type="button"
-                  class="btn-with-icon"
-                  onClick={() => props.onBuildImage()}
-                  style={{
-                    background: theme.accent,
-                    color: theme.accentText,
-                    border: 'none',
-                    'border-radius': 'var(--radius-xs)',
-                    padding: '3px 10px',
-                    'font-size': '12px',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <ContainerIcon size={12} />
-                  Build Image
-                </button>
-              </Show>
-            </div>
-          </Show>
-          <Show when={props.dockerBuilding}>
-            <div
-              style={{
-                'font-size': '12px',
-                color: theme.fgMuted,
-                display: 'flex',
-                'align-items': 'center',
-                gap: '6px',
-              }}
-            >
-              <span class="inline-spinner" aria-hidden="true" />
-              Building image... this may take a few minutes.
-            </div>
-            <Show when={props.dockerBuildOutput}>
-              <pre
-                ref={props.setBuildOutputRef}
-                style={{
-                  'font-size': '11px',
-                  color: theme.fgSubtle,
-                  background: theme.bgInput,
-                  'border-radius': 'var(--radius-xs)',
-                  padding: '6px 8px',
-                  'max-height': '120px',
-                  'overflow-y': 'auto',
-                  'white-space': 'pre-wrap',
-                  'word-break': 'break-all',
-                  margin: '0',
-                }}
-              >
-                {props.dockerBuildOutput}
-              </pre>
-            </Show>
-          </Show>
-          <Show when={props.dockerBuildError}>
-            <div style={{ 'font-size': '12px', color: theme.error }}>
-              Build failed: {props.dockerBuildError}
-            </div>
-          </Show>
-          <Show when={props.dockerImageReady === true && !props.dockerBuilding}>
-            <div style={{ 'font-size': '12px', color: theme.success ?? theme.accent }}>
-              {props.projectDockerfile ? 'Project image ready.' : 'Image ready.'}
-            </div>
-          </Show>
-        </Show>
-      </div>
-    </Show>
-  );
-}
-
-function AgentAutomationOptions(props: {
-  autoMergeChildren: boolean;
-  setAutoMergeChildren: (enabled: boolean) => void;
-  autoSendChildUpdates: boolean;
-  setAutoSendChildUpdates: (enabled: boolean) => void;
-  agentSupportsSkipPermissions: boolean;
-  skipPermissions: boolean;
-  propagateSkipPermissions: boolean;
-  setPropagateSkipPermissions: (enabled: boolean) => void;
-  maxConcurrentTasks: number;
-  setMaxConcurrentTasks: (value: number) => void;
-}) {
-  return (
-    <div
-      data-nav-field="agent-automation"
-      style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}
-    >
-      <div style={sectionLabelStyle}>Agent automation</div>
-      <CheckboxOption
-        label="Automatically merge completed child tasks"
-        checked={props.autoMergeChildren}
-        onChange={props.setAutoMergeChildren}
-      />
-      <CheckboxOption
-        label="Automatically send child updates"
-        checked={props.autoSendChildUpdates}
-        onChange={props.setAutoSendChildUpdates}
-      />
-      <label
-        style={{
-          display: 'flex',
-          'align-items': 'center',
-          gap: '8px',
-          'font-size': '13px',
-          color: theme.fg,
-          'padding-left': '4px',
-        }}
-      >
-        Max concurrent sub-tasks:
-        <input
-          type="number"
-          min={MIN_COORDINATOR_CONCURRENT_TASKS}
-          max={MAX_COORDINATOR_CONCURRENT_TASKS}
-          value={props.maxConcurrentTasks}
-          onInput={(e) => {
-            const v = parseInt(e.currentTarget.value, 10);
-            if (!isNaN(v)) props.setMaxConcurrentTasks(clampCoordinatorConcurrentTasks(v));
-          }}
-          style={{
-            width: '60px',
-            background: theme.bgInput,
-            color: theme.fg,
-            border: `1px solid ${theme.border}`,
-            'border-radius': 'var(--radius-sm)',
-            padding: '4px 8px',
-            'font-size': '13px',
-          }}
-        />
-      </label>
-      <Show when={props.agentSupportsSkipPermissions && props.skipPermissions}>
-        <CheckboxOption
-          label="Propagate skip-permissions to sub-tasks"
-          checked={props.propagateSkipPermissions}
-          onChange={props.setPropagateSkipPermissions}
-          paddingLeft="4px"
-        />
-        <Show when={props.propagateSkipPermissions}>
-          <InlineBanner color={theme.warning} fontSize="12px">
-            <>
-              All child tasks created by this agent will inherit{' '}
-              <strong>--dangerously-skip-permissions</strong> and run without confirmation prompts.
-            </>
-          </InlineBanner>
-        </Show>
-      </Show>
-    </div>
-  );
+ *  replaced by the session's own once teleport checks it out. Before the CLI's
+ *  picker runs there is no session to name yet. */
+function teleportTaskName(target: TeleportTarget): string {
+  const { sessionId } = target;
+  return sessionId ? `Teleport ${sessionId.replace(/^session_/, '').slice(0, 8)}` : 'Cloud session';
 }
 
 export function NewTaskPanel(props: NewTaskPanelProps) {
@@ -445,6 +149,8 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   const [spSource, setSpSource] = createSignal<SpNewTaskSource | null>(null);
   const [kanbanSource, setKanbanSource] = createSignal<KanbanNewTaskSource | null>(null);
   const [ideaId, setIdeaId] = createSignal<string | null>(null);
+  const [suggestionSource, setSuggestionSource] =
+    createSignal<NonNullable<AppStore['newTaskPrefillPrompt']>['taskSuggestion']>();
   const [prompt, setPrompt] = createSignal('');
   const [githubPickerOpen, setGithubPickerOpen] = createSignal(false);
   /** Open PR the task will check out instead of branching from the base branch. */
@@ -532,23 +238,32 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   // Dropped files become paths in the prompt, as on the terminal, so the agent can open
   // them; images from a browser have no path and are saved to a temp file first.
   function handleFileDragOver(e: DragEvent): void {
-    if (loading() || !e.dataTransfer?.types.includes('Files')) return;
+    // The prompt that would receive the paths is hidden while teleporting.
+    if (loading() || teleportTarget() || !e.dataTransfer?.types.includes('Files')) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
   }
   function handleFileDrop(e: DragEvent): void {
     const dt = e.dataTransfer;
-    if (loading() || !dt?.files.length) return;
+    if (loading() || teleportTarget() || !dt?.files.length) return;
     // Stops the textarea's default of inserting only the file name, and the app's
     // GitHub link drop from reading a browser image's URL.
     e.preventDefault();
     e.stopPropagation();
-    void insertDroppedPaths(dt);
+    void insertDroppedPaths(dt, 'dropped');
   }
-  async function insertDroppedPaths(dt: DataTransfer): Promise<void> {
+  // Pasted screenshots take the same route as dropped images.
+  function handlePromptPaste(e: ClipboardEvent): void {
+    const cd = e.clipboardData;
+    // Office apps put a picture of copied text beside the text; the text is what was meant.
+    if (!cd?.files.length || cd.getData('text/plain')) return;
+    e.preventDefault();
+    void insertDroppedPaths(cd, 'pasted');
+  }
+  async function insertDroppedPaths(dt: DataTransfer, how: 'dropped' | 'pasted'): Promise<void> {
     const paths = await dataTransferToShellArgs(dt);
     if (!paths) {
-      setError('Could not attach the dropped files.');
+      setError(`Could not attach the ${how} files.`);
       return;
     }
     // Read the caret after resolving: saving a browser image takes a moment to type through.
@@ -565,7 +280,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
     orchestrationEnabled() &&
     hasOtherTasks() &&
     promptPaused() &&
-    prompt().trim().length >= SPLIT_TIP_MIN_PROMPT;
+    usedPrompt().length >= SPLIT_TIP_MIN_PROMPT;
   function addDelegationRequest(): void {
     setPrompt(prompt().trimEnd() + DELEGATION_REQUEST);
     promptRef.focus();
@@ -659,18 +374,20 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
       (dropUrl) => {
         if (!dropUrl || !untrack(() => props.open)) return;
         untrack(() => {
-          const teleportId = parseClaudeSessionUrl(dropUrl);
-          const defaults = teleportId ? null : getGitHubDropDefaults(dropUrl);
-          if (!teleportId && !prompt().trim()) setPrompt(`review ${dropUrl}`);
-          const dropName = teleportId ? teleportTaskName(teleportId) : defaults?.name;
+          const teleport = parseTeleportTarget(dropUrl);
+          const defaults = teleport ? null : getGitHubDropDefaults(dropUrl);
+          if (!teleport && !prompt().trim()) setPrompt(`review ${dropUrl}`);
+          const dropName = teleport ? teleportTaskName(teleport) : defaults?.name;
           if (dropName && !name().trim()) {
             setName(dropName);
             setDroppedNameUrl(defaults ? dropUrl : undefined);
           }
-          if (teleportId) setSelectedProjectId(teleportProjectId());
+          // The CLI's picker lists the chosen project's sessions, so browsing keeps it.
+          if (teleport?.sessionId) setSelectedProjectId(teleportProjectId());
           else if (defaults?.projectId) setSelectedProjectId(defaults.projectId);
-          const claude = teleportId ? store.availableAgents.find(isInstalledClaude) : undefined;
+          const claude = teleport ? store.availableAgents.find(isInstalledClaude) : undefined;
           if (claude) setSelectedAgent(claude);
+          if (teleport) focusEntry();
         });
       },
       { defer: true },
@@ -733,17 +450,19 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
               targets.find((p) => p.id === store.lastProjectId)?.id ??
               targets[0]?.id ??
               null;
-            const teleportId = dropUrl ? parseClaudeSessionUrl(dropUrl) : null;
-            const defaults = dropUrl && !teleportId ? getGitHubDropDefaults(dropUrl) : null;
+            const teleport = dropUrl ? parseTeleportTarget(dropUrl) : null;
+            const defaults = dropUrl && !teleport ? getGitHubDropDefaults(dropUrl) : null;
 
-            if (dropUrl && !teleportId) setPrompt(`review ${dropUrl}`);
+            if (dropUrl && !teleport) setPrompt(`review ${dropUrl}`);
             if (defaults) {
               setName(defaults.name);
               setDroppedNameUrl(dropUrl ?? undefined);
             }
-            if (teleportId) setName(teleportTaskName(teleportId));
+            if (teleport) setName(teleportTaskName(teleport));
             setSelectedProjectId(
-              teleportId ? teleportProjectId() : (defaults?.projectId ?? fallbackProjectId),
+              teleport?.sessionId
+                ? teleportProjectId()
+                : (defaults?.projectId ?? fallbackProjectId),
             );
 
             // Pre-fill from an arena comparison or canvas branch.
@@ -751,6 +470,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             setSpSource(prefill?.superProductivity ?? null);
             setKanbanSource(prefill?.kanban ?? null);
             setIdeaId(prefill?.ideaId ?? null);
+            setSuggestionSource(prefill?.taskSuggestion);
             if (prefill) {
               setPrompt(prefill.prompt);
               setName(prefill.name ?? 'Compare arena results');
@@ -777,7 +497,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             if (cancelled) return;
             setSelectedAgent(
               store.availableAgents.find((a) => a.id === prefill?.agentId) ??
-                (teleportId ? store.availableAgents.find(isInstalledClaude) : undefined) ??
+                (teleport ? store.availableAgents.find(isInstalledClaude) : undefined) ??
                 pickDefaultAgent(store.availableAgents, store.lastAgentId),
             );
           })().catch((err) => {
@@ -865,8 +585,11 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
     const path = open && pid ? getProjectPath(pid) : undefined;
     const isGit = pid ? projectIsGitRepo(pid) : true;
     const shouldProbe = shouldProbeSymlinkCandidates(isGit, gitIsolation());
+    // A saved per-project include list replaces the built-in defaults. Read
+    // untracked: saving project settings must not reset this task's ticks.
+    const saved = untrack(() => (pid ? getProject(pid)?.worktreeIncludes : undefined));
 
-    void symlinkCandidates.load(path, shouldProbe);
+    void symlinkCandidates.load(path, shouldProbe, saved);
 
     onCleanup(() => {
       symlinkCandidates.invalidate();
@@ -1085,12 +808,16 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
     }
   }
 
+  // A teleport hides the prompt: text typed before the link arrived must not
+  // reach the task, its name, or its links.
+  const usedPrompt = () => (teleportTarget() ? '' : prompt().trim());
+
   // Name derived from what the user typed: the trimmed name, else a concise
   // name from the prompt. Empty when neither is provided.
   const effectiveName = () => {
     const n = name().trim();
     if (n) return n;
-    const p = prompt().trim();
+    const p = usedPrompt();
     if (!p) return '';
     // Keep the stored task/worktree name concise; the title bar can render a longer label.
     return autoTaskNameFromPrompt(p);
@@ -1101,23 +828,23 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   const resolvedName = () =>
     effectiveName() || nextDefaultTaskName(Object.values(store.tasks).map((t) => t.name));
 
-  /** Web session a dropped claude.ai link teleports into this task, if any. */
-  const teleportSessionId = () =>
-    store.newTaskDropUrl ? parseClaudeSessionUrl(store.newTaskDropUrl) : null;
+  /** Web session a dropped claude.ai link, or Teleport from cloud, teleports into this task. */
+  const teleportTarget = () =>
+    store.newTaskDropUrl ? parseTeleportTarget(store.newTaskDropUrl) : null;
 
   /** A same-repo PR is checked out on its own head branch; forks get a prefixed branch. */
   const prUsesHeadBranch = () => !!githubPr() && !githubPr()?.isCrossRepository;
 
+  // The real id is random, so `…` stands in for it.
   const branchPreview = () => {
-    const prefix = sanitizeBranchPrefix(branchPrefix());
     const pr = githubPr();
-    if (pr) return `${prefix}/pr-${pr.number}-…`;
-    return `${prefix}/${toBranchName(resolvedName())}`;
+    const name = pr ? `pr-${pr.number}` : resolvedName();
+    return renderBranchName(branchPrefix(), { name, id: '…', date: new Date() });
   };
 
   const branchPrefixConflict = createMemo(() => {
     if (gitIsolation() !== 'worktree' || prUsesHeadBranch()) return null;
-    return findBranchPrefixConflict(branchPrefix(), branches());
+    return findBranchPrefixConflict(branchPreview(), branches());
   });
 
   const branchPrefixError = createMemo(() => {
@@ -1148,6 +875,22 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
     !canvasPrefill()?.canvasSource &&
     !store.newTaskDropUrl &&
     store.newTaskPrefillPrompt?.githubUrl === undefined;
+
+  // Teleporting is a source of its own, so it needs the same free slot, plus Claude Code.
+  // A picked PR would check out its branch in the worktree that teleport also checks out.
+  const canBrowseCloudSessions = () =>
+    canPickFromGitHub() && !githubPr() && store.availableAgents.some(isInstalledClaude);
+
+  /** Creates the task at once: the session is picked in its terminal, so the
+   *  form has nothing left to ask. A failed creation reopens the form on it. */
+  function browseCloudSessions(): void {
+    setGithubPickerOpen(false);
+    const claude = store.availableAgents.find(isInstalledClaude);
+    if (claude) setSelectedAgent(claude);
+    if (!name().trim()) setName(teleportTaskName({}));
+    setStore('newTaskDropUrl', CLAUDE_SESSIONS_URL);
+    void handleSubmit(new Event('submit', { cancelable: true }));
+  }
 
   /** The prompt without the text generated by the last pick: what the user typed.
    *  Generated text the user edited no longer matches, so it counts as theirs and is kept. */
@@ -1246,7 +989,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
       if (branchesError()) return "Couldn't load branches";
       if (!baseBranch()) return 'Select a base branch';
     }
-    if (branchPrefixConflict()) return 'Fix the branch prefix';
+    if (branchPrefixConflict()) return 'Fix the branch name';
     return '';
   };
 
@@ -1276,14 +1019,14 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
       return;
     }
 
-    const p = prompt().trim() || undefined;
+    const p = usedPrompt() || undefined;
     const isFromDrop = !!store.newTaskDropUrl;
-    const teleportId = teleportSessionId() ?? undefined;
-    if (teleportId && !isClaudeCommand(agent.command)) {
+    const teleport = teleportTarget() ?? undefined;
+    if (teleport && !isClaudeCommand(agent.command)) {
       setError('Teleporting a web session needs Claude Code');
       return;
     }
-    const prefix = sanitizeBranchPrefix(branchPrefix());
+    const prefix = normalizeBranchPattern(branchPrefix());
     const prefixConflict = branchPrefixConflict();
     if (prefixConflict) {
       setError(branchPrefixConflictError(prefixConflict));
@@ -1298,7 +1041,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
           ? (prefill.githubUrl ?? undefined)
           : undefined
         : ((p ? extractGitHubUrl(p) : null) ??
-          (teleportId ? undefined : (store.newTaskDropUrl ?? undefined)));
+          (teleport ? undefined : (store.newTaskDropUrl ?? undefined)));
 
     setLoading(true);
     setError('');
@@ -1343,12 +1086,14 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         projectId,
         gitIsolation: gitIsolation(),
         baseBranch: baseBranch(),
-        symlinkDirs: gitIsolation() === 'worktree' ? [...symlinkCandidates.selected()] : undefined,
+        ...(gitIsolation() === 'worktree'
+          ? splitIncludeSelection(symlinkCandidates.selected(), symlinkCandidates.copyDirs())
+          : {}),
         branchPrefixOverride: gitIsolation() === 'worktree' ? prefix : undefined,
         initialPrompt: isFromDrop ? undefined : p,
         githubUrl: ghUrl,
         pullRequestNumber: githubPr()?.number,
-        teleportSessionId: teleportId,
+        teleport,
         skipPermissions: agentSupportsSkipPermissions() && skipPermissions(),
         dockerMode: dockerMode() || undefined,
         dockerSource: dockerMode()
@@ -1370,11 +1115,16 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         maxConcurrentTasks: orchestrationEnabled()
           ? clampCoordinatorConcurrentTasks(maxConcurrentTasks())
           : undefined,
+        // A Project chat proposal, edited first: Project chat follows the task as if it started it.
+        createdByTaskId: proposalCreatorFor(suggestionSource(), projectId),
       };
       const source = spSource();
       const card = kanbanSource();
       const idea = ideaId();
-      // The panel closes before creation finishes so the next draft can start.
+      const suggestion = suggestionSource();
+      // The panel closes before creation finishes so the next draft can start;
+      // the agent must not withdraw the suggestion while its task is built.
+      const releaseSuggestion = suggestion ? holdTaskSuggestion(suggestion.suggestionId) : null;
       void createTaskInBackground({
         name: n,
         create: (quick) =>
@@ -1384,13 +1134,14 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
               )
             : create({ ...options, activate: quick }),
         onCreated: (taskId) => {
-          // Drop flow: prefill prompt without auto-sending
+          // Drop flow: prefill prompt without auto-sending.
           if (isFromDrop && p) {
             setPrefillPrompt(taskId, p);
           }
           if (source) linkNewTaskToSp(taskId, source, projectId);
           if (card) void linkNewTaskToKanbanCard(taskId, card, projectId);
           if (idea) removeTaskIdea(idea);
+          if (suggestion) markSuggestionStarted(suggestion.taskId, suggestion.suggestionId, taskId);
           if (!manualName && p) void nameTaskWithModel(taskId, p);
           // A prefill decided the link itself (null = deliberately none).
           const root = getProjectPath(projectId);
@@ -1416,7 +1167,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
           },
           dropUrl: store.newTaskDropUrl,
         },
-      });
+      }).finally(() => releaseSuggestion?.());
       // Loading lasts until the deferred close lands, so a second Enter can't
       // create the task twice.
       closing = true;
@@ -1467,17 +1218,29 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
     };
   }
 
+  /**
+   * Focuses the prompt, or — while it is hidden for a teleport — the submit
+   * button, falling back to the panel while branches load so Escape still
+   * reaches it.
+   */
+  function focusEntry(): void {
+    if (!teleportTarget()) promptRef?.focus();
+    else if (submitRef && !submitRef.disabled) submitRef.focus();
+    else panelRef?.focus();
+  }
+
   createFocusRestore(() => props.open);
   onMount(() => {
-    promptRef?.focus();
-    registerFocusFn('new-task', () => promptRef?.focus());
+    focusEntry();
+    registerFocusFn('new-task', focusEntry);
     onCleanup(() => unregisterFocusFn('new-task'));
     onCleanup(registerOpenDraft(openDraft));
   });
   createEffect(() => {
     if (!props.open) return;
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || topDialog() || !panelRef?.contains(e.target as Node)) return;
+      if (e.key !== 'Escape' || e.isComposing) return;
+      if (topDialog() || !panelRef?.contains(e.target as Node)) return;
       e.stopImmediatePropagation();
       requestClose();
     };
@@ -1488,6 +1251,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   return (
     <section
       ref={panelRef}
+      tabIndex={-1}
       aria-labelledby={titleId}
       data-new-task-panel
       class="new-task-appearing"
@@ -1557,9 +1321,12 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}
           >
             <div style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
-              <label for={promptInputId} style={sectionLabelStyle}>
-                Prompt <span style={{ opacity: '0.5', 'text-transform': 'none' }}>(optional)</span>
-              </label>
+              <Show when={!teleportTarget()}>
+                <label for={promptInputId} style={sectionLabelStyle}>
+                  Prompt{' '}
+                  <span style={{ opacity: '0.5', 'text-transform': 'none' }}>(optional)</span>
+                </label>
+              </Show>
               <Show when={canPickFromGitHub()}>
                 <button
                   type="button"
@@ -1626,20 +1393,29 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                 </InlineBanner>
               )}
             </Show>
-            <Show when={teleportSessionId()}>
-              {(id) => (
+            <Show when={teleportTarget()}>
+              {(target) => (
                 <InlineBanner color={theme.accent}>
                   <span style={{ display: 'flex', 'align-items': 'center', gap: '8px' }}>
                     <span style={{ flex: '1' }}>
-                      Teleports Claude web session {id()}: Claude Code continues it here and checks
-                      out its branch.
+                      <Show
+                        when={target().sessionId}
+                        fallback="Teleport, then pick one of this project's Claude web sessions in the task's terminal: Claude Code continues it here and checks out its branch."
+                      >
+                        {(id) => (
+                          <>
+                            Teleports Claude web session {id()}: Claude Code continues it here and
+                            checks out its branch.
+                          </>
+                        )}
+                      </Show>
                     </span>
                     <button
                       type="button"
                       class="btn-secondary"
                       onClick={() => {
                         // The generated name describes the teleport; one the user typed stays.
-                        if (name() === teleportTaskName(id())) setName('');
+                        if (name() === teleportTaskName(target())) setName('');
                         setStore('newTaskDropUrl', null);
                       }}
                       style={{
@@ -1661,9 +1437,12 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             <textarea
               ref={promptRef}
               id={promptInputId}
+              // A teleported session brings its own conversation; a prompt would never be sent.
+              hidden={!!teleportTarget()}
               class="input-field"
               value={prompt()}
               onInput={(e) => handlePromptInput(e.currentTarget.value)}
+              onPaste={handlePromptPaste}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault();
@@ -1671,7 +1450,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                   if (canSubmit()) handleSubmit(e);
                 }
               }}
-              placeholder="What should the agent work on? Drop files or images to add their paths."
+              placeholder="What should the agent work on? Drop or paste files and screenshots to add their paths."
               rows={6}
               style={{
                 background: theme.bgInput,
@@ -1800,7 +1579,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                 <label for={nameInputId} style={sectionLabelStyle}>
                   Task name{' '}
                   <span style={{ opacity: '0.5', 'text-transform': 'none' }}>
-                    (optional — derived from prompt)
+                    {teleportTarget() ? '(optional)' : '(optional — derived from prompt)'}
                   </span>
                 </label>
                 <input
@@ -2033,6 +1812,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                 <SymlinkDirPicker
                   dirs={symlinkCandidates.dirs()}
                   selectedDirs={symlinkCandidates.selected()}
+                  copyDirs={symlinkCandidates.copyDirs()}
                   onToggle={symlinkCandidates.toggle}
                 />
               </Show>
@@ -2078,6 +1858,31 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             'flex-shrink': '0',
           }}
         >
+          {/* Beside the create buttons, not the GitHub picker: it creates the task at once. */}
+          <Show when={canBrowseCloudSessions() && !teleportTarget()}>
+            <button
+              type="button"
+              class="btn-secondary btn-with-icon"
+              disabled={!canSubmit()}
+              onClick={browseCloudSessions}
+              aria-label="Teleport from cloud"
+              title="Creates a Claude task here and runs claude --teleport; pick one of this project's web sessions in its terminal"
+              style={{
+                padding: '9px 14px',
+                background: 'transparent',
+                border: `1px solid ${theme.border}`,
+                'border-radius': 'var(--radius-md)',
+                color: theme.fgMuted,
+                cursor: 'pointer',
+                'font-size': '14px',
+                'white-space': 'nowrap',
+                'flex-shrink': '0',
+              }}
+            >
+              <CloudIcon size={14} />
+              <span class="new-task-cloud-label">Teleport from cloud</span>
+            </button>
+          </Show>
           {/* Space stays reserved so the reason coming and going never moves the buttons. */}
           <span
             data-submit-reason
@@ -2134,7 +1939,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             }}
           >
             <PlusIcon size={14} />
-            Create Task
+            {teleportTarget() ? 'Teleport' : 'Create Task'}
             <kbd
               class="new-task-submit-kbd"
               aria-hidden="true"
@@ -2186,7 +1991,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         }}
         onCancel={() => {
           setConfirmDiscard(false);
-          promptRef?.focus();
+          focusEntry();
         }}
       />
     </section>

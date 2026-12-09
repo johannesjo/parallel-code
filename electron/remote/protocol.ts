@@ -34,12 +34,32 @@ export interface RemoteAgent {
   kind?: 'chat';
   /** True when the task is collapsed / minimized on the desktop. */
   collapsed?: boolean;
+  /** True when the task's agent has no process and waits to be resumed on the desktop. */
+  suspended?: boolean;
   /** Overall PR check status; absent without an open PR that reports checks. */
   ci?: RemoteCiStatus;
   /** The desktop board lane the task sits in, so the phone groups tasks the same way. */
   lane?: RemoteBoardLane;
   /** The task's open pull request, as the desktop board card shows it. */
   pr?: RemoteTaskPr;
+  /**
+   * Set on a project's Project chat, which the phone pins above the tasks: the
+   * project's id. Set by the main process from the task id, never by the renderer.
+   */
+  projectChat?: string;
+  /** Messages waiting in Project chat's outbox until it can take them. */
+  waiting?: number;
+}
+
+/** The longest message a phone sends to Project chat, as its message box allows. */
+export const MAX_PROJECT_CHAT_MESSAGE_CHARS = 4000;
+
+/** What became of a message a paired phone sent to Project chat. */
+export interface RemoteProjectChatSendResult {
+  /** `sending`: being written to Project chat now; `waiting`: in its outbox until it can take it. */
+  status: 'sending' | 'waiting';
+  /** Why it waits, as the desktop puts it. */
+  reason?: string;
 }
 
 /** Mirrors the board card's PR row (src/components/board/TaskStatus.tsx). */
@@ -65,6 +85,7 @@ export const REMOTE_BOARD_LANES = [
   'working',
   'pr',
   'ready',
+  'done',
   'snoozed',
 ] as const;
 export type RemoteBoardLane = (typeof REMOTE_BOARD_LANES)[number];
@@ -115,6 +136,26 @@ export interface RemoteMergeReadiness {
   branchName: string;
 }
 
+/**
+ * Whether a task can continue in a claude.ai cloud session, with what the phone's
+ * dialog shows: the desktop's default prompt, whether its branch can be pushed first,
+ * the uncommitted changes a push would leave behind unless committed, and the link of
+ * the task's last cloud session.
+ */
+export type RemoteCloudHandoff =
+  | {
+      available: true;
+      prompt: string;
+      branchName: string;
+      canPush: boolean;
+      /** Optional: desktops from before it was added leave it out. */
+      uncommitted?: { count: number; untracked: number; paths: string[] };
+      /** The prompt for each choice about the uncommitted changes; `prompt` is the default one. */
+      prompts?: { committing: string; leavingBehind: string };
+      sessionUrl?: string;
+    }
+  | { available: false; reason: string };
+
 /** Metadata attached to a task's remote agent entry. */
 export type RemoteTaskContext = Pick<
   RemoteAgent,
@@ -125,6 +166,7 @@ export type RemoteTaskContext = Pick<
   ci?: RemoteCiStatus;
   lane?: RemoteBoardLane;
   pr?: RemoteTaskPr;
+  waiting?: number;
 };
 
 /** Conversation actions a paired phone may take on a running chat. */
@@ -188,7 +230,21 @@ export interface InputResultMessage {
   error?: string;
 }
 
+/**
+ * The desktop's base URLs (`http://ip:port`) on each network, sent after auth so
+ * the phone app can switch between Wi-Fi and Tailscale without scanning again.
+ */
+export interface AddressesMessage {
+  type: 'addresses';
+  /** The first of `lan`, kept for phone builds that predate `lan`. */
+  wifi: string | null;
+  tailscale: string | null;
+  /** Every local-network address, such as Wi-Fi and Ethernet on one desktop. */
+  lan: string[];
+}
+
 export type ServerMessage =
+  | AddressesMessage
   | OutputMessage
   | StatusMessage
   | AgentsMessage

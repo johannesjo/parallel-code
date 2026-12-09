@@ -57,3 +57,18 @@ it('stops rescanning streamed output once closed, and picks the query back up on
   expect(container.querySelector<HTMLInputElement>('input')?.value).toBe('needle');
   expect(results()).toBe(2);
 });
+
+it('stays open through an Escape that ends an IME conversion, and closes on a plain one', async () => {
+  toggle();
+  await settle();
+  const input = () =>
+    container.querySelector<HTMLInputElement>('[aria-label="Search conversation"]');
+  const escape = (isComposing: boolean) =>
+    input()?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', isComposing, bubbles: true }),
+    );
+  escape(true);
+  expect(input()).not.toBeNull();
+  escape(false);
+  expect(input()).toBeNull();
+});

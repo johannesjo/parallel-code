@@ -1,0 +1,115 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { readImageDataUrl } from './image-file.js';
+
+let dir: string;
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'image-file-'));
+});
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+it('reads an image as a data URL typed by its extension', async () => {
+  const file = path.join(dir, 'shot.JPG');
+  fs.writeFileSync(file, Buffer.from([1, 2, 3]));
+  await expect(readImageDataUrl(file)).resolves.toBe('data:image/jpeg;base64,AQID');
+});
+
+it('types SVG so the viewer renders it as an image', async () => {
+  const file = path.join(dir, 'icon.svg');
+  fs.writeFileSync(file, '<svg/>');
+  await expect(readImageDataUrl(file)).resolves.toBe('data:image/svg+xml;base64,PHN2Zy8+');
+});
+
+it('refuses files that are not images, even when they exist', async () => {
+  const file = path.join(dir, 'notes.txt');
+  fs.writeFileSync(file, 'secret');
+  await expect(readImageDataUrl(file)).rejects.toThrow('Only image files can be viewed');
+});
+
+it('refuses a folder named like an image', async () => {
+  const folder = path.join(dir, 'assets.png');
+  fs.mkdirSync(folder);
+  await expect(readImageDataUrl(folder)).rejects.toThrow('Not a file');
+});
+
+it('refuses an image over 25 MB', async () => {
+  const file = path.join(dir, 'huge.png');
+  fs.writeFileSync(file, '');
+  fs.truncateSync(file, 25 * 1024 * 1024 + 1);
+  await expect(readImageDataUrl(file)).rejects.toThrow('max 25 MB');
+});
+
+it('names a missing file plainly', async () => {
+  const file = path.join(dir, 'gone.png');
+  await expect(readImageDataUrl(file)).rejects.toThrow(`File not found: ${file}`);
+});
+
+it('never touches a network path, which Windows would connect to', async () => {
+  for (const file of ['//evil.example/share/x.png', '/\\evil.example\\share\\x.png']) {
+    await expect(readImageDataUrl(file)).rejects.toThrow('network paths');
+  }
+});
+
+it('refuses an extension that names an Object.prototype member', async () => {
+  const file = path.join(dir, 'notes.constructor');
+  fs.writeFileSync(file, 'secret');
+  await expect(readImageDataUrl(file)).rejects.toThrow('Only image files can be viewed');
+});
+
+describe.skipIf(process.platform === 'win32')('links', () => {
+  it('refuses a link to a network path without following it', async () => {
+    const link = path.join(dir, 'pic.png');
+    fs.symlinkSync('//example.invalid/share/pic.png', link);
+    await expect(readImageDataUrl(link)).rejects.toThrow('network paths');
+  });
+
+  it('refuses an image in a folder that links to a network path', async () => {
+    fs.symlinkSync('//example.invalid/share', path.join(dir, 'shots'));
+    await expect(readImageDataUrl(path.join(dir, 'shots', 'pic.png'))).rejects.toThrow(
+      'network paths',
+    );
+  });
+
+  it('refuses a network path a link reaches through another link', async () => {
+    fs.symlinkSync('//example.invalid/share', path.join(dir, 'remote'));
+    fs.symlinkSync('remote/pic.png', path.join(dir, 'latest.png'));
+    await expect(readImageDataUrl(path.join(dir, 'latest.png'))).rejects.toThrow('network paths');
+  });
+
+  it('reads an image through local links, relative and absolute', async () => {
+    fs.mkdirSync(path.join(dir, 'real-shots'));
+    fs.writeFileSync(path.join(dir, 'real-shots', 'a.png'), Buffer.from([1, 2, 3]));
+    fs.symlinkSync('real-shots', path.join(dir, 'shots'));
+    fs.symlinkSync('shots/a.png', path.join(dir, 'latest.png'));
+    fs.symlinkSync(path.join(dir, 'latest.png'), path.join(dir, 'pinned.png'));
+    await expect(readImageDataUrl(path.join(dir, 'pinned.png'))).resolves.toBe(
+      'data:image/png;base64,AQID',
+    );
+  });
+
+  it("applies a link's .. to where the link before it leads, as the OS does", async () => {
+    fs.mkdirSync(path.join(dir, 'real', 'sub'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'real', 'pic.png'), Buffer.from([1, 2, 3]));
+    // What reading `shots/..` as text instead would find.
+    fs.writeFileSync(path.join(dir, 'pic.png'), Buffer.from([9]));
+    fs.symlinkSync(path.join('real', 'sub'), path.join(dir, 'shots'));
+    fs.symlinkSync('shots/../pic.png', path.join(dir, 'latest.png'));
+    await expect(readImageDataUrl(path.join(dir, 'latest.png'))).resolves.toBe(
+      'data:image/png;base64,AQID',
+    );
+  });
+
+  it('names the file plainly when a link dangles', async () => {
+    const link = path.join(dir, 'pic.png');
+    fs.symlinkSync('gone.png', link);
+    await expect(readImageDataUrl(link)).rejects.toThrow(`File not found: ${link}`);
+  });
+
+  it('refuses links that loop', async () => {
+    fs.symlinkSync('b.png', path.join(dir, 'a.png'));
+    fs.symlinkSync('a.png', path.join(dir, 'b.png'));
+    await expect(readImageDataUrl(path.join(dir, 'a.png'))).rejects.toThrow('Too many links');
+  });
+});

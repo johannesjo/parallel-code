@@ -1,9 +1,12 @@
-import { createEffect, createRoot } from 'solid-js';
+import { batch, createEffect, createRoot } from 'solid-js';
 import { produce } from 'solid-js/store';
 import { modelToRun } from '../lib/ask-code-model';
 import { startModelRequest } from '../lib/model-request';
+import { IPC } from '../../electron/ipc/channels';
+import type { WorktreeStatus } from '../ipc/types';
+import { invoke } from '../lib/ipc';
 import { errMessage, info as logInfo, warn as logWarn } from '../lib/log';
-import { diffFingerprint } from '../lib/task-brief';
+import { diffFingerprint } from '../lib/diff-excerpt';
 import {
   buildTaskReviewPrompt,
   parseTaskReviewResponse,
@@ -11,13 +14,14 @@ import {
   withReviewEffort,
   type ReviewModelSettings,
 } from '../lib/task-review';
+import { storeRating } from './confidence';
 import { store, setStore } from './core';
 import { setPendingAction } from './focus';
 import { isLandedTaskState } from './landing';
 import { setActiveTask } from './navigation';
 import { showNotification, NOTIFICATION_ERROR_MS } from './notification';
 import { getReviewDismissals } from './review';
-import { isLiveTask, noteCodeFingerprint, promptsSince, readTaskDiff } from './task-brief';
+import { isLiveTask, noteCodeFingerprint, promptsSince, readTaskDiff } from './task-diff';
 import { uncollapseTask } from './tasks';
 import type { Task } from './types';
 
@@ -34,7 +38,7 @@ export function takeUnseenReview(taskId: string): boolean {
 }
 
 /** Finish opens only on a worktree task that has not landed; see TaskPanel. */
-function canFinish(task: Task | undefined): task is Task {
+export function canFinish(task: Task | undefined): task is Task {
   return task?.gitIsolation === 'worktree' && !isLandedTaskState(task.landingState);
 }
 
@@ -80,6 +84,24 @@ export function reviewerName(taskId: string): string {
 }
 
 /**
+ * The commit a review is about to read, when the worktree has nothing
+ * uncommitted; otherwise the review covers code no commit holds. Undefined
+ * when git cannot be read, so the review vouches for no commit.
+ */
+async function cleanHeadSha(task: Task): Promise<string | undefined> {
+  try {
+    const status = await invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
+      worktreePath: task.worktreePath,
+      baseBranch: task.baseBranch,
+    });
+    return status.has_uncommitted_changes ? undefined : (status.head_sha ?? undefined);
+  } catch (error) {
+    logWarn('taskReview', 'Could not read the reviewed commit', { error: errMessage(error) });
+    return undefined;
+  }
+}
+
+/**
  * Rates a task's work with a model call of its own, apart from the task's
  * agent, which would otherwise grade itself. It reads every prompt the user
  * sent, the branch diff and, once they end, the results of the checks started
@@ -115,7 +137,7 @@ export async function startTaskReview(
     return dispose;
   });
   try {
-    const rawDiff = await readTaskDiff(task);
+    const [rawDiff, headSha] = await Promise.all([readTaskDiff(task), cleanHeadSha(task)]);
     if (cancelled) return;
     const fingerprint = rawDiff === undefined ? undefined : diffFingerprint(rawDiff);
     if (fingerprint !== undefined) noteCodeFingerprint(taskId, fingerprint, startedAt);
@@ -146,20 +168,17 @@ export async function startTaskReview(
     const payload = parseTaskReviewResponse(response, `Review by ${reviewer}`);
     // Before the status clears: an open review section takes the flag as the run ends.
     unseen.add(taskId);
-    // Replaced, not merged: a field the new rating leaves out must not survive from the old one.
+    // Replaced, not merged: a part the new rating leaves out must not survive from the old one.
     // Dated when it started, so code changed while the model read counts as newer.
-    setStore(
-      produce((s) => {
-        const target = s.tasks[taskId];
-        if (!target) return;
-        target.confidence = {
-          ...payload,
-          publishedAt: startedAt,
-          ...(fingerprint && { fingerprint }),
-        };
-        target.reviewStatus = undefined;
-      }),
-    );
+    batch(() => {
+      storeRating(taskId, payload, {
+        at: startedAt,
+        ...(fingerprint && { fingerprint }),
+        origin: 'review',
+        ...(headSha && { headSha }),
+      });
+      setStore('tasks', taskId, 'reviewStatus', undefined);
+    });
     logInfo('taskReview', 'Review finished', { taskId, durationMs: Date.now() - startedAt });
     // The review is read in the Finish dialog; where that is off or cannot open, or a
     // section on screen already took the flag, a plain notice says it is done.

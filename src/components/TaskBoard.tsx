@@ -15,12 +15,19 @@ import {
   unregisterFocusFn,
 } from '../store/store';
 import { BoardLane, BoardRail } from './board/BoardLane';
+import { boardChatAsks, closeBoardChat } from '../store/board-chat';
+import {
+  BoardChatPanel,
+  ProjectChatAskCards,
+  ProposedLane,
+  boardHasProjectChatCards,
+} from './BoardProjectChat';
 import { FeatureHint } from './FeatureHint';
 import { ChevronDownIcon } from './icons';
 import { useBoardClock } from './board/task-state';
 import { TaskBoardCard } from './TaskBoardCard';
 import { IdeasLane } from './TaskBoardIdeasLane';
-import { TerminalsLane, boardTerminals } from './TaskBoardTerminals';
+import { TerminalsLane, boardDocs, boardTerminals } from './TaskBoardTerminals';
 import { forgetWorkingHolds } from './task-board-hold';
 import { boardQuery, setBoardQuery } from './BoardSearch';
 import { useCardMotion } from './task-board-motion';
@@ -45,13 +52,15 @@ import './task-board.css';
 
 function Lane(props: { lane: LaneData; tools?: JSX.Element }) {
   const headingId = () => `task-board-lane-${props.lane.id}`;
+  // Project chats waiting on the user join Needs you after its tasks.
+  const needs = () => props.lane.id === 'needs';
   return (
     <BoardLane
       class={`lane-${props.lane.id}`}
       aria-labelledby={headingId()}
       headingId={headingId()}
       title={props.lane.title}
-      count={props.lane.tasks.length}
+      count={props.lane.tasks.length + (needs() ? boardChatAsks(boardQuery()).length : 0)}
       tools={props.tools}
     >
       <For each={props.lane.tasks}>
@@ -64,6 +73,9 @@ function Lane(props: { lane: LaneData; tools?: JSX.Element }) {
           </>
         )}
       </For>
+      <Show when={needs()}>
+        <ProjectChatAskCards query={boardQuery()} />
+      </Show>
     </BoardLane>
   );
 }
@@ -207,6 +219,11 @@ function onBoardKeyDown(e: KeyboardEvent): void {
   if (!moveBoardFocus(move) && move === 'up') focusBoardFilter();
 }
 
+/** Whether the event comes from the Project chat panel, whose keys and focus are its own. */
+function fromChatPanel(e: Event): boolean {
+  return e.target instanceof Element && e.target.closest('.board-chat-sheet') !== null;
+}
+
 /** The board takes the keyboard when it opens and hands it to the active task when it closes. */
 function useBoardFocus(): void {
   // An empty board has no card to take the keyboard; its filter does instead.
@@ -234,15 +251,18 @@ function useBoardFocus(): void {
 
 /** The workspace's board view: running tasks, not planned work, in lanes by what they need. */
 export function TaskBoard() {
+  // The chat panel belongs to this visit: leaving the board closes it.
+  onCleanup(closeBoardChat);
   const tasks = createMemo(() => boardTasks(boardQuery()));
   const lanes = createMemo(() => boardLanes(tasks()));
   const terminals = createMemo(() => boardTerminals(boardQuery()));
+  const docs = createMemo(() => boardDocs(boardQuery()));
   let lanesEl: HTMLDivElement | undefined;
-  // Ideas and terminals share the motion: adding or removing one, or showing
+  // Ideas, terminals and docs share the motion: adding or removing one, or showing
   // their lane, fades cards in and out and glides the lanes beside them.
   useCardMotion(
     () => lanesEl,
-    () => [lanes(), terminals(), ideasLaneShown() && boardIdeas(boardQuery())],
+    () => [lanes(), terminals(), docs(), ideasLaneShown() && boardIdeas(boardQuery())],
   );
   onCleanup(useBoardClock());
   onCleanup(forgetWorkingHolds);
@@ -255,8 +275,10 @@ export function TaskBoard() {
     <section
       class="task-board"
       aria-labelledby="task-board-title"
-      onKeyDown={onBoardKeyDown}
-      onFocusIn={claimBoardFocus}
+      onKeyDown={(e) => {
+        if (!fromChatPanel(e)) onBoardKeyDown(e);
+      }}
+      onFocusIn={(e) => (fromChatPanel(e) ? dropBoardFocus() : claimBoardFocus())}
       onFocusOut={releaseBoardFocus}
     >
       {/* The title bar's tabs name the page; see TaskBoardControls. */}
@@ -264,10 +286,11 @@ export function TaskBoard() {
         Running tasks
       </h2>
       <div class="task-board-lanes" ref={lanesEl}>
-        <Show when={tasks().length === 0}>
+        <Show when={tasks().length === 0 && !boardHasProjectChatCards(boardQuery())}>
           <BoardEmpty />
         </Show>
         <IdeasLane query={boardQuery()} />
+        <ProposedLane />
         {/* Index, not For: lanes are rebuilt on every change but keep their place,
             so a lane's cards and the snoozed rail's open state survive updates. */}
         <Index each={lanes()}>
@@ -275,15 +298,17 @@ export function TaskBoard() {
             <Show
               when={lane().id === 'snoozed'}
               fallback={
-                // Ready to merge only matters to projects with pull requests, so it
-                // appears with its first card instead of taking width from everyone.
-                <Show when={lane().id !== 'ready' || lane().tasks.length > 0}>
+                // Ready to merge and Done fill only once something has passed review or CI
+                // or merged, so they appear with their first card instead of taking width.
+                <Show
+                  when={(lane().id !== 'ready' && lane().id !== 'done') || lane().tasks.length > 0}
+                >
                   <Lane lane={lane()} />
                 </Show>
               }
             >
-              {/* Terminals sit past the task lanes, with the snoozed rail kept at the edge. */}
-              <TerminalsLane terminals={terminals()} />
+              {/* Terminals and docs sit past the task lanes, with the snoozed rail kept at the edge. */}
+              <TerminalsLane terminals={terminals()} docs={docs()} />
               <Show when={lane().tasks.length > 0}>
                 <SnoozedLane lane={lane()} />
               </Show>
@@ -291,12 +316,13 @@ export function TaskBoard() {
           )}
         </Index>
       </div>
+      <BoardChatPanel />
       <FeatureHint
         id="board-lanes"
         when={tasks().length > 0}
         anchor={() =>
           lanesEl?.querySelector<HTMLElement>(
-            '.task-board-lane:not(.lane-ideas) .task-board-lane-title',
+            '.task-board-lane:not(.lane-ideas):not(.lane-proposed) .task-board-lane-title',
           ) ?? undefined
         }
         title="Tasks sort themselves by what they need"
@@ -304,8 +330,8 @@ export function TaskBoard() {
         A card moves on its own: to Needs you when its agent asks something, fails or is ready for
         review, to Working while it runs, to Stopped when it is idle, and to In pull request once it
         has one. A pull request with failing checks, conflicts or requested changes comes back to
-        Needs you; one that can merge moves to Ready to merge. Click a card to open the task beside
-        the board.
+        Needs you; one that can merge moves to Ready to merge, as does finished work whose review
+        and checks passed on its latest commit. Click a card to open the task beside the board.
       </FeatureHint>
     </section>
   );

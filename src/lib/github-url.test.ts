@@ -20,6 +20,12 @@ describe('enterprise PR URLs', () => {
     ).toBe('https://code.acme.test/o/r/pull/42');
   });
 
+  it.each(['.', ',', ':', '!?'])('leaves out a %s that ends the sentence', (end) => {
+    expect(extractGitHubUrl(`Fix https://github.com/o/r/issues/42${end} Thanks`)).toBe(
+      'https://github.com/o/r/issues/42',
+    );
+  });
+
   it.each([
     'https://example.com/docs/page',
     'https://code.acme.test/o/r/pull/no',

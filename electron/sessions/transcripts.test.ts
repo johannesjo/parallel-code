@@ -21,6 +21,17 @@ describe('claudeProjectSlug', () => {
   it('leaves a plain project path with single dashes', () => {
     expect(claudeProjectSlug('/home/u/www/marketing')).toBe('-home-u-www-marketing');
   });
+
+  // Expected values come from the Agent SDK's own functions.
+  it('turns every other character into a dash, spaces and underscores too', () => {
+    expect(claudeProjectSlug('/Users/me/My Projects/app_v2')).toBe('-Users-me-My-Projects-app-v2');
+    expect(claudeProjectSlug('C:\\Users\\me\\proj')).toBe('C--Users-me-proj');
+  });
+
+  it('cuts a long name and ends it in a hash of the whole path', () => {
+    const cwd = `/home/u/${'deeply_nested/'.repeat(16)}repo`;
+    expect(claudeProjectSlug(cwd)).toBe(`-home-u-${'deeply-nested-'.repeat(13)}deeply-nes-r9cqk3`);
+  });
 });
 
 describe('parseClaudeTranscript', () => {
@@ -196,6 +207,15 @@ describe('parseCodexTranscript', () => {
     ]);
     expect(record?.title).toBe('only ask');
     expect(record?.lastPrompt).toBeUndefined();
+  });
+
+  // One-shot `codex exec` runs, such as the app's Ask about code, are not
+  // conversations to resume; Codex's own picker hides them too.
+  it('skips non-interactive exec sessions', () => {
+    const exec = { ...meta, payload: { ...meta.payload, source: 'exec' } };
+    expect(parseCodexTranscript([exec])).toBeNull();
+    const cli = { ...meta, payload: { ...meta.payload, source: 'cli' } };
+    expect(parseCodexTranscript([cli])?.id).toBe(CODEX_ID);
   });
 
   it('returns null without session_meta', () => {

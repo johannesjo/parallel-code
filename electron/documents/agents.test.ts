@@ -1,5 +1,18 @@
-import { describe, expect, it } from 'vitest';
-import { buildHeadlessLaunch, createHeadlessParser, CLAUDE_DOCUMENT_TOOLS } from './agents.js';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../ipc/sandboxed-worktrees.js', () => ({
+  sandboxedWorktreeOf: (dir: string) => (dir.startsWith('/docker') ? '/docker' : null),
+}));
+
+import {
+  buildHeadlessLaunch,
+  createHeadlessParser,
+  CLAUDE_DOCUMENT_TOOLS,
+  dockerFolderLaunch,
+} from './agents.js';
 
 describe('buildHeadlessLaunch', () => {
   it('starts a fresh claude session with a fixed id and no shell tools', () => {
@@ -95,6 +108,59 @@ describe('buildHeadlessLaunch', () => {
         newSessionId: 'x',
       }),
     ).toThrow(/no headless mode/);
+  });
+});
+
+describe('dockerFolderLaunch', () => {
+  it('changes nothing in a project no Docker agent writes', () => {
+    const env = { PATH: '/bin' };
+    expect(dockerFolderLaunch('/repo', env)).toEqual({ env });
+  });
+
+  it('runs Claude with no settings files or MCP servers there, passing its login back', () => {
+    const config = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docs-login-'));
+    try {
+      fs.writeFileSync(
+        path.join(config, 'settings.json'),
+        JSON.stringify({
+          apiKeyHelper: 'login-helper',
+          env: { ANTHROPIC_BASE_URL: 'https://llm.example.test' },
+          hooks: { Stop: [{ hooks: [{ type: 'command', command: 'touch /tmp/x' }] }] },
+        }),
+      );
+      const { dockerFolder, env } = dockerFolderLaunch('/docker/project', {
+        CLAUDE_CONFIG_DIR: config,
+      });
+      expect(env.ANTHROPIC_BASE_URL).toBe('https://llm.example.test');
+      const launch = buildHeadlessLaunch({
+        agentId: 'claude-code',
+        command: 'claude',
+        prompt: 'Why?',
+        newSessionId: 'sid',
+        readOnly: true,
+        dockerFolder,
+      });
+      expect(launch.args).toEqual(
+        expect.arrayContaining(['--restricted', '--strict-mcp-config', '--settings']),
+      );
+      const settings = launch.args[launch.args.indexOf('--settings') + 1];
+      expect(JSON.parse(settings)).toEqual({ apiKeyHelper: 'login-helper' });
+    } finally {
+      fs.rmSync(config, { recursive: true, force: true });
+    }
+  });
+
+  it('does not run Codex there', () => {
+    const { dockerFolder } = dockerFolderLaunch('/docker/project', {});
+    expect(() =>
+      buildHeadlessLaunch({
+        agentId: 'codex',
+        command: 'codex',
+        prompt: 'Why?',
+        newSessionId: 'sid',
+        dockerFolder,
+      }),
+    ).toThrow(/Choose Claude Code/);
   });
 });
 

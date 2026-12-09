@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { AgentDetail } from './AgentDetail';
-import { fetchMergeReadiness, fetchNotes, fetchTaskDiff, mergeTask, closeTask } from './api';
+import type { FinishStep } from './TaskActionsDialog';
+import {
+  fetchMergeReadiness,
+  fetchNotes,
+  fetchTaskDiff,
+  mergeTask,
+  closeTask,
+  sendProjectChatMessage,
+} from './api';
 import { agents, scrollAgent, sendInput } from './ws';
 import type { RemoteAgent } from '../../electron/remote/protocol';
 
@@ -141,6 +149,7 @@ vi.mock('./api', () => ({
   closeTask: vi.fn().mockResolvedValue(undefined),
   fetchFixCiPrompt: vi.fn().mockResolvedValue('CI failed on pull request #7.'),
   sendFixCiPrompt: vi.fn(),
+  sendProjectChatMessage: vi.fn(),
   ApiError: class extends Error {},
 }));
 
@@ -187,7 +196,7 @@ afterEach(() => {
   host.remove();
   vi.restoreAllMocks();
 });
-function mount(agentId = 'a1', onBack: () => void = () => {}) {
+function mount(agentId = 'a1', onBack: () => void = () => {}, startOnFinish?: FinishStep) {
   dispose = render(
     () => (
       <AgentDetail
@@ -196,6 +205,7 @@ function mount(agentId = 'a1', onBack: () => void = () => {}) {
         onBack={onBack}
         onNeedsPairing={() => {}}
         onNextTask={onNextTask}
+        takeStartOnFinish={() => startOnFinish}
       />
     ),
     host,
@@ -224,6 +234,11 @@ function dialogButton(label: string) {
   ].find((b) => b.textContent === label);
   if (!button) throw new Error(`Missing dialog button: ${label}`);
   return button;
+}
+function headerFinish() {
+  return [...host.querySelectorAll<HTMLButtonElement>('.mobile-task-header button')].find(
+    (b) => b.textContent?.trim() === 'Finish',
+  );
 }
 async function openMergeDialog() {
   host.querySelector<HTMLButtonElement>('.mobile-diff-actions')?.click();
@@ -582,12 +597,22 @@ describe('phone terminal viewport', () => {
     expect(host.querySelector('.mobile-tabs [aria-label="Larger terminal text"]')).not.toBeNull();
     expect(
       [...host.querySelectorAll('.mobile-keys button')].map((button) => button.textContent),
-    ).toEqual(['Enter', '/', 'Tab', '↑', '↓', 'Esc', 'Ctrl+C']);
+    ).toEqual(['Enter', '/', 'Tab', '⇧Tab', '↑', '↓', 'Esc', 'Ctrl+C', '←', '→']);
     click('Enter');
     expect(sendInput).toHaveBeenCalledWith('a1', '\r');
     await vi.waitFor(() => expect(composer().disabled).toBe(false));
     click('/');
     expect(sendInput).toHaveBeenCalledWith('a1', '/');
+    await vi.waitFor(() => expect(composer().disabled).toBe(false));
+    // Agents such as Claude Code switch modes on Shift+Tab, which xterm sends as CSI Z.
+    click('⇧Tab');
+    expect(sendInput).toHaveBeenCalledWith('a1', '\x1b[Z');
+    await vi.waitFor(() => expect(composer().disabled).toBe(false));
+    host.querySelector<HTMLButtonElement>('.mobile-keys [aria-label="Arrow left"]')?.click();
+    expect(sendInput).toHaveBeenCalledWith('a1', '\x1b[D');
+    await vi.waitFor(() => expect(composer().disabled).toBe(false));
+    host.querySelector<HTMLButtonElement>('.mobile-keys [aria-label="Arrow right"]')?.click();
+    expect(sendInput).toHaveBeenCalledWith('a1', '\x1b[C');
     await vi.waitFor(() => expect(composer().disabled).toBe(false));
     click('Notes');
     expect(host.querySelector('[aria-label="Smaller terminal text"]')).toBeNull();
@@ -712,11 +737,9 @@ describe('phone terminal viewport', () => {
     mount('a1', back);
     await openTab('Diff');
     await openMergeDialog();
-    // First tap opens the confirm step; the option checkboxes live there.
-    dialogButton('Merge').click();
-    await vi.waitFor(() =>
-      expect(host.querySelectorAll('.mobile-dialog-option input').length).toBe(2),
-    );
+    // The options sit beside Merge, so one tap merges with them.
+    await vi.waitFor(() => expect(dialogButton('Merge').disabled).toBe(false));
+    expect(mergeTask).not.toHaveBeenCalled();
     for (const box of host.querySelectorAll<HTMLInputElement>('.mobile-dialog-option input')) {
       box.checked = true;
       box.dispatchEvent(new Event('change', { bubbles: true }));
@@ -734,7 +757,7 @@ describe('phone terminal viewport', () => {
     mount();
     await openTab('Diff');
     await openMergeDialog();
-    dialogButton('Merge').click();
+    await vi.waitFor(() => expect(dialogButton('Merge').disabled).toBe(false));
     dialogButton('Merge').click();
     await vi.waitFor(() => expect(host.textContent).toContain('Only worktree tasks can be merged'));
     expect(host.querySelector('.mobile-dialog')).not.toBeNull();
@@ -744,7 +767,7 @@ describe('phone terminal viewport', () => {
     mount();
     await openTab('Diff');
     await openMergeDialog();
-    dialogButton('Close').click();
+    dialogButton('Close task…').click();
     await vi.waitFor(() => expect(host.textContent).toContain('Close task'));
     // The first Close only opens the confirmation; nothing is destroyed yet.
     expect(closeTask).not.toHaveBeenCalled();
@@ -759,7 +782,7 @@ describe('phone terminal viewport', () => {
     mount();
     await openTab('Diff');
     await openMergeDialog();
-    dialogButton('Close').click();
+    dialogButton('Close task…').click();
     await vi.waitFor(() => expect(host.textContent).toContain('Close task'));
     dialogButton('Close task').click();
     // The desktop refused; each reason is listed above the force option.
@@ -783,7 +806,7 @@ describe('phone terminal viewport', () => {
     mount();
     await openTab('Diff');
     await openMergeDialog();
-    dialogButton('Close').click();
+    dialogButton('Close task…').click();
     await vi.waitFor(() => expect(host.textContent).toContain(copy));
     expect(host.textContent).not.toContain('stays on the branch');
   });
@@ -795,7 +818,7 @@ describe('phone terminal viewport', () => {
     mount();
     await openTab('Diff');
     await openMergeDialog();
-    dialogButton('Close').click();
+    dialogButton('Close task…').click();
     await vi.waitFor(() => expect(host.textContent).toContain('Close task'));
     dialogButton('Close task').click();
     await vi.waitFor(() => expect(host.textContent).toContain('uncommitted changes'));
@@ -809,6 +832,32 @@ describe('phone terminal viewport', () => {
     await vi.waitFor(() => expect(closeTask).toHaveBeenLastCalledWith('t1', true));
   });
 
+  it('opens Finish from the task header on any tab', async () => {
+    mount();
+    expect(host.querySelector('.mobile-dialog')).toBeNull();
+    headerFinish()?.click();
+    await vi.waitFor(() =>
+      expect(host.querySelector('.mobile-dialog')?.getAttribute('aria-label')).toBe('Finish task'),
+    );
+  });
+
+  it('starts on Finish when a board card asked for it', async () => {
+    mount('a1', () => {}, 'finish');
+    await vi.waitFor(() => expect(host.textContent).toContain('Finish First task'));
+  });
+
+  it("starts on the close confirmation for a Done card's Close, but only once", async () => {
+    mount('a1', () => {}, 'close');
+    await vi.waitFor(() => expect(host.textContent).toContain('Close First task?'));
+    dialogButton('Cancel').click();
+    await vi.waitFor(() => expect(host.textContent).toContain('Finish First task'));
+    dialogButton('Cancel').click();
+    await vi.waitFor(() => expect(host.querySelector('.mobile-dialog')).toBeNull());
+    headerFinish()?.click();
+    await vi.waitFor(() => expect(host.textContent).toContain('Finish First task'));
+    expect(closeTask).not.toHaveBeenCalled();
+  });
+
   it('hides merge and close for a view-only device', async () => {
     wsMocks.canControl = false;
     mount();
@@ -819,7 +868,7 @@ describe('phone terminal viewport', () => {
       (b) => b.textContent,
     );
     expect(labels).not.toContain('Merge');
-    expect(labels).not.toContain('Close');
+    expect(labels).not.toContain('Close task…');
   });
 
   it('scrolls the desktop grid before history and shields gestures from xterm', () => {
@@ -1224,5 +1273,93 @@ describe('failed PR checks', () => {
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Fix CI')).toBe(
       false,
     );
+  });
+});
+
+describe('Project chat', () => {
+  const chat: RemoteAgent = {
+    agentId: 'pty-chat',
+    taskId: 'kanban-agent-p1',
+    taskName: 'Project chat',
+    projectName: 'Acme',
+    status: 'running',
+    attention: 'idle',
+    exitCode: null,
+    lastLine: '',
+    projectChat: 'p1',
+  };
+  const waitingTask: RemoteAgent = {
+    agentId: 'a2',
+    taskId: 't2',
+    taskName: 'Second task',
+    status: 'running',
+    attention: 'needs_input',
+    exitCode: null,
+    lastLine: '',
+  };
+  function mountChat(agentId = 'pty-chat') {
+    dispose = render(
+      () => (
+        <AgentDetail
+          agentId={agentId}
+          taskName="Project chat"
+          projectChat="p1"
+          onBack={() => {}}
+          onNeedsPairing={() => {}}
+          onNextTask={onNextTask}
+          takeStartOnFinish={() => undefined}
+        />
+      ),
+      host,
+    );
+  }
+
+  it('hands messages to Project chat instead of typing them into its terminal', async () => {
+    vi.mocked(agents).mockReturnValue([chat, waitingTask]);
+    vi.mocked(sendProjectChatMessage).mockResolvedValueOnce({
+      status: 'waiting',
+      reason: 'Project chat is working.',
+    });
+    mountChat();
+    // A task's own views and moves are left out.
+    expect(headerFinish()).toBeUndefined();
+    expect(host.querySelector('nav[aria-label="Task views"]')).toBeNull();
+    expect(host.querySelector('.mobile-next-task')?.textContent).toBe('Next task →');
+    expect(composer().placeholder).toBe('Message Project chat…');
+
+    // No shell mode: a typed bang is text.
+    type('!');
+    expect(host.querySelector('[aria-label="Shell command mode"]')).toBeNull();
+    type('First line\nSecond line');
+    expect(host.textContent).not.toContain('sends line breaks as spaces');
+    click('Send');
+    await vi.waitFor(() => expect(composer().value).toBe(''));
+    expect(sendProjectChatMessage).toHaveBeenCalledWith('p1', 'First line\nSecond line');
+    expect(sendInput).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Your message waits. Project chat is working.');
+    expect(host.textContent).toContain('Queued');
+    expect(localStorage.getItem('parallel-mobile:reply:project-chat:p1') ?? '').toBe('');
+
+    // Typing again clears the note; a message it takes now just says Sent.
+    vi.mocked(sendProjectChatMessage).mockResolvedValueOnce({ status: 'sending' });
+    type('Thanks');
+    expect(host.textContent).not.toContain('Your message waits.');
+    click('Send');
+    await vi.waitFor(() => expect(host.textContent).toContain('Sent to Project chat'));
+
+    // Keys still reach its terminal, to answer what it asks.
+    click('Enter');
+    expect(sendInput).toHaveBeenCalledWith('pty-chat', '\r');
+  });
+
+  it('says when Project chat is not running, keeps the keys off and the draft for later', () => {
+    localStorage.setItem('parallel-mobile:reply:project-chat:p1', 'Saved for later');
+    vi.mocked(agents).mockReturnValue([
+      { ...chat, agentId: 'project-chat:kanban-agent-p1', status: 'exited' },
+    ]);
+    mountChat('project-chat:kanban-agent-p1');
+    expect(host.textContent).toContain('Project chat is not running');
+    expect(composer().value).toBe('Saved for later');
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Enter"]')?.disabled).toBe(true);
   });
 });

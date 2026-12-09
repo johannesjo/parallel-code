@@ -2,10 +2,11 @@ import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../store/types';
 
-const { mockStage, mockNotify, mockPrChecks } = vi.hoisted(() => ({
+const { mockStage, mockNotify, mockPrChecks, gitStatus } = vi.hoisted(() => ({
   mockStage: vi.fn(),
   mockNotify: vi.fn(),
   mockPrChecks: vi.fn(),
+  gitStatus: { byTask: {} as Record<string, unknown> },
 }));
 
 const failingChecks = {
@@ -18,7 +19,12 @@ const failingChecks = {
 };
 
 vi.mock('../store/store', () => ({
-  store: { editorCommand: null },
+  store: {
+    editorCommand: null,
+    get taskGitStatus() {
+      return gitStatus.byTask;
+    },
+  },
   getProject: vi.fn(() => undefined),
   showNotification: mockNotify,
   getPrChecks: mockPrChecks,
@@ -48,6 +54,7 @@ afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
   vi.clearAllMocks();
+  gitStatus.byTask = {};
 });
 
 function findButton(text: string): HTMLButtonElement | undefined {
@@ -107,7 +114,13 @@ describe('TaskBranchInfoBar Fix CI', () => {
 });
 
 describe('TaskBranchInfoBar Merge', () => {
-  const greenChecks = { ...failingChecks, overall: 'success', failing: 0 };
+  const greenChecks = {
+    ...failingChecks,
+    overall: 'success',
+    failing: 0,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+  };
 
   function renderBar(checks: object, onFinish?: () => void): void {
     mockPrChecks.mockReturnValue(checks);
@@ -160,5 +173,44 @@ describe('TaskBranchInfoBar Source link', () => {
     const source = document.querySelector<HTMLButtonElement>('button.task-branch-source');
     expect(source).not.toBeNull();
     expect(source?.getAttribute('style')).not.toContain('--accent');
+  });
+});
+
+describe('TaskBranchInfoBar origin state', () => {
+  const status = {
+    has_committed_changes: true,
+    has_uncommitted_changes: false,
+    current_branch: 'task/fix-ci',
+    base_branch: 'main',
+  };
+  function originLabel(): HTMLElement | null {
+    mockPrChecks.mockReturnValue(null);
+    dispose = render(
+      () => <TaskBranchInfoBar task={task} onEditProject={vi.fn()} />,
+      document.body,
+    );
+    return document.querySelector<HTMLElement>('.task-branch-origin');
+  }
+
+  it('flags commits origin does not have yet', () => {
+    gitStatus.byTask[task.id] = {
+      ...status,
+      remote: 'differs',
+      remote_divergence: { ahead: 2, behind: 0 },
+    };
+    const label = originLabel();
+    expect(label?.textContent).toBe('↑2 unpushed');
+    expect(label?.getAttribute('style')).toContain('--warning');
+  });
+
+  it('confirms a pushed branch without a warning', () => {
+    gitStatus.byTask[task.id] = { ...status, remote: 'pushed' };
+    const label = originLabel();
+    expect(label?.textContent).toBe('✓ pushed');
+    expect(label?.getAttribute('style')).not.toContain('--warning');
+  });
+
+  it('shows nothing before the git status is read', () => {
+    expect(originLabel()).toBeNull();
   });
 });

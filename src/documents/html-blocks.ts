@@ -254,16 +254,209 @@ const GLOBAL_AT_RULES = ['@font-face', '@keyframes', '@-webkit-keyframes'];
  * belongs here with the rest: a page keeps its custom properties there, and
  * dropped they take every colour and size defined with them along.
  */
-const ROOT_SELECTOR_RE = /(^|[\s,>+~{};])(?::root|html|body)(?=[\s,>+~{.#[:]|$)/g;
+const ROOT_SELECTOR_RE = /(^|[\s,>+~{};])(?::root|html|body)(?=[\s,>+~{.#[:/]|$)/g;
 
-/** Index just past the `}` closing the block that starts at `from`. */
-function blockEnd(css: string, from: number): number {
-  let depth = 0;
-  for (let i = from; i < css.length; i++) {
-    if (css[i] === '{') depth++;
-    else if (css[i] === '}' && --depth === 0) return i + 1;
+/** CSS "ident code point": a letter, digit, `_`, `-` or anything past ASCII. */
+const NAME_CHAR_RE = /[\w\-\u0080-￿]/;
+/** CSS "ident-start code point": a letter, `_` or anything past ASCII. */
+const NAME_START_RE = /[a-zA-Z_\u0080-￿]/;
+const DIGIT_RE = /[0-9]/;
+const HEX_DIGIT_RE = /[0-9a-fA-F]/;
+const WHITESPACE_RE = /[ \t\n]/;
+/** Beside these a space adds nothing: a space already, or what separates selectors and blocks. */
+const SPACE_BEFORE_RE = /[\s{};,>+~(]/;
+const SPACE_AFTER_RE = /[\s{};,>+~)]/;
+
+const isNameChar = (c: string | undefined) => c !== undefined && NAME_CHAR_RE.test(c);
+const isDigit = (c: string | undefined) => c !== undefined && DIGIT_RE.test(c);
+
+/**
+ * Index just past the escape whose backslash is at `i`: the character after
+ * it, or up to six hex digits and one whitespace character after them, which
+ * may be a newline.
+ */
+function escapeEnd(css: string, i: number): number {
+  let j = i + 1;
+  if (!HEX_DIGIT_RE.test(css[j] ?? '')) return Math.min(j + 1, css.length);
+  for (let digits = 0; digits < 6 && HEX_DIGIT_RE.test(css[j] ?? ''); digits++) j++;
+  return WHITESPACE_RE.test(css[j] ?? '') ? j + 1 : j;
+}
+
+/** A backslash that escapes what follows: anything but a newline or the end. */
+function isEscape(css: string, i: number): boolean {
+  return css[i] === '\\' && i + 1 < css.length && css[i + 1] !== '\n';
+}
+
+/** CSS "would start an ident sequence". */
+function startsIdent(css: string, i: number): boolean {
+  const c = css[i];
+  if (c === '-') {
+    const next = css[i + 1];
+    return next === '-' || (next !== undefined && NAME_START_RE.test(next)) || isEscape(css, i + 1);
   }
-  return css.length;
+  return (c !== undefined && NAME_START_RE.test(c)) || isEscape(css, i);
+}
+
+/** CSS "would start a number". */
+function startsNumber(css: string, i: number): boolean {
+  const c = css[i];
+  if (c === '+' || c === '-')
+    return isDigit(css[i + 1]) || (css[i + 1] === '.' && isDigit(css[i + 2]));
+  return c === '.' ? isDigit(css[i + 1]) : isDigit(c);
+}
+
+/** Index just past a number's sign, digits, fraction and exponent. */
+function numberEnd(css: string, i: number): number {
+  let j = css[i] === '+' || css[i] === '-' ? i + 1 : i;
+  while (isDigit(css[j])) j++;
+  if (css[j] === '.' && isDigit(css[j + 1])) for (j++; isDigit(css[j]); ) j++;
+  if (css[j] === 'e' || css[j] === 'E') {
+    const sign = css[j + 1] === '+' || css[j + 1] === '-' ? 1 : 0;
+    if (isDigit(css[j + 1 + sign])) for (j += 1 + sign; isDigit(css[j]); ) j++;
+  }
+  return j;
+}
+
+/** An ident sequence starting at `i`: where it ends, and its value with escapes resolved. */
+function readIdent(css: string, i: number): { end: number; value: string } {
+  let value = '';
+  let j = i;
+  for (;;) {
+    if (isNameChar(css[j])) {
+      value += css[j++];
+    } else if (isEscape(css, j)) {
+      j++;
+      if (HEX_DIGIT_RE.test(css[j])) {
+        let hex = '';
+        while (hex.length < 6 && j < css.length && HEX_DIGIT_RE.test(css[j])) hex += css[j++];
+        if (j < css.length && WHITESPACE_RE.test(css[j])) j++;
+        const code = parseInt(hex, 16);
+        const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+        value += valid ? String.fromCodePoint(code) : '�';
+      } else {
+        value += css[j++];
+      }
+    } else {
+      return { end: j, value };
+    }
+  }
+}
+
+/**
+ * `css` without its comments, and a mask of that text at the same length in
+ * which every string, escape and unquoted `url(...)` is blanked. The braces
+ * left in the mask are the ones the browser reads as blocks: the `{` of
+ * `content: "{"`, of `a\{` or of `url({)` opens nothing, and counted as if it
+ * did, it would let the browser close the `@scope` wrapper early.
+ *
+ * So the tokens are formed as the browser forms them. Newlines are first
+ * normalized the way it does (a form feed is one too, and ends a string), and
+ * a hex escape in a string takes the whitespace after it, even the newline
+ * that would otherwise end the string. A comment becomes a space where one
+ * already stands beside it, or a separator does, and an empty comment
+ * elsewhere: either keeps the tokens on either side apart as the comment did,
+ * where deleting it would join `url` and `(` into a `url(` the browser never
+ * saw, and a space would join `.a` and `.b` as descendants. `url(` counts only
+ * as a whole identifier,
+ * which may be written with escapes (`u\rl(`, `\75 rl(`), and never as the
+ * unit of a number (`1url(`), a hash or an at-keyword.
+ */
+function maskCssLiterals(source: string): { text: string; mask: string } {
+  const css = source.replace(/\r\n?|\f/g, '\n').replace(/\0/g, '�');
+  let text = '';
+  let mask = '';
+  /** A string or url: its text kept, all of it blanked in the mask. */
+  const literal = (from: number, to: number): number => {
+    const end = Math.min(to, css.length);
+    text += css.slice(from, end);
+    mask += ' '.repeat(end - from);
+    return end;
+  };
+  /** An identifier, number, hash or at-keyword: an escaped brace or `;` in it is blanked. */
+  const word = (from: number, to: number): number => {
+    const chunk = css.slice(from, to);
+    text += chunk;
+    mask += chunk.replace(/[{};]/g, ' ');
+    return to;
+  };
+  for (let i = 0; i < css.length; ) {
+    const c = css[i];
+    if (c === '/' && css[i + 1] === '*') {
+      const close = css.indexOf('*/', i + 2);
+      i = close < 0 ? css.length : close + 2;
+      const before = text[text.length - 1];
+      const after = css[i];
+      const gap =
+        before === undefined ||
+        after === undefined ||
+        SPACE_BEFORE_RE.test(before) ||
+        SPACE_AFTER_RE.test(after)
+          ? ' '
+          : '/**/';
+      text += gap;
+      mask += ' '.repeat(gap.length);
+    } else if (c === '"' || c === "'") {
+      // A string ends at its quote, or unclosed at the end of the line.
+      let j = i + 1;
+      while (j < css.length && css[j] !== c && css[j] !== '\n')
+        j = css[j] === '\\' ? escapeEnd(css, j) : j + 1;
+      i = literal(i, css[j] === c ? j + 1 : j);
+    } else if (css.startsWith('<!--', i) || css.startsWith('-->', i)) {
+      // HTML comment delimiters are tokens of their own, never part of a name.
+      i = word(i, i + (c === '<' ? 4 : 3));
+    } else if (startsNumber(css, i)) {
+      const end = numberEnd(css, i);
+      i = word(i, startsIdent(css, end) ? readIdent(css, end).end : end);
+    } else if ((c === '@' || c === '#') && (isNameChar(css[i + 1]) || isEscape(css, i + 1))) {
+      i = word(i, readIdent(css, i + 1).end);
+    } else if (startsIdent(css, i)) {
+      const ident = readIdent(css, i);
+      if (
+        ident.value.toLowerCase() === 'url' &&
+        css[ident.end] === '(' &&
+        unquotedUrl(css, ident.end + 1)
+      ) {
+        // The url runs to the first `)` not escaped, however malformed.
+        let j = ident.end + 1;
+        while (j < css.length && css[j] !== ')') j += css[j] === '\\' ? 2 : 1;
+        i = literal(i, j + 1);
+      } else {
+        i = word(i, ident.end);
+      }
+    } else {
+      text += c;
+      mask += c;
+      i++;
+    }
+  }
+  return { text, mask };
+}
+
+/** Whether a `url(` whose argument starts at `i` takes it unquoted, as a url token. */
+function unquotedUrl(css: string, i: number): boolean {
+  let j = i;
+  while (j < css.length && WHITESPACE_RE.test(css[j])) j++;
+  return css[j] !== '"' && css[j] !== "'";
+}
+
+/**
+ * Where the at-rule starting at `from` ends, read in the mask as the browser
+ * reads it, and what it needs to be whole on its own. It ends at a `;` before
+ * any block, or just past the `}` closing its block. A `}` before either is
+ * one the rule cannot own: it ends the rule there, closed with a `;`. An
+ * unclosed block gets its closing braces, so the rule never swallows what
+ * follows it.
+ */
+function atRuleEnd(mask: string, from: number): { end: number; close: string } {
+  let depth = 0;
+  for (let i = from; i < mask.length; i++) {
+    const c = mask[i];
+    if (depth === 0 && c === ';') return { end: i + 1, close: '' };
+    if (depth === 0 && c === '}') return { end: i, close: ';' };
+    if (c === '{') depth++;
+    else if (c === '}' && --depth === 0) return { end: i + 1, close: '' };
+  }
+  return { end: mask.length, close: depth > 0 ? '}'.repeat(depth) : ';' };
 }
 
 /**
@@ -273,23 +466,30 @@ function blockEnd(css: string, from: number): number {
  * rule after it would apply to the whole app. Unmatched closers are dropped
  * and unclosed blocks are closed here instead.
  */
-function splitGlobalAtRules(css: string): { hoisted: string; rest: string } {
+function splitGlobalAtRules(sheet: string): { hoisted: string; rest: string } {
+  const { text: css, mask } = maskCssLiterals(sheet);
   const hoisted: string[] = [];
   const kept: string[] = [];
   let depth = 0;
   let from = 0;
   for (let i = 0; i < css.length; ) {
-    const rule = depth === 0 ? GLOBAL_AT_RULES.find((r) => css.startsWith(r, i)) : undefined;
+    const rule =
+      depth === 0
+        ? GLOBAL_AT_RULES.find(
+            (r) =>
+              mask.slice(i, i + r.length).toLowerCase() === r && !isNameChar(mask[i + r.length]),
+          )
+        : undefined;
     if (rule) {
-      const end = blockEnd(css, i);
+      const { end, close } = atRuleEnd(mask, i);
       kept.push(css.slice(from, i));
-      hoisted.push(css.slice(i, end));
+      hoisted.push(css.slice(i, end) + close);
       i = end;
       from = end;
       continue;
     }
-    if (css[i] === '{') depth++;
-    else if (css[i] === '}') {
+    if (mask[i] === '{') depth++;
+    else if (mask[i] === '}') {
       if (depth === 0) {
         kept.push(css.slice(from, i));
         from = i + 1;
@@ -305,7 +505,8 @@ function splitGlobalAtRules(css: string): { hoisted: string; rest: string } {
  * The app's own elements inside a page (markers, bubbles, § buttons, the block
  * toolbar) stay out of its CSS.
  */
-export const PAGE_SCOPE_LIMIT = '.docws-marker-anchor, .docws-section-btn, .docws-block-actions';
+export const PAGE_SCOPE_LIMIT =
+  '.docws-marker-anchor, .docws-section-btn, .docws-passage-btn, .docws-block-actions';
 /**
  * The app resets every element's margin, padding, box model and scrollbars; a
  * page starts from the browser's defaults instead. The scope root stands in
@@ -384,8 +585,13 @@ function resolveRemLengths(css: string): string {
  * strings or attribute values would be rewritten too.
  */
 export function scopePageCss(css: string, scope: string): string {
-  const cleaned = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import\b[^;]*;/g, '');
-  const { hoisted, rest } = splitGlobalAtRules(resolveRemLengths(cleaned));
-  const scoped = widenUniversalSelectors(rest).replace(ROOT_SELECTOR_RE, '$1:scope');
-  return `${hoisted}\n@scope (${scope}) to (${PAGE_SCOPE_LIMIT}) {\n${BROWSER_DEFAULTS}\n${scoped}\n}`;
+  const cleaned = maskCssLiterals(css).text.replace(/@import\b[^;]*;/g, '');
+  const split = splitGlobalAtRules(resolveRemLengths(cleaned));
+  const rewritten = widenUniversalSelectors(split.rest).replace(ROOT_SELECTOR_RE, '$1:scope');
+  // The rewrites read raw text, so a selector they copy can carry a quote or
+  // bracket that moves where a string ends: balance again what they produced,
+  // since that is the text the browser reads.
+  const balanced = splitGlobalAtRules(rewritten);
+  const hoisted = [split.hoisted, balanced.hoisted].filter(Boolean).join('\n');
+  return `${hoisted}\n@scope (${scope}) to (${PAGE_SCOPE_LIMIT}) {\n${BROWSER_DEFAULTS}\n${balanced.rest}\n}`;
 }

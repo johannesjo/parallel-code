@@ -61,3 +61,38 @@ it('returns focus to the + button when the canvas menu closes from the keyboard'
   expect(document.querySelector('[role="menu"]')).toBeNull();
   expect(document.activeElement).toBe(plus);
 });
+
+it('closes a tab from its close button without activating it first', () => {
+  const tabs = [
+    { kind: 'markdown' as const, path: 'a.md' },
+    { kind: 'markdown' as const, path: 'b.md' },
+  ];
+  const onActivate = vi.fn();
+  dispose = render(
+    () => (
+      <CanvasTabStrip
+        tabs={tabs}
+        active={canvasTabKey(tabs[0])}
+        dirty={{}}
+        onActivate={onActivate}
+        onClose={vi.fn()}
+        onAdd={vi.fn()}
+        onCloseAll={vi.fn()}
+        fullscreen={false}
+        onEnterFullscreen={vi.fn()}
+        onExitFullscreen={vi.fn()}
+        onOpenInDefaultEditor={vi.fn()}
+        onEditAsDocument={vi.fn()}
+      />
+    ),
+    document.body,
+  );
+  const close = document.querySelector<HTMLButtonElement>('[aria-label="Close b.md"]');
+  for (const key of ['Enter', ' '])
+    close?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  expect(onActivate).not.toHaveBeenCalled();
+
+  const tab = close?.closest<HTMLElement>('[role="tab"]');
+  tab?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  expect(onActivate).toHaveBeenCalledExactlyOnceWith(canvasTabKey(tabs[1]));
+});

@@ -115,6 +115,8 @@ it('gives chat a separate canvas token and config and removes both on close', as
       'task',
       expect.not.stringMatching(/^terminal-agent$/),
       expect.any(Function),
+      // A task without delegation keeps the canvas-only tools in Chat, as in its terminal.
+      undefined,
     );
     expect(resource?.args[0]).toBe('--mcp-config');
     const configPath = resource?.args[1] ?? '';
@@ -716,6 +718,28 @@ it('keeps a manually started transport when the last canvas agent exits', async 
   expect(await handlers.get(IPC.GetRemoteStatus)?.(undefined, {})).toMatchObject({ enabled: true });
 });
 
+it('passes the tasks the desktop reports as suspended on to the phone server', async () => {
+  vi.spyOn(fs, 'accessSync').mockImplementationOnce(() => {});
+  registerAllHandlers(testWindow());
+  const start = vi.spyOn(remote, 'startRemoteServer');
+  start.mockResolvedValueOnce(asHandle(mockServer({ platform: 'darwin' })));
+  await handlers.get(IPC.StartRemoteServer)?.(undefined, {});
+  const suspended = () => start.mock.calls[0][0].getSuspendedTaskIds?.();
+  const report = (contexts: Record<string, { suspended: unknown }>) =>
+    handlers.get(IPC.Remote_UpdateTaskStatus)?.(undefined, { statuses: {}, contexts });
+
+  await report({
+    waiting: { suspended: true },
+    started: { suspended: false },
+    odd: { suspended: 1 },
+  });
+  expect(suspended()).toEqual(['waiting']);
+
+  // Each report replaces the last, so a resumed task drops out.
+  await report({ waiting: { suspended: false } });
+  expect(suspended()).toEqual([]);
+});
+
 const onDarwin = async (run: () => Promise<void>) => {
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { value: 'darwin' });
@@ -876,10 +900,12 @@ it('blocks automatic renderer writes immediately when orchestration is disabled,
   );
   expect(writeToAgent).not.toHaveBeenCalled();
   write?.(undefined, { agentId: 'agent', data: 'Manual prompt' });
-  expect(writeToAgent).toHaveBeenCalledWith('agent', 'Manual prompt');
+  expect(writeToAgent).toHaveBeenCalledWith('agent', 'Manual prompt', false);
   enabled.mockReturnValue(true);
   write?.(undefined, { agentId: 'agent', data: 'Child update', automation: true });
-  expect(writeToAgent).toHaveBeenCalledWith('agent', 'Child update');
+  expect(writeToAgent).toHaveBeenCalledWith('agent', 'Child update', false);
+  write?.(undefined, { agentId: 'agent', data: 'CI update', stopOnQuestion: true });
+  expect(writeToAgent).toHaveBeenCalledWith('agent', 'CI update', true);
 });
 
 it('routes deletion of a parent with a pending first child through guarded close', async () => {

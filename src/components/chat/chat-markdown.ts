@@ -1,9 +1,8 @@
-import DOMPurify from 'dompurify';
 import { Marked, type RendererObject, type Tokens } from 'marked';
 import { createEffect, createSignal, onCleanup, untrack } from 'solid-js';
 import { renderMarkdownWithHighlighting } from '../../lib/marked-shiki';
 import { tableScrollRenderer } from '../../lib/marked-table';
-import { SANITIZE_UNTRUSTED } from '../../lib/sanitize';
+import { sanitizeUntrustedMarkdown } from '../../lib/sanitize';
 import { warn, errMessage } from '../../lib/log';
 
 /** Where a link to a worktree file points; the chat view routes these to the editor. */
@@ -16,7 +15,9 @@ function isLocalPath(url: string): boolean {
     !!url &&
     !url.startsWith('#') &&
     !url.startsWith('//') &&
-    (!/^[a-z][a-z0-9+.-]*:/i.test(url) || /^[^/:]+\.[^/:]+:\d+(?::\d+)?$/.test(url))
+    (/^[a-z]:[\\/](?![\\/])/i.test(url) ||
+      !/^[a-z][a-z0-9+.-]*:/i.test(url) ||
+      /^[^/:]+\.[^/:]+:\d+(?::\d+)?$/.test(url))
   );
 }
 
@@ -25,9 +26,9 @@ const SAFE_LINK = /^(?:https?:|mailto:|#)/i;
 const BREAK = /^<br\s*\/?>$/i;
 
 const chatRenderer: RendererObject = {
-  // Agent text is untrusted, and the sanitizer keeps `style`, `id` and `data-*`,
-  // enough to lay a fake control over the app. Raw HTML shows as the text it is;
-  // only a line break, common in tables, still breaks the line.
+  // Agent text is untrusted: even sanitized, its markup could pass for the app's
+  // own text or controls. Raw HTML shows as the text it is; only a line break,
+  // common in tables, still breaks the line.
   html(token: Tokens.HTML | Tokens.Tag) {
     const text = token.text.trim();
     if (BREAK.test(text)) return '<br>';
@@ -40,9 +41,9 @@ const chatRenderer: RendererObject = {
     // is shown as its text: no link beats trusting the sanitizer with `javascript:`.
     if (!isLocalPath(token.href))
       return SAFE_LINK.test(token.href) ? false : this.parser.parseInline(token.tokens);
-    const title = token.title ? ` title="${escapeAttr(token.title)}"` : '';
+    const title = escapeAttr(token.title || token.href);
     const href = `${FILE_LINK_PREFIX}${encodeURIComponent(token.href)}`;
-    return `<a href="${escapeAttr(href)}"${title}>${this.parser.parseInline(token.tokens)}</a>`;
+    return `<a href="${escapeAttr(href)}" title="${title}">${this.parser.parseInline(token.tokens)}</a>`;
   },
   image(token: Tokens.Image) {
     // An image loads as soon as it renders, so a remote one would send whatever its
@@ -84,7 +85,7 @@ const plain = new Marked({ renderer: { ...chatRenderer, ...tableScrollRenderer }
 
 /** Synchronous and unhighlighted: cheap enough to run on every streamed frame. */
 export function renderChatMarkdown(markdown: string): string {
-  return DOMPurify.sanitize(plain.parse(markdown, { async: false }), SANITIZE_UNTRUSTED);
+  return sanitizeUntrustedMarkdown(plain.parse(markdown, { async: false }));
 }
 
 /** Streamed text changes every animation frame; re-parsing a long message that

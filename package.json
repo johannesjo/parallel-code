@@ -1,6 +1,6 @@
 {
   "name": "parallel-code",
-  "version": "5.1.0",
+  "version": "6.0.1",
   "description": "",
   "author": {
     "name": "Johannes Millan",
@@ -26,15 +26,19 @@
     "test:security-rules": "node scripts/test-semgrep-filesystem-safety.mjs",
     "lint:secrets": "command -v gitleaks >/dev/null 2>&1 && gitleaks detect --config .gitleaks.toml || (echo 'gitleaks not installed (brew install gitleaks)' >&2; exit 1)",
     "format": "prettier --write .",
-    "format:check": "prettier --check . --cache",
+    "format:check": "prettier --check . --cache --cache-location node_modules/.cache/prettier/check-cache",
     "generate:android-looks": "node scripts/generate-android-looks.mjs",
     "check:android-looks": "node scripts/generate-android-looks.mjs --check",
+    "generate:android-icons": "node scripts/generate-android-project-icons.mjs",
+    "check:android-icons": "node scripts/generate-android-project-icons.mjs --check",
     "test": "npm run test:unit && npm run test:client",
     "test:unit": "vitest run",
     "test:client": "vitest run --config vitest.client.config.ts",
     "test:changed": "vitest run --changed && vitest run --config vitest.client.config.ts --changed",
+    "test:webgl-atlas": "RUN_WEBGL_ATLAS_TEST=1 vitest run scripts/xterm-webgl-atlas.test.mjs",
     "test:coordinator-pty": "RUN_COORDINATOR_PTY_TEST=1 vitest run electron/mcp/coordinator-real-pty.integration.test.ts",
     "test:coverage": "vitest run --coverage",
+    "bench:reliability": "npm run compile && npm run build:mcp && npm run build:frontend && playwright test --config scripts/bench/playwright.config.ts reliability.spec.ts",
     "showcase:capture": "npm run compile && npm run build:mcp && npm run build:frontend && npm run build:remote && playwright test --config scripts/showcase/playwright.config.ts",
     "test:ci": "vitest run --coverage && npm run test:client",
     "check:coordinator-log": "node scripts/check-coordinator-run.mjs",
@@ -61,28 +65,29 @@
     "@fontsource/sora": "^5.2.8",
     "@fontsource/space-grotesk": "^5.2.10",
     "@modelcontextprotocol/sdk": "^1.27.1",
-    "@xterm/addon-fit": "^0.12.0-beta.195",
-    "@xterm/addon-search": "^0.17.0-beta.195",
-    "@xterm/addon-serialize": "^0.15.0-beta.195",
-    "@xterm/addon-web-links": "^0.13.0-beta.195",
-    "@xterm/addon-webgl": "^0.20.0-beta.194",
-    "@xterm/headless": "^6.1.0-beta.195",
-    "@xterm/xterm": "^6.1.0-beta.195",
+    "@xterm/addon-fit": "^0.12.0-beta.333",
+    "@xterm/addon-search": "^0.17.0-beta.331",
+    "@xterm/addon-serialize": "^0.15.0-beta.331",
+    "@xterm/addon-webgl": "^0.20.0-beta.330",
+    "@xterm/headless": "^6.1.0-beta.335",
+    "@xterm/xterm": "^6.1.0-beta.337",
     "colord": "^2.9.4",
     "d3-hierarchy": "^3.1.2",
     "d3-selection": "^3.0.0",
     "d3-zoom": "^3.0.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "electron-updater": "^6.8.9",
     "marked": "^17.0.3",
     "mermaid": "^12.2.0",
     "node-pty": "^1.1.0",
     "parse5": "^7.3.0",
     "qrcode": "^1.5.4",
+    "sherpa-onnx-node": "2.0.3",
     "shiki": "^4.0.2",
     "solid-js": "^1.9.18",
+    "three": "^0.187.0",
     "web-push": "^3.6.7",
-    "ws": "^8.21.0"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.3",
@@ -92,13 +97,14 @@
     "@types/d3-zoom": "^3.0.8",
     "@types/node": "^25.3.0",
     "@types/qrcode": "^1.5.6",
+    "@types/three": "^0.187.0",
     "@types/web-push": "^3.6.4",
     "@types/ws": "^8.18.1",
     "@typescript-eslint/parser": "^8.56.0",
     "@vitest/coverage-v8": "^4.1.12",
     "concurrently": "^10.0.3",
     "dependency-cruiser": "^17.4.0",
-    "electron": "^42.11.18",
+    "electron": "^45.5.0",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.28.1",
     "eslint": "^9.39.3",
@@ -130,6 +136,11 @@
     "appId": "com.parallel-code.app",
     "productName": "Parallel Code",
     "afterPack": "./scripts/after-pack.cjs",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeCliInspectArguments": false,
+      "resetAdHocDarwinSignature": true
+    },
     "directories": {
       "buildResources": "build",
       "output": "release"
@@ -151,6 +162,7 @@
     ],
     "asarUnpack": [
       "**/node-pty/**",
+      "**/sherpa-onnx-*/**",
       "dist-electron/mcp-server.cjs"
     ],
     "extraResources": [
@@ -198,11 +210,11 @@
       "category": "public.app-category.developer-tools",
       "hardenedRuntime": true,
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Parallel Code needs microphone access for voice input in terminal sessions."
+        "NSMicrophoneUsageDescription": "Parallel Code needs microphone access for voice input in terminal sessions and spoken questions in tours."
       },
       "gatekeeperAssess": false,
       "notarize": true,
-      "x64ArchFiles": "Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/**",
+      "x64ArchFiles": "Contents/Resources/app.asar.unpacked/node_modules/{node-pty/prebuilds,sherpa-onnx-darwin-*}/**",
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist"
     }

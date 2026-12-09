@@ -91,8 +91,9 @@ export function linkPullRequestToTask(taskId: string, url: string): void {
   refreshPrChecks(taskId);
 }
 
-function refreshPrChecks(taskId: string): void {
-  void invoke(IPC.RefreshPrChecksWatcher, { taskId }).catch((err: unknown) =>
+/** Polls the task's PRs now; nothing was pushed, so their checks stay shown. */
+export function refreshPrChecks(taskId: string): void {
+  void invoke(IPC.RefreshPrChecksWatcher, { taskId, pushed: false }).catch((err: unknown) =>
     logWarn('github', 'Failed to refresh PR checks', { err: String(err) }),
   );
 }
@@ -135,6 +136,16 @@ const stagePrompt = stageTaskPrompt;
 
 /** Browser state is separate from the task composer and survives task handoff. */
 export function openGitHubIssues(projectId: string | null): void {
+  // One project page at a time.
+  if (projectId) setStore('libraryProjectId', null);
+  setStore('githubIssuesProjectId', projectId);
+}
+
+/** Opens the project's issue browser afresh, filtered to one label. */
+export function openGitHubIssuesWithLabel(projectId: string, label: string): void {
+  // Closing first remounts a page already open on this project, so it starts the new session.
+  setStore('githubIssuesProjectId', null);
+  setStore('githubIssuesLabel', label);
   setStore('githubIssuesProjectId', projectId);
 }
 

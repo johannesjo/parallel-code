@@ -2,6 +2,10 @@
 
 Follow your agents and answer them from a phone. On the desktop, **Connect Phone** shows a QR code and a connection link; the phone UI then works in any mobile browser on the same Wi-Fi or through [Tailscale](https://tailscale.com/). Terminal output and replies travel directly between your phone and your computer; push notifications carry only the task name and its ID.
 
+## Project chat
+
+Each project's **Project chat** is pinned above the tasks under its own heading, named by its project, with its last line of output and how many of your messages wait for it. Opening it shows its terminal and a message box; a paired phone can send it messages. A message goes to Project chat as the desktop sends anything else to it: never over an unsent draft in its prompt box, after the turn it is working on, and kept on your computer while Project chat is not running. After you send, the phone says whether Project chat got the message or why it waits; **Keep Project chat running** on the desktop lets it run whenever Parallel Code is open. The keys below the message box still reach its terminal, to answer what it asks. Project chat is listed once its project has one, from opening Plan on the desktop. The Android app does not show Project chat apart from the tasks yet.
+
 ## Android app
 
 On Android, the native app adds agent notifications that need no HTTPS setup, a home-screen widget, and voice input.
@@ -10,7 +14,11 @@ On Android, the native app adds agent notifications that need no HTTPS setup, a 
 2. Open the downloaded file. Android asks you to allow installs from your browser the first time.
 3. In the app, scan the QR code from **Connect Phone** or paste its link, then enter the desktop PIN to enable replies.
 
+On Android 17 and later, Android blocks apps from other devices on your Wi-Fi until you allow it. The app asks for that access once it is linked to your computer's Wi-Fi address; without it the app stays on **Reaching your computer…**. If you declined, tap **Allow access** on that screen. The app does not ask when it is linked through a Tailscale address.
+
 The app is not in the Play Store yet. It checks GitHub for a newer release once a day and offers the download; you can turn that off under **Settings → About**. [Obtainium](https://github.com/ImranR98/Obtainium) can also install and update it: add `https://github.com/johannesjo/parallel-code` and filter release titles by `Android`.
+
+Once connected, the app remembers both your computer's Wi-Fi and Tailscale addresses. When you leave home Wi-Fi, turn on Tailscale on the phone and tap **Use Tailscale** at the top of the task list to keep following your agents; **Use Wi-Fi** switches back. PIN pairing carries over. If your computer is on the network twice, for example over Wi-Fi and Ethernet, the app tries its other address by itself when the one it uses stops answering. If **Connect Phone** shows the Tailscale option as unavailable, it says why, for example **Logged out** with a **Log in** link to Tailscale's login page.
 
 Its notifications come from your computer over the same connection as the app, so the phone has to be able to reach your computer, on the same Wi-Fi or through Tailscale. Turning them on keeps a quiet notification visible while the app watches in the background.
 

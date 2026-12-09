@@ -29,3 +29,15 @@ for (const name of REPO_POINTING_VARS) Reflect.deleteProperty(process.env, name)
  * their own `animate` stub.
  */
 if (typeof Element !== 'undefined') Reflect.deleteProperty(Element.prototype, 'animate');
+
+/**
+ * happy-dom 21 has no Popover API and no top layer. A no-op `showPopover`
+ * lets panels that open there render in place, as they did before.
+ */
+if (typeof HTMLElement !== 'undefined' && !('showPopover' in HTMLElement.prototype)) {
+  Object.assign(HTMLElement.prototype, {
+    showPopover() {
+      // Nothing to lift the element into.
+    },
+  });
+}

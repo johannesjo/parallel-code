@@ -5,13 +5,16 @@ import { DialogCloseButton } from './DialogCloseButton';
 import { DialogTabs, dialogTabId, dialogTabPanelId, type DialogTab } from './DialogTabs';
 import { getAvailableTerminalFonts, fetchAvailableTerminalFonts } from '../lib/fonts';
 import { theme } from '../lib/theme';
-import { store, setDocumentWorkspacesEnabled } from '../store/store';
+import { store, clearSettingsTabRequest, setDocumentWorkspacesEnabled } from '../store/store';
 import { mod } from '../lib/platform';
-import { SettingsCheckboxRow, SettingsSection, type SettingsTab } from './settings/settings-ui';
+import { SettingsCheckboxRow, SettingsSection } from './settings/settings-ui';
+import type { SettingsTab } from '../store/types';
 import { GeneralSettings } from './settings/GeneralSettings';
 import { AppearanceSettings } from './settings/AppearanceSettings';
 import { AgentSettings } from './settings/AgentSettings';
 import { AiAssistSettings } from './settings/AiAssistSettings';
+import { CardsSettings } from './settings/CardsSettings';
+import { VoiceSettings } from './settings/VoiceSettings';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -28,6 +31,7 @@ const SETTINGS_TABS: DialogTab<SettingsTab>[] = [
   { id: 'appearance', label: 'Appearance' },
   { id: 'agents', label: 'Agents' },
   { id: 'ai', label: 'AI assist' },
+  { id: 'cards', label: 'Cards' },
   { id: 'experimental', label: 'Experimental' },
 ];
 
@@ -56,6 +60,13 @@ export function SettingsDialog(props: SettingsDialogProps) {
   const titleId = createUniqueId();
   const [fonts, setFonts] = createSignal<string[]>(ensureSelectedFont(getAvailableTerminalFonts()));
   const [activeTab, setActiveTab] = createSignal<SettingsTab>('general');
+
+  createEffect(() => {
+    const tab = store.settingsTabRequest;
+    if (!tab) return;
+    setActiveTab(tab);
+    clearSettingsTabRequest();
+  });
 
   // Fetch system fonts when the dialog opens
   createEffect(
@@ -152,6 +163,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
           <AiAssistSettings />
         </SettingsTabPanel>
       </Show>
+      <Show when={activeTab() === 'cards'}>
+        <SettingsTabPanel tab="cards">
+          <CardsSettings />
+        </SettingsTabPanel>
+      </Show>
       <Show when={activeTab() === 'experimental'}>
         <SettingsTabPanel tab="experimental">
           <SettingsSection title="Document workspaces">
@@ -161,6 +177,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
               onChange={setDocumentWorkspacesEnabled}
               description="Add document projects: a folder with one Markdown document, set up for you if it is not a Git repository yet. Select a passage, send the same instruction to one or more agents running headlessly in isolated worktrees, compare the proposals side by side, and accept one as a single readable commit. Adds Documents as an Open as choice when adding a project."
             />
+          </SettingsSection>
+          <SettingsSection title="Voice tours">
+            <VoiceSettings />
           </SettingsSection>
         </SettingsTabPanel>
       </Show>

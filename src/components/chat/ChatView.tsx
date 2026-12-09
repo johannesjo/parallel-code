@@ -2,15 +2,17 @@ import { Show, createEffect, createMemo, on, onCleanup, onMount } from 'solid-js
 import type {
   AgentChatState,
   ChatImage,
+  ChatItem,
   ChatPermissionMode,
 } from '../../../electron/shared/agent-chat-types';
+import type { ChatThread } from './ActivityGroup';
 import { ChatScroll } from './ChatScroll';
 import { Composer, type ChatHistoryEntry } from './Composer';
-import { createComposer, type ComposerMemory } from './composer-state';
+import { createComposer, createComposerMemory } from './composer-state';
 import { enableCopyOnSelect } from './copy-on-select';
 import { FILE_LINK_PREFIX } from './chat-markdown';
 import { focusRequestCard, type RespondToRequest } from './RequestCard';
-import { Transcript } from './Transcript';
+import { Transcript, type ChatEmptyState } from './Transcript';
 import { TranscriptSearch } from './TranscriptSearch';
 import { DiffIcon } from '../icons';
 import './chat.css';
@@ -44,6 +46,10 @@ export interface ChatProps {
   onReview?: (path?: string) => void;
   onOpenFile?: (path: string) => void;
   onOpenTour?: () => void;
+  /** Links the tasks the agent started where it started them; omitted on the phone. */
+  threadsIn?: (items: readonly ChatItem[]) => ChatThread[];
+  /** Shows only what the agent says and the tasks it starts; see ActivityActions. */
+  quiet?: boolean;
   onListFiles?: () => Promise<string[]>;
   /** Path to reference for a dropped file — worktree-relative when inside it — or
    *  undefined when it has no path on disk, such as an image dragged from a browser. */
@@ -57,20 +63,28 @@ export interface ChatProps {
   onNewChat?: () => void;
   /** Earlier conversations offered in the same menu as New chat. */
   history?: ChatHistoryEntry[];
+  /** Replaces the default invitation shown before the first message. */
+  empty?: ChatEmptyState;
 }
 
 // Task objects are weak keys, so closing a task also releases its unsent image data.
-const composerMemories = new WeakMap<object, Map<string, ComposerMemory>>();
+const composerMemories = new WeakMap<
+  object,
+  Map<string, ReturnType<typeof createComposerMemory>>
+>();
 
 function memoryFor(scope: object, key: string) {
-  const memories = composerMemories.get(scope) ?? new Map<string, ComposerMemory>();
-  composerMemories.set(scope, memories);
-  return {
-    get saved() {
-      return memories.get(key);
-    },
-    save: (memory: ComposerMemory) => memories.set(key, memory),
-  };
+  let memories = composerMemories.get(scope);
+  if (!memories) {
+    memories = new Map();
+    composerMemories.set(scope, memories);
+  }
+  let memory = memories.get(key);
+  if (!memory) {
+    memory = createComposerMemory();
+    memories.set(key, memory);
+  }
+  return memory;
 }
 
 /** The file an agent-written link names, or undefined for web and in-page links,
@@ -83,7 +97,9 @@ function linkedFile(href: string): string | undefined {
   )
     return undefined;
   const target = fileLink ? decodeURIComponent(href.slice(FILE_LINK_PREFIX.length)) : href;
-  return decodeURIComponent(target.split('#')[0]);
+  const [path, fragment] = target.split('#');
+  const line = fragment && /^L(\d+)(?:-L\d+)?$/.exec(fragment)?.[1];
+  return decodeURIComponent(path) + (line ? `:${line}` : '');
 }
 
 function Conversation(props: { chat: ChatProps; threadId: string }) {
@@ -199,6 +215,9 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
           onReview={chat.onReview}
           onOpenFile={chat.onOpenFile}
           onOpenTour={chat.onOpenTour}
+          threadsIn={chat.threadsIn}
+          quiet={chat.quiet}
+          empty={chat.empty}
         />
       </ChatScroll>
       <Composer

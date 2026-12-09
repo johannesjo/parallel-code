@@ -1,8 +1,15 @@
 export const isMac = navigator.userAgent.includes('Mac');
 
+/** The OS under Node's name for it, for checks shared with the main process. */
+export const osPlatform = navigator.userAgent.includes('Windows')
+  ? 'win32'
+  : isMac
+    ? 'darwin'
+    : 'linux';
+
 /** Height of the window chrome drawn over the top of the page: the native
  *  traffic-light strip on macOS, the app's own title bar everywhere else.
- *  The macOS value matches trafficLightPosition in electron/main.ts. */
+ *  The macOS value matches trafficLightPosition in electron/window-chrome.ts. */
 export const windowChromeTopInset = isMac ? 32 : 34;
 
 /** Display name for the primary modifier key: "Cmd" on macOS, "Ctrl" elsewhere. */

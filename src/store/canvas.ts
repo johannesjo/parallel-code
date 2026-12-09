@@ -6,7 +6,7 @@ import {
 } from '../graph/model';
 import { parseMindMapUpdate } from '../../electron/shared/mindmap';
 import { branchPrompt, type BranchRequest } from '../graph/agentActions';
-import { produce, unwrap } from 'solid-js/store';
+import { createStore, produce, unwrap } from 'solid-js/store';
 import { batch } from 'solid-js';
 import { canvasTabKey, isTaskCanvasVisible, withTab, withoutTab } from '../lib/canvas-tabs';
 import { resizeTaskColumnForCanvas } from './task-column';
@@ -15,6 +15,7 @@ import { setPlanContent, setPrefillPrompt, setTaskPromptDraftActive } from './ta
 import { setActiveTask } from './navigation';
 import { saveState } from './persistence';
 import { aiTerminalPanels, setTaskFocusedPanel } from './focused-panel';
+import { revealTaskPromptInput } from './prompt-input-visibility';
 import type { CanvasTab, Task } from './types';
 import type { ReasoningProfile } from '../investigation/profiles';
 import type { ReasoningWorkspace } from '../investigation/editing';
@@ -71,7 +72,7 @@ export function stageCanvasRequest(taskId: string, request: string): void {
   if (!task || task.closingStatus) return;
   const text = [task.prefillPrompt ?? task.promptDraft ?? '', request].filter(Boolean).join('\n\n');
   setTaskPromptDraftActive(taskId, true);
-  setStore('showPromptInput', true);
+  revealTaskPromptInput(taskId);
   setPrefillPrompt(taskId, text);
   queueMicrotask(() => {
     if (store.tasks[taskId]) setTaskFocusedPanel(taskId, 'prompt');
@@ -253,6 +254,25 @@ export function openCanvasBrowser(taskId: string): void {
   void saveState();
 }
 
+// Ephemeral: an address the user asked a task's preview to open. The sequence
+// number lets an open panel tell a new request from one it already handled.
+const [browserRequests, setBrowserRequests] = createStore<
+  Record<string, { url: string; seq: number } | undefined>
+>({});
+
+/** Opens the task's browser preview at `url`, navigating it if already open. */
+export function openCanvasBrowserAt(taskId: string, url: string): void {
+  if (!store.tasks[taskId]) return;
+  setTaskBrowserUrl(taskId, url);
+  setBrowserRequests(taskId, { url, seq: (browserRequests[taskId]?.seq ?? 0) + 1 });
+  openCanvasBrowser(taskId);
+}
+
+/** Reactive: the latest address requested for the task's preview. */
+export function browserNavigateRequest(taskId: string): { url: string; seq: number } | undefined {
+  return browserRequests[taskId];
+}
+
 export function setTaskBrowserUrl(taskId: string, url: string): void {
   if (!store.tasks[taskId] || store.tasks[taskId].browserUrl === url) return;
   setStore('tasks', taskId, 'browserUrl', url);
@@ -278,6 +298,6 @@ export function appendBrowserReference(taskId: string, reference: string): void 
   const text = draft ? `${draft}\n\n${reference}` : reference;
   batch(() => {
     setStore('tasks', taskId, { promptDraft: text, prefillPrompt: text, promptDraftActive: true });
-    setStore('showPromptInput', true);
+    revealTaskPromptInput(taskId);
   });
 }

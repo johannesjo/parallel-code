@@ -282,6 +282,19 @@ describe('runCheckSuite', () => {
     ]);
   });
 
+  it('runs nothing unasked for the sub-tasks of a Docker coordinator', async () => {
+    setTask({ coordinatedBy: 'c1' });
+    setStore('tasks', 'c1', { id: 'c1', name: 'Coordinator', dockerMode: true } as Task);
+    answer(scan());
+    await runCheckSuite('t1');
+    expect(runCommands()).toEqual([]);
+    expect(store.tasks.t1.evidence?.skipped.map((skip) => skip.reason)).toEqual([
+      'docker',
+      'docker',
+      'on-demand',
+    ]);
+  });
+
   it('reports a failed scan without replacing the previous package', async () => {
     answer(scan());
     await runCheckSuite('t1');

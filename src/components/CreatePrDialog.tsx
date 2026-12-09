@@ -10,6 +10,8 @@ import { GitPullRequestIcon, UploadIcon } from './icons';
 import { PrDraftButton } from './PrDraftButton';
 
 interface CreatePrDialogProps extends CreatePrStateProps {
+  /** Names where cancelling leads: back to Finish, or out when opened on its own. */
+  backLabel: string;
   onClose: () => void;
 }
 
@@ -147,13 +149,15 @@ export function CreatePrDialog(props: CreatePrDialogProps) {
         </div>
       }
       footerNote={footerNote()}
+      // Only an unavailable gh, origin or commit stops the create; the rest explain it.
+      footerNoteBlocks={!busy() && !!s.unavailable()}
       confirmLabel={confirmLabel()}
       confirmIcon={
         s.needsPush() && !existing() ? <UploadIcon size={14} /> : <GitPullRequestIcon size={14} />
       }
       confirmLoading={busy()}
       confirmDisabled={busy() || !!s.unavailable() || (!existing() && !s.title().trim())}
-      cancelLabel={busy() ? 'Close' : 'Back to Finish'}
+      cancelLabel={busy() ? 'Close' : props.backLabel}
       onConfirm={confirm}
       onCancel={() => props.onClose()}
     />

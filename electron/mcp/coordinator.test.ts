@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+// First: its module mocks must be in place before the imports below load what
+// they replace (project-worktree.js loads the git runner, which uses child_process).
+import './coordinator-test-harness.js';
 import os from 'os';
 import { join, dirname } from 'path';
 import {
@@ -6,6 +9,7 @@ import {
   READY_AGENT_FRAME_FIXTURES,
 } from './agent-frame-fixtures.js';
 import { handleMCPToolCall } from './server.js';
+import { setProjectWorktreeSettings } from '../ipc/project-worktree.js';
 import type { MCPClient } from './client.js';
 import {
   getAgentActivitySnapshot,
@@ -38,7 +42,9 @@ import {
   mockGitMergeTask,
   mockRebaseTask,
   mockCreateBackendTask,
+  mockMemoryForFirstPrompt,
   mockVerifyStart,
+  mockGetAgentContainerName,
   mockVerifyCancel,
   mockOnAgentHookEvent,
   mockNotify,
@@ -51,6 +57,7 @@ import {
   encodeAgentOutput as encode,
   encodeAgentBytes as encodeBytes,
   emitWorkThenIdle,
+  FRESH_UPSTREAM_SHA,
 } from './coordinator-test-harness.js';
 
 const mockWriteAntigravityMcpConfig = vi.hoisted(() => vi.fn());
@@ -101,6 +108,42 @@ describe('Coordinator registerCoordinator — idempotency', () => {
       coordinator.createTask({ name: 'restore-task', prompt: 'do', coordinatorTaskId: 'coord-1' }),
     ).resolves.toBeDefined();
     expect(mockNotifyRenderer).toHaveBeenCalledWith('mcp_task_created', expect.anything());
+  });
+
+  it("adds the project's accepted memory to a sub-task's first prompt unless it is turned off", async () => {
+    coordinator.registerCoordinator('coord-1', 'proj-1');
+    mockMemoryForFirstPrompt.mockResolvedValue('Project notes\n- (fact) Tokens last 5 minutes.');
+    await coordinator.createTask({ name: 'child', prompt: 'do one', coordinatorTaskId: 'coord-1' });
+    expect(mockMemoryForFirstPrompt).toHaveBeenCalledWith({
+      projectId: 'proj-1',
+      projectPath: '/tmp/project',
+      baseBranch: 'main',
+    });
+    const prompt = coordinator.getTask('task-1')?.initialPrompt ?? '';
+    expect(prompt.indexOf('do one')).toBeGreaterThan(-1);
+    expect(prompt.indexOf('do one')).toBeLessThan(prompt.indexOf('Tokens last 5 minutes.'));
+    // The renderer's copy, used for display, the Library and issue linking, has no memory.
+    const created = mockNotifyRenderer.mock.calls.find(
+      ([channel]) => channel === 'mcp_task_created',
+    );
+    const payload = (created?.[1] ?? {}) as { prompt?: string };
+    expect(payload.prompt).toContain('do one');
+    expect(payload.prompt).not.toContain('Tokens last');
+
+    setProjectWorktreeSettings('proj-1', { memoryInPrompts: false });
+    try {
+      mockMemoryForFirstPrompt.mockClear();
+      mockCreateBackendTask.mockResolvedValue({
+        id: 'task-2',
+        branch_name: 'task/two',
+        worktree_path: '/tmp/two',
+      });
+      await coordinator.createTask({ name: 'two', prompt: 'do two', coordinatorTaskId: 'coord-1' });
+      expect(mockMemoryForFirstPrompt).not.toHaveBeenCalled();
+      expect(coordinator.getTask('task-2')?.initialPrompt).not.toContain('Tokens last');
+    } finally {
+      setProjectWorktreeSettings('proj-1', {});
+    }
   });
 
   it('delivers prompts created through the MCP create_task handler', async () => {
@@ -631,9 +674,9 @@ describe('Coordinator registerCoordinator — idempotency', () => {
       output(encode(frame));
       await (
         coordinator as unknown as {
-          tryDeliverInitialPrompt(taskId: string): Promise<void>;
+          prompts: { tryDeliverInitialPrompt(taskId: string): Promise<void> };
         }
-      ).tryDeliverInitialPrompt(task.id);
+      ).prompts.tryDeliverInitialPrompt(task.id);
 
       expect(mockWriteToAgent).not.toHaveBeenCalledWith(
         task.agentId,
@@ -799,9 +842,9 @@ describe('Coordinator registerCoordinator — idempotency', () => {
         output(encode(frame));
         await (
           coordinator as unknown as {
-            tryDeliverInitialPrompt(taskId: string): Promise<void>;
+            prompts: { tryDeliverInitialPrompt(taskId: string): Promise<void> };
           }
-        ).tryDeliverInitialPrompt(task.id);
+        ).prompts.tryDeliverInitialPrompt(task.id);
         expect(mockWriteToAgent).not.toHaveBeenCalledWith(
           task.agentId,
           expect.stringContaining('do one'),
@@ -1087,6 +1130,30 @@ describe('Coordinator registerCoordinator — idempotency', () => {
     );
   });
 
+  it("brings in the project's saved ignored entries, so a copied node_modules stays isolated", async () => {
+    setProjectWorktreeSettings('proj-1', {
+      includes: [
+        { name: 'node_modules', mode: 'copy' },
+        { name: '.env', mode: 'symlink' },
+      ],
+    });
+    try {
+      coordinator.registerCoordinator('coord-1', 'proj-1');
+      await coordinator.createTask({ name: 'child', prompt: 'do', coordinatorTaskId: 'coord-1' });
+      expect(mockCreateBackendTask).toHaveBeenCalledWith(
+        'child',
+        '/tmp/project',
+        ['.env'],
+        'task',
+        'main',
+        FRESH_UPSTREAM_SHA,
+        ['node_modules'],
+      );
+    } finally {
+      setProjectWorktreeSettings('proj-1', {});
+    }
+  });
+
   it('defaults sub-task baseBranch to the main branch, not the coordinator branch', async () => {
     coordinator.registerCoordinator('coord-1', 'proj-1', {
       branchName: 'task/coordinator-work',
@@ -1098,9 +1165,11 @@ describe('Coordinator registerCoordinator — idempotency', () => {
     expect(mockCreateBackendTask).toHaveBeenCalledWith(
       'child',
       '/tmp/project',
-      ['.claude', 'node_modules'],
+      ['node_modules'],
       'task',
       'main',
+      FRESH_UPSTREAM_SHA,
+      [],
     );
     expect(coordinator.getTask('task-1')?.baseBranch).toBe('main');
 
@@ -1573,7 +1642,7 @@ describe('Coordinator land_self', () => {
       lines_removed: 1,
     });
     const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
-    vi.mocked(mockDeleteTask).mockResolvedValue(undefined);
+    vi.mocked(mockDeleteTask).mockResolvedValue({});
     mockGit();
     coordinator = new Coordinator();
     coordinator.setNotify(mockNotify);
@@ -1610,6 +1679,27 @@ describe('Coordinator land_self', () => {
     expect(mockNotifyRenderer).toHaveBeenCalledWith('mcp_task_closed', {
       taskId: 'task-1',
       merged: { linesAdded: expect.any(Number), linesRemoved: expect.any(Number) },
+    });
+  });
+
+  it("runs the project's teardown script and passes its warning on with the landing", async () => {
+    const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+    vi.mocked(mockDeleteTask).mockResolvedValueOnce({ teardownWarning: 'Teardown timed out.' });
+    const projectId = coordinator.getTask('task-1')?.projectId ?? '';
+    expect(projectId).not.toBe('');
+    setProjectWorktreeSettings(projectId, { teardownScript: 'docker compose down' });
+    try {
+      await coordinator.landSelf('task-1', { verification, summary: 'done' });
+    } finally {
+      setProjectWorktreeSettings(projectId, {});
+    }
+    expect(vi.mocked(mockDeleteTask)).toHaveBeenCalledWith(
+      expect.objectContaining({ teardownScript: 'docker compose down' }),
+    );
+    expect(mockNotifyRenderer).toHaveBeenCalledWith('mcp_task_closed', {
+      taskId: 'task-1',
+      merged: { linesAdded: expect.any(Number), linesRemoved: expect.any(Number) },
+      teardownWarning: 'Teardown timed out.',
     });
   });
 
@@ -1701,7 +1791,7 @@ describe('Coordinator land_self', () => {
 
       await coordinator.landSelf('task-1', { verification, summary: 'done' });
 
-      expect(mockRebaseTask).toHaveBeenCalledWith('/tmp/test', 'main');
+      expect(mockRebaseTask).toHaveBeenCalledWith('/tmp/test', 'main', { mergeIfMerged: true });
       expect(mockRebaseTask.mock.invocationCallOrder[0]).toBeLessThan(
         mockVerifyStart.mock.invocationCallOrder[0] ?? 0,
       );
@@ -1730,6 +1820,23 @@ describe('Coordinator land_self', () => {
       expect(mockVerifyStart).toHaveBeenCalledTimes(3);
       expect(vi.mocked(mergeTask)).not.toHaveBeenCalled();
       expect(coordinator.getTask('task-1')?.landingState).toBe('landing_escalated');
+    });
+
+    it('stops re-verifying once orchestration is disabled mid-run', async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      mockVerifyStart.mockImplementation(async () => {
+        coordinator.setOrchestrationEnabled(false);
+        return passedRun;
+      });
+      mockBaseContained(false);
+
+      await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+        'operation was canceled',
+      );
+
+      expect(mockRebaseTask).toHaveBeenCalledTimes(1);
+      expect(mockVerifyStart).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(mergeTask)).not.toHaveBeenCalled();
     });
 
     it('escalates without running the command when the rebase conflicts', async () => {
@@ -1768,6 +1875,35 @@ describe('Coordinator land_self', () => {
         landingReason: expect.stringContaining('1 failed: adds numbers'),
         verificationRun: expect.objectContaining({ status: 'failed', exitCode: 1 }),
       });
+    });
+
+    it("runs a Docker child's check in its own container", async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      coordinator.setDockerContainerName('coord-1', 'coordinator-container');
+      mockGetAgentContainerName.mockReturnValueOnce('parallel-code-child');
+      mockVerifyStart.mockResolvedValueOnce(passedRun);
+      const agentId = coordinator.getTask('task-1')?.agentId;
+
+      await coordinator.landSelf('task-1', { verification, summary: 'done' });
+
+      expect(mockGetAgentContainerName).toHaveBeenCalledWith(agentId);
+      expect(mockVerifyStart).toHaveBeenCalledWith(
+        expect.objectContaining({ command: 'npm test', container: 'parallel-code-child' }),
+      );
+      expect(vi.mocked(mergeTask)).toHaveBeenCalled();
+    });
+
+    it("never runs a Docker child's check on the host", async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      coordinator.setDockerContainerName('coord-1', 'coordinator-container');
+
+      await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+        "runs in this task's Docker container, which is not running",
+      );
+
+      expect(mockVerifyStart).not.toHaveBeenCalled();
+      expect(vi.mocked(mergeTask)).not.toHaveBeenCalled();
+      expect(coordinator.getTask('task-1')?.landingState).toBe('landing_escalated');
     });
 
     it('skips the check when the coordinator has no verify command', async () => {
@@ -2571,6 +2707,43 @@ describe('Coordinator sendPrompt', () => {
     });
   });
 
+  it('withdraws a close suggestion when the child gets new work', async () => {
+    await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+    coordinator.markPromptDelivered('task-1');
+    coordinator.suggestClose('task-1', 'Superseded');
+
+    await coordinator.sendPrompt('task-1', 'Actually, continue');
+
+    expect(coordinator.getTaskStatus('task-1')?.closeSuggestion).toBeUndefined();
+  });
+
+  it('withdraws a close suggestion even while the new prompt waits in the queue', async () => {
+    await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+    coordinator.markPromptDelivered('task-1');
+    coordinator.suggestClose('task-1', 'Superseded');
+    coordinator.setTaskControl('task-1', 'human');
+    mockNotifyRenderer.mockClear();
+
+    await expect(coordinator.sendPrompt('task-1', 'Actually, continue')).resolves.toEqual({
+      queued: true,
+    });
+
+    expect(coordinator.getTaskStatus('task-1')?.closeSuggestion).toBeUndefined();
+    expect(mockNotifyRenderer).toHaveBeenCalledWith('mcp_task_state_sync', {
+      taskId: 'task-1',
+      closeSuggestion: null,
+    });
+  });
+
+  it('withdraws a close suggestion when the child reports a newer completion', async () => {
+    await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+    coordinator.suggestClose('task-1', 'Superseded');
+
+    await coordinator.signalDone('task-1');
+
+    expect(coordinator.getTaskStatus('task-1')?.closeSuggestion).toBeUndefined();
+  });
+
   it('enforces the prompt size limit in UTF-8 bytes', async () => {
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
     coordinator.markPromptDelivered('task-1');
@@ -2962,6 +3135,18 @@ describe('Coordinator mergeTask active ownership guard', () => {
       taskId: 'task-1',
       merged: { linesAdded: 1, linesRemoved: 0 },
     });
+  });
+
+  it('reports a merge whose cleanup failed as merged, not closed', async () => {
+    const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+    vi.mocked(mockDeleteTask).mockRejectedValueOnce(new Error('delete failed'));
+    await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+    await coordinator.signalDone('task-1');
+
+    await expect(coordinator.mergeTask('task-1', { cleanup: true })).rejects.toThrow(
+      'Merged into main, but cleanup failed: delete failed. Call close_task to retry the cleanup.',
+    );
+    expect(coordinator.getTask('task-1')).toBeDefined();
   });
 
   it('runs the verify command before a coordinator-driven merge and escalates on failure', async () => {
@@ -4390,13 +4575,13 @@ describe('Coordinator cleanupTask — failure resilience', () => {
     coordinator.registerCoordinator('coord-1', 'proj-1');
   });
 
-  it('deleteTask failure retains task in map and emits MCP_TaskCleanupFailed, not MCP_TaskClosed', async () => {
+  it('deleteTask failure rejects, retains task in map and emits MCP_TaskCleanupFailed, not MCP_TaskClosed', async () => {
     const { deleteTask: mockDeleteTask } =
       await vi.importMock<typeof import('../ipc/tasks.js')>('../ipc/tasks.js');
     vi.mocked(mockDeleteTask).mockRejectedValueOnce(new Error('delete failed'));
 
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
-    await coordinator.closeTask('task-1');
+    await expect(coordinator.closeTask('task-1')).rejects.toThrow('delete failed');
 
     // Task must remain in backend map so retry is possible
     expect(coordinator.getTask('task-1')).toBeDefined();
@@ -4417,7 +4602,7 @@ describe('Coordinator cleanupTask — failure resilience', () => {
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
     // Simulate the task being under coordinator control
     coordinator.setTaskControl('task-1', 'coordinator');
-    await coordinator.closeTask('task-1');
+    await expect(coordinator.closeTask('task-1')).rejects.toThrow('delete failed');
 
     // Backend task still findable — retry via closeTask should work
     expect(coordinator.getTask('task-1')).toBeDefined();
@@ -4438,7 +4623,7 @@ describe('Coordinator cleanupTask — failure resilience', () => {
       };
       expect(c.initialPromptTimers.has('task-1')).toBe(true);
 
-      await coordinator.closeTask('task-1');
+      await expect(coordinator.closeTask('task-1')).rejects.toThrow('delete failed');
 
       expect(c.initialPromptTimers.has('task-1')).toBe(false);
       await vi.advanceTimersByTimeAsync(2_000);
@@ -4473,7 +4658,7 @@ describe('Coordinator cleanupTask — failure resilience', () => {
       };
       expect(c.queuedPromptFlushTimers.has(task.id)).toBe(true);
 
-      await coordinator.closeTask(task.id);
+      await expect(coordinator.closeTask(task.id)).rejects.toThrow('delete failed');
 
       expect(c.queuedPromptFlushTimers.has(task.id)).toBe(false);
       await vi.advanceTimersByTimeAsync(100);
@@ -4670,7 +4855,7 @@ describe('Coordinator cleanupTask — Docker sub-task container stop', () => {
   it('deleteTask is called immediately after killAgent (no waiting for docker exec)', async () => {
     const { deleteTask: mockDeleteTask } =
       await vi.importMock<typeof import('../ipc/tasks.js')>('../ipc/tasks.js');
-    vi.mocked(mockDeleteTask).mockResolvedValue(undefined);
+    vi.mocked(mockDeleteTask).mockResolvedValue({});
 
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
     await coordinator.closeTask('task-1');
@@ -5846,12 +6031,12 @@ describe('Coordinator waitForSignalDone — requestId replay after transport fai
 
     const requestId = 'replay-test-id-1';
     // First call: consumes the signal
-    const result1 = await coordinator.waitForSignalDone('coord-1', 500, requestId);
+    const result1 = await coordinator.waitForSignalDone('coord-1', 500, { requestId });
     expect(result1.taskId).toBe('task-1');
     expect(task.signalDoneConsumed).toBe(true);
 
     // Second call with same requestId: signal consumed, but result is replayed from cache
-    const result2 = await coordinator.waitForSignalDone('coord-1', 100, requestId);
+    const result2 = await coordinator.waitForSignalDone('coord-1', 100, { requestId });
     expect(result2).toEqual(result1);
   });
 
@@ -5863,11 +6048,11 @@ describe('Coordinator waitForSignalDone — requestId replay after transport fai
     task.signalDoneConsumed = false;
 
     // First call with requestId A consumes the signal
-    await coordinator.waitForSignalDone('coord-1', 500, 'id-A');
+    await coordinator.waitForSignalDone('coord-1', 500, { requestId: 'id-A' });
     expect(task.signalDoneConsumed).toBe(true);
 
     // Second call with a new requestId: no unconsumed signal, no cache hit → times out
-    const result2 = await coordinator.waitForSignalDone('coord-1', 50, 'id-B');
+    const result2 = await coordinator.waitForSignalDone('coord-1', 50, { requestId: 'id-B' });
     expect(result2.timedOut).toBe(true);
   });
 
@@ -5888,14 +6073,14 @@ describe('Coordinator waitForSignalDone — requestId replay after transport fai
 
     const requestId = 'replay-timeout-id';
     // First call times out — no unconsumed signal, short timeout.
-    const result1 = await coordinator.waitForSignalDone('coord-1', 25, requestId);
+    const result1 = await coordinator.waitForSignalDone('coord-1', 25, { requestId });
     expect(result1.timedOut).toBe(true);
 
     // Retry with the same requestId must replay the cached timed-out result
     // instead of registering a fresh waiter — otherwise a stale HTTP retry
     // would inflate activeSignalWaitCounts and re-block the coordinator.
     const beforeRetry = Date.now();
-    const result2 = await coordinator.waitForSignalDone('coord-1', 10_000, requestId);
+    const result2 = await coordinator.waitForSignalDone('coord-1', 10_000, { requestId });
     const elapsed = Date.now() - beforeRetry;
     expect(result2).toEqual(result1);
     expect(elapsed).toBeLessThan(100);
@@ -5912,11 +6097,11 @@ describe('Coordinator waitForSignalDone — requestId replay after transport fai
 
     const requestId = 'shared-id';
     // coord-A consumes the signal and caches with key `coord-1:shared-id`
-    const result1 = await coordinator.waitForSignalDone('coord-1', 500, requestId);
+    const result1 = await coordinator.waitForSignalDone('coord-1', 500, { requestId });
     expect(result1.taskId).toBe('task-1');
 
     // coord-B with same requestId must not replay coord-A's cached result
-    const result2 = await coordinator.waitForSignalDone('coord-2', 50, requestId);
+    const result2 = await coordinator.waitForSignalDone('coord-2', 50, { requestId });
     expect(result2.timedOut).toBe(true);
   });
 });
@@ -6697,6 +6882,17 @@ describe('Coordinator hook-driven task state', () => {
     expect(task.status).toBe('running');
     emitWorkThenIdle(getOutputCb());
     expect(task.status).toBe('running');
+  });
+
+  it('ignores tool hooks after a hook-reported interrupt', async () => {
+    const task = await coordinator.createTask({ name: 'a', coordinatorTaskId: 'coord-1' });
+    getHookEventHandler()(hookEvent(task.agentId, { event: 'PreToolUse', toolName: 'Bash' }));
+    getHookEventHandler()(hookEvent(task.agentId, { event: 'Interrupt', state: 'done' }));
+    expect(task.status).toBe('idle');
+
+    // A parallel sibling's result from the dead turn; no Stop will follow it.
+    getHookEventHandler()(hookEvent(task.agentId, { event: 'PostToolUse', toolName: 'Read' }));
+    expect(task.status).toBe('idle');
   });
 
   it('does not treat a hook done as ❯-ready for the initial prompt', async () => {

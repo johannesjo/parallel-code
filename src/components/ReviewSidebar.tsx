@@ -125,11 +125,16 @@ function SidebarAnnotationItem(props: {
             onInput={(e) => setEditText(e.currentTarget.value)}
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
+              if (e.isComposing) return;
               if (e.key === 'Enter') {
                 e.preventDefault();
                 saveEdit();
               }
-              if (e.key === 'Escape') setEditing(false);
+              if (e.key === 'Escape') {
+                // Handled here: the viewer's dialog closes on an Escape nobody took.
+                e.preventDefault();
+                setEditing(false);
+              }
             }}
             onBlur={saveEdit}
             style={{

@@ -49,6 +49,26 @@ describe('buildMergeReadiness', () => {
     ]);
   });
 
+  it('warns instead of passing when the conflict check could not run', () => {
+    const readiness = buildMergeReadiness(
+      input({
+        mergeStatus: {
+          ...cleanMergeStatus,
+          main_ahead_count: 2,
+          conflicts_unknown: 'git exited with code 129',
+        },
+      }),
+    );
+
+    expect(readiness.checks[0]).toEqual(
+      expect.objectContaining({
+        status: 'warning',
+        detail:
+          'Conflicts with main could not be checked: git exited with code 129. Rebase to find out.',
+      }),
+    );
+  });
+
   it('reports checking while merge data is loading', () => {
     const readiness = buildMergeReadiness(
       input({ mergeStatus: undefined, mergeStatusLoading: true }),
@@ -66,6 +86,13 @@ describe('buildMergeReadiness', () => {
         mergeStatus: { ...cleanMergeStatus, conflicting_files: ['src/App.tsx'] },
       },
       detail: '1 conflicting file must be resolved.',
+    },
+    {
+      name: 'a branch already on the base',
+      overrides: {
+        mergeStatus: { ...cleanMergeStatus, already_landed: true },
+      },
+      detail: 'Already in main; nothing is left to merge.',
     },
     {
       name: 'a mismatched branch',

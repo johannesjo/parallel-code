@@ -9,13 +9,14 @@ import {
 } from '../lib/create-understanding-tour';
 import { TaskNotesBody } from './TaskNotesBody';
 
-const { setAskCodeProvider, setAskCodeModel } = vi.hoisted(() => ({
+const { setAskCodeProvider, setAskCodeModel, handoffBlocker } = vi.hoisted(() => ({
   setAskCodeProvider: vi.fn(),
   setAskCodeModel: vi.fn(),
+  handoffBlocker: vi.fn<(taskId: string) => string | null>(() => 'No agent to hand the plan to.'),
 }));
 
 vi.mock('../store/store', () => ({
-  store: { showPlans: true, focusMode: false },
+  store: { showPlans: true, focusMode: false, taskSplitMode: {} as Record<string, boolean> },
   setAskCodeProvider,
   setAskCodeModel,
   updateTaskNotes: vi.fn(),
@@ -27,6 +28,8 @@ vi.mock('../store/store', () => ({
   unregisterFocusFn: vi.fn(),
 }));
 
+vi.mock('../store/plan-handoff', () => ({ taskPlanHandoffBlocker: handoffBlocker }));
+
 const disposers: Array<() => void> = [];
 
 afterEach(() => {
@@ -34,6 +37,7 @@ afterEach(() => {
   document.body.replaceChildren();
   store.showPlans = true;
   vi.clearAllMocks();
+  handoffBlocker.mockReturnValue('No agent to hand the plan to.');
 });
 
 const task: Task = {
@@ -74,8 +78,8 @@ describe('TaskNotesBody plan button', () => {
     onPlanFullscreen?: () => void;
     onPlanTour?: () => void;
     onAgentTour?: () => void;
-    /** Overrides on the real controller, to render a state without generating. */
-    understanding?: Partial<UnderstandingTourController>;
+    /** Overrides on the plan tour's real controller, to render a state without generating. */
+    planTour?: Partial<UnderstandingTourController>;
   }) {
     const container = document.createElement('div');
     document.body.append(container);
@@ -86,7 +90,8 @@ describe('TaskNotesBody plan button', () => {
             task={options.task}
             agentId="agent-1"
             onPlanFullscreen={options.onPlanFullscreen ?? (() => undefined)}
-            understanding={{ ...createUnderstandingTour(), ...options.understanding }}
+            understanding={createUnderstandingTour()}
+            planTour={{ ...createUnderstandingTour(), ...options.planTour }}
             onPlanTour={options.onPlanTour ?? (() => undefined)}
             onAgentTour={options.onAgentTour ?? (() => undefined)}
           />
@@ -140,6 +145,23 @@ describe('TaskNotesBody plan button', () => {
     expect(height(withFooter)).toBe('131px');
   });
 
+  it.each([false, true])(
+    'allows a shorter pane in the split side column (focus mode %s)',
+    (focusMode) => {
+      store.taskSplitMode[task.id] = true;
+      store.focusMode = focusMode;
+      try {
+        const container = renderPlan({ task: { ...task, planContent: undefined } });
+        expect(container.querySelector<HTMLElement>('.task-notes-body')?.style.minHeight).toBe(
+          '100px',
+        );
+      } finally {
+        store.taskSplitMode[task.id] = false;
+        store.focusMode = false;
+      }
+    },
+  );
+
   it('keeps the notes editor mounted when a plan arrives or disappears', () => {
     const [notesTask, setNotesTask] = createStore<Task>({ ...task, planContent: undefined });
     const container = renderPlan({ task: notesTask });
@@ -175,6 +197,22 @@ describe('TaskNotesBody plan button', () => {
     expect(hint.textContent).toContain('.claude/plans/theme-plan.md');
     expect(hint.textContent).toContain('most recently changed plan file');
     expect(review.getAttribute('aria-describedby')).toBe(hint.id);
+  });
+
+  // The handoff buttons live in the plan viewer; the hint is where users learn of them.
+  it('mentions the fresh-session handoff when it is available', () => {
+    handoffBlocker.mockReturnValue(null);
+    const container = renderPlan({ task });
+    expect(showHint(buttonLabelled(container, 'Review Plan')).textContent).toContain(
+      'Click to open it, or to implement it in a fresh session.',
+    );
+  });
+
+  it('does not mention the handoff when it is unavailable', () => {
+    const container = renderPlan({ task });
+    const hint = showHint(buttonLabelled(container, 'Review Plan'));
+    expect(hint.textContent).toContain('Click to open it.');
+    expect(hint.textContent).not.toContain('fresh session');
   });
 
   it('falls back to the plan file name when no path was recorded', () => {
@@ -240,7 +278,7 @@ describe('TaskNotesBody plan button', () => {
     const cancel = vi.fn();
     const container = renderPlan({
       task,
-      understanding: { isLoading: () => true, elapsedSeconds: () => 7, cancel },
+      planTour: { isLoading: () => true, elapsedSeconds: () => 7, cancel },
     });
 
     const tourButton = buttonLabelled(container, 'Take Tour');
@@ -259,7 +297,7 @@ describe('TaskNotesBody plan button', () => {
   });
 
   it('marks a finished tour as ready to open', () => {
-    const container = renderPlan({ task, understanding: { isReady: () => true } });
+    const container = renderPlan({ task, planTour: { isReady: () => true } });
 
     const tourButton = buttonLabelled(container, 'Take Tour');
     expect(tourButton.querySelector('[aria-label="Tour ready"]')).not.toBeNull();
@@ -269,7 +307,7 @@ describe('TaskNotesBody plan button', () => {
   it('offers a retry after a failed tour', () => {
     const container = renderPlan({
       task,
-      understanding: { errorFor: () => 'Provider unavailable' },
+      planTour: { errorFor: () => 'Provider unavailable' },
     });
 
     const retry = buttonLabelled(container, 'Retry');
@@ -321,6 +359,7 @@ describe('TaskNotesBody notes', () => {
             agentId="agent-1"
             onPlanFullscreen={() => undefined}
             understanding={createUnderstandingTour()}
+            planTour={createUnderstandingTour()}
             onPlanTour={() => undefined}
           />
         ),

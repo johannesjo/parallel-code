@@ -1,9 +1,9 @@
-import { Match, Show, Switch, batch } from 'solid-js';
+import { Match, Show, Switch, batch, createMemo } from 'solid-js';
 import { IPC } from '../../../electron/ipc/channels';
 import { invoke } from '../../lib/ipc';
 import { parseGitHubIssueUrl } from '../../lib/kanban';
 import { withViewTransition } from '../../lib/viewTransition';
-import { getPrChecks, prBoardStatus, type PrBoardStatusKind } from '../../store/pr-checks-state';
+import { getPrChecks, type PrBoardStatusKind } from '../../store/pr-checks-state';
 import { store } from '../../store/core';
 import { toggleNewTaskPanel } from '../../store/navigation';
 import {
@@ -12,9 +12,10 @@ import {
   toggleBoardSidePanelSide,
 } from '../../store/project-pages';
 import { setOpenDraftAside } from '../../store/task-creation';
-import { getTaskAttentionState, getTaskDotStatus } from '../../store/taskStatus';
+import { closeProjectThread } from '../../store/project-thread';
+import { getTaskAttentionState, getTaskDotStatus, taskPrBoardStatus } from '../../store/taskStatus';
 import type { Task } from '../../store/types';
-import { isPrBabysitStuck } from '../../store/pr-babysit';
+import { hasOpenTaskPr, isPrBabysitStuck } from '../../store/pr-babysit';
 import { BabysitButton } from '../BabysitButton';
 import { CheckIcon, GitMergeIcon, GitPullRequestIcon, IssueOpenedIcon } from '../icons';
 import { StatusDot } from '../StatusDot';
@@ -48,6 +49,8 @@ export function openBesideBoard(id: string | null, open: () => void, otherSide =
           toggleNewTaskPanel(false);
         }
         if (otherSide) toggleBoardSidePanelSide();
+        // A card opened beside Plan takes the place of the task Project chat opened.
+        closeProjectThread();
         openBoardSidePanel();
         open();
       }),
@@ -56,8 +59,8 @@ export function openBesideBoard(id: string | null, open: () => void, otherSide =
 }
 
 /** Opens the task in the board's side panel, moving the panel across first when asked. */
-export function openBeside(task: Task, otherSide = false, panel?: string | null): void {
-  openBesideBoard(task.id, () => openTask(task, panel), otherSide);
+export function openBeside(task: Task, otherSide = false): void {
+  openBesideBoard(task.id, () => openTask(task), otherSide);
 }
 
 /** The task's status dot, the same glyph as the title-bar pills, which the board hides. */
@@ -86,20 +89,30 @@ function prTone(kind: PrBoardStatusKind | undefined, conflicting: boolean): stri
 }
 
 /**
- * The PR's state as one label, toned by urgency, with Babysit; the link sits in
- * the task's line. `onMerge` adds a Merge button once the PR is ready to merge.
+ * The state of the task's PR as one label, toned by urgency, with Babysit; the
+ * link sits in the task's line. `watchId` names the PR it describes, see
+ * `taskLeadPr`. Finish resolves a head mismatch or confirms a merge.
  */
-export function TaskPr(props: { taskId: string; url: string; onMerge?: () => void }) {
-  const checks = () => getPrChecks(props.taskId);
-  const status = () => prBoardStatus(checks());
+export function TaskPr(props: {
+  taskId: string;
+  watchId: string;
+  onFinish?: () => void;
+  offerMerge?: boolean;
+}) {
+  const checks = () => getPrChecks(props.watchId);
+  const status = createMemo(() => taskPrBoardStatus(props.taskId, props.watchId));
+  const ownPrReady = () => props.watchId === props.taskId && status()?.kind === 'ready';
+  const differs = () => status()?.headMismatch;
   const kind = () => status()?.kind;
-  // A stalled Babysit is why a failed PR is back in Needs you, so say so.
-  const label = () =>
-    kind() === 'failed' && isPrBabysitStuck(props.taskId)
-      ? 'CI failed · Babysit stuck'
-      : (status()?.label ?? 'Pull request open');
+  // A stalled Babysit is why a failing PR, CI or conflict, is back in Needs you, so say so.
+  const label = () => {
+    const text = status()?.label ?? 'Pull request open';
+    return checks()?.overall === 'failure' && isPrBabysitStuck(props.taskId)
+      ? `${text} · Babysit stuck`
+      : text;
+  };
   return (
-    <div class="task-board-ask">
+    <div class="task-board-ask" classList={{ 'pr-head-mismatch': differs() }}>
       <span
         class={`task-board-status ${prTone(kind(), checks()?.mergeable === 'CONFLICTING')}`}
         title={label()}
@@ -114,22 +127,39 @@ export function TaskPr(props: { taskId: string; url: string; onMerge?: () => voi
             <GitMergeIcon size={12} />
           </Match>
         </Switch>
-        <span class="task-board-status-text">{label()}</span>
+        <span class="task-board-status-text">
+          {label()}
+          {/* The title glyph is easy to miss; stepping dots make the label itself read as in progress. */}
+          <Show when={kind() === 'running'}>
+            <span class="task-board-dots" aria-hidden="true">
+              <span>.</span>
+              <span>.</span>
+              <span>.</span>
+            </span>
+          </Show>
+        </span>
       </span>
       <span class="task-board-actions">
-        <Show when={checks() && !checks()?.merged}>
+        <Show when={hasOpenTaskPr(props.taskId)}>
           <BabysitButton taskId={props.taskId} class="task-board-chip" />
         </Show>
-        <Show when={kind() === 'ready' && props.onMerge}>
-          {(merge) => (
+        {/* Finish merges the task's own PR only. */}
+        <Show when={((ownPrReady() && props.offerMerge) || differs()) && props.onFinish}>
+          {(finish) => (
             <button
               type="button"
               class="task-board-chip"
-              title="CI passed — open Finish to merge"
-              onClick={() => merge()()}
+              title={
+                differs()
+                  ? 'CI passed on a different commit from the local branch'
+                  : 'CI passed — open Finish to merge'
+              }
+              onClick={() => finish()()}
             >
-              <GitMergeIcon size={11} />
-              Merge
+              <Show when={!differs()}>
+                <GitMergeIcon size={11} />
+              </Show>
+              {differs() ? 'Open Finish' : 'Merge'}
             </button>
           )}
         </Show>
@@ -194,9 +224,15 @@ export function TaskLine(props: {
 }
 
 /** What the task waits for, and the button that goes there. */
-export function AskRow(props: { label: string; action: string; onAct: () => void }) {
+export function AskRow(props: {
+  label: string;
+  action: string;
+  onAct: () => void;
+  /** A routine next step rather than something waiting on you: the label stays plain. */
+  quiet?: boolean;
+}) {
   return (
-    <div class="task-board-ask">
+    <div class="task-board-ask" classList={{ quiet: props.quiet }}>
       <span class="task-board-ask-label">{props.label}</span>
       <button type="button" class="task-board-act" onClick={() => props.onAct()}>
         {props.action}

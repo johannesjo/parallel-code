@@ -1,3 +1,5 @@
+import { unquoteGitPath } from '../../electron/shared/git-quoted-path';
+
 /** Structured representation of a single diff line. */
 export interface DiffLine {
   type: 'add' | 'remove' | 'context';
@@ -49,16 +51,21 @@ export function parseUnifiedDiff(raw: string): FileDiff[] {
 
 /** Extract file path from the `diff --git a/<path> b/<path>` header. */
 function extractPath(headerLine: string): string {
-  // "diff --git a/foo/bar b/foo/bar" -> "foo/bar"
-  const match = headerLine.match(/^diff --git a\/(.+?) b\/(.+)$/);
-  return match ? match[2] : '';
+  // A path on both sides can itself contain the apparent " b/" separator.
+  const samePath = /^diff --git a\/(.+) b\/\1$/.exec(headerLine);
+  if (samePath) return samePath[1];
+  // Git quotes each side independently. Spaces in an unquoted path are literal.
+  const match = /^diff --git (?:"a\/(?:[^"\\]|\\.)*"|a\/.+?) ("b\/(?:[^"\\]|\\.)*"|b\/.+)$/.exec(
+    headerLine,
+  );
+  return match ? unquoteGitPath(match[1]).slice(2) : '';
 }
 
 /** Parse a single file's diff block into a FileDiff. */
 function parseFileBlock(lines: string[]): FileDiff | null {
   if (lines.length === 0) return null;
 
-  const path = extractPath(lines[0]);
+  let path = extractPath(lines[0]);
   if (!path) return null;
 
   let status: 'M' | 'A' | 'D' = 'M';
@@ -67,6 +74,9 @@ function parseFileBlock(lines: string[]): FileDiff | null {
   // Scan metadata lines (everything before the first hunk header).
   for (const line of lines) {
     if (HUNK_HEADER_RE.test(line)) break;
+    if (line.startsWith('rename to ') || line.startsWith('copy to ')) {
+      path = unquoteGitPath(line.slice(line.indexOf(' to ') + 4));
+    }
     if (line.startsWith('new file mode')) status = 'A';
     if (line.startsWith('deleted file mode')) status = 'D';
     if (line.includes('Binary files') && line.includes('differ')) binary = true;
@@ -86,6 +96,9 @@ function parseHunks(lines: string[]): Hunk[] {
   let currentHunk: Hunk | null = null;
   let oldLine = 0;
   let newLine = 0;
+  // Lines each side of the current hunk has still to come.
+  let oldLeft = 0;
+  let newLeft = 0;
 
   for (const line of lines) {
     const hunkMatch = line.match(HUNK_HEADER_RE);
@@ -100,6 +113,8 @@ function parseHunks(lines: string[]): Hunk[] {
       hunks.push(currentHunk);
       oldLine = currentHunk.oldStart;
       newLine = currentHunk.newStart;
+      oldLeft = currentHunk.oldCount;
+      newLeft = currentHunk.newCount;
       continue;
     }
 
@@ -110,6 +125,7 @@ function parseHunks(lines: string[]): Hunk[] {
 
     const prefix = line[0];
     if (prefix === '+') {
+      newLeft--;
       currentHunk.lines.push({
         type: 'add',
         content: line.slice(1),
@@ -117,13 +133,18 @@ function parseHunks(lines: string[]): Hunk[] {
         newLine: newLine++,
       });
     } else if (prefix === '-') {
+      oldLeft--;
       currentHunk.lines.push({
         type: 'remove',
         content: line.slice(1),
         oldLine: oldLine++,
         newLine: null,
       });
-    } else if (prefix === ' ') {
+    } else if (prefix === ' ' || (line === '' && oldLeft > 0 && newLeft > 0)) {
+      // An empty line inside a hunk is an empty context line that lost its
+      // space: git's diff.suppressBlankEmpty writes them so, as GNU diff can.
+      oldLeft--;
+      newLeft--;
       currentHunk.lines.push({
         type: 'context',
         content: line.slice(1),

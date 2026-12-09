@@ -1,13 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
 import { KanbanPage } from './KanbanPage';
+import { invoke } from '../lib/ipc';
 import { setBoardQuery } from './BoardSearch';
 import { setStore, store } from '../store/core';
 import { getTaskAttentionState } from '../store/taskStatus';
 import { jumpToWaitingTask } from '../store/sidebar-attention';
 import { setPrefillPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
+import { confirm } from '../lib/dialog';
+import { showNotification } from '../store/notification';
+import { freshProjectChatBlocker } from '../store/project-chat-fresh';
+import { startFreshProjectChatWithHandover } from '../store/project-chat-fresh-handover';
 
 const disk = vi.hoisted(() => ({ text: null as string | null }));
 
@@ -21,6 +27,8 @@ vi.mock('../lib/ipc', () => ({
     return undefined;
   }),
 }));
+const windowState = vi.hoisted(() => ({ visible: true }));
+vi.mock('../lib/windowVisibility', () => ({ isWindowVisible: () => windowState.visible }));
 vi.mock('../store/core', async () => {
   const { createStore } = await import('solid-js/store');
   const [store, setStore] = createStore({
@@ -44,8 +52,29 @@ vi.mock('../store/navigation', async () => {
     toggleNewTaskPanel: vi.fn((show: boolean) => setStore('showNewTaskPanel', show)),
   };
 });
-vi.mock('../store/projects', () => ({ getProjectPath: () => '/repo' }));
-vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
+vi.mock('../store/projects', () => ({
+  getProjectPath: () => '/repo',
+  isPlannableProject: () => true,
+  delegationPolicy: (project: { id: string; name: string }) => ({
+    projectId: project.id,
+    projectName: project.name,
+    allowPeerAccess: false,
+  }),
+}));
+vi.mock('../store/notification', () => ({
+  showNotification: vi.fn(),
+  NOTIFICATION_ERROR_MS: 8000,
+}));
+vi.mock('../lib/dialog', () => ({ confirm: vi.fn(async () => true) }));
+vi.mock('../store/project-chat-fresh', () => ({
+  freshProjectChatBlocker: vi.fn(() => null),
+}));
+vi.mock('../store/project-chat-fresh-handover', () => ({
+  startFreshProjectChatWithHandover: vi.fn(async () => ({ refused: null })),
+  writingHandover: () => false,
+  skipHandover: vi.fn(),
+}));
+vi.mock('../store/keybindings', () => ({ shortcutHint: () => '' }));
 vi.mock('../store/focused-panel', () => ({
   triggerFocus: vi.fn(),
   registerFocusFn: vi.fn(),
@@ -75,16 +104,11 @@ vi.mock('../store/github-agent', () => ({
 vi.mock('../store/tasks', () => ({ setPrefillPrompt: vi.fn(), uncollapseTask: vi.fn() }));
 vi.mock('../store/github', () => ({ readGitHubIssue: vi.fn(async () => ({ state: 'open' })) }));
 // The agent terminal needs Electron; the pane's own behavior is covered on the GitHub page.
-vi.mock('./GitHubAgentPane', async () => {
-  const { createSignal } = await import('solid-js');
-  return {
-    createAgentPaneState: () => {
-      const [open, setOpen] = createSignal(false);
-      return { open, setOpen };
-    },
-    GitHubAgentPane: (props: { label?: string }) => <aside aria-label={props.label} />,
-  };
-});
+vi.mock('./GitHubAgentPane', () => ({
+  GitHubAgentPane: (props: { label?: string; actions?: JSX.Element }) => (
+    <aside aria-label={props.label}>{props.actions}</aside>
+  ),
+}));
 
 const BOARD = `# Plan
 
@@ -177,6 +201,8 @@ beforeEach(() => {
       tasks: {},
       agents: {},
       showNewTaskPanel: false,
+      boardView: false,
+      boardPeek: false,
       githubIssuesProjectId: null,
       kanbanProjectId: 'p1',
       newTaskPrefillPrompt: null,
@@ -188,6 +214,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  windowState.visible = true;
   dispose?.();
   dispose = undefined;
   host.remove();
@@ -195,6 +222,26 @@ afterEach(() => {
 });
 
 describe('KanbanPage', () => {
+  it('stops re-reading KANBAN.md while the window is hidden', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      await mount();
+      const reads = () =>
+        vi.mocked(invoke).mock.calls.filter(([channel]) => channel === 'read_kanban_board').length;
+      const before = reads();
+      vi.advanceTimersByTime(1500);
+      expect(reads()).toBe(before + 1);
+      windowState.visible = false;
+      vi.advanceTimersByTime(1500 * 3);
+      expect(reads()).toBe(before + 1);
+      windowState.visible = true;
+      vi.advanceTimersByTime(1500);
+      expect(reads()).toBe(before + 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows the columns and cards of KANBAN.md, with Archive collapsed', async () => {
     await mount();
     expect(columnNames()).toEqual(['Backlog', 'In progress', 'Done']);
@@ -214,6 +261,7 @@ describe('KanbanPage', () => {
       branchName: 'task/sync',
       gitIsolation: 'worktree',
       agentIds: ['a1'],
+      shellAgentIds: [],
       lastPrompt: 'implement the engine',
     } as unknown as Task);
     setStore('agents', 'a1', { def: { name: 'Claude Code' } } as never);
@@ -240,6 +288,7 @@ describe('KanbanPage', () => {
       branchName: 'task/sync',
       gitIsolation: 'worktree',
       agentIds: [],
+      shellAgentIds: [],
     } as unknown as Task);
     await mount();
     cardEl('Sync engine')
@@ -249,7 +298,13 @@ describe('KanbanPage', () => {
       item.textContent?.trim(),
     );
     expect(labels).toEqual(
-      expect.arrayContaining(['Open', 'Open on the left', 'Finish and close', 'Close']),
+      expect.arrayContaining([
+        'Open',
+        'Open on the left',
+        'Hand to Project chat',
+        'Finish and close',
+        'Close',
+      ]),
     );
   });
 
@@ -261,6 +316,7 @@ describe('KanbanPage', () => {
       branchName: 'task/sync',
       gitIsolation: 'worktree',
       agentIds: [],
+      shellAgentIds: [],
     } as unknown as Task);
     vi.mocked(getTaskAttentionState).mockReturnValue('needs_input');
     await mount();
@@ -290,6 +346,34 @@ describe('KanbanPage', () => {
     );
     // Leaving for the map would drop the open edit.
     expect(button('Map').disabled).toBe(true);
+  });
+
+  it('keeps the stacked columns scrolled down across a trip to the map', async () => {
+    await mount();
+    const lanes = () => host.querySelector<HTMLElement>('.task-board-lanes');
+    const before = lanes();
+    if (!before) throw new Error('missing lanes');
+    before.scrollTop = 120;
+    button('Map').click();
+    await settle();
+    button('Board').click();
+    await settle();
+    expect(lanes()?.scrollTop).toBe(120);
+  });
+
+  it('scrolls the stacked columns down while a card is dragged near the bottom', async () => {
+    await mount();
+    const lanes = host.querySelector<HTMLElement>('.task-board-lanes');
+    if (!lanes) throw new Error('missing lanes');
+    lanes.getBoundingClientRect = () => ({ left: 0, right: 400, top: 0, bottom: 600 }) as DOMRect;
+    const over = new MouseEvent('dragover', { bubbles: true, clientX: 200, clientY: 590 });
+    Object.defineProperty(over, 'dataTransfer', {
+      value: { types: ['application/x-parallel-code-kanban-column'] },
+    });
+    // The board remembers its scroll per project, so start from wherever it is.
+    const start = lanes.scrollTop;
+    lanes.dispatchEvent(over);
+    expect(lanes.scrollTop).toBe(start + 14);
   });
 
   it('clusters the map by theme, set in the card editor or by the planning agent', async () => {
@@ -328,7 +412,7 @@ describe('KanbanPage', () => {
       expect.stringContaining('group: <theme>'),
     );
     expect(button('Themes').getAttribute('aria-pressed')).toBe('true');
-    expect(host.querySelector('aside[aria-label="Planning agent"]')).not.toBeNull();
+    expect(host.querySelector('aside[aria-label="Project chat"]')).not.toBeNull();
     // The view is kept per project across mounts; leave it as the other tests expect.
     button('Columns').click();
     button('Board').click();
@@ -463,6 +547,7 @@ describe('KanbanPage', () => {
       branchName: 'task/sync',
       gitIsolation: 'worktree',
       agentIds: [],
+      shellAgentIds: [],
     } as unknown as Task);
     vi.mocked(getTaskAttentionState).mockReturnValue('needs_input');
     await mount();
@@ -497,24 +582,210 @@ describe('KanbanPage', () => {
     expect(host.querySelector('.kanban-help')).not.toBeNull();
   });
 
-  it('opens the planning agent with a prefilled prompt', async () => {
+  const chatPane = () => host.querySelector('aside[aria-label="Project chat"]');
+
+  it('opens with Project chat beside the board, sending nothing', async () => {
     await mount();
-    button('Plan with agent').click();
+    expect(chatPane()).not.toBeNull();
+    expect(button('Project chat').getAttribute('aria-pressed')).toBe('true');
+    expect(setPrefillPrompt).not.toHaveBeenCalled();
+  });
+
+  it('remembers closing Project chat for the project', async () => {
+    await mount();
+    button('Project chat').click();
+    await settle();
+    expect(chatPane()).toBeNull();
+    expect(store.projects[0]).toMatchObject({ projectChat: { closed: true } });
+    dispose?.();
+    await mount();
+    expect(chatPane()).toBeNull();
+    button('Project chat').click();
+    await settle();
+    expect(chatPane()).not.toBeNull();
+    expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
+    // Opening only opens: planning a goal is its own action.
+    expect(setPrefillPrompt).not.toHaveBeenCalled();
+  });
+
+  it("plans a goal from Project chat's own menu", async () => {
+    await mount();
+    button('Project chat menu').click();
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => el.querySelector('.chat-menu-label')?.textContent === 'Plan a goal…',
+    );
+    if (!item) throw new Error('No Plan a goal item');
+    item.click();
     await settle();
     // The board's own planner, not the GitHub page's agent.
     expect(setPrefillPrompt).toHaveBeenCalledWith(
       'kanban-agent-p1',
       expect.stringContaining('KANBAN.md'),
     );
-    expect(host.querySelector('aside[aria-label="Planning agent"]')).not.toBeNull();
+  });
+
+  it('turns automatic task reports on and off from that menu', async () => {
+    await mount();
+    const tick = async () => {
+      button('Project chat menu').click();
+      await settle();
+      const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
+        (el) =>
+          el.querySelector('.chat-menu-label')?.textContent === 'Send task reports automatically',
+      );
+      if (!item) throw new Error('No automatic reports item');
+      return item;
+    };
+    const on = await tick();
+    expect(on.getAttribute('aria-checked')).toBe('true');
+    on.click();
+    await settle();
+    expect(store.projects[0]?.projectChat).toEqual({ autoSendReports: false });
+    const off = await tick();
+    expect(off.getAttribute('aria-checked')).toBe('false');
+    off.click();
+    await settle();
+    expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
+  });
+
+  it('keeps Project chat running from that menu', async () => {
+    await mount();
+    button('Project chat menu').click();
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
+      (el) => el.querySelector('.chat-menu-label')?.textContent === 'Keep Project chat running',
+    );
+    if (!item) throw new Error('No keep running item');
+    expect(item.getAttribute('aria-checked')).toBe('true');
+    item.click();
+    await settle();
+    expect(store.projects[0]?.projectChat).toEqual({ keepRunning: false });
+  });
+
+  async function clickConfirmTasks(checked: 'true' | 'false') {
+    button('Project chat menu').click();
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
+      (el) =>
+        el.querySelector('.chat-menu-label')?.textContent === 'Confirm tasks before they start',
+    );
+    if (!item) throw new Error('No confirm tasks item');
+    expect(item.getAttribute('aria-checked')).toBe(checked);
+    item.click();
+    await settle();
+  }
+
+  it('stops confirming Project chat’s tasks, on by default, only once the main process does', async () => {
+    await mount();
+    vi.mocked(invoke).mockRejectedValueOnce(new Error('Main process unavailable'));
+    await clickConfirmTasks('true');
+    expect(store.projects[0]).not.toHaveProperty('projectChat.confirmTasks');
+    expect(showNotification).toHaveBeenCalledWith(
+      'Could not change confirming tasks: Main process unavailable',
+      { durationMs: 8000 },
+    );
+
+    await clickConfirmTasks('true');
+    expect(invoke).toHaveBeenLastCalledWith('delegation_request', {
+      action: 'projectPolicy',
+      policy: expect.objectContaining({ projectId: store.projects[0]?.id, confirmTasks: false }),
+    });
+    expect(store.projects[0]).toMatchObject({ projectChat: { confirmTasks: false } });
+
+    await clickConfirmTasks('false');
+    expect(invoke).toHaveBeenLastCalledWith('delegation_request', {
+      action: 'projectPolicy',
+      policy: expect.objectContaining({ confirmTasks: true }),
+    });
+    expect(store.projects[0]).not.toHaveProperty('projectChat.confirmTasks');
+  });
+
+  async function freshProjectChat() {
+    button('Project chat menu').click();
+    await settle();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (el) => el.querySelector('.chat-menu-label')?.textContent === 'Fresh Project chat…',
+    );
+    if (!item) throw new Error('No fresh Project chat item');
+    item.click();
+    await settle();
+  }
+
+  it('starts a fresh Project chat from that menu once the user agrees', async () => {
+    await mount();
+    vi.mocked(confirm).mockResolvedValueOnce(false);
+    await freshProjectChat();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(startFreshProjectChatWithHandover).not.toHaveBeenCalled();
+    vi.mocked(startFreshProjectChatWithHandover).mockResolvedValueOnce({
+      refused: null,
+      withoutNote: 'Project chat is working',
+    });
+    await freshProjectChat();
+    expect(startFreshProjectChatWithHandover).toHaveBeenCalledWith('p1');
+    // Started anyway, so a quiet notice, not an error.
+    expect(showNotification).toHaveBeenCalledWith(
+      'Started fresh without a handover note: Project chat is working.',
+    );
+  });
+
+  it('says why Project chat cannot start fresh, without asking first', async () => {
+    await mount();
+    vi.mocked(freshProjectChatBlocker).mockReturnValueOnce(
+      'Send or clear the text in the prompt box first; it would block the brief.',
+    );
+    await freshProjectChat();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(startFreshProjectChatWithHandover).not.toHaveBeenCalled();
+    expect(showNotification).toHaveBeenCalledWith(
+      expect.stringContaining('prompt box'),
+      expect.objectContaining({ durationMs: 8000 }),
+    );
+  });
+
+  it('counts what waits for Project chat beside its toggle, keeping its place at zero', async () => {
+    await mount();
+    const waiting = () => host.querySelector<HTMLElement>('.kanban-chat-waiting');
+    expect(waiting()?.style.visibility).toBe('hidden');
+    setStore('projects', 0, {
+      projectChatOutbox: [
+        {
+          id: 's1',
+          kind: 'schedule',
+          scheduleId: 'sched_00000001',
+          name: 'Triage',
+          text: 'Triage.',
+          createdAt: '2026-12-08T10:00:00.000Z',
+        },
+      ],
+      projectChatReports: {
+        createdAt: '2026-12-08T10:00:00.000Z',
+        reports: [{ key: 'task:a', name: 'A', event: 'turn-done', at: '2026-12-08T10:00:00.000Z' }],
+      },
+    } as never);
+    await settle();
+    expect(waiting()?.style.visibility).toBe('visible');
+    expect(waiting()?.textContent).toBe('2 waiting');
+  });
+
+  it("gives a task beside the board the chat's place, then brings the chat back", async () => {
+    setStore({ boardView: true, boardPeek: true } as never);
+    await mount();
+    expect(chatPane()).toBeNull();
+    setStore({ boardPeek: false } as never);
+    await settle();
+    expect(chatPane()).not.toBeNull();
+    expect((store.projects[0] as { projectChat?: unknown }).projectChat).toBeUndefined();
   });
 
   it('leaves an open new-task draft in place instead of opening the planner over it', async () => {
     setStore({ boardView: true, showNewTaskPanel: true } as never);
     await mount();
-    button('Plan with agent').click();
+    expect(chatPane()).toBeNull();
+    button('Project chat').click();
     await settle();
-    expect(host.querySelector('aside[aria-label="Planning agent"]')).toBeNull();
+    expect(chatPane()).toBeNull();
     expect(store.showNewTaskPanel).toBe(true);
     const { showNotification } = await import('../store/notification');
     expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('new task'));
@@ -533,14 +804,12 @@ describe('KanbanPage', () => {
       },
     );
     await mount();
-    button('Plan with agent').click();
-    await settle();
-    const pane = host.querySelector<HTMLElement>('aside[aria-label="Planning agent"]');
+    const pane = host.querySelector<HTMLElement>('aside[aria-label="Project chat"]');
     if (!pane) throw new Error('No planner');
     const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     pane.dispatchEvent(esc);
     await settle();
-    expect(host.querySelector('aside[aria-label="Planning agent"]')).toBeNull();
+    expect(host.querySelector('aside[aria-label="Project chat"]')).toBeNull();
     // Handled here, so the app's own Escape does not close the plan too.
     expect(esc.defaultPrevented).toBe(true);
     vi.unstubAllGlobals();

@@ -1,0 +1,59 @@
+/* Project chat on the running-tasks Board: a panel over the lanes' right
+   side, opened by its shortcut or a Needs you card. The panel overlays rather
+   than squeezes the lanes, so opening it moves no card. */
+.task-board {
+  position: relative;
+}
+
+.board-chat-sheet {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  bottom: 8px;
+  z-index: 3;
+  width: min(560px, calc(100% - 24px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  animation: board-chat-in var(--motion-enter) var(--ease-out);
+}
+.board-chat-sheet > .github-agent {
+  flex: 1;
+  border-left: 0;
+}
+/* The panel has no toggle elsewhere, so its header's close button shows. */
+.board-chat-sheet .github-agent .github-agent-close {
+  display: inline-flex;
+}
+.board-chat-plan {
+  padding: 0;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@keyframes board-chat-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Each project's proposals under its name, as in the chat tray. */
+.board-chat-proposals {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .board-chat-sheet {
+    animation: none;
+  }
+}

@@ -70,20 +70,58 @@ function sameContentAnchor(previous: string[], next: string[]): boolean {
   return previous.length === next.length && previous.every((line, index) => line === next[index]);
 }
 
+/** A comment set aside because the diff on screen does not show its lines. */
+export interface ParkedReviewAnnotation {
+  annotation: ReviewAnnotation;
+  /** The lines it was written on, so it comes back only where they are unchanged. */
+  anchor: string[];
+}
+
+export interface ReviewAnnotationTransition {
+  annotations: ReviewAnnotation[];
+  parked: ParkedReviewAnnotation[];
+}
+
+/**
+ * Carries comments from one loaded diff to the next. A comment whose lines the
+ * next diff does not show unchanged is set aside rather than dropped, and comes
+ * back once a diff shows those lines again: looking at a single commit, then at
+ * all changes, keeps every comment. Another review starts with none.
+ */
 export function transitionReviewAnnotations(
   annotations: ReviewAnnotation[],
+  parked: ParkedReviewAnnotation[],
   previous: ReviewDiffSnapshot | null,
   next: ReviewDiffSnapshot,
-): ReviewAnnotation[] {
-  if (!previous) return annotations;
-  if (previous.reviewIdentity !== next.reviewIdentity) return [];
-  if (previous.diffIdentity === next.diffIdentity) return annotations;
+): ReviewAnnotationTransition {
+  if (!previous) return { annotations, parked };
+  if (previous.reviewIdentity !== next.reviewIdentity) return { annotations: [], parked: [] };
+  if (previous.diffIdentity === next.diffIdentity) return { annotations, parked };
 
-  const retained = annotations.filter((annotation) => {
-    const previousAnchor = annotationContentAnchor(annotation, previous.files);
-    if (!previousAnchor) return false;
+  const showsUnchanged = (annotation: ReviewAnnotation, anchor: string[]) => {
     const nextAnchor = annotationContentAnchor(annotation, next.files);
-    return nextAnchor !== null && sameContentAnchor(previousAnchor, nextAnchor);
-  });
-  return retained.length === annotations.length ? annotations : retained;
+    return nextAnchor !== null && sameContentAnchor(anchor, nextAnchor);
+  };
+  const shown: ReviewAnnotation[] = [];
+  const setAside: ParkedReviewAnnotation[] = [];
+  let moved = false;
+  for (const annotation of annotations) {
+    const anchor = annotationContentAnchor(annotation, previous.files);
+    if (anchor && showsUnchanged(annotation, anchor)) {
+      shown.push(annotation);
+      continue;
+    }
+    moved = true;
+    // A comment the previous diff could not place either has nothing to match later.
+    if (anchor) setAside.push({ annotation, anchor });
+  }
+  for (const entry of parked) {
+    if (showsUnchanged(entry.annotation, entry.anchor)) {
+      moved = true;
+      shown.push(entry.annotation);
+    } else {
+      setAside.push(entry);
+    }
+  }
+  return moved ? { annotations: shown, parked: setAside } : { annotations, parked };
 }

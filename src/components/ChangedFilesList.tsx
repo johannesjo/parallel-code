@@ -1,4 +1,13 @@
-import { createSignal, createMemo, createEffect, onCleanup, batch, Index, Show } from 'solid-js';
+import {
+  createSignal,
+  createMemo,
+  createEffect,
+  onCleanup,
+  batch,
+  untrack,
+  Index,
+  Show,
+} from 'solid-js';
 import { invoke } from '../lib/ipc';
 import { isWindowVisible } from '../lib/windowVisibility';
 import { IPC } from '../../electron/ipc/channels';
@@ -7,7 +16,7 @@ import { sf } from '../lib/fontScale';
 import { getStatusColor } from '../lib/status-colors';
 import { openFileInEditor } from '../lib/shell';
 import { isMarkdownPath } from '../lib/canvas-tabs';
-import { buildFileTree, flattenVisibleTree } from '../lib/file-tree';
+import { buildFileTree, flattenVisibleTree, type FlatTreeRow } from '../lib/file-tree';
 import { ExternalLinkIcon, PanelRightIcon, QuestionAltIcon } from './icons';
 import {
   buildCoverageComparison,
@@ -24,6 +33,9 @@ import {
 } from './CommitNavBar';
 import type { UnderstandingTourState } from '../lib/create-understanding-tour';
 import { TourHint } from './understanding/TourHint';
+import { isBinaryPath } from '../lib/file-kind';
+import { changedFileMenuItems } from './changed-file-menu';
+import { createCardMenu } from './board/card-menu';
 import type { ChangedFile, CoverageFileSummary, CoverageSummary, NestedRepo } from '../ipc/types';
 
 interface ChangedFilesListProps {
@@ -99,15 +111,17 @@ function sameChangedFiles(left: ChangedFile[] | null, right: ChangedFile[] | nul
   });
 }
 
-function sameCoverageSummary(left: CoverageSummary | null, right: CoverageSummary | null): boolean {
-  return (
-    left === right ||
-    (left !== null &&
-      right !== null &&
-      left.format === right.format &&
-      left.reportPath === right.reportPath &&
-      left.generatedAt === right.generatedAt)
-  );
+async function pollCoverage(
+  repoRoot: string,
+  reportPath: string | undefined,
+  previous: CoverageSummary | null,
+): Promise<CoverageSummary | null> {
+  const result = await invoke<CoverageSummary | null | 'unchanged'>(IPC.GetCoverageSummary, {
+    repoRoot,
+    reportPath,
+    knownRevision: previous?.revision,
+  }).catch(() => null);
+  return result === 'unchanged' ? previous : result;
 }
 
 export function coverageFooterLabel(
@@ -673,6 +687,13 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
     if (e.altKey) return;
     const idx = selectedIndex();
 
+    // The keyboard's menu key and Shift+F10 open the selected row's right-click menu.
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault();
+      rowRefs[idx]?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+      return;
+    }
+
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setSelectedIndex((i) => Math.min(rows.length - 1, i + 1));
@@ -947,16 +968,14 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
       return;
     }
     if (!props.isActive) return;
+    const reportPath = props.coverageReportPath;
     let cancelled = false;
     let inFlight = false;
     async function refresh() {
       if (inFlight) return;
       inFlight = true;
       try {
-        const taskResult = await invoke<CoverageSummary | null>(IPC.GetCoverageSummary, {
-          repoRoot,
-          reportPath: props.coverageReportPath,
-        }).catch(() => null);
+        const taskResult = await pollCoverage(repoRoot, reportPath, untrack(coverage));
         let baseResult: CoverageSummary | null = null;
         let baseHeadResult: string | null = null;
         let taskHeadResult: string | null = null;
@@ -976,20 +995,13 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
             : null;
           if (baseWorktree) {
             baseHeadResult = baseWorktree.headCommittedAt;
-            baseResult = await invoke<CoverageSummary | null>(IPC.GetCoverageSummary, {
-              repoRoot: baseWorktree.path,
-              reportPath: props.coverageReportPath,
-            }).catch(() => null);
+            baseResult = await pollCoverage(baseWorktree.path, reportPath, untrack(baseCoverage));
           }
         }
         if (!cancelled) {
           batch(() => {
-            setCoverage((current) =>
-              sameCoverageSummary(current, taskResult) ? current : taskResult,
-            );
-            setBaseCoverage((current) =>
-              sameCoverageSummary(current, baseResult) ? current : baseResult,
-            );
+            setCoverage(taskResult);
+            setBaseCoverage(baseResult);
             setBaseHeadAt(baseHeadResult);
             setTaskHeadAt(taskHeadResult);
             setBaseBranchName(resolvedBaseBranch ?? undefined);
@@ -1013,6 +1025,25 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
   const totalAdded = createMemo(() => files().reduce((s, f) => s + f.lines_added, 0));
   const totalRemoved = createMemo(() => files().reduce((s, f) => s + f.lines_removed, 0));
   createEffect(() => props.onTotalsChange?.({ added: totalAdded(), removed: totalRemoved() }));
+
+  const [menuRow, setMenuRow] = createSignal<FlatTreeRow>();
+  const rowMenu = createCardMenu({
+    label: () => menuRow()?.node.path ?? '',
+    items: () => {
+      const row = menuRow();
+      if (!row) return [];
+      const file = row.node.file;
+      const onFileClick = props.onFileClick;
+      return changedFileMenuItems({
+        worktreePath: props.worktreePath,
+        path: row.node.path,
+        isDir: row.isDir,
+        status: file?.status,
+        onDisk: canOpenFilesInEditor() && !!props.worktreePath,
+        openDiff: file && onFileClick ? () => onFileClick(file) : undefined,
+      });
+    },
+  });
 
   return (
     <div
@@ -1064,6 +1095,11 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
                 } else if (r.node.file) {
                   props.onFileClick?.(r.node.file);
                 }
+              }}
+              onContextMenu={(e) => {
+                setSelectedIndex(i);
+                setMenuRow(row());
+                rowMenu.onContextMenu(e);
               }}
             >
               <Show when={showCommitState() && row().node.hasUncommitted}>
@@ -1194,7 +1230,13 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
                       onOpenInEditorClick={props.onOpenInEditorClick}
                     />
                   </Show>
-                  <Show when={!!props.onUnderstandClick && row().node.file?.status !== 'D'}>
+                  <Show
+                    when={
+                      !!props.onUnderstandClick &&
+                      row().node.file?.status !== 'D' &&
+                      !isBinaryPath(row().node.file?.path ?? row().node.path)
+                    }
+                  >
                     <UnderstandFileButton
                       filePath={row().node.file?.path ?? row().node.path}
                       understanding={props.understanding}
@@ -1225,6 +1267,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
             </div>
           )}
         </Index>
+        <rowMenu.Menu />
       </div>
       {/* Without totals, a bare "no report" glyph would fill a whole row. */}
       <Show

@@ -1,7 +1,9 @@
-import { execFile, spawn } from 'child_process';
+import { spawn } from 'child_process';
 import { existsSync } from 'fs';
-import { promisify } from 'util';
 import { resolveUserShell } from '../user-shell.js';
+import { buildScriptInvocation } from './worktree-scripts.js';
+import { utf8Text } from './utf8-text.js';
+import { exec } from './git-exec.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
 import { HELD_RUN_MESSAGE, pendingVerificationRun } from '../shared/verification-run.js';
 import type { VerificationRun, VerificationRunStatus } from './shared-types.js';
@@ -12,6 +14,8 @@ export const VERIFY_MAX_CONCURRENT = 2;
 export const VERIFY_OUTPUT_TAIL_CHARS = 32 * 1024;
 export const VERIFY_COMMAND_MAX_LENGTH = 4096;
 const KILL_GRACE_MS = 3_000;
+/** How long output may still arrive after the command's shell exits. */
+const EXIT_DRAIN_MS = 500;
 /** Niceness added to background runs; everything the shell forks inherits it. */
 export const VERIFY_LOW_PRIORITY = 10;
 
@@ -27,15 +31,19 @@ export interface VerifyRequest {
   env?: Record<string, string>;
   /** Background runs yield the CPU to the agents and the app. */
   lowPriority?: boolean;
+  /** Run inside this running Docker container, which mounts the worktree at the
+   *  same path, instead of on the host. A cancelled or timed-out run stops the
+   *  local `docker exec` client; the container goes when its agent does. */
+  container?: string;
   timeoutMs?: number;
   onOutput?: (chunk: string) => void;
 }
 
 export interface VerifyRunnerDeps {
   spawnImpl?: typeof spawn;
-  execFileImpl?: typeof execFile;
   shell?: string;
   maxConcurrent?: number;
+  platform?: NodeJS.Platform;
 }
 
 export interface VerificationRunner {
@@ -62,7 +70,7 @@ interface RunOutcome {
 }
 
 type EndReason = Pick<RunOutcome, 'status' | 'message'>;
-type SpawnDeps = Required<Pick<VerifyRunnerDeps, 'spawnImpl' | 'shell'>>;
+type SpawnDeps = Required<Pick<VerifyRunnerDeps, 'spawnImpl' | 'shell' | 'platform'>>;
 type Child = ReturnType<typeof spawn>;
 
 /** Variables a verify command can use to namespace shared resources such as a
@@ -88,11 +96,7 @@ export function validateVerifyCommand(command: unknown): asserts command is stri
   }
 }
 
-async function snapshotGitState(
-  worktreePath: string,
-  execFileImpl: typeof execFile,
-): Promise<GitSnapshot> {
-  const exec = promisify(execFileImpl);
+async function snapshotGitState(worktreePath: string): Promise<GitSnapshot> {
   const git = (args: string[]): Promise<string | null> =>
     exec('git', args, { cwd: worktreePath, maxBuffer: 8 * 1024 * 1024 }).then(
       (result) => String(result.stdout).trim(),
@@ -114,12 +118,24 @@ function appendTail(tail: string, chunk: string): string {
   return next.length > VERIFY_OUTPUT_TAIL_CHARS ? next.slice(-VERIFY_OUTPUT_TAIL_CHARS) : next;
 }
 
-function killProcessTree(child: Child): void {
+function killProcessTree(
+  child: Child,
+  deps: SpawnDeps,
+  opts: { waitForClose?: boolean } = {},
+): void {
   const pid = child.pid;
   const signalGroup = (signal: NodeJS.Signals) => {
     try {
-      if (pid && process.platform !== 'win32') process.kill(-pid, signal);
-      else child.kill(signal);
+      if (!pid) child.kill(signal);
+      else if (deps.platform === 'win32')
+        // child.kill() would stop the shell alone and leave `npm test` running.
+        deps
+          .spawnImpl('taskkill', ['/pid', String(pid), '/T', '/F'], {
+            stdio: 'ignore',
+            windowsHide: true,
+          })
+          .on('error', () => undefined);
+      else process.kill(-pid, signal);
     } catch {
       /* already gone */
     }
@@ -127,7 +143,9 @@ function killProcessTree(child: Child): void {
   signalGroup('SIGTERM');
   const hardKill = setTimeout(() => signalGroup('SIGKILL'), KILL_GRACE_MS);
   hardKill.unref?.();
-  child.once('close', () => clearTimeout(hardKill));
+  // 'close' means the group is gone, unless the pipes were closed by hand
+  // while what the command left behind still runs.
+  if (opts.waitForClose !== false) child.once('close', () => clearTimeout(hardKill));
 }
 
 function formatTimeout(ms: number): string {
@@ -140,6 +158,43 @@ function exitOutcome(code: number | null, signal: NodeJS.Signals | null): EndRea
 }
 
 function spawnCommand(request: VerifyRequest, deps: SpawnDeps): Child {
+  if (request.container) {
+    // The container keeps its own environment; only the run's variables cross over.
+    const env = { ...request.env, NO_COLOR: '1', FORCE_COLOR: '0' };
+    return deps.spawnImpl(
+      'docker',
+      [
+        'exec',
+        '-w',
+        request.worktreePath,
+        ...Object.entries(env).flatMap(([name, value]) => ['-e', `${name}=${value}`]),
+        request.container,
+        'sh',
+        '-c',
+        request.command,
+      ],
+      {
+        cwd: request.worktreePath,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+      },
+    );
+  }
+  const env = { ...process.env, ...request.env, NO_COLOR: '1', FORCE_COLOR: '0' };
+  if (deps.platform === 'win32') {
+    // cmd.exe takes `/c`, not `-c`: handed `-c`, it reads commands from the closed
+    // stdin and exits 0 without running the check. Each shell gets its own form.
+    const invocation = buildScriptInvocation(request.command, {
+      platform: deps.platform,
+      shell: deps.shell,
+    });
+    return deps.spawnImpl(invocation.file, invocation.args, {
+      cwd: request.worktreePath,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+    });
+  }
   const shellArgs = [deps.shell, '-c', request.command];
   // Started under `nice` rather than reniced after spawn, so nothing the shell
   // forks early runs at full priority. Both desktop targets ship `nice`.
@@ -149,7 +204,7 @@ function spawnCommand(request: VerifyRequest, deps: SpawnDeps): Child {
       : shellArgs;
   return deps.spawnImpl(file, args, {
     cwd: request.worktreePath,
-    env: { ...process.env, ...request.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
     // Own process group so `npm test` and every child it forks die together.
     detached: process.platform !== 'win32',
@@ -161,6 +216,7 @@ function watchCommand(
   child: Child,
   request: VerifyRequest,
   signal: AbortSignal,
+  deps: SpawnDeps,
 ): Promise<RunOutcome> {
   return new Promise((resolve) => {
     let outputTail = '';
@@ -169,7 +225,7 @@ function watchCommand(
     let killed: EndReason | null = null;
     const kill = (reason: EndReason) => {
       killed = reason;
-      killProcessTree(child);
+      killProcessTree(child, deps);
     };
     const timeoutMs = request.timeoutMs ?? VERIFY_TIMEOUT_MS;
     const timeout = setTimeout(
@@ -184,17 +240,32 @@ function watchCommand(
       signal.removeEventListener('abort', onAbort);
       resolve({ ...reason, exitCode, outputTail });
     };
-    const onChunk = (buf: Buffer) => {
-      const text = stripAnsi(buf.toString('utf8'));
+    const onChunk = (chunk: string) => {
+      const text = stripAnsi(chunk);
       outputTail = appendTail(outputTail, text);
       request.onOutput?.(text);
     };
-    child.stdout?.on('data', onChunk);
-    child.stderr?.on('data', onChunk);
+    child.stdout?.on('data', utf8Text(onChunk));
+    child.stderr?.on('data', utf8Text(onChunk));
     if (signal.aborted) onAbort();
     else signal.addEventListener('abort', onAbort, { once: true });
     child.on('error', (err) => finish(null, { status: 'error', message: err.message }));
     child.on('close', (code, sig) => finish(code, killed ?? exitOutcome(code, sig)));
+    // 'close' also waits for a server the command left running in the
+    // background, which holds the pipes: the run would hang until the timeout
+    // and report "Timed out". Settle soon after the shell exits instead, and
+    // stop what it left behind, as the timeout would have.
+    child.on('exit', (code, sig) => {
+      setTimeout(() => {
+        if (settled) return;
+        finish(code, killed ?? exitOutcome(code, sig));
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        // On Windows nothing names what the shell left once it is gone, and its
+        // pid may already belong to another program.
+        if (deps.platform !== 'win32') killProcessTree(child, deps, { waitForClose: false });
+      }, EXIT_DRAIN_MS).unref?.();
+    });
   });
 }
 
@@ -219,16 +290,16 @@ function runCommand(
     // 'error' events and are handled in watchCommand.
     return Promise.resolve(failedToStart(err instanceof Error ? err.message : String(err)));
   }
-  return watchCommand(child, request, signal);
+  return watchCommand(child, request, signal, deps);
 }
 
 async function execute(
   request: VerifyRequest,
   signal: AbortSignal,
-  deps: SpawnDeps & { execFileImpl: typeof execFile },
+  deps: SpawnDeps,
 ): Promise<VerificationRun> {
   const startedAt = new Date().toISOString();
-  const snapshot = await snapshotGitState(request.worktreePath, deps.execFileImpl);
+  const snapshot = await snapshotGitState(request.worktreePath);
   if (
     request.expectedHeadSha !== undefined &&
     (snapshot.headSha !== request.expectedHeadSha || snapshot.dirty)
@@ -247,7 +318,7 @@ async function execute(
     };
   }
   const outcome = await runCommand(request, signal, deps);
-  const after = await snapshotGitState(request.worktreePath, deps.execFileImpl);
+  const after = await snapshotGitState(request.worktreePath);
   return {
     command: request.command,
     ...snapshot,
@@ -261,7 +332,6 @@ async function execute(
 
 export function createVerificationRunner(deps: VerifyRunnerDeps = {}): VerificationRunner {
   const spawnImpl = deps.spawnImpl ?? spawn;
-  const execFileImpl = deps.execFileImpl ?? execFile;
   const maxConcurrent = deps.maxConcurrent ?? VERIFY_MAX_CONCURRENT;
   const active = new Map<string, AbortController>();
   const waiting: Array<() => void> = [];
@@ -320,7 +390,11 @@ export function createVerificationRunner(deps: VerifyRunnerDeps = {}): Verificat
       };
     }
     try {
-      return await execute(request, controller.signal, { spawnImpl, execFileImpl, shell });
+      return await execute(request, controller.signal, {
+        spawnImpl,
+        shell,
+        platform: deps.platform ?? process.platform,
+      });
     } finally {
       releaseSlot();
       if (active.get(request.key) === controller) active.delete(request.key);

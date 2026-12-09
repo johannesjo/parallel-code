@@ -4,13 +4,16 @@ import {
   store,
   setDockerImage,
   setShareDockerAgentAuth,
+  setConsultEnabled,
   setMcpOrchestrationEnabled,
+  setAllowCrossProjectReads,
   setCoordinatorNotificationDelayMs,
   setMaxIndependentTasksPerCreator,
   setPreferUiMode,
   setDisableClaudeUiMode,
   setDefaultSkipPermissions,
   setDefaultPropagateSkipPermissions,
+  setAutoBabysit,
 } from '../../store/store';
 import { CustomAgentEditor } from '../CustomAgentEditor';
 import { AgentEnvFileEditor } from '../AgentEnvFileEditor';
@@ -43,26 +46,49 @@ export function AgentSettings() {
       setSavingMcpSetting(false);
     }
   }
+
+  const [savingCrossProject, setSavingCrossProject] = createSignal(false);
+  const [crossProjectError, setCrossProjectError] = createSignal<string | null>(null);
+
+  async function changeCrossProjectReads(enabled: boolean) {
+    setSavingCrossProject(true);
+    setCrossProjectError(null);
+    try {
+      await setAllowCrossProjectReads(enabled);
+    } catch (error) {
+      setCrossProjectError(`Could not change cross-project reads: ${String(error)}`);
+    } finally {
+      setSavingCrossProject(false);
+    }
+  }
   return (
     <>
       <SettingsSection title="New task defaults">
         <SettingsCheckboxRow
-          label="Always prefer UI mode"
+          label="Start supported tasks in Chat"
           checked={store.preferUiMode}
           onChange={setPreferUiMode}
-          description="Start new Claude and Codex tasks in Chat when supported. You can still switch each task to Terminal. Existing tasks keep their current view."
+          description="Applies to new Claude Code and Codex tasks. Switch views in the task header."
         />
         <SettingsCheckboxRow
-          label="Turn off UI mode for Claude Code"
+          label="Turn off Chat for Claude Code"
           checked={store.disableClaudeUiMode}
           onChange={setDisableClaudeUiMode}
-          description="Run Claude Code in the terminal only. Tasks can no longer switch to Chat, and tasks saved in Chat reopen in the terminal on the same conversation. A chat open now keeps running until you switch it to Terminal."
+          description="Claude conversations reopen in Terminal. An active Chat continues until you switch views."
         />
         <SettingsCheckboxRow
           label="Dangerously skip all confirms by default"
           checked={store.defaultSkipPermissions}
           onChange={setDefaultSkipPermissions}
           description="Pre-tick skip-permissions for every new task. The agent will run without asking for confirmation. Only honoured when the selected agent supports it."
+        />
+      </SettingsSection>
+      <SettingsSection title="Pull requests">
+        <SettingsCheckboxRow
+          label="Babysit new pull requests automatically"
+          checked={store.autoBabysit}
+          onChange={setAutoBabysit}
+          description="Turns on Babysit for each pull request you open from a task from now on, so failing checks and merge conflicts go to its agent until CI passes. Turning Babysit off on a task keeps it off for that pull request."
         />
       </SettingsSection>
       <SettingsSection title="Orchestration">
@@ -95,6 +121,22 @@ export function AgentSettings() {
           disabled={!store.mcpOrchestrationEnabled}
           onChange={setDefaultPropagateSkipPermissions}
           description="Pre-tick Propagate to sub-tasks when skip-permissions are enabled for an eligible worktree task. Needs agent orchestration"
+        />
+        <SettingsCheckboxRow
+          label="Allow agents to read tasks in other projects"
+          checked={store.allowCrossProjectReads}
+          disabled={!store.mcpOrchestrationEnabled || savingCrossProject()}
+          onChange={(enabled) => void changeCrossProjectReads(enabled)}
+          description="Top-level worktree agents can find top-level worktree tasks in your other projects and read their output and diffs. They cannot send them prompts or change them. The first read of each project asks you to allow or deny it for that agent session. Turning this off revokes every approval at once. Needs agent orchestration"
+        />
+        <span role="alert" style={{ 'font-size': '12px', color: theme.error, 'min-height': '1lh' }}>
+          {crossProjectError()}
+        </span>
+        <SettingsCheckboxRow
+          label="Let agents consult other agents"
+          checked={store.consultEnabled}
+          onChange={setConsultEnabled}
+          description="Agents in a task can ask Claude Code or Codex for a second opinion, run by Parallel Code with your login. The consulted agent reads the task's worktree, including uncommitted changes, but changes nothing; Codex can also read other files your account can, through its shell. Each consult uses your plan or API credits and stops after 15 minutes. Works without orchestration; not in Docker tasks, and Codex consults not on Windows yet. Restart open agent sessions to get the consult tools; use restart and resume to keep the conversation."
         />
         <SettingsCard>
           <label

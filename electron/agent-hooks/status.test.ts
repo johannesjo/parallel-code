@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { isAskUserQuestionTool, mapClaudeHookPayload } from './status.js';
+import {
+  isAgentHookEventPayload,
+  isAskUserQuestionTool,
+  mapClaudeHookPayload,
+  transitionAgentHookStatus,
+  type AgentHookStatusUpdate,
+  type ReducedAgentHookStatus,
+} from './status.js';
 
 function payload(extra: Record<string, unknown>): Record<string, unknown> {
   return { session_id: 's', transcript_path: '/t', cwd: '/w', ...extra };
@@ -56,6 +63,43 @@ describe('mapClaudeHookPayload', () => {
     ).toEqual({
       state: 'waiting',
       event: 'PreToolUse',
+      toolName: 'ExitPlanMode',
+      detail: 'Plan ready for approval',
+      prompt: 'permission',
+    });
+  });
+
+  it("keeps a question's permission request a question, with the first question", () => {
+    // Claude Code fires PermissionRequest for AskUserQuestion too, without a tool_use_id.
+    expect(
+      mapClaudeHookPayload(
+        payload({
+          hook_event_name: 'PermissionRequest',
+          tool_name: 'AskUserQuestion',
+          tool_input: { questions: [{ question: 'Which DB?' }, { question: 'Which port?' }] },
+        }),
+      ),
+    ).toEqual({
+      state: 'waiting',
+      event: 'PermissionRequest',
+      toolName: 'AskUserQuestion',
+      detail: 'Which DB?',
+      prompt: 'question',
+    });
+  });
+
+  it("keeps a plan approval's permission request named as one", () => {
+    expect(
+      mapClaudeHookPayload(
+        payload({
+          hook_event_name: 'PermissionRequest',
+          tool_name: 'ExitPlanMode',
+          tool_input: { plan: '1. Do it' },
+        }),
+      ),
+    ).toEqual({
+      state: 'waiting',
+      event: 'PermissionRequest',
       toolName: 'ExitPlanMode',
       detail: 'Plan ready for approval',
       prompt: 'permission',
@@ -204,6 +248,105 @@ describe('mapClaudeHookPayload', () => {
       mapClaudeHookPayload(payload({ hook_event_name: 'PostToolUse', tool_use_id: 'toolu_2' })),
     ).toEqual({ state: 'working', event: 'PostToolUse', toolUseId: 'toolu_2' });
   });
+
+  it("carries the lead's whole to-do list from a TodoWrite result", () => {
+    const update = mapClaudeHookPayload(
+      payload({
+        hook_event_name: 'PostToolUse',
+        tool_name: 'TodoWrite',
+        tool_use_id: 'toolu_3',
+        tool_input: {
+          todos: [
+            { content: 'Read the scripts', status: 'completed', activeForm: 'Reading' },
+            { content: 'Check   the\ndev command', status: 'in_progress' },
+            { content: 'Commit', status: 'pending' },
+            { content: '', status: 'pending' },
+            { status: 'pending' },
+          ],
+        },
+      }),
+    );
+    expect(update?.todos).toEqual([
+      { step: 'Read the scripts', status: 'completed' },
+      { step: 'Check the dev command', status: 'in_progress' },
+      { step: 'Commit', status: 'pending' },
+    ]);
+  });
+
+  it('caps a long to-do list and its step text', () => {
+    const todos = Array.from({ length: 40 }, (_, i) => ({
+      content: `${i} ${'x'.repeat(300)}`,
+      status: 'pending',
+    }));
+    const update = mapClaudeHookPayload(
+      payload({ hook_event_name: 'PostToolUse', tool_name: 'TodoWrite', tool_input: { todos } }),
+    );
+    expect(update?.todos).toHaveLength(30);
+    expect(update?.todos?.[0].step).toHaveLength(200);
+  });
+
+  it("ignores a sub-agent's to-do list so it cannot replace the lead's plan", () => {
+    const update = mapClaudeHookPayload(
+      payload({
+        hook_event_name: 'PostToolUse',
+        tool_name: 'TodoWrite',
+        agent_id: 'sub-1',
+        tool_input: { todos: [{ content: 'Sub step', status: 'pending' }] },
+      }),
+    );
+    expect(update).toEqual({ state: 'working', event: 'PostToolUse', subagentId: 'sub-1' });
+  });
+
+  it("ignores a sub-agent's failed command so it is not shown under the lead's step", () => {
+    const update = mapClaudeHookPayload(
+      payload({
+        hook_event_name: 'PostToolUseFailure',
+        tool_name: 'Bash',
+        agent_id: 'sub-1',
+        tool_input: { command: 'npm test' },
+      }),
+    );
+    expect(update).toEqual({ state: 'working', event: 'PostToolUseFailure', subagentId: 'sub-1' });
+  });
+
+  it('names the command of a failed shell call, but not of other failed tools', () => {
+    expect(
+      mapClaudeHookPayload(
+        payload({
+          hook_event_name: 'PostToolUseFailure',
+          tool_name: 'Bash',
+          tool_input: { command: 'npm run dev' },
+        }),
+      ),
+    ).toEqual({ state: 'working', event: 'PostToolUseFailure', failedCommand: 'npm run dev' });
+    expect(
+      mapClaudeHookPayload(
+        payload({
+          hook_event_name: 'PostToolUseFailure',
+          tool_name: 'Read',
+          tool_input: { file_path: '/w/a.ts' },
+        }),
+      ),
+    ).toEqual({ state: 'working', event: 'PostToolUseFailure' });
+  });
+
+  it("ends the turn on the lead's interrupted tool call, not on a sub-agent's", () => {
+    const interrupted = {
+      hook_event_name: 'PostToolUseFailure',
+      tool_name: 'Bash',
+      is_interrupt: true,
+    };
+    expect(mapClaudeHookPayload(payload(interrupted))).toEqual({
+      state: 'done',
+      event: 'Interrupt',
+      detail: 'Interrupted',
+    });
+    expect(mapClaudeHookPayload(payload({ ...interrupted, agent_id: 'sub-1' }))).toEqual({
+      state: 'working',
+      event: 'PostToolUseFailure',
+      subagentId: 'sub-1',
+    });
+  });
 });
 
 describe('isAskUserQuestionTool', () => {
@@ -213,5 +356,139 @@ describe('isAskUserQuestionTool', () => {
     expect(isAskUserQuestionTool('request_user_input')).toBe(true);
     expect(isAskUserQuestionTool('Bash')).toBe(false);
     expect(isAskUserQuestionTool(undefined)).toBe(false);
+  });
+});
+
+describe('isAgentHookEventPayload', () => {
+  it('accepts the sub-agent an event names and rejects a malformed one', () => {
+    const event = {
+      agentId: 'agent-1',
+      taskId: 'task-1',
+      state: 'working',
+      event: 'PreToolUse',
+      at: 1,
+    };
+    expect(isAgentHookEventPayload({ ...event, subagentId: 'a1' })).toBe(true);
+    expect(isAgentHookEventPayload({ ...event, subagentId: 7 })).toBe(false);
+  });
+});
+
+describe('transitionAgentHookStatus', () => {
+  /** The state after each update, folded from a sub-agent `a1` Bash dialog for call `t1`. */
+  function after(updates: AgentHookStatusUpdate[], wait: Partial<AgentHookStatusUpdate> = {}) {
+    let status: ReducedAgentHookStatus | undefined;
+    const dialog: AgentHookStatusUpdate = {
+      state: 'waiting',
+      event: 'PermissionRequest',
+      prompt: 'permission',
+      toolName: 'Bash',
+      toolUseId: 't1',
+      subagentId: 'a1',
+      ...wait,
+    };
+    return [dialog, ...updates].map((update, at) => {
+      status = transitionAgentHookStatus(status, { ...update, at });
+      return status.state;
+    });
+  }
+  const tool = (event: string, toolUseId: string, subagentId?: string): AgentHookStatusUpdate => ({
+    state: 'working',
+    event,
+    toolUseId,
+    ...(subagentId ? { subagentId } : {}),
+  });
+
+  it("keeps a sub-agent's dialog through other agents' tool activity until its own result", () => {
+    expect(
+      after([
+        tool('PreToolUse', 't2', 'a2'),
+        tool('PostToolUse', 't2', 'a2'),
+        tool('PreToolUse', 'l1'),
+        tool('PostToolUseFailure', 'l1'),
+        tool('PostToolUse', 't1', 'a1'),
+      ]),
+    ).toEqual(['waiting', 'waiting', 'waiting', 'waiting', 'waiting', 'working']);
+  });
+
+  it("keeps the lead's dialog through sub-agents' tool activity, not through its own next call", () => {
+    const lead = { toolUseId: 'b1', subagentId: undefined };
+    expect(
+      after(
+        [
+          tool('PreToolUse', 't2', 'a2'),
+          tool('PostToolUse', 't2', 'a2'),
+          tool('PostToolUse', 'b2'),
+        ],
+        lead,
+      ),
+    ).toEqual(['waiting', 'waiting', 'waiting', 'waiting']);
+    expect(after([tool('PreToolUse', 'b3')], lead)).toEqual(['waiting', 'working']);
+    expect(after([tool('PreToolUse', 't3', 'a1')])).toEqual(['waiting', 'working']);
+  });
+
+  it('still ends any dialog on a new wait, a finished turn, or a new prompt', () => {
+    const other = {
+      ...tool('PreToolUse', 'q1', 'a2'),
+      state: 'waiting',
+      prompt: 'question',
+    } as const;
+    expect(after([other, tool('PostToolUse', 't1', 'a1')])).toEqual([
+      'waiting',
+      'waiting',
+      'waiting',
+    ]);
+    expect(after([{ state: 'done', event: 'Stop' }])).toEqual(['waiting', 'done']);
+    expect(after([{ state: 'working', event: 'UserPromptSubmit' }])).toEqual([
+      'waiting',
+      'working',
+    ]);
+  });
+
+  it("lets only the same agent's result end a dialog whose call is unknown", () => {
+    const unknownCall = { toolUseId: undefined };
+    expect(
+      after([tool('PostToolUse', 'l1'), tool('PostToolUse', 't2', 'a2')], unknownCall),
+    ).toEqual(['waiting', 'waiting', 'waiting']);
+    expect(after([tool('PostToolUse', 't9', 'a1')], unknownCall)).toEqual(['waiting', 'working']);
+  });
+
+  it('keeps the call and agent of a dialog across its follow-up notification', () => {
+    const notification: AgentHookStatusUpdate = {
+      state: 'waiting',
+      event: 'Notification',
+      prompt: 'permission',
+    };
+    expect(
+      after([
+        notification,
+        tool('PreToolUse', 't2', 'a2'),
+        tool('PostToolUse', 't2', 'a2'),
+        tool('PostToolUse', 't1', 'a1'),
+      ]),
+    ).toEqual(['waiting', 'waiting', 'waiting', 'waiting', 'working']);
+  });
+
+  it("does not hand a sub-agent's dialog to the lead's own request", () => {
+    const leadRequest: AgentHookStatusUpdate = {
+      state: 'waiting',
+      event: 'PermissionRequest',
+      prompt: 'permission',
+      toolName: 'Bash',
+    };
+    expect(after([leadRequest, tool('PreToolUse', 'b9')])).toEqual([
+      'waiting',
+      'waiting',
+      'working',
+    ]);
+  });
+
+  it('lets any tool activity end a wait nobody is known to own, as before', () => {
+    const bare = {
+      event: 'Notification',
+      toolName: undefined,
+      toolUseId: undefined,
+      subagentId: undefined,
+    };
+    expect(after([tool('PostToolUse', 't2', 'a2')], bare)).toEqual(['waiting', 'working']);
   });
 });

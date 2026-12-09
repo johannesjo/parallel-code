@@ -10,7 +10,6 @@ import { osIsDark } from '../lib/os-appearance';
 import type { CustomTheme } from '../lib/custom-theme';
 import { themeToCss } from '../lib/custom-theme';
 import type { ReviewModelSettings } from '../lib/task-review';
-import type { BriefBarFields } from '../lib/task-brief';
 import type { PersistedWindowState, TaskViewportVisibility } from './types';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
@@ -175,20 +174,22 @@ export function setKanbanHideDetails(hide: boolean): void {
   setStore('kanbanHideDetails', hide);
 }
 
+/** Remembers how a task's plan and document tours show: as cards, or on the text. */
+export function setDocTourCards(cards: boolean): void {
+  setStore('docTourCards', cards);
+}
+
+/** Remembers whether an agent's tour plays on its own page or as cards. */
+export function setAgentTourFocus(focus: boolean): void {
+  setStore('agentTourFocus', focus);
+}
+
 export function setModelTaskNames(enabled: boolean): void {
   setStore('modelTaskNames', enabled);
 }
 
 export function setTaskNameModel(model: TaskNameModelId): void {
   setStore('taskNameModel', model);
-}
-
-export function setTaskBriefs(enabled: boolean): void {
-  setStore('taskBriefs', enabled);
-}
-
-export function setBriefBarField(field: keyof BriefBarFields, shown: boolean): void {
-  setStore('briefBarFields', field, shown);
 }
 
 export function setBriefModel(model: BriefModelId): void {
@@ -237,6 +238,21 @@ export function setProjectTasksCollapsed(projectId: string, collapsed: boolean):
   );
 }
 
+/** Show or fold a coordinator's archived children in the sidebar. */
+export function setArchivedChildrenShown(coordinatorId: string, shown: boolean): void {
+  setStore(
+    produce((s) => {
+      const coordinator = s.tasks[coordinatorId];
+      if (!coordinator) return;
+      coordinator.archivedChildrenShown = shown;
+      // Keyboard focus must not stay on a row that just disappeared.
+      const focused = s.sidebarFocusedTaskId ? s.tasks[s.sidebarFocusedTaskId] : undefined;
+      if (!shown && focused?.coordinatedBy === coordinatorId && focused.collapsed)
+        s.sidebarFocusedTaskId = coordinatorId;
+    }),
+  );
+}
+
 export function setShowPromptInput(show: boolean): void {
   setStore('showPromptInput', show);
 }
@@ -271,6 +287,10 @@ export function setCanvasOwnershipBadges(enabled: boolean): void {
 
 export function setFinishReview(enabled: boolean): void {
   setStore('finishReview', enabled);
+}
+
+export function setResumeAgentsOnLaunch(enabled: boolean): void {
+  setStore('resumeAgentsOnLaunch', enabled);
 }
 
 export function setReviewModel(model: ReviewModelSettings): void {
@@ -333,6 +353,18 @@ export function setDockerAvailable(available: boolean): void {
 
 export function setShareDockerAgentAuth(enabled: boolean): void {
   setStore('shareDockerAgentAuth', enabled);
+}
+
+export function setConsultEnabled(enabled: boolean): void {
+  setStore('consultEnabled', enabled);
+}
+
+export function setVoiceToursEnabled(enabled: boolean): void {
+  setStore('voiceToursEnabled', enabled);
+}
+
+export function setVoiceSpeed(speed: number): void {
+  setStore('voiceSpeed', speed);
 }
 
 export function setDocumentWorkspacesEnabled(enabled: boolean): void {

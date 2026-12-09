@@ -1,9 +1,9 @@
 import * as pty from 'node-pty';
 import { codexResumeId, isCodexUnsavedSessionExit } from '../shared/codex-resume.js';
 import {
-  hasTerminalDraftActivity,
+  AGENT_INPUT_WAITING_MESSAGE,
+  followTerminalDraft,
   hasTerminalUserActivity,
-  nextTerminalInputPending,
 } from '../shared/terminal-input.js';
 import { stopAgentChat, stopAllAgentChats, runningAgentChatIds } from '../chat/sessions.js';
 import { execFileSync, execFile, spawn as cpSpawn } from 'child_process';
@@ -15,10 +15,10 @@ import type { Notify } from './notify.js';
 import { RingBuffer } from '../remote/ring-buffer.js';
 import { resolveUserShell } from '../user-shell.js';
 import {
-  detectRepoRoot,
+  detectRepoGitPaths,
   ensureClaudeSandboxFiles,
-  ensureSandboxExcludes,
-  ensureWorktreeContainerExclude,
+  ensureSandboxExcludesAt,
+  ensureWorktreeContainerExcludeAt,
   refreshWorktreeNodeModules,
 } from './git.js';
 import { loadEnvFile } from './env-file.js';
@@ -30,13 +30,26 @@ import {
   type TerminalQueryResponder,
 } from './terminal-query-responder.js';
 import {
+  getAgentActivityEvidence,
+  observeAgentDialogInput,
   registerAgentLaunch,
   retireAgentLaunch,
   invalidateAgentActivity,
 } from '../agent-hooks/observations.js';
 import { HOOK_PTY_ENV_KEYS } from '../agent-hooks/hook-script.js';
 import { isClaudeCommand, withClaudeHookSettings } from '../agent-hooks/launch-args.js';
+import { hasCodexHookOverride, isCodexCommand } from '../agent-hooks/codex-hooks.js';
+import { createProgramStatusReporter } from '../agent-hooks/program-status.js';
+import {
+  finishSessionRecording,
+  recordSessionInput,
+  recordSessionOutput,
+  startSessionRecording,
+} from '../agent-hooks/session-recorder.js';
 import { debug as logDebug, warn as logWarn } from '../log.js';
+import { utf8Text } from './utf8-text.js';
+import { type DockerGitMounts, dockerGitMounts } from './docker-git-mounts.js';
+import { markSandboxedCheckout, markSandboxedWorktree } from './sandboxed-worktrees.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -49,6 +62,9 @@ interface PtySession {
   taskId: string;
   agentId: string;
   isShell: boolean;
+  /** This terminal exits with its program or run/setup script. */
+  runsCommand: boolean;
+  shellCommandSubmitted?: boolean;
   canvasTools?: boolean;
   flushTimer: ReturnType<typeof setTimeout> | null;
   subscribers: Set<(encoded: string) => void>;
@@ -348,12 +364,27 @@ export interface SpawnAgentArgs {
   /** Host dirs mounted read-only at the same path. Main-process only: the
    *  SpawnAgent handler derives them and never trusts a renderer value. */
   dockerReadOnlyMounts?: string[];
+  /** Main-process only: set by the SpawnAgent handler for a cmd.exe setup
+   *  script, never taken from the renderer. */
+  windowsVerbatimArgs?: boolean;
   onOutput: { __CHANNEL_ID__: string };
 }
 
+/** Flags after which a shell takes an inline script (setup scripts, `sh -c`). */
+const INLINE_SCRIPT_FLAGS = new Set(['-c', '/c', '-Command']);
+const SCRIPT_SHELL_NAMES = /^(sh|bash|zsh|dash|ksh|mksh|ash|cmd|powershell|pwsh)(\.exe)?$/i;
+
+function isInlineScriptShell(command: string, args: string[]): boolean {
+  return (
+    SCRIPT_SHELL_NAMES.test(path.basename(command.replace(/\\/g, '/'))) &&
+    args.some((arg) => INLINE_SCRIPT_FLAGS.has(arg))
+  );
+}
+
 function redactedSpawnArgs(command: string, args: string[]): string[] {
-  if ((command === '/bin/sh' || command.endsWith('/sh')) && args[0] === '-c') {
-    return ['-c', '<redacted>'];
+  if (isInlineScriptShell(command, args)) {
+    const scriptAt = args.findIndex((arg) => INLINE_SCRIPT_FLAGS.has(arg));
+    return [...args.slice(0, scriptAt + 1), '<redacted>'];
   }
   if (command === 'docker') {
     return redactDockerArgs(args);
@@ -367,7 +398,16 @@ function redactDockerArgs(args: string[]): string[] {
   const redacted: string[] = [];
   let redactNextEnv = false;
 
-  for (const arg of args) {
+  for (const [index, arg] of args.entries()) {
+    // After the entrypoint's `--` comes the inner command, whose flags are
+    // not docker's: `sh -e -c <script>` must not read `-e` as an env flag.
+    if (arg === '--' && !redactNextEnv) {
+      const [inner, ...innerArgs] = args.slice(index + 1);
+      if (inner !== undefined && isInlineScriptShell(inner, innerArgs)) {
+        redacted.push(arg, inner, ...redactedSpawnArgs(inner, innerArgs));
+        break;
+      }
+    }
     if (redactNextEnv) {
       redacted.push(redactEnvAssignment(arg));
       redactNextEnv = false;
@@ -460,45 +500,19 @@ export function buildPtySpawnEnv(
   return spawnEnv;
 }
 
-/** Returns `-v mainGitDir:mainGitDir` mount args so git works inside the container.
- *  Walks up from startPath to find the .git file (worktrees may be nested directories). */
-function resolveWorktreeGitDirMount(startPath: string): string[] {
-  try {
-    let dir = startPath;
-    while (true) {
-      const gitFile = path.join(dir, '.git');
-      if (fs.existsSync(gitFile)) {
-        if (!fs.statSync(gitFile).isFile()) return []; // real .git dir, no extra mount needed
-        const content = fs.readFileSync(gitFile, 'utf8').trim();
-        const match = content.match(/^gitdir:\s*(.+)$/m);
-        if (!match) return [];
-        // Walk up from the gitdir pointer until we find the dir containing objects/
-        // (the main .git dir). Avoids hard-coding a fixed number of levels.
-        let candidate = path.resolve(match[1].trim());
-        while (true) {
-          if (fs.existsSync(path.join(candidate, 'objects'))) {
-            return ['-v', `${candidate}:${candidate}`];
-          }
-          const parent = path.dirname(candidate);
-          if (parent === candidate) return [];
-          candidate = parent;
-        }
-      }
-      const parent = path.dirname(dir);
-      if (parent === dir) return []; // filesystem root
-      dir = parent;
-    }
-  } catch {
-    return [];
-  }
-}
-
 interface PtySpawnSpec {
   spawnCommand: string;
   spawnArgs: string[];
   cwd: string | undefined;
   env: Record<string, string>;
   containerName: string | null;
+  /** A folder the container can write, to mark before it starts. */
+  sandboxed: DockerGitMounts['sandboxed'];
+}
+
+/** The predictable name a Docker agent's container is stopped and cleaned up by. */
+function dockerContainerName(agentId: string): string {
+  return `parallel-code-${agentId.slice(0, 12)}`;
 }
 
 function buildPtySpawnSpec(
@@ -507,7 +521,7 @@ function buildPtySpawnSpec(
   cwd: string,
   spawnEnv: Record<string, string>,
 ): PtySpawnSpec {
-  const containerName = args.dockerMode ? `parallel-code-${args.agentId.slice(0, 12)}` : null;
+  const containerName = args.dockerMode ? dockerContainerName(args.agentId) : null;
 
   if (!args.dockerMode) {
     return {
@@ -516,11 +530,13 @@ function buildPtySpawnSpec(
       cwd,
       env: spawnEnv,
       containerName,
+      sandboxed: null,
     };
   }
 
   const name = containerName as string;
   const image = args.dockerImage || DOCKER_DEFAULT_IMAGE;
+  const gitMounts = dockerGitMounts(cwd, args.dockerMountWorktreeParent === true);
   return {
     spawnCommand: 'docker',
     spawnArgs: [
@@ -539,9 +555,7 @@ function buildPtySpawnSpec(
       '512',
       '--user',
       `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
-      ...(args.dockerMountWorktreeParent
-        ? ['-v', `${path.dirname(cwd)}:${path.dirname(cwd)}`, ...resolveWorktreeGitDirMount(cwd)]
-        : []),
+      ...gitMounts.args,
       ...(args.dockerReadOnlyMounts ?? []).flatMap((dir) => ['-v', `${dir}:${dir}:ro`]),
       '-v',
       `${cwd}:${cwd}`,
@@ -569,6 +583,7 @@ function buildPtySpawnSpec(
     // read those values from its own environment instead of from argv.
     env: spawnEnv,
     containerName,
+    sandboxed: gitMounts.sandboxed,
   };
 }
 
@@ -659,6 +674,7 @@ function attachPtyOutputHandlers(
 
   session.proc.onData((data: string) => {
     session.queries.feed(data);
+    recordSessionOutput(session.launchId, data);
     const chunk = Buffer.from(data, 'utf8');
 
     tailChunks.push(chunk);
@@ -695,6 +711,7 @@ function attachPtyOutputHandlers(
   session.proc.onExit(({ exitCode, signal }) => {
     session.queries.dispose();
     retireAgentLaunch(args.agentId, session.launchId);
+    finishSessionRecording(session.launchId);
     if (sessions.get(args.agentId) !== session) return;
 
     if (containerName) {
@@ -722,7 +739,9 @@ function attachPtyOutputHandlers(
       type: 'Exit',
       data: {
         exit_code: exitCode,
-        signal: signal !== undefined ? String(signal) : null,
+        // node-pty reports signal 0 for a normal exit on Unix; only a real
+        // signal number is one, or the renderer reads a clean exit as killed.
+        signal: signal ? String(signal) : null,
         last_output: lines,
       },
     });
@@ -732,11 +751,14 @@ function attachPtyOutputHandlers(
   });
 }
 
-/** What a Claude launch needs to self-report status; null until the hook server is up. */
+/** What a launch needs to self-report status; null until the hook server is up. */
 export interface AgentHookRuntime {
   /** The `--settings` file for a launch in `cwd`: the hooks, plus the usage
    *  status line wrapped around whatever status line the user runs there. */
   claudeSettingsPath(cwd: string, env: Record<string, string>): string;
+  /** The flags that register the hooks for a Codex launch; none when this
+   *  Codex cannot take them. */
+  codexHookArgs(command: string, env: Record<string, string>): Promise<string[]>;
   buildPtyEnv(agentId: string, taskId: string, launchId: string): Record<string, string>;
 }
 
@@ -746,6 +768,11 @@ export function setAgentHookRuntime(runtime: AgentHookRuntime | null): void {
   agentHookRuntime = runtime;
 }
 
+type HookLaunchArgs = Pick<
+  SpawnAgentArgs,
+  'agentId' | 'taskId' | 'args' | 'isShell' | 'dockerMode'
+>;
+
 /**
  * Adds hook identity env and `--settings` so a Claude Code agent reports its
  * own status. Shells get nothing (the user runs whatever they like there),
@@ -753,7 +780,7 @@ export function setAgentHookRuntime(runtime: AgentHookRuntime | null): void {
  * and other agents get nothing because they could only ever forge with it.
  */
 export function applyAgentHookLaunch(
-  args: Pick<SpawnAgentArgs, 'agentId' | 'taskId' | 'args' | 'isShell' | 'dockerMode'>,
+  args: HookLaunchArgs,
   command: string,
   cwd: string,
   spawnEnv: Record<string, string>,
@@ -768,6 +795,40 @@ export function applyAgentHookLaunch(
     args.args,
     agentHookRuntime.claudeSettingsPath(cwd, spawnEnv),
   );
+}
+
+/** The hook runtime for a Codex launch that may report its own status, under
+ *  the same exclusions as a Claude launch; null for every other launch. */
+function codexHookRuntime(args: HookLaunchArgs, command: string): AgentHookRuntime | null {
+  if (args.isShell || args.dockerMode || !isCodexCommand(command)) return null;
+  return hasCodexHookOverride(args.args) ? null : agentHookRuntime;
+}
+
+/** Adds Codex's hook flags and the hook identity env, when this Codex can take them. */
+async function applyCodexHookLaunch(
+  runtime: AgentHookRuntime,
+  args: HookLaunchArgs,
+  launch: { command: string; spawnEnv: Record<string, string>; launchId: string },
+): Promise<string[]> {
+  const hookArgs = await runtime.codexHookArgs(launch.command, launch.spawnEnv);
+  if (hookArgs.length === 0) return args.args;
+  Object.assign(launch.spawnEnv, runtime.buildPtyEnv(args.agentId, args.taskId, launch.launchId));
+  // First, so they stay global options whatever subcommand the launch names.
+  return [...hookArgs, ...args.args];
+}
+
+/** Runs asynchronous startup work, and fails once the agent was stopped or
+ *  restarted in the meantime, so a cancelled launch never reaches its spawn. */
+async function whilePending<T>(agentId: string, work: () => Promise<T>): Promise<T> {
+  const pending = Symbol();
+  pendingSpawns.set(agentId, pending);
+  try {
+    const result = await work();
+    if (pendingSpawns.get(agentId) !== pending) throw new Error('Agent startup cancelled');
+    return result;
+  } finally {
+    if (pendingSpawns.get(agentId) === pending) pendingSpawns.delete(agentId);
+  }
 }
 
 export async function spawnAgent(
@@ -821,6 +882,14 @@ export async function spawnAgent(
   pendingSpawns.delete(args.agentId);
   cleanupExistingSession(args.agentId, existing);
   codexExitIds.delete(args.agentId);
+  // Killing the `docker run -it` client leaves its container running, and an app
+  // crash can leave one behind: either keeps the old agent working unseen and
+  // holds the name a Docker launch reuses, which `docker run --name` refuses.
+  const staleContainer =
+    existing?.containerName ?? (args.dockerMode ? dockerContainerName(args.agentId) : null);
+  if (staleContainer) {
+    await whilePending(args.agentId, () => removeDockerContainer(staleContainer));
+  }
 
   // Docker skips project variables: values such as `~/.claude-work` name host
   // paths the container does not mount.
@@ -831,21 +900,15 @@ export async function spawnAgent(
   // Backfill sandbox placeholders for pre-existing worktrees (and anywhere
   // Claude Code may launch). See ensureClaudeSandboxFiles for the why.
   if (!args.dockerMode && fs.existsSync(cwd)) {
-    // Resolve the repo root once — each helper would otherwise spawn its own
-    // `git rev-parse` subprocess.
-    const repoRoot = detectRepoRoot(cwd);
-    const pending = Symbol();
-    pendingSpawns.set(args.agentId, pending);
-    try {
-      await ensureClaudeSandboxFiles(cwd, repoRoot);
-      if (pendingSpawns.get(args.agentId) !== pending) {
-        throw new Error('Agent startup cancelled');
-      }
-    } finally {
-      if (pendingSpawns.get(args.agentId) === pending) pendingSpawns.delete(args.agentId);
+    // Resolve the repo root and exclude file once — each helper would
+    // otherwise spawn its own sync `git rev-parse` subprocess.
+    const gitPaths = detectRepoGitPaths(cwd);
+    const repoRoot = gitPaths?.repoRoot ?? null;
+    await whilePending(args.agentId, () => ensureClaudeSandboxFiles(cwd, repoRoot));
+    if (gitPaths) {
+      ensureSandboxExcludesAt(gitPaths.excludePath);
+      ensureWorktreeContainerExcludeAt(gitPaths.excludePath);
     }
-    ensureSandboxExcludes(cwd);
-    ensureWorktreeContainerExclude(cwd);
     // Migrate legacy whole-dir node_modules symlinks and pick up packages
     // installed in the main checkout since worktree creation.
     refreshWorktreeNodeModules(cwd, repoRoot);
@@ -853,7 +916,17 @@ export async function spawnAgent(
 
   // After the seeding above: the user's status line can live in the worktree's
   // `.claude/` settings, which only exist once they are copied in.
-  const launchArgs = applyAgentHookLaunch(args, command, cwd, spawnEnv, launchId);
+  const codexHooks = codexHookRuntime(args, command);
+  // Codex is asked which hooks it accepts; every other launch has nothing to wait for.
+  const launchArgs = codexHooks
+    ? await whilePending(args.agentId, () =>
+        applyCodexHookLaunch(codexHooks, args, { command, spawnEnv, launchId }),
+      )
+    : applyAgentHookLaunch(args, command, cwd, spawnEnv, launchId);
+  // Hooked Codex also reports whether a permission request actually reached the user.
+  const hasHooks = launchArgs.length !== args.args.length;
+  const codexWithHooks = !!codexHooks && hasHooks;
+  const reportsProgramStatus = !args.isShell && (!hasHooks || codexWithHooks);
   const spawnSpec = buildPtySpawnSpec({ ...args, args: launchArgs }, command, cwd, spawnEnv);
 
   logDebug('pty', `spawn command ${args.agentId}`, {
@@ -866,10 +939,20 @@ export async function spawnAgent(
 
   // Trusted main-process admission runs after asynchronous setup, immediately before launch.
   beforeSpawn?.();
+  // Before the container can write anything, so host git there is guarded from the start.
+  const { sandboxed } = spawnSpec;
+  if (sandboxed?.checkout) markSandboxedCheckout(sandboxed.path);
+  else if (sandboxed) markSandboxedWorktree(sandboxed.path);
   registerAgentLaunch(args.agentId, args.taskId, launchId);
   let proc: pty.IPty;
   try {
-    proc = pty.spawn(spawnSpec.spawnCommand, spawnSpec.spawnArgs, {
+    // A cmd.exe setup script needs its command line passed through verbatim;
+    // node-pty would re-quote an argument array and break `/s /c "…"`.
+    const ptyArgs =
+      args.windowsVerbatimArgs && !args.dockerMode && process.platform === 'win32'
+        ? spawnSpec.spawnArgs.join(' ')
+        : spawnSpec.spawnArgs;
+    proc = pty.spawn(spawnSpec.spawnCommand, ptyArgs, {
       name: 'xterm-256color',
       cols: args.cols,
       rows: args.rows,
@@ -889,6 +972,7 @@ export async function spawnAgent(
     taskId: args.taskId,
     agentId: args.agentId,
     isShell: args.isShell ?? false,
+    runsCommand: !!args.command,
     canvasTools: args.canvasTools,
     flushTimer: null,
     subscribers: new Set(),
@@ -901,12 +985,20 @@ export async function spawnAgent(
       rows: args.rows,
       reply: (data) => proc.write(data),
       scrollback: mirrorScrollback,
+      programStatus: reportsProgramStatus
+        ? createProgramStatusReporter(
+            { agentId: args.agentId, taskId: args.taskId, launchId },
+            codexWithHooks,
+          )
+        : undefined,
     }),
     containerName: spawnSpec.containerName,
   };
   sessions.set(args.agentId, session);
   replayCarriedScrollback(notify, session);
   attachPtyOutputHandlers(notify, session, args, command);
+  // After the exit handler is attached, which is what writes and forgets it.
+  if (!session.isShell) startSessionRecording(launchId, command);
 
   emitPtyEvent('spawn', args.agentId);
 }
@@ -915,10 +1007,20 @@ export async function spawnAgent(
 // escape sequences like arrow keys arrive longer).
 const INTERRUPT_KEYSTROKES = new Set(['\x1b', '\x03']);
 
-export function writeToAgent(agentId: string, data: string): void {
+export function writeToAgent(
+  agentId: string,
+  data: string,
+  stopOnQuestion = false,
+): false | undefined {
   if (handingOff.has(agentId)) throw new Error('Wait for the view switch to finish.');
   const session = sessions.get(agentId);
   if (!session) throw new Error(`Agent not found: ${agentId}`);
+  if (stopOnQuestion) {
+    // Let the caller retry after the peer finishes instead of queuing an unchecked write.
+    if (session.peerInputQueue) return false;
+    if (getAgentActivityEvidence(agentId)?.activity === 'waiting')
+      throw new Error(AGENT_INPUT_WAITING_MESSAGE);
+  }
   const at = Date.now();
   if (hasTerminalUserActivity(data)) session.lastInputAt = at;
   if (session.peerInputQueue) {
@@ -946,22 +1048,25 @@ function writeSessionInput(session: PtySession, data: string): void {
   const userActivity = hasTerminalUserActivity(data);
   if (userActivity) session.lastInputAt = Date.now();
   session.proc.write(data);
-  if (
-    session.inputPending &&
-    (data === '\r' ||
-      data === '\n' ||
-      data === '\r\n' ||
-      data === '\x1b[13u' ||
-      data === '\x1b[13;1u')
-  ) {
-    invalidateAgentActivity(session.agentId, session.launchId);
-    if (!session.isShell) emitPtyEvent('prompt-submitted', session.agentId);
+  recordSessionInput(session.launchId, data);
+  const inDialog =
+    !session.isShell &&
+    observeAgentDialogInput(
+      session.agentId,
+      session.launchId,
+      data,
+      isCodexCommand(session.command),
+      (inspect) => session.queries.readScreenAfterOutput(inspect),
+    );
+  if (!inDialog) {
+    const draft = followTerminalDraft(session.inputPending, data);
+    if (draft.submitted) {
+      invalidateAgentActivity(session.agentId, session.launchId);
+      if (session.isShell) session.shellCommandSubmitted = true;
+      else emitPtyEvent('prompt-submitted', session.agentId);
+    }
+    session.inputPending = draft.pending;
   }
-  // History recall can populate a draft without printable input. Cursor,
-  // editing and function keys, Escape and Backspace preserve a draft but
-  // cannot create one on an empty line.
-  const draftActivity = userActivity && hasTerminalDraftActivity(data);
-  session.inputPending = nextTerminalInputPending(session.inputPending || draftActivity, data);
   // Claude Code fires no Stop hook for a user interrupt, so consumers that
   // trust hook state (the coordinator) need to hear about the keystroke.
   if (!session.isShell && INTERRUPT_KEYSTROKES.has(data))
@@ -1166,8 +1271,56 @@ export function killAgent(agentId: string): void {
   }
 }
 
+/** Compare process groups because a pipeline can outlive its leader and a child
+ * shell can have the same executable name as the interactive shell. */
+async function sampleShellJobControl(pids: number[]): Promise<Map<number, boolean>> {
+  const busy = new Map<number, boolean>();
+  if (!pids.length || (process.platform !== 'linux' && process.platform !== 'darwin')) return busy;
+  return new Promise((resolve) => {
+    execFile(
+      '/bin/ps',
+      ['-p', pids.join(','), '-o', 'pid=,pgid=,tpgid='],
+      { timeout: 2_000 },
+      (err, stdout) => {
+        // A shell may exit during the sample. A missing row leaves screen evidence in charge.
+        if (!err) {
+          for (const line of stdout.trim().split('\n')) {
+            const [pid, group, foreground] = line.trim().split(/\s+/).map(Number);
+            if (group > 0 && foreground > 0) busy.set(pid, group !== foreground);
+          }
+        }
+        resolve(busy);
+      },
+    );
+  });
+}
+
+/** Shells occupied by a job, including those with no recent terminal output. */
+export async function listBusyShellIds(): Promise<string[]> {
+  const shells = [...sessions.values()].filter((session) => session.isShell);
+  // Docker exposes the host client here. Its process group cannot tell which
+  // program owns the terminal inside the container.
+  const localPids = shells.filter((s) => !s.runsCommand && !s.containerName).map((s) => s.proc.pid);
+  const jobControl = await sampleShellJobControl(localPids);
+  return shells
+    .filter((session) => {
+      if (sessions.get(session.agentId) !== session) return false;
+      if (session.runsCommand) return true;
+      return (
+        jobControl.get(session.proc.pid) ??
+        (session.shellCommandSubmitted && session.queries.hasCommandScreen())
+      );
+    })
+    .map((session) => session.agentId);
+}
+
+/** Every agent with a live process: PTY sessions, plus chats that run without one. */
+export function listRunningAgentIds(): string[] {
+  return [...new Set([...sessions.keys(), ...runningAgentChatIds()])];
+}
+
 export function countRunningAgents(): number {
-  return new Set([...sessions.keys(), ...runningAgentChatIds()]).size;
+  return listRunningAgentIds().length;
 }
 
 export function killAllAgents(): void {
@@ -1191,6 +1344,8 @@ export function killAllAgents(): void {
       }
     }
     session.proc.kill();
+    // The app may quit before onExit runs; write the recording while we can.
+    finishSessionRecording(session.launchId);
   }
   // Let onExit handlers clean up sessions individually
 }
@@ -1287,13 +1442,28 @@ export function getPtyProcessRoots(): {
 }
 
 /** Return metadata for a specific agent, or null if not found. */
-export function getAgentMeta(
-  agentId: string,
-): { taskId: string; agentId: string; isShell: boolean; canvasTools?: boolean } | null {
+export function getAgentMeta(agentId: string): {
+  taskId: string;
+  agentId: string;
+  command: string;
+  isShell: boolean;
+  canvasTools?: boolean;
+} | null {
   const s = sessions.get(agentId);
   return s
-    ? { taskId: s.taskId, agentId: s.agentId, isShell: s.isShell, canvasTools: s.canvasTools }
+    ? {
+        taskId: s.taskId,
+        agentId: s.agentId,
+        command: s.command,
+        isShell: s.isShell,
+        canvasTools: s.canvasTools,
+      }
     : null;
+}
+
+/** The Docker container an agent runs in, while its session lives; null outside Docker. */
+export function getAgentContainerName(agentId: string): string | null {
+  return sessions.get(agentId)?.containerName ?? null;
 }
 
 /** Return the current column width of an agent's PTY. */
@@ -1551,6 +1721,16 @@ function stopDockerContainer(name: string): void {
   });
 }
 
+/** Stops and removes a container, resolving once its name is free again. */
+function removeDockerContainer(name: string): Promise<void> {
+  return new Promise((resolve) => {
+    execFile('docker', ['rm', '-f', name], { timeout: 10_000 }, () => {
+      // Errors are ignored: the container may already be gone.
+      resolve();
+    });
+  });
+}
+
 /** Check if Docker is available on the system. */
 export async function isDockerAvailable(): Promise<boolean> {
   return new Promise((resolve) => {
@@ -1692,8 +1872,10 @@ export function buildDockerImage(
     return activeBuild;
   }
 
+  let settled = false;
   const buildPromise = new Promise<{ ok: boolean; error?: string }>((resolve) => {
     const finish = (result: { ok: boolean; error?: string }) => {
+      settled = true;
       if (isDefaultBuild) {
         activeBuild = null;
       }
@@ -1728,8 +1910,8 @@ export function buildDockerImage(
       },
     );
 
-    proc.stdout?.on('data', (chunk: Buffer) => send(chunk.toString('utf8')));
-    proc.stderr?.on('data', (chunk: Buffer) => send(chunk.toString('utf8')));
+    proc.stdout?.on('data', utf8Text(send));
+    proc.stderr?.on('data', utf8Text(send));
 
     proc.on('error', (err) => {
       finish({ ok: false, error: err.message });
@@ -1744,7 +1926,9 @@ export function buildDockerImage(
     });
   });
 
-  if (isDefaultBuild) {
+  // A build that failed before starting (no Dockerfile) finished above; caching
+  // it would return that failure to every later build.
+  if (isDefaultBuild && !settled) {
     activeBuild = buildPromise;
   }
 

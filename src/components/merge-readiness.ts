@@ -78,6 +78,15 @@ function mergeSafetyCheck(input: MergeReadinessInput): MergeReadinessCheck {
       detail: `${countLabel(merge.conflicting_files.length, 'conflicting file')} must be resolved.`,
     };
   }
+  // Blocked rather than passed: a merge would only replay work the base has, and
+  // could still conflict where the base changed those lines since.
+  if (merge?.already_landed) {
+    return {
+      label: 'Merge safety',
+      status: 'blocked',
+      detail: `Already in ${merge.base_branch}; nothing is left to merge.`,
+    };
+  }
   if (worktree && !worktree.has_committed_changes) {
     return {
       label: 'Merge safety',
@@ -90,6 +99,14 @@ function mergeSafetyCheck(input: MergeReadinessInput): MergeReadinessCheck {
       label: 'Merge safety',
       status: 'warning',
       detail: 'Merge safety could not be checked.',
+    };
+  }
+  // No conflicting files listed proves nothing when the check itself failed.
+  if (merge.conflicts_unknown) {
+    return {
+      label: 'Merge safety',
+      status: 'warning',
+      detail: `Conflicts with ${merge.base_branch} could not be checked: ${merge.conflicts_unknown}. Rebase to find out.`,
     };
   }
   if (merge.main_ahead_count > 0) {

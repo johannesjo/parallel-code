@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { ClaudeChat } from './claude.js';
 import { CodexChat } from '../ipc/codex-chat.js';
-import type { AgentChatState } from '../shared/agent-chat-types.js';
+import type { ChatStateMessage } from '../shared/chat-patch.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 
 const chats = new Map<
@@ -49,7 +49,7 @@ async function resolveExecutable(opts: ChatStartOptions): Promise<string> {
 
 export async function startAgentChat(
   opts: ChatStartOptions,
-  publish: (state: AgentChatState) => void,
+  publish: (state: ChatStateMessage) => void,
   prepare: () => Promise<{ args: string[]; dispose: () => void } | undefined> = async () =>
     undefined,
 ): Promise<{ canvasTools: boolean }> {
@@ -102,7 +102,11 @@ export async function startAgentChat(
         });
         const codex = new CodexChat(proc, publish);
         chat = codex;
-        start = () => codex.start(opts.cwd, opts.threadId, opts.skipPermissions);
+        start = () =>
+          codex.start(opts.cwd, opts.threadId, opts.skipPermissions, {
+            model: opts.model,
+            effort: opts.effort,
+          });
       }
       chats.set(opts.agentId, {
         provider: opts.provider,

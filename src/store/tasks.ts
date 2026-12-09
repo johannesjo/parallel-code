@@ -7,23 +7,50 @@ import {
   startDelegationStateHydration,
   startPeerMessageDelivery,
 } from './delegation';
+import { startConsults } from './consults';
 import type { IntegrationPolicy } from '../../electron/shared/delegation-types';
 import { produce } from 'solid-js/store';
 import { isAgentChat, reopenClaudeChatInTerminal, supportsAgentChat } from './agent-chat';
+import { refreshBranchFacts } from './app-facts';
 import { invoke, Channel } from '../lib/ipc';
 import { asStoreVerificationRun } from '../lib/verification-run';
 import { IPC } from '../../electron/ipc/channels';
 import { getSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
+import { taskSuggestionIdeaText } from '../../electron/shared/task-suggestion';
+import { AGENT_INPUT_WAITING_MESSAGE } from '../../electron/shared/terminal-input';
 import type { ChatImage } from '../../electron/shared/agent-chat-types';
 import { store, setStore, cleanupPanelEntries } from './core';
 import { assignFreshSessionId } from './session-ids';
 import { effectiveAgentId } from './agent-select';
 import { saveState } from './persistence';
 import { MAX_PROMPT_HISTORY, promptHistoryOf } from '../lib/prompt-history';
+import type { TeleportTarget } from '../lib/claude-session-url';
 import { setTaskFocusedPanel, shellPanelId } from './focused-panel';
+import { dockerSubTaskFields } from './docker-task';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
-import { setPendingShellCommand } from '../lib/bookmarks';
+import {
+  isProgramShell,
+  setPendingShellCommand,
+  setPendingShellLaunch,
+  type ShellLaunch,
+} from '../lib/bookmarks';
+import {
+  forgetSetupShells,
+  reportTeardownWarning,
+  resumeScriptFor,
+  runWorktreeLifecycleScript,
+  setPendingSetupScript,
+  suspendScriptFor,
+  teardownScriptFor,
+} from './worktree-setup';
+import {
+  forgetRunShells,
+  markRunStopRequested,
+  runShellId,
+  runState,
+  setPendingRunScript,
+} from './runs';
 import {
   markAgentSpawned,
   markAgentBusy,
@@ -35,19 +62,20 @@ import {
 } from './taskStatus';
 import { recordMergedLines, recordTaskMerged } from './completion';
 import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
-import { warn as logWarn } from '../lib/log';
+import { errMessage, warn as logWarn } from '../lib/log';
 import { cleanTaskName } from '../lib/clean-task-name';
 import { prefersMotion } from '../lib/reducedMotion';
 import type {
   AgentDef,
   CreatePrTaskResult,
   CreateTaskResult,
+  DeleteTaskResult,
   ImportableWorktree,
   MergeResult,
 } from '../ipc/types';
 import { parseGitHubUrl, taskNameFromGitHubUrl } from '../lib/github-url';
 import { linkTaskToIssueReference } from './github-issue-link';
-import type { Agent, Task, GitIsolationMode, AppStore } from './types';
+import type { Agent, Task, GitIsolationMode, AppStore, Project, RunCommand } from './types';
 import type { DockerSource } from '../lib/docker';
 import {
   clampCoordinatorConcurrentTasks,
@@ -64,6 +92,8 @@ import { isLandedTaskState } from './landing';
 import { cleanPasteText } from '../lib/paste-text';
 import { forgetAgentPublication } from './reasoning-activity';
 import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
+import { armLibraryOutcome, fireLibrarySnapshot } from './library';
+import { memoryForFirstPrompt } from './memory';
 
 export function createAgentRecord(args: {
   id: string;
@@ -143,6 +173,21 @@ function removeTaskDraftEntries(
         )
       : null;
 
+  // Suggestions the user never answered outlive their task as board ideas.
+  const unanswered = s.tasks[taskId]?.taskSuggestions?.filter((t) => t.status === 'pending') ?? [];
+  if (unanswered.length > 0) {
+    const projectId = s.tasks[taskId].projectId;
+    s.taskIdeas = [
+      ...unanswered.map((suggestion) => ({
+        id: crypto.randomUUID(),
+        text: taskSuggestionIdeaText(suggestion),
+        projectId,
+        createdAt: Date.now(),
+      })),
+      ...s.taskIdeas,
+    ];
+  }
+
   delete s.tasks[taskId];
   delete s.taskGitStatus[taskId];
 
@@ -152,9 +197,11 @@ function removeTaskDraftEntries(
     s.activeTaskId = neighborId;
     const neighborTask = neighborId ? s.tasks[neighborId] : null;
     s.activeAgentId = neighborTask ? activeAgentForTask(neighborTask) : null;
-    // The board's side panel was opened for this task; with it gone, the panel
-    // would show an empty workspace or an unrelated neighbour.
+    // The board's side panel, or the Visualizations view's, was opened for this
+    // task; with it gone, the panel would show an empty workspace or an
+    // unrelated neighbour.
     s.boardPeek = false;
+    s.vizSidePanel = false;
   }
 
   for (const agentId of agentIds) {
@@ -179,8 +226,10 @@ function initTaskInStore(
       // Without this it launches with the positional default, and once a second
       // pane exists that default means "the newest session in this worktree" —
       // the second pane's — so pane one comes back with the wrong conversation.
-      // A teleported pane is the exception: `--teleport` picks the session.
-      if (!task.teleportSessionId) assignFreshSessionId(s, taskId, agent.id, agent.def.command);
+      // A teleported pane is the exception: `--teleport` picks the session; so is
+      // a resumed one, which already names the session it reopens.
+      if (!task.teleport && !agent.resumed)
+        assignFreshSessionId(s, taskId, agent.id, agent.def.command);
       s.taskOrder.push(taskId);
       if (opts.activate) {
         if (s.taskProjectFilter && s.taskProjectFilter !== task.projectId)
@@ -191,7 +240,7 @@ function initTaskInStore(
         if (s.boardView) s.boardPeek = true;
       }
       s.lastProjectId = task.projectId;
-      if (task.teleportSessionId) s.lastTeleportProjectId = task.projectId;
+      if (task.teleport) s.lastTeleportProjectId = task.projectId;
       if (opts.agentDef) s.lastAgentId = opts.agentDef.id;
     }),
   );
@@ -229,11 +278,26 @@ function assertTaskCanReceiveInput(taskId: string, agentId: string): void {
   }
 }
 
+interface TerminalWriteOptions {
+  signal?: AbortSignal;
+  /** Recheck reported questions in the main process before each PTY write. */
+  stopOnQuestion?: boolean;
+}
+
+/** A guarded write yielded to a prompt already being delivered to this terminal. */
+export class AgentInputBusyError extends Error {}
+
+/** A guarded write was refused before reaching the terminal because the agent is waiting. */
+export class AgentInputWaitingError extends Error {}
+
+/** The paste reached the terminal, but its Enter did not complete successfully. */
+export class AgentPromptPastedError extends Error {}
+
 async function writeToAgentWhenReady(
   taskId: string,
   agentId: string,
   data: string,
-  signal?: AbortSignal,
+  { signal, stopOnQuestion }: TerminalWriteOptions = {},
 ): Promise<void> {
   const deadline = Date.now() + AGENT_WRITE_READY_TIMEOUT_MS;
   let lastErr: unknown;
@@ -242,9 +306,24 @@ async function writeToAgentWhenReady(
     signal?.throwIfAborted();
     assertTaskCanReceiveInput(taskId, agentId);
     try {
-      await invoke(IPC.WriteToAgent, { agentId, data, ...(signal ? { automation: true } : {}) });
+      const written = await invoke<false | undefined>(IPC.WriteToAgent, {
+        agentId,
+        data,
+        ...(signal ? { automation: true } : {}),
+        ...(stopOnQuestion ? { stopOnQuestion: true, taskId } : {}),
+      });
+      if (written === false) throw new AgentInputBusyError('Another prompt is being delivered.');
       return;
     } catch (err) {
+      if (stopOnQuestion) {
+        const message = errMessage(err);
+        if (
+          message === AGENT_INPUT_WAITING_MESSAGE ||
+          message ===
+            `Error invoking remote method '${IPC.WriteToAgent}': Error: ${AGENT_INPUT_WAITING_MESSAGE}`
+        )
+          throw new AgentInputWaitingError(AGENT_INPUT_WAITING_MESSAGE, { cause: err });
+      }
       lastErr = err;
       if (!isAgentNotFoundError(err)) throw err;
       const agent = store.agents[agentId];
@@ -264,13 +343,19 @@ export interface CreateTaskOptions {
   gitIsolation: GitIsolationMode;
   baseBranch: string;
   symlinkDirs?: string[];
+  /** Root-level ignored entries copied into the worktree instead of symlinked. */
+  copyDirs?: string[];
   branchPrefixOverride?: string;
   initialPrompt?: string;
   githubUrl?: string;
   /** Check out this open pull request instead of branching from baseBranch. */
   pullRequestNumber?: number;
   /** Claude web session to `--teleport` into on the agent's first launch. */
-  teleportSessionId?: string;
+  teleport?: TeleportTarget;
+  /** The project-level agent creating it, which may then follow up on it. */
+  createdByTaskId?: string;
+  /** The project schedule starting this task. */
+  scheduleId?: string;
   skipPermissions?: boolean;
   dockerMode?: boolean;
   dockerSource?: DockerSource;
@@ -285,7 +370,7 @@ export interface CreateTaskOptions {
   activate?: boolean | (() => boolean);
   /** Runs once the worktree exists, before the task registers or its agent starts.
    *  A rejection removes the new worktree and fails the creation. */
-  launchGuard?: () => Promise<void>;
+  launchGuard?: (taskId: string) => Promise<void>;
 }
 
 /** Removes a worktree whose task was refused before it registered, then rethrows. */
@@ -319,6 +404,7 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
     gitIsolation,
     baseBranch,
     symlinkDirs = [],
+    copyDirs = [],
     initialPrompt,
     githubUrl,
     skipPermissions,
@@ -341,6 +427,7 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
       name,
       projectRoot,
       symlinkDirs,
+      ...(copyDirs.length > 0 && { copyDirs }),
       branchPrefix: opts.branchPrefixOverride ?? getProjectBranchPrefix(projectId),
       prNumber: opts.pullRequestNumber,
     });
@@ -355,8 +442,10 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
       name,
       projectRoot,
       symlinkDirs,
+      ...(copyDirs.length > 0 && { copyDirs }),
       branchPrefix,
       baseBranch: baseBranch || undefined,
+      startFromLocalBase: getProject(projectId)?.startFromLocalBase === true,
     });
     taskId = result.id;
     branchName = result.branch_name;
@@ -377,7 +466,7 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
 
   if (opts.launchGuard) {
     try {
-      await opts.launchGuard();
+      await opts.launchGuard(taskId);
     } catch (err) {
       if (gitIsolation !== 'worktree') throw err;
       await refuseLaunch(err, {
@@ -410,9 +499,9 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
     }),
     initialPrompt: initialPrompt ?? undefined,
     savedInitialPrompt: initialPrompt ?? undefined,
-    teleportSessionId: opts.teleportSessionId,
+    teleport: opts.teleport,
     // `--teleport` is a terminal launch flag; the chat view's launch would drop it.
-    ...(opts.teleportSessionId && { mainAgentView: 'terminal' as const }),
+    ...(opts.teleport && { mainAgentView: 'terminal' as const }),
     skipPermissions: skipPermissions ?? undefined,
     dockerMode: dockerMode ?? undefined,
     dockerSource: dockerSource ?? undefined,
@@ -423,6 +512,8 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
     prUrl,
     autoMergeChildren: opts.autoMergeChildren,
     autoSendChildUpdates: opts.autoSendChildUpdates,
+    ...(opts.createdByTaskId && { createdByTaskId: opts.createdByTaskId }),
+    ...(opts.scheduleId && { scheduleId: opts.scheduleId }),
     propagateSkipPermissions:
       gitIsolation === 'worktree' ? (opts.propagateSkipPermissions ?? false) : undefined,
     maxConcurrentTasks: gitIsolation === 'worktree' ? effectiveMaxConcurrentTasks : undefined,
@@ -437,6 +528,9 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
   await registerTaskAuthority(task, agentDef);
   const activate = typeof opts.activate === 'function' ? opts.activate() : opts.activate;
   initTaskInStore(task, agent, { agentDef, activate: activate ?? true });
+  // Same tick as the task appearing, so its setup terminal is there from the
+  // first frame and nothing waits on the script.
+  if (gitIsolation === 'worktree') startWorktreeSetup(taskId, getProject(projectId));
 
   saveState(); // fire-and-forget — errors handled internally
   return taskId;
@@ -446,6 +540,14 @@ export interface CreateImportedTaskOptions {
   projectId: string;
   worktree: ImportableWorktree;
   agentDef: AgentDef;
+  /** A session recorded in this worktree; the first pane reopens it instead of
+   *  starting a new conversation. */
+  resumeSessionId?: string;
+  /** Close and merge remove the worktree and branch, as for tasks the app
+   *  created. Off by default: the worktree may belong to someone else. */
+  cleanupOnClose?: boolean;
+  /** Defaults to true; an import an agent asked for must not take focus. */
+  activate?: boolean;
 }
 
 function deriveImportedTaskName(branchName: string, worktreePath: string): string {
@@ -460,13 +562,28 @@ function hasTaskForWorktreePath(worktreePath: string): boolean {
   return allIds.some((id) => store.tasks[id]?.worktreePath === worktreePath);
 }
 
+/** Worktree paths whose import is between the duplicate check and the task
+ *  reaching the store; an agent retry or a dialog import racing an agent's
+ *  would otherwise start two agents in one worktree. */
+const importsInFlight = new Set<string>();
+
 export async function createImportedTask(opts: CreateImportedTaskOptions): Promise<string> {
-  const { projectId, worktree, agentDef } = opts;
-  if (!getProjectPath(projectId)) throw new Error('Project not found');
-  if (isProjectMissing(projectId)) throw new Error('Project folder not found');
-  if (hasTaskForWorktreePath(worktree.path)) {
+  const path = opts.worktree.path;
+  if (importsInFlight.has(path) || hasTaskForWorktreePath(path)) {
     throw new Error('Worktree is already tracked as a task');
   }
+  importsInFlight.add(path);
+  try {
+    return await addImportedTask(opts);
+  } finally {
+    importsInFlight.delete(path);
+  }
+}
+
+async function addImportedTask(opts: CreateImportedTaskOptions): Promise<string> {
+  const { projectId, worktree, agentDef, resumeSessionId } = opts;
+  if (!getProjectPath(projectId)) throw new Error('Project not found');
+  if (isProjectMissing(projectId)) throw new Error('Project folder not found');
 
   const id = crypto.randomUUID();
   const agentId = crypto.randomUUID();
@@ -484,17 +601,19 @@ export async function createImportedTask(opts: CreateImportedTaskOptions): Promi
       worktreePath: worktree.path,
       agentId,
     }),
-    externalWorktree: true,
+    externalWorktree: !opts.cleanupOnClose,
+    ...(resumeSessionId && { agentSessionIds: { [agentId]: resumeSessionId } }),
   };
 
   const agent = createAgentRecord({
     id: agentId,
     taskId: id,
     def: agentDef,
+    resumed: !!resumeSessionId,
   });
 
   await registerTaskAuthority(task, agentDef);
-  initTaskInStore(task, agent, { agentDef, activate: true });
+  initTaskInStore(task, agent, { agentDef, activate: opts.activate ?? true });
   saveState();
   return id;
 }
@@ -541,12 +660,16 @@ export async function closeTask(taskId: string): Promise<void> {
 
   try {
     if (task.coordinatorMode || task.delegationParent || childIdsToDetach.length > 0) {
-      const result = await delegationRequest<{ detachedChildIds: string[] }>({
+      const result = await delegationRequest<{
+        detachedChildIds: string[];
+        teardownWarning?: string;
+      }>({
         action: 'closeParent',
         taskId,
         deleteBranch,
       });
       applyDelegationChange({ taskId, detachedChildIds: result.detachedChildIds });
+      reportTeardownWarning(task.name, result.teardownWarning);
       removeTaskFromStore(taskId, [...agentIds, ...shellAgentIds]);
       return;
     }
@@ -568,7 +691,7 @@ export async function closeTask(taskId: string): Promise<void> {
         );
     } else {
       // Remove worktree + branch
-      await invoke(IPC.DeleteTask, {
+      const result = await invoke<DeleteTaskResult | undefined>(IPC.DeleteTask, {
         taskId,
         agentIds: [...agentIds, ...shellAgentIds],
         branchName,
@@ -577,7 +700,9 @@ export async function closeTask(taskId: string): Promise<void> {
         // The folder keeps its original branch-derived name even if the task
         // later adopted the branch the agent switched to — pass the real path.
         worktreePath: task.worktreePath,
+        ...teardownScriptFor(task.projectId),
       });
+      reportTeardownWarning(task.name, result?.teardownWarning);
     }
 
     // Notify backend to clean up this task from its coordinator's state map.
@@ -613,13 +738,16 @@ const RESTORED_AGENT_SPAWN_STAGGER_MS = 1_000;
 
 function removeTaskFromStore(taskId: string, agentIds: string[]): void {
   // Stop the plan file watcher (fs.FSWatcher + poll interval) on the backend.
-  // This is the single convergence point for all task removal paths (close,
-  // merge+cleanup, current-branch-mode close), so placing it here prevents leaks
-  // regardless of which path removed the task.  Idempotent if already stopped.
+  // Closes from the desktop and the phone, merges with cleanup and project
+  // removal all end here. The coordinator's closes, merges and lands of a
+  // sub-task do not: the MCP_TaskClosed handler removes those, and must repeat
+  // anything added here that every leaving task needs. Idempotent if already stopped.
   invoke(IPC.StopPlanWatcher, { taskId }).catch(console.error);
   // Same convergence point: a close/merge that armed a Super Productivity
   // completion sends it only now that the task is really gone.
   fireSpCompletion(taskId);
+  // Every task that leaves here gets a Library snapshot, read while it is still in the store.
+  fireLibrarySnapshot(taskId);
 
   // Clean up agent activity tracking (timers, buffers, decoders) before
   // the store entries are deleted — otherwise markAgentExited can't find
@@ -627,6 +755,8 @@ function removeTaskFromStore(taskId: string, agentIds: string[]): void {
   for (const agentId of agentIds) {
     clearAgentActivity(agentId);
   }
+  forgetSetupShells(agentIds);
+  forgetRunShells(agentIds);
 
   const activityTimer = activityReleaseTimers.get(taskId);
   if (activityTimer !== undefined) {
@@ -672,6 +802,8 @@ export async function mergeTask(
     cleanup?: boolean;
     /** Set the base checkout's uncommitted changes aside instead of refusing. */
     allowDirtyTarget?: boolean;
+    /** Merge here instead of the task's base, e.g. a sub-task into main rather than its parent. */
+    baseBranch?: string;
   },
 ): Promise<void> {
   // Precondition failures throw so the merge dialog can say why nothing
@@ -696,16 +828,33 @@ export async function mergeTask(
   // NOTE: agents are killed AFTER merge succeeds — killing them before would
   // destroy terminals with no way to recover if the merge fails (e.g. due to
   // uncommitted changes in the project root).
+  const teardown =
+    cleanup && getProject(task.projectId)?.worktreeTeardownScript
+      ? { ...teardownScriptFor(task.projectId), agentIds: [...agentIds, ...shellAgentIds] }
+      : undefined;
+  // With a teardown the main process stops the agents once the merge lands,
+  // before this call returns; marking the task closing first keeps those
+  // exits from reading as failures. A failed merge kills nothing, so undo it.
+  if (teardown) setStore('tasks', taskId, 'closingStatus', 'closing');
   const mergeResult = await invoke<MergeResult>(IPC.MergeTask, {
     projectRoot,
     branchName,
     worktreePath: task.worktreePath,
-    baseBranch: task.baseBranch,
+    baseBranch: options?.baseBranch ?? task.baseBranch,
     squash: options?.squash ?? false,
     message: options?.message,
     cleanup,
     allowDirtyTarget: options?.allowDirtyTarget ?? false,
+    // Only a cleanup removes the worktree, so only then does teardown run.
+    ...teardown,
+  }).catch((err: unknown) => {
+    if (teardown && store.tasks[taskId]?.closingStatus === 'closing')
+      setStore('tasks', taskId, 'closingStatus', undefined);
+    throw err;
   });
+  // Merged by any route, e.g. the Finish dialog: the agent's request to finish is done,
+  // and a saved one would keep offering Merge on a task that stays open.
+  if (store.tasks[taskId]?.finishRequest) setStore('tasks', taskId, 'finishRequest', undefined);
   const merged = `Merged “${task.name}” into ${mergeResult.main_branch} · +${mergeResult.lines_added} −${mergeResult.lines_removed}`;
   if (mergeResult.warning)
     showNotification(`${merged}. ${mergeResult.warning}`, { durationMs: NOTIFICATION_ERROR_MS });
@@ -719,6 +868,7 @@ export async function mergeTask(
       linesAdded: mergeResult.lines_added,
       linesRemoved: mergeResult.lines_removed,
     });
+    armLibraryOutcome(taskId, 'merged');
     // From here the task always leaves the store; marking it closing keeps the
     // agents' kill exits from reading as failures in the meantime.
     setStore('tasks', taskId, 'closingStatus', 'closing');
@@ -756,7 +906,9 @@ export async function pushTask(taskId: string, onOutput: Channel<string>): Promi
     branchName: task.branchName,
     onOutput,
   });
-  void invoke(IPC.RefreshPrChecksWatcher, { taskId }).catch((err: unknown) =>
+  // Origin moved without a turn ending, which is when branch facts are otherwise read.
+  void refreshBranchFacts(taskId);
+  void invoke(IPC.RefreshPrChecksWatcher, { taskId, pushed: true }).catch((err: unknown) =>
     logWarn('tasks', 'Failed to refresh PR checks after push', { err: String(err) }),
   );
 }
@@ -764,7 +916,6 @@ export async function pushTask(taskId: string, onOutput: Channel<string>): Promi
 export function updateTaskName(taskId: string, name: string): void {
   setStore('tasks', taskId, 'name', name);
   setStore('tasks', taskId, 'nameIsAutoGenerated', false);
-  setStore('tasks', taskId, 'nameFromModel', undefined);
   onTaskRenamed(taskId);
 }
 
@@ -793,17 +944,69 @@ function markCanvasGuided(agentId: string, generation: number | undefined): void
     setStore('agents', agentId, 'canvasGuidanceGeneration', generation);
 }
 
+// Send a Focus In escape sequence before the prompt text.  When the user focuses
+// the PromptInput textarea, the xterm.js terminal loses DOM focus.  For agents
+// that enable focus tracking (\x1b[?1004h), xterm.js sends \x1b[O (Focus Out)
+// to the PTY, which may suspend readline input processing; \x1b[I re-activates it.
+function focusAgent(
+  taskId: string,
+  agentId: string,
+  options?: TerminalWriteOptions,
+): Promise<void> {
+  return writeToAgentWhenReady(taskId, agentId, '\x1b[I', options);
+}
+
+/**
+ * Types `text` into a terminal agent's prompt and submits it, without the
+ * prompt bookkeeping of `sendPrompt`: for slash commands that start no turn.
+ */
+export async function typeIntoAgent(taskId: string, agentId: string, text: string): Promise<void> {
+  assertTaskCanReceiveInput(taskId, agentId);
+  await focusAgent(taskId, agentId);
+  await submitToAgent(taskId, agentId, text);
+}
+
+async function submitToAgent(
+  taskId: string,
+  agentId: string,
+  text: string,
+  options?: TerminalWriteOptions,
+): Promise<void> {
+  // Send text and Enter separately so TUI apps (Claude Code, Codex)
+  // don't treat the \r as part of a pasted block.  When the agent has enabled
+  // bracketed paste, wrap only the prompt text; this avoids Codex's paste-burst
+  // guard treating rapid synthetic keystrokes plus Enter as a paste.
+  const useBracketed = isAgentBracketedPasteEnabled(agentId);
+  // Claude Code holds a paste with control or invisible characters instead of submitting it.
+  const body = cleanPasteText(text);
+  await writeToAgentWhenReady(
+    taskId,
+    agentId,
+    useBracketed ? `${BRACKETED_PASTE_START}${body}${BRACKETED_PASTE_END}` : body,
+    options,
+  );
+  await new Promise((r) => setTimeout(r, pasteDelayMs(body)));
+  try {
+    await writeToAgentWhenReady(taskId, agentId, '\r', options);
+  } catch (err) {
+    if (!options?.stopOnQuestion) throw err;
+    // Retrying the whole prompt here could duplicate text already in the composer.
+    throw new AgentPromptPastedError(
+      `The pasted prompt may still be in the terminal, unsent. ${errMessage(err)}`,
+      { cause: err },
+    );
+  }
+}
+
 export async function sendPrompt(
   taskId: string,
   agentId: string,
   text: string,
-  options: {
+  options: TerminalWriteOptions & {
     /** App-composed prompts carry their own canvas contract, so none is appended. */
     appPrompt?: boolean;
     /** Images attached in the chat composer; terminal agents take text only. */
     images?: ChatImage[];
-    /** Cancel app-initiated delivery when its authorization changes. */
-    signal?: AbortSignal;
   } = {},
 ): Promise<void> {
   options.signal?.throwIfAborted();
@@ -813,8 +1016,28 @@ export async function sendPrompt(
   const hasPromptedAgent = promptedAgentIds.includes(agentId);
   const isQueuedInitialPrompt =
     agentId === task?.agentIds[0] && task?.initialPrompt?.trim() === text.trim();
+  // The queued prompt, which a plan handoff queues again for a fresh session, or
+  // whatever reaches the first pane first: an edited, dropped or typed request.
+  // Not for a coordinated sub-task: the main process wrote its assignment, memory
+  // included, straight to the terminal, so its history stays empty after it.
+  const isFirstTaskPrompt =
+    !task?.coordinatedBy &&
+    (isQueuedInitialPrompt ||
+      (!!task && agentId === task.agentIds[0] && promptHistoryOf(task).length === 0));
 
   let effectiveText = text;
+  // The task's first prompt carries the project memory after the request. Only the
+  // agent sees it: initialPrompt, the prompt history and the task name keep `text`.
+  if (isFirstTaskPrompt) {
+    // canvasTools: the session got the app's MCP server, memory_read included.
+    const memory = await memoryForFirstPrompt(taskId, {
+      tools: store.agents[agentId]?.canvasTools === true,
+    });
+    options.signal?.throwIfAborted();
+    // The task may have closed, or its agent exited, while the memory was read.
+    assertTaskCanReceiveInput(taskId, agentId);
+    if (memory) effectiveText += `\n\n---\n${memory}`;
+  }
 
   if (isAgentChat(task, agentId)) {
     const withChatGuidance = !options.appPrompt && canvasGuidanceDue(agentId, text);
@@ -836,11 +1059,7 @@ export async function sendPrompt(
     return;
   }
 
-  // Send a Focus In escape sequence before the prompt text.  When the user focuses
-  // the PromptInput textarea, the xterm.js terminal loses DOM focus.  For agents
-  // that enable focus tracking (\x1b[?1004h), xterm.js sends \x1b[O (Focus Out)
-  // to the PTY, which may suspend readline input processing; \x1b[I re-activates it.
-  await writeToAgentWhenReady(taskId, agentId, '\x1b[I', options.signal);
+  await focusAgent(taskId, agentId, options);
   // MCP server instructions are not always surfaced by the CLI. Include the
   // canvas contract with the first explicit mention of a session, including resumes.
   // Check availability after waiting for startup to finish.
@@ -848,22 +1067,8 @@ export async function sendPrompt(
   // The session the guidance is written to; a restart mid-send spawns one that never saw it.
   const guidedGeneration = store.agents[agentId]?.generation;
   if (withGuidance) effectiveText += `\n\n---\n${CANVAS_INSTRUCTIONS}`;
-  // Send text and Enter separately so TUI apps (Claude Code, Codex)
-  // don't treat the \r as part of a pasted block.  When the agent has enabled
-  // bracketed paste, wrap only the prompt text; this avoids Codex's paste-burst
-  // guard treating rapid synthetic keystrokes plus Enter as a paste.
   setTaskLastInputAt(taskId);
-  const useBracketed = isAgentBracketedPasteEnabled(agentId);
-  // Claude Code holds a paste with control or invisible characters instead of submitting it.
-  const body = cleanPasteText(effectiveText);
-  await writeToAgentWhenReady(
-    taskId,
-    agentId,
-    useBracketed ? `${BRACKETED_PASTE_START}${body}${BRACKETED_PASTE_END}` : body,
-    options.signal,
-  );
-  await new Promise((r) => setTimeout(r, pasteDelayMs(body)));
-  await writeToAgentWhenReady(taskId, agentId, '\r', options.signal);
+  await submitToAgent(taskId, agentId, effectiveText, options);
   markAgentBusy(agentId);
   // App sends bypass xterm's onData handler, which normally clears this flag on Enter.
   if (agentId === task?.agentIds[0]) setTaskTerminalInputPending(taskId, false);
@@ -906,6 +1111,32 @@ export function toggleAITerminalLayout(taskId: string): void {
 
 export function clearInitialPrompt(taskId: string): void {
   setStore('tasks', taskId, 'initialPrompt', undefined);
+}
+
+export function holdInterruptedPromptPaste(
+  taskId: string,
+  agentId: string,
+  generation: number | undefined,
+  recovery: { initialText?: string; stagedText?: string },
+): boolean {
+  const task = store.tasks[taskId];
+  if (
+    !task ||
+    task.agentIds[0] !== agentId ||
+    generation === undefined ||
+    store.agents[agentId]?.generation !== generation
+  )
+    return false;
+  setStore('tasks', taskId, 'interruptedPromptPaste', { agentId, generation });
+  clearTerminalInputPendingFromQuestion(taskId);
+  setTaskTerminalInputPending(taskId, true);
+  // The terminal may already hold this copy. Keep the desktop draft editable for manual recovery.
+  if (recovery.initialText && task.initialPrompt?.trim() === recovery.initialText)
+    clearInitialPrompt(taskId);
+  if (recovery.stagedText && !task.promptDraft) setTaskPromptDraft(taskId, recovery.stagedText);
+  if (task.promptDraft?.trim()) setStore('tasks', taskId, 'promptInputRevealed', true);
+  void saveState();
+  return true;
 }
 
 // Re-arm the queued initial prompt after a failed auto-send echo-verification.
@@ -976,6 +1207,19 @@ export function reorderTaskVisually(movedId: string, targetVisibleIdx: number): 
 export function spawnShellForTask(taskId: string, initialCommand?: string): string {
   const shellId = crypto.randomUUID();
   if (initialCommand) setPendingShellCommand(shellId, initialCommand);
+  addShellToTask(taskId, shellId);
+  return shellId;
+}
+
+/** Opens a task terminal that runs `launch` directly instead of the user's shell. */
+export function spawnProgramForTask(taskId: string, launch: ShellLaunch): string {
+  const shellId = crypto.randomUUID();
+  setPendingShellLaunch(shellId, launch);
+  addShellToTask(taskId, shellId);
+  return shellId;
+}
+
+function addShellToTask(taskId: string, shellId: string): void {
   markAgentSpawned(shellId);
   setStore(
     produce((s) => {
@@ -984,7 +1228,62 @@ export function spawnShellForTask(taskId: string, initialCommand?: string): stri
       task.shellAgentIds.push(shellId);
     }),
   );
-  return shellId;
+}
+
+/** Opens the task's setup terminal when its project has a setup script. */
+function startWorktreeSetup(taskId: string, project: Project | undefined): void {
+  const script = project?.worktreeSetupScript;
+  if (!script?.trim()) return;
+  const shellId = crypto.randomUUID();
+  setPendingSetupScript(shellId, script);
+  markAgentSpawned(shellId);
+  setStore(
+    produce((s) => {
+      s.tasks[taskId]?.shellAgentIds.push(shellId);
+    }),
+  );
+}
+
+/** Runs whose start or restart is under way, as `taskId:runId`. */
+const restartingRuns = new Set<string>();
+
+/**
+ * Starts a run in a terminal of its own, or restarts it: the run's previous
+ * terminal, running or finished, closes first so each run keeps one log.
+ * shortcut: a restart kills the old server and starts the new one at once,
+ * because a killed terminal reports no exit to wait on. A server slow to release
+ * its port fails the restart, or moves to the next port (Vite without
+ * --strictPort) so the link misses it; waiting in the main process for the old
+ * PTY to exit would fix both.
+ */
+export async function startRunInTask(taskId: string, run: RunCommand): Promise<void> {
+  // A second click while the old terminal closes would start a second server on the same port.
+  const key = `${taskId}:${run.id}`;
+  if (restartingRuns.has(key)) return;
+  restartingRuns.add(key);
+  try {
+    const previous = runShellId(taskId, run.id);
+    if (previous) await closeShell(taskId, previous);
+    if (!store.tasks[taskId]) return;
+    const shellId = crypto.randomUUID();
+    setPendingRunScript(shellId, { taskId, runId: run.id, name: run.name, command: run.command });
+    addShellToTask(taskId, shellId);
+    // closeShell focused a neighbour; the user wants to watch the new run.
+    const index = store.tasks[taskId]?.shellAgentIds.indexOf(shellId) ?? -1;
+    if (index >= 0) setTaskFocusedPanel(taskId, shellPanelId(index));
+  } finally {
+    restartingRuns.delete(key);
+  }
+}
+
+/** Stops a run like Ctrl+C would, so the server shuts down cleanly and its log stays. */
+export function stopRunInTask(taskId: string, runId: string): void {
+  const shellId = runShellId(taskId, runId);
+  if (!shellId || runState(taskId, runId) !== 'running') return;
+  markRunStopRequested(shellId);
+  invoke(IPC.WriteToAgent, { agentId: shellId, data: '\x03' }).catch((err) => {
+    logWarn('tasks.shell', 'WriteToAgent failed while stopping a run', { err });
+  });
 }
 
 /** Send a bookmark command to an existing idle shell, or spawn a new one. */
@@ -995,7 +1294,8 @@ export function runBookmarkInTask(taskId: string, command: string): void {
   // Prefer the most-recently-created idle shell (sitting at a prompt).
   for (let i = task.shellAgentIds.length - 1; i >= 0; i--) {
     const shellId = task.shellAgentIds[i];
-    if (isAgentIdle(shellId)) {
+    // A quiet program terminal (e.g. a cloud session) would take the command as input.
+    if (isAgentIdle(shellId) && !isProgramShell(shellId)) {
       // Mark busy immediately so rapid clicks don't reuse the same shell.
       markAgentBusy(shellId);
       setTaskFocusedPanel(taskId, shellPanelId(i));
@@ -1012,11 +1312,15 @@ export function runBookmarkInTask(taskId: string, command: string): void {
 
 export async function closeShell(taskId: string, shellId: string): Promise<void> {
   const closedIndex = store.tasks[taskId]?.shellAgentIds.indexOf(shellId) ?? -1;
+  // Closing a run is a stop: a killed Windows process exits non-zero with no signal.
+  markRunStopRequested(shellId);
 
   await invoke(IPC.KillAgent, { agentId: shellId }).catch((err) => {
     logWarn('tasks.shell', 'KillAgent failed during closeShell', { err });
   });
   clearAgentActivity(shellId);
+  forgetSetupShells([shellId]);
+  forgetRunShells([shellId]);
   setStore(
     produce((s) => {
       const task = s.tasks[taskId];
@@ -1054,10 +1358,6 @@ export async function collapseTask(taskId: string): Promise<void> {
   const task = store.tasks[taskId];
   if (!task || task.collapsed || task.closingStatus) return;
   if (task.coordinatorMode || task.delegationParent) return;
-  // Coordinated children must not be collapsed — the backend coordinator registry
-  // still holds the old agentId, so clearing agentIds here breaks send_prompt and
-  // idle detection. Block collapse entirely for tasks managed by a coordinator.
-  if (task.coordinatedBy) return;
 
   // Stop file watchers to prevent FSWatcher leak
   invoke(IPC.StopPlanWatcher, { taskId }).catch(console.error);
@@ -1077,15 +1377,21 @@ export async function collapseTask(taskId: string): Promise<void> {
     .filter((index) => index !== -1);
   const selectedAgentIndex = agentIds.indexOf(task.selectedAgentId ?? store.activeAgentId ?? '');
   const allIds = [...agentIds, ...shellAgentIds];
+  // Collapsing stops the task's servers, and a reopened task must not show them running.
+  forgetRunShells(shellAgentIds);
   await Promise.allSettled(
     allIds.map((id) => invoke(IPC.KillAgent, { agentId: id }).catch(console.error)),
   );
   for (const id of allIds) clearAgentActivity(id);
+  // With the agents stopped, nothing in the worktree needs what the task
+  // started (a docker compose stack, a dev server): the project may stop it.
+  const suspendScript = store.tasks[taskId] ? suspendScriptFor(task) : undefined;
 
   setStore(
     produce((s) => {
       if (!s.tasks[taskId]) return;
       s.tasks[taskId].collapsed = true;
+      if (suspendScript) s.tasks[taskId].worktreeSuspended = true;
       s.tasks[taskId].snoozedUntil = undefined;
       s.tasks[taskId].snoozedUntilCi = undefined;
       s.tasks[taskId].savedAgentDef = agentDefs[0];
@@ -1093,6 +1399,20 @@ export async function collapseTask(taskId: string): Promise<void> {
       s.tasks[taskId].savedAgentSessionIds = savedAgentIds.map(
         (id) => task.agentSessionIds?.[id] ?? null,
       );
+      // The backend coordinator registry still holds these IDs; fresh ones on restore
+      // would break send_prompt and idle detection for the child.
+      if (task.coordinatedBy) s.tasks[taskId].savedAgentIds = savedAgentIds;
+      // An archived child folds into its coordinator's closed archive group;
+      // keyboard focus must not stay on the hidden row.
+      const parent = task.coordinatedBy ? s.tasks[task.coordinatedBy] : undefined;
+      // The first child into an empty group starts it closed, even if the user
+      // left it open for children that have since been restored.
+      const groupWasEmpty = !s.collapsedTaskOrder.some(
+        (id) => s.tasks[id]?.collapsed && s.tasks[id]?.coordinatedBy === task.coordinatedBy,
+      );
+      if (parent && groupWasEmpty) parent.archivedChildrenShown = false;
+      if (parent && s.sidebarFocusedTaskId === taskId && !parent.archivedChildrenShown)
+        s.sidebarFocusedTaskId = parent.id;
       s.tasks[taskId].agentSessionIds = undefined;
       s.tasks[taskId].savedSelectedAgentIndex =
         selectedAgentIndex >= 0 ? selectedAgentIndex : undefined;
@@ -1121,10 +1441,13 @@ export async function collapseTask(taskId: string): Promise<void> {
         s.activeTaskId = neighbor;
         const neighborTask = neighbor ? s.tasks[neighbor] : null;
         s.activeAgentId = neighborTask ? effectiveAgentId(neighborTask) : null;
+        // As on removal: the neighbour is not what the user put beside the page.
+        s.vizSidePanel = false;
       }
     }),
   );
 
+  if (suspendScript) runWorktreeLifecycleScript('suspend', task, suspendScript);
   rescheduleTaskStatusPolling();
 }
 
@@ -1139,14 +1462,22 @@ export function uncollapseTask(taskId: string, options: { activate?: boolean } =
       : task.savedAgentDef
         ? [task.savedAgentDef]
         : [];
-  const restoredAgents = savedDefs.map((def) => ({ id: crypto.randomUUID(), def }));
+  const savedIds = task.savedAgentIds?.length === savedDefs.length ? task.savedAgentIds : undefined;
+  const restoredAgents = savedDefs.map((def, i) => ({
+    id: savedIds?.[i] ?? crypto.randomUUID(),
+    def,
+  }));
   const selectedAgentIndex = task.savedSelectedAgentIndex ?? 0;
   const promptedAgentIndexes = task.savedPromptedAgentIndexes ?? [];
+  // Only a task whose suspend script ran is resumed, even after a restart, so
+  // a task minimized before the scripts were set up is left as it was.
+  const resumeScript = task.worktreeSuspended ? resumeScriptFor(task) : undefined;
 
   setStore(
     produce((s) => {
       const t = s.tasks[taskId];
       t.collapsed = false;
+      t.worktreeSuspended = undefined;
       t.snoozedUntil = undefined;
       s.collapsedTaskOrder = s.collapsedTaskOrder.filter((id) => id !== taskId);
       s.taskOrder.push(taskId);
@@ -1162,6 +1493,8 @@ export function uncollapseTask(taskId: string, options: { activate?: boolean } =
           taskId,
           def,
           resumed: true,
+          // A reused ID's killed process may not have exited yet; replace it, never reattach.
+          attachExisting: savedIds ? false : undefined,
           spawnDelayMs:
             restoredAgents.length > 1 && i > 0 ? i * RESTORED_AGENT_SPAWN_STAGGER_MS : undefined,
         });
@@ -1184,12 +1517,14 @@ export function uncollapseTask(taskId: string, options: { activate?: boolean } =
       t.savedAgentDef = undefined;
       t.savedAgentDefs = undefined;
       t.savedAgentSessionIds = undefined;
+      t.savedAgentIds = undefined;
       t.savedSelectedAgentIndex = undefined;
       t.savedPromptedAgentIndexes = undefined;
       if (activate) s.activeAgentId = t.selectedAgentId ?? null;
     }),
   );
 
+  if (resumeScript) runWorktreeLifecycleScript('resume', task, resumeScript);
   if (restoredAgents.length > 0) {
     for (const { id } of restoredAgents) markAgentSpawned(id);
     rescheduleTaskStatusPolling();
@@ -1202,7 +1537,8 @@ export function uncollapseTask(taskId: string, options: { activate?: boolean } =
 export function matchProject(repoName: string): string | null {
   const lower = repoName.toLowerCase();
   for (const project of store.projects) {
-    const basename = project.path.split('/').pop() ?? '';
+    // Windows paths separate with backslashes.
+    const basename = project.path.split(/[\\/]/).filter(Boolean).pop() ?? '';
     if (basename.toLowerCase() === lower) return project.id;
   }
   return null;
@@ -1270,6 +1606,7 @@ export function initMCPListeners(): () => void {
     }),
   );
   cleanups.push(startDelegationStateHydration());
+  cleanups.push(startConsults());
 
   cleanups.push(
     window.electron.ipcRenderer.on(IPC.MCP_TaskCreated, (data: unknown) => {
@@ -1303,6 +1640,7 @@ export function initMCPListeners(): () => void {
         // Backend-spawned children are already attached to a live MCP server;
         // restore-created MCP tasks start pending until hydration marks them ready.
         mcpStartupStatus: 'ready' as const,
+        ...dockerSubTaskFields(store.tasks[evt.coordinatorTaskId]),
       };
 
       const cmd = evt.agentCommand ?? 'claude';
@@ -1341,6 +1679,12 @@ export function initMCPListeners(): () => void {
       );
       if (created) {
         markAgentSpawned(evt.agentId);
+        // Sub-tasks always get a worktree; set it up like a task the user created.
+        // shortcut: not for a Docker coordinator's sub-tasks, whose setup shell once
+        // ran on the host. Their shells now start in a container like the
+        // coordinator's, so the setup could run there too.
+        if (!store.tasks[evt.coordinatorTaskId]?.dockerMode)
+          startWorktreeSetup(evt.taskId, getProject(evt.projectId));
         rescheduleTaskStatusPolling();
         const projectRoot = getProjectPath(evt.projectId);
         if (projectRoot && evt.prompt)
@@ -1351,12 +1695,14 @@ export function initMCPListeners(): () => void {
 
   cleanups.push(
     window.electron.ipcRenderer.on(IPC.MCP_TaskClosed, (data: unknown) => {
-      const { taskId, merged } = data as {
+      const { taskId, merged, teardownWarning } = data as {
         taskId: string;
         merged?: { linesAdded: number; linesRemoved: number };
+        teardownWarning?: string;
       };
       const task = store.tasks[taskId];
       if (!task) return;
+      reportTeardownWarning(task.name, teardownWarning);
       // The coordinator closed, merged or landed this subtask: it is finished.
       // A merge that was cleaned up separately (approve-and-merge, a land whose
       // cleanup failed) arrives as a plain close; its landing state says it merged.
@@ -1367,11 +1713,18 @@ export function initMCPListeners(): () => void {
           : { kind: isLandedTaskState(task.landingState) ? 'merged' : 'closed' },
       );
       fireSpCompletion(taskId);
+      armLibraryOutcome(
+        taskId,
+        merged || isLandedTaskState(task.landingState) ? 'merged' : 'closed',
+      );
+      fireLibrarySnapshot(taskId);
 
       const agentIds = [...task.agentIds];
       for (const agentId of agentIds) {
         clearAgentActivity(agentId);
       }
+      forgetSetupShells(task.shellAgentIds);
+      forgetRunShells(task.shellAgentIds);
 
       setStore(
         produce((s) => {
@@ -1442,13 +1795,15 @@ export function initMCPListeners(): () => void {
         });
       } else {
         // Fresh staging or re-stage after user's edited send — reset to clean state
-        // so the notification text appears and auto-fire can trigger.
+        // so the notification text appears and auto-fire can trigger. setStore
+        // merges into the old object, so the held count is cleared explicitly.
         setStore('tasks', evt.coordinatorTaskId, 'stagedNotification', {
           batchId: evt.batchId,
           notificationIds: evt.notificationIds,
           text: evt.text,
           autoFireAt: evt.autoFireAt,
           userEdited: false,
+          hiddenCompletionCount: undefined,
         });
       }
     }),
@@ -1487,6 +1842,8 @@ export function initMCPListeners(): () => void {
         signalDoneReceived?: boolean;
         signalDoneAt?: string;
         signalDoneConsumed?: boolean;
+        closeSuggestion?: Task['closeSuggestion'] | null;
+        archived?: boolean;
         needsReview?: boolean;
         verification?: Task['verification'];
         verificationRun?: Task['verificationRun'] | null;
@@ -1532,6 +1889,9 @@ export function initMCPListeners(): () => void {
           setStore('tasks', evt.taskId, 'signalDoneAt', evt.signalDoneAt ?? undefined);
         if (evt.signalDoneConsumed !== undefined)
           setStore('tasks', evt.taskId, 'signalDoneConsumed', evt.signalDoneConsumed);
+        if (evt.closeSuggestion !== undefined)
+          setStore('tasks', evt.taskId, 'closeSuggestion', evt.closeSuggestion ?? undefined);
+        if (evt.archived) void collapseTask(evt.taskId);
         if (evt.needsReview !== undefined)
           setStore('tasks', evt.taskId, 'needsReview', evt.needsReview);
         if (evt.verification !== undefined)
@@ -1566,12 +1926,6 @@ export function initMCPListeners(): () => void {
         if (evt.mcpStartupError !== undefined)
           setStore('tasks', evt.taskId, 'mcpStartupError', evt.mcpStartupError ?? undefined);
         if (hasLandingStateUpdate) void saveState();
-      }
-    }),
-    window.electron.ipcRenderer.on(IPC.MCP_TaskHydrated, (data: unknown) => {
-      const evt = data as { taskId: string };
-      if (store.tasks[evt.taskId]) {
-        setStore('tasks', evt.taskId, 'mcpStartupStatus', 'ready');
       }
     }),
   );
@@ -1712,6 +2066,7 @@ export function retryTaskMcpStartup(taskId: string): Promise<void> {
       reviewRevision: task.reviewRevision,
       signalDoneAt: task.signalDoneAt,
       signalDoneConsumed: task.signalDoneConsumed,
+      closeSuggestion: task.closeSuggestion,
       verification: task.verification,
       landingState: task.landingState,
       landingReason: task.landingReason,
@@ -1842,7 +2197,10 @@ export function setTaskPromptDraftActive(taskId: string, active: boolean): void 
 export function setTaskTerminalInputPending(taskId: string, pending: boolean): void {
   if (!store.tasks[taskId]) return;
   setStore('tasks', taskId, 'terminalInputPending', pending || undefined);
-  if (!pending) setStore('tasks', taskId, 'terminalInputPendingFromQuestion', undefined);
+  if (!pending) {
+    setStore('tasks', taskId, 'terminalInputPendingFromQuestion', undefined);
+    setStore('tasks', taskId, 'interruptedPromptPaste', undefined);
+  }
   if (pending) markTaskUserActivity(taskId);
   else scheduleTaskAutomationRelease(taskId);
 }

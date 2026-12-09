@@ -52,8 +52,10 @@ import { EditProjectDialog } from './EditProjectDialog';
 import { AddProjectDialog } from '../documents/AddProjectDialog';
 import { openDocumentWorkspace } from '../documents/store';
 import { codeProjects, isDocumentProject } from '../store/projects';
+import { openLibrary } from '../store/library-page';
 import { ImportWorktreesDialog } from './ImportWorktreesDialog';
 import { SidebarFooter } from './SidebarFooter';
+import { ArchivedChildrenGroup } from './ArchivedChildrenGroup';
 import { IconButton } from './IconButton';
 import { StatusDot, getDotTooltip } from './StatusDot';
 import { ProjectSwatch } from './ProjectSwatch';
@@ -66,6 +68,9 @@ import type { ImportableWorktree } from '../ipc/types';
 import { prefersMotion } from '../lib/reducedMotion';
 import { withViewTransition } from '../lib/viewTransition';
 import { isTaskBackgrounded } from '../store/background-tasks';
+import { hasTrayEntry } from '../store/sidebar-attention';
+import { getCiGlyphState } from '../store/pr-checks-state';
+import { taskLeadWatchId } from '../store/task-prs';
 
 const DRAG_THRESHOLD = 5;
 const SIDEBAR_DEFAULT_WIDTH = 240;
@@ -224,7 +229,7 @@ export function ProjectTaskGroupToggle(props: {
         style={{
           'flex-shrink': '0',
           transform: props.collapsed ? 'rotate(-90deg)' : 'none',
-          transition: 'transform 0.15s ease',
+          transition: 'transform var(--motion-fast) var(--ease-out)',
         }}
       />
       <ProjectSwatch color={props.project.color} icon={props.project.icon} size={6} />
@@ -265,6 +270,27 @@ function taskAttentionStyles(
   };
 }
 
+/** Nothing on this row is the user's move: an agent is working, only a shell is
+ *  printing, or the task sits idle. Quieting these lets rows that need a
+ *  decision (questions, errors, failed CI, reviews, ready to land, unread
+ *  output) stand out in a long list without reordering anything. */
+function isTaskQuiet(taskId: string): boolean {
+  const task = store.tasks[taskId];
+  if (!task || task.signalDoneReceived || task.landingState === 'landed_pending_review') {
+    return false;
+  }
+  const attention = getTaskAttentionState(taskId);
+  if (attention !== 'active' && attention !== 'shell_busy' && attention !== 'idle') return false;
+  // Failed CI and tray entries (failed landings, launches, deliveries) leave the
+  // attention state at idle, yet the glyph or the tray already flags them.
+  // A check failing mid-run already turns the glyph red, so it counts too.
+  const ci = getCiGlyphState(taskLeadWatchId(taskId));
+  if (ci && (ci.state === 'failed' || ci.failing > 0)) return false;
+  if (hasTrayEntry(taskId) || isTaskUnread(taskId)) return false;
+  // A working agent scrolled off-screen gets an accent tint; a dimmed name would contradict it.
+  return getOffscreenAttentionInfo(taskId) === null;
+}
+
 export function TaskRowShell(props: {
   taskId: string;
   class: string;
@@ -302,6 +328,7 @@ export function TaskRowShell(props: {
       tabIndex={props.tabIndex}
       aria-current={store.activeTaskId === props.taskId ? 'true' : undefined}
       data-attention={getTaskAttentionState(props.taskId)}
+      data-quiet={isTaskQuiet(props.taskId) ? 'true' : undefined}
       data-kbd-focused={
         store.sidebarFocused && store.sidebarFocusedTaskId === props.taskId ? 'true' : undefined
       }
@@ -483,11 +510,11 @@ export function Sidebar() {
     else void addCodeProject();
   }
 
-  /** A document project navigates; a code project offers its menu. */
+  /** A project navigates to its page; one whose folder is missing offers its menu. */
   function openProjectRow(project: Project, event?: MouseEvent): void {
-    if (isDocumentProject(project) && !isProjectMissing(project.id))
-      void openDocumentWorkspace(project.id);
-    else openProjectMenu(project, event);
+    if (isProjectMissing(project.id)) openProjectMenu(project, event);
+    else if (isDocumentProject(project)) void openDocumentWorkspace(project.id);
+    else openLibrary(project.id, 'threads');
   }
 
   /** Opens at the pointer, or below the row when the keyboard opened it. */
@@ -655,7 +682,7 @@ export function Sidebar() {
                 style={{
                   'flex-shrink': '0',
                   transform: store.projectsCollapsed ? 'rotate(-90deg)' : 'none',
-                  transition: 'transform 0.15s ease',
+                  transition: 'transform var(--motion-fast) var(--ease-out)',
                 }}
               />
               <span
@@ -702,11 +729,7 @@ export function Sidebar() {
                       tabIndex={0}
                       class="project-row"
                       data-project-id={project.id}
-                      aria-haspopup={
-                        isDocumentProject(project) && !isProjectMissing(project.id)
-                          ? undefined
-                          : 'menu'
-                      }
+                      aria-haspopup={isProjectMissing(project.id) ? 'menu' : undefined}
                       onClick={(e) => openProjectRow(project, e)}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -1059,7 +1082,8 @@ function TaskEntry(props: TaskEntryProps) {
 function CoordinatorFolder(props: TaskEntryProps) {
   const task = () => store.tasks[props.taskId];
   const children = createMemo(() => getCoordinatorChildren(props.taskId));
-  const childCount = createMemo(() => children().active.length + children().collapsed.length);
+  // Archived children are counted by their own folded group row.
+  const childCount = () => children().active.length;
   const idx = () => props.globalIndex(props.taskId);
   const offscreenAttention = createOffscreenAttentionState(() => props.taskId);
 
@@ -1130,10 +1154,12 @@ function CoordinatorFolder(props: TaskEntryProps) {
             )}
           </For>
 
-          {/* Indented collapsed children */}
-          <For each={children().collapsed}>
-            {(childId) => <CollapsedTaskEntry taskId={childId} indented />}
-          </For>
+          {/* Collapsed children are the ones the coordinator archived. */}
+          <ArchivedChildrenGroup coordinatorId={props.taskId} count={children().collapsed.length}>
+            <For each={children().collapsed}>
+              {(childId) => <CollapsedTaskEntry taskId={childId} indented />}
+            </For>
+          </ArchivedChildrenGroup>
         </>
       )}
     </Show>
@@ -1150,7 +1176,8 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
   const children = createMemo(() =>
     isCoordinator() ? getCoordinatorChildren(props.taskId) : { active: [], collapsed: [] },
   );
-  const childCount = createMemo(() => children().active.length + children().collapsed.length);
+  // Archived children are counted by their own folded group row.
+  const childCount = () => children().active.length;
 
   return (
     <Show when={task()}>
@@ -1181,7 +1208,7 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
                 }
               }
             }}
-            title={`${t().name} — Click to restore`}
+            title={`${t().name}${t().closeSuggestion ? ` — Archived: ${t().closeSuggestion?.reason}` : ''} — Click to restore`}
             paddingLeft={props.indented ? '22px' : '10px'}
             fontSize={sf(12)}
             cursor="pointer"
@@ -1231,11 +1258,13 @@ function CollapsedTaskEntry(props: { taskId: string; indented?: boolean; coordin
                 <CollapsedTaskEntry taskId={childId} indented coordinatorId={props.taskId} />
               )}
             </For>
-            <For each={children().collapsed}>
-              {(childId) => (
-                <CollapsedTaskEntry taskId={childId} indented coordinatorId={props.taskId} />
-              )}
-            </For>
+            <ArchivedChildrenGroup coordinatorId={props.taskId} count={children().collapsed.length}>
+              <For each={children().collapsed}>
+                {(childId) => (
+                  <CollapsedTaskEntry taskId={childId} indented coordinatorId={props.taskId} />
+                )}
+              </For>
+            </ArchivedChildrenGroup>
           </Show>
         </>
       )}

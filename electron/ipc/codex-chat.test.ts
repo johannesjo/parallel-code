@@ -42,8 +42,13 @@ function harness() {
   const chat = new CodexChat(proc as unknown as ChildProcessWithoutNullStreams, publish);
   const receive = (message: unknown) => proc.stdout.write(`${JSON.stringify(message)}\n`);
   const reply = (result: unknown) => receive({ id: messages[messages.length - 1]?.id, result });
-  async function start(threadId?: string, turns: unknown[] = [], skills: unknown[] = []) {
-    const ready = chat.start('/worktree', threadId);
+  async function start(
+    threadId?: string,
+    turns: unknown[] = [],
+    skills: unknown[] = [],
+    launch: { model?: string; effort?: string } = {},
+  ) {
+    const ready = chat.start('/worktree', threadId, false, launch);
     expect(messages[0]).toMatchObject({
       method: 'initialize',
       params: { clientInfo: { name: 'parallel_code' } },
@@ -86,6 +91,158 @@ function harness() {
 afterEach(() => vi.useRealTimers());
 
 describe('Codex chat app-server protocol', () => {
+  const prUrl = 'https://github.com/acme/app/pull/42';
+
+  it('restores a printed PR and waits for a complete reply before reporting a new one', async () => {
+    const h = harness();
+    const oldUrl = 'https://github.com/acme/app/pull/10';
+    await h.start('saved', [
+      {
+        items: [{ type: 'commandExecution', id: 'old', aggregatedOutput: oldUrl }],
+      },
+    ]);
+    expect(h.chat.state.printedPrUrl).toBe(oldUrl);
+
+    h.receive({
+      method: 'item/completed',
+      params: { item: { type: 'userMessage', id: 'u', content: [{ type: 'text', text: prUrl }] } },
+    });
+    h.receive({
+      method: 'item/completed',
+      params: { item: { type: 'mcpToolCall', id: 'm', arguments: { url: prUrl }, result: {} } },
+    });
+    h.receive({
+      method: 'item/agentMessage/delta',
+      params: { itemId: 'a', delta: prUrl.slice(0, -1) },
+    });
+    expect(h.chat.state.printedPrUrl).toBe(oldUrl);
+    h.receive({
+      method: 'item/completed',
+      params: { item: { type: 'agentMessage', id: 'a', text: `Opened [PR 42](${prUrl}).` } },
+    });
+    expect(h.chat.state.printedPrUrl).toBe(prUrl);
+    h.chat.stop();
+  });
+
+  it.each([
+    ['shell output', { type: 'commandExecution', source: 'userShell', aggregatedOutput: prUrl }],
+    ['function text', { type: 'functionCallOutput', output: prUrl }],
+    [
+      'function content',
+      { type: 'functionCallOutput', output: [{ type: 'input_text', text: prUrl }] },
+    ],
+    [
+      'dynamic tool content',
+      { type: 'dynamicToolCall', contentItems: [{ type: 'inputText', text: prUrl }] },
+    ],
+    ['MCP text', { type: 'mcpToolCall', result: { content: [{ type: 'text', text: prUrl }] } }],
+    [
+      'MCP resource link',
+      { type: 'mcpToolCall', result: { content: [{ type: 'resource_link', uri: prUrl }] } },
+    ],
+    [
+      'MCP structured result',
+      { type: 'mcpToolCall', result: { structuredContent: { html_url: prUrl } } },
+    ],
+  ] as const)('reports the PR from %s', async (_source, item) => {
+    const h = harness();
+    await h.start();
+    h.receive({ method: 'item/completed', params: { item: { id: 'result', ...item } } });
+    expect(h.chat.state.printedPrUrl).toBe(prUrl);
+    h.chat.stop();
+  });
+
+  it('uses streamed command output when Codex omits the final output', async () => {
+    const h = harness();
+    await h.start();
+    const command = { type: 'commandExecution', id: 'cmd', command: 'gh pr create' };
+    h.receive({ method: 'item/started', params: { item: command } });
+    h.receive({
+      method: 'item/commandExecution/outputDelta',
+      params: { itemId: 'cmd', delta: prUrl },
+    });
+    expect(h.chat.state.printedPrUrl).toBeUndefined();
+    h.receive({
+      method: 'item/completed',
+      params: { item: { ...command, aggregatedOutput: null } },
+    });
+    expect(h.chat.state.printedPrUrl).toBe(prUrl);
+    h.chat.stop();
+  });
+
+  it('runs a user shell command in the thread and shows its output and exit status', async () => {
+    const h = harness();
+    await h.start();
+    const command = 'echo done; exit 3';
+    const sent = h.chat.runShell(command);
+    expect(h.messages[h.messages.length - 1]).toMatchObject({
+      method: 'thread/shellCommand',
+      params: { threadId: 'thread-1', command },
+    });
+    h.reply({});
+    await sent;
+    await expect(h.chat.send('follow-up')).rejects.toThrow('Wait for Codex');
+    const turn = { id: 'shell-turn' };
+    h.receive({ method: 'turn/started', params: { turn } });
+    const item = { id: 'cmd', type: 'commandExecution', source: 'userShell', command };
+    h.receive({ method: 'item/started', params: { item } });
+    h.receive({
+      method: 'item/commandExecution/outputDelta',
+      params: { itemId: 'cmd', delta: 'done' },
+    });
+    expect(h.chat.state.items[0]).toMatchObject({
+      kind: 'shell',
+      text: 'done',
+      activity: { command, status: 'running' },
+    });
+    h.receive({
+      method: 'item/completed',
+      params: { item: { ...item, aggregatedOutput: 'done', exitCode: 3 } },
+    });
+    h.receive({ method: 'turn/completed', params: { turn } });
+    expect(h.chat.state.status).toBe('ready');
+    expect(h.chat.state.items).toHaveLength(1);
+    expect(h.chat.state.items[0].activity).toMatchObject({ status: 'failed', exitCode: 3 });
+    h.chat.stop();
+  });
+
+  it('honors Stop between the shell acknowledgement and its turn/started event', async () => {
+    const h = harness();
+    await h.start();
+    const sent = h.chat.runShell('sleep 30');
+    h.reply({});
+    await sent;
+    await h.chat.interrupt();
+    h.receive({ method: 'turn/started', params: { turn: { id: 'shell-turn' } } });
+    expect(h.messages[h.messages.length - 1]).toMatchObject({
+      method: 'turn/interrupt',
+      params: { threadId: 'thread-1', turnId: 'shell-turn' },
+    });
+    h.receive({
+      method: 'item/commandExecution/outputDelta',
+      params: { itemId: 'cmd', delta: prUrl },
+    });
+    h.receive({
+      method: 'item/completed',
+      params: {
+        item: {
+          id: 'cmd',
+          type: 'commandExecution',
+          source: 'userShell',
+          status: 'failed',
+          exitCode: -1,
+          aggregatedOutput: 'command aborted by user',
+        },
+      },
+    });
+    expect(h.chat.state.items[0].text).toBe(prUrl);
+    expect(h.chat.state.printedPrUrl).toBe(prUrl);
+    expect(h.chat.state.items[0].activity?.status).toBe('interrupted');
+    expect(h.chat.state.items[0].activity?.exitCode).toBeUndefined();
+    h.reply({});
+    h.chat.stop();
+  });
+
   it('discovers enabled skills, sends explicit skill inputs and refreshes changes', async () => {
     const h = harness();
     await h.start(
@@ -442,6 +599,15 @@ describe('Codex chat app-server protocol', () => {
     },
   );
 
+  it("applies the launch's model and level over the thread's, as Project chat's front desk", async () => {
+    const h = harness();
+    await h.start('saved', [], [], { effort: 'low' });
+    expect(h.chat.state).toMatchObject({ model: 'model-a', reasoningEffort: 'low' });
+    const other = harness();
+    await other.start(undefined, [], [], { model: 'model-b', effort: 'medium' });
+    expect(other.chat.state).toMatchObject({ model: 'model-b', reasoningEffort: 'medium' });
+  });
+
   it('restores the resolved model and effort and applies a selection to subsequent turns', async () => {
     const h = harness();
     await h.start('saved');
@@ -727,6 +893,47 @@ describe('Codex chat app-server protocol', () => {
     });
     await expect(sending).rejects.toThrow('Sign in');
     expect(h.chat.state).toMatchObject({ status: 'ready', error: 'Sign in to Codex first' });
+    h.chat.stop();
+  });
+
+  it('keeps working through a retryable error and finishes without an error', async () => {
+    const h = harness();
+    await h.start();
+    const sending = h.chat.send('Work');
+    h.reply({ turn: { id: 'turn-1' } });
+    await sending;
+    h.receive({
+      method: 'error',
+      params: {
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        willRetry: true,
+        error: { message: 'Reconnecting…' },
+      },
+    });
+    expect(h.chat.state.status).toBe('working');
+    expect(h.chat.state.error).toBeUndefined();
+    h.receive({
+      method: 'turn/completed',
+      params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } },
+    });
+    expect(h.chat.state.status).toBe('ready');
+    expect(h.chat.state.error).toBeUndefined();
+    h.chat.stop();
+  });
+
+  it('reports a terminal error notification', async () => {
+    const h = harness();
+    await h.start();
+    h.receive({
+      method: 'error',
+      params: {
+        threadId: 'thread-1',
+        willRetry: false,
+        error: { message: 'Connection lost' },
+      },
+    });
+    expect(h.chat.state.error).toBe('Connection lost');
     h.chat.stop();
   });
 

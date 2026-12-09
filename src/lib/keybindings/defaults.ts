@@ -281,13 +281,15 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     global: true,
   },
   {
-    // Shift+P is taken by switchDocument; the app registers no reload role for R.
+    // H for GitHub. Not R: Ctrl/Cmd+Shift+R is reload in every browser and Electron's
+    // stock menu, so muscle memory would fire a PR. Not S (save), P (switchDocument),
+    // B (sidebar in a preset) or U (IBus unicode input on Linux).
     id: 'app.task.createPr',
     layer: 'app',
     category: 'Tasks',
     description: 'Create pull request',
     platform: 'both',
-    key: 'R',
+    key: 'H',
     modifiers: { cmdOrCtrl: true, shift: true },
     action: 'createPullRequest',
     global: true,
@@ -419,10 +421,22 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     global: true,
   },
   {
+    id: 'app.toggle-project-chat',
+    layer: 'app',
+    category: 'App',
+    description: 'Toggle Project chat of the current project',
+    platform: 'both',
+    // Free on every platform and in the agents' TUIs; nothing nearer is.
+    key: 'Y',
+    modifiers: { cmdOrCtrl: true, shift: true },
+    action: 'toggleProjectChat',
+    global: true,
+  },
+  {
     id: 'app.nav.next-attention',
     layer: 'app',
     category: 'Navigation',
-    description: 'Go to next task that needs you, then stopped ones',
+    description: 'Go to next task that needs you, then stopped ones; hold to pick any task',
     platform: 'both',
     // One hand, and Ctrl on macOS too: Cmd+Tab is the system app switcher.
     key: 'Tab',
@@ -434,12 +448,13 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     id: 'app.nav.previous-attention',
     layer: 'app',
     category: 'Navigation',
-    description: 'Go back up the tasks that need you, then stopped ones',
+    description: 'Go back to the previous task',
     platform: 'both',
-    // Reverses Ctrl+Tab, so Ctrl on macOS too.
+    // Returns from where Ctrl+Tab took you, so Ctrl on macOS too. The id
+    // predates this meaning; user overrides are stored under it.
     key: 'Tab',
     modifiers: { ctrl: true, shift: true },
-    action: 'openPreviousAttentionTask',
+    action: 'openPreviousTask',
     global: true,
   },
   {

@@ -4,6 +4,7 @@ import type {
   AgentActivityObservation,
   AgentHookEventPayload,
 } from '../../electron/agent-hooks/status';
+import { mapClaudeHookPayload } from '../../electron/agent-hooks/status';
 import { IPC } from '../../electron/ipc/channels';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
@@ -11,9 +12,14 @@ const { invoke } = await import('../lib/ipc');
 
 let mockActiveTaskId: string | null = null;
 let mockTasks: Record<string, unknown> = {};
+let mockAgents: Record<string, unknown> = {};
 const core = vi.hoisted(() => ({
   harness: undefined as
-    | MockStoreHarness<{ activeTaskId: string | null; tasks: Record<string, unknown> }>
+    | MockStoreHarness<{
+        activeTaskId: string | null;
+        tasks: Record<string, unknown>;
+        agents: Record<string, unknown>;
+      }>
     | undefined,
 }));
 vi.mock('./core', async () => {
@@ -30,6 +36,12 @@ vi.mock('./core', async () => {
     },
     set tasks(next) {
       mockTasks = next;
+    },
+    get agents() {
+      return mockAgents;
+    },
+    set agents(next) {
+      mockAgents = next;
     },
   });
   return core.harness.moduleMock();
@@ -71,7 +83,7 @@ const {
 let sequence = 100;
 function observation(
   overrides: Partial<AgentHookEventPayload> = {},
-): Extract<AgentActivityObservation, { kind: 'hook' }> {
+): AgentActivityObservation & { kind: 'hook' } {
   return {
     ...event(overrides),
     kind: 'hook',
@@ -92,12 +104,25 @@ function event(overrides: Partial<AgentHookEventPayload>): AgentHookEventPayload
   };
 }
 
+/** Applies a raw Claude Code hook payload for agent `a1`, mapped as the main process maps it. */
+function hook(payload: Record<string, unknown>): void {
+  const update = mapClaudeHookPayload(payload);
+  if (!update) throw new Error(`${String(payload.hook_event_name)} maps to no status`);
+  applyAgentHookEvent(event(update));
+}
+
 describe('agentHookStatus', () => {
+  const screenWithRows = (lines: Record<number, string>) => () =>
+    Array.from({ length: 24 }, (_, i) => lines[i + 1] ?? '').join('\n');
+  /** No dialog on screen: a mouse click can't hit an option. */
+  const noScreen = () => '';
+
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000_000);
     mockActiveTaskId = 't1';
     mockTasks = { t1: { agentIds: ['a1', 'a2'] } };
+    mockAgents = {};
   });
 
   afterEach(() => {
@@ -168,9 +193,9 @@ describe('agentHookStatus', () => {
         prompt: 'permission',
       }),
     );
-    noteAgentTerminalInput('a1', '\x1b[A');
+    noteAgentTerminalInput('a1', '\x1b[A', noScreen);
     expect(getAgentHookStatus('a1')?.state).toBe('waiting');
-    noteAgentTerminalInput('a1', '\r');
+    noteAgentTerminalInput('a1', '\r', noScreen);
     expect(getAgentHookStatus('a1')).toMatchObject({
       state: 'working',
       event: 'PermissionAnswered',
@@ -181,8 +206,89 @@ describe('agentHookStatus', () => {
     applyAgentHookEvent(
       event({ state: 'waiting', event: 'PermissionRequest', prompt: 'permission' }),
     );
-    noteAgentTerminalInput('a1', '2');
+    noteAgentTerminalInput('a1', '2', noScreen);
+    expect(getAgentHookStatus('a1')?.state).toBe('waiting');
+    const menu = () => '❯ 1. Yes\n  2. Always allow\n  3. No';
+    noteAgentTerminalInput('a1', '9', menu);
+    expect(getAgentHookStatus('a1')?.state).toBe('waiting');
+    noteAgentTerminalInput('a1', '2', menu);
     expect(getAgentHookStatus('a1')?.state).toBe('working');
+  });
+
+  it('treats the letters a Codex approval dialog offers as an answer, for a Codex agent only', () => {
+    const ask = (toolName: string) =>
+      applyAgentHookEvent(
+        event({ state: 'waiting', event: 'PermissionRequest', prompt: 'permission', toolName }),
+      );
+    const stateAfter = (toolName: string, key: string) => {
+      ask(toolName);
+      noteAgentTerminalInput('a1', key, noScreen);
+      return getAgentHookStatus('a1')?.state;
+    };
+    // Claude's dialog has no letter shortcuts, so a typed letter answers nothing.
+    expect(stateAfter('Bash', 'y')).toBe('waiting');
+
+    mockAgents = { a1: { def: { command: '/usr/local/bin/codex' } } };
+    // As Codex CLI 0.167.0 lists them: (y) and (p) for a command, (y) and (a) for a file edit.
+    expect(stateAfter('Bash', 'y')).toBe('working');
+    expect(stateAfter('Bash', 'p')).toBe('working');
+    expect(stateAfter('apply_patch', 'y')).toBe('working');
+    expect(stateAfter('apply_patch', 'a')).toBe('working');
+    expect(getAgentHookStatus('a1')?.event).toBe('PermissionAnswered');
+    // Codex ignores a letter its dialog does not offer, and the dialog stays up.
+    expect(stateAfter('Bash', 'a')).toBe('waiting');
+    expect(stateAfter('apply_patch', 'p')).toBe('waiting');
+    // A decline is not inferred: Codex reports it as an interrupt.
+    expect(stateAfter('Bash', 'n')).toBe('waiting');
+  });
+
+  it('leaves Esc during a Codex turn to the interrupt Codex reports itself', () => {
+    mockAgents = { a1: { def: { command: 'codex' } } };
+    applyAgentHookEvent(event({ state: 'working' }));
+    noteAgentTerminalInput('a1', '\x1b', noScreen);
+    vi.advanceTimersByTime(5_000);
+    expect(getAgentHookStatus('a1')?.state).toBe('working');
+  });
+
+  it('treats a click on the selected permission option as approval, but not a click elsewhere', () => {
+    // Rows as Claude Code 2.1.318 draws its dialog; mouse reports are SGR (1006).
+    const screen = screenWithRows({
+      16: ' Do you want to create notes.txt?',
+      17: ' ❯ 1. Yes',
+      18: '   2. Yes, and switch to accept edits (auto-approve file edits) (shift+tab)',
+      19: '   3. No',
+    });
+    applyAgentHookEvent(
+      event({ state: 'waiting', event: 'PermissionRequest', prompt: 'permission' }),
+    );
+    // Focusing the terminal or pressing on an option is no answer yet. A click on
+    // another option is unverified against real Claude, so it doesn't count either.
+    noteAgentTerminalInput('a1', '\x1b[<0;10;16m', screen);
+    noteAgentTerminalInput('a1', '\x1b[<0;6;17M', screen);
+    noteAgentTerminalInput('a1', '\x1b[<0;6;18m', screen);
+    expect(getAgentHookStatus('a1')?.state).toBe('waiting');
+
+    noteAgentTerminalInput('a1', '\x1b[<0;6;17m', screen);
+    expect(getAgentHookStatus('a1')).toMatchObject({
+      state: 'working',
+      event: 'PermissionAnswered',
+    });
+  });
+
+  it('ignores a click on a numbered line outside the dialog', () => {
+    // Claude's own numbered plan sits above the dialog; it has no selection cursor.
+    const screen = screenWithRows({
+      4: '  1. Add the parser',
+      5: '  2. Wire it into the CLI',
+      16: ' Do you want to create notes.txt?',
+      17: ' ❯ 1. Yes',
+      18: '   2. No',
+    });
+    applyAgentHookEvent(
+      event({ state: 'waiting', event: 'PermissionRequest', prompt: 'permission' }),
+    );
+    noteAgentTerminalInput('a1', '\x1b[<0;6;5m', screen);
+    expect(getAgentHookStatus('a1')?.state).toBe('waiting');
   });
 
   it('keeps the permission prompt kind across a follow-up notification', () => {
@@ -202,8 +308,42 @@ describe('agentHookStatus', () => {
         prompt: 'question',
       }),
     );
-    noteAgentTerminalInput('a1', '\r');
+    noteAgentTerminalInput('a1', '\r', noScreen);
     expect(getAgentHookStatus('a1')?.state).toBe('waiting');
+  });
+
+  it("does not read Enter or a digit as an answer to a question's permission request", () => {
+    const ask = {
+      tool_name: 'AskUserQuestion',
+      tool_input: { questions: [{ question: 'Which DB?' }, { question: 'Which port?' }] },
+    };
+    hook({ hook_event_name: 'PreToolUse', tool_use_id: 'q1', ...ask });
+    // Claude Code's PermissionRequest carries no tool_use_id.
+    hook({ hook_event_name: 'PermissionRequest', ...ask });
+    const asking = { state: 'waiting', prompt: 'question', detail: 'Which DB?', toolUseId: 'q1' };
+    expect(getAgentHookStatus('a1')).toMatchObject(asking);
+    // Answering the first of two questions.
+    noteAgentTerminalInput('a1', '1', noScreen);
+    noteAgentTerminalInput('a1', '\r', noScreen);
+    expect(getAgentHookStatus('a1')).toMatchObject(asking);
+  });
+
+  it("keeps a question a question through Claude's later permission notification", () => {
+    const ask = {
+      tool_name: 'AskUserQuestion',
+      tool_input: { questions: [{ question: 'Which DB?' }, { question: 'Which port?' }] },
+    };
+    hook({ hook_event_name: 'PreToolUse', tool_use_id: 'q1', ...ask });
+    hook({ hook_event_name: 'PermissionRequest', ...ask });
+    hook({
+      hook_event_name: 'Notification',
+      notification_type: 'permission_prompt',
+      message: 'Claude needs your permission to use AskUserQuestion',
+    });
+    const asking = { state: 'waiting', prompt: 'question', detail: 'Which DB?', toolUseId: 'q1' };
+    expect(getAgentHookStatus('a1')).toMatchObject(asking);
+    noteAgentTerminalInput('a1', '1', noScreen);
+    expect(getAgentHookStatus('a1')).toMatchObject(asking);
   });
 
   it('keeps a dialog open when a sibling tool call finishes first', () => {
@@ -283,7 +423,7 @@ describe('agentHookStatus', () => {
 
   it('infers an interrupt from a bare Esc that no hook event follows', () => {
     applyAgentHookEvent(event({ state: 'working' }));
-    noteAgentTerminalInput('a1', '\x1b');
+    noteAgentTerminalInput('a1', '\x1b', noScreen);
     vi.advanceTimersByTime(499);
     expect(getAgentHookStatus('a1')?.state).toBe('working');
     vi.advanceTimersByTime(1);
@@ -299,6 +439,37 @@ describe('agentHookStatus', () => {
     // A new prompt from the user is always real.
     applyAgentHookEvent(event({ event: 'UserPromptSubmit', at: Date.now() + 200 }));
     expect(getAgentHookStatus('a1')?.state).toBe('working');
+  });
+
+  it('ends the turn when Esc interrupts a running shell command', () => {
+    const bash = { tool_name: 'Bash', tool_use_id: 'toolu_1', tool_input: { command: 'npm test' } };
+    hook({ hook_event_name: 'PreToolUse', ...bash });
+    noteAgentTerminalInput('a1', '\x1b', noScreen);
+    // Claude kills the command at once and reports it before the settle window ends.
+    vi.advanceTimersByTime(100);
+    hook({
+      hook_event_name: 'PostToolUseFailure',
+      ...bash,
+      error: 'Interrupted',
+      is_interrupt: true,
+    });
+    expect(getAgentHookStatus('a1')).toMatchObject({ state: 'done', event: 'Interrupt' });
+
+    // A parallel sibling's result from the dead turn must not revive it.
+    vi.advanceTimersByTime(100);
+    hook({ hook_event_name: 'PostToolUse', tool_name: 'Read', tool_use_id: 'toolu_2' });
+    vi.advanceTimersByTime(10_000);
+    expect(getAgentHookStatus('a1')).toMatchObject({ state: 'done', event: 'Interrupt' });
+  });
+
+  it('shows a new turn in full right after an interrupt', () => {
+    hook({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1' });
+    hook({ hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', is_interrupt: true });
+    vi.advanceTimersByTime(500);
+    hook({ hook_event_name: 'UserPromptSubmit' });
+    vi.advanceTimersByTime(500);
+    hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_use_id: 'toolu_2' });
+    expect(getAgentHookStatus('a1')).toMatchObject({ state: 'waiting', prompt: 'permission' });
   });
 
   it('shows a sent prompt as working before its UserPromptSubmit lands', () => {
@@ -347,15 +518,15 @@ describe('agentHookStatus', () => {
 
   it('reads no interrupt into Esc at the prompt while a background sub-agent runs', () => {
     applyAgentHookEvent(event({ state: 'working', event: 'SubagentRunning', background: true }));
-    noteAgentTerminalInput('a1', '\x1b');
-    noteAgentTerminalInput('a1', '\x03');
+    noteAgentTerminalInput('a1', '\x1b', noScreen);
+    noteAgentTerminalInput('a1', '\x03', noScreen);
     vi.advanceTimersByTime(1_000);
     expect(getAgentHookStatus('a1')).toMatchObject({ state: 'working', background: true });
   });
 
   it('cancels the interrupt when a hook event arrives inside the settle window', () => {
     applyAgentHookEvent(event({ state: 'working' }));
-    noteAgentTerminalInput('a1', '\x03');
+    noteAgentTerminalInput('a1', '\x03', noScreen);
     vi.advanceTimersByTime(200);
     applyAgentHookEvent(event({ event: 'PostToolUse', at: Date.now() }));
     vi.advanceTimersByTime(500);
@@ -364,12 +535,12 @@ describe('agentHookStatus', () => {
 
   it('ignores Esc sequences that are not the bare key and any key outside working', () => {
     applyAgentHookEvent(event({ state: 'working' }));
-    noteAgentTerminalInput('a1', '\x1b[A');
+    noteAgentTerminalInput('a1', '\x1b[A', noScreen);
     vi.advanceTimersByTime(1000);
     expect(getAgentHookStatus('a1')?.state).toBe('working');
 
     applyAgentHookEvent(event({ state: 'waiting', event: 'PermissionRequest', at: Date.now() }));
-    noteAgentTerminalInput('a1', '\x1b');
+    noteAgentTerminalInput('a1', '\x1b', noScreen);
     vi.advanceTimersByTime(1000);
     expect(getAgentHookStatus('a1')?.state).toBe('waiting');
   });
@@ -387,7 +558,7 @@ describe('agentHookStatus', () => {
 
   it('forgets an agent entirely when cleared', () => {
     applyAgentHookEvent(event({ state: 'working' }));
-    noteAgentTerminalInput('a1', '\x1b');
+    noteAgentTerminalInput('a1', '\x1b', noScreen);
     clearAgentHookStatus('a1');
     vi.advanceTimersByTime(1000);
     expect(getAgentHookStatus('a1')).toBeNull();
@@ -399,6 +570,15 @@ describe('agentHookStatus', () => {
     applyAgentActivityObservation(newer);
     applyAgentActivitySnapshot({ sequence: newer.sequence, observations: [old] });
     expect(getAgentHookStatus('a1')?.state).toBe('working');
+  });
+
+  it("keeps the task's plan from a TodoWrite observation", () => {
+    mockTasks = { t1: { id: 't1', agentIds: ['a1'] } };
+    const todos = [{ step: 'Check the dev command', status: 'in_progress' as const }];
+    applyAgentActivityObservation(
+      observation({ event: 'PostToolUse', toolName: 'TodoWrite', todos, at: 7 }),
+    );
+    expect(mockTasks.t1).toMatchObject({ agentPlan: { steps: todos, updatedAt: 7 } });
   });
 
   it('does not revive a retired launch from an in-flight snapshot', () => {
@@ -450,8 +630,29 @@ describe('agentHookStatus', () => {
       prompt: 'permission',
     });
     applyAgentActivityObservation(current);
-    noteAgentTerminalInput('a1', '\r');
+    noteAgentTerminalInput('a1', '\r', noScreen);
     applyAgentActivitySnapshot({ sequence: current.sequence, observations: [current] });
+    expect(getAgentHookStatus('a1')).toMatchObject({
+      event: 'PermissionAnswered',
+      source: 'terminal',
+    });
+  });
+
+  it('restores a terminal approval from main and preserves a local interrupt while its echo arrives', () => {
+    applyAgentActivityObservation(
+      observation({ state: 'waiting', event: 'PermissionRequest', prompt: 'permission' }),
+    );
+    noteAgentTerminalInput('a1', '\r', noScreen);
+    noteAgentTerminalInput('a1', '\x1b', noScreen);
+    vi.advanceTimersByTime(100);
+    const answer = { ...observation({ event: 'PermissionAnswered' }), kind: 'terminal' } as const;
+    applyAgentActivityObservation(answer);
+    vi.advanceTimersByTime(500);
+    expect(getAgentHookStatus('a1')?.event).toBe('Interrupt');
+
+    clearAgentHookStatus('a1');
+    const snapshot = { ...answer, sequence: ++sequence };
+    applyAgentActivitySnapshot({ sequence, observations: [snapshot] });
     expect(getAgentHookStatus('a1')).toMatchObject({
       event: 'PermissionAnswered',
       source: 'terminal',
@@ -460,7 +661,7 @@ describe('agentHookStatus', () => {
 
   it('does not attribute local interruption details to a later hook observation', () => {
     applyAgentActivityObservation(observation());
-    noteAgentTerminalInput('a1', '\x1b');
+    noteAgentTerminalInput('a1', '\x1b', noScreen);
     vi.advanceTimersByTime(500);
     expect(getAgentHookStatus('a1')).toMatchObject({ source: 'terminal', detail: 'Interrupted' });
     vi.advanceTimersByTime(60_000);
@@ -516,7 +717,7 @@ describe('agentHookStatus', () => {
 
   it('does not change inferred interrupt onset when a tool event is suppressed', () => {
     applyAgentActivityObservation(observation());
-    noteAgentTerminalInput('a1', '\x1b');
+    noteAgentTerminalInput('a1', '\x1b', noScreen);
     vi.advanceTimersByTime(500);
     const inferredSince = getAgentHookStatus('a1')?.since;
     applyAgentActivityObservation({ ...observation({ event: 'PostToolUse' }), since: 1 });

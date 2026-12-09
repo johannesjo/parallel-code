@@ -40,10 +40,12 @@ export function BoardSearch(props: { what: string }) {
           } else if (e.key === 'ArrowDown') {
             e.preventDefault();
             focusBoardCard(null);
-          } else if (e.key === 'Enter') {
+          } else if (e.key === 'Enter' && !e.isComposing) {
             e.preventDefault();
             document
-              .querySelector<HTMLElement>('.task-board-lane:not(.lane-ideas) .task-board-title')
+              .querySelector<HTMLElement>(
+                '.task-board-lane:not(.lane-ideas):not(.lane-proposed) .task-board-title',
+              )
               ?.click();
           }
         }}

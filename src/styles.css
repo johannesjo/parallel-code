@@ -175,6 +175,8 @@ body.font-smoothing {
    branch share the branch bar below, so the header is two rows in all. */
 .task-title-bar {
   position: relative;
+  container-name: task-title;
+  container-type: inline-size;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
@@ -262,6 +264,16 @@ body.font-smoothing {
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+}
+
+/* Narrow columns keep Create PR as an icon, so the title stays readable. */
+@container task-title (max-width: 480px) {
+  .task-create-pr-label {
+    display: none;
+  }
+  .task-create-pr-btn {
+    padding: 0 6px;
+  }
 }
 
 .task-finish-btn:hover {
@@ -857,8 +869,10 @@ html[data-look='parallel-code'] .settings-theme-desc {
   line-height: 1.6;
 }
 
-/* Let task names and the focused workspace lead, with quieter utility controls. */
-html[data-look='parallel-code'] .icon-btn:not(.sidebar-create-btn):not(:hover):not(:focus-visible) {
+/* Let task names and the focused workspace lead, with quieter utility controls.
+   A greyed one stays as quiet under the pointer, since it does nothing there. */
+html[data-look='parallel-code']
+  .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled):not(:focus-visible) {
   border-color: transparent !important;
 }
 
@@ -923,11 +937,13 @@ html[data-look='parallel-code'] .settings-theme-card.active {
 }
 
 /* Color changes are enough feedback for compact controls; avoid lifting or glowing. */
-html[data-look='parallel-code'] :is(.btn-primary, .btn-danger):hover:not(:disabled) {
+html[data-look='parallel-code']
+  :is(.btn-primary, .btn-danger):hover:not(:disabled, [aria-disabled='true']) {
   box-shadow: none;
 }
 
-html[data-look='parallel-code'] :is(.btn-primary, .btn-danger):active:not(:disabled) {
+html[data-look='parallel-code']
+  :is(.btn-primary, .btn-danger):active:not(:disabled, [aria-disabled='true']) {
   transform: none;
 }
 
@@ -985,7 +1001,8 @@ html[data-look='noir'] .sidebar-panel {
   gap: 20px !important;
 }
 
-html[data-look='noir'] .icon-btn:not(.sidebar-create-btn):not(:hover):not(:focus-visible) {
+html[data-look='noir']
+  .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled):not(:focus-visible) {
   border-color: transparent !important;
 }
 
@@ -1187,7 +1204,7 @@ html[data-look^='obsidian'] .sidebar-panel {
 }
 
 /* Quiet utility controls let the primary action and task names lead. */
-html[data-look^='obsidian'] .icon-btn:not(.sidebar-create-btn):not(:hover) {
+html[data-look^='obsidian'] .icon-btn:not(.sidebar-create-btn):is(:not(:hover), :disabled) {
   border-color: transparent !important;
 }
 
@@ -1567,28 +1584,28 @@ html[data-look='catppuccin-mocha'] .task-column.active {
 }
 
 /* Islands Dark — JetBrains 2025.3 inspired: lighter tinted frame, darker uniform island panels.
-   Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient". */
+   Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient".
+   Accent and frame tint use Parallel Code's cyan instead of JetBrains blue. */
 html[data-look='islands-dark'] {
   color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: var(--font-ui);
-  --bg: radial-gradient(circle at 0% 0%, #30445e 0%, #2b323d 8%, #26282c 18%);
+  --bg: radial-gradient(circle at 0% 0%, #1f4652 0%, #29343a 8%, #26282c 18%);
   --bg-elevated: #181a1d;
   --bg-input: #1e2126;
   --bg-hover: #23262c;
-  --bg-selected: #25324d;
-  --bg-selected-subtle: #25324d40;
+  --bg-selected: #18343e;
+  --bg-selected-subtle: #18343e80;
   --border: #2c2f34;
   --border-subtle: #232529;
-  --border-focus: #286cf5;
+  --border-focus: #67d9ed;
   --fg: #bcbec4;
   --fg-muted: #9a9da4;
   --fg-subtle: #81848b;
-  --accent: #286cf5;
-  --accent-hover: #6d9df8;
-  --accent-hover-bg: #2468f2;
-  --accent-text: #ffffff;
-  --link: #6d9df8;
+  --accent: #67d9ed;
+  --accent-hover: #91e5f3;
+  --accent-text: #080c10;
+  --link: #67d9ed;
   --success: #6aab73;
   --error: #f75464;
   --warning: #e8a33e;
@@ -1666,6 +1683,13 @@ html[data-look^='islands-'] .task-column.active {
 html[data-look='islands-dark'] .task-title-bar[data-active='true'],
 html[data-look='islands-dark'] .island-header-active {
   box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* Focus mode shows a single task, so there is nothing for the marker to pick out. */
+html:is([data-look='islands-dark'], [data-look='noir'])
+  .task-column.focus-mode
+  .task-title-bar[data-active='true'] {
+  box-shadow: none;
 }
 
 html[data-look^='islands-'] .tiling-layout-strip > .resize-handle-h {
@@ -1754,9 +1778,10 @@ html[data-look^='islands-'] .task-column.focus-mode .task-branch-info-bar {
   border-bottom: none;
 }
 
+/* The cards pane is an island like the notes and files below it. */
 html[data-look^='islands-']
   .task-column.focus-mode
-  .focusable-panel:not(.shell-terminal-container) {
+  :is(.focusable-panel:not(.shell-terminal-container), .cards-pane) {
   background: var(--task-panel-bg) !important;
   border: 1px solid var(--island-border);
   border-radius: 8px !important;
@@ -1771,7 +1796,9 @@ html[data-look^='islands-']
    shape on whatever portion of the panel is visible. The focus outline lifts
    onto the cell for the same reason — drawn inside the panel it would also
    get clipped at the bottom. */
-html[data-look^='islands-'] .task-column.focus-mode .rp-cell:has(> .focusable-panel) {
+html[data-look^='islands-']
+  .task-column.focus-mode
+  .rp-cell:has(> :is(.focusable-panel, .cards-pane)) {
   border-radius: var(--radius-md);
   position: relative;
 }
@@ -2623,6 +2650,13 @@ button {
   user-select: none;
 }
 
+/* The image viewer's stage while the file loads or after it failed. */
+.image-viewer-message {
+  margin: 0;
+  color: var(--fg-muted);
+  cursor: default;
+}
+
 .screen-viewer-hint {
   margin: 0;
   color: var(--fg-subtle);
@@ -2638,6 +2672,30 @@ button {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* Cards marked for Finish: as wide as the other follow-ups, framed like the popover. */
+.finish-cards {
+  width: min(100%, 24rem);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+/* The TL;DR and Bottom line open the dialog at full width, above the merge options. */
+.finish-bottom-line {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.finish-bottom-line-ask {
+  margin-bottom: 8px;
+}
+
+.finish-bottom-line-ask > p {
+  min-height: 1.45em;
+  margin: 4px 0 0;
+  color: var(--fg-subtle);
+  font-size: 12px;
 }
 
 .finish-followup {
@@ -2728,6 +2786,144 @@ button {
   animation: fadeIn var(--motion-enter) var(--ease-out);
 }
 
+.resource-table {
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.resource-heading,
+.resource-total {
+  position: sticky;
+  z-index: 1;
+  background: var(--bg-elevated);
+}
+
+.resource-heading {
+  top: 0;
+  margin-bottom: 3px;
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.resource-heading > :first-child {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.resource-group-toggle {
+  border-radius: var(--radius-xs);
+  background: transparent;
+}
+
+.resource-group-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.resource-group-toggle svg {
+  flex: none;
+  color: var(--fg-muted);
+}
+
+.resource-group-toggle[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+.resource-process-row {
+  margin-left: 13px;
+  border-left: 1px solid var(--border);
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.resource-process-row > :first-child {
+  padding-left: 14px;
+}
+
+.resource-total {
+  bottom: 0;
+  margin-top: 4px;
+  border-top: 1px solid var(--border-subtle);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.resource-total small,
+.resource-sample-time {
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.resource-total small {
+  margin-left: 4px;
+}
+
+.resource-analysis {
+  margin-top: 4px;
+  padding: 4px 5px 2px;
+  border-top: 1px solid var(--border-subtle);
+  white-space: normal;
+}
+
+.resource-analysis-message {
+  margin: 6px 3px 3px;
+  color: var(--fg);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.resource-analysis-message[role='alert'] {
+  color: var(--warning);
+}
+
+.resource-sample-time {
+  margin-top: 3px;
+}
+
+.resource-analysis-controls {
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.resource-analysis-controls :is(button, select) {
+  padding: 2px 3px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.resource-analysis-controls :is(button, select):hover:enabled {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.resource-analysis-controls button.btn-with-icon {
+  min-width: 9.5em;
+  justify-content: flex-start;
+}
+
+.resource-analysis-controls :disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.resource-analysis-controls option {
+  background: var(--bg-elevated);
+  color: var(--fg);
+}
+
 .review-control {
   padding: 4px 8px;
   border: 1px solid var(--border);
@@ -2796,6 +2992,19 @@ textarea::placeholder {
   font-weight: 600;
 }
 
+/* With many tasks, rows that are not the user's move (working, idle) step back
+   so the ones that need a decision read first. Only the name dims: the status
+   glyph still shows work in progress. Hover, selection and focus restore it. */
+.task-item[data-quiet='true']:not(
+    :hover,
+    :focus-visible,
+    [aria-current='true'],
+    [data-kbd-focused='true']
+  )
+  .task-item-name {
+  color: var(--fg-subtle);
+}
+
 /* Title line of a task row: glyph, name, badges. A wrapped two-line name must
    not drag the glyph to the middle of the block, so everything beside the name
    is pinned to the first line. */
@@ -2811,33 +3020,6 @@ textarea::placeholder {
 .task-item-head > .status-glyph,
 .task-item-head > svg {
   height: 1.35em;
-}
-
-/* The brief line is routine: it shows its fill and chevron only when hovered or
-   open. The chevron fades rather than appearing, so the text never shifts. */
-.task-brief-bar {
-  background: transparent;
-}
-.task-brief-bar:hover,
-.task-brief-bar[aria-expanded='true'] {
-  background: var(--bg-elevated);
-}
-/* Tinted only when the agent waits on the user; hover still darkens it. */
-.task-brief-bar[data-urgent] {
-  background: color-mix(in srgb, var(--warning) 10%, transparent);
-}
-.task-brief-bar[data-urgent]:hover,
-.task-brief-bar[data-urgent][aria-expanded='true'] {
-  background: color-mix(in srgb, var(--warning) 16%, transparent);
-}
-.task-brief-chevron {
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease-out);
-}
-.task-brief-bar:hover .task-brief-chevron,
-.task-brief-bar:focus-visible .task-brief-chevron,
-.task-brief-bar[aria-expanded='true'] .task-brief-chevron {
-  opacity: 1;
 }
 
 /* Task names wrap to two lines rather than being cut mid-word — at sidebar
@@ -2987,7 +3169,7 @@ textarea::placeholder {
   grid-template-rows: 1fr;
   opacity: 1;
   transition:
-    grid-template-rows 0.18s ease,
+    grid-template-rows var(--motion-enter) var(--ease-out),
     opacity var(--motion-fast) var(--ease-out);
 }
 
@@ -3170,8 +3352,8 @@ html:is(
   color: var(--fg) !important;
 }
 
-.btn-primary:hover:not(:disabled),
-.btn-secondary:hover:not(:disabled),
+.btn-primary:hover:not(:disabled, [aria-disabled='true']),
+.btn-secondary:hover:not(:disabled, [aria-disabled='true']),
 .sidebar-create-btn:hover:not(:disabled),
 .prompt-send-btn:hover:not(:disabled) {
   background: var(--bg-hover) !important;
@@ -3179,16 +3361,16 @@ html:is(
   color: var(--fg) !important;
 }
 
-.btn-primary:active:not(:disabled) {
+.btn-primary:active:not(:disabled, [aria-disabled='true']) {
   transform: scale(0.98);
 }
 
-.btn-danger:hover:not(:disabled) {
+.btn-danger:hover:not(:disabled, [aria-disabled='true']) {
   filter: brightness(1.12);
   box-shadow: 0 0 18px color-mix(in srgb, var(--error) 35%, transparent);
 }
 
-.btn-danger:active:not(:disabled) {
+.btn-danger:active:not(:disabled, [aria-disabled='true']) {
   transform: scale(0.98);
 }
 
@@ -3215,11 +3397,54 @@ html:is(
   font-size: 12px;
 }
 
+/* Something to fix before the main action runs: tinted so it reads at a glance,
+   on its own row so a long one stays on one line instead of a narrow column
+   beside the buttons. The row comes with a check's result, not with typing;
+   dialogs keep notes about a field being edited quiet so the buttons stay put.
+   Once shown it keeps a blocker's height (line, padding, border) after clearing. */
+.dialog-footer-lead--blocks {
+  flex-basis: 100%;
+  min-height: calc(13px * 1.4 + 10px);
+}
+
+.dialog-footer-blocker {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 35%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  /* Warning text on its own tint falls below 4.5:1 in light looks; the icon,
+     tint and border carry the colour. */
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.dialog-footer-blocker > svg {
+  flex-shrink: 0;
+  color: var(--warning);
+  margin-top: 2px;
+}
+
 .dialog-footer-actions {
   display: flex;
+  max-width: 100%;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.dialog-footer :is(.btn-primary, .btn-secondary, .btn-danger) > svg {
+  flex-shrink: 0;
+}
+
+.dialog-footer-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .dialog-footer-error {
@@ -3227,9 +3452,17 @@ html:is(
   font-size: 13px;
 }
 
+/* Beside a blocker an error would wrap around its box; it reads as its own line. */
+.dialog-footer-blocker + .dialog-footer-error:not(:empty) {
+  display: block;
+  margin-top: 6px;
+}
+
 .dialog-footer :is(.btn-primary, .btn-secondary, .btn-danger) {
   display: inline-flex;
   flex-shrink: 0;
+  /* A label naming a long branch truncates inside the dialog rather than running past its edge. */
+  max-width: 100%;
   white-space: nowrap;
   align-items: center;
   justify-content: center;
@@ -3257,7 +3490,9 @@ html:is(
   color: #fff;
 }
 
-.dialog-footer :is(.btn-primary, .btn-secondary, .btn-danger):disabled {
+/* aria-disabled: still reachable by Tab, so a typed key sequence stays stable while a dialog loads. */
+.dialog-footer
+  :is(.btn-primary, .btn-secondary, .btn-danger):is(:disabled, [aria-disabled='true']) {
   opacity: 0.5;
   cursor: not-allowed;
 }
@@ -3570,6 +3805,37 @@ html:is(
   color: var(--fg) !important;
 }
 
+.shell-bookmark-button {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Keep its space and keyboard access; touch devices have no hover to reveal it. */
+@media (hover: hover) {
+  .shell-bookmark-button {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .shell-toolbar-panel:is(:hover, :focus-within) .shell-bookmark-button,
+  .shell-bookmark-button[aria-expanded='true'] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 /* A setting, not a launcher: no outline, unlike the toolbar's terminal buttons.
    The right margin mirrors the toolbar's padding. */
 .shell-layout-button {
@@ -3596,6 +3862,10 @@ html:is(
 
 .shell-toolbar-panel::-webkit-scrollbar {
   display: none;
+}
+
+.agent-info-bar {
+  container: agent-info-bar / inline-size;
 }
 
 .agent-header-controls {
@@ -3657,6 +3927,28 @@ html:is(
   color: var(--fg);
   box-shadow: 0 0 0 1px var(--border);
 }
+.agent-view-switch button[aria-pressed='false'][aria-disabled='false']:hover {
+  color: var(--fg);
+  background: var(--bg-hover);
+}
+.agent-view-switch button > span {
+  display: none;
+}
+@container agent-info-bar (min-width: 390px) {
+  .agent-view-switch button {
+    width: auto;
+    padding: 0 5px;
+    gap: 4px;
+  }
+  .agent-view-switch button > span {
+    display: inline;
+  }
+}
+@container agent-info-bar (390px <= width < 550px) {
+  .agent-view-switch button > svg {
+    display: none;
+  }
+}
 .agent-view-switch button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -3665,8 +3957,35 @@ html:is(
 .agent-view-switch button[aria-disabled='true'] {
   opacity: 0.55;
 }
+/* Chat cannot open in this task at all: a click does nothing, the tooltip says why. */
+.agent-view-switch button.unavailable {
+  cursor: not-allowed;
+}
 
+/* Long agent names must compress (ellipsis) so a tab's close button stays
+   inside the strip's view instead of scrolling out of reach (#339). The
+   64px wrapper floor is the tab button's 44px label floor plus its 20px
+   close button; the inner button absorbs any further shrink with the
+   ellipsis, and only below this floor does the strip scroll. */
 .agent-header-tabs > * {
+  min-width: 64px;
+}
+
+.agent-header-tabs .agent-tab {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.agent-header-tabs .agent-tab > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-header-tabs button > span + span,
+.agent-header-tabs button + button {
   flex-shrink: 0;
 }
 
@@ -3828,6 +4147,13 @@ html:is(
   }
 }
 
+/* Three footer buttons fit in a narrow tile only if the cloud one drops its label. */
+@container new-task-panel (max-width: 480px) {
+  .new-task-cloud-label {
+    display: none;
+  }
+}
+
 .new-task-panel-form :is(input, textarea) {
   user-select: text;
 }
@@ -3967,6 +4293,18 @@ html:is(
   border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
   border-top-color: currentColor;
   animation: spinnerSpin 0.9s linear infinite;
+}
+
+/* Terminal busy: the classic CLI spinner (| / — \) stepping round. A bar, not
+   a ring, so a running shell never reads as an agent working; under reduced
+   motion the still bar keeps it apart from the agent's hollow ring. */
+.status-glyph-shell {
+  display: inline-block;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  /* A bar repeats every 180°, so 8 steps per turn show all four poses. */
+  animation: spinnerSpin 1s steps(8) infinite;
 }
 
 /* CI progress: a wedge that fills from 12 o'clock as checks finish, inside a
@@ -4206,7 +4544,8 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   position: absolute;
   top: 6px;
   right: 8px;
-  z-index: 10;
+  /* Above the exit and setup badges in the same corner. */
+  z-index: 11;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--motion-fast) var(--ease-out);
@@ -4261,7 +4600,10 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   width: 100%;
 }
 
-.settings-theme-grid > div:hover .preset-clone-btn {
+/* Keyboard focus on the card or its action shows the action, as hovering does:
+   a focused button nobody can see is no use. */
+.settings-theme-grid > div:hover .preset-clone-btn,
+.settings-theme-grid > div:has(:focus-visible) .preset-clone-btn {
   opacity: 1 !important;
 }
 
@@ -4392,7 +4734,7 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   pointer-events: none;
 }
 
-/* The Islands frame is blue, so its logo needs a contrasting neutral. */
+/* The Islands frame is tinted, so its logo needs a contrasting neutral. */
 html[data-look='islands-dark'] .window-title-icon {
   color: #f4f5f7;
 }
@@ -4588,6 +4930,28 @@ html[data-look='islands-light'] .window-title-icon {
   font-size: 11px;
 }
 
+/* Held Ctrl+Tab list. Placed and dimmed like the Cmd+K switcher, but it never
+   takes focus: the keys keep going to the shortcut handlers. */
+.task-cycle-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.task-cycle {
+  position: fixed;
+  top: 14vh;
+  left: 50%;
+  width: min(520px, calc(100vw - 32px));
+  padding: 10px;
+  transform: translateX(-50%);
+  border: 1px solid var(--island-border);
+  border-radius: var(--radius-lg);
+  background: var(--island-bg);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+}
+
 /* Shown to teach the key, so it reads as a plain hint, not a control. */
 .task-switcher-shortcut {
   color: var(--fg-muted);
@@ -4597,7 +4961,7 @@ html[data-look='islands-light'] .window-title-icon {
 }
 
 /* macOS native titlebar spacer (overlay style). Its height is mirrored by
-   trafficLightPosition in electron/main.ts, which centres the traffic lights
+   trafficLightPosition in electron/window-chrome.ts, which centres the traffic lights
    on this row. */
 .mac-titlebar-spacer {
   padding-left: 90px;
@@ -4610,6 +4974,13 @@ html[data-look='islands-light'] .window-title-icon {
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+/* The whole row drags the window, traffic-light corner included; the
+   controls drawn above it carve themselves out. */
+.mac-titlebar-drag-region {
+  position: absolute;
+  inset: 0;
 }
 
 .keybinding-migration-notice {
@@ -4687,7 +5058,7 @@ html[data-look='islands-light'] .window-title-icon {
   text-align: center;
   pointer-events: none;
   opacity: 0;
-  animation: hold-to-quit-appear 120ms ease 100ms forwards;
+  animation: hold-to-quit-appear var(--motion-fast) var(--ease-out) 100ms forwards;
 }
 
 .hold-to-quit kbd {
@@ -6419,12 +6790,12 @@ button.tour-save-state:not(:disabled):hover {
 
 /* Keep reduced-motion overrides last so class-based rules win by source order. */
 @media (prefers-reduced-motion: reduce) {
-  .task-brief-chevron,
   .projects-collapser {
     transition: none;
   }
 
-  .feature-hint {
+  .feature-hint,
+  .resource-analysis-controls .inline-spinner {
     animation: none;
   }
 
@@ -6449,6 +6820,7 @@ button.tour-save-state:not(:disabled):hover {
 
   /* The hollow ring alone still says "working"; only the rotation goes. */
   .status-glyph-spinner,
+  .status-glyph-shell,
   .status-glyph-ci::before {
     animation: none;
   }

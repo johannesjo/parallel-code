@@ -9,6 +9,7 @@ import {
 } from '../store/store';
 import { stageFailedChecksPrompt } from '../store/github';
 import { sameDivergence } from '../lib/branch-divergence';
+import { originSync } from '../lib/origin-sync';
 import { badgeStyle, rowChipBox } from '../lib/badgeStyle';
 import { revealItemInDir, openInEditor } from '../lib/shell';
 import { InfoBar } from './InfoBar';
@@ -143,6 +144,15 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
     const parsed = url ? parseGitHubUrl(url) : null;
     return parsed?.type === 'pull' ? parsed.number : undefined;
   };
+  // Babysit covers all the task's PRs, so it stays while any of them is open.
+  const hasOpenPr = () =>
+    [
+      ...(prLinkUrl() ? [props.task.id] : []),
+      ...getTaskExtraPrs(props.task.id).map((pr) => extraPrWatchId(props.task.id, pr.url)),
+    ].some((watchId) => {
+      const checks = getPrChecks(watchId);
+      return !!checks && !checks.merged;
+    });
   const sourceLinkUrl = () => {
     const prUrl = prLinkUrl();
     return props.task.githubUrl && props.task.githubUrl !== prUrl
@@ -262,7 +272,7 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
                   <FixCiButton taskId={props.task.id} prUrl={url()} prNumber={Number(number())} />
                 )}
               </Show>
-              <Show when={pr() && !pr()?.merged}>
+              <Show when={hasOpenPr()}>
                 <BabysitButton taskId={props.task.id} />
               </Show>
               <Show when={readyToMerge() && props.onFinish}>
@@ -306,6 +316,10 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
           );
         }}
       </For>
+      {/* Without a primary PR, Babysit follows the additional ones. */}
+      <Show when={!prLinkUrl() && hasOpenPr()}>
+        <BabysitButton taskId={props.task.id} />
+      </Show>
       <Show when={sourceLinkUrl()}>
         {(url) => (
           <button
@@ -346,6 +360,25 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
             </span>
           </Show>
         </button>
+        <Show when={originSync(store.taskGitStatus[props.task.id])}>
+          {(sync) => (
+            <span
+              class="task-branch-origin"
+              title={sync().title}
+              style={{
+                ...(sync().tone === 'attention' ? warningChipStyle : rowChipBox),
+                ...(sync().tone !== 'attention' && {
+                  color: sync().tone === 'ok' ? theme.success : theme.fgMuted,
+                }),
+                'flex-shrink': '0',
+                'white-space': 'nowrap',
+                'margin-right': '12px',
+              }}
+            >
+              {sync().text}
+            </span>
+          )}
+        </Show>
       </Show>
       <Show when={isDetached()}>
         <span

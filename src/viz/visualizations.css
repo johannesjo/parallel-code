@@ -1,0 +1,224 @@
+/* The Visualizations view: a full-window layer whose body is one sandboxed page. */
+.viz-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  /* This view lies over the title bar, whose window-drag strip takes the clicks
+     of anything above it, whatever the stacking: document order decides, and
+     this view comes after the title bar. Carved out whole rather than per
+     control: that leaves no strip under the view's dialogs either, which are
+     mounted outside this element. The window cannot be dragged meanwhile. */
+  -webkit-app-region: no-drag;
+  animation: viz-overlay-enter var(--motion-enter) var(--ease-out);
+}
+
+/* Focused as a whole on open; a container, so no ring. */
+.viz-overlay:focus {
+  outline: none;
+}
+
+@keyframes viz-overlay-enter {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Wraps in a narrow window, so no control is cut off. */
+.viz-header {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* The view covers the title bar, and on macOS the native window buttons are
+   drawn over its top-left corner; start the title right of them, as
+   .mac-titlebar-spacer does. */
+.viz-header.is-mac {
+  padding-left: 90px;
+}
+
+.viz-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.viz-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.viz-control {
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+/* A long name shortens the picker instead of pushing it past the window edge. */
+select.viz-control {
+  min-width: 0;
+}
+
+.viz-control:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.viz-control:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.viz-control:disabled {
+  color: var(--fg-subtle);
+  cursor: default;
+}
+
+.viz-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+
+/* Holds the page and the answer panel laid over it. */
+.viz-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* An agent's question over the page, beside the task where the page drew it,
+   placed inline by VizAnswerPanel. A page that does not say where is given the
+   top right corner, which leaves a list of what needs you in view. */
+.prompt-peek.viz-answer {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  max-height: calc(100% - 24px);
+  /* A chat agent's request cards, styled as in its chat. */
+  --chat-border: var(--border);
+  --chat-accent: var(--accent);
+  --chat-surface: color-mix(in srgb, var(--fg) 5%, var(--bg-elevated));
+  --chat-surface-strong: color-mix(in srgb, var(--fg) 10%, var(--bg-elevated));
+}
+
+/* Room for the close button. */
+.viz-answer .prompt-peek-head {
+  padding-right: 24px;
+}
+
+.viz-answer-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.viz-answer-close:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.viz-answer :is(button, input, summary):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+.viz-answer .chat-requests {
+  margin: 0;
+}
+
+.viz-answer .chat-request button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Takes the frame's place, so the header above it does not move. */
+.viz-stopped {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  color: var(--fg-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.viz-stopped p {
+  max-width: 420px;
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viz-overlay {
+    animation: none;
+  }
+}
+
+/* A task shown beside the page: the view gives the window's right edge to the
+   app's own workspace, which stays mounted behind it so its terminals never
+   restart (App.tsx). Its main rises to just under the view: over the status bar
+   after it, and over notices that sit above the workspace, which the view hides
+   as it always does. Instant, as the board's panel is on a click.
+   shortcut: fixed width — reuse BoardSidePanelHandle's drag if users ask to resize. */
+:root {
+  --viz-side-width: clamp(420px, 40vw, 640px);
+}
+
+.viz-overlay.has-side-panel {
+  right: var(--viz-side-width);
+}
+
+.app-shell > main.viz-side-open {
+  z-index: calc(var(--z-overlay) - 1);
+}
+/* A canvas that task fills the window with fills it over the view too. */
+.app-shell > main.viz-side-open:has(.task-canvas-panel[data-fullscreen='true']) {
+  z-index: calc(var(--z-overlay) + 1);
+}
+
+.task-workspace.viz-side-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--viz-side-width);
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+  /* Under the title bar's drag strip, which would take its clicks (see .viz-overlay). */
+  -webkit-app-region: no-drag;
+}
+
+/* The board's tab, on this view's right edge instead of the panel's left one. */
+.viz-overlay > .viz-side-panel-close {
+  left: auto;
+  right: -8px;
+}

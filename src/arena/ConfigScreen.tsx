@@ -58,8 +58,8 @@ export function ConfigScreen() {
       const projectRoot = arenaStore.cwd;
 
       const runId = Date.now();
-      const competitors: BattleCompetitor[] = await Promise.all(
-        filled.map(async (c, i) => {
+      const settled = await Promise.allSettled(
+        filled.map(async (c, i): Promise<BattleCompetitor> => {
           let worktreePath: string | null = null;
           let branchName: string | null = null;
 
@@ -79,6 +79,7 @@ export function ConfigScreen() {
             command: c.command,
             agentId: crypto.randomUUID(),
             status: 'running' as const,
+            // Stamped again for everyone when the countdown ends (beginBattle).
             startTime: Date.now(),
             endTime: null,
             exitCode: null,
@@ -87,6 +88,21 @@ export function ConfigScreen() {
           };
         }),
       );
+      const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+      if (failed) {
+        // Without a battle nothing else would remove the worktrees that were made.
+        for (const r of settled) {
+          if (r.status !== 'fulfilled' || !r.value.branchName) continue;
+          await invoke(IPC.RemoveArenaWorktree, {
+            projectRoot,
+            branchName: r.value.branchName,
+          }).catch((e: unknown) =>
+            console.warn('Failed to remove arena worktree:', r.value.branchName, e),
+          );
+        }
+        throw failed.reason;
+      }
+      const competitors = settled.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
 
       startBattle(competitors);
     } catch (e) {
@@ -261,6 +277,7 @@ export function ConfigScreen() {
             value={presetName()}
             onInput={(e) => setPresetName(e.currentTarget.value)}
             onKeyDown={(e) => {
+              if (e.isComposing) return;
               if (e.key === 'Enter') handleSavePreset();
               if (e.key === 'Escape') setShowPresetSave(false);
             }}

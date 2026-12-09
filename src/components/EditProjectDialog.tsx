@@ -16,11 +16,13 @@ import {
   projectInputStyle,
 } from './ProjectDialogParts';
 import { ProjectBookmarksField } from './ProjectBookmarksField';
+import { ProjectRunCommandsField } from './ProjectRunCommandsField';
 import { ProjectEnvVarsField } from './ProjectEnvVarsField';
 import { ProjectColorPicker } from './ProjectColorPicker';
 import { ProjectIconField } from './ProjectIconField';
 import { ProjectFolderField } from './ProjectFolderField';
 import { ProjectTaskSection } from './ProjectTaskSection';
+import { ProjectWorktreeSetupSection } from './ProjectWorktreeSetupSection';
 import { ProjectVerificationSection } from './ProjectVerificationSection';
 import { createProjectSettingsForm } from './project-settings-form';
 import { DialogTabs, dialogTabId, dialogTabPanelId, type DialogTab } from './DialogTabs';
@@ -99,7 +101,7 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
     return undefined;
   };
   const saveOnEnter = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' && canSave()) void handleSave();
+    if (e.key === 'Enter' && !e.isComposing && canSave()) void handleSave();
   };
 
   async function handleSave() {
@@ -252,6 +254,8 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
                     onEnter={saveOnEnter}
                   />
 
+                  <ProjectWorktreeSetupSection form={form} projectRoot={project().path} />
+
                   <ProjectSection title="Agent collaboration">
                     <ProjectCheckbox
                       label="Allow peer access between tasks"
@@ -260,10 +264,10 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
                       description={
                         <>
                           Eligible top-level agents in this project can discover each other, read
-                          output, and send messages held for your review. Messages never type into
-                          terminals automatically. Running sessions get the tools after a supported
-                          restart and resume; sessions with custom MCP configuration need separate
-                          setup.
+                          output and diffs, and send each other messages. A message is delivered
+                          once the recipient is ready and you are not typing there. Running sessions
+                          get the tools after a supported restart and resume; sessions with custom
+                          MCP configuration need separate setup.
                         </>
                       }
                     />
@@ -279,6 +283,10 @@ export function EditProjectDialog(props: EditProjectDialogProps) {
                 </ProjectSection>
 
                 <ProjectSection title="Terminal">
+                  <ProjectRunCommandsField
+                    runs={form.runCommands()}
+                    onChange={form.setRunCommands}
+                  />
                   <ProjectBookmarksField
                     bookmarks={form.bookmarks()}
                     onChange={form.setBookmarks}

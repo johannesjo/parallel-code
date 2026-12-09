@@ -1,8 +1,8 @@
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import type { BaseUpstreamDivergence } from './shared-types.js';
+import { exec } from './git-exec.js';
+import { mergeWithoutStash } from './sandboxed-git-ops.js';
+import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
-const exec = promisify(execFile);
 const MAX_BUFFER = 8 * 1024 * 1024;
 const MAX_COMMITS = 10;
 
@@ -12,6 +12,8 @@ async function git(cwd: string, args: string[]): Promise<string> {
 }
 
 const lines = (text: string) => text.split('\n').filter(Boolean);
+/** `-z` output: names unquoted, as merge-tree's conflicting files are. */
+const paths = (text: string) => text.split('\0').filter(Boolean);
 
 function parseCommits(text: string): { hash: string; subject: string }[] {
   return lines(text).map((line) => {
@@ -65,21 +67,22 @@ export async function baseUpstreamDivergence(
       'log',
       '--format=',
       '--name-only',
+      '-z',
       '--no-renames',
       '--diff-merges=first-parent',
       ...localRange,
     ]),
-    git(worktreePath, ['diff', '--name-only', '--no-renames', upstream, mainBranch]),
+    git(worktreePath, ['diff', '--name-only', '-z', '--no-renames', upstream, mainBranch]),
     git(worktreePath, ['rev-parse', mainBranch]),
   ]);
-  const touchedSet = new Set(lines(touched));
+  const touchedSet = new Set(paths(touched));
   return {
     upstream,
     head,
     behind: behindCount,
     local_count: localCount,
     local_commits: parseCommits(log),
-    differing_files: lines(differing).filter((file) => touchedSet.has(file)),
+    differing_files: paths(differing).filter((file) => touchedSet.has(file)),
   };
 }
 
@@ -111,4 +114,39 @@ export async function conflictSourcesNote(
   } catch {
     return '';
   }
+}
+
+/**
+ * Fast-forwards the base checked out in `mergeRoot` to where `branch` left
+ * origin/<base>, when the base is behind that point. Tasks may start from a
+ * fresher origin than the local base, and a squash merge would otherwise fold
+ * those upstream commits into the task's single commit.
+ */
+export async function fastForwardBaseToTaskStart(
+  mergeRoot: string,
+  mainBranch: string,
+  branch: string,
+): Promise<void> {
+  const upstream = `refs/remotes/origin/${mainBranch}`;
+  // Only origin/<base> is considered, matching where tasks start from.
+  const hasUpstream = await git(mergeRoot, ['rev-parse', '--verify', '--quiet', upstream]).then(
+    Boolean,
+    () => false,
+  );
+  if (!hasUpstream) return;
+  const [start, head] = await Promise.all([
+    git(mergeRoot, ['merge-base', branch, upstream]),
+    git(mergeRoot, ['rev-parse', 'HEAD']),
+  ]);
+  if (start === head) return;
+  const behind = await exec('git', ['merge-base', '--is-ancestor', head, start], {
+    cwd: mergeRoot,
+  }).then(
+    () => true,
+    () => false,
+  );
+  if (!behind) return;
+  // git's merge stashes first where a Docker agent can write (see sandboxed-git-ops.ts).
+  if (sandboxedWorktreeOf(mergeRoot)) await mergeWithoutStash(mergeRoot, start, 'ff-only');
+  else await git(mergeRoot, ['merge', '--ff-only', start]);
 }

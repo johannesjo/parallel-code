@@ -172,11 +172,22 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
     onCleanup(() => unregisterAction(actionKey));
   });
 
+  // What the user chose to discard while it closes. Anything else that closes a
+  // document (the task collapsing, snoozing or closing) saves its edits.
+  let discarding: string | null | undefined;
+  const discards = (key: string) => discarding === null || discarding === key;
+
   function confirmedClose(): void {
     const target = confirmClose();
     setConfirmClose(false);
-    if (typeof target === 'string') closeCanvasTab(props.task.id, target);
-    else closeTaskCanvas(props.task.id);
+    if (target === false) return;
+    discarding = target;
+    try {
+      if (typeof target === 'string') closeCanvasTab(props.task.id, target);
+      else closeTaskCanvas(props.task.id);
+    } finally {
+      discarding = undefined;
+    }
   }
 
   function handleEditorFocusKey(e: KeyboardEvent): void {
@@ -344,6 +355,7 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
                     active={active() === key}
                     onDirty={(dirty) => setDirty(key, dirty)}
                     onLength={(chars) => setChars(key, chars)}
+                    saveOnClose={() => !discards(key)}
                   />
                 }
               >

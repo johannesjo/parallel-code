@@ -1,7 +1,13 @@
 import { createSignal } from 'solid-js';
-import { sanitizeBranchPrefix } from '../lib/branch-name';
+import { normalizeBranchPattern } from '../../electron/shared/branch-name';
 import type { ProjectIconId } from '../lib/project-icon';
-import type { GitIsolationMode, Project, TerminalBookmark } from '../store/types';
+import type {
+  GitIsolationMode,
+  Project,
+  RunCommand,
+  TerminalBookmark,
+  WorktreeInclude,
+} from '../store/types';
 import { finalizeChecks, type CheckDraft } from './ProjectChecksFields';
 import {
   envDraftsFrom,
@@ -20,28 +26,48 @@ export function createProjectSettingsForm() {
   const [deleteBranchOnClose, setDeleteBranchOnClose] = createSignal(true);
   const [defaultGitIsolation, setDefaultGitIsolation] = createSignal<GitIsolationMode>('worktree');
   const [defaultBaseBranch, setDefaultBaseBranch] = createSignal('');
+  const [startFromLocalBase, setStartFromLocalBase] = createSignal(false);
   const [coverageReportPath, setCoverageReportPath] = createSignal('');
   const [verifyCommand, setVerifyCommand] = createSignal('');
   const [evidenceChecks, setEvidenceChecks] = createSignal<CheckDraft[]>([]);
   const [verifyAutoRun, setVerifyAutoRun] = createSignal(true);
   const [bookmarks, setBookmarks] = createSignal<TerminalBookmark[]>([]);
+  const [runCommands, setRunCommands] = createSignal<RunCommand[]>([]);
   const [agentEnv, setAgentEnv] = createSignal<EnvDraft[]>([]);
+  const [setupScript, setSetupScript] = createSignal('');
+  const [teardownScript, setTeardownScript] = createSignal('');
+  const [suspendScript, setSuspendScript] = createSignal('');
+  const [resumeScript, setResumeScript] = createSignal('');
+  // Off keeps today's per-task defaults; the list is only saved while on.
+  const [includesEnabled, setIncludesEnabled] = createSignal(false);
+  const [includes, setIncludes] = createSignal<WorktreeInclude[]>([]);
+  // True while a just-enabled list waits for its default seed.
+  const [includesSeeding, setIncludesSeeding] = createSignal(false);
 
   function load(p: Project) {
     setName(p.name);
     setColor(p.color);
     setIcon(p.icon);
     setAllowPeerAccess(p.allowPeerAccess === true);
-    setBranchPrefix(sanitizeBranchPrefix(p.branchPrefix ?? 'task'));
+    setBranchPrefix(normalizeBranchPattern(p.branchPrefix ?? 'task'));
     setDeleteBranchOnClose(p.deleteBranchOnClose ?? true);
     setDefaultGitIsolation(p.defaultGitIsolation ?? 'worktree');
     setDefaultBaseBranch(p.defaultBaseBranch ?? '');
+    setStartFromLocalBase(p.startFromLocalBase === true);
     setCoverageReportPath(p.coverageReportPath ?? '');
     setVerifyCommand(p.verifyCommand ?? '');
     setEvidenceChecks(p.evidenceChecks ? [...p.evidenceChecks] : []);
     setVerifyAutoRun(p.verifyAutoRun !== false);
     setBookmarks(p.terminalBookmarks ? [...p.terminalBookmarks] : []);
+    setRunCommands(p.runCommands ? [...p.runCommands] : []);
     setAgentEnv(envDraftsFrom(p.agentEnv));
+    setSetupScript(p.worktreeSetupScript ?? '');
+    setTeardownScript(p.worktreeTeardownScript ?? '');
+    setSuspendScript(p.worktreeSuspendScript ?? '');
+    setResumeScript(p.worktreeResumeScript ?? '');
+    setIncludesEnabled(p.worktreeIncludes !== undefined);
+    setIncludes(p.worktreeIncludes ? [...p.worktreeIncludes] : []);
+    setIncludesSeeding(false);
   }
 
   /** The fields `updateProject` stores; peer access saves separately. */
@@ -50,16 +76,23 @@ export function createProjectSettingsForm() {
       name: name().trim(),
       color: color(),
       icon: icon(),
-      branchPrefix: sanitizeBranchPrefix(branchPrefix()),
+      branchPrefix: normalizeBranchPattern(branchPrefix()),
       deleteBranchOnClose: deleteBranchOnClose(),
       defaultGitIsolation: defaultGitIsolation(),
       defaultBaseBranch: defaultBaseBranch() || undefined,
+      startFromLocalBase: startFromLocalBase(),
       coverageReportPath: coverageReportPath().trim() || undefined,
       verifyCommand: verifyCommand().trim() || undefined,
       evidenceChecks: finalizeChecks(evidenceChecks()),
       verifyAutoRun: verifyAutoRun(),
       terminalBookmarks: bookmarks(),
+      runCommands: runCommands().length > 0 ? runCommands() : undefined,
       agentEnv: finalizeEnvDrafts(agentEnv()),
+      worktreeSetupScript: setupScript().trim() ? setupScript() : undefined,
+      worktreeTeardownScript: teardownScript().trim() ? teardownScript() : undefined,
+      worktreeSuspendScript: suspendScript().trim() ? suspendScript() : undefined,
+      worktreeResumeScript: resumeScript().trim() ? resumeScript() : undefined,
+      worktreeIncludes: includesEnabled() && !includesSeeding() ? includes() : undefined,
     };
   }
 
@@ -80,6 +113,8 @@ export function createProjectSettingsForm() {
     setDefaultGitIsolation,
     defaultBaseBranch,
     setDefaultBaseBranch,
+    startFromLocalBase,
+    setStartFromLocalBase,
     coverageReportPath,
     setCoverageReportPath,
     verifyCommand,
@@ -90,8 +125,24 @@ export function createProjectSettingsForm() {
     setVerifyAutoRun,
     bookmarks,
     setBookmarks,
+    runCommands,
+    setRunCommands,
     agentEnv,
     setAgentEnv,
+    setupScript,
+    setSetupScript,
+    teardownScript,
+    setTeardownScript,
+    suspendScript,
+    setSuspendScript,
+    resumeScript,
+    setResumeScript,
+    includesEnabled,
+    setIncludesEnabled,
+    includes,
+    setIncludes,
+    includesSeeding,
+    setIncludesSeeding,
     /** Why the env rows can't be saved yet, or '' when they can. */
     agentEnvError: () => envDraftsError(agentEnv()),
     load,

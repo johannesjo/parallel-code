@@ -1,12 +1,9 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import type { ChangeTourController } from '../lib/create-change-tour';
 import { stopToCard, type TourLocation } from '../lib/change-tour';
-import { errMessage, warn as logWarn } from '../lib/log';
-import { openFileInEditor } from '../lib/shell';
 import { TOUR_KEYS, isTypingTarget } from '../lib/tour-keys';
 import { tourMarkdown } from '../lib/tour-markdown';
 import type { TourRef } from '../lib/understanding-tour';
-import { store } from '../store/store';
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -16,6 +13,7 @@ import {
   PencilIcon,
   SyncIcon,
 } from './icons';
+import { openRefInEditor } from './understanding/open-ref';
 import { TourAskBar } from './understanding/TourAskBar';
 import { TourCard } from './understanding/TourCard';
 import { TourCopyButton } from './understanding/TourCopyButton';
@@ -80,10 +78,7 @@ export function ChangeTour(props: {
       props.onNavigate({ ...ref, line: ref.line });
       return;
     }
-    const at = { line: ref.line, editorCommand: store.editorCommand.trim() };
-    void openFileInEditor(props.worktreePath, ref.filePath, at).catch((error) =>
-      logWarn('changeTour', 'Could not open reference', { error: errMessage(error) }),
-    );
+    openRefInEditor(props.worktreePath, ref, 'changeTour');
   }
 
   function markdown(): string {

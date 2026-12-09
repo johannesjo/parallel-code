@@ -1,3 +1,5 @@
+import { PROJECT_CHAT_GUARD_MATCHER } from './project-chat-guard.js';
+
 /**
  * Builds the `--settings` JSON handed to every Claude Code launch. Hooks from
  * a `--settings` file merge with the user's own hooks rather than replacing
@@ -5,7 +7,7 @@
  */
 
 /** Hook wall-clock budget. The script answers in milliseconds; this only caps a wedged curl. */
-const HOOK_TIMEOUT_SECONDS = 10;
+export const HOOK_TIMEOUT_SECONDS = 10;
 
 /** Events that carry a `tool_name` and therefore need a matcher. */
 const TOOL_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest'];
@@ -41,8 +43,16 @@ export interface ClaudeHookSettings {
   statusLine?: StatusLineSetting;
 }
 
+function commandHook(scriptPath: string): CommandHook {
+  return {
+    type: 'command',
+    command: `/bin/sh ${shellQuote(scriptPath)}`,
+    timeout: HOOK_TIMEOUT_SECONDS,
+  };
+}
+
 /** Quote for `/bin/sh` so a userData path with spaces survives. */
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
@@ -62,16 +72,18 @@ export function buildStatusLineSetting(
 
 export function buildClaudeHookSettings(
   hookScriptPath: string,
+  guardScriptPath: string,
   statusLine?: StatusLineSetting,
 ): ClaudeHookSettings {
-  const hook: CommandHook = {
-    type: 'command',
-    command: `/bin/sh ${shellQuote(hookScriptPath)}`,
-    timeout: HOOK_TIMEOUT_SECONDS,
-  };
+  const hook = commandHook(hookScriptPath);
   const hooks: Record<string, HookGroup[]> = {};
   for (const event of [...TURN_EVENTS, ...SUBAGENT_EVENTS]) hooks[event] = [{ hooks: [hook] }];
   for (const event of TOOL_EVENTS) hooks[event] = [{ matcher: '*', hooks: [hook] }];
+  // Every launch gets the guard; it refuses edits only in Project chat's session.
+  hooks.PreToolUse.push({
+    matcher: PROJECT_CHAT_GUARD_MATCHER,
+    hooks: [commandHook(guardScriptPath)],
+  });
   hooks.Notification = [{ matcher: NOTIFICATION_MATCHER, hooks: [hook] }];
   return statusLine ? { hooks, statusLine } : { hooks };
 }

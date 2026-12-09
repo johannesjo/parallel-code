@@ -11,7 +11,8 @@ import {
 } from '../store/store';
 import { mod } from '../lib/platform';
 import { withViewTransition } from '../lib/viewTransition';
-import { ChevronLeftAltIcon, GearIcon } from './icons';
+import { openVisualizationsStopped, toggleVisualizations } from '../store/visualizations';
+import { ChevronLeftAltIcon, GearIcon, OrbitIcon } from './icons';
 import { FeatureHint } from './FeatureHint';
 import { IconButton } from './IconButton';
 import { ToggleButton, ToggleGroup } from './ToggleGroup';
@@ -146,6 +147,15 @@ export function WorkspaceControls() {
         title={`Settings (${mod}+,)`}
       />
       <WorkspaceViewToggle />
+      {/* Beside the views, not one of them: it opens a full-window overlay. */}
+      <IconButton
+        icon={<OrbitIcon />}
+        // Shift is the way back in when a page closes the view as soon as it runs.
+        onClick={(event) =>
+          event.shiftKey ? openVisualizationsStopped() : toggleVisualizations(true)
+        }
+        title="Visualizations: live map of your agents’ work (Shift-click to open without running the page)"
+      />
       <UpdateButton />
     </div>
   );

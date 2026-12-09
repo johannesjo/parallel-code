@@ -1,5 +1,6 @@
 /**
- * Runs one streamed `purpose: 'understand'` request and resolves with the whole
+ * Runs one streamed tour request (`purpose: 'understand'`, or `'understand-code'`
+ * when it may read the worktree) and resolves with the whole
  * response text. Generation and follow-up questions share this, so caps,
  * cancellation and the timing log live in one place.
  * See docs/guided-understanding-plan.md.
@@ -8,10 +9,12 @@
 import { IPC } from '../../electron/ipc/channels';
 import { askCodeEnvFile } from '../../electron/shared/ask-code-models';
 import {
+  UNDERSTANDING_CODE_TIMEOUT_MS,
   UNDERSTANDING_MAX_OUTPUT_CHARS,
   UNDERSTANDING_TIMEOUT_MS,
 } from '../../electron/shared/understanding-limits';
 import { store } from '../store/store';
+import { effortToSend } from './ask-code-model';
 import { projectIdForPath } from '../store/project-path';
 import { Channel, invoke } from './ipc';
 import { errMessage, info as logInfo, warn as logWarn } from './log';
@@ -30,7 +33,14 @@ interface TourMessage {
  */
 const MAX_RESPONSE_CHARS = Math.max(60_000, UNDERSTANDING_MAX_OUTPUT_CHARS + 8_000);
 /** Let the backend's own timeout report first, and cover lost IPC events. */
-const CLIENT_DEADLINE_MS = UNDERSTANDING_TIMEOUT_MS + 5000;
+const DEADLINE_SLACK_MS = 5000;
+/** A request without tools, and one that reads the repository first: the backend's purpose and deadline. */
+const PLAIN = { purpose: 'understand', timeoutMs: UNDERSTANDING_TIMEOUT_MS, minutes: 'five' };
+const READS_CODE = {
+  purpose: 'understand-code',
+  timeoutMs: UNDERSTANDING_CODE_TIMEOUT_MS,
+  minutes: 'ten',
+};
 
 export type UnderstandingRequestResult =
   | { status: 'done'; text: string }
@@ -49,12 +59,15 @@ export function startUnderstandingRequest(options: {
   prompt: string;
   cwd: string;
   request: UnderstandingRequestKind;
+  /** Lets the provider read the worktree, read-only: a larger, costlier run. */
+  readsCode?: boolean;
   onElapsed: (seconds: number) => void;
   onReceiving: () => void;
   /** Provider stderr arrives before `done`, so it can be shown while waiting. */
   onProviderError: (message: string) => void;
 }): UnderstandingRequestHandle {
   const requestId = crypto.randomUUID();
+  const mode = options.readsCode ? READS_CODE : PLAIN;
   const channel = new Channel<TourMessage>();
   const provider = store.askCodeProvider;
   // Empty means "let the CLI choose"; the handler only accepts a real model or none.
@@ -78,9 +91,9 @@ export function startUnderstandingRequest(options: {
     () =>
       fail(
         'timeout',
-        'The tour did not finish within five minutes. Check the code Q&A provider in Settings, then try again.',
+        `The tour did not finish within ${mode.minutes} minutes. Check the code Q&A provider in Settings, then try again.`,
       ),
-    CLIENT_DEADLINE_MS,
+    mode.timeoutMs + DEADLINE_SLACK_MS,
   );
 
   /** Ends the request exactly once; later channel messages are ignored. */
@@ -147,12 +160,13 @@ export function startUnderstandingRequest(options: {
 
   void invoke(IPC.AskAboutCode, {
     requestId,
-    purpose: 'understand',
+    purpose: mode.purpose,
     prompt: options.prompt,
     cwd: options.cwd,
     onOutput: channel,
     provider,
     model,
+    effort: effortToSend(provider, model ?? ''),
     envFile,
     projectId: projectIdForPath(options.cwd),
   }).catch((error) => {

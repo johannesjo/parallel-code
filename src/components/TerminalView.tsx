@@ -1,4 +1,5 @@
 import { setStore } from '../store/core';
+import { isKanbanAgentTaskId } from '../documents/task-id';
 import type { SessionCapabilities } from '../../electron/shared/delegation-types';
 import {
   onMount,
@@ -10,15 +11,15 @@ import {
   Show,
 } from 'solid-js';
 import { Terminal, type IBufferRange, type ILink, type IMarker } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
+import type { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { WebLinksAddon } from '@xterm/addon-web-links';
 import { SearchAddon } from '@xterm/addon-search';
 import { TerminalSearchOverlay } from './TerminalSearchOverlay';
 import { TerminalBookmarkGutter } from './TerminalBookmarks';
 import { invoke, fireAndForget, Channel } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { getTerminalFontFamily } from '../lib/fonts';
+import { LayoutFitAddon } from '../lib/layoutFitAddon';
 import { TERMINAL_SCROLL_OPTIONS } from '../lib/terminalConstants';
 import { leaveCursorQueriesToMain } from '../lib/terminalQueries';
 import { handleOsc52Writes, trackRecentGesture } from '../lib/terminalClipboard';
@@ -39,11 +40,15 @@ import {
   setTaskTerminalInputPending,
   noteAgentTerminalInput,
 } from '../store/store';
+import { getAgentHookStatus } from '../store/agentHookStatus';
 import { setAgentCanvasTools } from '../store/agents';
 import { clearTerminalInputPendingFromQuestion } from '../store/tasks';
 import { isLandedTaskState } from '../store/landing';
-import { boardCoversWorkspace, boardSidePanelOpen } from '../store/project-pages';
-import { warn as logWarn } from '../lib/log';
+import { taskPortEnv } from '../store/task-ports';
+import { isSoloTaskColumn } from '../store/focused-panel';
+import { boardCoversWorkspace } from '../store/project-pages';
+import { threadBeside } from '../store/project-thread-view';
+import { errMessage, warn as logWarn } from '../lib/log';
 import {
   registerTerminal,
   unregisterTerminal,
@@ -52,15 +57,24 @@ import {
 } from '../lib/terminalFitManager';
 import { dataTransferToShellArgs, escapePath } from '../lib/terminalDrop';
 import { cleanCopiedTerminalText } from '../lib/copy-text';
+import { terminalBufferText } from '../remote/terminalText';
 import { hasTerminalUserActivity, nextTerminalInputPending } from '../lib/terminalInputPending';
 import { isEditableDocumentPath } from '../lib/document-path';
 import {
-  computeWrappedPathLinks,
+  computeTerminalLinks,
+  computeThreadLinks,
   createTerminalHttpLinkHandler,
+  knownTerminalLinkTargets,
+  lookUpTerminalLink,
   terminalLinkFilePath,
-  type TerminalPathLink,
+  type TerminalLink,
+  type TerminalLinkLookups,
+  type TerminalLinkTarget,
   terminalLinkLine,
+  type ThreadLink,
 } from '../lib/terminalLinks';
+import { agentThreads, openThread } from '../store/agent-threads';
+import { trackPrintWidths } from '../lib/terminalPrintWidths';
 import { recordSharedWebglContextLoss, WEBGL_REATTACH_DELAY_MS } from '../lib/webglContextLoss';
 import { isTerminalPaneOnScreen, WEBGL_DETACH_DELAY_MS } from '../lib/terminalPaneVisibility';
 import type { PtyOutput } from '../ipc/types';
@@ -196,6 +210,9 @@ interface TerminalViewProps {
   fontSize?: number;
   autoFocus?: boolean;
   initialCommand?: string;
+  /** Shells only: run this script instead of an interactive shell. The main
+   *  process picks the shell and flags; the PTY exits with the script. */
+  shellScript?: string;
   isFocused?: boolean;
 }
 
@@ -529,6 +546,13 @@ export function TerminalView(props: TerminalViewProps) {
       screenReaderMode: store.terminalScreenReaderMode,
       theme: activeTerminalTheme(),
       allowProposedApi: true,
+      // TUIs that capture the mouse (Claude Code's fullscreen mode) keep their
+      // own selection, so Cmd+C and Edit > Copy find nothing in xterm. Shift+drag
+      // forces a terminal selection elsewhere; on macOS the convention, and what
+      // Claude Code tells xterm.js users, is Option+drag, which xterm ignores
+      // unless this is on. Costs Option+drag column selection on macOS; the
+      // Option+click cursor move is limited to panes without mouse tracking below.
+      macOptionClickForcesSelection: true,
       ...TERMINAL_SCROLL_OPTIONS,
       disableStdin: taskPtyDetached(),
       linkHandler: {
@@ -537,6 +561,8 @@ export function TerminalView(props: TerminalViewProps) {
       },
     });
     leaveCursorQueriesToMain(term);
+    // Before any resize, so links an agent broke keep the width they were printed at.
+    const printWidths = trackPrintWidths(term);
     // Only right after the user clicks or types in this pane: reattaching replays
     // raw scrollback, which would otherwise re-copy every earlier selection.
     const recentGesture = trackRecentGesture(containerRef);
@@ -550,9 +576,8 @@ export function TerminalView(props: TerminalViewProps) {
     });
     onCleanup(recentGesture.dispose);
 
-    fitAddon = new FitAddon();
+    fitAddon = new LayoutFitAddon();
     term.loadAddon(fitAddon);
-    term.loadAddon(new WebLinksAddon(openTerminalHttpLinkWithModifier));
 
     term.open(containerRef);
     // The screen element is created by open(); cache it for cell-height measurement.
@@ -574,6 +599,17 @@ export function TerminalView(props: TerminalViewProps) {
     };
     linkScreen?.addEventListener('mousedown', handleLinkMouseDown);
     onCleanup(() => linkScreen?.removeEventListener('mousedown', handleLinkMouseDown));
+    // Option+click moves a shell's cursor by sending arrow keys. Under mouse
+    // tracking that click is a forced selection (see macOptionClickForcesSelection)
+    // and the arrows would scroll a TUI's history instead, so allow it only when
+    // no program owns the mouse. Set before xterm's own mouse-down handling.
+    const syncAltClickMovesCursor = () => {
+      if (!term) return;
+      const allow = term.modes.mouseTrackingMode === 'none';
+      if (term.options.altClickMovesCursor !== allow) term.options.altClickMovesCursor = allow;
+    };
+    containerRef.addEventListener('mousedown', syncAltClickMovesCursor, true);
+    onCleanup(() => containerRef.removeEventListener('mousedown', syncAltClickMovesCursor, true));
 
     // Block direct PTY keyboard input only after self-landing has removed the
     // backend PTY. Coordinator automation now waits for user activity instead of
@@ -584,7 +620,19 @@ export function TerminalView(props: TerminalViewProps) {
       if (term) term.options.disableStdin = taskPtyDetached();
     });
 
-    // File path link provider — makes file paths clickable in terminal output
+    const linkLookups: TerminalLinkLookups = {
+      resolvePath: resolveLinkPath,
+      findBareFile: (name) => props.findBareFile?.(name) ?? Promise.resolve(undefined),
+      pathExists: (path) =>
+        invoke<boolean>(IPC.CheckPathExists, { path }).catch((err: unknown) => {
+          logWarn('terminal.links', 'Could not check a link path', { error: errMessage(err) });
+          return false;
+        }),
+    };
+
+    // Link provider for web URLs and file paths. It stands in for xterm's
+    // WebLinksAddon, which joins only rows xterm wrapped itself: a link an agent
+    // broke onto the next row would be clickable on its first row alone.
     // Must be registered after term.open() so the DOM is available.
     term.registerLinkProvider({
       provideLinks(y, callback) {
@@ -592,37 +640,47 @@ export function TerminalView(props: TerminalViewProps) {
           callback(undefined);
           return;
         }
-        // Reconstruct wrapped lines so a path that spans multiple rows stays a
-        // single clickable link across every row it occupies.
-        const links = computeWrappedPathLinks(term.buffer.active, y - 1);
-        const findBareFile = props.findBareFile;
-        if (!links.some((link) => link.bare)) {
-          callback(links.map((link) => toTerminalLink(link, resolveLinkPath(link.text))));
+        const links = computeTerminalLinks(term.buffer.active, y - 1, printWidths);
+        // Mentions of the tasks this terminal's agent started open those tasks.
+        const threadLinks = computeThreadLinks(
+          term.buffer.active,
+          y - 1,
+          agentThreads(taskId),
+          links,
+        ).map(toThreadLink);
+        const known = knownTerminalLinkTargets(links, resolveLinkPath);
+        if (known) {
+          callback([...known.map(toXtermLink), ...threadLinks]);
           return;
         }
-        // A bare name links only to a file that is found, never to a guess.
         // shortcut: a reply that lands after the pointer moved rows can replace that
         // row's links until the next move; xterm can't cancel a reply, so caching
         // lookups to answer synchronously is the fix if that shows.
-        void Promise.all(
-          links.map((link) =>
-            link.bare
-              ? findBareFile?.(terminalLinkFilePath(link.text))
-              : resolveLinkPath(link.text),
-          ),
-        ).then((paths) =>
-          callback(
-            links.flatMap((link, i) => {
-              const filePath = paths[i];
-              return filePath ? [toTerminalLink(link, filePath)] : [];
-            }),
-          ),
+        void Promise.all(links.map((link) => lookUpTerminalLink(link, linkLookups))).then((found) =>
+          callback([...found.flat().map(toXtermLink), ...threadLinks]),
         );
       },
     });
 
+    /** A plain click opens the task, as a thread link does in a chat; a drag
+     *  that ends on the name was a selection, not a choice. */
+    function toThreadLink(link: ThreadLink): ILink {
+      return {
+        range: link.range,
+        text: link.text,
+        activate() {
+          if (!term?.hasSelection()) openThread(link.taskId);
+        },
+      };
+    }
+
+    function toXtermLink({ link, target }: TerminalLinkTarget): ILink {
+      if (link.kind !== 'url') return toFileLink(link, target);
+      return { range: link.range, text: link.text, activate: openTerminalHttpLinkWithModifier };
+    }
+
     /** The xterm link for a matched path, opening `resolved` wherever it is clicked. */
-    function toTerminalLink(link: TerminalPathLink, resolved: string): ILink {
+    function toFileLink(link: TerminalLink, resolved: string): ILink {
       return {
         range: link.range,
         text: link.text,
@@ -749,18 +807,7 @@ export function TerminalView(props: TerminalViewProps) {
       if (term?.hasSelection()) setOverviewTick((t) => t + 1); // refresh the button's position
     });
 
-    props.onBufferReady?.(() => {
-      if (!term) return '';
-      const buf = term.buffer.active;
-      const lines: string[] = [];
-      for (let i = 0; i <= buf.length - 1; i++) {
-        const line = buf.getLine(i);
-        if (line) lines.push(line.translateToString(true));
-      }
-      // Trim trailing empty lines
-      while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
-      return lines.join('\n');
-    });
+    props.onBufferReady?.(() => (term ? terminalBufferText(term.buffer.active) : ''));
 
     // eslint-disable-next-line solid/reactivity -- key handler reads current signal/binding values intentionally on each keypress
     term.attachCustomKeyEventHandler((e: KeyboardEvent) => {
@@ -974,11 +1021,15 @@ export function TerminalView(props: TerminalViewProps) {
         // Resume PTY reader when xterm.js has caught up
         if (watermark < FLOW_LOW && ptyPaused) {
           ptyPaused = false;
-          if (ptyGone || taskPtyDetached()) return;
-          invoke(IPC.ResumeAgent, { agentId }).catch((err: unknown) => {
-            logWarn('terminal.flow', 'ResumeAgent failed', { err });
-            ptyPaused = false;
-          });
+          // Only the resume is skipped once the PTY is gone or detached: the
+          // rest of this callback still has to flush queued output and report
+          // a pending exit.
+          if (!ptyGone && !taskPtyDetached()) {
+            invoke(IPC.ResumeAgent, { agentId }).catch((err: unknown) => {
+              logWarn('terminal.flow', 'ResumeAgent failed', { err });
+              ptyPaused = false;
+            });
+          }
         }
 
         props.onData?.(statusPayload);
@@ -1077,10 +1128,12 @@ export function TerminalView(props: TerminalViewProps) {
       }
     }
 
-    function enqueueInput(data: string) {
+    function enqueueInput(data: string, dialogKey = false) {
       if (!canForwardInput()) return;
+      // The main process interprets each dialog key, including a navigation key followed by Enter.
+      if (dialogKey) flushPendingInput();
       pendingInput += data;
-      if (pendingInput.length >= 2048) {
+      if (dialogKey || pendingInput.length >= 2048) {
         flushPendingInput();
         return;
       }
@@ -1092,29 +1145,41 @@ export function TerminalView(props: TerminalViewProps) {
       }, 8);
     }
 
-    function noteUserTerminalInput(data: string) {
-      if (props.isShell || !store.tasks[props.taskId]) return;
+    function noteUserTerminalInput(data: string, inDialog: boolean) {
+      const task = store.tasks[taskId];
+      if (props.isShell || !task) return;
       const hadActivity = hasTerminalUserActivity(data);
+      if (hadActivity) markTaskUserActivity(taskId);
+      // The task composer targets the primary terminal, which owns this draft flag.
+      if (inDialog || task.agentIds[0] !== agentId) return;
       if (hadActivity) {
-        markTaskUserActivity(props.taskId);
         // Real typing overrides the synthetic question-handoff pending flag so
         // that a false-positive/self-resolving question doesn't clear pending
         // while the user still has unsubmitted input in the terminal.
-        clearTerminalInputPendingFromQuestion(props.taskId);
+        clearTerminalInputPendingFromQuestion(taskId);
       }
-      const pending = nextTerminalInputPending(
-        store.tasks[props.taskId]?.terminalInputPending === true,
-        data,
-      );
-      setTaskTerminalInputPending(props.taskId, pending);
+      const pending = nextTerminalInputPending(task.terminalInputPending === true, data);
+      setTaskTerminalInputPending(taskId, pending);
     }
+
+    /** The program interprets dialog choices on its live screen even when the user has scrolled back. */
+    const readScreen = (): string => {
+      const buf = term?.buffer.active;
+      if (!buf || !term) return '';
+      return Array.from(
+        { length: term.rows },
+        (_, row) => buf.getLine(buf.baseY + row)?.translateToString(true) ?? '',
+      ).join('\n');
+    };
 
     // eslint-disable-next-line solid/reactivity -- event handler reads current prop values intentionally
     term.onData((data) => {
       if (!canForwardInput()) return;
-      noteUserTerminalInput(data);
-      if (!props.isShell) noteAgentTerminalInput(agentId, data);
-      if (props.onPromptDetected) {
+      // Input in a reported dialog leaves the underlying prompt draft alone.
+      const inDialog = !props.isShell && getAgentHookStatus(agentId)?.state === 'waiting';
+      noteUserTerminalInput(data, inDialog);
+      if (!props.isShell) noteAgentTerminalInput(agentId, data, readScreen);
+      if (!inDialog && props.onPromptDetected) {
         for (const ch of data) {
           if (ch === '\r') {
             const trimmed = inputBuffer.trim();
@@ -1132,7 +1197,7 @@ export function TerminalView(props: TerminalViewProps) {
           }
         }
       }
-      enqueueInput(data);
+      enqueueInput(data, inDialog);
     });
 
     let resizeFlushTimer: number | undefined;
@@ -1183,9 +1248,8 @@ export function TerminalView(props: TerminalViewProps) {
     // context — see terminalPaneVisibility.ts.
     const paneOnScreen = createMemo(() =>
       isTerminalPaneOnScreen({
-        // The board's side panel shows the active task alone, as focus mode does.
-        focusMode: store.focusMode || boardSidePanelOpen(),
-        workspaceCovered: boardCoversWorkspace(),
+        focusMode: isSoloTaskColumn(),
+        workspaceCovered: boardCoversWorkspace() && !threadBeside(),
         activeTaskId: store.activeTaskId,
         taskId,
         viewportVisibility: store.taskViewportVisibility[taskId],
@@ -1227,10 +1291,9 @@ export function TerminalView(props: TerminalViewProps) {
         term.loadAddon(addon);
         webglAddon = addon;
         // No manual repaint here: loadAddon → RenderService.setRenderer
-        // already forces a full refresh of this pane. redrawTerminal would
-        // additionally clear the glyph atlas xterm SHARES across panes
-        // without invalidating the other owners' render models, garbling
-        // glyphs in every healthy terminal.
+        // already forces a full refresh of this pane. A repaint would also
+        // clear the glyph atlas xterm shares across panes, making every
+        // healthy terminal re-rasterize its glyphs for nothing.
       } catch {
         // WebGL2 not supported — DOM renderer used automatically
       }
@@ -1263,11 +1326,13 @@ export function TerminalView(props: TerminalViewProps) {
 
     // Attach on the hidden→visible edge, detach a little after visible→hidden.
     // A pane that returns before the detach delay elapses keeps its context;
-    // on macOS it is repainted instead (issue #121): a WebGL surface throttled
-    // while backgrounded can come back with a corrupt glyph atlas, and a
-    // hidden pane never fires terminalFitManager's IntersectionObserver.
+    // on macOS it is repainted instead, as a recovery path for issue #121
+    // (garbled glyphs). The cause was a stale-texture bug in
+    // @xterm/addon-webgl 0.20.0-beta.194, fixed by 0.20.0-beta.330 (see
+    // scripts/xterm-webgl-atlas.test.mjs); it showed on macOS because Apple
+    // GPUs have half the texture units, so the atlas merges pages sooner.
     // The repaint covers every terminal because the atlas it rebuilds is
-    // shared. Linux never showed the corruption, so it skips that repaint.
+    // shared. Linux skips it.
     let prevOnScreen: boolean | undefined;
     createEffect(() => {
       const onScreen = paneOnScreen();
@@ -1318,17 +1383,22 @@ export function TerminalView(props: TerminalViewProps) {
         args: props.args,
         managedMcpLaunchArgs: store.tasks[taskId]?.mcpLaunchArgs,
         cwd: props.cwd,
-        env: props.env ?? {},
+        // Every task terminal, agents included, learns its task's port block.
+        env: { ...taskPortEnv(taskId), ...props.env },
         envFile: props.envFile,
         // The main process looks up the project's env vars; values stay out of this call.
         projectId: store.tasks[taskId]?.projectId,
         cols: term.cols,
         rows: term.rows,
         isShell: props.isShell,
+        ...(props.shellScript && { shellScript: props.shellScript }),
         dockerMode: props.dockerMode,
         dockerImage: props.dockerImage,
         dockerMountWorktreeParent: props.dockerMountWorktreeParent,
         shareDockerAgentAuth: store.shareDockerAgentAuth,
+        // Only lists the tools; each consult checks the setting again when it starts.
+        // Project chat always gets its strategist to escalate to.
+        consultTools: (store.consultEnabled || isKanbanAgentTaskId(props.taskId)) && !props.isShell,
         attachExisting,
         onOutput,
       })
@@ -1516,7 +1586,7 @@ export function TerminalView(props: TerminalViewProps) {
           <TerminalSelectionMenu
             {...selection}
             recipients={props.handoffRecipients ?? []}
-            onSend={(text, id) => props.onSendSelection?.(text, id)}
+            onSend={props.onSendSelection}
             onOpinion={selection.actions ? undefined : props.onSecondOpinion}
             paneActions={selection.actions ? undefined : props.paneActions}
             onDoubleClick={selection.linkRange && selectLinkInstead(selection.linkRange)}

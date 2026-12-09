@@ -190,6 +190,29 @@ describe('ReviewProvider client lifecycle', () => {
     expect(review.findings()).toEqual([]);
   });
 
+  it('keeps a comment through a look at one commit that does not touch its lines', () => {
+    const { review } = mountReview();
+    review.completeDiffLoad('all-changes', renderedDiff());
+    const comment = {
+      id: 'comment-on-all-changes',
+      filePath: 'src/app.ts',
+      startLine: 10,
+      endLine: 10,
+      selectedText: 'runAsync();',
+      comment: 'Await this.',
+    };
+    review.addAnnotation(comment);
+
+    // One commit that changed another file: the comment has nowhere to show.
+    review.beginDiffLoad();
+    review.completeDiffLoad('one-commit', [{ ...renderedDiff()[0], path: 'src/other.ts' }]);
+    expect(review.annotations()).toEqual([]);
+
+    review.beginDiffLoad();
+    review.completeDiffLoad('all-changes', renderedDiff());
+    expect(review.annotations()).toEqual([comment]);
+  });
+
   it('evicts an expanded-context annotation after its diff location disappears', () => {
     const { review } = mountReview();
     review.completeDiffLoad('diff-a', renderedDiff());

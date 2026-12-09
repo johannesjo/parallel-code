@@ -39,7 +39,7 @@ it('opens the project menu from the header chip and its settings entry', () => {
   );
   document.querySelector<HTMLButtonElement>('.task-branch-project')?.click();
 
-  expect(menuItem('Plan board')).toBeDefined();
+  expect(menuItem('Plan')).toBeDefined();
   menuItem('Settings…')?.click();
   expect(onEditProject).toHaveBeenCalledWith('project-1');
   expect(document.querySelector('[role="menu"]')).toBeNull();

@@ -101,8 +101,12 @@ function keepConflict(root: string, files: SyncFiles, copied: Buffer): string {
 // set aside in a file — a three-way text merge if users lose work to that.
 function reconcile(root: string, files: SyncFiles, atOpen: boolean): string | null {
   const original = readIfPresent(files.source);
-  // A moved or deleted original is not brought back from the copy.
-  if (original === null) return null;
+  // A moved or deleted original is not brought back from the copy. Thrown, so
+  // the sync reports it once, as a failure, until the file is back.
+  if (original === null)
+    throw new Error(
+      `${files.source} was moved or deleted, so edits here no longer reach it. Put it back or reopen it from its new place.`,
+    );
   const copied = readIfPresent(files.copy);
   // Between polls a missing copy is a checkout replacing it; only opening restores it.
   if (copied === null && !atOpen) return null;

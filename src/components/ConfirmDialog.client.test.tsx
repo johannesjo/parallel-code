@@ -2,6 +2,7 @@ import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ConfirmDialog } from './ConfirmDialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 
 const disposers: (() => void)[] = [];
 afterEach(() => {
@@ -41,5 +42,73 @@ describe('ConfirmDialog', () => {
     setLoading(true);
     expect(confirmButton()?.querySelector('[data-testid="merge-icon"]')).toBeNull();
     expect(confirmButton()?.querySelector('.inline-spinner')).not.toBeNull();
+  });
+
+  it('keeps a not-yet-ready confirm in the Tab order without acting on it', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const [disabled, setDisabled] = createSignal(true);
+    const onConfirm = vi.fn();
+    disposers.push(
+      render(
+        () => (
+          <ConfirmDialog
+            open={true}
+            title="Merge"
+            message="Merge the branch?"
+            confirmLabel="Merge"
+            confirmDisabled={disabled()}
+            confirmFocusable
+            onConfirm={onConfirm}
+            onCancel={vi.fn()}
+          />
+        ),
+        host,
+      ),
+    );
+
+    // Natively disabled buttons drop out of the Tab order, shifting typed key sequences.
+    expect(confirmButton()?.disabled).toBe(false);
+    expect(confirmButton()?.getAttribute('aria-disabled')).toBe('true');
+    confirmButton()?.click();
+    expect(onConfirm).not.toHaveBeenCalled();
+
+    setDisabled(false);
+    expect(confirmButton()?.getAttribute('aria-disabled')).toBe('false');
+    confirmButton()?.click();
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves focus in the task on screen when it opens in a background task's panel", async () => {
+    const field = document.createElement('textarea');
+    document.body.append(field);
+    field.focus();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const [backgrounded, setBackgrounded] = createSignal(true);
+    disposers.push(
+      render(
+        () => (
+          <DialogsHiddenContext.Provider value={backgrounded}>
+            <ConfirmDialog
+              open={true}
+              title="Close task"
+              message="Close it?"
+              cancelLabel="Keep"
+              onConfirm={vi.fn()}
+              onCancel={vi.fn()}
+            />
+          </DialogsHiddenContext.Provider>
+        ),
+        host,
+      ),
+    );
+    const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    await nextFrame();
+    expect(document.activeElement).toBe(field);
+
+    setBackgrounded(false);
+    await nextFrame();
+    expect(document.activeElement?.textContent).toBe('Keep');
   });
 });

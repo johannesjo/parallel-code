@@ -1,10 +1,13 @@
-import type { JSX } from 'solid-js';
+import { createMemo, Show, type JSX } from 'solid-js';
+import { AlertIcon } from './icons';
 
 interface DialogFooterProps {
   /** Shown beside the buttons in an always-present alert slot, so it never shifts them. */
   error?: string | null;
   /** Quiet text beside the buttons, before any error. */
   note?: JSX.Element;
+  /** The note names what to fix before the main action can run, so it stands out. */
+  noteBlocks?: boolean;
   /** Left-aligned action set apart from the main ones, e.g. Delete. */
   start?: JSX.Element;
   style?: JSX.CSSProperties;
@@ -16,11 +19,19 @@ interface DialogFooterProps {
  * or `btn-danger`; the footer gives them one size and look.
  */
 export function DialogFooter(props: DialogFooterProps) {
+  // The row stays once a blocker took it: one that clears, say after a push,
+  // must not pull the buttons, and a centred dialog with them, up.
+  const blockerRow = createMemo((had: boolean) => had || !!(props.noteBlocks && props.note), false);
   return (
     <div class="dialog-footer" style={props.style}>
       {props.start}
-      <span class="dialog-footer-lead">
-        {props.note}
+      <span class="dialog-footer-lead" classList={{ 'dialog-footer-lead--blocks': blockerRow() }}>
+        <Show when={props.noteBlocks && props.note} fallback={props.note}>
+          <span class="dialog-footer-blocker">
+            <AlertIcon size={14} />
+            {props.note}
+          </span>
+        </Show>
         {/* Always in the DOM: screen readers announce changes to a live region,
             not one inserted along with its message. */}
         <span role="alert" class="dialog-footer-error">

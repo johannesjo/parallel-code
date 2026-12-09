@@ -1,7 +1,8 @@
 import { render } from 'solid-js/web';
 import { Show, createSignal } from 'solid-js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RequestCard } from './RequestCard';
+import { RequestCard, focusRequestCard } from './RequestCard';
+import { createFocusRestore } from '../../lib/focus-restore';
 import type { ChatRequest } from '../../../electron/shared/agent-chat-types';
 
 let host: HTMLDivElement;
@@ -37,6 +38,20 @@ const button = (label: string) =>
   [...container.querySelectorAll('button')].find(
     (node) => node.textContent === label || node.firstChild?.textContent === label,
   );
+/** Presses Space where focus is; returns whether the card swallowed it. */
+const space = (type: 'keydown' | 'keyup') => {
+  const event = new KeyboardEvent(type, { key: ' ', bubbles: true, cancelable: true });
+  document.activeElement?.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+/** A Tab press: its keydown fires where focus is leaving, then focus moves, which happy-dom
+ *  leaves to the test. */
+function tabTo(target: HTMLElement | undefined) {
+  document.activeElement?.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }),
+  );
+  target?.focus();
+}
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 async function act(action: () => unknown) {
   await action();
@@ -172,6 +187,89 @@ describe('approval card keyboard handling', () => {
     await act(() => (document.activeElement as HTMLButtonElement).click());
     expect(respond).toHaveBeenCalledWith(approval(), 'accept', {});
     expect(onResolved).toHaveBeenCalled();
+  });
+
+  it('ignores a Space meant for the composer on the choice it focused itself', async () => {
+    composer.focus();
+    await show(approval());
+    // The user started typing a message as the card arrived: no click may follow.
+    expect(space('keydown')).toBe(true);
+    expect(space('keyup')).toBe(true);
+    // Once the user moves through the choices, Space works as on any button.
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+    );
+    expect(focused()).toBe('Decline');
+    expect(space('keydown')).toBe(false);
+  });
+
+  it('ignores a stray Space on a choice the chat view focused, too', async () => {
+    // Switching to the task hands the keyboard to its pending request.
+    await show(approval(), false);
+    composer.focus();
+    expect(focusRequestCard(container.querySelector('.chat-request'))).toBe(true);
+    expect(focused()).toBe('Allow once');
+    const event = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    // A later visit by Tab is the user's own.
+    composer.focus();
+    tabTo(button('Allow once'));
+    const later = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(later);
+    expect(later.defaultPrevented).toBe(false);
+  });
+
+  it('lets Space press a choice the user tabbed to', async () => {
+    await show(approval(), false);
+    tabTo(button('Decline'));
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    document.activeElement?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
+  it('lets Space press a choice the user clicked into', async () => {
+    composer.focus();
+    await show(approval(), false);
+    // A press focuses what it lands on as its mousedown's default action, which happy-dom skips.
+    button('Decline')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    button('Decline')?.focus();
+    expect(space('keydown')).toBe(false);
+  });
+
+  it('ignores a stray Space on a choice a closing dialog hands focus back to', async () => {
+    // A dialog that hands focus back once it closes, as the app's dialogs do.
+    const [open, setOpen] = createSignal(false);
+    const layer = document.createElement('div');
+    document.body.append(layer);
+    const disposeDialog = render(() => {
+      createFocusRestore(open);
+      return (
+        <Show when={open()}>
+          <div role="dialog" aria-modal="true">
+            <input aria-label="Name" />
+          </div>
+        </Show>
+      );
+    }, layer);
+    try {
+      composer.focus();
+      await show(approval());
+      expect(focused()).toBe('Allow once');
+      await act(() => setOpen(true));
+      layer.querySelector('input')?.focus();
+      // The dialog closes as the user types in it: their next Space lands on the choice.
+      await act(() => setOpen(false));
+      await vi.waitFor(() => expect(focused()).toBe('Allow once'));
+      expect(space('keydown')).toBe(true);
+      expect(space('keyup')).toBe(true);
+      // Tab hands the card to the user, as it always does.
+      tabTo(button('Decline'));
+      expect(space('keydown')).toBe(false);
+    } finally {
+      disposeDialog();
+      layer.remove();
+    }
   });
 
   it('opens on Decline when the agent forbids a one-keystroke approval', async () => {

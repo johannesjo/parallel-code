@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { lastPrintedPrUrl } from '../shared/printed-pr-url.js';
 import { readContextUsage } from '../shared/agent-chat-types.js';
 import { unifiedDiff, wholeFileDiff } from '../shared/chat-diffs.js';
 import { elicitationResult, readElicitation } from './codex-elicitation.js';
@@ -30,8 +31,7 @@ function changeDiff(value: unknown): ChatDiff | undefined {
   return unifiedDiff(path, text);
 }
 
-function chatItem(value: unknown, completed = true): ChatItem | undefined {
-  const item = record(value);
+function chatItem(item: RecordValue, completed: boolean): ChatItem | undefined {
   const id = string(item.id);
   if (!id) return;
   if (item.type === 'agentMessage') return { id, kind: 'assistant', text: string(item.text) };
@@ -74,6 +74,10 @@ function chatItem(value: unknown, completed = true): ChatItem | undefined {
     status = 'failed';
   if (item.status === 'declined') status = 'declined';
   if (item.type === 'commandExecution') {
+    const userShell = item.source === 'userShell';
+    // Codex reports an aborted shell as a failed command with a synthetic exit code.
+    const aborted =
+      userShell && item.exitCode === -1 && item.aggregatedOutput === 'command aborted by user';
     const files = (Array.isArray(item.commandActions) ? item.commandActions : []).flatMap(
       (action) =>
         record(action).type === 'read' && typeof record(action).path === 'string'
@@ -82,15 +86,15 @@ function chatItem(value: unknown, completed = true): ChatItem | undefined {
     );
     return {
       id,
-      kind: 'tool',
+      kind: userShell ? 'shell' : 'tool',
       text: string(item.aggregatedOutput),
       activity: {
         type: 'command',
         command: string(item.command),
         ...(files.length ? { files } : {}),
         label: string(item.command) || 'Shell command',
-        status,
-        ...(typeof item.exitCode === 'number' ? { exitCode: item.exitCode } : {}),
+        status: aborted ? 'interrupted' : status,
+        ...(!aborted && typeof item.exitCode === 'number' ? { exitCode: item.exitCode } : {}),
       },
     };
   }
@@ -126,6 +130,29 @@ function chatItem(value: unknown, completed = true): ChatItem | undefined {
         status,
       },
     };
+  }
+}
+
+/** Read tool results without scanning their arguments, which may cite unrelated PRs. */
+function toolResultPrUrl(item: RecordValue): string | undefined {
+  let content: unknown;
+  if (item.type === 'functionCallOutput') content = item.output;
+  else if (item.type === 'dynamicToolCall') content = item.contentItems;
+  else if (item.type === 'mcpToolCall') {
+    const result = record(item.result);
+    const structured = record(result.structuredContent);
+    const url =
+      lastPrintedPrUrl(string(structured.html_url)) ?? lastPrintedPrUrl(string(structured.url));
+    if (url) return url;
+    content = result.content;
+  }
+  if (typeof content === 'string') return lastPrintedPrUrl(content);
+  if (Array.isArray(content)) {
+    for (let index = content.length - 1; index >= 0; index--) {
+      const part = record(content[index]);
+      const url = lastPrintedPrUrl(string(part.type === 'resource_link' ? part.uri : part.text));
+      if (url) return url;
+    }
   }
 }
 
@@ -193,7 +220,12 @@ export class CodexChat {
     return () => this.observers.delete(listener);
   }
 
-  async start(cwd: string, threadId?: string, skipPermissions = false): Promise<void> {
+  async start(
+    cwd: string,
+    threadId?: string,
+    skipPermissions = false,
+    launch: { model?: string; effort?: string } = {},
+  ): Promise<void> {
     this.cwd = cwd;
     await this.rpc('initialize', {
       clientInfo: { name: 'parallel_code', title: 'Parallel Code', version: '2.0.0' },
@@ -213,8 +245,9 @@ export class CodexChat {
       }),
     );
     const thread = record(result.thread);
-    this.state.model = string(result.model) || undefined;
-    this.state.reasoningEffort = string(result.reasoningEffort) || undefined;
+    // Each turn sends the state's model and level, so a launch choice applies from the first.
+    this.state.model = launch.model || string(result.model) || undefined;
+    this.state.reasoningEffort = launch.effort || string(result.reasoningEffort) || undefined;
     if (this.stopped) throw new Error('Codex chat stopped while connecting.');
     this.state.threadId = string(thread.id);
     if (!this.state.threadId) throw new Error('Codex did not return a conversation ID.');
@@ -222,7 +255,7 @@ export class CodexChat {
       for (const item of Array.isArray(record(turn).items)
         ? (record(turn).items as unknown[])
         : []) {
-        this.upsert(chatItem(item));
+        this.upsert(item);
       }
     }
     this.interruptActivities();
@@ -329,7 +362,29 @@ export class CodexChat {
     this.publish();
   }
 
-  async send(text: string, images: ChatImage[] = []): Promise<void> {
+  send(text: string, images: ChatImage[] = []): Promise<void> {
+    return this.startTurn('turn/start', {
+      ...(this.state.model ? { model: this.state.model } : {}),
+      ...(this.state.reasoningEffort ? { effort: this.state.reasoningEffort } : {}),
+      input: [
+        { type: 'text', text },
+        ...this.skillInput(text),
+        ...images.map((image) => ({
+          type: 'image',
+          url: `data:${image.mediaType};base64,${image.data}`,
+        })),
+      ],
+    });
+  }
+
+  runShell(command: string): Promise<void> {
+    return this.startTurn('thread/shellCommand', { command });
+  }
+
+  private async startTurn(
+    method: 'turn/start' | 'thread/shellCommand',
+    params: RecordValue,
+  ): Promise<void> {
     if (this.state.status !== 'ready')
       throw new Error('Wait for Codex to finish or stop the current response.');
     this.state.status = 'working';
@@ -340,29 +395,10 @@ export class CodexChat {
     this.state.error = undefined;
     this.publish();
     try {
-      const result = record(
-        await this.rpc('turn/start', {
-          threadId: this.state.threadId,
-          ...(this.state.model ? { model: this.state.model } : {}),
-          ...(this.state.reasoningEffort ? { effort: this.state.reasoningEffort } : {}),
-          input: [
-            { type: 'text', text },
-            ...this.skillInput(text),
-            ...images.map((image) => ({
-              type: 'image',
-              url: `data:${image.mediaType};base64,${image.data}`,
-            })),
-          ],
-        }),
-      );
-      if (this.state.status === 'working') {
-        this.turnId = string(record(result.turn).id);
-        if (this.interruptRequested)
-          void this.interrupt().catch((err: unknown) => {
-            this.state.error = err instanceof Error ? err.message : String(err);
-            this.publish();
-          });
-      }
+      const result = record(await this.rpc(method, { threadId: this.state.threadId, ...params }));
+      // Shell commands acknowledge with {} and deliver their turn ID in turn/started.
+      const id = string(record(result.turn).id);
+      if (id && this.state.status === 'working') this.trackTurn(id);
     } catch (err) {
       if (!this.stopped) this.state.status = 'ready';
       this.state.error = err instanceof Error ? err.message : String(err);
@@ -375,6 +411,15 @@ export class CodexChat {
     const name = /^\$(\S+)(?:\s|$)/.exec(text)?.[1];
     const path = name ? this.skills.get(name) : undefined;
     return name && path ? [{ type: 'skill', name, path }] : [];
+  }
+
+  private trackTurn(id: string): void {
+    this.turnId = id;
+    if (this.interruptRequested)
+      void this.interrupt().catch((err: unknown) => {
+        this.state.error = err instanceof Error ? err.message : String(err);
+        this.publish();
+      });
   }
 
   async interrupt(): Promise<void> {
@@ -510,11 +555,25 @@ export class CodexChat {
     for (const observer of this.observers) observer(this.state);
   }
 
-  private upsert(item: ChatItem | undefined): void {
-    if (!item) return;
-    const index = this.state.items.findIndex((i) => i.id === item.id);
-    if (index === -1) this.state.items.push(item);
-    else this.state.items[index] = item;
+  private upsert(value: unknown, completed = true): void {
+    const raw = record(value);
+    const item = chatItem(raw, completed);
+    const index = item ? this.state.items.findIndex((i) => i.id === item.id) : -1;
+    const previous = this.state.items[index];
+    if (item) {
+      // On Stop, Codex replaces the command's output with an abort notice.
+      if (item.kind === 'shell' && item.activity?.status === 'interrupted')
+        item.text = previous?.text || item.text;
+      if (previous) this.state.items[index] = item;
+      else this.state.items.push(item);
+    }
+    if (completed && raw.status !== 'inProgress') {
+      const url =
+        item?.kind === 'assistant' || item?.activity?.type === 'command'
+          ? lastPrintedPrUrl(item.text || previous?.text || '')
+          : toolResultPrUrl(raw);
+      if (url) this.state.printedPrUrl = url;
+    }
   }
 
   private interruptActivities(): void {
@@ -613,7 +672,7 @@ export class CodexChat {
       // transcript or make its working indicator start or stop.
       return;
     } else if (method === 'item/started' || method === 'item/completed') {
-      this.upsert(chatItem(params.item, method === 'item/completed'));
+      this.upsert(params.item, method === 'item/completed');
     } else if (
       method === 'item/agentMessage/delta' ||
       method === 'item/commandExecution/outputDelta'
@@ -663,8 +722,8 @@ export class CodexChat {
         };
       });
     } else if (method === 'turn/started') {
-      this.turnId = string(record(params.turn).id);
       this.state.status = 'working';
+      this.trackTurn(string(record(params.turn).id));
     } else if (method === 'turn/completed') {
       const completedId = string(record(params.turn).id);
       if (this.turnId && completedId && completedId !== this.turnId) return;
@@ -680,6 +739,7 @@ export class CodexChat {
       void this.loadSkills();
       return;
     } else if (method === 'error') {
+      if (params.willRetry === true) return;
       this.state.error = string(record(params.error).message) || 'Codex encountered an error.';
     } else return;
     this.publish();

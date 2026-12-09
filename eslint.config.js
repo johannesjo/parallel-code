@@ -22,6 +22,8 @@ export default [
       // Build config is excluded from electron tsconfig; ignore the config and its test.
       'electron/vite.config.electron.ts',
       'electron/vite.config.electron.test.ts',
+      'electron/vite.viz-page.ts',
+      'electron/vite.viz-page.test.ts',
     ],
   },
 

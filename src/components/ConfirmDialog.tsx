@@ -1,11 +1,14 @@
-import { Show, createEffect, createUniqueId, type JSX } from 'solid-js';
+import { Show, createEffect, createUniqueId, useContext, type JSX } from 'solid-js';
 import { Dialog } from './Dialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { DialogFooter } from './DialogFooter';
 import { theme } from '../lib/theme';
 
 interface ConfirmDialogProps {
   open: boolean;
   title: string;
+  /** Shown before the title, e.g. the mark of the service the dialog hands work to. */
+  titleIcon?: JSX.Element;
   message: string | JSX.Element;
   confirmLabel?: string;
   /** Shown before the confirm label; the loading spinner takes its place. */
@@ -14,10 +17,19 @@ interface ConfirmDialogProps {
   confirmLoading?: boolean;
   danger?: boolean;
   confirmDisabled?: boolean;
+  /**
+   * Keeps a disabled confirm in the Tab order (aria-disabled), so a typed key
+   * sequence lands on it whether or not the dialog has finished loading.
+   */
+  confirmFocusable?: boolean;
   autoFocusCancel?: boolean;
   width?: string;
+  /** Above the default layer, for a confirmation opened from another dialog such as Settings. */
+  zIndex?: number;
   /** Short text at the start of the footer, e.g. why the confirm button is disabled. */
   footerNote?: string;
+  /** The footer note names what to fix before confirming, so it stands out. */
+  footerNoteBlocks?: boolean;
   /** Further buttons between Cancel and the confirm button, e.g. an alternative action. */
   extraActions?: JSX.Element;
   /** When set, takes precedence over the auto-generated title id. */
@@ -32,9 +44,19 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   const generatedTitleId = createUniqueId();
   const useGeneratedId = () => props.labelledBy === undefined;
 
+  const hidden = useContext(DialogsHiddenContext);
+  let autoFocused = false;
+
   // Auto-focus the cancel button (or let Dialog's panel get focus)
   createEffect(() => {
-    if (!props.open) return;
+    if (!props.open) {
+      autoFocused = false;
+      return;
+    }
+    // Hidden with its background task, focus belongs to the task on screen; once
+    // shown it is focused here the first time, after that Dialog restores it.
+    if (hidden() || autoFocused) return;
+    autoFocused = true;
     const focusCancelBtn = props.autoFocusCancel ?? true;
 
     // Blur whatever is focused outside the dialog (e.g. the button that
@@ -52,6 +74,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       open={props.open}
       onClose={props.onCancel}
       width={props.width}
+      zIndex={props.zIndex}
       labelledBy={props.labelledBy ?? generatedTitleId}
       describedBy={props.describedBy}
     >
@@ -63,8 +86,12 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
           'font-size': '17px',
           color: theme.fg,
           'font-weight': '600',
+          display: 'flex',
+          'align-items': 'center',
+          gap: '8px',
         }}
       >
+        {props.titleIcon}
         {props.title}
       </h2>
 
@@ -88,7 +115,11 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         {props.message}
       </div>
 
-      <DialogFooter note={props.footerNote} style={{ 'padding-top': '4px' }}>
+      <DialogFooter
+        note={props.footerNote}
+        noteBlocks={props.footerNoteBlocks}
+        style={{ 'padding-top': '4px' }}
+      >
         <button
           ref={cancelRef}
           type="button"
@@ -101,14 +132,18 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         <button
           type="button"
           class={props.danger ? 'btn-danger' : 'btn-primary'}
-          disabled={props.confirmDisabled}
-          onClick={() => props.onConfirm()}
+          disabled={!props.confirmFocusable && props.confirmDisabled}
+          aria-disabled={props.confirmFocusable ? !!props.confirmDisabled : undefined}
+          onClick={() => {
+            if (!props.confirmDisabled) props.onConfirm();
+          }}
           style={{ gap: '8px' }}
+          title={props.confirmLabel}
         >
           <Show when={props.confirmLoading} fallback={props.confirmIcon}>
             <span class="inline-spinner" aria-hidden="true" />
           </Show>
-          {props.confirmLabel ?? 'Confirm'}
+          <span class="dialog-footer-label">{props.confirmLabel ?? 'Confirm'}</span>
         </button>
       </DialogFooter>
     </Dialog>

@@ -6,11 +6,16 @@ import {
   createUniqueId,
   onCleanup,
   untrack,
+  useContext,
 } from 'solid-js';
 import { Dialog } from './Dialog';
 import { errMessage } from '../lib/log';
 import { loadTaskDiff } from '../lib/load-task-diff';
+import { revealCitedContext } from '../lib/diff-context-gaps';
+import { invoke } from '../lib/ipc';
+import { IPC } from '../../electron/ipc/channels';
 import { createDialogScroll } from '../lib/dialog-scroll';
+import { DialogsHiddenContext, isUnderAnotherDialog } from '../lib/dialog-stack';
 import {
   createDiffIdentity,
   createRequestGenerationGuard,
@@ -23,7 +28,7 @@ import { countSearchMatches } from '../lib/diff-collapse';
 import { type QualityFindingProvider } from '../lib/quality-findings';
 import { windowChromeTopInset } from '../lib/platform';
 import { ScrollingDiffView } from './ScrollingDiffView';
-import { CommitNavBar, type CommitSelection } from './CommitNavBar';
+import { CommitNavBar, type CommitSelection, isCommitHashSelection } from './CommitNavBar';
 import {
   ReviewCommentsButton,
   ReviewFindingsRefreshButton,
@@ -40,6 +45,9 @@ import { ChangeTour } from './ChangeTour';
 import { createChangeTour, type ChangeTourController } from '../lib/create-change-tour';
 import type { TourLocation } from '../lib/change-tour';
 import { store, updateTaskNotes } from '../store/store';
+
+/** Pause after the last keystroke before the diff search re-highlights. */
+const SEARCH_DEBOUNCE_MS = 150;
 
 interface DiffViewerDialogProps {
   tour?: ChangeTourController;
@@ -169,7 +177,18 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
   const [parsedFiles, setParsedFiles] = createSignal<FileDiff[]>([]);
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal('');
+  // The box echoes each keystroke; the query that highlights every rendered
+  // diff line (an innerHTML rewrite per line) waits for typing to pause.
+  const [searchInput, setSearchInput] = createSignal('');
   const [searchQuery, setSearchQuery] = createSignal('');
+  let searchTimer: ReturnType<typeof setTimeout> | undefined;
+  const updateSearch = (value: string, delay = SEARCH_DEBOUNCE_MS) => {
+    setSearchInput(value);
+    clearTimeout(searchTimer);
+    if (delay === 0) setSearchQuery(value);
+    else searchTimer = setTimeout(() => setSearchQuery(value), delay);
+  };
+  onCleanup(() => clearTimeout(searchTimer));
   const [activeFilePath, setActiveFilePath] = createSignal<string | null>(null);
   const [tourOpen, setTourOpen] = createSignal(false);
   const [showAllChanges, setShowAllChanges] = createSignal(false);
@@ -217,10 +236,13 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
     () => props.scrollToFile !== null,
   );
 
-  // Ctrl+F / Cmd+F handler to focus the search input
+  // Ctrl+F / Cmd+F handler to focus the search input, unless hidden with a background task
+  const hidden = useContext(DialogsHiddenContext);
   createEffect(() => {
-    if (props.scrollToFile === null) return;
+    if (props.scrollToFile === null || hidden()) return;
     const handler = (e: KeyboardEvent) => {
+      // Not while another dialog is open over the viewer.
+      if (isUnderAnotherDialog(searchInputRef)) return;
       if ((e.metaKey || e.ctrlKey) && e.key === 'f') {
         e.preventDefault();
         searchInputRef?.focus();
@@ -265,7 +287,7 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
     });
 
     review.beginDiffLoad();
-    setSearchQuery('');
+    updateSearch('', 0);
     setShowAllChanges(false);
     setLoading(true);
     setError('');
@@ -291,6 +313,17 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
       .then(async (rawDiff) => {
         if (!fetchGeneration.isCurrent(thisGen)) return;
         const newFiles = parseUnifiedDiff(rawDiff);
+        const cited =
+          scrollLine && scrollSide !== 'old' && !selection && !startTour
+            ? newFiles.find((file) => file.path === scrollTarget)
+            : undefined;
+        if (cited && scrollLine) {
+          await revealCitedContext(cited, scrollLine, () =>
+            invoke<string>(IPC.ReadDiffSource, { worktreePath, filePath: cited.path }).catch(
+              () => '',
+            ),
+          );
+        }
         const diffIdentity = await createDiffIdentity(reviewIdentity, rawDiff);
         if (!fetchGeneration.isCurrent(thisGen)) return;
         setParsedFiles(newFiles);
@@ -448,8 +481,8 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
           ref={searchInputRef}
           type="text"
           placeholder="Search..."
-          value={searchQuery()}
-          onInput={(e) => setSearchQuery(e.currentTarget.value)}
+          value={searchInput()}
+          onInput={(e) => updateSearch(e.currentTarget.value)}
           style={{
             background: 'color-mix(in srgb, var(--fg) 6%, transparent)',
             border: `1px solid ${theme.borderSubtle}`,
@@ -650,7 +683,10 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
           <Show when={!loading() && !error()}>
             <ScrollingDiffView
               files={visibleFiles()}
-              allowContextExpansion={!tourOpen()}
+              // Unchanged lines are read from the file as it is now, which is not the
+              // file a single commit's diff numbers its lines against.
+              allowContextExpansion={!tourOpen() && !isCommitHashSelection(props.selectedCommit)}
+              contextNote={tourOpen() ? undefined : 'not shown'}
               scrollToPath={activeFilePath()}
               worktreePath={props.worktreePath}
               baseBranch={props.baseBranch}

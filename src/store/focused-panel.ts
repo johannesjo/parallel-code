@@ -1,5 +1,8 @@
 import { store, setStore } from './core';
 import { boardSidePanelOpen } from './project-pages';
+import { threadBeside } from './project-thread-view';
+import { vizSidePanelOpen } from './visualizations';
+import { prefersMotion } from '../lib/reducedMotion';
 
 let pendingFocus: { taskId: string; panel: string } | undefined;
 
@@ -155,11 +158,11 @@ export function isTaskColumnHighlighted(taskId: string | null): boolean {
 
 /**
  * Whether the workspace shows a single column (focus mode, the board's side
- * panel), so the active one needs no ring to stand out. A new-task draft
- * replaces that column until it closes.
+ * panel, the task beside the Visualizations view or Project chat), so the active
+ * one needs no ring to stand out. A new-task draft replaces that column until it closes.
  */
 export function isSoloTaskColumn(): boolean {
-  return boardSidePanelOpen() || store.focusMode;
+  return boardSidePanelOpen() || vizSidePanelOpen() || threadBeside() || store.focusMode;
 }
 
 export function isPanelFocusedPrefix(taskId: string, prefix: string): boolean {
@@ -242,6 +245,7 @@ let pendingScroll: { taskId: string; behavior: ScrollBehavior } | undefined;
 /** Selection and pane focus share one scroll per frame, including task reorders. */
 export function scrollTaskIntoView(taskId: string, behavior: ScrollBehavior = 'smooth'): void {
   if (store.activeTaskId !== taskId) return;
+  if (!prefersMotion()) behavior = 'instant';
   const alreadyPending = pendingScroll !== undefined;
   // Keep an instant return from the draft/initial selection when pane focus
   // also requests a smooth scroll to the same task.
@@ -255,8 +259,7 @@ export function scrollTaskIntoView(taskId: string, behavior: ScrollBehavior = 's
     pendingScroll = undefined;
     if (
       !target ||
-      store.focusMode ||
-      boardSidePanelOpen() ||
+      isSoloTaskColumn() ||
       store.activeTaskId !== target.taskId ||
       store.placeholderFocused ||
       newTaskDraftHasFocus()

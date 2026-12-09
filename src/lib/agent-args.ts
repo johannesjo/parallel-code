@@ -3,6 +3,7 @@ import type { Task } from '../store/types';
 import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import { newSessionArgs, resumeSessionArgs } from '../../electron/shared/session-resume';
 import { isHiddenAgentTaskId } from '../documents/task-id';
+import { stripAnsi } from '../../electron/shared/prompt-detect';
 
 function isCodexCommand(command: string): boolean {
   return command.split('/').pop()?.includes('codex') === true;
@@ -39,7 +40,10 @@ export function isResumeArgsFailure(command: string, lastOutput: string[]): bool
   const base = command.split('/').pop() ?? command;
   const patterns = RESUME_FAILURE_PATTERNS[base];
   if (!patterns || lastOutput.length === 0) return false;
-  const text = lastOutput.join('\n');
+  // When the message is wider than the pane, Claude wraps it and draws its
+  // spaces as cursor-column moves (ESC [ n G), so compare words, not raw bytes.
+  // eslint-disable-next-line no-control-regex
+  const text = stripAnsi(lastOutput.join('\n').replace(/\x1b\[\d*G/g, ' ')).replace(/\s+/g, ' ');
   return patterns.some((pattern) => text.includes(pattern));
 }
 
@@ -107,25 +111,27 @@ type AgentLaunchTask = Pick<Task, 'skipPermissions' | 'mcpConfigPath' | 'mcpLaun
       | 'codexChatThreadId'
       | 'codexChatHandoff'
       | 'claudeChatSessionId'
-      | 'teleportSessionId'
+      | 'teleport'
     >
   >;
 
-/** `--teleport <id>` for the first fresh launch of a task created from a Claude
- *  web session link. The pane has no PC-assigned session id then (see
- *  initTaskInStore), so a later resume falls back to `--continue`, which in a
- *  fresh worktree is the teleported conversation; a fresh restart mints an id
- *  and starts a new session instead of teleporting twice. */
+/** `--teleport [id]` for the first fresh launch of a task created from a Claude
+ *  web session link, or from the sessions list (no id: the CLI's picker). The
+ *  pane has no PC-assigned session id then (see initTaskInStore), so a later
+ *  resume falls back to `--continue`, which in a fresh worktree is the
+ *  teleported conversation; a fresh restart mints an id and starts a new
+ *  session instead of teleporting twice. */
 function teleportArgs(
   agentDef: AgentDef,
   task: AgentLaunchTask,
   launch: { resumed: boolean; agentId?: string; sessionId?: string },
 ): string[] | null {
-  const id = task.teleportSessionId;
-  if (!id || launch.resumed || launch.sessionId) return null;
+  const teleport = task.teleport;
+  if (!teleport || launch.resumed || launch.sessionId) return null;
   if (launch.agentId !== task.agentIds?.[0]) return null;
   if (agentDef.command.split('/').pop() !== 'claude') return null;
-  return ['--teleport', id, ...agentDef.args];
+  const id = teleport.sessionId ? [teleport.sessionId] : [];
+  return ['--teleport', ...id, ...agentDef.args];
 }
 
 function positionalAgentArgs(
@@ -248,6 +254,12 @@ export function isEffortArg(args: readonly string[], index: number): boolean {
     (isConfig(arg) && isEffortKey(args[index + 1])) ||
     (isConfig(prev) && isEffortKey(arg))
   );
+}
+
+/** Claude Code and Codex take a model and reasoning level; other agents keep their own args. */
+export function modelProvider(agent: AgentDef): 'claude' | 'codex' | undefined {
+  const name = agent.command.split('/').pop();
+  return name === 'claude' || name === 'codex' ? name : undefined;
 }
 
 /** The model a launch's own args set, if any; the last flag wins, as in the CLIs. */

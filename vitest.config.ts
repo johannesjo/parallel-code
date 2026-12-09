@@ -1,8 +1,9 @@
 import { defineConfig } from 'vitest/config';
 import solidPlugin from 'vite-plugin-solid';
+import { vizPagePlugin } from './electron/vite.viz-page.ts';
 
 export default defineConfig({
-  plugins: [solidPlugin({ ssr: true })],
+  plugins: [solidPlugin({ ssr: true }), vizPagePlugin()],
   test: {
     environment: 'node',
     setupFiles: ['./vitest.setup.ts'],

@@ -76,6 +76,23 @@
   flex-shrink: 0;
 }
 
+/* The header lies over the title bar, whose window-drag strip takes the clicks
+   of anything above it, whatever the stacking: document order decides, and this
+   view comes after the title bar. Only the header's controls are carved out,
+   not the whole view, so the strip still moves the window during a battle.
+   Dialogs over this view keep clear of the strip themselves; a taller drag
+   handle here would reach their controls. */
+.arena-header button {
+  -webkit-app-region: no-drag;
+}
+
+/* The view covers the title bar, and on macOS the native window buttons are
+   drawn over its top-left corner; start the title right of them, as
+   .mac-titlebar-spacer does. */
+.arena-header.is-mac {
+  padding-left: 90px;
+}
+
 .arena-title {
   font-size: 19px;
   font-weight: 700;
@@ -178,7 +195,7 @@
   transition:
     background var(--motion-fast) var(--ease-out),
     transform var(--motion-fast) var(--ease-out),
-    box-shadow 0.3s ease;
+    box-shadow var(--motion-fast) var(--ease-out);
 }
 
 .arena-fight-btn:not(:disabled) {

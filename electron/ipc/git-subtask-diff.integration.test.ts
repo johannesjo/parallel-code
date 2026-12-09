@@ -1,12 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   getAllFileDiffs,
   getAllFileDiffsFromBranch,
   getBranchCommitMessages,
+  getBranchLog,
   getBranchCommits,
   getChangedFiles,
   getChangedFilesFromBranch,
@@ -14,7 +22,9 @@ import {
   getFileDiff,
   getFileDiffFromBranch,
   getWorktreeStatus,
+  readDiffSource,
 } from './git.js';
+import { detectDiffBase, detectMainBranch, invalidateDiffBaseCache } from './git-diff-base.js';
 
 // Pass-through spy: tests count spawned git commands without changing them.
 const gitSpawns = vi.hoisted(() => [] as string[][]);
@@ -251,6 +261,58 @@ describe('subtask diffs after rebasing onto upstream', () => {
     expect((await getWorktreeStatus(child, 'parent')).has_committed_changes).toBe(true);
   });
 
+  it('shares a cold diff-base lookup across concurrent Finish reads', async () => {
+    const { child } = fixture();
+    const head = commitFile(child, 'child.txt', 'child work\n');
+    gitSpawns.length = 0;
+    const [log, commits, status] = await Promise.all([
+      getBranchLog(child, 'parent'),
+      getBranchCommitMessages(child, 'parent'),
+      getWorktreeStatus(child, 'parent', true),
+    ]);
+    expect(log).toContain('child.txt');
+    expect(commits.map((commit) => commit.hash)).toEqual([head]);
+    expect(status.has_commits_ahead).toBe(true);
+    expect(gitSpawns.filter(([command]) => command === 'reflog')).toHaveLength(1);
+  });
+
+  it('shares pending lookups even after the completed-result TTL has elapsed', async () => {
+    const { child } = fixture();
+    const head = git(child, 'rev-parse', 'HEAD');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      gitSpawns.length = 0;
+      const branch = detectMainBranch(child);
+      const base = detectDiffBase(child, head, 'parent');
+      vi.setSystemTime(Date.now() + 65_000);
+      const [firstBranch, secondBranch, firstBase, secondBase] = await Promise.all([
+        branch,
+        detectMainBranch(child),
+        base,
+        detectDiffBase(child, head, 'parent'),
+      ]);
+      expect(firstBranch).toBe(secondBranch);
+      expect(firstBase).toEqual(secondBase);
+      expect(gitSpawns.filter(([command]) => command === 'reflog')).toHaveLength(1);
+      expect(
+        gitSpawns.filter((args) => args.join(' ') === 'symbolic-ref refs/remotes/origin/HEAD'),
+      ).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps an invalidated in-flight read out of the cache', async () => {
+    const { child } = fixture();
+    const head = commitFile(child, 'child.txt', 'child work\n');
+    gitSpawns.length = 0;
+    const pending = detectDiffBase(child, head, 'parent');
+    invalidateDiffBaseCache();
+    const first = await pending;
+    expect(await detectDiffBase(child, head, 'parent')).toEqual(first);
+    expect(gitSpawns.filter(([command]) => command === 'reflog')).toHaveLength(2);
+  });
+
   it('does not rescan an unchanged reflog after the diff base cache expires', async () => {
     const { root, child } = fixture();
     git(child, 'rebase', 'main');
@@ -421,20 +483,17 @@ describe('subtask diffs after rebasing onto upstream', () => {
       if (hasChildCommit) commitFile(child, 'child.txt', 'child work\n');
       git(child, 'rebase', 'main');
       writeFileSync(join(child, 'base.txt'), 'dirty child work\n');
-      writeFileSync(join(child, 'untracked.txt'), 'new child work\n');
+      writeFileSync(join(child, 'café.ts'), 'new child work\n');
 
       const committedFiles = hasChildCommit ? ['child.txt'] : [];
       const files = await getChangedFiles(child, 'parent');
-      expect(files.map((file) => file.path)).toEqual([
-        ...committedFiles,
-        'base.txt',
-        'untracked.txt',
-      ]);
+      expect(files.map((file) => file.path)).toEqual([...committedFiles, 'base.txt', 'café.ts']);
       expect(files.filter((file) => file.committed).map((file) => file.path)).toEqual(
         committedFiles,
       );
       const diff = await getAllFileDiffs(child, 'parent');
       expect(diff).toContain('+dirty child work');
+      expect(diff).toContain('+++ b/café.ts');
       expect(diff).toContain('+new child work');
       expect(diff).not.toContain('upstream-');
       expect(diff).not.toContain('parent.txt');
@@ -646,3 +705,81 @@ describe('getBranchCommitMessages', () => {
     ]);
   });
 });
+
+it.skipIf(process.platform === 'win32')(
+  'reads exact POSIX names for diff context and skips symbolic links',
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), 'diff-source-'));
+    directories.push(root);
+    mkdirSync(join(root, 'back'));
+    writeFileSync(join(root, 'back', 'slash.ts'), 'another file');
+    writeFileSync(join(root, 'back\\slash.ts'), 'cited file');
+    symlinkSync(join(root, 'back'), join(root, 'linked'));
+    expect(await readDiffSource(root, 'back\\slash.ts')).toBe('cited file');
+    expect(await readDiffSource(root, 'linked/slash.ts')).toBe('');
+  },
+);
+
+it('reads tracked project configuration and skips paths outside the worktree', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'diff-source-'));
+  directories.push(root);
+  mkdirSync(join(root, '.parallel'));
+  writeFileSync(join(root, '.parallel', 'config.ts'), 'project settings');
+  expect(await readDiffSource(root, '.parallel/config.ts')).toBe('project settings');
+  expect(await readDiffSource(root, '../other.ts')).toBe('');
+});
+
+it.skipIf(process.platform === 'win32')(
+  'shows an untracked link by its target and never reads the file it points at',
+  async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'diff-outside-'));
+    directories.push(outside);
+    writeFileSync(join(outside, 'id_rsa'), 'PRIVATE KEY\n');
+    const root = mkdtempSync(join(tmpdir(), 'diff-link-'));
+    directories.push(root);
+    git(root, 'init', '-b', 'main');
+    git(root, 'config', 'user.email', 'test@example.test');
+    git(root, 'config', 'user.name', 'Test');
+    git(root, 'config', 'commit.gpgsign', 'false');
+    commitFile(root, 'base.txt', 'base\n');
+    symlinkSync(join(outside, 'id_rsa'), join(root, 'leak'));
+
+    const all = await getAllFileDiffs(root, 'main');
+    expect(all).toContain('new file mode 120000');
+    expect(all).toContain(`+${join(outside, 'id_rsa')}`);
+    expect(all).not.toContain('PRIVATE KEY');
+
+    const one = await getFileDiff(root, 'leak', 'main');
+    expect(JSON.stringify(one)).not.toContain('PRIVATE KEY');
+    expect(one.newContent).toBe(join(outside, 'id_rsa'));
+    expect(one.diff).toContain(`+${join(outside, 'id_rsa')}`);
+
+    const files = await getChangedFiles(root, 'main');
+    expect(files.find((file) => file.path === 'leak')).toMatchObject({ lines_added: 0 });
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
+  'treats a file under a directory swapped for a link as deleted, not as what the link reaches',
+  async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'diff-outside-'));
+    directories.push(outside);
+    writeFileSync(join(outside, 'id_rsa'), 'PRIVATE KEY\n');
+    const root = mkdtempSync(join(tmpdir(), 'diff-link-'));
+    directories.push(root);
+    git(root, 'init', '-b', 'main');
+    git(root, 'config', 'user.email', 'test@example.test');
+    git(root, 'config', 'user.name', 'Test');
+    git(root, 'config', 'commit.gpgsign', 'false');
+    commitFile(root, 'base.txt', 'base\n');
+    git(root, 'checkout', '-b', 'task');
+    mkdirSync(join(root, 'keys'));
+    commitFile(root, 'keys/id_rsa', 'committed\n');
+    rmSync(join(root, 'keys'), { recursive: true });
+    symlinkSync(outside, join(root, 'keys'));
+
+    const result = await getFileDiff(root, 'keys/id_rsa', 'main');
+    expect(JSON.stringify(result)).not.toContain('PRIVATE KEY');
+    expect(result.newContent).toBe('');
+  },
+);

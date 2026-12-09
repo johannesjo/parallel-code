@@ -1,7 +1,6 @@
-import DOMPurify from 'dompurify';
 import { Marked, type Token, type Tokens } from 'marked';
 import { highlightLines } from '../lib/shiki-highlighter';
-import { SANITIZE_UNTRUSTED } from '../lib/sanitize';
+import { sanitizeUntrustedMarkdown } from '../lib/sanitize';
 import { tableScrollRenderer } from '../lib/marked-table';
 
 /**
@@ -123,7 +122,7 @@ export async function renderDocumentBlocks(rawSource: string): Promise<DocumentB
     offset += raw.length;
     if (token.type === 'space' || !raw.trim()) continue;
     const endLine = startLine + countNewlines(raw.trimEnd());
-    const html = DOMPurify.sanitize(marked.parser([token]), SANITIZE_UNTRUSTED);
+    const html = sanitizeUntrustedMarkdown(marked.parser([token]));
     const block: DocumentBlock = {
       index: blocks.length,
       type: token.type,
@@ -184,8 +183,14 @@ export function diffBlocks(
   base: readonly DocumentBlock[],
   candidate: readonly DocumentBlock[],
 ): { base: BlockChange[]; candidate: BlockChange[] } {
-  const a = base.map(blockKey);
-  const b = candidate.map(blockKey);
+  return diffSequence(base.map(blockKey), candidate.map(blockKey));
+}
+
+/** Match unchanged items in order. Review uses the same alignment for blocks and words. */
+export function diffSequence(
+  a: readonly string[],
+  b: readonly string[],
+): { base: BlockChange[]; candidate: BlockChange[] } {
   const n = a.length;
   const m = b.length;
   const lcs: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));

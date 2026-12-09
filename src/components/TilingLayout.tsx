@@ -31,6 +31,8 @@ import {
 import { documentAgentTaskId } from '../documents/task-id';
 import { scrollTaskIntoView } from '../store/focused-panel';
 import { boardSidePanelOpen } from '../store/project-pages';
+import { projectThreadId, threadBeside } from '../store/project-thread-view';
+import { vizSidePanelOpen } from '../store/visualizations';
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { codeProjects } from '../store/projects';
 import { closeTask } from '../store/tasks';
@@ -97,8 +99,19 @@ export function TilingLayout() {
       (id) => matchesTaskProjectFilter(id) && isTaskBackgrounded(id),
     );
   // Focus mode and the board's side panel show one item, the draft while there is one.
-  const focusMode = () => boardSidePanelOpen() || (store.focusMode && hasPanels());
-  const shownId = () => (store.showNewTaskPanel ? '__new-task' : store.activeTaskId);
+  // The Visualizations view shows the task picked on its page, even over a draft.
+  // Beside Project chat, the task it opened shows; a draft hides it until sent or cancelled.
+  const focusMode = () =>
+    vizSidePanelOpen() ||
+    boardSidePanelOpen() ||
+    threadBeside() ||
+    (store.focusMode && hasPanels());
+  const shownId = () =>
+    threadBeside()
+      ? projectThreadId()
+      : store.showNewTaskPanel && !vizSidePanelOpen()
+        ? '__new-task'
+        : store.activeTaskId;
   let containerRef: HTMLDivElement | undefined;
   createProjectFilterTransition(taskProjectFilter, () => containerRef);
   let previousProjectFilter = taskProjectFilter();
@@ -274,9 +287,7 @@ export function TilingLayout() {
       // The draft is opened at the far end of the strip. Returning across a
       // long task list must not turn a synchronous Cancel into a long pan.
       const behavior: ScrollBehavior =
-        isFirstActiveTaskScroll || returningFromNewTask || filterChanged || !prefersMotion()
-          ? 'instant'
-          : 'smooth';
+        isFirstActiveTaskScroll || returningFromNewTask || filterChanged ? 'instant' : 'smooth';
       isFirstActiveTaskScroll = false;
       scrollTaskIntoView(activeId, behavior);
     }
@@ -808,7 +819,9 @@ export function TilingLayout() {
       <Show when={hasOverflowLeft()}>
         <div
           class={`tiling-layout-scroll-affordance tiling-layout-scroll-affordance-left${offscreenAttention().left ? ' tiling-layout-scroll-affordance-attention' : ''}`}
-          onClick={() => containerRef?.scrollTo({ left: 0, behavior: 'smooth' })}
+          onClick={() =>
+            containerRef?.scrollTo({ left: 0, behavior: prefersMotion() ? 'smooth' : 'instant' })
+          }
           title={
             offscreenAttention().left
               ? 'Tasks need attention off-screen to the left — click to scroll'
@@ -823,7 +836,7 @@ export function TilingLayout() {
           onClick={() =>
             containerRef?.scrollTo({
               left: containerRef.scrollWidth - containerRef.clientWidth,
-              behavior: 'smooth',
+              behavior: prefersMotion() ? 'smooth' : 'instant',
             })
           }
           title={

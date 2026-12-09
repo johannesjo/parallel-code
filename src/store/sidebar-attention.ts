@@ -13,8 +13,12 @@ import {
   shellPanelIndex,
 } from './focused-panel';
 import { setActiveTask } from './navigation';
+import { isThreadOf } from './agent-threads';
 import { uncollapseTask } from './tasks';
+import { awaitsOpenPr } from './task-prs';
+import { isPrBabysat } from './pr-babysit';
 import { getTaskOpenQuestions, isTaskWorking } from './taskStatus';
+import { getTaskChangesSinceVisit } from './task-visits';
 
 export interface AttentionEntry {
   key: string;
@@ -25,6 +29,9 @@ export interface AttentionEntry {
   /** Only a timestamp recorded by the source, never a derived first-seen time. */
   since?: number;
   panel: string | null;
+  /** App-attested changes since the user last had the task open, on reviews only;
+   *  never agent claims. */
+  changes: string[];
 }
 
 /** Which panel hosts the asking agent. AI agents are addressed by id; shells by
@@ -55,10 +62,12 @@ function askingAgentLabel(
   return task.shellAgentIds.length > 1 ? `Shell ${shellIndex + 1}` : 'Shell';
 }
 
-function taskAttentionEntries(taskId: string): AttentionEntry[] {
+export type TaskReason = Omit<AttentionEntry, 'changes'>;
+
+function taskAttentionEntries(taskId: string): TaskReason[] {
   const task = store.tasks[taskId];
   if (!task || task.closingStatus === 'closing' || task.closingStatus === 'removing') return [];
-  const entries: AttentionEntry[] = getTaskOpenQuestions(taskId).map((question) => ({
+  const entries: TaskReason[] = getTaskOpenQuestions(taskId).map((question) => ({
     key: JSON.stringify([taskId, 'question', question.agentId, question.since]),
     kind: 'question',
     taskId,
@@ -75,7 +84,10 @@ function taskAttentionEntries(taskId: string): AttentionEntry[] {
   if (
     landedReview ||
     (!isLandedTaskState(task.landingState) &&
-      (task.needsReview || (task.integrationPolicy === 'review' && task.signalDoneReceived)))
+      (task.needsReview ||
+        (task.integrationPolicy === 'review' &&
+          task.signalDoneReceived &&
+          !awaitsOpenPr(task, isPrBabysat(taskId)))))
   ) {
     const at = landedReview ? task.landedMetadata?.landedAt : task.signalDoneAt;
     const since = at ? Date.parse(at) : NaN;
@@ -131,18 +143,45 @@ function taskAttentionEntries(taskId: string): AttentionEntry[] {
   return entries;
 }
 
+/** How soon a reason needs the user: an agent blocked on a question first, reviews last. */
+function attentionRank(entry: { kind: AttentionEntry['kind'] }): number {
+  return entry.kind === 'question' ? 0 : entry.kind === 'review' ? 2 : 1;
+}
+
+/** The tray's order: by rank, and the newest question first. */
+function byUrgency(a: TaskReason, b: TaskReason): number {
+  return (
+    attentionRank(a) - attentionRank(b) ||
+    (a.kind === 'question' && b.kind === 'question' ? (b.since ?? 0) - (a.since ?? 0) : 0)
+  );
+}
+
+/** The task's first reason in the Needs you tray, ranked as the tray ranks them. */
+export function mostPressingAttention(taskId: string): TaskReason | undefined {
+  return taskAttentionEntries(taskId).sort(byUrgency)[0];
+}
+
+/** The task has at least one entry in the Needs you tray. */
+export function hasTrayEntry(taskId: string): boolean {
+  return taskAttentionEntries(taskId).length > 0;
+}
+
 /** Independent unresolved reasons, including tasks in hidden projects or the background. */
 export function computeAttentionEntries(): AttentionEntry[] {
   const entries = [...new Set([...store.taskOrder, ...store.collapsedTaskOrder])].flatMap(
-    taskAttentionEntries,
+    (taskId) => {
+      const reasons = taskAttentionEntries(taskId);
+      // Only a review is judged on evidence; a question is answered either way.
+      const changes = reasons.some((reason) => reason.kind === 'review')
+        ? getTaskChangesSinceVisit(taskId)
+        : [];
+      return reasons.map((reason) => ({
+        ...reason,
+        changes: reason.kind === 'review' ? changes : [],
+      }));
+    },
   );
-  const rank = (entry: AttentionEntry) =>
-    entry.kind === 'question' ? 0 : entry.kind === 'review' ? 2 : 1;
-  return entries.sort(
-    (a, b) =>
-      rank(a) - rank(b) ||
-      (a.kind === 'question' && b.kind === 'question' ? (b.since ?? 0) - (a.since ?? 0) : 0),
-  );
+  return entries.sort(byUrgency);
 }
 
 /** Count child tasks once even when they have several reasons; launches have no child yet. */
@@ -151,8 +190,11 @@ export function getChildAttentionSummary(parentTaskId: string): string {
   let working = 0;
   for (const taskId of new Set([...store.taskOrder, ...store.collapsedTaskOrder])) {
     const task = store.tasks[taskId];
+    // Archived children sit in the sidebar's folded group, not the strip this summarises.
     if (
-      task?.coordinatedBy !== parentTaskId ||
+      !task ||
+      !isThreadOf(parentTaskId, task) ||
+      task.collapsed ||
       task.closingStatus === 'closing' ||
       task.closingStatus === 'removing'
     )

@@ -39,6 +39,7 @@ vi.mock('child_process', () => {
 vi.mock('fs', async () => {
   const actual = await vi.importActual<typeof import('fs')>('fs');
   const mockStat = vi.fn().mockRejectedValue(new Error('ENOENT'));
+  const mockLstat = vi.fn().mockRejectedValue(new Error('ENOENT'));
   const mockReadFile = vi.fn().mockRejectedValue(new Error('ENOENT'));
   const mockOpen = vi.fn().mockRejectedValue(new Error('ENOENT'));
   const mockRealpath = vi.fn().mockImplementation((p: string) => Promise.resolve(p));
@@ -49,6 +50,7 @@ vi.mock('fs', async () => {
       promises: {
         ...actual.promises,
         stat: mockStat,
+        lstat: mockLstat,
         readFile: mockReadFile,
         open: mockOpen,
         realpath: mockRealpath,
@@ -58,6 +60,8 @@ vi.mock('fs', async () => {
 });
 
 import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { execFile } from 'child_process';
 import {
   getAllFileDiffsFromBranch,
@@ -90,6 +94,17 @@ function setupMock(calls: string[][], handler: MockHandler): void {
 let repoCounter = 0;
 function uniqueRepoPath(): string {
   return `/repo-${++repoCounter}`;
+}
+
+const MERGE_OID = 'a'.repeat(40);
+
+/** The rejection `git merge-tree --write-tree --name-only -z` gives on conflicts. */
+function mergeTreeConflict(files: string[]): Error {
+  return Object.assign(new Error('Command failed: git merge-tree'), {
+    code: 1,
+    stdout: `${'b'.repeat(40)}\0${files.join('\0')}\0\0`,
+    stderr: '',
+  });
 }
 
 const SHA_LOCAL = 'sha000local';
@@ -1074,10 +1089,11 @@ describe('getFileDiff (worktree-based, merge-base diff)', () => {
       }),
     );
 
-    vi.mocked(fs.promises.stat).mockResolvedValueOnce({
+    vi.mocked(fs.promises.lstat).mockResolvedValueOnce({
       isFile: () => true,
+      isSymbolicLink: () => false,
       size: 100,
-    } as unknown as Awaited<ReturnType<typeof fs.promises.stat>>);
+    } as unknown as Awaited<ReturnType<typeof fs.promises.lstat>>);
     vi.mocked(fs.promises.readFile).mockResolvedValueOnce('committed new content');
 
     const result = await getFileDiff(uniqueWorktreePath(), 'src/app.ts', 'main');
@@ -1098,10 +1114,11 @@ describe('getFileDiff (worktree-based, merge-base diff)', () => {
       }),
     );
 
-    vi.mocked(fs.promises.stat).mockResolvedValueOnce({
+    vi.mocked(fs.promises.lstat).mockResolvedValueOnce({
       isFile: () => true,
+      isSymbolicLink: () => false,
       size: 100,
-    } as unknown as Awaited<ReturnType<typeof fs.promises.stat>>);
+    } as unknown as Awaited<ReturnType<typeof fs.promises.lstat>>);
     vi.mocked(fs.promises.readFile).mockResolvedValueOnce('brand new content');
 
     const result = await getFileDiff(uniqueWorktreePath(), 'new-file.ts', 'main');
@@ -1179,10 +1196,11 @@ describe('getFileDiff (worktree-based, merge-base diff)', () => {
       }),
     );
 
-    vi.mocked(fs.promises.stat).mockResolvedValueOnce({
+    vi.mocked(fs.promises.lstat).mockResolvedValueOnce({
       isFile: () => true,
+      isSymbolicLink: () => false,
       size: 100,
-    } as unknown as Awaited<ReturnType<typeof fs.promises.stat>>);
+    } as unknown as Awaited<ReturnType<typeof fs.promises.lstat>>);
     vi.mocked(fs.promises.readFile).mockResolvedValueOnce('disk content with local edits');
 
     const result = await getFileDiff(uniqueWorktreePath(), 'file.ts', 'main');
@@ -1200,10 +1218,11 @@ describe('getFileDiff (worktree-based, merge-base diff)', () => {
       }),
     );
 
-    vi.mocked(fs.promises.stat).mockResolvedValueOnce({
+    vi.mocked(fs.promises.lstat).mockResolvedValueOnce({
       isFile: () => true,
+      isSymbolicLink: () => false,
       size: 100,
-    } as unknown as Awaited<ReturnType<typeof fs.promises.stat>>);
+    } as unknown as Awaited<ReturnType<typeof fs.promises.lstat>>);
     vi.mocked(fs.promises.readFile).mockResolvedValueOnce('one\ntwo\n');
     vi.mocked(fs.promises.open).mockResolvedValueOnce({
       read: vi.fn(async (buffer: Buffer) => {
@@ -1276,13 +1295,14 @@ describe('getUncommittedChangedFiles', () => {
     setupMock(
       calls,
       buildWorktreeMockHandler({
-        untrackedFiles: 'new-file.ts\n',
+        untrackedFiles: 'new-file.ts\0',
       }),
     );
-    vi.mocked(fs.promises.stat).mockResolvedValueOnce({
+    vi.mocked(fs.promises.lstat).mockResolvedValueOnce({
       isFile: () => true,
+      isSymbolicLink: () => false,
       size: 100,
-    } as unknown as Awaited<ReturnType<typeof fs.promises.stat>>);
+    } as unknown as Awaited<ReturnType<typeof fs.promises.lstat>>);
     vi.mocked(fs.promises.readFile).mockResolvedValueOnce(Buffer.from('one\ntwo\n'));
 
     const files = await getUncommittedChangedFiles(uniqueWorktreePath());
@@ -1508,6 +1528,48 @@ describe('listImportableWorktrees', () => {
     await expect(listImportableWorktrees('/home/me/.codex')).resolves.toEqual([]);
     expect(calls).toEqual([['rev-parse', '--show-toplevel']]);
   });
+
+  // Only a worktree at the exact path the app would have created counts as a
+  // lost task's; the dialog pre-ticks cleanup for those and no others.
+  it('flags worktrees at the path the app creates', async () => {
+    // isGitRepo resolves the project root on disk, so it has to exist.
+    const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-import-')));
+    setupMock([], (args, cb) => {
+      if (args[0] === 'rev-parse' && args[1] === '--show-toplevel')
+        return cb(null, `${repo}\n`, '');
+      if (args[0] === 'worktree' && args[1] === 'list') {
+        return cb(
+          null,
+          [
+            `worktree ${repo}`,
+            'HEAD aaa111',
+            'branch refs/heads/main',
+            '',
+            `worktree ${repo}/.worktrees/task/lost-123456`,
+            'HEAD bbb222',
+            'branch refs/heads/task/lost-123456',
+            '',
+            'worktree /elsewhere/manual',
+            'HEAD ccc333',
+            'branch refs/heads/manual',
+            '',
+          ].join('\n'),
+          '',
+        );
+      }
+      return cb(null, '', '');
+    });
+
+    try {
+      const result = await listImportableWorktrees(repo);
+      expect(result.map((w) => [w.branch_name, w.app_created])).toEqual([
+        ['manual', false],
+        ['task/lost-123456', true],
+      ]);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('getBranchWorktreePath', () => {
@@ -1576,8 +1638,10 @@ describe('checkMergeStatus (cherry-pick filtered ahead count)', () => {
 
     await checkMergeStatus(uniqueWorktreePath(), 'main');
 
-    const revListCall = calls.find((a) => a[0] === 'rev-list' && a.includes('--count'));
+    // The ahead count, not the landed check's count of merge commits.
+    const revListCall = calls.find((a) => a[0] === 'rev-list' && a.includes('HEAD...main'));
     expect(revListCall).toBeDefined();
+    expect(revListCall).toContain('--count');
     expect(revListCall).toContain('--cherry-pick');
     expect(revListCall).toContain('--right-only');
     expect(revListCall).toContain('HEAD...main');
@@ -1614,13 +1678,11 @@ describe('checkMergeStatus (cherry-pick filtered ahead count)', () => {
         // 2 commits in main are unique after cherry-pick filtering.
         return cb(null, '2\n', '');
       }
+      if (cmd === 'rev-parse' && args.includes('--verify')) return cb(null, `${MERGE_OID}\n`, '');
       if (cmd === 'merge-tree') {
-        // git merge-tree exits non-zero and emits conflict info on stderr/stdout
-        // when the trial merge fails — checkMergeStatus parses the rejection.
-        const err = new Error(
-          'CONFLICT (content): Merge conflict in src/foo.ts\nCONFLICT (content): Merge conflict in src/bar.ts',
-        );
-        return cb(err, '', '');
+        // merge-tree exits 1 on conflicts with the tree id and the conflicted
+        // names NUL-separated on stdout, which Node keeps on the error.
+        return cb(mergeTreeConflict(['src/foo.ts', 'src/bar.ts']), '', '');
       }
       return cb(null, '', '');
     });
@@ -1628,10 +1690,17 @@ describe('checkMergeStatus (cherry-pick filtered ahead count)', () => {
     const result = await checkMergeStatus(uniqueWorktreePath(), 'main');
 
     expect(result.main_ahead_count).toBe(2);
-    const mergeTreeCall = calls.find((a) => a[0] === 'merge-tree');
-    expect(mergeTreeCall).toBeDefined();
-    expect(mergeTreeCall).toContain('HEAD');
-    expect(mergeTreeCall).toContain('main');
+    // Both sides are resolved to commits before the merge runs on their ids.
+    const resolved = calls.filter((a) => a[0] === 'rev-parse' && a.includes('--verify'));
+    expect(resolved.map((a) => a[a.length - 1])).toEqual(['HEAD^{commit}', 'main^{commit}']);
+    expect(calls.find((a) => a[0] === 'merge-tree')).toEqual([
+      'merge-tree',
+      '--write-tree',
+      '--name-only',
+      '-z',
+      MERGE_OID,
+      MERGE_OID,
+    ]);
     expect(result.conflicting_files).toEqual(['src/foo.ts', 'src/bar.ts']);
   });
 
@@ -1640,11 +1709,11 @@ describe('checkMergeStatus (cherry-pick filtered ahead count)', () => {
     setupMock(calls, (args, cb) => {
       const [cmd] = args;
       if (cmd === 'rev-list' && args.includes('--count')) return cb(null, '3\n', '');
-      if (cmd === 'merge-tree')
-        return cb(new Error('CONFLICT (content): Merge conflict in c.ts'), '', '');
-      if (cmd === 'diff' && args.includes('main...HEAD')) return cb(null, 'a.ts\nb.ts\nc.ts\n', '');
+      if (cmd === 'rev-parse' && args.includes('--verify')) return cb(null, `${MERGE_OID}\n`, '');
+      if (cmd === 'merge-tree') return cb(mergeTreeConflict(['c.ts']), '', '');
+      if (cmd === 'diff' && args.includes('main...HEAD')) return cb(null, 'a.ts\0b.ts\0c.ts\0', '');
       if (cmd === 'log' && args.includes('--cherry-pick') && args.includes('HEAD...main'))
-        return cb(null, 'b.ts\n\nc.ts\nd.ts\nb.ts\n', '');
+        return cb(null, 'b.ts\0c.ts\0d.ts\0b.ts\0', '');
       return cb(null, '', '');
     });
 

@@ -14,6 +14,7 @@ import { Dialog } from '../components/Dialog';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { openDialog } from '../lib/dialog';
+import { editOnOpen } from './markdown-editing';
 import { errMessage } from '../lib/log';
 import { theme, sectionLabelStyle } from '../lib/theme';
 import { addDocumentProject, addProject } from '../store/projects';
@@ -23,6 +24,7 @@ import { openDocumentWorkspace, openQuickEdit } from './store';
 import { FolderIcon } from '../components/icons';
 import {
   folderName,
+  isAbsoluteFolder,
   guessProjectKind,
   joinFolderPath,
   quickEditRepo,
@@ -195,7 +197,7 @@ export function AddProjectDialog(props: AddProjectDialogProps) {
   const canCreate = () =>
     checked() &&
     !!info() &&
-    folder().trim().startsWith('/') &&
+    isAbsoluteFolder(folder().trim()) &&
     documentPath().trim() &&
     projectName().trim() &&
     !busy() &&
@@ -233,6 +235,7 @@ export function AddProjectDialog(props: AddProjectDialogProps) {
       });
       if (cancelled(mine)) return;
       const id = addDocumentProject(projectName().trim(), folder().trim(), setup.documentPath);
+      if (isNewDocument()) editOnOpen(folder().trim(), setup.documentPath);
       if (setup.actions.length > 0) showNotification(setup.actions.join(' · '));
       close();
       await openDocumentWorkspace(id);
@@ -309,7 +312,7 @@ export function AddProjectDialog(props: AddProjectDialogProps) {
         </h2>
         <p style={{ margin: 0, 'font-size': '13px', color: theme.fgMuted }}>
           A code repository runs agents in tasks. A folder of writing opens as documents: select a
-          passage, choose Proposals, and compare alternatives before accepting changes.
+          passage, choose Rewrite, and compare alternatives before accepting changes.
         </p>
         <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
           <span style={sectionLabelStyle}>Folder</span>
@@ -334,7 +337,7 @@ export function AddProjectDialog(props: AddProjectDialogProps) {
             </button>
           </div>
           <Show
-            when={!folder().trim() || folder().trim().startsWith('/')}
+            when={!folder().trim() || isAbsoluteFolder(folder().trim())}
             fallback={<span class="docws-error">The folder path has to be absolute.</span>}
           >
             <span style={{ 'font-size': '12px', color: theme.fgMuted }}>

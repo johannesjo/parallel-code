@@ -74,6 +74,9 @@ internal class DemoSession : PhoneClient {
         selectCurrentComputer()
     }
 
+    // Demo computers report no second network address, so there is nothing to switch to.
+    override fun switchNetwork() = Unit
+
     override fun rename(baseUrl: String, alias: String?) {
         credentials.rename(baseUrl, alias)
         _computers.value = credentials.computers
@@ -189,6 +192,27 @@ internal class DemoSession : PhoneClient {
         if (task.isChat) sendChatAction(task.agentId, "send", JSONObject().put("text", prompt))
         else appendTerminal(task.agentId, "\r\nDemo Fix CI prompt received: $prompt\r\n12 sample tests passed. No commands ran.\r\n")
         updateTask(taskId) { it.copy(ci = "success", attention = "idle", lastLine = "Sample CI fixed; no workflow ran") }
+    }
+
+    override suspend fun fetchCloudHandoff(taskId: String): CloudHandoff {
+        val task = task(taskId)
+        if (task.isChat) return CloudHandoff(available = false, reason = "Sample chats stay on this demo desktop.")
+        return CloudHandoff(
+            available = true,
+            prompt = "Continue this task: ${task.taskName}\nThe branch has the work so far.",
+            branchName = "demo/${task.taskId}",
+            canPush = true,
+        )
+    }
+
+    override suspend fun startCloudHandoff(taskId: String, prompt: String, push: Boolean) {
+        requireControl()
+        if (prompt.isBlank() || prompt.length > MAX_CLOUD_PROMPT_LENGTH) throw ApiException("Enter a sample cloud prompt.")
+        val task = task(taskId)
+        if (task.isChat) throw ApiException("Sample chats stay on this demo desktop.")
+        val pushed = if (push) "Sample branch pushed. " else ""
+        appendTerminal(task.agentId, "\r\n${pushed}Demo cloud session requested: $prompt\r\nNo cloud session started.\r\n")
+        updateTask(taskId) { it.copy(lastLine = "Sample cloud handoff; nothing left this phone") }
     }
 
     override suspend fun closeTask(taskId: String, force: Boolean): List<String> {

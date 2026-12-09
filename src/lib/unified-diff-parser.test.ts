@@ -13,6 +13,22 @@ describe('parseUnifiedDiff', () => {
     expect(parseUnifiedDiff('   \n  \n')).toEqual([]);
   });
 
+  it.each([
+    ['a/src b/inner.ts b/src b/inner.ts', 'src b/inner.ts'],
+    [String.raw`"a/caf\303\251/file.ts" "b/caf\303\251/file.ts"`, 'café/file.ts'],
+    [String.raw`a/plain.ts "b/\346\227\245\346\234\254.ts"`, '日本.ts'],
+    [String.raw`"a/old\tname.ts" b/new name.ts`, 'new name.ts'],
+    [String.raw`a/plain.ts "b/word\"with\\escapes.ts"`, 'word"with\\escapes.ts'],
+  ])('reads the destination from Git path pair %s', (pair, path) => {
+    expect(parseUnifiedDiff(`diff --git ${pair}\n@@ -1 +1 @@\n-old\n+new\n`)[0]?.path).toBe(path);
+  });
+
+  it('uses Git rename metadata for paths with an ambiguous header separator', () => {
+    const diff =
+      'diff --git a/src b/old.ts b/new b/new.ts\nrename from src b/old.ts\nrename to new b/new.ts';
+    expect(parseUnifiedDiff(diff)[0]?.path).toBe('new b/new.ts');
+  });
+
   // -------------------------------------------------------------------------
   // Modified file detection (status 'M')
   // -------------------------------------------------------------------------
@@ -367,6 +383,36 @@ describe('parseUnifiedDiff', () => {
       const hunk = result[0].hunks[0];
       expect(hunk.oldCount).toBe(1);
       expect(hunk.newCount).toBe(1);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Empty context lines without their space (git's diff.suppressBlankEmpty)
+  // -------------------------------------------------------------------------
+  describe('empty context line without its space', () => {
+    const diff = [
+      'diff --git a/notes.txt b/notes.txt',
+      'index abc1234..def5678 100644',
+      '--- a/notes.txt',
+      '+++ b/notes.txt',
+      '@@ -1,3 +1,4 @@',
+      ' first',
+      '',
+      '-old',
+      '+new',
+      '+added',
+      '',
+    ].join('\n');
+
+    it('reads it as an empty context line, so later line numbers stay right', () => {
+      const lines = parseUnifiedDiff(diff)[0].hunks[0].lines;
+      expect(lines.map((l) => [l.type, l.content, l.oldLine, l.newLine])).toEqual([
+        ['context', 'first', 1, 1],
+        ['context', '', 2, 2],
+        ['remove', 'old', 3, null],
+        ['add', 'new', null, 3],
+        ['add', 'added', null, 4],
+      ]);
     });
   });
 });

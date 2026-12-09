@@ -50,6 +50,23 @@ describe('annotation popover styles', () => {
   });
 });
 
+/* A page's CSS is scoped to the element standing in for its body and can
+   restyle that element, `contain` included, so the containment that keeps
+   the page's fixed elements inside the viewer sits on the frame around it. */
+describe('page containment', () => {
+  it('contains a page on the frame its own CSS cannot select', () => {
+    expect(rule('.docws-page-frame')).toMatch(/contain:\s*layout/);
+    expect(rule('.docws-page-body')).not.toMatch(/contain:/);
+  });
+
+  // A formatting context of its own would keep the body's margin apart from
+  // its first child's, so a page's first heading would sit lower than a browser puts it.
+  it('grows the body to hold its floats, as a browser lets its background cover them', () => {
+    expect(rule('.docws-page-body::after')).toMatch(/clear:\s*both/);
+    expect(rule('.docws-page-body')).not.toMatch(/display:|overflow:|contain:/);
+  });
+});
+
 /* The viewer carries the app's dialog prose classes, and that style has a
    width cap of its own. Full width is the column's choice, so the cap must
    not come back through the prose. */
@@ -58,6 +75,32 @@ describe('document width', () => {
     expect(rule('.docws-doc')).toMatch(/max-width:\s*800px/);
     expect(rule('.docws-doc.is-full-width')).toMatch(/max-width:\s*none/);
     expect(rule('.docws-doc .docws-content')).toMatch(/max-width:\s*none/);
+  });
+
+  it('keeps a comment marker inside the column padding, so it never widens the page', () => {
+    // A marker past the padding overflows any pane narrower than the column,
+    // and the whole document gains a horizontal scrollbar.
+    const px = (value: string | undefined) => Number(value?.replace('px', ''));
+    const padding = px(rule('.docws-doc').match(/padding:\s*\S+\s+(\S+)/)?.[1]);
+    const blockBleed = -px(
+      rule('.docws-content:not(.docws-page) .doc-block').match(/margin:\s*0\s+(\S+);/)?.[1],
+    );
+    const markerOffset = -px(
+      rule('.docws-content:not(.docws-page) .docws-marker').match(/right:\s*(\S+);/)?.[1],
+    );
+
+    expect(blockBleed + markerOffset).toBeLessThanOrEqual(padding);
+  });
+});
+
+describe('block actions', () => {
+  it('shows the instant label tooltip only on the icon-only bar', () => {
+    // The labelled bar already reads its labels; a tooltip below it would
+    // cover the passage the user just selected.
+    expect(css).not.toMatch(/\n\.docws-block-action::after \{/);
+    expect(rule('.docws-block-actions.is-compact .docws-block-action::after')).toMatch(
+      /content:\s*attr\(aria-label\)/,
+    );
   });
 });
 
@@ -70,9 +113,11 @@ describe('header drag region', () => {
 });
 
 describe('rail and toolbar layout', () => {
-  it('keeps the view tabs at the left of the toolbar', () => {
-    expect(rule('.docws-tabs')).toMatch(/margin-left:\s*auto/);
-    expect(rule('.docws-toolbar .docws-tabs')).toMatch(/margin-left:\s*0/);
+  it('keeps document actions and window controls on one row', () => {
+    for (const selector of ['.docws-header', '.docws-toolbar', '.docws-header-actions']) {
+      expect(rule(selector)).toMatch(/display:\s*flex/);
+      expect(rule(selector)).not.toMatch(/flex-wrap:\s*wrap/);
+    }
   });
 
   it('hides the agent tab instead of unmounting it', () => {

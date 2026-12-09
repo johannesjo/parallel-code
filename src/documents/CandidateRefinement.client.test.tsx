@@ -64,6 +64,21 @@ describe('CandidateRefinement', () => {
     );
   });
 
+  it('keeps the form through an Escape that ends an IME conversion', () => {
+    const host = mount();
+    const escaped = vi.fn();
+    document.addEventListener('keydown', escaped);
+    host
+      .querySelector('textarea')
+      ?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }),
+      );
+
+    expect(escaped).not.toHaveBeenCalled();
+    expect(host.querySelector('textarea')).not.toBeNull();
+    document.removeEventListener('keydown', escaped);
+  });
+
   it('closes on Escape without letting the key out, and puts focus back on its button', () => {
     const host = mount();
     const escaped = vi.fn();

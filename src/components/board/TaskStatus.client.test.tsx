@@ -12,6 +12,7 @@ const green = (): PrChecksState => ({
   isDraft: false,
   reviewDecision: null,
   mergeable: 'MERGEABLE',
+  mergeStateStatus: 'CLEAN',
   passing: 2,
   pending: 0,
   failing: 0,
@@ -27,8 +28,7 @@ afterEach(() => {
 });
 
 const status = () => document.querySelector('.task-board-status');
-const render7 = () =>
-  render(() => <TaskPr taskId="t" url="https://github.com/o/r/pull/7" />, document.body);
+const render7 = () => render(() => <TaskPr taskId="t" watchId="t" />, document.body);
 
 it('shows a green, mergeable PR as ready to merge, then as merged', () => {
   setPrChecks('t', green());
@@ -44,11 +44,45 @@ it('shows a green, mergeable PR as ready to merge, then as merged', () => {
   expect(status()?.querySelector('.task-board-ok')).toBeNull();
 });
 
+it("offers Merge only for the task's own PR, which Finish merges", () => {
+  const merge = () => undefined;
+  setPrChecks('t', green());
+  dispose = render(
+    () => <TaskPr taskId="t" watchId="t" onFinish={merge} offerMerge />,
+    document.body,
+  );
+  expect(document.querySelector('[title="CI passed — open Finish to merge"]')).not.toBeNull();
+  dispose();
+  setPrChecks('t|https://github.com/o/lib/pull/3', green());
+  dispose = render(
+    () => (
+      <TaskPr taskId="t" watchId="t|https://github.com/o/lib/pull/3" onFinish={merge} offerMerge />
+    ),
+    document.body,
+  );
+  expect(status()?.textContent).toBe('Ready to merge');
+  expect(document.querySelector('[title="CI passed — open Finish to merge"]')).toBeNull();
+  removePrChecks('t|https://github.com/o/lib/pull/3');
+});
+
 it('says failed CI once, in the label', () => {
   setPrChecks('t', { ...green(), overall: 'failure', failing: 1 });
   dispose = render7();
   expect(status()?.textContent).toBe('CI failed');
   expect(status()?.classList).toContain('error');
+});
+
+it('marks running CI with ellipsis dots that screen readers skip, and drops them when CI ends', () => {
+  setPrChecks('t', { ...green(), overall: 'pending', pending: 1 });
+  dispose = render7();
+  expect(status()?.getAttribute('title')).toBe('CI running');
+  expect(status()?.classList).toContain('muted');
+  const dots = status()?.querySelector('[aria-hidden="true"]');
+  expect(dots?.textContent).toBe('...');
+  expect(status()?.textContent).toBe('CI running...');
+
+  setPrChecks('t', green());
+  expect(status()?.textContent).toBe('Ready to merge');
 });
 
 it('warns about conflicts but not about a routine wait for review', () => {

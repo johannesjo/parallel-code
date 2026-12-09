@@ -3,6 +3,7 @@ import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import { store, setStore } from './core';
 import { armSpCompletion, fireSpCompletion } from './superProductivity';
+import { fireLibrarySnapshot } from './library';
 import { removeProjectWithTasks } from './project-cleanup';
 import { closeTask } from './tasks';
 import { removeProject } from './projects';
@@ -58,4 +59,47 @@ it('does not complete a linked task armed by an earlier failed close', async () 
   expect(store.tasks.a).toBeUndefined();
   expect(removeProject).toHaveBeenCalledWith('proj');
   expect(mockInvoke).not.toHaveBeenCalledWith(IPC.SuperProductivityCompleteTask, expect.anything());
+});
+
+it('records no Library snapshot for the tasks a project removal closes', async () => {
+  setStore('projects', [{ id: 'proj', name: 'Proj', path: '/repo', color: '#fff' }]);
+  vi.mocked(closeTask).mockImplementation(async (taskId) => {
+    fireLibrarySnapshot(taskId);
+    setStore(
+      produce((s) => {
+        delete s.tasks.a;
+      }),
+    );
+  });
+  setStore('tasks', 'a', 'promptHistory', [{ text: 'Fix it' }]);
+
+  await removeProjectWithTasks('proj');
+
+  expect(mockInvoke).not.toHaveBeenCalledWith(IPC.LibraryRecordSnapshot, expect.anything());
+});
+
+it('records a later close of a task a failed project removal kept', async () => {
+  setStore('projects', [{ id: 'proj', name: 'Proj', path: '/repo', color: '#fff' }]);
+  setStore('tasks', 'a', 'promptHistory', [{ text: 'Fix it' }]);
+  // The close fails: the task stays and so does the project.
+  vi.mocked(closeTask).mockResolvedValue(undefined);
+
+  await removeProjectWithTasks('proj');
+  fireLibrarySnapshot('a');
+
+  expect(mockInvoke).toHaveBeenCalledWith(
+    IPC.LibraryRecordSnapshot,
+    expect.objectContaining({ projectId: 'proj', projectPath: '/repo' }),
+  );
+});
+
+it('removes the project while closed tasks still play their exit animation', async () => {
+  // As removeTaskFromStore leaves it: marked removing, deleted after the animation.
+  vi.mocked(closeTask).mockImplementation(async (taskId) => {
+    setStore('tasks', taskId, 'closingStatus', 'removing');
+  });
+
+  await removeProjectWithTasks('proj');
+
+  expect(removeProject).toHaveBeenCalledWith('proj');
 });

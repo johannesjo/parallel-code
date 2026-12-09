@@ -1,5 +1,3 @@
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
 import {
@@ -10,8 +8,8 @@ import {
   getUncommittedFileDiffs,
 } from './git.js';
 import type { ChangedFile, FileDiffResult, NestedRepo } from './shared-types.js';
-
-const exec = promisify(execFile);
+import { exec } from './git-exec.js';
+import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 /** Caps the git calls a panel refresh can trigger in a folder full of clones. */
 const MAX_NESTED_REPOS = 10;
@@ -22,8 +20,9 @@ const nestedRepoCache = new Map<string, { expiresAt: number; repos: Promise<Nest
 
 /**
  * Git repositories in top-level folders of a task's worktree that the task's
- * own repository does not track — typically sibling projects symlinked into
- * the worktree so one agent can edit several repos at once. Cached briefly.
+ * own repository does not track (beyond a committed symlink to them) —
+ * typically sibling projects symlinked into the worktree so one agent can
+ * edit several repos at once. Cached briefly.
  */
 export function findNestedRepos(worktreePath: string): Promise<NestedRepo[]> {
   const now = Date.now();
@@ -38,6 +37,8 @@ export function findNestedRepos(worktreePath: string): Promise<NestedRepo[]> {
 }
 
 async function scanNestedRepos(worktreePath: string): Promise<NestedRepo[]> {
+  // A Docker agent could have made any repository in its worktree, git dir and all.
+  if (sandboxedWorktreeOf(worktreePath)) return [];
   let entries: fs.Dirent[];
   try {
     entries = await fs.promises.readdir(worktreePath, { withFileTypes: true });
@@ -59,8 +60,12 @@ async function scanNestedRepos(worktreePath: string): Promise<NestedRepo[]> {
 async function describeNestedRepo(worktreePath: string, name: string): Promise<NestedRepo | null> {
   try {
     // Submodules and other tracked paths already appear in the task's own diff.
-    const { stdout: tracked } = await exec('git', ['ls-files', '--', name], { cwd: worktreePath });
-    if (tracked.trim()) return null;
+    // A committed symlink (mode 120000) tracks only the link, not the repo behind it.
+    const { stdout: tracked } = await exec('git', ['ls-files', '--stage', '--', name], {
+      cwd: worktreePath,
+    });
+    const trackedEntries = tracked.split('\n').filter(Boolean);
+    if (trackedEntries.some((entry) => !entry.startsWith('120000 '))) return null;
     const { stdout: branch } = await exec('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
       cwd: path.join(worktreePath, name),
     });

@@ -3,13 +3,16 @@ import { createSignal } from 'solid-js';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { TaskTitleBar } from './TaskTitleBar';
+import { createPrInOneClick } from './one-click-pr';
 import { store, setStore } from '../store/core';
 import {
   bringTaskToFront,
   getTaskSnoozedUntil,
   isTaskBackgrounded,
 } from '../store/background-tasks';
+import { legacyRatingValues } from '../lib/confidence-card';
 import { invoke } from '../lib/ipc';
+import { setTaskExtraPrs } from '../store/pr-checks-state';
 import type { Task } from '../store/types';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
@@ -34,6 +37,7 @@ const [pushing, setPushing] = createSignal(false);
 const [pushSuccess, setPushSuccess] = createSignal(false);
 const [tour, setTour] = createSignal<{ generatedAt: number; fingerprint: string; stops: number }>();
 const onFinish = vi.fn();
+const onCreatePr = vi.fn();
 
 beforeEach(() => {
   vi.mocked(invoke).mockResolvedValue(undefined);
@@ -46,6 +50,8 @@ beforeEach(() => {
   setPushSuccess(false);
   setTour(undefined);
   onFinish.mockClear();
+  onCreatePr.mockClear();
+  setStore('taskGitStatus', reconcile({}));
   container = document.createElement('div');
   document.body.append(container);
   dispose = render(
@@ -55,6 +61,7 @@ beforeEach(() => {
         isActive
         onClose={() => undefined}
         onFinish={onFinish}
+        onCreatePr={onCreatePr}
         pushing={pushing()}
         pushSuccess={pushSuccess()}
         tour={tour()}
@@ -89,14 +96,92 @@ it('offers Finish as a labelled action that reflects push progress', () => {
   expect(finish?.dataset.state).toBe('pushed');
 });
 
+const gitStatus = (hasCommits: boolean) =>
+  setStore('taskGitStatus', 'one', {
+    has_committed_changes: hasCommits,
+    has_uncommitted_changes: false,
+    refreshedAt: 1,
+  });
+
+it('offers Create PR once the branch has commits and no pull request', () => {
+  expect(button('Create PR')).toBeUndefined();
+  gitStatus(false);
+  expect(button('Create PR')).toBeUndefined();
+  gitStatus(true);
+  const create = button('Create PR');
+  expect(create?.title).toMatch(
+    /^Push, draft a description and open a draft pull request into main \(.+H\)$/,
+  );
+  // Next to Finish, before it.
+  expect(create?.nextElementSibling?.textContent).toContain('Finish');
+  create?.click();
+  expect(onCreatePr).toHaveBeenCalledOnce();
+  expect(onFinish).not.toHaveBeenCalled();
+});
+
+it('shows a one-click create working and ignores clicks until it ends', async () => {
+  gitStatus(true);
+  let answer: (result: unknown) => void = () => {};
+  vi.mocked(invoke).mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  const running = createPrInOneClick('one');
+  const create = button('Create PR');
+  expect(create?.getAttribute('aria-busy')).toBe('true');
+  expect(create?.querySelector('.inline-spinner')).not.toBeNull();
+  create?.click();
+  expect(onCreatePr).not.toHaveBeenCalled();
+  // gh is missing, so the create ends with a notice and the button is ready again.
+  answer({ url: null, unavailable: 'missing' });
+  await running;
+  expect(create?.getAttribute('aria-busy')).toBe('false');
+  create?.click();
+  expect(onCreatePr).toHaveBeenCalledOnce();
+});
+
+it('keeps Create PR in place while a push runs, so the header does not jump', () => {
+  gitStatus(true);
+  const create = button('Create PR');
+  setPushing(true);
+  expect(button('Create PR')).toBe(create);
+  setPushing(false);
+  setPushSuccess(true);
+  expect(button('Create PR')).toBe(create);
+});
+
+it('leaves Create PR out once the task has a pull request anywhere', () => {
+  gitStatus(true);
+  setStore('tasks', 'one', 'prUrl', 'https://github.com/o/r/pull/7');
+  expect(button('Create PR')).toBeUndefined();
+  setStore('tasks', 'one', 'prUrl', undefined);
+  // A task started from a PR already has one.
+  setStore('tasks', 'one', 'githubUrl', 'https://github.com/o/r/pull/8');
+  expect(button('Create PR')).toBeUndefined();
+  setStore('tasks', 'one', 'githubUrl', undefined);
+  expect(button('Create PR')).toBeDefined();
+  // So does one whose PR lives in a nested repository.
+  setTaskExtraPrs('one', [{ url: 'https://github.com/o/nested/pull/3', repo: 'nested' }]);
+  expect(button('Create PR')).toBeUndefined();
+  setTaskExtraPrs('one', []);
+});
+
+it('leaves Create PR out where Finish is not offered', () => {
+  gitStatus(true);
+  setStore('tasks', 'one', 'landingState', 'reviewed');
+  expect(button('Create PR')).toBeUndefined();
+  setStore('tasks', 'one', 'landingState', undefined);
+  setStore('tasks', 'one', 'gitIsolation', 'direct');
+  expect(button('Create PR')).toBeUndefined();
+});
+
 it('marks Finish with its reports, fading those of older code', () => {
   const finish = container.querySelector<HTMLButtonElement>('.task-finish-btn');
   expect(finish?.querySelector('.task-finish-reports')).toBeNull();
-  setStore('tasks', 'one', 'confidence', {
-    scores: [{ label: 'Correct', score: 82, why: '' }],
-    findings: [],
-    publishedAt: 100,
-    fingerprint: 'a',
+  setStore('tasks', 'one', 'cards', {
+    confidence: legacyRatingValues({
+      scores: [{ label: 'Correct', score: 82, why: '' }],
+      findings: [],
+      publishedAt: 100,
+      fingerprint: 'a',
+    }),
   });
   expect(finish?.querySelectorAll('.task-finish-reports svg')).toHaveLength(1);
   expect(finish?.title).toContain('Current for the latest commit:\n· Review (lowest score 82%)');

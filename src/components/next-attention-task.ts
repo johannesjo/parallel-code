@@ -1,10 +1,11 @@
 import { store } from '../store/core';
 import { isAiTerminalPanel } from '../store/focused-panel';
 import { boardShown } from '../store/project-pages';
-import { samePanelKindIn } from '../store/store';
+import { previousTaskId } from '../store/previous-task';
+import { activateTaskFromPointer, samePanelKindIn } from '../store/store';
 import type { Task } from '../store/types';
 import { askingPanel, openTask } from './board/task-state';
-import { openBeside } from './board/TaskStatus';
+import { openBesideBoard } from './board/TaskStatus';
 import { forgetWorkingHolds } from './task-board-hold';
 import { boardLanes, boardTasks } from './task-board-lanes';
 
@@ -24,15 +25,12 @@ function attentionQueue(): Task[] {
 }
 
 /**
- * The task `step` places from the current one, wrapping around; when the
- * current one is not waiting, the first going forward or the last going back.
- * An answered task leaves the queue, so the next press starts again from the
- * most urgent.
+ * The task after the current one, wrapping around; when the current one is not
+ * waiting, the first. An answered task leaves the queue, so the next press
+ * starts again from the most urgent.
  */
-function stepInQueue(queue: Task[], currentId: string | null, step: 1 | -1): Task | undefined {
-  const at = queue.findIndex((task) => task.id === currentId);
-  const from = at === -1 && step === -1 ? 0 : at;
-  const next = queue[(from + step + queue.length) % queue.length];
+function nextInQueue(queue: Task[], currentId: string | null): Task | undefined {
+  const next = queue[(queue.findIndex((task) => task.id === currentId) + 1) % queue.length];
   return next?.id === currentId ? undefined : next;
 }
 
@@ -47,20 +45,63 @@ function landingPanel(taskId: string): string | null {
   return same ?? asking;
 }
 
-function openAttentionTask(step: 1 | -1): void {
-  const task = stepInQueue(attentionQueue(), store.activeTaskId, step);
-  if (!task) return;
-  const panel = landingPanel(task.id);
-  if (boardShown()) openBeside(task, false, panel);
-  else openTask(task, panel);
+function openBesideBoardOrInLayout(task: Task, panel: string | null): void {
+  if (!boardShown()) {
+    // The layout scrolls the active task into view itself.
+    openTask(task, panel);
+    return;
+  }
+  openBesideBoard(task.id, () => {
+    openTask(task, panel);
+    // After the batch has opened the side panel, which narrows the board, and
+    // inside a view transition's update so the new snapshot shows the card.
+    queueMicrotask(() => revealBoardCard(task.id));
+  });
+}
+
+/**
+ * Scrolls the board so the task's card is on screen; the board does not follow
+ * the side panel on its own. Not `focus()`: the keyboard stays in the pane.
+ */
+function revealBoardCard(taskId: string): void {
+  document
+    .querySelector(`[data-board-task-id="${CSS.escape(taskId)}"]`)
+    ?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
 }
 
 /** Opens the next waiting task, beside the board while it is shown. */
 export function openNextAttentionTask(): void {
-  openAttentionTask(1);
+  const task = nextInQueue(attentionQueue(), store.activeTaskId);
+  if (task) openBesideBoardOrInLayout(task, landingPanel(task.id));
 }
 
-/** Opens the previous waiting task, beside the board while it is shown. */
-export function openPreviousAttentionTask(): void {
-  openAttentionTask(-1);
+/** Waiting task ids in the order Ctrl+Tab visits them, and the one it opens next. */
+export function attentionTargets(): { ids: string[]; next: string | undefined } {
+  const queue = attentionQueue();
+  return { ids: queue.map((task) => task.id), next: nextInQueue(queue, store.activeTaskId)?.id };
+}
+
+/**
+ * Opens a task the way Ctrl+Tab does, beside the board while it is shown;
+ * other open items (terminals, document workspaces) open the plain way.
+ */
+export function openCycledItem(id: string): void {
+  const task = store.tasks[id];
+  // The list is a snapshot; the task may have started closing since.
+  if (task?.closingStatus === 'closing' || task?.closingStatus === 'removing') return;
+  if (task) openBesideBoardOrInLayout(task, landingPanel(id));
+  else activateTaskFromPointer(id);
+}
+
+/**
+ * Goes back to the task that was active before this one, beside the board
+ * while it is shown, on the pane it was left on. Closing, snoozed and
+ * minimized tasks are skipped: opening one would wake it or restart its agents.
+ */
+export function openPreviousTask(): void {
+  const id = previousTaskId();
+  const task = id ? store.tasks[id] : undefined;
+  if (!task || task.closingStatus === 'closing' || task.closingStatus === 'removing') return;
+  if (task.collapsed || task.snoozedUntilCi || task.snoozedUntil !== undefined) return;
+  openBesideBoardOrInLayout(task, null);
 }

@@ -15,7 +15,14 @@ import type {
   SpTaskSummary,
   SpTrackingState,
 } from '../shared/super-productivity.js';
-import { appendSpNote, isValidSpId, SP_MAX_BATCH_IDS } from '../shared/super-productivity.js';
+import {
+  appendSpNote,
+  isValidSpId,
+  shouldLeaveSpToday,
+  shouldPlanSpForToday,
+  spTodayStr,
+  SP_MAX_BATCH_IDS,
+} from '../shared/super-productivity.js';
 
 export const SP_API_BASE_URL = 'http://127.0.0.1:3876';
 const READ_TIMEOUT_MS = 5_000;
@@ -32,6 +39,7 @@ export interface SpClientDeps {
   baseUrl?: string;
   readTimeoutMs?: number;
   writeTimeoutMs?: number;
+  now?: () => Date;
 }
 
 type RawResult = SpResult<unknown>;
@@ -52,6 +60,14 @@ function toTaskSummary(value: unknown): SpTaskSummary | null {
     projectId: isValidSpId(value.projectId) ? value.projectId : null,
     parentId: isValidSpId(value.parentId) ? value.parentId : null,
   };
+}
+
+/** `/status` reports a device that tracks via SuperSync; older builds omit it. */
+function toOtherDevice(status: unknown): string | null {
+  if (!isRecord(status) || !isRecord(status.trackingOnOtherDevice)) return null;
+  const label = status.trackingOnOtherDevice.deviceLabel;
+  // A nameless device is still another device: never take its tracking over.
+  return typeof label === 'string' && label.trim() ? label.trim() : 'another device';
 }
 
 function toTaskDetail(value: unknown): SpTaskDetail | null {
@@ -105,6 +121,7 @@ export function createSpClient(deps: SpClientDeps) {
   const baseUrl = deps.baseUrl ?? SP_API_BASE_URL;
   const readTimeoutMs = deps.readTimeoutMs ?? READ_TIMEOUT_MS;
   const writeTimeoutMs = deps.writeTimeoutMs ?? WRITE_TIMEOUT_MS;
+  const now = deps.now ?? (() => new Date());
 
   async function request(method: string, path: string, body?: unknown): Promise<RawResult> {
     const token = deps.getToken();
@@ -151,6 +168,22 @@ export function createSpClient(deps: SpClientDeps) {
     return failure(reasonForStatus(res.status, code), message);
   }
 
+  /** Set the task's `dueDay` to what `decide` returns for it and Super
+   *  Productivity's day (undefined: leave it). Resolves to whether it changed. */
+  async function changeDueDay(
+    taskId: string,
+    decide: (task: Record<string, unknown>, todayStr: string) => string | null | undefined,
+  ): Promise<SpResult<boolean>> {
+    const path = `/tasks/${encodeURIComponent(taskId)}`;
+    const [status, current] = await Promise.all([request('GET', '/status'), request('GET', path)]);
+    if (!current.ok) return current;
+    if (!isRecord(current.value)) return failure('error', 'Unexpected task shape');
+    const dueDay = decide(current.value, spTodayStr(status.ok ? status.value : null, now()));
+    if (dueDay === undefined) return { ok: true, value: false };
+    const res = await request('PATCH', path, { dueDay });
+    return res.ok ? { ok: true, value: true } : res;
+  }
+
   /** `includeIssueUrl` is opt-in there: some providers fetch the issue to build it. */
   async function getTask(
     taskId: string,
@@ -188,11 +221,15 @@ export function createSpClient(deps: SpClientDeps) {
     },
 
     async getTracking(): Promise<SpResult<SpTrackingState>> {
-      const [current, focus] = await Promise.all([
+      const [current, focus, status] = await Promise.all([
         request('GET', '/task-control/current'),
         request('GET', '/focus'),
+        request('GET', '/status'),
       ]);
       if (!current.ok) return current;
+      // Every supported build answers /status, so a failure is unknown, not
+      // "no other device": guessing would take over a phone's tracking.
+      if (!status.ok) return status;
       const currentTask = current.value === null ? null : toTaskSummary(current.value);
       // Unreadable is not "nothing tracked": that would take tracking over.
       if (current.value !== null && !currentTask) return failure('error', 'Unexpected task shape');
@@ -207,6 +244,7 @@ export function createSpClient(deps: SpClientDeps) {
           // A paused break is still a break; 'done' means it is over.
           isBreak:
             timer?.purpose === 'break' && (timer.status === 'running' || timer.status === 'paused'),
+          otherDevice: toOtherDevice(status.value),
         },
       };
     },
@@ -269,6 +307,23 @@ export function createSpClient(deps: SpClientDeps) {
         isIgnoreShortSyntax: true,
       });
       return res.ok ? { ok: true, value: null } : res;
+    },
+
+    /**
+     * Take the task off Today when shouldLeaveSpToday says so. Resolves to
+     * whether it was taken off; a task planned otherwise is left alone.
+     */
+    async removeFromToday(taskId: string): Promise<SpResult<boolean>> {
+      return changeDueDay(taskId, (task, today) =>
+        shouldLeaveSpToday(task, today) ? null : undefined,
+      );
+    },
+
+    /** Plan the task for today when shouldPlanSpForToday says so. Resolves to whether it was planned now. */
+    async planForToday(taskId: string, onlyIfUnplanned = false): Promise<SpResult<boolean>> {
+      return changeDueDay(taskId, (task, today) =>
+        shouldPlanSpForToday(task, today, onlyIfUnplanned) ? today : undefined,
+      );
     },
 
     /** Mark done and, given a note, append it to the task's notes. */

@@ -1,13 +1,30 @@
+import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktree-includes';
+import { sanitizeRunCommands } from '../lib/run-commands';
+import { restoreSchedules } from '../lib/schedules';
+import { restoreProjectChatSettings } from '../lib/project-chat';
+import { restoreProjectChatModels } from '../lib/project-chat-models';
+import { restoreProjectChatOutbox, restoreStagedReports } from '../lib/project-chat-outbox';
+import { isPortBase } from '../lib/task-ports';
+import { isClaudeSessionId } from '../lib/claude-session-url';
 import { parseCompletionRecord } from '../../electron/shared/completion-report';
+import { parseCloseSuggestion } from '../../electron/shared/close-suggestion';
 import { persistedCheckSuite, restoredCheckSuite } from '../lib/check-suite-storage';
-import { restoreBriefBarFields, restoreTaskBriefRecord } from '../lib/task-brief';
+import { appFactCard, defaultCards, linksCard } from '../lib/app-facts';
+import { CARD_LIMITS, persistCardDefinitions, restoreCardDefinitions } from '../lib/cards';
+import { restoreTaskAgentPlan } from '../lib/task-plan';
+import { restoredQueuedPrompt, restorePlanHandoff } from '../lib/plan-handoff';
 import { restoreReviewChecks } from '../lib/review-checks';
-import { restoreTaskConfidence } from '../lib/task-confidence';
+import { restoreRatedTaskCards } from '../lib/confidence-card';
+import { restoreTaskVisit } from '../lib/task-visit';
+import { restoreTaskFinishItems } from '../lib/finish-items';
+import { restoreTaskSuggestions } from '../../electron/shared/task-suggestion';
+import { restoreFinishRequest } from '../../electron/shared/finish-request';
 import { restoreReviewDismissed } from '../lib/review-summary';
 import type { PrBabysit } from '../lib/pr-babysit';
 import { parseProjectChecks } from '../../electron/shared/check-settings';
 import { delegationRequest, taskAuthorityInput } from './delegation';
 import { restoreCanvasTaskLinks } from '../lib/canvas-task-links';
+import { parseVoiceSpeed } from '../../electron/shared/voice';
 import { restoreMindMap } from '../graph/model';
 import { produce } from 'solid-js/store';
 import { invoke } from '../lib/ipc';
@@ -25,9 +42,16 @@ import {
 import { store, setStore } from './core';
 import { startRemoteAccess } from './remote';
 import { effectiveAgentId } from './agent-select';
-import { randomPastelColor, sortProjects, syncProjectAgentEnv } from './projects';
+import {
+  delegationPolicy,
+  randomPastelColor,
+  sortProjects,
+  syncProjectAgentEnv,
+  syncProjectWorktreeSettings,
+} from './projects';
 import { sanitizeEnvVars } from '../../electron/shared/env-vars';
 import { markAgentSpawned } from './taskStatus';
+import { isAgentSuspended, SUSPENDED_SIGNAL } from './agent-suspend';
 import {
   clampCoordinatorConcurrentTasks,
   clampIndependentTasksPerCreator,
@@ -38,7 +62,11 @@ import { isFeatureHintId } from '../lib/feature-hints';
 import { isShellLayoutMode } from '../lib/shellLayout';
 import { normalizeReasoningProfile } from '../investigation/profiles';
 import { restoreReasoningWorkspaces } from '../investigation/editing';
-import { isValidSpId } from '../../electron/shared/super-productivity';
+import {
+  isValidSpId,
+  SP_FOCUS_SETTLE_MS,
+  SP_MIN_FOCUS_CHOICES_MS,
+} from '../../electron/shared/super-productivity';
 import { parseAgentTourPayload } from '../../electron/shared/agent-tour';
 import {
   DEFAULT_BRIEF_MODEL,
@@ -77,6 +105,7 @@ function restoredMaxConcurrentTasks(value: unknown): number | undefined {
 }
 import { getLocalDateKey } from '../lib/date';
 import type {
+  AppStore,
   Agent,
   Task,
   PersistedState,
@@ -89,11 +118,13 @@ import type {
 } from './types';
 import type { AgentDef } from '../ipc/types';
 import { inferDockerSource } from '../lib/docker';
+import { dockerSubTaskFields } from './docker-task';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
 import { defaultPresetForTone, isLookPreset } from '../lib/look';
 import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-theme';
 import type { CustomTheme } from '../lib/custom-theme';
 import { syncTerminalCounter } from './terminals';
+import { restoreVisualizations } from './visualizations';
 import { showNotification, NOTIFICATION_ERROR_MS } from './notification';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { canvasTabKey } from '../lib/canvas-tabs';
@@ -177,6 +208,65 @@ function enrichAgentDef(agentDef: AgentDef | null | undefined, availableAgents: 
   }
 }
 
+/** What decides which restored agents wait instead of starting. */
+interface LaunchSuspension {
+  liveAgentIds: Set<string>;
+  shownTaskIds: Set<string>;
+}
+
+/**
+ * With "Resume agents on launch" off, restored agents wait for the user. Null
+ * means every agent starts: the setting is on, or the main process could not
+ * say which agents still have a process. Suspending one of those would give it
+ * a second process on Resume, so not knowing falls back to starting them all.
+ */
+async function launchSuspension(raw: LegacyPersistedState): Promise<LaunchSuspension | null> {
+  if (raw.resumeAgentsOnLaunch !== false) return null;
+  try {
+    const live = await invoke<unknown>(IPC.ListRunningAgentIds);
+    if (!Array.isArray(live)) throw new Error('unexpected reply');
+    return {
+      liveAgentIds: new Set(live.filter((id): id is string => typeof id === 'string')),
+      shownTaskIds: new Set(raw.taskOrder),
+    };
+  } catch (error) {
+    logWarn('persistence', 'Could not list running agents; resuming all of them', {
+      error: errMessage(error),
+    });
+    return null;
+  }
+}
+
+function restoresSuspended(
+  pt: PersistedTask,
+  agentId: string,
+  suspension: LaunchSuspension | null,
+): boolean {
+  if (!suspension) return false;
+  // A child that never spawns stays `exited` for its coordinator, which then
+  // treats it as dead, so both sides of a delegation start as before.
+  if (pt.coordinatorMode || pt.coordinatedBy) return false;
+  // Hidden agent tasks (document workspaces) start when their pane first opens.
+  if (!suspension.shownTaskIds.has(pt.id)) return false;
+  // A process that outlived the renderer is reattached, which starts nothing.
+  return !suspension.liveAgentIds.has(agentId);
+}
+
+/**
+ * The task on screen is the one the user most likely came back for, so its
+ * agents start whatever the setting says. This runs once launch has settled
+ * which task that is: the saved one may be gone, and focus mode then opens another.
+ */
+function startActiveTaskAgents(s: AppStore): string[] {
+  const task = s.activeTaskId ? s.tasks[s.activeTaskId] : undefined;
+  const started = (task?.agentIds ?? []).filter((id) => isAgentSuspended(s.agents[id]));
+  for (const id of started) {
+    s.agents[id].status = 'running';
+    s.agents[id].signal = null;
+  }
+  return started;
+}
+
 function persistedAgentDefs(pt: PersistedTask, availableAgents: AgentDef[]): AgentDef[] {
   const defs =
     pt.agentDefs && pt.agentDefs.length > 0 ? pt.agentDefs : pt.agentDef ? [pt.agentDef] : [];
@@ -196,6 +286,13 @@ function restoredAgentIds(pt: PersistedTask, count: number, used: Set<string>): 
     used.add(id);
     return id;
   });
+}
+
+/** A collapsed coordinated child keeps its pane IDs; see Task.savedAgentIds. */
+function restoredSavedAgentIds(pt: PersistedTask, count: number): string[] | undefined {
+  const ids = pt.agentIds;
+  if (!pt.coordinatedBy || !Array.isArray(ids) || ids.length !== count) return undefined;
+  return ids.every((id) => typeof id === 'string' && id.length > 0) ? [...ids] : undefined;
 }
 
 function restoredPromptedAgentIds(pt: PersistedTask, agentIds: string[]): string[] | undefined {
@@ -294,10 +391,14 @@ function restoredCanvas(pt: PersistedTask): Pick<Task, 'canvasTabs' | 'canvasAct
 
 function restoreSuperProductivityLink(value: unknown): SuperProductivityLink | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { taskId, syncedTitle } = value as Record<string, unknown>;
-  return isValidSpId(taskId) && typeof syncedTitle === 'string'
-    ? { taskId, syncedTitle }
-    : undefined;
+  const { taskId, syncedTitle, groupTaskId, offToday } = value as Record<string, unknown>;
+  if (!isValidSpId(taskId) || typeof syncedTitle !== 'string') return undefined;
+  return {
+    taskId,
+    syncedTitle,
+    ...(isValidSpId(groupTaskId) ? { groupTaskId } : {}),
+    ...(typeof offToday === 'boolean' ? { offToday } : {}),
+  };
 }
 
 function validBranch(value: unknown, exclude?: string): string | undefined {
@@ -313,6 +414,12 @@ function restoredPrBabysit(value: unknown): PrBabysit | undefined {
     ...(typeof lastSentSha === 'string' && lastSentSha ? { lastSentSha } : {}),
     ...(stalled === true ? { stalled } : {}),
   };
+}
+
+function restoredStringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const list = value.filter((item): item is string => typeof item === 'string' && item !== '');
+  return list.length > 0 ? list : undefined;
 }
 
 function isTaskIdea(value: unknown): value is TaskIdea {
@@ -350,7 +457,6 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     id: task.id,
     name: task.name,
     nameIsAutoGenerated: task.nameIsAutoGenerated,
-    nameFromModel: task.nameFromModel || undefined,
     projectId: task.projectId,
     branchName: task.branchName,
     worktreePath: task.worktreePath,
@@ -363,7 +469,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     shellCount: task.shellAgentIds.length,
     agentDef: agentDefs[0] ?? null,
     agentDefs: agentDefs.length > 1 ? agentDefs : undefined,
-    agentIds: task.agentIds.length > 0 ? [...task.agentIds] : undefined,
+    agentIds: task.agentIds.length > 0 ? [...task.agentIds] : task.savedAgentIds,
     agentSessionIds: task.agentSessionIds,
     selectedAgentId: task.selectedAgentId,
     aiTerminalLayout: task.aiTerminalLayout,
@@ -380,17 +486,21 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     dockerMode: task.dockerMode,
     dockerSource: task.dockerSource,
     dockerImage: task.dockerImage,
+    dockerSubTask: task.dockerSubTask,
     githubUrl: task.githubUrl,
     prUrl: task.prUrl,
+    cloudSessionId: task.cloudSessionId,
     superProductivity: task.superProductivity,
     savedInitialPrompt: task.savedInitialPrompt,
     savedSelectedAgentIndex: task.savedSelectedAgentIndex,
     savedAgentSessionIds: task.savedAgentSessionIds,
     savedPromptedAgentIndexes: task.savedPromptedAgentIndexes,
+    worktreeSuspended: task.worktreeSuspended,
     planFileName: task.planFileName,
     canvasTabs: task.canvasTabs,
     canvasActiveTab: task.canvasActiveTab,
     browserUrl: task.browserUrl,
+    portBase: task.portBase,
     canvasTaskLinks: task.canvasTaskLinks,
     mindMap: task.mindMap ?? task.mindMapUnreadable,
     agentTour: task.agentTour?.payload,
@@ -401,9 +511,11 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     snoozedUntil: task.snoozedUntil,
     snoozedUntilCi: task.snoozedUntilCi,
     prBabysit: task.prBabysit,
+    autoBabysatPrs: task.autoBabysatPrs,
     ...(collapsed ? { collapsed: true } : {}),
     delegationParent: task.delegationParent,
     delegationPaused: task.delegationPaused,
+    coordinatorMessagesHeld: task.coordinatorMessagesHeld,
     integrationPolicy: task.integrationPolicy,
     coordinatorMode: task.coordinatorMode,
     autoMergeChildren: task.autoMergeChildren,
@@ -411,20 +523,30 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     propagateSkipPermissions: task.propagateSkipPermissions,
     maxConcurrentTasks: task.maxConcurrentTasks,
     coordinatedBy: task.coordinatedBy,
+    createdByTaskId: task.createdByTaskId,
+    handedToTaskId: task.handedToTaskId,
+    scheduleId: task.scheduleId,
     controlledBy: task.controlledBy,
     mcpConfigPath: task.mcpConfigPath,
+    preambleFileExistedBefore: task.preambleFileExistedBefore,
     completion: task.completion,
     reviewRevision: task.reviewRevision,
     signalDoneReceived: task.signalDoneReceived,
     signalDoneAt: task.signalDoneAt,
     signalDoneConsumed: task.signalDoneConsumed,
+    closeSuggestion: task.closeSuggestion,
     needsReview: task.needsReview,
     verification: task.verification,
     verificationRun: task.verificationRun,
     lastVerifyPass: task.lastVerifyPass,
     evidence: persistedCheckSuite(task.evidence),
-    brief: task.brief,
-    confidence: task.confidence,
+    cards: task.cards,
+    agentPlan: task.agentPlan,
+    planHandoff: task.planHandoff,
+    lastVisit: task.lastVisit,
+    finishItems: task.finishItems,
+    finishRequest: task.finishRequest,
+    taskSuggestions: task.taskSuggestions,
     reviewDismissed: task.reviewDismissed,
     reviewModel: task.reviewModel,
     landingState: task.landingState,
@@ -491,11 +613,17 @@ export async function saveState(): Promise<void> {
     autoTrustFolders: store.autoTrustFolders,
     showPlans: store.showPlans,
     kanbanHideDetails: store.kanbanHideDetails || undefined,
+    docTourCards: store.docTourCards || undefined,
+    agentTourFocus: store.agentTourFocus || undefined,
     modelTaskNames: store.modelTaskNames,
+    autoBabysit: store.autoBabysit || undefined,
     taskNameModel: store.taskNameModel,
-    taskBriefs: store.taskBriefs || undefined,
-    briefBarFields: { ...store.briefBarFields },
     briefModel: store.briefModel,
+    showCards: store.showCards ? undefined : false,
+    cards: persistCardDefinitions(store.cardDefinitions),
+    cardsOfferPending: store.cardsOfferPending || undefined,
+    // Restore adds the Links card when this is missing, so every save after it says it was.
+    linksCardAdded: true,
     reviewGuidance: store.reviewGuidance.trim() || undefined,
     showSidebarTips: store.showSidebarTips,
     showSidebarProgress: store.showSidebarProgress,
@@ -520,9 +648,19 @@ export async function saveState(): Promise<void> {
     // Always stored: a missing value marks an install that predates the tips.
     featureHintsEnabled: store.featureHintsEnabled,
     seenFeatureHints: store.seenFeatureHints.length > 0 ? [...store.seenFeatureHints] : undefined,
+    superProductivityGroupTasks: store.superProductivityGroupTasks || undefined,
+    superProductivityMinFocusMs:
+      store.superProductivityMinFocusMs !== SP_FOCUS_SETTLE_MS
+        ? store.superProductivityMinFocusMs
+        : undefined,
     taskIdeas:
       store.taskIdeas.length > 0 ? store.taskIdeas.map((idea) => ({ ...idea })) : undefined,
     lastIdeaProjectId: store.lastIdeaProjectId ?? undefined,
+    visualizations:
+      store.visualizations.length > 0
+        ? store.visualizations.map((page) => ({ ...page }))
+        : undefined,
+    activeVisualizationId: store.activeVisualizationId ?? undefined,
     focusMode: store.focusMode || undefined,
     boardView: store.boardView || undefined,
     boardSidePanelLeft: store.boardSidePanelLeft || undefined,
@@ -536,6 +674,7 @@ export async function saveState(): Promise<void> {
         ? store.maxIndependentTasksPerCreator
         : undefined,
     shareDockerAgentAuth: store.shareDockerAgentAuth || undefined,
+    consultEnabled: store.consultEnabled || undefined,
     activeCustomThemeId: store.activeCustomThemeId ?? undefined,
     appearanceMode: store.appearanceMode !== 'dark' ? store.appearanceMode : undefined,
     lightThemePreset: store.lightThemePreset,
@@ -543,7 +682,10 @@ export async function saveState(): Promise<void> {
     darkThemePreset: store.darkThemePreset,
     darkThemeCustomId: store.darkThemeCustomId ?? undefined,
     mcpOrchestrationEnabled: store.mcpOrchestrationEnabled,
+    allowCrossProjectReads: store.allowCrossProjectReads || undefined,
     documentWorkspacesEnabled: store.documentWorkspacesEnabled || undefined,
+    voiceToursEnabled: store.voiceToursEnabled || undefined,
+    voiceSpeed: store.voiceSpeed === 1 ? undefined : store.voiceSpeed,
     documentFullWidth: store.documentFullWidth || undefined,
     coordinatorControlHintDismissed: store.coordinatorControlHintDismissed || undefined,
     preferUiMode: store.preferUiMode || undefined,
@@ -553,6 +695,7 @@ export async function saveState(): Promise<void> {
     // Default on: only an explicit opt-out is stored.
     canvasOwnershipBadges: store.canvasOwnershipBadges ? undefined : false,
     finishReview: store.finishReview ? undefined : false,
+    resumeAgentsOnLaunch: store.resumeAgentsOnLaunch ? undefined : false,
     reviewModel: store.reviewModel,
     autoStartRemoteAccess: store.autoStartRemoteAccess || undefined,
   };
@@ -715,11 +858,16 @@ interface LegacyPersistedState {
   autoTrustFolders?: unknown;
   showPlans?: unknown;
   kanbanHideDetails?: unknown;
+  docTourCards?: unknown;
+  agentTourFocus?: unknown;
   modelTaskNames?: unknown;
+  autoBabysit?: unknown;
   taskNameModel?: unknown;
-  taskBriefs?: unknown;
-  briefBarFields?: unknown;
   briefModel?: unknown;
+  showCards?: unknown;
+  cards?: unknown;
+  cardsOfferPending?: unknown;
+  linksCardAdded?: unknown;
   reviewGuidance?: unknown;
   showSidebarTips?: unknown;
   showSidebarProgress?: unknown;
@@ -738,9 +886,13 @@ interface LegacyPersistedState {
   terminals?: unknown;
   keybindingMigrationDismissed?: unknown;
   featureHintsEnabled?: unknown;
+  superProductivityGroupTasks?: unknown;
+  superProductivityMinFocusMs?: unknown;
   seenFeatureHints?: unknown;
   taskIdeas?: unknown;
   lastIdeaProjectId?: unknown;
+  visualizations?: unknown;
+  activeVisualizationId?: unknown;
   focusMode?: unknown;
   boardView?: unknown;
   boardSidePanelLeft?: unknown;
@@ -748,6 +900,7 @@ interface LegacyPersistedState {
   coordinatorNotificationDelayMs?: unknown;
   maxIndependentTasksPerCreator?: unknown;
   shareDockerAgentAuth?: unknown;
+  consultEnabled?: unknown;
   customThemes?: unknown;
   activeCustomThemeId?: unknown;
   appearanceMode?: unknown;
@@ -756,7 +909,11 @@ interface LegacyPersistedState {
   darkThemePreset?: unknown;
   darkThemeCustomId?: unknown;
   mcpOrchestrationEnabled?: unknown;
+  allowCrossProjectReads?: unknown;
   documentWorkspacesEnabled?: unknown;
+  voiceToursEnabled?: unknown;
+  voiceSpeed?: unknown;
+  taskContext?: unknown;
   documentFullWidth?: unknown;
   coordinatorControlHintDismissed?: unknown;
   preferUiMode?: unknown;
@@ -765,8 +922,21 @@ interface LegacyPersistedState {
   defaultPropagateSkipPermissions?: unknown;
   canvasOwnershipBadges?: unknown;
   finishReview?: unknown;
+  resumeAgentsOnLaunch?: unknown;
   reviewModel?: unknown;
   autoStartRemoteAccess?: unknown;
+}
+
+/** An unsent draft stays visible even when the prompt box is turned off. */
+function revealingDraft<T extends { promptDraft?: string }>(
+  restored: T,
+): T & { promptInputRevealed?: true } {
+  return restored.promptDraft?.trim() ? { ...restored, promptInputRevealed: true } : restored;
+}
+
+/** An id saved with a task that the main process checks again: kept only when well formed. */
+function restoredTaskRef(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : undefined;
 }
 
 export async function loadState(): Promise<void> {
@@ -821,15 +991,34 @@ export async function loadState(): Promise<void> {
     p.tasksCollapsed = typeof p.tasksCollapsed === 'boolean' ? p.tasksCollapsed : undefined;
     p.quickEditSource = typeof p.quickEditSource === 'string' ? p.quickEditSource : undefined;
     p.evidenceChecks = parseProjectChecks(p.evidenceChecks);
+    p.schedules = restoreSchedules(p.schedules);
+    p.projectChat = restoreProjectChatSettings(p.projectChat);
+    p.projectChatModels = restoreProjectChatModels(p.projectChatModels);
+    p.projectChatOutbox = restoreProjectChatOutbox(p.projectChatOutbox);
+    p.projectChatReports = restoreStagedReports(p.projectChatReports);
+    // A task closed since is skipped when shown; see projectThreadId.
+    p.projectChatThreadTaskId =
+      typeof p.projectChatThreadTaskId === 'string' ? p.projectChatThreadTaskId : undefined;
     p.agentEnv = sanitizeEnvVars(p.agentEnv);
+    p.worktreeSetupScript = sanitizeWorktreeScript(p.worktreeSetupScript);
+    p.worktreeTeardownScript = sanitizeWorktreeScript(p.worktreeTeardownScript);
+    p.worktreeSuspendScript = sanitizeWorktreeScript(p.worktreeSuspendScript);
+    p.worktreeResumeScript = sanitizeWorktreeScript(p.worktreeResumeScript);
+    p.worktreeIncludes = sanitizeWorktreeIncludes(p.worktreeIncludes);
+    p.runCommands = sanitizeRunCommands(p.runCommands);
     // Background evidence builds and the evidence review model are gone; drop
     // their old settings. Check suggestions use the review model instead.
     delete (p as unknown as Record<string, unknown>).evidenceAutoBuild;
     delete (p as unknown as Record<string, unknown>).evidenceModel;
     p.verifyAutoRun = p.verifyAutoRun === false ? false : undefined;
+    // Removed: merging without a click now needs the user's approval in the chat.
+    delete (p as unknown as Record<string, unknown>).autoMergeOnVerify;
     p.reviewChecks = restoreReviewChecks(p.reviewChecks);
     p.superProductivityProjectId = isValidSpId(p.superProductivityProjectId)
       ? p.superProductivityProjectId
+      : undefined;
+    p.superProductivityGroupTaskId = isValidSpId(p.superProductivityGroupTaskId)
+      ? p.superProductivityGroupTaskId
       : undefined;
     // Migrate defaultDirectMode -> defaultGitIsolation
     const legacy = p as Project & {
@@ -873,30 +1062,46 @@ export async function loadState(): Promise<void> {
     });
     throw error;
   }
+  // Off in the main process until acknowledged, so a failure only keeps cross-project reads off.
+  await delegationRequest({
+    action: 'crossProjectReadSetting',
+    enabled: raw.allowCrossProjectReads === true,
+  }).catch((error: unknown) => console.warn('Could not restore cross-project reads:', error));
 
   // Restore acknowledged authority before store insertion can mount and spawn terminals.
   for (const project of projects) {
     await delegationRequest({
       action: 'projectPolicy',
-      policy: {
-        projectId: project.id,
-        allowPeerAccess: project.allowPeerAccess === true,
-      },
+      policy: delegationPolicy(project),
     }).catch((error: unknown) => console.warn('Could not restore project permissions:', error));
     // Before store insertion too: terminals spawn as soon as their tasks mount.
     await syncProjectAgentEnv(project.id, project.agentEnv);
+    await syncProjectWorktreeSettings(project.id, project);
   }
   const detachedRestores: string[] = [];
   for (const task of Object.values(raw.tasks)) {
     const legacy = task as PersistedTask & { directMode?: boolean };
     task.gitIsolation = legacy.gitIsolation ?? (legacy.directMode ? 'direct' : 'worktree');
-    if (!task.coordinatedBy || raw.tasks[task.coordinatedBy]) continue;
+    if (!task.coordinatedBy) continue;
+    const coordinator = raw.tasks[task.coordinatedBy];
+    if (coordinator) {
+      // Saved before sub-tasks carried their coordinator's container settings.
+      if (task.dockerMode !== true) Object.assign(task, dockerSubTaskFields(coordinator));
+      continue;
+    }
     detachedRestores.push(task.name);
     task.coordinatedBy = undefined;
     task.controlledBy = undefined;
     task.mcpConfigPath = undefined;
     task.integrationPolicy = undefined;
     task.delegationPaused = true;
+  }
+  // Cleaned before registering, as the store restore does: the main process
+  // refuses a malformed creator outright, which would cost the task its tools.
+  for (const task of Object.values(raw.tasks)) {
+    task.createdByTaskId = restoredTaskRef(task.createdByTaskId);
+    task.handedToTaskId = restoredTaskRef(task.handedToTaskId);
+    task.scheduleId = restoredTaskRef(task.scheduleId);
   }
   const authorityErrors = new Map<string, string>();
   const authorityTasks = Object.values(raw.tasks).sort(
@@ -932,6 +1137,7 @@ export async function loadState(): Promise<void> {
     }
   }
 
+  const suspension = await launchSuspension(raw);
   const restoredRunningAgentIds: string[] = [];
   const unreadableMindMaps: string[] = [];
   const usedRestoredAgentIds = new Set<string>();
@@ -997,18 +1203,43 @@ export async function loadState(): Promise<void> {
       s.autoTrustFolders = typeof raw.autoTrustFolders === 'boolean' ? raw.autoTrustFolders : false;
       s.showPlans = typeof raw.showPlans === 'boolean' ? raw.showPlans : true;
       s.kanbanHideDetails = raw.kanbanHideDetails === true;
+      s.docTourCards = raw.docTourCards === true;
+      s.agentTourFocus = raw.agentTourFocus === true;
       s.modelTaskNames = raw.modelTaskNames === true;
+      s.autoBabysit = raw.autoBabysit === true;
       s.taskNameModel = isTaskNameModelId(raw.taskNameModel)
         ? raw.taskNameModel
         : DEFAULT_TASK_NAME_MODEL;
-      s.taskBriefs = raw.taskBriefs === true;
-      s.briefBarFields = restoreBriefBarFields(raw.briefBarFields);
-      // Briefs used to follow the naming model, with Claude upgraded to Sonnet.
+      // The default AI model used to follow the naming model, with Claude upgraded to Sonnet.
       s.briefModel = isBriefModelId(raw.briefModel)
         ? raw.briefModel
         : raw.taskNameModel === 'luna'
           ? 'luna'
           : DEFAULT_BRIEF_MODEL;
+      s.showCards = raw.showCards !== false;
+      // Settings without cards are from before them: the free cards start off, offered once.
+      s.cardDefinitions = Array.isArray(raw.cards)
+        ? restoreCardDefinitions(raw.cards)
+        : defaultCards(false);
+      s.cardsOfferPending = raw.cardsOfferPending === true || !Array.isArray(raw.cards);
+      // Task context, since removed, became the Plan card: whoever had it on gets the card.
+      if (
+        raw.taskContext === true &&
+        !s.cardDefinitions.some((card) => card.id === 'plan') &&
+        s.cardDefinitions.length < CARD_LIMITS.cards
+      )
+        s.cardDefinitions.push(appFactCard('plan', true));
+      // The Links card came later: every install gets it once, on, hidden until it has links.
+      if (
+        raw.linksCardAdded !== true &&
+        // A user's own card named Links holds the id; adding a second would overwrite its values.
+        !s.cardDefinitions.some(
+          (card) =>
+            card.id === 'links' || (card.source.kind === 'app' && card.source.fact === 'links'),
+        ) &&
+        s.cardDefinitions.length < CARD_LIMITS.cards
+      )
+        s.cardDefinitions.push(linksCard());
       // Its predecessor confidencePrompt was an instruction to the task's agent, so it is not carried over.
       s.reviewGuidance =
         typeof raw.reviewGuidance === 'string' ? raw.reviewGuidance.slice(0, 4_000) : '';
@@ -1056,6 +1287,7 @@ export async function loadState(): Promise<void> {
       );
 
       s.shareDockerAgentAuth = raw.shareDockerAgentAuth === true;
+      s.consultEnabled = raw.consultEnabled === true;
 
       if (typeof raw.activeCustomThemeId === 'string') {
         s.activeCustomThemeId = raw.activeCustomThemeId;
@@ -1102,7 +1334,10 @@ export async function loadState(): Promise<void> {
       }
 
       s.mcpOrchestrationEnabled = raw.mcpOrchestrationEnabled !== false;
+      s.allowCrossProjectReads = raw.allowCrossProjectReads === true;
       s.documentWorkspacesEnabled = raw.documentWorkspacesEnabled === true;
+      s.voiceToursEnabled = raw.voiceToursEnabled === true;
+      s.voiceSpeed = parseVoiceSpeed(raw.voiceSpeed);
       s.documentFullWidth = raw.documentFullWidth === true;
 
       s.coordinatorControlHintDismissed = raw.coordinatorControlHintDismissed === true;
@@ -1113,6 +1348,7 @@ export async function loadState(): Promise<void> {
       s.defaultPropagateSkipPermissions = raw.defaultPropagateSkipPermissions === true;
       s.canvasOwnershipBadges = raw.canvasOwnershipBadges !== false;
       s.finishReview = raw.finishReview !== false;
+      s.resumeAgentsOnLaunch = raw.resumeAgentsOnLaunch !== false;
       s.reviewModel = restoreReviewModel(raw.reviewModel);
 
       s.autoStartRemoteAccess = raw.autoStartRemoteAccess === true;
@@ -1166,9 +1402,18 @@ export async function loadState(): Promise<void> {
       s.seenFeatureHints = Array.isArray(raw.seenFeatureHints)
         ? raw.seenFeatureHints.filter(isFeatureHintId)
         : [];
+      s.superProductivityGroupTasks = raw.superProductivityGroupTasks === true;
+      const rawMinFocus = raw.superProductivityMinFocusMs;
+      s.superProductivityMinFocusMs =
+        typeof rawMinFocus === 'number' && SP_MIN_FOCUS_CHOICES_MS.includes(rawMinFocus)
+          ? rawMinFocus
+          : SP_FOCUS_SETTLE_MS;
       s.taskIdeas = restoreTaskIdeas(raw.taskIdeas);
       s.lastIdeaProjectId =
         typeof raw.lastIdeaProjectId === 'string' ? raw.lastIdeaProjectId : null;
+      s.visualizations = restoreVisualizations(raw.visualizations);
+      s.activeVisualizationId =
+        typeof raw.activeVisualizationId === 'string' ? raw.activeVisualizationId : null;
 
       // Make custom agents findable during task restoration
       for (const ca of s.customAgents) {
@@ -1200,7 +1445,6 @@ export async function loadState(): Promise<void> {
               : pt.nameIsAutoGenerated === false
                 ? false
                 : undefined,
-          nameFromModel: pt.nameFromModel === true || undefined,
           projectId: pt.projectId ?? '',
           branchName: pt.branchName,
           worktreePath: hiddenTaskIds.includes(taskId)
@@ -1224,13 +1468,21 @@ export async function loadState(): Promise<void> {
           snoozedUntil: restoredSnoozedUntil(pt.snoozedUntil),
           snoozedUntilCi: pt.snoozedUntilCi === true ? true : undefined,
           prBabysit: restoredPrBabysit(pt.prBabysit),
+          autoBabysatPrs: restoredStringList(pt.autoBabysatPrs),
           notes: pt.notes,
-          promptDraft: typeof pt.promptDraft === 'string' ? pt.promptDraft : undefined,
+          ...revealingDraft(
+            restoredQueuedPrompt({
+              initialPrompt: pt.initialPrompt,
+              promptDraft: pt.promptDraft,
+              planHandoff: restorePlanHandoff(pt.planHandoff),
+              firstPaneSessionId: restoredAgentSessionIds(pt, agentIds)?.[agentIds[0]],
+            }),
+          ),
           browserUrl: typeof pt.browserUrl === 'string' ? pt.browserUrl : undefined,
+          portBase: isPortBase(pt.portBase) ? pt.portBase : undefined,
           lastPrompt: pt.lastPrompt,
           promptHistory: restoredPromptHistory(pt.promptHistory),
           promptedAgentIds: restoredPromptedAgentIds(pt, agentIds),
-          initialPrompt: typeof pt.initialPrompt === 'string' ? pt.initialPrompt : undefined,
           gitIsolation: legacy.gitIsolation ?? (legacy.directMode ? 'direct' : 'worktree'),
           baseBranch: legacy.baseBranch || undefined,
           externalWorktree: pt.externalWorktree,
@@ -1242,8 +1494,10 @@ export async function loadState(): Promise<void> {
                 inferDockerSource(typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined))
               : undefined,
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
+          dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
           prUrl: pt.prUrl,
+          cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
           savedInitialPrompt: pt.savedInitialPrompt,
           savedSelectedAgentIndex: validAgentIndex(pt.savedSelectedAgentIndex),
@@ -1259,6 +1513,7 @@ export async function loadState(): Promise<void> {
           branchOfferDismissed: validBranch(pt.branchOfferDismissed),
           delegationParent: pt.delegationParent === true,
           delegationPaused: pt.delegationPaused === true,
+          coordinatorMessagesHeld: pt.coordinatorMessagesHeld === true,
           integrationPolicy:
             pt.integrationPolicy === 'review'
               ? 'review'
@@ -1271,6 +1526,9 @@ export async function loadState(): Promise<void> {
           propagateSkipPermissions: pt.propagateSkipPermissions,
           maxConcurrentTasks: restoredMaxConcurrentTasks(pt.maxConcurrentTasks),
           coordinatedBy: pt.coordinatedBy,
+          createdByTaskId: restoredTaskRef(pt.createdByTaskId),
+          handedToTaskId: restoredTaskRef(pt.handedToTaskId),
+          scheduleId: restoredTaskRef(pt.scheduleId),
           controlledBy:
             pt.controlledBy ?? (pt.coordinatorMode || pt.coordinatedBy ? 'coordinator' : undefined),
           // Defer TerminalView spawn until StartMCPServer/hydrateTask complete —
@@ -1278,6 +1536,8 @@ export async function loadState(): Promise<void> {
           mcpStartupStatus:
             pt.coordinatorMode || pt.coordinatedBy ? ('pending' as const) : undefined,
           mcpConfigPath: pt.mcpConfigPath,
+          // Without it, cleanup deletes an instruction file that was empty before the rules went in.
+          preambleFileExistedBefore: pt.preambleFileExistedBefore === true || undefined,
           completion: parseCompletionRecord(pt.completion),
           reviewRevision:
             Number.isSafeInteger(pt.reviewRevision) && (pt.reviewRevision ?? -1) >= 0
@@ -1286,13 +1546,19 @@ export async function loadState(): Promise<void> {
           signalDoneReceived: pt.signalDoneReceived,
           signalDoneAt: pt.signalDoneAt,
           signalDoneConsumed: pt.signalDoneConsumed,
+          closeSuggestion: parseCloseSuggestion(pt.closeSuggestion),
           needsReview: pt.needsReview,
           verification: pt.verification,
           verificationRun: restoredVerificationRun(pt.verificationRun),
           lastVerifyPass: restoredVerifyPass(pt.lastVerifyPass),
+          lastVisit: restoreTaskVisit(pt.lastVisit),
           evidence: restoredCheckSuite(pt.evidence),
-          brief: restoreTaskBriefRecord(pt.brief),
-          confidence: restoreTaskConfidence(pt.confidence),
+          cards: restoreRatedTaskCards(pt.cards, pt.confidence),
+          agentPlan: restoreTaskAgentPlan(pt.agentPlan),
+          planHandoff: restorePlanHandoff(pt.planHandoff),
+          finishItems: restoreTaskFinishItems(pt.finishItems),
+          finishRequest: restoreFinishRequest(pt.finishRequest),
+          taskSuggestions: restoreTaskSuggestions(pt.taskSuggestions),
           reviewDismissed: restoreReviewDismissed(pt.reviewDismissed),
           reviewModel:
             pt.reviewModel === undefined ? undefined : restoreReviewModel(pt.reviewModel),
@@ -1308,14 +1574,15 @@ export async function loadState(): Promise<void> {
         for (let i = 0; i < agentDefs.length; i++) {
           const agentId = agentIds[i];
           const agentDef = agentDefs[i];
+          const suspended = restoresSuspended(pt, agentId, suspension);
           const agent: Agent = {
             id: agentId,
             taskId,
             def: agentDef,
             resumed: true,
-            status: 'running',
+            status: suspended ? 'exited' : 'running',
             exitCode: null,
-            signal: null,
+            signal: suspended ? SUSPENDED_SIGNAL : null,
             lastOutput: [],
             generation: 0,
             spawnDelayMs:
@@ -1323,7 +1590,7 @@ export async function loadState(): Promise<void> {
             attachExisting: true,
           };
           s.agents[agentId] = agent;
-          restoredRunningAgentIds.push(agentId);
+          if (!suspended) restoredRunningAgentIds.push(agentId);
         }
       }
 
@@ -1357,7 +1624,6 @@ export async function loadState(): Promise<void> {
               : pt.nameIsAutoGenerated === false
                 ? false
                 : undefined,
-          nameFromModel: pt.nameFromModel === true || undefined,
           projectId: pt.projectId ?? '',
           branchName: pt.branchName,
           worktreePath: pt.worktreePath,
@@ -1376,12 +1642,20 @@ export async function loadState(): Promise<void> {
             typeof pt.claudeChatSessionId === 'string' ? pt.claudeChatSessionId : undefined,
           shellAgentIds: [],
           notes: pt.notes,
-          promptDraft: typeof pt.promptDraft === 'string' ? pt.promptDraft : undefined,
+          // Collapsed tasks have no pane, so a queued plan is never kept.
+          ...revealingDraft(
+            restoredQueuedPrompt({
+              initialPrompt: pt.initialPrompt,
+              promptDraft: pt.promptDraft,
+              planHandoff: restorePlanHandoff(pt.planHandoff),
+              firstPaneSessionId: undefined,
+            }),
+          ),
           browserUrl: typeof pt.browserUrl === 'string' ? pt.browserUrl : undefined,
+          portBase: isPortBase(pt.portBase) ? pt.portBase : undefined,
           lastPrompt: pt.lastPrompt,
           promptHistory: restoredPromptHistory(pt.promptHistory),
           promptedAgentIds: restoredPromptedAgentIds(pt, []),
-          initialPrompt: typeof pt.initialPrompt === 'string' ? pt.initialPrompt : undefined,
           gitIsolation:
             legacyCollapsed.gitIsolation ?? (legacyCollapsed.directMode ? 'direct' : 'worktree'),
           baseBranch: legacyCollapsed.baseBranch || undefined,
@@ -1394,12 +1668,15 @@ export async function loadState(): Promise<void> {
                 inferDockerSource(typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined))
               : undefined,
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
+          dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
           prUrl: pt.prUrl,
+          cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
           savedInitialPrompt: pt.savedInitialPrompt,
           savedSelectedAgentIndex: validAgentIndex(pt.savedSelectedAgentIndex),
           savedPromptedAgentIndexes: validPromptedAgentIndexes(pt.savedPromptedAgentIndexes),
+          worktreeSuspended: pt.worktreeSuspended === true || undefined,
           planFileName: pt.planFileName,
           ...restoredCanvas(pt),
           ...restoreTaskMindMap(pt, unreadableMindMaps),
@@ -1411,16 +1688,21 @@ export async function loadState(): Promise<void> {
           branchOfferDismissed: validBranch(pt.branchOfferDismissed),
           collapsed: true,
           snoozedUntil: restoredSnoozedUntil(pt.snoozedUntil),
+          // A collapsed task keeps its PR: babysitting picks up where it left off.
+          prBabysit: restoredPrBabysit(pt.prBabysit),
+          autoBabysatPrs: restoredStringList(pt.autoBabysatPrs),
           savedAgentSessionIds: Array.isArray(pt.savedAgentSessionIds)
             ? agentDefs.map((_, index) => {
                 const id = pt.savedAgentSessionIds?.[index];
                 return isSessionId(id) ? id : null;
               })
             : undefined,
+          savedAgentIds: restoredSavedAgentIds(pt, agentDefs.length),
           savedAgentDef: agentDefs[0],
           savedAgentDefs: agentDefs.length > 0 ? agentDefs : undefined,
           delegationParent: pt.delegationParent === true,
           delegationPaused: pt.delegationPaused === true,
+          coordinatorMessagesHeld: pt.coordinatorMessagesHeld === true,
           integrationPolicy:
             pt.integrationPolicy === 'review'
               ? 'review'
@@ -1433,11 +1715,16 @@ export async function loadState(): Promise<void> {
           propagateSkipPermissions: pt.propagateSkipPermissions,
           maxConcurrentTasks: restoredMaxConcurrentTasks(pt.maxConcurrentTasks),
           coordinatedBy: pt.coordinatedBy,
+          createdByTaskId: restoredTaskRef(pt.createdByTaskId),
+          handedToTaskId: restoredTaskRef(pt.handedToTaskId),
+          scheduleId: restoredTaskRef(pt.scheduleId),
           controlledBy:
             pt.controlledBy ?? (pt.coordinatorMode || pt.coordinatedBy ? 'coordinator' : undefined),
           mcpStartupStatus:
             pt.coordinatorMode || pt.coordinatedBy ? ('pending' as const) : undefined,
           mcpConfigPath: pt.mcpConfigPath,
+          // Without it, cleanup deletes an instruction file that was empty before the rules went in.
+          preambleFileExistedBefore: pt.preambleFileExistedBefore === true || undefined,
           completion: parseCompletionRecord(pt.completion),
           reviewRevision:
             Number.isSafeInteger(pt.reviewRevision) && (pt.reviewRevision ?? -1) >= 0
@@ -1446,13 +1733,19 @@ export async function loadState(): Promise<void> {
           signalDoneReceived: pt.signalDoneReceived,
           signalDoneAt: pt.signalDoneAt,
           signalDoneConsumed: pt.signalDoneConsumed,
+          closeSuggestion: parseCloseSuggestion(pt.closeSuggestion),
           needsReview: pt.needsReview,
           verification: pt.verification,
           verificationRun: restoredVerificationRun(pt.verificationRun),
           lastVerifyPass: restoredVerifyPass(pt.lastVerifyPass),
+          lastVisit: restoreTaskVisit(pt.lastVisit),
           evidence: restoredCheckSuite(pt.evidence),
-          brief: restoreTaskBriefRecord(pt.brief),
-          confidence: restoreTaskConfidence(pt.confidence),
+          cards: restoreRatedTaskCards(pt.cards, pt.confidence),
+          agentPlan: restoreTaskAgentPlan(pt.agentPlan),
+          planHandoff: restorePlanHandoff(pt.planHandoff),
+          finishItems: restoreTaskFinishItems(pt.finishItems),
+          finishRequest: restoreFinishRequest(pt.finishRequest),
+          taskSuggestions: restoreTaskSuggestions(pt.taskSuggestions),
           reviewDismissed: restoreReviewDismissed(pt.reviewDismissed),
           reviewModel:
             pt.reviewModel === undefined ? undefined : restoreReviewModel(pt.reviewModel),
@@ -1481,6 +1774,8 @@ export async function loadState(): Promise<void> {
         s.activeTaskId = s.taskOrder[0] ?? null;
         if (s.activeTaskId === null) s.focusMode = false;
       }
+
+      restoredRunningAgentIds.push(...startActiveTaskAgents(s));
 
       // Set activeAgentId from the active task
       if (s.activeTaskId && s.tasks[s.activeTaskId]) {

@@ -1,4 +1,4 @@
-import { createStore } from 'solid-js/store';
+import { createStore, unwrap } from 'solid-js/store';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import type {
@@ -27,7 +27,7 @@ const [state, setState] = createStore<ArenaStore>({
   history: [],
   battle: [],
   selectedHistoryMatch: null,
-  battleSaved: false,
+  savedMatchId: null,
 });
 
 /** Read-only access to the arena store */
@@ -83,6 +83,13 @@ export function startBattle(competitors: BattleCompetitor[]): void {
   setState('phase', 'countdown');
 }
 
+/** Ends the countdown. Every competitor's clock starts now, as their agents launch. */
+export function beginBattle(): void {
+  const now = Date.now();
+  setState('battle', {}, 'startTime', now);
+  setState('phase', 'battle');
+}
+
 export function markBattleCompetitorExited(agentId: string, exitCode: number | null): void {
   setState(
     'battle',
@@ -114,15 +121,15 @@ export function markBranchMerged(competitorId: string): void {
 
 // --- Battle saved ---
 
-export function setBattleSaved(saved: boolean): void {
-  setState('battleSaved', saved);
+export function markBattleSaved(matchId: string): void {
+  setState('savedMatchId', matchId);
 }
 
 // --- Worktree cleanup ---
 
 export async function cleanupBattleWorktrees(): Promise<void> {
   if (!state.cwd) return;
-  if (state.battleSaved) return; // Preserved for history viewing
+  if (state.savedMatchId) return; // Preserved for history viewing
   for (const c of state.battle) {
     // Skip already-merged competitors — mergeTask with cleanup:true already removed the worktree/branch
     if (c.branchName && !c.merged) {
@@ -162,7 +169,20 @@ export function loadHistory(history: ArenaMatch[]): void {
   setState('history', history);
 }
 
+/**
+ * What a look at a past match replaces: the setup on the config screen, or a
+ * battle that has just finished. Going back to the history puts it back.
+ */
+let coveredByHistoryView: Pick<ArenaStore, 'battle' | 'cwd' | 'prompt' | 'savedMatchId'> | null =
+  null;
+
 export function loadBattleFromHistory(match: ArenaMatch): void {
+  coveredByHistoryView ??= {
+    battle: unwrap(state.battle),
+    cwd: state.cwd,
+    prompt: state.prompt,
+    savedMatchId: state.savedMatchId,
+  };
   // Use startTime=0 and endTime=duration so (endTime - startTime) yields the
   // correct duration for display and sorting in ResultsScreen.
   const battle: BattleCompetitor[] = match.competitors.map((c, i) => ({
@@ -183,13 +203,18 @@ export function loadBattleFromHistory(match: ArenaMatch): void {
   setState('cwd', match.cwd ?? '');
   setState('prompt', match.prompt);
   setState('selectedHistoryMatch', match);
-  setState('battleSaved', true);
+  setState('savedMatchId', match.id);
   setState('phase', 'results');
 }
 
 export function returnToHistory(): void {
+  const covered = coveredByHistoryView;
+  coveredByHistoryView = null;
   setState('selectedHistoryMatch', null);
-  setState('battle', []);
+  setState('battle', covered?.battle ?? []);
+  setState('cwd', covered?.cwd ?? '');
+  setState('prompt', covered?.prompt ?? '');
+  setState('savedMatchId', covered?.savedMatchId ?? null);
   setState('phase', 'history');
 }
 
@@ -257,7 +282,10 @@ async function killRunningBattleAgents(): Promise<void> {
 export async function resetForNewMatch(): Promise<void> {
   await killRunningBattleAgents();
   await cleanupBattleWorktrees();
-  setState('battleSaved', false);
+  // Closing the arena on a past match lands here, and what that look covered is
+  // gone now: a later look must not bring it back over a newer battle.
+  coveredByHistoryView = null;
+  setState('savedMatchId', null);
   setState('phase', 'config');
   setState('battle', []);
   setState('competitors', [makeEmptyCompetitor(), makeEmptyCompetitor()]);
@@ -269,7 +297,8 @@ export async function resetForNewMatch(): Promise<void> {
 export async function resetForRematch(): Promise<void> {
   await killRunningBattleAgents();
   await cleanupBattleWorktrees();
-  setState('battleSaved', false);
+  coveredByHistoryView = null;
+  setState('savedMatchId', null);
   setState('phase', 'config');
   setState('battle', []);
   setState('selectedHistoryMatch', null);

@@ -1,15 +1,10 @@
 import './Delegation.css';
 import { For, Show, createMemo, createSignal, createUniqueId, onMount } from 'solid-js';
-import {
-  store,
-  activateTaskFromPointer,
-  getTaskDotStatus,
-  uncollapseTask,
-  showNotification,
-} from '../store/store';
-import { getCoordinatorChildren } from '../store/sidebar-order';
+import { store, getTaskDotStatus, showNotification } from '../store/store';
+import { agentThreads, openThread } from '../store/agent-threads';
 import { getChildAttentionSummary } from '../store/sidebar-attention';
 import { invoke } from '../lib/ipc';
+import { errMessage } from '../lib/log';
 import { IPC } from '../../electron/ipc/channels';
 import { StatusDot, getDotTooltip } from './StatusDot';
 import { getTaskAttentionState } from '../store/taskStatus';
@@ -19,7 +14,10 @@ import { Dialog } from './Dialog';
 import { ChevronDownIcon, ChevronRightIcon, CloseIcon, StopIcon, SyncIcon } from './icons';
 
 interface SubTaskStripProps {
+  /** Its threads are listed: see isThreadOf. */
   coordinatorTaskId: string;
+  /** Names the list; Project chat's tasks are not its subtasks. */
+  label?: string;
 }
 
 interface MCPLogEntry {
@@ -31,14 +29,20 @@ interface MCPLogEntry {
 function MCPLogModal(props: { onClose: () => void }) {
   const [logs, setLogs] = createSignal<MCPLogEntry[]>([]);
   const [loading, setLoading] = createSignal(true);
+  const [loadError, setLoadError] = createSignal('');
   const titleId = createUniqueId();
 
-  onMount(() => {
-    void invoke<MCPLogEntry[]>(IPC.GetMCPLogs).then((entries) => {
-      setLogs(entries);
-      setLoading(false);
-    });
-  });
+  // A failed read must end the loading state, or the modal says Loading… for good.
+  function loadLogs(): void {
+    setLoading(true);
+    setLoadError('');
+    invoke<MCPLogEntry[]>(IPC.GetMCPLogs)
+      .then(setLogs)
+      .catch((err: unknown) => setLoadError(errMessage(err)))
+      .finally(() => setLoading(false));
+  }
+
+  onMount(loadLogs);
 
   return (
     <Dialog
@@ -84,8 +88,13 @@ function MCPLogModal(props: { onClose: () => void }) {
         }}
       >
         <Show when={!loading()} fallback={<span style={{ color: theme.fgSubtle }}>Loading…</span>}>
+          <Show when={loadError()}>
+            <div role="alert" style={{ color: theme.error, 'margin-bottom': '6px' }}>
+              Could not load MCP logs: {loadError()}
+            </div>
+          </Show>
           <Show
-            when={logs().length > 0}
+            when={logs().length > 0 || loadError()}
             fallback={<span style={{ color: theme.fgSubtle }}>No MCP log entries yet.</span>}
           >
             <For each={logs()}>
@@ -123,13 +132,7 @@ function MCPLogModal(props: { onClose: () => void }) {
             'border-radius': 'var(--radius-xs)',
             padding: '1px 6px',
           }}
-          onClick={() => {
-            setLoading(true);
-            void invoke<MCPLogEntry[]>(IPC.GetMCPLogs).then((entries) => {
-              setLogs(entries);
-              setLoading(false);
-            });
-          }}
+          onClick={loadLogs}
         >
           <SyncIcon size={12} />
           Refresh
@@ -143,15 +146,13 @@ export function SubTaskStrip(props: SubTaskStripProps) {
   const [showLogs, setShowLogs] = createSignal(false);
   const summary = createMemo(() => getChildAttentionSummary(props.coordinatorTaskId));
 
-  const subTasks = createMemo(() => {
-    const { active, collapsed } = getCoordinatorChildren(props.coordinatorTaskId);
-    return [...active, ...collapsed].map((id) => store.tasks[id]).filter(Boolean);
-  });
+  // Archived (collapsed) children live in the sidebar's archived group, not here.
+  const subTasks = createMemo(() => agentThreads(props.coordinatorTaskId));
 
   // `urgent` tones get a tinted chip; plain merged work stays neutral.
   const taskTone = (
     task: (typeof store.tasks)[string],
-  ): { color: string; label: string; urgent: boolean } | null => {
+  ): { color: string; label: string; urgent: boolean; detail?: string } | null => {
     if (task.landingState === 'landed_pending_review') {
       return { color: theme.warning, label: 'Merged · review pending', urgent: true };
     }
@@ -174,6 +175,14 @@ export function SubTaskStrip(props: SubTaskStripProps) {
     if (task.landingState === 'landing_failed') {
       return { color: theme.error, label: 'Merge failed', urgent: true };
     }
+    // Not urgent: nothing is lost by leaving it open until the user gets to it.
+    if (task.closeSuggestion)
+      return {
+        color: theme.fgSubtle,
+        label: 'Close suggested',
+        urgent: false,
+        detail: task.closeSuggestion.reason,
+      };
     if (task.signalDoneReceived)
       return {
         color: theme.warning,
@@ -212,7 +221,7 @@ export function SubTaskStrip(props: SubTaskStripProps) {
                 <Show when={expanded()} fallback={<ChevronRightIcon size={12} />}>
                   <ChevronDownIcon size={12} />
                 </Show>
-                Subtasks ({subTasks().length})
+                {props.label ?? 'Subtasks'} ({subTasks().length})
               </button>
             </Show>
             <Show when={summary()}>
@@ -238,14 +247,12 @@ export function SubTaskStrip(props: SubTaskStripProps) {
                     <li class="subtask-strip-item">
                       <button
                         class="subtask-chip"
+                        data-keeps-task-in-background
                         onClick={(e) => {
                           e.stopPropagation();
-                          if (task.collapsed) {
-                            uncollapseTask(task.id);
-                          }
-                          activateTaskFromPointer(task.id);
+                          openThread(task.id);
                         }}
-                        title={`${task.collapsed ? 'Resume and open: ' : ''}${task.name} — ${tone()?.label ?? getDotTooltip(getTaskDotStatus(task.id), getTaskAttentionState(task.id), task.id)}`}
+                        title={`${task.name} — ${tone()?.label ?? getDotTooltip(getTaskDotStatus(task.id), getTaskAttentionState(task.id), task.id)}${tone()?.detail ? `: ${tone()?.detail}` : ''}`}
                         data-urgent={tone()?.urgent ? '' : undefined}
                         style={{ '--tone': tone()?.color, 'font-size': sf(11) }}
                       >
@@ -266,10 +273,7 @@ export function SubTaskStrip(props: SubTaskStripProps) {
                             </span>
                           )}
                         </Show>
-                        <span class="subtask-name">
-                          {task.collapsed ? 'Resume: ' : ''}
-                          {task.name}
-                        </span>
+                        <span class="subtask-name">{task.name}</span>
                         <span
                           class="subtask-status"
                           style={{ color: tone()?.color ?? theme.fgSubtle }}

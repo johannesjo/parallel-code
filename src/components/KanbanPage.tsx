@@ -12,7 +12,7 @@ import {
   onMount,
   untrack,
 } from 'solid-js';
-import { createAgentPaneState, GitHubAgentPane, type AgentPaneState } from './GitHubAgentPane';
+import type { AgentPaneState } from './GitHubAgentPane';
 import { GitHubItemPicker } from './GitHubItemPicker';
 import { KanbanCardEditor, KanbanCardView, cardState, type EditorDraft } from './KanbanCard';
 import { KanbanMapView } from './KanbanMapView';
@@ -32,6 +32,7 @@ import {
 import { useCardMotion } from './task-board-motion';
 import { boardQuery, setBoardQuery } from './BoardSearch';
 import { MoreMenu } from './chat/MoreMenu';
+import { ProjectChatPane } from './ProjectChatHost';
 import { ResizablePanel, type PanelChild } from './ResizablePanel';
 import {
   ChevronDownIcon,
@@ -45,7 +46,10 @@ import {
 import { kanbanAgentTaskId } from '../documents/task-id';
 import { store } from '../store/core';
 import { registerFocusFn, triggerFocus, unregisterFocusFn } from '../store/focused-panel';
-import { boardSidePanelOpen, closeBoardSidePanel } from '../store/project-pages';
+import { closeBoardSidePanel } from '../store/project-pages';
+import { projectChatOpenOnPlan, setProjectChatClosed } from '../store/project-chat';
+import { projectChatWaitingCount } from '../store/project-chat-send';
+import { shortcutHint } from '../store/keybindings';
 import {
   prefillKanbanClusterPrompt,
   prefillKanbanPlanPrompt,
@@ -86,6 +90,7 @@ import {
 import { openFileInEditor } from '../lib/shell';
 import { isMac } from '../lib/platform';
 import { errMessage } from '../lib/log';
+import { isWindowVisible } from '../lib/windowVisibility';
 import type { Project } from '../store/types';
 import './github-issues.css';
 import './kanban.css';
@@ -108,6 +113,8 @@ interface BoardSession {
   /** Only the cards whose task needs input or failed. */
   needsYou: boolean;
   scrollLeft: number;
+  /** Stacked columns (a narrow plan) scroll down instead of sideways. */
+  scrollTop: number;
   /** Columns or the mind map drawn from them. */
   view: 'board' | 'map';
   /** Branches the user folded or unfolded in the map, by node ID. */
@@ -123,6 +130,7 @@ function boardSession(projectId: string): BoardSession {
       query: '',
       needsYou: false,
       scrollLeft: 0,
+      scrollTop: 0,
       view: 'board',
       mapFolds: {},
       mapGrouping: 'column',
@@ -143,8 +151,11 @@ export function KanbanPage() {
 
 function KanbanLayout(props: { project: Project }) {
   const projectId = untrack(() => props.project.id);
-  const agentTaskId = kanbanAgentTaskId(projectId);
-  const pane = createAgentPaneState(projectId, agentTaskId);
+  // Project chat first: open unless the user closed it here, which the project keeps.
+  const pane: AgentPaneState = {
+    open: () => projectChatOpenOnPlan(projectId),
+    setOpen: (open) => setProjectChatClosed(projectId, !open),
+  };
   const [overlaid, setOverlaid] = createSignal(false);
   let shell: HTMLDivElement | undefined;
   onMount(() => {
@@ -155,13 +166,9 @@ function KanbanLayout(props: { project: Project }) {
     observer.observe(shell);
     onCleanup(() => observer.disconnect());
   });
+  // Project chat and a task or draft beside the board take turns in one place;
+  // projectChatOpenOnPlan yields to the side panel without recording a close.
   const covered = () => overlaid() && pane.open();
-  // The planner and a task or draft beside the board take turns in one place.
-  createEffect(
-    on(boardSidePanelOpen, (open) => {
-      if (open) pane.setOpen(false);
-    }),
-  );
   function onKeyDown(e: KeyboardEvent) {
     if (e.key !== 'Escape' || e.defaultPrevented || !covered()) return;
     if ((e.target as HTMLElement).closest('.xterm, input, textarea, [contenteditable]')) return;
@@ -178,14 +185,12 @@ function KanbanLayout(props: { project: Project }) {
     id: 'agent',
     minSize: 280,
     defaultSize: 420,
-    resizeLabel: 'Resize planning agent pane',
+    resizeLabel: 'Resize Project chat pane',
     content: () => (
-      <GitHubAgentPane
+      <ProjectChatPane
         project={props.project}
         agentPane={pane}
-        taskId={agentTaskId}
-        label="Planning agent"
-        hint="Works in the project checkout and edits KANBAN.md directly; the board follows. Ask it to break a goal into cards."
+        hint="Works in the project checkout: plans cards in KANBAN.md, starts tasks and checks on them."
       />
     ),
   };
@@ -319,6 +324,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
   );
   const [showHelp, setShowHelp] = createSignal(false);
   const [showPicker, setShowPicker] = createSignal(false);
+  const chatWaiting = () => projectChatWaitingCount(projectId);
   const [announcement, setAnnouncement] = createSignal('');
   const board = createMemo(() => {
     const value = text();
@@ -346,6 +352,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
       query: query(),
       needsYou: needsYou(),
       scrollLeft: columnsRef?.scrollLeft ?? session.scrollLeft,
+      scrollTop: columnsRef?.scrollTop ?? session.scrollTop,
       view: view(),
       mapFolds: mapFolds(),
       mapGrouping: mapGrouping(),
@@ -441,9 +448,11 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
     // Take focus so the shortcuts work at once, unless the user is typing elsewhere.
     if (!isTypingTarget(document.activeElement)) section?.focus({ preventScroll: true });
     void reload().then(() => {
-      if (columnsRef) columnsRef.scrollLeft = session.scrollLeft;
+      restoreLanesScroll();
     });
     const timer = setInterval(() => {
+      // Hidden, nobody sees the board; the next tick after showing catches up.
+      if (!isWindowVisible()) return;
       if (writing || editing() || dragging() || renaming() !== null || adding() !== null) return;
       void reload();
     }, POLL_MS);
@@ -708,17 +717,24 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
 
   // --- Board or map ---
 
+  function restoreLanesScroll(): void {
+    if (!columnsRef) return;
+    columnsRef.scrollLeft = session.scrollLeft;
+    columnsRef.scrollTop = session.scrollTop;
+  }
+
   function showView(next: 'board' | 'map', restoreScroll = true): void {
     if (next === view()) return;
     // The lanes unmount in the map; keep their scroll for the way back.
     if (next === 'map' && columnsRef) {
       session.scrollLeft = columnsRef.scrollLeft;
+      session.scrollTop = columnsRef.scrollTop;
       columnsRef = undefined;
     }
     setView(next);
     if (next === 'board' && restoreScroll) {
       queueMicrotask(() => {
-        if (columnsRef) columnsRef.scrollLeft = session.scrollLeft;
+        restoreLanesScroll();
       });
     }
   }
@@ -1017,16 +1033,17 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
     return types.includes(CARD_DRAG_TYPE) || types.includes(COLUMN_DRAG_TYPE);
   }
 
-  function openPlanner(prefill: (project: Project) => unknown = prefillKanbanPlanPrompt): void {
+  /** Shows Project chat, optionally with a prompt prefilled for the user to edit and send. */
+  function openPlanner(prefill?: (project: Project) => unknown): void {
     // Closing a draft discards what was typed in it, so it keeps its place.
     if (store.boardView && store.showNewTaskPanel) {
-      showNotification('Create or close the new task first; the planner opens in its place');
+      showNotification('Create or close the new task first; Project chat opens in its place');
       return;
     }
     batch(() => {
       closeBoardSidePanel();
       props.agentPane.setOpen(true);
-      prefill(props.project);
+      prefill?.(props.project);
     });
     queueMicrotask(() => triggerFocus(`${kanbanAgentTaskId(projectId)}:prompt`));
   }
@@ -1133,13 +1150,21 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
           <button
             type="button"
             aria-pressed={props.agentPane.open()}
-            title="Plan with an agent that edits KANBAN.md; the board follows"
+            title={`Show or hide Project chat: the project's agent, which plans in KANBAN.md, starts tasks and follows up on them${shortcutHint('app.toggle-project-chat')}`}
             onClick={() =>
               props.agentPane.open() ? props.agentPane.setOpen(false) : openPlanner()
             }
           >
-            <SparkleIcon /> Plan with agent
+            <SparkleIcon /> Project chat
           </button>
+          {/* Reserved slot, hidden at zero: what waits comes and goes without moving the row. */}
+          <small
+            class="kanban-chat-waiting"
+            style={{ visibility: chatWaiting() ? 'visible' : 'hidden' }}
+            title="Task reports, scheduled prompts or phone messages waiting above Project chat's prompt box"
+          >
+            {chatWaiting()} waiting
+          </small>
           {/* Reserved slot: the save state comes and goes without moving the row. */}
           <small class="kanban-save-state" classList={{ error: saveState() === 'error' }}>
             {saveLabel()}
@@ -1279,10 +1304,10 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
               type="button"
               onClick={() => {
                 void createBoard();
-                openPlanner();
+                openPlanner(prefillKanbanPlanPrompt);
               }}
             >
-              <SparkleIcon /> Create and plan with agent
+              <SparkleIcon /> Create and plan with Project chat
             </button>
           </div>
         </div>
@@ -1303,7 +1328,7 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
                 // The themes are what the agent writes, so show them once it has.
                 if (result === 'set') setMapGrouping('theme');
                 else if (result === 'kept')
-                  showNotification('Send or clear the draft in the planner to cluster the cards');
+                  showNotification('Send or clear the draft in Project chat to cluster the cards');
               })
             }
             onOpenCard={openFromMap}
@@ -1316,12 +1341,15 @@ function KanbanBoardView(props: { project: Project; agentPane: AgentPaneState; c
             class="task-board-lanes"
             ref={columnsRef}
             onDragOver={(e) => {
-              // Scroll the board sideways while dragging near its edges.
+              // Scroll the board while dragging near its edges: sideways, or
+              // down and up once a narrow plan stacks its columns.
               if (!acceptsDrag(e) || !columnsRef) return;
               const rect = columnsRef.getBoundingClientRect();
               const edge = 60;
               if (e.clientX < rect.left + edge) columnsRef.scrollLeft -= 14;
               else if (e.clientX > rect.right - edge) columnsRef.scrollLeft += 14;
+              if (e.clientY < rect.top + edge) columnsRef.scrollTop -= 14;
+              else if (e.clientY > rect.bottom - edge) columnsRef.scrollTop += 14;
             }}
           >
             <Index each={b().columns}>
@@ -1795,6 +1823,7 @@ function InlineField(props: {
       }}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (e.isComposing) return;
         if (e.key === 'Escape') {
           e.preventDefault();
           done = true;

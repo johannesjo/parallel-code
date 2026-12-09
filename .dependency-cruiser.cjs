@@ -7,7 +7,16 @@ module.exports = {
       comment:
         'Renderer (src/) must never import Electron main-process code. ' +
         'Use IPC channels instead.',
-      from: { path: '^src/' },
+      from: {
+        path: '^src/',
+        // End-to-end tests that drive main-process code into the renderer; never bundled:
+        // the phone client against the real phone server, and recorded agent sessions
+        // through the hook pipeline into task status.
+        pathNot: [
+          '^src/remote/live-updates\\.test\\.ts$',
+          '^src/store/recorded-session-replay\\.test\\.ts$',
+        ],
+      },
       to: {
         path: '^electron/',
         // Allow importing pure shared modules with no Node/Electron deps:
@@ -71,6 +80,8 @@ module.exports = {
           '^electron/main\\.ts$',
           '^electron/preload\\.cjs$',
           '^electron/mcp/server\\.ts$',
+          // Started as a utility process by path, not imported.
+          '^electron/voice/voice-engine\\.ts$',
           // New subsystem files have no importers until coordinator PRs land
           '^electron/mcp/atomic\\.ts$',
           // Vite ambient env declarations

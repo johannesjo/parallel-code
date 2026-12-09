@@ -49,10 +49,17 @@ sealed interface ServerMessage {
     data class Output(val agentId: String, val data: ByteArray) : ServerMessage
     data class Scrollback(val agentId: String, val data: ByteArray, val cols: Int, val rows: Int) :
         ServerMessage
+    /** The PTY took a new size, e.g. the desktop pane was resized; later output is wrapped for it. */
+    data class TerminalSize(val agentId: String, val cols: Int, val rows: Int) : ServerMessage
     data class Status(val agentId: String, val running: Boolean, val exitCode: Int?) : ServerMessage
     data class InputResult(val requestId: String, val ok: Boolean, val error: String?) :
         ServerMessage
     data class Chat(val agentId: String, val state: ChatState) : ServerMessage
+    /**
+     * The desktop's base URLs on Wi-Fi and Tailscale; null where it has no such address. [lan] holds
+     * every local-network address (Wi-Fi and Ethernet both), empty from desktops that predate it.
+     */
+    data class Addresses(val wifi: String?, val tailscale: String?, val lan: List<String>) : ServerMessage
 }
 
 private fun JSONObject.optStringOrNull(key: String): String? =
@@ -78,12 +85,18 @@ fun parseServerMessage(raw: String): ServerMessage? = try {
             msg.getInt("cols"),
             msg.optInt("rows", 24),
         )
+        "terminal-size" -> ServerMessage.TerminalSize(msg.getString("agentId"), msg.getInt("cols"), msg.getInt("rows"))
         "status" -> ServerMessage.Status(
             msg.getString("agentId"),
             msg.getString("status") == "running",
             msg.optIntOrNull("exitCode"),
         )
         "chat-state" -> ServerMessage.Chat(msg.getString("agentId"), parseChatState(msg.getJSONObject("state")))
+        "addresses" -> ServerMessage.Addresses(
+            msg.optStringOrNull("wifi"),
+            msg.optStringOrNull("tailscale"),
+            msg.optJSONArray("lan")?.let { lan -> List(lan.length()) { lan.optString(it) } }.orEmpty(),
+        )
         "input-result" -> ServerMessage.InputResult(
             msg.getString("requestId"),
             msg.getBoolean("ok"),

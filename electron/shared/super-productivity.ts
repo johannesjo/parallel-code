@@ -31,6 +31,9 @@ export interface SpTrackingState {
   current: SpTaskSummary | null;
   /** True while a focus-mode break is running. */
   isBreak: boolean;
+  /** Label of another device that is live-tracking via SuperSync, or null.
+   *  Older Super Productivity builds don't report it: always null there. */
+  otherDevice: string | null;
 }
 
 export type SpConnectionState =
@@ -51,6 +54,21 @@ export type SpFailureReason =
 export const SP_MAX_TITLE_LENGTH = 500;
 /** Most task ids one refresh asks about (one GET each, a few at a time). */
 export const SP_MAX_BATCH_IDS = 50;
+
+/** How long focus must rest on a task before it counts — tabbing through
+ *  tasks must not leave a trail of new Super Productivity tasks. Also the
+ *  default minimum focus time. */
+export const SP_FOCUS_SETTLE_MS = 1_500;
+/** The minimum focus times one can pick: how long a task must have had focus,
+ *  added up across visits, before it is added to Super Productivity. */
+export const SP_MIN_FOCUS_CHOICES_MS: readonly number[] = [
+  SP_FOCUS_SETTLE_MS,
+  30_000,
+  60_000,
+  120_000,
+  300_000,
+  600_000,
+];
 
 /** The title Parallel Code sends for a task name — also what title sync compares. */
 export function toSpTitle(name: string): string {
@@ -74,12 +92,14 @@ export type SpFocusDecision =
   | { kind: 'track' }
   | { kind: 'banner'; reason: SpBannerReason; trackingTitle?: string };
 
-export type SpBannerReason = 'other_task' | 'break' | 'done' | 'missing';
+export type SpBannerReason = 'other_task' | 'other_device' | 'break' | 'done' | 'missing';
 
 /**
  * What to do when the user settles on a Parallel Code task:
  * - already tracking it → nothing
  * - a focus-mode break is running → ask (banner) instead of starting
+ * - another device (a phone, via SuperSync) is tracking → ask, because
+ *   starting here stops tracking there
  * - Super Productivity tracks a task that isn't Parallel Code's → ask
  * - the linked task was completed in Super Productivity → ask, because
  *   starting a done task reopens it there
@@ -104,6 +124,9 @@ export function decideSpFocusAction(input: {
     return { kind: 'none' };
   }
   if (tracking.isBreak) return { kind: 'banner', reason: 'break' };
+  if (tracking.otherDevice) {
+    return { kind: 'banner', reason: 'other_device', trackingTitle: tracking.otherDevice };
+  }
   if (current && !isLinkedSpTask(current, linkedSpTaskIds)) {
     return { kind: 'banner', reason: 'other_task', trackingTitle: current.title };
   }
@@ -168,6 +191,63 @@ export function buildSpDoneNote(input: {
 export function appendSpNote(existing: string, line: string): string {
   const trimmed = existing.trimEnd();
   return trimmed ? `${trimmed}\n\n${line}` : line;
+}
+
+// ---------------------------------------------------------------------------
+// Today
+
+/** The local calendar day as YYYY-MM-DD, the format of Super Productivity's `dueDay`. */
+export function toLocalDayStr(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/**
+ * Whether a task set aside in Parallel Code (minimized or snoozed) should be
+ * taken off Super Productivity's Today: an open task planned for today or an
+ * earlier day (overdue ones are listed there too). A task planned for a later
+ * day, or for a time of day, was scheduled on purpose there and keeps it.
+ */
+export function shouldLeaveSpToday(
+  task: { isDone?: unknown; dueDay?: unknown; dueWithTime?: unknown },
+  todayStr: string,
+): boolean {
+  if (task.isDone === true || typeof task.dueWithTime === 'number') return false;
+  return typeof task.dueDay === 'string' && task.dueDay !== '' && task.dueDay <= todayStr;
+}
+
+/**
+ * Whether to plan a task for today: an open task not planned for today, and
+ * not for a time of day. A project's group task goes first whatever its day,
+ * because Super Productivity lists a tracked subtask in Today as a row of its
+ * own unless its parent is there. A task put back after being set aside goes
+ * only when nobody planned it otherwise meanwhile (`onlyIfUnplanned`).
+ */
+export function shouldPlanSpForToday(
+  task: { isDone?: unknown; dueDay?: unknown; dueWithTime?: unknown },
+  todayStr: string,
+  onlyIfUnplanned = false,
+): boolean {
+  if (task.isDone === true || typeof task.dueWithTime === 'number') return false;
+  if (onlyIfUnplanned) return typeof task.dueDay !== 'string' || task.dueDay === '';
+  return task.dueDay !== todayStr;
+}
+
+/** `GET /status` reports Super Productivity's logical day (which follows its
+ *  start-of-next-day setting); older versions don't. */
+export function spTodayStr(status: unknown, now: Date): string {
+  const reported =
+    typeof status === 'object' && status !== null
+      ? (status as Record<string, unknown>).todayStr
+      : undefined;
+  return typeof reported === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(reported)
+    ? reported
+    : toLocalDayStr(now);
+}
+
+/** Title of the task a project's tasks are grouped under. */
+export function toSpGroupTitle(projectName: string): string {
+  return toSpTitle(projectName.trim());
 }
 
 // ---------------------------------------------------------------------------

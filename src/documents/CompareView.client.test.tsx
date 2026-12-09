@@ -69,7 +69,7 @@ it('previews retained prose, accepted deletions and insertions, then accepts tha
     expect(result?.textContent).not.toContain('Better intro.');
     expect(result?.textContent).not.toContain('Remove me.');
   });
-  button(column, 'Apply 2 of 3 changes').click();
+  button(column, 'Apply 2 changes').click();
   await vi.waitFor(() =>
     expect(acceptDocumentCandidate).toHaveBeenCalledWith('run-1', 'c1', {
       content: '# Doc\n\nOriginal intro.\n\n## Keep\n\n## End\n\nTail.\n\nNew ending.\n',
@@ -98,7 +98,7 @@ it('preserves choices when returning to changes and refreshes the preview after 
       'Remove me.',
     ),
   );
-  expect(button(column, 'Apply 1 of 3 changes').disabled).toBe(false);
+  expect(button(column, 'Apply 1 change').disabled).toBe(false);
 });
 
 it('shows the base when every change is declined and prevents accepting nothing', async () => {
@@ -113,7 +113,7 @@ it('shows the base when every change is declined and prevents accepting nothing'
     expect(result?.textContent).toContain('Remove me.');
     expect(result?.textContent).not.toContain('New ending.');
   });
-  expect(button(column, 'Apply 0 of 3 changes').disabled).toBe(true);
+  expect(button(column, 'Apply 0 changes').disabled).toBe(true);
 });
 
 it('disables acceptance while composing and reports a failed composition', async () => {
@@ -127,7 +127,7 @@ it('disables acceptance while composing and reports a failed composition', async
   );
   column.querySelector<HTMLInputElement>('.docws-hunk-toggle input')?.click();
   button(column, 'Preview result').click();
-  expect(button(column, 'Apply 2 of 3 changes').disabled).toBe(true);
+  expect(button(column, 'Apply 2 changes').disabled).toBe(true);
   expect(column.textContent).toContain('Preparing preview');
   finish(null);
   await vi.waitFor(() =>
@@ -135,7 +135,7 @@ it('disables acceptance while composing and reports a failed composition', async
       'cannot be combined cleanly',
     ),
   );
-  expect(button(column, 'Apply 2 of 3 changes').disabled).toBe(true);
+  expect(button(column, 'Apply 2 changes').disabled).toBe(true);
   expect(column.textContent).toContain('Preview unavailable');
   expect(acceptDocumentCandidate).not.toHaveBeenCalled();
 });
@@ -241,8 +241,53 @@ it('closes an open merge form from the compare dialog before the dialog itself',
 
 it('keeps whole-candidate acceptance when every change is selected', async () => {
   const column = await comparison();
-  button(column, 'Apply proposal').click();
+  button(column, 'Apply 3 changes').click();
   await vi.waitFor(() => expect(acceptDocumentCandidate).toHaveBeenCalledWith('run-1', 'c1'));
+});
+
+it.each(['original', 'proposal'])(
+  'prevents preview and apply when the %s is unreadable',
+  async (unreadable) => {
+    const missingSha = unreadable === 'original' ? run.baseSha : run.candidates[0].commitSha;
+    invoke.mockImplementation(async (channel, args) => {
+      if (channel !== IPC.GetDocumentAtCommit) return '';
+      return (args as { sha: string }).sha === missingSha ? null : BASE;
+    });
+    const host = mount();
+    const column = host.querySelector<HTMLElement>('[aria-label="Candidate A"]');
+    if (!column) throw new Error('Candidate A did not render');
+    await vi.waitFor(() =>
+      expect(host.querySelector('[role="alert"]')?.textContent).toMatch(
+        /could not (read|be read)/i,
+      ),
+    );
+    expect(column.querySelector<HTMLButtonElement>('.docws-btn-primary')?.disabled).toBe(true);
+    expect(button(column, 'Preview result').disabled).toBe(true);
+    expect(column.querySelector('[aria-label="Next change"]')).toBeNull();
+    expect(acceptDocumentCandidate).not.toHaveBeenCalled();
+  },
+);
+
+it('can preview and apply a successfully read empty proposal', async () => {
+  invoke.mockImplementation(async (channel, args) => {
+    if (channel !== IPC.GetDocumentAtCommit) return '';
+    return (args as { sha: string }).sha === run.baseSha ? BASE : '';
+  });
+  const host = mount();
+  const column = host.querySelector<HTMLElement>('[aria-label="Candidate A"]');
+  if (!column) throw new Error('Candidate A did not render');
+  await vi.waitFor(() => expect(button(column, 'Apply 1 change').disabled).toBe(false));
+  expect(column.querySelector<HTMLButtonElement>('[aria-label="Next change"]')?.disabled).toBe(
+    false,
+  );
+  host.querySelector<HTMLInputElement>('[aria-label="Changes only"]')?.click();
+  const original = host.querySelector('[aria-label="Base version"]');
+  expect(original?.querySelectorAll('.doc-block.is-removed:not([hidden])')).toHaveLength(6);
+  button(column, 'Preview result').click();
+  expect(column.querySelector('[aria-label="Result preview"]')).not.toBeNull();
+  expect(column.querySelector('[role="alert"]')).toBeNull();
+  button(column, 'Apply 1 change').click();
+  expect(acceptDocumentCandidate).toHaveBeenCalledWith('run-1', 'c1');
 });
 
 function candidate(id: string, label: string): DocumentCandidateRecord {
@@ -446,7 +491,7 @@ describe('proposal tabs', () => {
     expect(column.querySelector<HTMLTextAreaElement>('.docws-note')?.value).toBe(
       'Keep this direction',
     );
-    await vi.waitFor(() => expect(button(column, 'Apply 2 of 3 changes').disabled).toBe(false));
+    await vi.waitFor(() => expect(button(column, 'Apply 2 changes').disabled).toBe(false));
   });
 });
 

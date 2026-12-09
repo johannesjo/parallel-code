@@ -59,12 +59,28 @@ describe('autosave snapshot includes new-task-default fields', () => {
     setStore('finishReview', true);
   });
 
+  it('resumeAgentsOnLaunch changes the snapshot', () => {
+    setStore('resumeAgentsOnLaunch', true);
+    const before = persistedSnapshot();
+    setStore('resumeAgentsOnLaunch', false);
+    expect(persistedSnapshot()).not.toBe(before);
+    setStore('resumeAgentsOnLaunch', true);
+  });
+
   it('modelTaskNames changes the snapshot', () => {
     setStore('modelTaskNames', false);
     const before = persistedSnapshot();
     setStore('modelTaskNames', true);
     expect(persistedSnapshot()).not.toBe(before);
     setStore('modelTaskNames', false);
+  });
+
+  it('autoBabysit changes the snapshot', () => {
+    setStore('autoBabysit', false);
+    const before = persistedSnapshot();
+    setStore('autoBabysit', true);
+    expect(persistedSnapshot()).not.toBe(before);
+    setStore('autoBabysit', false);
   });
 
   it('defaultPropagateSkipPermissions changes the snapshot', () => {
@@ -85,7 +101,30 @@ describe('autosave snapshot includes new-task-default fields', () => {
     setStore('terminalScreenReaderMode', false);
   });
 
-  it('a Super Productivity link changes the snapshot', () => {
+  // Their setters do not save; without autosave a crash would lose the change.
+  it.each([
+    ['activeCustomThemeId', 'theme-a', 'theme-b'],
+    ['showPromptInput', false, true],
+    ['shellLayoutOverride', null, 'grid'],
+    ['fontSmoothing', false, true],
+    ['verboseLogging', false, true],
+    ['dockerImage', 'image-a', 'image-b'],
+    ['askCodeProvider', 'claude', 'codex'],
+    ['askCodeModel', 'model-a', 'model-b'],
+    ['documentFullWidth', false, true],
+  ] as const)('%s changes the snapshot', (key, from, to) => {
+    const set = setStore as (key: string, value: unknown) => void;
+    set(key, from);
+    const before = persistedSnapshot();
+    set(key, to);
+    try {
+      expect(persistedSnapshot()).not.toBe(before);
+    } finally {
+      set(key, from);
+    }
+  });
+
+  it('a Super Productivity or cloud session link changes the snapshot', () => {
     // Links are made in the background (first focus, title sync); if they were
     // left out, a crash before the next unrelated save would lose the link and
     // the next focus would create a duplicate task over there.
@@ -109,7 +148,11 @@ describe('autosave snapshot includes new-task-default fields', () => {
       const linked = persistedSnapshot();
       expect(linked).not.toBe(before);
       setStore('tasks', taskId, 'superProductivity', 'syncedTitle', 'y');
-      expect(persistedSnapshot()).not.toBe(linked);
+      const synced = persistedSnapshot();
+      expect(synced).not.toBe(linked);
+      // A cloud session link is made in the background as well.
+      setStore('tasks', taskId, 'cloudSessionId', 'session-1');
+      expect(persistedSnapshot()).not.toBe(synced);
     } finally {
       setStore('taskOrder', (order) => order.filter((id) => id !== taskId));
       setStore('tasks', taskId, undefined as unknown as Task);
@@ -201,6 +244,73 @@ describe('autosave snapshot includes new-task-default fields', () => {
     } finally {
       setStore('taskOrder', (order) => order.filter((id) => id !== taskId));
       setStore('tasks', taskId, undefined as unknown as Task);
+    }
+  });
+});
+
+describe('autosave snapshot covers how a task is shown', () => {
+  // Each of these writes nothing else: missing from the snapshot, it is saved
+  // only when something unrelated changes, and lost if the app does not close cleanly.
+  it.each<[string, (taskId: string) => void]>([
+    ['switching the main agent to chat', (id) => setStore('tasks', id, 'mainAgentView', 'chat')],
+    ['selecting another agent', (id) => setStore('tasks', id, 'selectedAgentId', 'agent-2')],
+    ['adding a shell', (id) => setStore('tasks', id, 'shellAgentIds', ['shell-1'])],
+    ['handing the agent to a Codex chat', (id) => setStore('tasks', id, 'codexChatThreadId', 't1')],
+    [
+      'handing the agent to a Claude chat',
+      (id) => setStore('tasks', id, 'claudeChatSessionId', 's1'),
+    ],
+    ['showing its agents as tabs', (id) => setStore('tasks', id, 'aiTerminalLayout', 'tabs')],
+    ['suspending its worktree', (id) => setStore('tasks', id, 'worktreeSuspended', true)],
+    ['finding its pull request', (id) => setStore('tasks', id, 'prUrl', 'https://x/pull/1')],
+    ['switching its canvas tab', (id) => setStore('tasks', id, 'canvasActiveTab', 'graph')],
+    [
+      'handing it to Project chat',
+      (id) => setStore('tasks', id, 'handedToTaskId', 'kanban-agent-p1'),
+    ],
+  ])('%s changes the snapshot', (_, change) => {
+    const taskId = 'autosave-view-task';
+    const task: Task = {
+      id: taskId,
+      name: taskId,
+      projectId: 'p1',
+      branchName: 'feature/view',
+      worktreePath: '/tmp/autosave-view-task',
+      agentIds: ['agent-1', 'agent-2'],
+      shellAgentIds: [],
+      notes: '',
+      lastPrompt: '',
+      gitIsolation: 'worktree',
+    };
+    setStore('tasks', taskId, task);
+    setStore('taskOrder', (order) => [...order, taskId]);
+    try {
+      const before = persistedSnapshot();
+      change(taskId);
+      expect(persistedSnapshot()).not.toBe(before);
+    } finally {
+      setStore('taskOrder', (order) => order.filter((id) => id !== taskId));
+      setStore('tasks', taskId, undefined as unknown as Task);
+    }
+  });
+});
+
+describe('autosave snapshot covers visualizations', () => {
+  it('an added page, a given permission and the page shown each change the snapshot', () => {
+    setStore({ visualizations: [], activeVisualizationId: null });
+    const empty = persistedSnapshot();
+    setStore('visualizations', [{ id: 'v1', name: 'Farm', html: '<p>farm</p>' }]);
+    try {
+      const added = persistedSnapshot();
+      expect(added).not.toBe(empty);
+      // Granting writes nothing else, so without it here the permission would not be saved.
+      setStore('visualizations', 0, 'grantedDigest', 'abc123');
+      const granted = persistedSnapshot();
+      expect(granted).not.toBe(added);
+      setStore('activeVisualizationId', 'v1');
+      expect(persistedSnapshot()).not.toBe(granted);
+    } finally {
+      setStore({ visualizations: [], activeVisualizationId: null });
     }
   });
 });

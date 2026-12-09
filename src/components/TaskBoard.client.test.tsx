@@ -4,7 +4,14 @@ import { reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { store, setStore } from '../store/core';
 import { boardSidePanelOpen } from '../store/project-pages';
-import { checksFromUpdate, removePrChecks, setPrChecks } from '../store/pr-checks-state';
+import {
+  checksFromUpdate,
+  forgetTaskPrsDetected,
+  markTaskPrsDetected,
+  markPrimaryPrClosed,
+  removePrChecks,
+  setPrChecks,
+} from '../store/pr-checks-state';
 import {
   getTaskFocusedPanel,
   navigateColumn,
@@ -13,7 +20,8 @@ import {
   unregisterFocusFn,
 } from '../store/store';
 import { boardHasFocus, navigateBoard, navigateBoardTask } from './task-board-keys';
-import { openNextAttentionTask, openPreviousAttentionTask } from './next-attention-task';
+import { openNextAttentionTask, openPreviousTask } from './next-attention-task';
+import { startPreviousTaskTracker } from '../store/previous-task';
 import { retryCloseTask } from '../store/tasks';
 import { setTaskProjectFilter } from '../store/navigation';
 import type { AttentionEntry } from '../store/sidebar-attention';
@@ -21,6 +29,7 @@ import type { Agent, Task } from '../store/types';
 import { BoardSidePanelClose } from './BoardSidePanel';
 import { FocusModeTaskIndicators } from './FocusModeTaskIndicators';
 import { TaskBoard } from './TaskBoard';
+import { boardChatOpen, openBoardChat } from '../store/board-chat';
 import { WORKING_HOLD_MS } from './task-board-hold';
 import { TaskBoardControls } from './TaskBoardControls';
 import { WorkspaceControls } from './WorkspaceControls';
@@ -48,6 +57,9 @@ vi.mock('../store/taskStatus', async (importOriginal) => {
     getTaskAttentionState: (id: string) =>
       (forced()[id] as ReturnType<typeof original.getTaskAttentionState> | undefined) ??
       original.getTaskAttentionState(id),
+    // Reads attention inside the module, past the override above.
+    isTaskTerminalBusy: (id: string) =>
+      forced()[id] === 'shell_busy' || original.isTaskTerminalBusy(id),
   };
 });
 
@@ -186,8 +198,82 @@ it('moves a pull request by what it waits for', () => {
   expect(at()).toBe('Needs you');
   setPrChecks('pr', checksFromUpdate({ overall: 'success', reviewDecision: 'REVIEW_REQUIRED' }));
   expect(at()).toBe('In pull request');
-  setPrChecks('pr', checksFromUpdate({ overall: 'success', reviewDecision: 'APPROVED' }));
+  setPrChecks(
+    'pr',
+    checksFromUpdate({
+      overall: 'success',
+      reviewDecision: 'APPROVED',
+      mergeable: 'MERGEABLE',
+      mergeStateStatus: 'CLEAN',
+    }),
+  );
   expect(at()).toBe('Ready to merge');
+  removePrChecks('pr');
+});
+
+it.each(['prUrl', 'githubUrl'] as const)(
+  'opens Finish when the worktree differs from its otherwise ready %s',
+  (link) => {
+    setStore('tasks', 'pr', { prUrl: undefined, [link]: 'https://github.com/o/r/pull/42' });
+    const green = checksFromUpdate({
+      overall: 'success',
+      mergeable: 'MERGEABLE',
+      mergeStateStatus: 'CLEAN',
+      headRefName: 'pr',
+      headSha: 'aaa',
+    });
+    setPrChecks('pr', { ...green });
+    setStore('taskGitStatus', 'pr', {
+      current_branch: 'pr',
+      base_branch: 'main',
+      has_committed_changes: true,
+      has_uncommitted_changes: false,
+      head_sha: 'aaa',
+      refreshedAt: Date.now(),
+    });
+    expect(cardNames('Ready to merge')).toContain('Add dark mode');
+
+    setStore('taskGitStatus', 'pr', { head_sha: 'bbb', stale: true });
+    expect(cardNames('Ready to merge')).toContain('Add dark mode');
+    setStore('taskGitStatus', 'pr', 'stale', false);
+    setPrChecks('pr', { ...green, headRefName: 'other-branch' });
+    expect(cardNames('Needs you')).not.toContain('Add dark mode');
+    expect(host.querySelector('[data-board-card="pr"]')?.textContent).not.toContain('Open Finish');
+    setPrChecks('pr', { ...green });
+    setStore('taskGitStatus', 'pr', 'current_branch', null);
+    expect(cardNames('Needs you')).not.toContain('Add dark mode');
+    setStore('taskGitStatus', 'pr', 'current_branch', 'pr');
+    const card = lane('Needs you')?.querySelector('[data-board-card="pr"]');
+    expect(card?.querySelector('.task-board-status-text')?.textContent).toBe(
+      'Local branch differs from PR',
+    );
+    expect(card?.querySelector<HTMLElement>('.status-glyph')?.title).not.toContain(
+      'Ready to merge',
+    );
+    const finish = [...(card?.querySelectorAll('button') ?? [])].find(
+      (button) => button.textContent?.trim() === 'Open Finish',
+    );
+    expect(finish).toBeDefined();
+    finish?.click();
+    expect(store.pendingAction).toEqual({ type: 'finish', taskId: 'pr' });
+    setStore('pendingAction', null);
+
+    setPrChecks('pr', { ...green, headSha: 'bbb', overall: 'pending' });
+    expect(cardNames('In pull request')).toContain('Add dark mode');
+    setPrChecks('pr', { ...green, headSha: 'bbb' });
+    expect(cardNames('Ready to merge')).toContain('Add dark mode');
+    markPrimaryPrClosed('pr', 'https://github.com/o/r/pull/42');
+    removePrChecks('pr');
+    expect(cardNames('Stopped')).toContain('Add dark mode');
+    markPrimaryPrClosed('pr', undefined);
+  },
+);
+
+it('says Babysit is stuck on a conflict it could not resolve', () => {
+  setPrChecks('pr', checksFromUpdate({ overall: 'failure', mergeable: 'CONFLICTING', failing: 1 }));
+  setStore('tasks', 'pr', 'prBabysit', { attempts: 1, stalled: true });
+  expect(lane('Needs you')?.textContent).toContain('Conflicts · Babysit stuck');
+  setStore('tasks', 'pr', 'prBabysit', undefined);
   removePrChecks('pr');
 });
 
@@ -334,7 +420,7 @@ it('groups subtasks under their coordinator, naming it once in other lanes', () 
   setStore(
     'tasks',
     'c2',
-    task('c2', 'Toggle', { coordinatedBy: 'pr', prUrl: 'https://x/pull/43' }),
+    task('c2', 'Toggle', { coordinatedBy: 'pr', prUrl: 'https://github.com/o/r/pull/43' }),
   );
   setStore('taskOrder', ['c1', 'review', 'pr', 'idle', 'c2']);
   expect(cardNames('Stopped')).toEqual(['Theme tokens', 'Update docs']);
@@ -418,6 +504,24 @@ it('says why the board is empty', () => {
   search.value = '';
   search.dispatchEvent(new Event('input', { bubbles: true }));
   expect(host.querySelector('.task-board-empty strong')?.textContent).toBe('Start a task');
+});
+
+it("adds a Project chat that asks the user to Needs you, so the board isn't empty", () => {
+  setStore('tasks', 'kanban-agent-web', task('kanban-agent-web', 'Project chat'));
+  attention.force({ 'kanban-agent-web': 'needs_input' });
+  expect(cardNames('Needs you')).toEqual(['Fix login redirect', 'Project chat']);
+  expect(lane('Needs you')?.querySelector('.task-board-count')?.textContent).toBe('2');
+  setStore('taskOrder', []);
+  expect(host.querySelector('.task-board-empty')).toBeNull();
+  expect(cardNames('Needs you')).toEqual(['Project chat']);
+});
+
+it('closes the Project chat panel with the board, so it does not reopen with it', () => {
+  openBoardChat('web');
+  expect(boardChatOpen()).toBe(true);
+  dispose();
+  dispose = render(() => <Board />, host);
+  expect(boardChatOpen()).toBe(false);
 });
 
 it('starts an empty board with the first steps: a new task, or a project first', () => {
@@ -937,23 +1041,6 @@ describe('next task that needs you', () => {
     expect(boardSidePanelOpen()).toBe(true);
   });
 
-  it('goes back up the list, wrapping to the last, with the previous command', () => {
-    setStore('tasks', 'idle2', task('idle2', 'Tidy tests'));
-    setStore('taskOrder', ['review', 'pr', 'idle', 'idle2']);
-    setStore('activeTaskId', 'idle');
-    const visited = [1, 2, 3].map(() => {
-      openPreviousAttentionTask();
-      return store.activeTaskId;
-    });
-    expect(visited).toEqual(['review', 'idle2', 'idle']);
-  });
-
-  it('starts from the least urgent going back when the current task is not waiting', () => {
-    setStore('activeTaskId', 'pr');
-    openPreviousAttentionTask();
-    expect(store.activeTaskId).toBe('idle');
-  });
-
   it('starts from the most urgent once the current task stops waiting', () => {
     setStore('activeTaskId', 'idle');
     setStore('tasks', 'idle', 'prUrl', 'https://github.com/o/r/pull/7');
@@ -1012,6 +1099,7 @@ describe('next task that needs you', () => {
         taskId: 'review',
         label: 'Answer',
         panel: 'ai-terminal:asking',
+        changes: [],
       },
     ];
     openNextAttentionTask();
@@ -1037,10 +1125,101 @@ describe('next task that needs you', () => {
     expect(getTaskFocusedPanel('review')).toBe('shell:0');
   });
 
+  it('scrolls the card it lands on into view, leaving the keyboard in the pane', async () => {
+    // happy-dom lays nothing out, so record the scroll request instead.
+    const scrolled: Element[] = [];
+    const spy = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(function (
+      this: Element,
+    ) {
+      scrolled.push(this);
+    });
+    setStore('activeTaskId', 'pr');
+    (document.activeElement as HTMLElement | null)?.blur();
+    openNextAttentionTask();
+    await Promise.resolve();
+    spy.mockRestore();
+    expect(scrolled).toEqual([document.querySelector('[data-board-task-id="review"]')]);
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('stays put when nothing else is waiting', () => {
     setStore('tasks', 'idle', 'prUrl', 'https://github.com/o/r/pull/7');
     setStore('activeTaskId', 'review');
     openNextAttentionTask();
+    expect(store.activeTaskId).toBe('review');
+  });
+});
+
+describe('previous task', () => {
+  let stopTracker: () => void;
+  beforeEach(() => {
+    stopTracker = startPreviousTaskTracker();
+  });
+  afterEach(() => stopTracker());
+
+  it('returns to the task you came from after answering one, and back again', () => {
+    setStore('activeTaskId', 'pr');
+    openNextAttentionTask();
+    expect(store.activeTaskId).toBe('review');
+    openPreviousTask();
+    expect(store.activeTaskId).toBe('pr');
+    openPreviousTask();
+    expect(store.activeTaskId).toBe('review');
+  });
+
+  it('remembers only the last switch, not the whole run', () => {
+    setStore('tasks', 'idle2', task('idle2', 'Tidy tests'));
+    setStore('activeTaskId', 'pr');
+    setStore('activeTaskId', 'review');
+    setStore('activeTaskId', 'idle2');
+    openPreviousTask();
+    expect(store.activeTaskId).toBe('review');
+  });
+
+  it('returns to the last task from a page without one', () => {
+    setStore('activeTaskId', 'pr');
+    setStore('activeTaskId', null);
+    openPreviousTask();
+    expect(store.activeTaskId).toBe('pr');
+  });
+
+  it('restores the pane you left in that task', () => {
+    setStore('activeTaskId', 'pr');
+    setTaskFocusedPanel('pr', 'notes');
+    setStore('activeTaskId', 'review');
+    setTaskFocusedPanel('review', 'notes');
+    setTaskFocusedPanel('pr', 'shell:0');
+    openPreviousTask();
+    expect(store.activeTaskId).toBe('pr');
+    expect(getTaskFocusedPanel('pr')).toBe('shell:0');
+  });
+
+  it('opens it beside the board while the board is shown', () => {
+    setStore('activeTaskId', 'pr');
+    setStore('activeTaskId', 'review');
+    openPreviousTask();
+    expect(store.activeTaskId).toBe('pr');
+    expect(boardSidePanelOpen()).toBe(true);
+  });
+
+  it('stays put when there is no previous task yet', () => {
+    openPreviousTask();
+    expect(store.activeTaskId).toBe('idle');
+  });
+
+  it('stays put when the previous task is closing, snoozed or minimized', () => {
+    setStore('activeTaskId', 'pr');
+    setStore('activeTaskId', 'review');
+    setStore('tasks', 'pr', 'closingStatus', 'closing');
+    openPreviousTask();
+    expect(store.activeTaskId).toBe('review');
+    setStore('tasks', 'pr', 'closingStatus', undefined);
+    setStore('tasks', 'pr', 'snoozedUntil', Date.now() + 60_000);
+    openPreviousTask();
+    expect(store.activeTaskId).toBe('review');
+    setStore('tasks', 'pr', 'snoozedUntil', undefined);
+    setStore('tasks', 'pr', 'collapsed', true);
+    openPreviousTask();
     expect(store.activeTaskId).toBe('review');
   });
 });
@@ -1086,4 +1265,32 @@ describe('board tips', () => {
     vi.advanceTimersByTime(650);
     expect(tip()?.textContent).toContain('Tasks sort themselves by what they need');
   });
+});
+
+it('shows the Done lane only while a merged task with nothing left sits in it', () => {
+  expect(lane('Done')).toBeUndefined();
+  setStore('taskGitStatus', 'pr', {
+    has_committed_changes: true,
+    has_uncommitted_changes: false,
+    current_branch: 'task/pr',
+    base_branch: 'main',
+    head_sha: 'a'.repeat(40),
+    refreshedAt: Date.now(),
+  });
+  markTaskPrsDetected('pr');
+  setPrChecks('pr', {
+    ...checksFromUpdate({ overall: 'none', headSha: 'a'.repeat(40) }),
+    merged: true,
+  });
+  expect(cardNames('Done')).toEqual(['Add dark mode']);
+  expect(lane('Done')?.textContent).toContain('Merged, nothing left');
+  setStore('taskGitStatus', 'pr', 'has_uncommitted_changes', true);
+  expect(lane('Done')).toBeUndefined();
+  expect(lane('Stopped')?.textContent).toContain('Mostly done: Uncommitted changes');
+  // Merging settled the recorded loose ends, so hovering must not list them.
+  setStore('tasks', 'pr', 'finishItems', { items: ['Update the changelog'], publishedAt: 1 });
+  expect(lane('Stopped')?.querySelector('[title*="Update the changelog"]')).toBeNull();
+  setStore('tasks', 'pr', 'finishItems', undefined);
+  removePrChecks('pr');
+  forgetTaskPrsDetected();
 });

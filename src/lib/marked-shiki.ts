@@ -1,5 +1,4 @@
-import DOMPurify from 'dompurify';
-import { SANITIZE_UNTRUSTED } from './sanitize';
+import { sanitizeUntrustedMarkdown } from './sanitize';
 import { Marked, type RendererObject, type Tokens } from 'marked';
 import { createSignal, createEffect } from 'solid-js';
 import { highlightLines } from './shiki-highlighter';
@@ -52,7 +51,7 @@ export async function renderMarkdownWithHighlighting(
 
   marked.use({ renderer });
   const raw = marked.parser(tokens);
-  return DOMPurify.sanitize(raw, SANITIZE_UNTRUSTED);
+  return sanitizeUntrustedMarkdown(raw);
 }
 
 interface TokenLike {
@@ -110,6 +109,8 @@ export function createHighlightedMarkdown(source: () => string | undefined): () 
   createEffect(() => {
     const content = source();
     if (!content) {
+      // Also outdates a render still running, which would put the old text back.
+      generation++;
       setHtml('');
       return;
     }
@@ -122,12 +123,7 @@ export function createHighlightedMarkdown(source: () => string | undefined): () 
         if (thisGen === generation) {
           const plain = new Marked();
           plain.use({ renderer: tableScrollRenderer });
-          setHtml(
-            DOMPurify.sanitize(
-              plain.parse(content, { async: false }) as string,
-              SANITIZE_UNTRUSTED,
-            ),
-          );
+          setHtml(sanitizeUntrustedMarkdown(plain.parse(content, { async: false }) as string));
         }
       });
   });

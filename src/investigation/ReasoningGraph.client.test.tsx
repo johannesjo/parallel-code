@@ -1572,6 +1572,18 @@ describe('focus and keyboard', () => {
     expect(container.textContent).not.toContain('NODE DETAILS');
   });
 
+  it('keeps details open through an Escape that cancels an IME conversion', () => {
+    mount(makeFixture().snapshots[2]);
+    inspect('[data-record-id="H2"]');
+    const notes = expectDefined(
+      container.querySelector<HTMLTextAreaElement>('[aria-label="Node notes"]'),
+    );
+    notes.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true }),
+    );
+    expect(container.textContent).toContain('NODE DETAILS');
+  });
+
   it('disables graph controls until a graph is available and keeps note actions out of the toolbar', () => {
     mount();
     const actions = expectDefined(

@@ -1,5 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { Show, createSignal, type JSX } from 'solid-js';
 import { render } from 'solid-js/web';
+import { invoke } from '../lib/ipc';
 import { RemoveProjectConfirm, removeProjectAndHiddenAgents } from './RemoveProjectConfirm';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
 import { removeProject, removeProjectWithTasks } from '../store/store';
@@ -16,10 +18,16 @@ vi.mock('../store/notification', () => ({
   showNotification: vi.fn(),
 }));
 vi.mock('./ConfirmDialog', () => ({
-  ConfirmDialog: (props: { onConfirm: () => void }) => (
-    <button onClick={() => props.onConfirm()}>confirm</button>
+  ConfirmDialog: (props: { open: boolean; message: JSX.Element; onConfirm: () => void }) => (
+    <div>
+      <Show when={props.open}>
+        <div class="message">{props.message}</div>
+      </Show>
+      <button onClick={() => props.onConfirm()}>confirm</button>
+    </div>
   ),
 }));
+vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('../documents/agent-task', () => ({ disposeHiddenAgentTasks: vi.fn() }));
 vi.mock('./project-remove-confirmation', () => ({ getProjectTaskCount: () => 0 }));
 
@@ -68,4 +76,51 @@ it('shows a failed removal to the user', async () => {
   });
   dispose();
   host.remove();
+});
+
+it("never shows the previous project's Library count while the next one loads", async () => {
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockImplementation(async (_channel, args) =>
+    (args as { projectId: string }).projectId === 'a' ? { libraryItems: 3 } : new Promise(() => {}),
+  );
+  const [projectId, setProjectId] = createSignal<string | null>('a');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(
+    () => <RemoveProjectConfirm projectId={projectId()} onDone={() => undefined} />,
+    host,
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(host.querySelector('.message')?.textContent).toContain('3 finished tasks');
+  setProjectId(null);
+  setProjectId('b');
+  await vi.advanceTimersByTimeAsync(400);
+  const message = host.querySelector('.message')?.textContent ?? '';
+  expect(message).toContain('Are you sure');
+  expect(message).not.toContain('finished task');
+  dispose();
+  host.remove();
+  vi.useRealTimers();
+});
+
+it('keeps a dialog that opened before the count arrived as it opened', async () => {
+  vi.useFakeTimers();
+  vi.mocked(invoke).mockImplementation(
+    () => new Promise((resolve) => setTimeout(() => resolve({ libraryItems: 3 }), 400)),
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const dispose = render(
+    () => <RemoveProjectConfirm projectId="a" onDone={() => undefined} />,
+    host,
+  );
+  await vi.advanceTimersByTimeAsync(350);
+  expect(host.querySelector('.message')).not.toBeNull();
+  expect(host.querySelector('.message input')).toBeNull();
+  // The late count must not push the buttons down under the cursor.
+  await vi.advanceTimersByTimeAsync(150);
+  expect(host.querySelector('.message input')).toBeNull();
+  dispose();
+  host.remove();
+  vi.useRealTimers();
 });

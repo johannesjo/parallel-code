@@ -358,6 +358,24 @@ describe('Claude chat adapter', () => {
     expect(edit).toMatchObject({ text: 'String not found', activity: { status: 'failed' } });
   });
 
+  it("starts with the model and level the launch names, such as Project chat's front desk", async () => {
+    const h = harness([], undefined, { model: 'sonnet', effort: 'low' });
+    await h.chat.start();
+    expect(h.options()).toMatchObject({ model: 'sonnet', effort: 'low' });
+  });
+
+  it('adds the short, decision-first writing style for Project chat only', async () => {
+    const project = harness([], undefined, { taskId: 'kanban-agent-p1' });
+    await project.chat.start();
+    expect(project.options().systemPrompt).toMatchObject({
+      preset: 'claude_code',
+      append: expect.stringContaining('one to three short sentences'),
+    });
+    const task = harness([], undefined, { taskId: 'task-1' });
+    await task.chat.start();
+    expect(task.options().systemPrompt).not.toHaveProperty('append');
+  });
+
   it('starts an explicit local session, preserves normal settings, and loads model capabilities', async () => {
     const h = harness();
     await h.chat.start();
@@ -372,6 +390,9 @@ describe('Claude chat adapter', () => {
     expect(h.options().permissionMode).toBe('auto');
     expect(h.options().allowDangerouslySkipPermissions).toBeUndefined();
     expect(h.options().sessionId).toBe(h.chat.state.threadId);
+    // Without a launch choice the CLI's own model and level apply.
+    expect(h.options()).not.toHaveProperty('model');
+    expect(h.options()).not.toHaveProperty('effort');
     expect(h.chat.state.models?.[0]).toMatchObject({
       model: 'claude-fixture',
       supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
@@ -498,6 +519,32 @@ describe('Claude chat adapter', () => {
       { id: 'reply:0', kind: 'assistant', text: 'Hello world' },
     ]);
     expect(h.chat.state.status).toBe('ready');
+  });
+
+  it('sends only the streamed message while a reply streams, then the full state', async () => {
+    const h = harness();
+    const observed: unknown[] = [];
+    h.chat.observe((state) => observed.push(state));
+    await h.chat.start();
+    const input = await h.send();
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'reply' } },
+    });
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hi' } },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(h.publish.mock.lastCall?.[0]).toMatchObject({
+      patch: true,
+      items: [{ id: 'reply:0', kind: 'assistant', text: 'Hi' }],
+      itemIds: [input.uuid, 'reply:0'],
+    });
+    // The phone keeps receiving whole states.
+    expect(observed[observed.length - 1]).toBe(h.chat.state);
+    await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    expect(h.publish.mock.lastCall?.[0]).toBe(h.chat.state);
   });
 
   it('matches streamed text to a reply the CLI splits into one message per block', async () => {
@@ -793,6 +840,30 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.items).toHaveLength(2);
     expect(h.chat.state.items[1].activity?.status).toBe('failed');
     expect(h.chat.state.items[1].text.match(/Test failed/g)).toHaveLength(1);
+  });
+
+  it("refuses Project chat's code edits even when its permission mode allows them", async () => {
+    const run = async (taskId: string, file: string) => {
+      const h = harness([], undefined, { taskId });
+      await h.chat.start();
+      const [group] = h.options().hooks?.PreToolUse ?? [];
+      expect(group.matcher).toBe('Edit|Write|MultiEdit|NotebookEdit');
+      const input = {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Edit',
+        tool_input: { file_path: file },
+        tool_use_id: 'tool',
+        session_id: 's',
+        transcript_path: '/t',
+        cwd: '/worktree',
+      } as const;
+      return group.hooks[0](input, 'tool', { signal: new AbortController().signal });
+    };
+    expect(await run('kanban-agent-p1', '/worktree/src/a.ts')).toMatchObject({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' },
+    });
+    expect(await run('kanban-agent-p1', '/worktree/KANBAN.md')).toEqual({});
+    expect(await run('task-1', '/worktree/src/a.ts')).toEqual({});
   });
 
   it('waits for explicit approval, returns the exact input, and clears aborted requests', async () => {

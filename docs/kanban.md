@@ -88,13 +88,198 @@ Optional notes about the plan.
   merged version stays in the commit. Staged plan changes still block a
   merge, like any other uncommitted change.
 
-## Planning agent
+## Project chat
 
-**Plan with agent** opens a separate hidden agent session (not the GitHub
-page's) in the project checkout, with a planning prompt in its prompt box. It
-edits `KANBAN.md` directly and the plan highlights the cards that changed.
-An unsent draft in its prompt box is never replaced, and an open new-task
-draft has to be created or closed before the planner takes its place.
+Plan opens with **Project chat** beside the board: the project's own agent, a
+separate hidden session (not the GitHub page's) in the project checkout. It
+edits `KANBAN.md` directly, and the plan highlights the cards that changed; it
+can also start tasks and follow up on the ones it started. A code project's
+page (Overview, History, Schedules, Memory) shows the same chat on its left,
+always open, or below it in a narrow window. Opening Plan or the project page
+starts its CLI but sends nothing.
+
+- The **Project chat** toggle in Plan's heading opens or closes it, and the
+  project remembers a close. A task or new-task draft shown beside the board
+  takes the chat's place while it is open; the chat comes back when it closes.
+- **Project chat** in a project's menu, or **Toggle Project chat**
+  (⌘/Ctrl+Shift+Y), opens Plan with the chat and focuses its prompt box; on the
+  project page, which already shows it, they only focus it, and on the
+  running-tasks Board they open it in the Board's panel (see below). The
+  shortcut closes the chat when Plan or the Board's panel already shows it.
+- **Plan a goal…** in the chat's own **⋯** menu, or **Create and plan with
+  Project chat** on a project without a plan, puts a planning prompt in its
+  prompt box. An unsent draft there is never replaced, and an open new-task
+  draft has to be created or closed before the chat takes its place.
+- A task it starts from a card on the plan is linked to that card, as starting
+  it with the card's play button would: its branch is recorded under the card
+  and the card moves to In progress. It names the card by its exact title, and
+  a title that is not on the plan is refused before anything starts.
+- Asked about merge order, it can check which other open tasks merging one of
+  the tasks it follows would newly break, with the Finish dialog's check. No
+  conflicting files does not mean a safe merge, and only you merge.
+
+### Project chat on the Board
+
+The running-tasks Board lets you work with Project chat without switching to
+Plan. It has no bar or card per project; a project's chat shows up on the
+Board only when it needs you:
+
+- ⌘/Ctrl+Shift+Y opens a project's chat in a panel over the lanes' right
+  side, with the same prompt box, cards and menu as on Plan, and focuses its
+  prompt box. Whose chat: the one last opened under the Board's current
+  project filter, else the project the filter shows, else the last one
+  opened, else the first code project. The shortcut, the panel's close button
+  or Escape (outside the terminal and fields) closes it, as does leaving the
+  Board. **Open Plan** in the panel's header switches to Plan for a longer
+  planning session.
+- A **Proposed** lane, first after Ideas, shows the tasks waiting for your OK
+  (see below) from every project the filter shows, under the project's name,
+  with the same **Start task**, **Edit first** and **Dismiss** buttons; the
+  chat open in the panel shows its own above its prompt box instead. The
+  lane is hidden while none wait, ignores the text filter, and the arrow keys
+  skip it as they skip Ideas. While the Board shows a project's proposals, no
+  notification announces them.
+- A chat stopped at a question or permission prompt, or with an error, adds a
+  **Project chat** card to Needs you; **Answer** opens it in the panel. The
+  text filter keeps it when it matches "Project chat" or the project's name. A
+  question asked only in its reply text, without a prompt that waits, adds no
+  card.
+
+### Handing a task to Project chat
+
+**Hand to Project chat** in a task's right-click menu, on its card or its
+sidebar row, gives Project chat a task you started yourself: it then follows up
+on it as on the tasks it started. It gets reports on it, may send it prompts,
+and sees it in its task list as handed over by you. Handed tasks do not count
+against the number of tasks Project chat may keep open. Only top-level tasks
+can be handed over, not sub-tasks or page agents, and a task that skips
+permission prompts asks first. Every task Project chat follows shows a plain
+**Project chat** label in its header. **Take back**, in the task's Project chat
+section or its menu, ends the hand-over and drops the messages Project chat
+queued for it; **Stop Project chat messages** there holds them without taking
+the task back. Project chat is told about both.
+
+### Confirming tasks before they start
+
+**Confirm tasks before they start**, in the chat's **⋯** menu, is ticked by
+default: a task Project chat creates waits as a card above its prompt box
+instead of starting, and Project chat is told it waits for you. Untick it to let
+Project chat start tasks on its own. Each card shows the task's
+name, the opening of its prompt and, on request, the whole prompt:
+
+- **Start task** creates it as Project chat would have: in the background, in a
+  worktree from the main branch, followed by Project chat.
+- **Edit first** opens the New Task form with it, to change the prompt, agent
+  or branch; Project chat still follows the task you create from it.
+- **Dismiss** drops it. **Start all**, shown once several wait, starts them one
+  after another.
+
+A proposal for a card on the plan names that card, and the task started from
+it is linked to the card. If the card has gone from the plan by then, the task
+still starts, unlinked, and a notice says so.
+
+Project chat hears which ones you started or dismissed, and its task list shows
+the cards still waiting. Asking again with the same request returns the same
+card, even after you turn the tick off. At most eight cards wait at a time.
+
+### Task reports and what waits
+
+The app tells Project chat what happened to the tasks it started, so it can
+follow up without checking on each one. A report is recorded when such a task
+finishes a turn, starts waiting for an answer, reports its work done, stops
+with an error, exits, or asks to be finished. Reports gather for 30 seconds,
+keeping the newest per task, and then become one batch: each task's name, Board
+lane, what happened, its pull request, the first sentence of its completion
+report and how many loose ends it recorded. A task that is working again by
+then is left out.
+
+- By default a batch waits above Project chat's prompt box as **Task reports
+  (N)**: **Send** gives it to Project chat, **Edit** moves its text into the
+  prompt box (after any draft there) to change before sending, and
+  **Dismiss** drops it. A newer batch joins the one that waits.
+- With **Send task reports automatically** ticked in the chat's **⋯** menu,
+  batches go to Project chat on their own. Routine reports, such as a
+  finished turn, wait in the tray until a report that needs a decision goes
+  (a question, finished work, an error, an exit, a Finish request or a hand-over),
+  or for 10 minutes, after which those about tasks working again are dropped.
+- Nothing is typed into Project chat while it works, asks something, shows a
+  session picker, or while its prompt box holds a draft or a prefilled prompt.
+  Its terminal also has to be mounted, on Plan or kept running (below): the
+  app can only tell an idle session from a busy one while it is. Until then,
+  what the app sends waits in an outbox, listed above the prompt box with
+  **Discard**, and goes out oldest first, one per turn. Plan's heading shows
+  how many things wait beside the **Project chat** toggle.
+
+The tray offers these ticks where they would have helped: **Always send
+automatically** beside a waiting batch's **Send**, **Keep Project chat
+running** beside what waits while Project chat is not running, and, after you
+untick **Confirm tasks before they start**, **Approve tasks before they
+start?** once it has started a task on its own. Taking an offer ticks the setting (and sends the waiting batch);
+its **×** hides that offer for the project.
+
+Task names and report summaries are written by the tasks' own agents. The app
+quotes them, strips control characters and marks the batch as reports to read,
+not instructions to follow.
+
+### Keeping Project chat running
+
+With **Keep Project chat running** ticked in the chat's **⋯** menu, the
+project's Project chat starts with the app and stays mounted off screen while
+Plan does not show it, so task reports and scheduled prompts reach it with Plan
+closed. When its session exits, the app starts it again after 5 seconds, then
+30 seconds, 2 minutes and 10 minutes for exits in a row; a run of 10 minutes
+starts the count over. A restart resumes the conversation, except after a
+resume that exited again within 30 seconds, which starts fresh. Unticking it
+stops the restarts and lets the chat go when Plan is closed; its session is
+left alone, as leaving Plan leaves it. Moving between Plan and off screen
+re-attaches the terminal to the running session.
+
+### Fresh Project chat
+
+**Fresh Project chat…** in the chat's **⋯** menu asks first. If Project chat is
+running and idle, the app then asks it for a handover note: open commitments,
+instructions you gave it in chat (such as "don't start billing work until the
+login fix lands") and what it meant to do next, without the task status the app
+passes on itself. The header reads "Writing handover note…" meanwhile, with
+**Fresh without handover** to stop waiting; the menu item offers the same.
+Nothing else is sent to Project chat while it writes. The app reads the reply
+from the agent's own end-of-turn report, so this needs an agent that reports
+through hooks (Claude Code, Codex). After 90 seconds, or when Project chat is
+busy, not running, has reported nothing yet, or its turn fails or ends empty, the fresh start
+goes ahead without a note and a notice says why.
+
+The app then ends the session, even mid-turn, and starts a new one. Its first
+prompt is a brief from the app: a pointer to `KANBAN.md`, the open tasks it
+follows with their lane, state and pull request, its proposals still waiting
+for you, the task reports it had not seen, which leave the tray and the outbox,
+and the handover note. The note is quoted as the previous session's own
+account, cleaned like task reports and capped at 1,500 characters; the brief
+says to keep to the instructions it records and to ask before acting on the
+rest, and suggests "remember that …" for rules meant to last. A reply of "None"
+adds nothing. Scheduled prompts and phone messages stay queued for the new
+session. The project memory follows, as after any first prompt, and the brief
+asks it to wait for you. The old conversation stays in the session history. It
+is refused while the prompt box holds a draft, the terminal has unsent input,
+or a prompt still waits to go out, also when one of these appears while the
+note is written.
+
+### Project chat on the phone
+
+A paired phone lists each project's Project chat above its tasks and can send
+it messages, which go to Project chat by the same rules as task reports and
+scheduled prompts: never over an unsent draft, after its current turn, and
+kept in its outbox while it is not running, where the desktop lists them as
+"From your phone". See [phone.md](phone.md#project-chat).
+
+### Scheduled prompts to Project chat
+
+A schedule on the project page can send its prompt to Project chat instead of
+starting a task: choose **Goes to Project chat** under **Each run**. The run is
+a turn of Project chat's own session, with its agent and permission settings,
+so the schedule's agent, **Skip permission prompts** and **Close if nothing
+changed** do not apply. The prompt arrives headed with the schedule's name and
+waits in the outbox like task reports; a run is skipped while the previous one
+still waits.
 
 ## GitHub issues
 
@@ -114,7 +299,7 @@ draft has to be created or closed before the planner takes its place.
   UTF-8, and writes atomically.
 - Every write names the text it expects to replace. The plan re-applies the
   user's change to the file as it is on disk when another writer (an editor,
-  the planning agent, the automation) got there first, so edits are not lost.
+  Project chat, the automation) got there first, so edits are not lost.
 
 ## Code
 
