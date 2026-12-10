@@ -3,71 +3,113 @@ import type { ChatImage } from '../../electron/shared/agent-chat-types';
 import type { MarkupShape } from '../lib/image-markup';
 import { errMessage } from '../lib/log';
 import { copyMarkup, renderMarkup, type SourceImage } from '../lib/marked-image';
+import { CheckIcon, CopyIcon, PlusIcon, SendIcon } from './icons';
 
-/** Delivers a marked-up image, its comments remembered on it, to an agent. */
-export type SendImage = (image: ChatImage) => Promise<void>;
+export interface ImageDestination {
+  kind: 'chat' | 'agent';
+  deliver: (image: ChatImage) => Promise<void>;
+  reveal?: () => void;
+}
 
 /** How long "Copied" replaces the copy button's label. */
 const COPIED_MS = 1500;
 
-/** Send to agent, where the viewer has one to send to, and Copy image. */
+/** Attach to a chat draft or send to a terminal agent, with an optional copy action. */
 export function MarkedImageActions(props: {
+  filePath: string;
   source: SourceImage;
   shapes: MarkupShape[];
-  send: SendImage | undefined;
-  onSent: () => void;
+  destination: ImageDestination | undefined;
+  /** Returns true when the viewer closed and the destination can take focus. */
+  onDelivered: (filePath: string) => boolean;
+  hideCopy?: boolean;
   onError: (message: string) => void;
+  disabled?: boolean;
 }) {
-  const [sending, setSending] = createSignal(false);
+  const [delivering, setDelivering] = createSignal(false);
+  const [copying, setCopying] = createSignal(false);
   const [copied, setCopied] = createSignal(false);
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(copiedTimer));
+  let live = true;
+  onCleanup(() => {
+    live = false;
+    clearTimeout(copiedTimer);
+  });
 
-  const send = async (deliver: SendImage) => {
+  const deliver = async (destination: ImageDestination) => {
     // Rendering a large screenshot takes a moment; a second click must not send twice.
-    if (sending()) return;
-    setSending(true);
+    if (delivering()) return;
+    const filePath = props.filePath;
+    setDelivering(true);
     props.onError('');
     try {
-      await deliver(await renderMarkup(props.source, props.shapes));
-      props.onSent();
+      const image = await renderMarkup(props.source, props.shapes);
+      if (!live) return;
+      await destination.deliver(image);
+      if (!live) return;
+      if (props.onDelivered(filePath)) destination.reveal?.();
     } catch (err) {
-      props.onError(`Could not send: ${errMessage(err)}`);
+      if (live)
+        props.onError(
+          `Could not ${destination.kind === 'chat' ? 'add to chat' : 'send'}: ${errMessage(err)}`,
+        );
     } finally {
-      setSending(false);
+      setDelivering(false);
     }
   };
   const copy = async () => {
+    if (copying()) return;
+    setCopying(true);
     props.onError('');
     try {
       await copyMarkup(props.source, props.shapes);
+      if (!live) return;
       setCopied(true);
       clearTimeout(copiedTimer);
       copiedTimer = setTimeout(() => setCopied(false), COPIED_MS);
     } catch (err) {
-      props.onError(`Could not copy: ${errMessage(err)}`);
+      if (live) props.onError(`Could not copy: ${errMessage(err)}`);
+    } finally {
+      setCopying(false);
     }
   };
 
   return (
     <>
-      <button
-        type="button"
-        class="btn-secondary markup-copy"
-        data-copied={copied() ? '' : undefined}
-        onClick={() => void copy()}
-      >
-        {copied() ? 'Copied' : 'Copy image'}
-      </button>
-      <Show when={props.send}>
-        {(deliver) => (
+      <Show when={!props.hideCopy}>
+        <button
+          type="button"
+          class="markup-button markup-copy"
+          disabled={props.disabled || copying() || delivering()}
+          data-copied={copied() ? '' : undefined}
+          onClick={() => void copy()}
+        >
+          {copied() ? <CheckIcon /> : <CopyIcon />}
+          <span aria-live="polite">
+            {copying() ? 'Copying…' : copied() ? 'Copied' : 'Copy image'}
+          </span>
+        </button>
+      </Show>
+      <Show when={props.destination}>
+        {(target) => (
           <button
             type="button"
-            class="btn-primary markup-send"
-            disabled={sending()}
-            onClick={() => void send(deliver())}
+            class="markup-button markup-primary markup-send"
+            disabled={props.disabled || delivering() || copying()}
+            onClick={() => void deliver(target())}
           >
-            {sending() ? 'Sending…' : 'Send to agent'}
+            <Show when={target().kind === 'chat'} fallback={<SendIcon />}>
+              <PlusIcon />
+            </Show>
+            <span aria-live="polite">
+              {target().kind === 'chat'
+                ? delivering()
+                  ? 'Adding…'
+                  : 'Add to chat'
+                : delivering()
+                  ? 'Sending…'
+                  : 'Send to agent'}
+            </span>
           </button>
         )}
       </Show>

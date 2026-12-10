@@ -11,6 +11,29 @@ const NETWORK_PATH = /^[\\/]{2}/;
 const NETWORK_REFUSAL = 'Images on network paths cannot be viewed';
 /** The kernel's own limit on Linux; past it the path loops. */
 const MAX_LINKS = 40;
+const imageNameOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+/** Image names beside the selected file. Read only the directory until the user picks a name. */
+export async function listSiblingImageNames(filePath: string): Promise<string[]> {
+  if (!imageMimeType(filePath)) throw new Error('Only image files can be viewed');
+  if (NETWORK_PATH.test(filePath)) throw new Error(NETWORK_REFUSAL);
+  const directory = await followLocalLinks(path.dirname(filePath));
+  const selected = path.basename(filePath);
+  const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+  const names = entries
+    // The selected file may itself be a link. Other links aren't needed for folder browsing.
+    .filter((entry) => entry.isFile() && !entry.name.includes('..') && imageMimeType(entry.name))
+    .map((entry) => entry.name);
+  if (!names.includes(selected)) {
+    const sameName =
+      process.platform === 'win32'
+        ? names.findIndex((name) => name.toLowerCase() === selected.toLowerCase())
+        : -1;
+    if (sameName < 0) names.push(selected);
+    else names[sameName] = selected;
+  }
+  return names.sort(imageNameOrder.compare);
+}
 
 /** Reads an image file as a data URL for the in-app viewer; refuses other files and huge ones. */
 export async function readImageDataUrl(filePath: string): Promise<string> {

@@ -25,7 +25,7 @@ export function FinishCards(props: { task: Task }) {
   });
   return (
     <Show when={cards().length > 0}>
-      <CardLinkHost root={props.task.worktreePath}>
+      <CardLinkHost root={props.task.worktreePath} taskId={props.task.id}>
         <div class="finish-cards">
           <For each={cards()}>
             {(card) => <CardView card={card} task={props.task} now={now()} />}
@@ -63,7 +63,7 @@ export function FinishLeadCards(props: { task: Task }) {
           // Only the agent can fill an agent card; a user-edited model or check card fills itself.
           fallback={card.source.kind === 'agent' && <AskAgentCard task={props.task} card={card} />}
         >
-          <CardLinkHost root={props.task.worktreePath}>
+          <CardLinkHost root={props.task.worktreePath} taskId={props.task.id}>
             <div class="finish-cards finish-bottom-line">
               <CardView card={card} task={props.task} now={now()} />
             </div>

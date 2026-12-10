@@ -5,8 +5,10 @@ const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke }));
 
 import { notesText } from '../lib/marked-image';
+import { osPlatform } from '../lib/platform';
+import { IPC } from '../../electron/ipc/channels';
 import { createImageViewer, type ImageViewer } from './ImageViewer';
-import type { SendImage } from './MarkedImageActions';
+import type { ImageDestination } from './MarkedImageActions';
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -66,28 +68,70 @@ it('opens each image at fit, even after zooming while it loaded', async () => {
 });
 
 const markUp = () =>
-  document.querySelector<HTMLButtonElement>('button[aria-pressed][title^="Comment on parts"]');
+  document.querySelector<HTMLButtonElement>('button[aria-pressed][title^="Comment on or draw"]');
+const tools = () => document.querySelector('[role="group"][aria-label="Markup tools"]');
+const nextImage = () => document.querySelector<HTMLButtonElement>('[title="Next image (→)"]');
 // From an element, as a real key press is: at the document itself capture order is not kept.
 const pressKey = (key: string, init: KeyboardEventInit = {}) =>
   document.body.dispatchEvent(
     new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }),
   );
 
-async function openMarkup(viewer: ImageViewer, path = '/repo/shot.png', send?: SendImage) {
-  viewer.show(path, send);
-  await vi.waitFor(() => expect(markUp()).not.toBeNull());
+async function openMarkup(
+  viewer: ImageViewer,
+  path = '/repo/shot.png',
+  destination?: ImageDestination,
+) {
+  viewer.show(path, destination);
+  await vi.waitFor(() => expect(markUp()?.disabled).toBe(false));
   markUp()?.click();
 }
 
-it('swaps zoom for markup tools, and Escape returns to viewing', async () => {
+it('keeps zoom available in markup, and Escape returns to viewing', async () => {
   mocks.invoke.mockResolvedValue('data:image/png;base64,MQ==');
   await openMarkup(mount());
-  expect(document.querySelector('[role="toolbar"][aria-label="Markup tools"]')).not.toBeNull();
-  expect(document.querySelector('button[title="Zoom in (+)"]')).toBeNull();
+  expect(tools()).not.toBeNull();
+  expect(document.querySelector('button[title="Zoom in (+)"]')).not.toBeNull();
   pressKey('Escape');
-  expect(document.querySelector('[role="toolbar"]')).toBeNull();
+  expect(tools()).toBeNull();
   // The viewer itself stays open on the image.
   expect(document.querySelector('img[alt="shot.png"]')).not.toBeNull();
+});
+
+it('browses neighboring terminal images in folder order', async () => {
+  mocks.invoke.mockImplementation(async (channel: string) =>
+    channel === IPC.ListSiblingImages ? ['shot2.png', 'shot10.png'] : 'data:image/png;base64,MQ==',
+  );
+  mount().show('~/Screenshots/shot10.png');
+  await vi.waitFor(() => expect(nextImage()).not.toBeNull());
+  expect(document.querySelector('[aria-label="Image 2 of 2"]')).not.toBeNull();
+  nextImage()?.click();
+  await vi.waitFor(() => expect(document.querySelector('img[alt="shot2.png"]')).not.toBeNull());
+  expect(mocks.invoke).toHaveBeenLastCalledWith(IPC.ReadImageFile, {
+    filePath: '~/Screenshots/shot2.png',
+  });
+  pressKey('ArrowLeft', { repeat: true });
+  expect(mocks.invoke).toHaveBeenLastCalledWith(IPC.ReadImageFile, {
+    filePath: '~/Screenshots/shot2.png',
+  });
+  pressKey('ArrowLeft');
+  await vi.waitFor(() => expect(document.querySelector('img[alt="shot10.png"]')).not.toBeNull());
+});
+
+it.skipIf(osPlatform === 'win32')('does not split a POSIX filename at a backslash', async () => {
+  mocks.invoke.mockImplementation(async (channel: string) =>
+    channel === IPC.ListSiblingImages
+      ? ['shot\\copy.png', 'other.png']
+      : 'data:image/png;base64,MQ==',
+  );
+  mount().show('/repo/shot\\copy.png');
+  await vi.waitFor(() => expect(nextImage()).not.toBeNull());
+  expect(document.querySelector('.screen-viewer-stage img')?.getAttribute('alt')).toBe(
+    'shot\\copy.png',
+  );
+  nextImage()?.click();
+  await vi.waitFor(() => expect(document.querySelector('img[alt="other.png"]')).not.toBeNull());
+  expect(mocks.invoke).toHaveBeenLastCalledWith(IPC.ReadImageFile, { filePath: '/repo/other.png' });
 });
 
 // happy-dom loads and draws no images; these stand in for the browser's.
@@ -107,15 +151,19 @@ const fakeContext = (canvas: HTMLCanvasElement) =>
   });
 
 const undoButton = () => document.querySelector<HTMLButtonElement>('button[title$="+Z)"]');
-const commentFields = () => [...document.querySelectorAll<HTMLInputElement>('.markup-notes input')];
+const commentFields = () => [
+  ...document.querySelectorAll<HTMLTextAreaElement>('.markup-notes textarea'),
+];
 const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('button')].find(
     (element) => element.textContent === label,
   );
-const stagePress = (type: string, clientX: number, clientY: number) =>
+const stagePress = (type: string, clientX: number, clientY: number, init: PointerEventInit = {}) =>
   document
     .querySelector('.markup-stage')
-    ?.dispatchEvent(new PointerEvent(type, { button: 0, bubbles: true, clientX, clientY }));
+    ?.dispatchEvent(
+      new PointerEvent(type, { button: 0, bubbles: true, clientX, clientY, ...init }),
+    );
 
 /** Waits for the image, then clicks a spot and types a comment on it. */
 async function addComment(text: string) {
@@ -203,6 +251,33 @@ describe('marking up', () => {
     expect(commentFields()).toHaveLength(0);
   });
 
+  it('zooms the markup canvas and pans without placing a comment', async () => {
+    await openMarkup(mount());
+    await vi.waitFor(() =>
+      expect(document.querySelector('.markup-stage canvas')?.getAttribute('width')).toBe('200'),
+    );
+    pressKey('+');
+    expect(document.querySelector('button[title="Fit to window (0)"]')?.textContent).toBe('125%');
+    expect(
+      document.querySelector<HTMLCanvasElement>('.markup-stage canvas')?.style.transform,
+    ).toContain('scale(1.25)');
+    button('Pan')?.click();
+    const first = { pointerType: 'touch', isPrimary: true, pointerId: 1 };
+    const second = { pointerType: 'touch', isPrimary: false, pointerId: 2 };
+    stagePress('pointerdown', 100, 100, first);
+    stagePress('pointerdown', 300, 150, second);
+    stagePress('pointermove', 320, 170, second);
+    stagePress('pointercancel', 320, 170, second);
+    stagePress('pointermove', 200, 150, first);
+    stagePress('pointerup', 200, 150, first);
+    expect(
+      document.querySelector<HTMLCanvasElement>('.markup-stage canvas')?.style.transform,
+    ).toContain('translate(100px, 50px)');
+    expect(commentFields()).toHaveLength(0);
+    pressKey('0');
+    expect(document.querySelector('button[title="Fit to window (0)"]')?.textContent).toBe('100%');
+  });
+
   it('lets Escape in a comment field leave the field, not markup', async () => {
     await openMarkup(mount());
     const field = await addComment('half');
@@ -210,7 +285,7 @@ describe('marking up', () => {
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
     );
     expect(document.activeElement).not.toBe(field);
-    expect(document.querySelector('[role="toolbar"]')).not.toBeNull();
+    expect(tools()).not.toBeNull();
     expect(commentFields()).toHaveLength(1);
   });
 
@@ -223,6 +298,53 @@ describe('marking up', () => {
     expect(commentFields()[0]?.value).toBe('keep me');
     await openMarkup(viewer, '/repo/other.png');
     expect(commentFields()).toHaveLength(0);
+  });
+
+  it('keeps each image’s comments when stepping through a linked collection', async () => {
+    const viewer = mount();
+    viewer.show('/repo/after.png', undefined, ['/repo/before.png', '/repo/after.png']);
+    await vi.waitFor(() => expect(markUp()?.disabled).toBe(false));
+    markUp()?.click();
+    const field = await addComment('Keep this comment');
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    expect(document.querySelector('[aria-label="Image 2 of 2"]')).not.toBeNull();
+    const toolbar = tools();
+    nextImage()?.click();
+    expect(tools()).toBe(toolbar);
+    await vi.waitFor(() =>
+      expect(document.querySelector('[aria-label="before.png, marked up"]')).not.toBeNull(),
+    );
+    expect(commentFields()).toHaveLength(0);
+    pressKey('ArrowRight');
+    await vi.waitFor(() => expect(commentFields()[0]?.value).toBe('Keep this comment'));
+    expect(mocks.invoke.mock.calls.every(([channel]) => channel === IPC.ReadImageFile)).toBe(true);
+  });
+
+  it('returns to another edited image after adding one to chat', async () => {
+    const deliver = vi.fn<ImageDestination['deliver']>(async () => undefined);
+    const reveal = vi.fn();
+    const viewer = mount();
+    viewer.show('/repo/before.png', { kind: 'chat', deliver, reveal }, [
+      '/repo/before.png',
+      '/repo/after.png',
+    ]);
+    await vi.waitFor(() => expect(markUp()?.disabled).toBe(false));
+    markUp()?.click();
+    await addComment('Keep the original layout');
+    nextImage()?.click();
+    await addComment('Move this button');
+    button('Add to chat')?.click();
+
+    await vi.waitFor(() => expect(commentFields()[0]?.value).toBe('Keep the original layout'));
+    expect(deliver.mock.calls.map(([image]) => image.name)).toEqual(['after.png']);
+    expect(document.querySelector('.markup-delivered')?.textContent).toBe('Added to chat');
+    expect(reveal).not.toHaveBeenCalled();
+
+    await vi.waitFor(() => expect(button('Add to chat')?.disabled).toBe(false));
+    button('Add to chat')?.click();
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    expect(deliver.mock.calls.map(([image]) => image.name)).toEqual(['after.png', 'before.png']);
+    expect(reveal).toHaveBeenCalledOnce();
   });
 
   it('keeps the marks from a backdrop click or a held Escape, but closes on a fresh one', async () => {
@@ -239,12 +361,12 @@ describe('marking up', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('sends the marked image with its comments to the agent and closes', async () => {
-    const send = vi.fn<SendImage>(async () => undefined);
-    await openMarkup(mount(), '/repo/shot.png', send);
+  it('adds the marked image with its comments to chat and closes', async () => {
+    const send = vi.fn<ImageDestination['deliver']>(async () => undefined);
+    await openMarkup(mount(), '/repo/shot.png', { kind: 'chat', deliver: send });
     await addComment('Make this bigger');
     await addComment('   ');
-    button('Send to agent')?.click();
+    button('Add to chat')?.click();
     await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
     const [image] = send.mock.calls[0];
     expect(image).toEqual({ name: 'shot.png', mediaType: 'image/png', data: 'TUFSSw==' });
@@ -255,11 +377,30 @@ describe('marking up', () => {
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
   });
 
+  it('offers Add to chat right from the preview and keeps the image if the draft is full', async () => {
+    const deliver = vi.fn<ImageDestination['deliver']>(async () => {
+      throw new Error('Attach at most four images.');
+    });
+    const viewer = mount();
+    viewer.show('/repo/shot.png', { kind: 'chat', deliver });
+    await vi.waitFor(() => expect(button('Add to chat')).toBeDefined());
+    button('Add to chat')?.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+        'Could not add to chat: Attach at most four images.',
+      ),
+    );
+    expect(document.querySelector('img[alt="shot.png"]')).not.toBeNull();
+    viewer.show('/repo/another.png', { kind: 'chat', deliver });
+    await vi.waitFor(() => expect(document.querySelector('img[alt="another.png"]')).not.toBeNull());
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('keeps the viewer open and says why a send failed', async () => {
-    const send = vi.fn<SendImage>(async () => {
+    const send = vi.fn<ImageDestination['deliver']>(async () => {
       throw new Error('Wait for Claude to finish.');
     });
-    await openMarkup(mount(), '/repo/shot.png', send);
+    await openMarkup(mount(), '/repo/shot.png', { kind: 'agent', deliver: send });
     button('Send to agent')?.click();
     await vi.waitFor(() =>
       expect(document.querySelector('.markup-error')?.textContent).toBe(

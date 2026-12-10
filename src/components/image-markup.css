@@ -1,168 +1,386 @@
-/* Image viewer markup: tools in the viewer's bar, and the image drawn with its
-   marks on a canvas at its own size, scaled down to fit like the plain view. */
-.markup-slot,
-.markup-slot > div {
-  display: flex;
-  min-width: 0;
-}
-
-.markup-slot > div,
-.markup-toolbar {
+.image-workspace {
+  container-type: inline-size;
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  font-size: 13px;
 }
 
-.markup-toolbar {
+.image-workspace-header {
   display: flex;
-  min-width: 0;
+  flex-shrink: 0;
   align-items: center;
   gap: 10px;
-  padding-left: 10px;
+  min-height: 36px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+
+.image-workspace-header > svg {
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+
+.image-workspace-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-header-actions,
+.image-zoom-controls,
+.image-gallery-nav {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.image-gallery-count {
+  min-width: 6ch;
+  color: var(--fg-muted);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.image-workspace :is(.icon-btn, .screen-viewer-zoom) {
+  box-sizing: border-box;
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.image-workspace .screen-viewer-zoom {
+  min-width: 54px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.image-workspace-footer {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--fg-muted);
+}
+
+.image-workspace-footer p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.image-workspace-preview-footer {
+  min-height: 34px;
+  flex-wrap: wrap;
+}
+
+.image-workspace-preview-footer p {
+  flex: 1;
+  min-width: min(100%, 160px);
+  height: 2.7em;
+  overflow: auto;
+  align-content: center;
+}
+
+.image-workspace-preview-footer .image-header-actions {
+  margin-left: auto;
+}
+
+.image-workspace-footer .image-workspace-error {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.markup-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(268px, 26%, 320px);
+  gap: 12px;
+}
+
+.markup-workspace {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.markup-toolbar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
 }
 
 .markup-group {
   display: flex;
   align-items: center;
-  gap: 4px;
 }
 
-.markup-tool {
-  padding: 2px 8px;
+.markup-tool-picker {
   border: 1px solid var(--border);
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-md);
+  padding: 2px;
+  gap: 2px;
+}
+
+.markup-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--fg-muted);
   font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
-  transition:
-    background var(--motion-fast) var(--ease-out),
-    color var(--motion-fast) var(--ease-out);
 }
 
-.markup-tool:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--fg);
+.markup-button > svg {
+  flex-shrink: 0;
 }
 
-.markup-tool:disabled {
+.markup-arrow-icon {
+  transform: rotate(45deg);
+}
+
+.markup-tool-picker .markup-button {
+  border-color: transparent;
+}
+
+.image-workspace :is(.markup-button, .icon-btn, .screen-viewer-zoom):hover:not(:disabled) {
+  background: var(--bg-hover) !important;
+  color: var(--fg) !important;
+}
+
+.image-workspace :is(button, textarea, .markup-error):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.image-workspace :is(.markup-button, .screen-viewer-zoom):disabled {
   cursor: default;
   opacity: 0.5;
 }
 
-.markup-tool[aria-pressed='true'] {
+.markup-button.markup-primary {
+  color: var(--fg);
+  font-weight: 600;
+  min-width: 80px;
+}
+
+.image-workspace .markup-button[aria-pressed='true'] {
   border-color: var(--accent);
   background: var(--bg-selected);
   color: var(--fg);
 }
 
-/* Fixed widths, so "Copied" or "Sending…" replacing a label moves nothing. */
-.markup-copy {
-  min-width: 92px;
-}
-
-.markup-send {
-  min-width: 130px;
-}
-
-.markup-copy[data-copied] {
-  color: var(--success);
+.markup-undo {
+  margin-left: auto;
 }
 
 .markup-swatch {
-  width: 18px;
-  height: 18px;
+  display: grid;
+  place-items: center;
+  width: 27px;
+  height: 32px;
   padding: 0;
-  border: 2px solid var(--bg);
-  border-radius: var(--radius-pill);
-  outline: 1px solid var(--border);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   cursor: pointer;
 }
 
-.markup-swatch[aria-pressed='true'] {
-  outline: 2px solid var(--fg);
+.markup-swatch::before {
+  content: '';
+  width: 15px;
+  height: 15px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--swatch);
 }
 
-/* The resting outline above would otherwise hide the app's focus ring. */
-.markup-swatch:focus-visible {
-  outline: 2px solid var(--border-focus);
+.markup-swatch[aria-pressed='true']:not(:disabled)::before {
+  outline: 1px solid var(--fg);
   outline-offset: 2px;
 }
 
-.markup-error {
-  min-height: 1lh;
-  margin: 0;
-  overflow: hidden;
-  color: var(--error);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.markup-swatch:disabled {
+  cursor: default;
+  opacity: 0.36;
 }
 
-/* The image and, beside it, the comments with the host's actions. */
-.markup-body {
-  flex: 1;
-  min-height: 0;
+.image-workspace .screen-viewer-stage {
+  box-sizing: border-box;
+  position: relative;
   display: flex;
-  gap: 8px;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-input);
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--fg) 10%, transparent) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
+  touch-action: none;
 }
 
-.markup-stage {
-  cursor: crosshair;
+.image-workspace .image-viewer-status {
+  margin: 0;
+  padding: 12px;
+  color: var(--fg-muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+  cursor: default;
 }
 
-/* Focused only to take the keyboard back from a comment field; not a Tab stop. */
+.image-workspace .markup-stage {
+  cursor: default;
+}
+
 .markup-stage:focus {
   outline: none;
 }
 
 .markup-stage canvas {
+  display: block;
   max-width: 100%;
   max-height: 100%;
+  transform-origin: center;
   user-select: none;
 }
 
+.markup-stage:not([data-tool='pan']) canvas {
+  cursor: crosshair;
+}
+
+.markup-stage[data-tool='pan'][data-zoomed] {
+  cursor: grab;
+}
+
+.markup-stage[data-tool='pan'][data-zoomed]:active {
+  cursor: grabbing;
+}
+
+.markup-stage-status {
+  position: absolute;
+  inset-inline: 12px;
+  margin: 0;
+  color: var(--fg-muted);
+  text-align: center;
+}
+
+.markup-stage-status[role='alert'] {
+  color: var(--error);
+}
+
 .markup-notes {
-  width: 280px;
-  flex-shrink: 0;
   display: flex;
+  min-height: 0;
   flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.markup-notes-heading {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
   gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+
+.markup-notes-heading h3 {
+  flex: 1;
+  margin: 0;
+  color: var(--fg);
   font-size: 13px;
+  font-weight: 600;
+}
+
+.markup-notes-heading span {
+  font-variant-numeric: tabular-nums;
 }
 
 .markup-notes ol {
   margin: 0;
-  padding: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  padding: 6px 12px;
+  min-height: 0;
+  overflow: auto;
   list-style: none;
 }
 
 .markup-notes li {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-subtle);
 }
 
-.markup-notes li input {
+.markup-notes li:last-child {
+  border-bottom-color: transparent;
+}
+
+.markup-notes li textarea {
   flex: 1;
   min-width: 0;
-  padding: 5px 8px;
-  border: 1px solid;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  background: var(--bg-input);
   color: var(--fg);
   font: inherit;
+  line-height: 1.4;
+  resize: none;
 }
 
-/* Matches the numbered marker drawn on the image. */
 .markup-note-number {
   flex-shrink: 0;
   width: 20px;
   height: 20px;
+  margin-top: 5px;
   display: grid;
   place-items: center;
-  border-radius: var(--radius-pill);
+  border-radius: 50%;
   background: #ff2d55;
   color: #fff;
   font-size: 11px;
@@ -170,34 +388,131 @@
 }
 
 .markup-note-remove {
+  display: grid;
+  place-items: center;
   flex-shrink: 0;
-  padding: 0 4px;
-  border: none;
+  width: 26px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--fg-subtle);
-  font: inherit;
-  font-size: 16px;
+  color: var(--fg-muted);
   cursor: pointer;
 }
 
 .markup-note-remove:hover {
+  background: var(--bg-hover);
   color: var(--fg);
 }
 
 .markup-notes-hint {
   margin: 0;
+  padding: 14px 12px;
   color: var(--fg-muted);
+  line-height: 1.5;
 }
 
 .markup-notes-footer {
   margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  flex-shrink: 0;
+  padding: 0 10px 10px;
+}
+
+.markup-error {
+  height: 2.6em;
+  margin: 0 0 6px;
+  overflow: auto;
+  color: var(--error);
+  font-size: 12px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.markup-delivered {
+  color: var(--success);
 }
 
 .markup-notes-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.markup-copy {
+  min-width: 104px;
+}
+
+.markup-copy[data-copied] {
+  color: var(--success);
+}
+
+.markup-send {
+  min-width: 122px;
+}
+
+@container (max-width: 720px) {
+  .markup-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(240px, 1fr) minmax(172px, 34%);
+    overflow: auto;
+  }
+
+  .markup-notes-footer {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    padding-top: 4px;
+    border-top: 1px solid var(--border);
+  }
+
+  .markup-error {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .markup-notes-actions {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .markup-workspace .image-workspace-footer p {
+    min-height: 2lh;
+    align-content: center;
+  }
+}
+
+@container (max-width: 440px) {
+  .image-workspace-header {
+    flex-wrap: wrap;
+  }
+
+  .image-gallery-nav {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: center;
+  }
+}
+
+@container (max-width: 370px) {
+  .markup-tool-picker .markup-button {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+
+  .markup-notes-footer {
+    display: block;
+    padding-top: 0;
+  }
+
+  .markup-error {
+    margin-bottom: 4px;
+  }
+
+  .markup-workspace .image-workspace-footer p {
+    min-height: 3lh;
+  }
 }

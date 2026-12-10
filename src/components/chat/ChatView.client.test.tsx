@@ -3,6 +3,7 @@ import { batch } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatView, type ChatProps } from './ChatView';
+import { appendComposerImages, composerMemoryFor } from './composer-memory';
 import type { AgentChatState, ChatItem } from '../../../electron/shared/agent-chat-types';
 import { mod } from '../../lib/platform';
 
@@ -287,6 +288,11 @@ it('lets the app hand the keyboard to a pending question', async () => {
     await update({ draft: '' });
     expect(actions()?.focusRequest()).toBe(true);
     expect(document.activeElement?.firstChild?.textContent).toBe('Narrow');
+    const shot = { name: 'shot.png', mediaType: 'image/png' as const, data: 'TUFSSw==' };
+    await act(() =>
+      appendComposerImages(composerMemoryFor(scope, props.agentName, 'thread'), [shot]),
+    );
+    expect(actions()?.focusRequest()).toBe(false);
   } finally {
     sidebar.remove();
   }
@@ -304,35 +310,21 @@ it('queues during execution, then sends once after the agent becomes ready', asy
   expect(container.querySelector('.chat-queue')).toBeNull();
 });
 
-it('sends an image from the viewer as its own message, queued while the agent works', async () => {
-  const actions = () => vi.mocked(props.onActions).mock.calls[0]?.[0];
+it('adds a viewer image to the existing draft while the agent is working', async () => {
   const shot = { name: 'shot.png', mediaType: 'image/png' as const, data: 'TUFSSw==' };
-  await act(() => actions()?.sendImages([shot]));
-  // The draft is the user's next message; it stays put.
-  expect(send).toHaveBeenLastCalledWith('Please examine the attached images.', [shot]);
-  expect(props.draft).toBe('Keep my draft');
-
-  send.mockClear();
-  await update({ state: { ...props.state, status: 'working', startedAt: 2 } });
-  await act(() => actions()?.sendImages([shot]));
+  await update({ state: { ...props.state, status: 'working' } });
+  await act(() =>
+    appendComposerImages(composerMemoryFor(scope, props.agentName, 'thread'), [shot]),
+  );
   expect(send).not.toHaveBeenCalled();
-  expect(container.querySelector('.chat-queue')?.textContent).toContain(
-    'Please examine the attached images.',
-  );
-  await update({ state: { ...props.state, status: 'ready' } });
-  expect(send).toHaveBeenCalledWith('Please examine the attached images.', [shot]);
-});
-
-it('says when an image from the viewer could not be sent, without queueing a copy', async () => {
-  const actions = () => vi.mocked(props.onActions).mock.calls[0]?.[0];
-  const shot = { name: 'shot.png', mediaType: 'image/png' as const, data: 'TUFSSw==' };
-  send.mockRejectedValueOnce(new Error('Wait for Claude to finish.'));
-  await expect(act(() => actions()?.sendImages([shot]))).rejects.toThrow(
-    'Wait for Claude to finish.',
-  );
-  // The viewer keeps the image for a retry; a queued copy would send it twice.
   expect(container.querySelector('.chat-queue')).toBeNull();
-  expect(props.draft).toBe('Keep my draft');
+  expect(container.querySelector('.chat-image-chip')?.textContent).toContain(shot.name);
+  expect(composer().value).toBe('Keep my draft');
+
+  await update({ state: { ...props.state, status: 'ready' } });
+  expect(send).not.toHaveBeenCalled();
+  await act(() => button('Send message').click());
+  expect(send).toHaveBeenCalledWith('Keep my draft', [shot]);
 });
 
 it('queues follow-ups while the agent is still acknowledging the current message', async () => {
@@ -450,6 +442,28 @@ it('interrupts first and waits for confirmed idle before sending a follow-up', a
   expect(send).not.toHaveBeenCalled();
   await update({ state: { ...props.state, status: 'ready' } });
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('keeps only images attached after Interrupt and Send started in the draft', async () => {
+  let release = () => {};
+  await update({
+    state: { ...props.state, status: 'working' },
+    onStop: () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  });
+  const memory = composerMemoryFor(scope, props.agentName, 'thread');
+  const original = { name: 'original.png', mediaType: 'image/png' as const, data: 'TUFSSw==' };
+  const added = { ...original, name: 'added-while-stopping.png' };
+  await act(() => appendComposerImages(memory, [original]));
+  await act(() => button('Interrupt and send now').click());
+  await act(() => appendComposerImages(memory, [added]));
+  await act(() => release());
+  await update({ state: { ...props.state, status: 'ready' } });
+  expect(send).toHaveBeenCalledExactlyOnceWith('Keep my draft', [original]);
+  expect(memory.images()).toEqual([added]);
+  expect(container.querySelector('.chat-image-chip')?.textContent).toContain(added.name);
 });
 
 it.each([{ key: 'Escape' }, { key: 'c', ctrlKey: true }])(
@@ -1192,7 +1206,9 @@ it('sends comments made on parts of an attached screenshot', async () => {
     // The image loads a microtask later; only then does a click place a comment.
     await act(() => new Promise((resolve) => setTimeout(resolve)));
   };
-  const fields = () => [...document.querySelectorAll<HTMLInputElement>('.markup-notes input')];
+  const fields = () => [
+    ...document.querySelectorAll<HTMLTextAreaElement>('.markup-notes textarea'),
+  ];
   const comment = async (text: string) => {
     await act(() => {
       for (const type of ['pointerdown', 'pointerup'])
@@ -1210,7 +1226,7 @@ it('sends comments made on parts of an attached screenshot', async () => {
   const clickDone = () =>
     act(() =>
       Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
-        .find((element) => element.textContent === 'Done')
+        .find((element) => element.textContent === 'Apply to attachment')
         ?.click(),
     );
   await drop([screenshot()]);

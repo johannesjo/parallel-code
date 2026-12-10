@@ -43,12 +43,12 @@ import { TerminalSelectionMenu, type TerminalLinkAction } from './TerminalSelect
 import { createResumeWithFlags } from './resume-with-flags';
 import { setAgentExtraArgs } from '../store/agents';
 import { createImageViewer } from './ImageViewer';
-import type { SendImage } from './MarkedImageActions';
+import { imageDestinationForTask } from './send-image-to-agent';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { copyPath, fileLinkMenu, worktreeRelativePath } from './file-link-menu';
 import { linkedFile } from './chat/chat-markdown';
-import { resolveLinkedFile } from '../lib/linked-files';
+import { linkedImagePaths, resolveLinkedFile } from '../lib/linked-files';
 import { CopyIcon, SyncIcon } from './icons';
 import type { ChangedFile } from '../ipc/types';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
@@ -262,7 +262,7 @@ export function AgentChatView(props: {
         if (relative) openInCanvas(relative);
         else markdownViewer.show(path);
       },
-      openImage: (path) => imageViewer.show(path, sendToChat),
+      openImage,
     }).actions;
   }
   /** The file a right-clicked chat link names, or undefined off a file link. */
@@ -325,10 +325,14 @@ export function AgentChatView(props: {
   }
   let fileOpenRequest = 0;
   const imageViewer = createImageViewer();
-  /** A marked-up image goes to this chat as its own message, queued if the agent is busy. */
-  const sendToChat: SendImage = async (image) => {
-    if (!actions) throw new Error('The chat is not ready yet.');
-    await actions.sendImages([image]);
+  const openImage = (path: string) => {
+    const links = Array.from(root?.querySelectorAll('.chat-scroll a[href]') ?? []);
+    const files = links.flatMap((link) => fileLinkAt(link) ?? []);
+    imageViewer.show(
+      path,
+      imageDestinationForTask(props.task.id, props.agentId),
+      linkedImagePaths(files, props.task.worktreePath),
+    );
   };
   const markdownViewer = createMarkdownViewer();
   function openInCanvas(relative: string) {
@@ -340,11 +344,6 @@ export function AgentChatView(props: {
       if (!disposed && store.activeTaskId === taskId) setTaskFocusedPanel(taskId, 'canvas');
     });
   }
-  /** Main expands ~/ and checks the path; the viewer shows why one is refused. */
-  const imageFilePath = (path: string, absolute: boolean) =>
-    absolute || path.startsWith('~/')
-      ? path
-      : `${props.task.worktreePath.replace(/[\\/]$/, '')}/${path}`;
   function reviewFile(path?: string) {
     props.onReview?.(path ? relativePath(path) : undefined);
   }
@@ -378,7 +377,8 @@ export function AgentChatView(props: {
       }
       // Showing an image runs nothing, so one outside the worktree may open too.
       else if (isImagePath(relative)) {
-        imageViewer.show(imageFilePath(relative, absolute), sendToChat);
+        const file = resolveLinkedFile(path, props.task.worktreePath);
+        if (file) openImage(file);
       }
       // Outside the worktree (a dropped download, say) the editor channel refuses the
       // path, and opening it with its default app would run whatever an agent cites.

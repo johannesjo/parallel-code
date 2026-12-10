@@ -96,6 +96,7 @@ export function CardLine(props: CardLineProps) {
       </button>
       <CardLinkHost
         root={props.task.worktreePath}
+        taskId={props.task.id}
         places={props.linkPlaces}
         onOpen={() => popover.setShown(false)}
       >

@@ -3,6 +3,8 @@ import type { ChatStateMessage } from '../../electron/shared/chat-patch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentChatView } from './AgentChatView';
 import type { ChatProps } from './chat/ChatView';
+import { composerMemoryFor } from './chat/composer-memory';
+import { FILE_LINK_PREFIX } from './chat/chat-markdown';
 import { store, setStore } from '../store/core';
 import { printedPrLink } from '../store/printed-pr-links';
 import { IPC } from '../../electron/ipc/channels';
@@ -328,6 +330,28 @@ describe('Codex chat view', () => {
     );
   });
 
+  it('returns a cited image to this chat’s existing draft', async () => {
+    mocks.invoke.mockImplementation(async (channel) =>
+      channel === IPC.ReadImageFile ? 'data:image/png;base64,AQID' : undefined,
+    );
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    chat.onOpenFile?.('docs/shot.png');
+    const add = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
+        (button) => button.textContent === 'Add to chat',
+      );
+    await vi.waitFor(() => expect(add()).toBeDefined());
+    add()?.click();
+
+    await vi.waitFor(() => expect(add()).toBeUndefined());
+    expect(composerMemoryFor(chat.memoryScope, chat.agentName, 'thread-1').images()).toEqual([
+      { name: 'shot.png', mediaType: 'image/png', data: 'AQID' },
+    ]);
+    expect(chat.draft).toBe('Fix tests');
+    expect(mocks.sendPrompt).not.toHaveBeenCalled();
+  });
+
   it('joins a relative image citation onto a Windows worktree for the viewer', async () => {
     setStore('tasks', 'task-1', 'worktreePath', 'C:\\Repo\\');
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
@@ -336,6 +360,30 @@ describe('Codex chat view', () => {
     expect(mocks.invoke).toHaveBeenCalledWith(IPC.ReadImageFile, {
       filePath: 'C:\\Repo/docs/shot.png',
     });
+  });
+
+  it('keeps Windows image citations in transcript order across folders', async () => {
+    setStore('tasks', 'task-1', 'worktreePath', 'C:\\Repo\\Worktree');
+    mocks.invoke.mockImplementation(async (channel) =>
+      channel === IPC.ReadImageFile ? 'data:image/png;base64,AQID' : undefined,
+    );
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    const before = 'C:\\Repo\\Worktree\\screens\\before.png';
+    const after = 'C:\\Downloads\\after.png';
+    const transcript = document.createElement('div');
+    transcript.className = 'chat-scroll';
+    for (const file of [before, after]) {
+      const link = document.createElement('a');
+      link.setAttribute('href', FILE_LINK_PREFIX + encodeURIComponent(file));
+      transcript.append(link);
+    }
+    container.querySelector('.mock-chat')?.append(transcript);
+    await chat.onOpenFile?.(before);
+    document.querySelector<HTMLButtonElement>('[title="Next image (→)"]')?.click();
+    await vi.waitFor(() => expect(document.querySelector('img[alt="after.png"]')).not.toBeNull());
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.ReadImageFile, { filePath: after });
+    expect(mocks.invoke).not.toHaveBeenCalledWith(IPC.ListSiblingImages, expect.anything());
   });
 
   it('opens a changed source file at its cited line in the diff without a configured editor', async () => {
@@ -947,7 +995,6 @@ describe('Codex chat view', () => {
       focus: focusComposer,
       focusRequest: () => false,
       send: async () => {},
-      sendImages: async () => {},
     });
     mocks.channel?.onmessage?.(state({ items: [{ id: 'a', kind: 'assistant', text: 'Copy me' }] }));
     // A click anywhere in the pane re-focuses it, which must not move a focused control
@@ -981,7 +1028,6 @@ describe('Codex chat view', () => {
       focus: focusComposer,
       focusRequest,
       send: async () => {},
-      sendImages: async () => {},
     });
     mocks.channel?.onmessage?.(state({ items: [{ id: 'a', kind: 'assistant', text: 'Copy me' }] }));
     const text = container.querySelector('.mock-chat p');
@@ -1005,7 +1051,6 @@ describe('Codex chat view', () => {
       focus: focusComposer,
       focusRequest,
       send: async () => {},
-      sendImages: async () => {},
     });
     const focusPrompt = mocks.registerFocusFn.mock.calls.find(
       ([key]) => key === 'task-1:prompt',

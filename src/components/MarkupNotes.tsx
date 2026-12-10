@@ -1,5 +1,6 @@
 import { Index, Show, createEffect, type JSX } from 'solid-js';
 import type { NoteShape } from '../lib/image-markup';
+import { CloseIcon, CommentIcon } from './icons';
 
 /** The numbered comments beside the image, each editable, with the host's actions below. */
 export function MarkupNotes(props: {
@@ -12,13 +13,19 @@ export function MarkupNotes(props: {
   /** A comment finished with Enter or Escape; the keyboard goes back to the image. */
   onDone: () => void;
   error: string;
+  status?: string;
   actions: JSX.Element;
 }) {
   return (
     <aside class="markup-notes" aria-label="Comments">
+      <div class="markup-notes-heading">
+        <CommentIcon />
+        <h3>Comments</h3>
+        <span aria-label={`${props.notes.length} comments`}>{props.notes.length}</span>
+      </div>
       <Show
         when={props.notes.length}
-        fallback={<p class="markup-notes-hint">Click a spot or drag an area to comment on it.</p>}
+        fallback={<p class="markup-notes-hint">Comments you place on the image appear here.</p>}
       >
         <ol>
           <Index each={props.notes}>
@@ -27,7 +34,7 @@ export function MarkupNotes(props: {
                 <span class="markup-note-number" aria-hidden="true">
                   {index + 1}
                 </span>
-                <input
+                <textarea
                   ref={(element) =>
                     createEffect(() => {
                       if (props.focusIndex !== index) return;
@@ -38,6 +45,7 @@ export function MarkupNotes(props: {
                   class="input-field"
                   aria-label={`Comment ${index + 1}`}
                   placeholder="Type a comment"
+                  rows={2}
                   value={note().text}
                   onInput={(event) => props.onText(note(), event.currentTarget.value)}
                   // A comment left blank says nothing; dropping it keeps the numbers
@@ -49,7 +57,7 @@ export function MarkupNotes(props: {
                   onKeyDown={(event) => {
                     if (event.isComposing) return;
                     // Done with this comment; Escape must not also leave markup or close.
-                    if (event.key === 'Enter' || event.key === 'Escape') {
+                    if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Escape') {
                       event.preventDefault();
                       props.onDone();
                     }
@@ -62,7 +70,7 @@ export function MarkupNotes(props: {
                   title="Remove comment"
                   onClick={() => props.onRemove(note())}
                 >
-                  ×
+                  <CloseIcon size={14} />
                 </button>
               </li>
             )}
@@ -70,10 +78,15 @@ export function MarkupNotes(props: {
         </ol>
       </Show>
       <div class="markup-notes-footer">
-        <p class="markup-error" role="alert" title={props.error}>
-          {props.error}
+        <p
+          class="markup-error"
+          classList={{ 'markup-delivered': !props.error && !!props.status }}
+          role={props.error ? 'alert' : 'status'}
+          tabIndex={props.error ? 0 : undefined}
+        >
+          {props.error || props.status}
         </p>
-        <div class="dialog-footer markup-notes-actions">{props.actions}</div>
+        <div class="markup-notes-actions">{props.actions}</div>
       </div>
     </aside>
   );

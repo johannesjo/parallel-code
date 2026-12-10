@@ -248,6 +248,32 @@ describe('CardSlot image previews', () => {
     await vi.waitFor(() => expect(document.body.querySelector('.slot-item-preview')).toBeNull());
     expect(document.body.querySelector('.slot-item-file')?.textContent).toBe('/tmp/gone.png');
   });
+
+  it('steps through a card’s image previews in card order across folders', async () => {
+    mockInvoke.mockResolvedValue(PNG);
+    const items = ['z/first.png', 'notes.md', 'a/second.png'].map((file) => ({
+      text: file,
+      file,
+      severity: 'info' as const,
+    }));
+    dispose = render(
+      () => (
+        <CardLinkHost root="/wt">
+          <CardSlot
+            slot={{ id: 'links', type: 'items', label: 'Links' }}
+            value={{ type: 'items', items }}
+          />
+        </CardLinkHost>
+      ),
+      document.body,
+    );
+    const preview = () => document.querySelector<HTMLButtonElement>('.slot-item-preview');
+    await vi.waitFor(() => expect(preview()?.disabled).toBe(false));
+    preview()?.click();
+    document.querySelector<HTMLButtonElement>('[title="Next image (→)"]')?.click();
+    await vi.waitFor(() => expect(document.querySelector('img[alt="second.png"]')).not.toBeNull());
+    expect(mockInvoke).not.toHaveBeenCalledWith(IPC.ListSiblingImages, expect.anything());
+  });
 });
 
 describe('CardSlot links', () => {

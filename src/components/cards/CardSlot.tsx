@@ -73,7 +73,7 @@ function ItemText(props: {
       when={url()}
       fallback={
         <Show when={props.file === props.text} fallback={props.text}>
-          <CardLink target={{ file: props.text }} pickedUp={props.pickedUp}>
+          <CardLink target={{ file: props.text }} files={props.files} pickedUp={props.pickedUp}>
             {fileLabel(props.text, props.files)}
           </CardLink>
         </Show>
@@ -107,7 +107,12 @@ function ItemsList(props: { value: Extract<SlotValue, { type: 'items' }>; addUp?
               {/* A listed link is its own file; the path once is enough. */}
               <Show when={item.file !== item.text && item.file}>
                 {(file) => (
-                  <CardLink target={{ file: file() }} pickedUp={item.at} class="slot-item-file">
+                  <CardLink
+                    target={{ file: file() }}
+                    files={files()}
+                    pickedUp={item.at}
+                    class="slot-item-file"
+                  >
                     {file()}
                   </CardLink>
                 )}
@@ -115,7 +120,9 @@ function ItemsList(props: { value: Extract<SlotValue, { type: 'items' }>; addUp?
               <Show when={item.detail}>
                 <span class="slot-item-detail">{item.detail}</span>
               </Show>
-              <Show when={item.file}>{(file) => <CardImagePreview path={file()} />}</Show>
+              <Show when={item.file}>
+                {(file) => <CardImagePreview path={file()} files={files()} />}
+              </Show>
             </span>
             <Show when={item.tag ?? (!item.file && item.turn !== undefined && `turn ${item.turn}`)}>
               {(tag) => <span class="slot-item-tag">{tag()}</span>}

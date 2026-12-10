@@ -8,7 +8,8 @@ import type {
 import type { ChatThread } from './ActivityGroup';
 import { ChatScroll } from './ChatScroll';
 import { Composer, type ChatHistoryEntry } from './Composer';
-import { createComposer, createComposerMemory } from './composer-state';
+import { createComposer } from './composer-state';
+import { composerMemoryFor } from './composer-memory';
 import { enableCopyOnSelect } from './copy-on-select';
 import { linkedFile } from './chat-markdown';
 import { focusRequestCard, type RespondToRequest } from './RequestCard';
@@ -20,11 +21,9 @@ import './chat.css';
 export interface ChatActions {
   focus: () => void;
   /** Gives the keyboard to the first pending request; false when there is none, or when
-   *  the composer holds unsent text, since Enter there means "send my message". */
+   *  the composer holds an unsent message, since Enter there means "send my message". */
   focusRequest: () => boolean;
   send: () => Promise<void>;
-  /** Sends images with their comments as their own message, leaving the draft alone. */
-  sendImages: (images: ChatImage[]) => Promise<void>;
 }
 
 export interface ChatProps {
@@ -71,26 +70,6 @@ export interface ChatProps {
   empty?: ChatEmptyState;
 }
 
-// Task objects are weak keys, so closing a task also releases its unsent image data.
-const composerMemories = new WeakMap<
-  object,
-  Map<string, ReturnType<typeof createComposerMemory>>
->();
-
-function memoryFor(scope: object, key: string) {
-  let memories = composerMemories.get(scope);
-  if (!memories) {
-    memories = new Map();
-    composerMemories.set(scope, memories);
-  }
-  let memory = memories.get(key);
-  if (!memory) {
-    memory = createComposerMemory();
-    memories.set(key, memory);
-  }
-  return memory;
-}
-
 function Conversation(props: { chat: ChatProps; threadId: string }) {
   // A keyed Show mounts one Conversation per thread, so both props are fixed here.
   // eslint-disable-next-line solid/reactivity -- see above
@@ -98,7 +77,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
   const composer = createComposer(
     chat,
     // eslint-disable-next-line solid/reactivity -- see above
-    memoryFor(chat.memoryScope, `${chat.agentName}:${props.threadId}`),
+    composerMemoryFor(chat.memoryScope, chat.agentName, props.threadId),
   );
   let root: HTMLDivElement | undefined;
   let textarea: HTMLTextAreaElement | undefined;
@@ -128,13 +107,14 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
   onMount(() =>
     chat.onActions({
       focus,
-      // The field hides a shell draft's `!`, so an empty field there is still a draft.
+      // Attachments can be the whole message and a shell draft can hide its `!`.
       focusRequest: () =>
         !textarea?.value.trim() &&
+        !composer.images().length &&
+        !composer.files().length &&
         !composer.shellMode() &&
         focusRequestCard(root?.querySelector('.chat-request')),
       send: () => composer.send(),
-      sendImages: (images) => composer.sendImages(images),
     }),
   );
   function jump(id: string) {

@@ -160,6 +160,7 @@ const ALLOWED_CHANNELS = new Set([
   'open_path',
   'read_file_text',
   'read_image_file',
+  'list_sibling_images',
   'read_file_tour_context',
   'verify_tour_citations',
   'save_tour_file',

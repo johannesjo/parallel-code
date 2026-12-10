@@ -3,6 +3,7 @@ import type { MarkupShape } from '../../lib/image-markup';
 import { dataUrlOf, type SourceImage } from '../../lib/marked-image';
 import { Dialog } from '../Dialog';
 import { ImageMarkup } from '../ImageMarkup';
+import { ImageIcon } from '../icons';
 
 /** Comments on, and marks over, an image attached to the next chat message. */
 export function MarkupDialog(props: {
@@ -15,7 +16,6 @@ export function MarkupDialog(props: {
   onClose: () => void;
 }) {
   const [shapes, setShapes] = createSignal(props.initialShapes);
-  const [toolbarSlot, setToolbarSlot] = createSignal<HTMLElement>();
   return (
     <Dialog
       open
@@ -23,35 +23,50 @@ export function MarkupDialog(props: {
       ariaLabel={`Comment on ${props.image.name}`}
       width="min(1200px, 94vw)"
       closeOnBackdrop={false}
-      panelStyle={{ height: '88vh', 'max-height': '88vh', padding: '12px', gap: '8px' }}
+      panelStyle={{
+        height: '92dvh',
+        'max-height': '92dvh',
+        'box-sizing': 'border-box',
+        padding: '0',
+        overflow: 'hidden',
+      }}
     >
-      <div class="screen-viewer-bar">
-        <span class="screen-viewer-title">Comment on {props.image.name}</span>
-        <span class="screen-viewer-spacer markup-slot" ref={setToolbarSlot} />
+      <div class="image-workspace">
+        <header class="image-workspace-header">
+          <ImageIcon size={18} />
+          <h2 class="image-workspace-title" title={props.image.name}>
+            {props.image.name}
+          </h2>
+        </header>
+        <ImageMarkup
+          src={dataUrlOf(props.image)}
+          alt={props.image.name}
+          shapes={shapes()}
+          onShapes={setShapes}
+          onExit={() => props.onClose()}
+          error={props.error}
+          actions={(ready) => (
+            <>
+              <button
+                type="button"
+                class="markup-button"
+                disabled={props.saving}
+                onClick={() => props.onClose()}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                class="markup-button markup-primary"
+                disabled={props.saving || !ready}
+                onClick={() => props.onSave(shapes())}
+              >
+                {props.saving ? 'Saving…' : 'Apply to attachment'}
+              </button>
+            </>
+          )}
+        />
       </div>
-      <ImageMarkup
-        src={dataUrlOf(props.image)}
-        alt={props.image.name}
-        shapes={shapes()}
-        onShapes={setShapes}
-        toolbarSlot={toolbarSlot()}
-        onExit={() => props.onClose()}
-        error={props.error}
-        actions={
-          <>
-            <button class="btn-secondary" disabled={props.saving} onClick={() => props.onClose()}>
-              Cancel
-            </button>
-            <button
-              class="btn-primary"
-              disabled={props.saving}
-              onClick={() => props.onSave(shapes())}
-            >
-              Done
-            </button>
-          </>
-        }
-      />
     </Dialog>
   );
 }

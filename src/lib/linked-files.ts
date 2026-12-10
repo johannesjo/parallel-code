@@ -4,6 +4,7 @@
  * a lookup to resolve.
  */
 
+import { isImagePath } from '../../electron/shared/image-file';
 import { SLOT_LIMITS, type CardItem } from './card-slots';
 import { fileLinkKind } from './file-kind';
 import { matchLinkTargets, terminalLinkFilePath } from './terminalLinks';
@@ -84,7 +85,15 @@ export function resolveLinkedFile(path: string, root: string | undefined): strin
   const file = terminalLinkFilePath(path);
   if (NETWORK_PATH.test(file)) return undefined;
   if (ROOTED.test(file)) return file;
-  return root ? `${root}/${normalize(file)}` : undefined;
+  return root ? `${root.replace(/[\\/]$/, '')}/${normalize(file)}` : undefined;
+}
+
+/** Local image links in the order they appear in a card or chat. */
+export function linkedImagePaths(paths: readonly string[], root: string | undefined): string[] {
+  return paths.flatMap((path) => {
+    const file = resolveLinkedFile(path, root);
+    return file && isImagePath(file) ? [file] : [];
+  });
 }
 
 /** The part after the last `/` or `\`. */
