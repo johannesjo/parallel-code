@@ -3,6 +3,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { isImagePath } from '../../electron/shared/image-file';
 import { editAsDocument } from '../documents/store';
 
+import { isEditableDocumentPath } from '../lib/document-path';
 import { fileLinkKind } from '../lib/file-kind';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
@@ -110,10 +111,11 @@ function changesOpener(filePath: string, ctx: FileLinkContext): (() => void) | u
   return () => changes.open(relative);
 }
 
+/** `asDocument`: the document viewer replaces the dialog, which then never shows. */
 function markdownActions(
   filePath: string,
   ctx: FileLinkContext,
-  isShortcut: boolean,
+  { isShortcut, asDocument }: { isShortcut: boolean; asDocument: boolean },
 ): TerminalLinkAction[] {
   const relative = worktreeRelativePath(ctx.worktreePath, filePath);
   const sidePanel = ctx.openInSidePanel;
@@ -125,19 +127,24 @@ function markdownActions(
           {
             label: 'Open',
             title: isShortcut
-              ? `What ${shortcut} does: the workspace for its files, else the dialog`
+              ? `What ${shortcut} does: the workspace for its files, else the ${asDocument ? 'document viewer' : 'dialog'}`
               : undefined,
             icon: () => <EyeIcon size={14} />,
             run: () => openMarkdown(filePath),
           },
         ]
       : []),
-    {
-      label: 'Open in dialog',
-      title: ctx.openMarkdown || !isShortcut ? undefined : `${shortcut} opens the dialog directly`,
-      icon: () => <EyeIcon size={14} />,
-      run: () => ctx.openDialog(filePath),
-    },
+    ...(asDocument
+      ? editAsDocumentActions(filePath, isShortcut && !openMarkdown)
+      : [
+          {
+            label: 'Open in dialog',
+            title:
+              ctx.openMarkdown || !isShortcut ? undefined : `${shortcut} opens the dialog directly`,
+            icon: () => <EyeIcon size={14} />,
+            run: () => ctx.openDialog(filePath),
+          },
+        ]),
     ...(sidePanel && relative
       ? [
           {
@@ -150,12 +157,13 @@ function markdownActions(
   ];
 }
 
-function editAsDocumentActions(filePath: string): TerminalLinkAction[] {
-  if (!store.documentWorkspacesEnabled) return [];
+function editAsDocumentActions(filePath: string, isShortcut: boolean): TerminalLinkAction[] {
   return [
     {
       label: 'Edit as document',
-      title: `Edit ${filePath} as a document (nothing is committed here)`,
+      title: isShortcut
+        ? `What ${shortcut} does: edit ${filePath} as a document (nothing is committed here)`
+        : `Edit ${filePath} as a document (nothing is committed here)`,
       icon: () => <DocumentIcon size={14} />,
       run: () => editAsDocument(filePath),
     },
@@ -184,14 +192,19 @@ export function fileLinkMenu(
   const viewer =
     openImage && openable && isImagePath(filePath) ? () => openImage(filePath) : undefined;
   const openChanges = kind === 'folder' ? undefined : changesOpener(filePath, ctx);
+  // With document workspaces on, Markdown and HTML open in the document viewer,
+  // even when the task changed them; "Open in changes" stays in the menu for the diff.
+  // Tours are generated, so they keep the read-only dialog.
+  const asDocument = store.documentWorkspacesEnabled && isEditableDocumentPath(filePath);
   // Images, videos and other binaries open in a viewer even when changed: a diff can't show them.
-  const changesLeads = openChanges && kind !== 'binary';
+  const changesLeads = openChanges && kind !== 'binary' && !asDocument;
   const open =
     (changesLeads ? openChanges : undefined) ??
     {
       folder: defaultApp,
-      markdown: () => (ctx.openMarkdown ?? ctx.openDialog)(filePath),
-      html: defaultApp,
+      markdown: () =>
+        (ctx.openMarkdown ?? (asDocument ? editAsDocument : ctx.openDialog))(filePath),
+      html: asDocument ? () => editAsDocument(filePath) : defaultApp,
       binary: viewer ?? defaultApp,
       executable: editor,
       text: editor,
@@ -209,15 +222,14 @@ export function fileLinkMenu(
   const primary = {
     folder: [{ label: 'Open folder', icon: () => <FolderIcon size={14} />, run: defaultApp }],
     markdown: [
-      // A changed file's Cmd/Ctrl+click goes to the changes dialog instead.
-      ...markdownActions(filePath, ctx, !openChanges),
-      ...editAsDocumentActions(filePath),
+      // A changed file's Cmd/Ctrl+click goes to the changes dialog instead, unless it opens as a document.
+      ...markdownActions(filePath, ctx, { isShortcut: !changesLeads, asDocument }),
       ...editorItems,
     ],
     // Without an editor its entry would repeat "Open in browser".
     html: [
+      ...(asDocument ? editAsDocumentActions(filePath, true) : []),
       defaultAppItem,
-      ...editAsDocumentActions(filePath),
       ...(editor === defaultApp ? [] : editorItems),
     ],
     binary: [

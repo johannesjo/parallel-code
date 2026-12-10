@@ -71,10 +71,10 @@ it('offers every Markdown destination for a worktree file', () => {
   mocks.store.editorCommand = 'code';
   const ctx = context();
   const menu = fileLinkMenu('/repo/wt/docs/plan.md', undefined, ctx);
+  // The document viewer replaces the dialog, so the dialog is not offered.
   expect(menu.actions.map((a) => a.label)).toEqual([
-    'Open in dialog',
-    'Open in side panel',
     'Edit as document',
+    'Open in side panel',
     'Open in editor',
     'Show in folder',
     'Copy Markdown',
@@ -82,15 +82,59 @@ it('offers every Markdown destination for a worktree file', () => {
   ]);
   run(menu, 'Open in side panel');
   expect(ctx.openInSidePanel).toHaveBeenCalledWith('docs/plan.md');
-  run(menu, 'Open in dialog');
-  expect(ctx.openDialog).toHaveBeenCalledWith('/repo/wt/docs/plan.md');
   run(menu, 'Edit as document');
-  expect(mocks.editAsDocument).toHaveBeenCalledWith('/repo/wt/docs/plan.md');
   menu.open?.();
-  expect(ctx.openDialog).toHaveBeenLastCalledWith('/repo/wt/docs/plan.md');
-  expect(menu.actions.find((a) => a.label === 'Open in dialog')?.title).toMatch(
-    /\+click opens the dialog directly/,
-  );
+  expect(mocks.editAsDocument.mock.calls).toEqual([
+    ['/repo/wt/docs/plan.md'],
+    ['/repo/wt/docs/plan.md'],
+  ]);
+  expect(ctx.openDialog).not.toHaveBeenCalled();
+  expect(menu.actions[0]?.title).toMatch(/\+click does: edit/);
+});
+
+it('keeps the read-only dialog for a generated tour, even with document workspaces on', () => {
+  mocks.store.documentWorkspacesEnabled = true;
+  const ctx = context();
+  const menu = fileLinkMenu('/repo/wt/docs/intro.tour.md', undefined, ctx);
+  expect(menu.actions[0]?.label).toBe('Open in dialog');
+  expect(menu.actions.map((a) => a.label)).not.toContain('Edit as document');
+  menu.open?.();
+  expect(ctx.openDialog).toHaveBeenCalledWith('/repo/wt/docs/intro.tour.md');
+  expect(mocks.editAsDocument).not.toHaveBeenCalled();
+});
+
+it('opens a changed Markdown file where an agent terminal routes it', () => {
+  mocks.store.documentWorkspacesEnabled = true;
+  const changes = { has: () => true, open: vi.fn() };
+  const ctx = { ...context(), openMarkdown: vi.fn(), changes };
+  const menu = fileLinkMenu('/repo/wt/docs/plan.md', undefined, ctx);
+  expect(menu.actions[0]?.label).toBe('Open');
+  menu.open?.();
+  expect(ctx.openMarkdown).toHaveBeenCalledWith('/repo/wt/docs/plan.md');
+  expect(changes.open).not.toHaveBeenCalled();
+});
+
+it('opens Markdown in the dialog when document workspaces are off', () => {
+  const ctx = context();
+  const menu = fileLinkMenu('/repo/wt/docs/plan.md', undefined, ctx);
+  expect(menu.actions[0]?.label).toBe('Open in dialog');
+  expect(menu.actions.map((a) => a.label)).not.toContain('Edit as document');
+  menu.open?.();
+  expect(ctx.openDialog).toHaveBeenCalledWith('/repo/wt/docs/plan.md');
+  expect(menu.actions[0]?.title).toMatch(/\+click opens the dialog directly/);
+});
+
+it('opens a changed Markdown or HTML file as a document, keeping its diff in the menu', () => {
+  mocks.store.documentWorkspacesEnabled = true;
+  const changes = { has: () => true, open: vi.fn() };
+  for (const filePath of ['/repo/wt/docs/plan.md', '/repo/wt/index.html']) {
+    const menu = fileLinkMenu(filePath, undefined, { ...context(), changes });
+    expect(menu.actions[0]?.label).toBe('Edit as document');
+    expect(menu.actions.map((a) => a.label)).toContain('Open in changes');
+    menu.open?.();
+    expect(mocks.editAsDocument).toHaveBeenLastCalledWith(filePath);
+  }
+  expect(changes.open).not.toHaveBeenCalled();
 });
 
 it('leads every menu with what Cmd/Ctrl+click does', () => {
@@ -112,6 +156,7 @@ it('leads every menu with what Cmd/Ctrl+click does', () => {
           ...mocks.openFileInEditor.mock.calls,
           ...mocks.openInEditor.mock.calls,
           ...ctx.openDialog.mock.calls,
+          ...mocks.editAsDocument.mock.calls,
           ...(ctx.openMarkdown?.mock.calls ?? []),
         ];
         const menu = fileLinkMenu(filePath, 3, ctx);
@@ -165,8 +210,8 @@ it('offers the right entries for each other kind', () => {
   mocks.store.documentWorkspacesEnabled = true;
   mocks.store.editorCommand = 'code';
   expect(labels('/repo/wt/index.html')).toEqual([
-    'Open in browser',
     'Edit as document',
+    'Open in browser',
     'Open in editor',
     'Show in folder',
     'Copy path',
@@ -274,8 +319,8 @@ it('names the default app when no editor is configured, and offers scripts none'
     'Copy path',
   ]);
   expect(labels('/repo/wt/index.html')).toEqual([
-    'Open in browser',
     'Edit as document',
+    'Open in browser',
     'Show in folder',
     'Copy path',
   ]);
