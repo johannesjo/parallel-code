@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrowHead, isTooSmall, markupUnit } from './image-markup';
+import { arrowHead, markupUnit, settle } from './image-markup';
 
 describe('markupUnit', () => {
   it('scales lines with the image and never goes below 2px', () => {
@@ -8,17 +8,30 @@ describe('markupUnit', () => {
   });
 });
 
-describe('isTooSmall', () => {
+describe('settle', () => {
   const red = '#ff2d55';
-  it('drops a box or arrow from a press that barely moved', () => {
-    const slip = { kind: 'box' as const, color: red, from: { x: 10, y: 10 }, to: { x: 12, y: 11 } };
-    expect(isTooSmall(slip, 4)).toBe(true);
-    expect(isTooSmall({ ...slip, kind: 'arrow', to: { x: 30, y: 10 } }, 4)).toBe(false);
+  it('drops an arrow from a press that barely moved and keeps a real one', () => {
+    const slip = {
+      kind: 'arrow' as const,
+      color: red,
+      from: { x: 10, y: 10 },
+      to: { x: 14, y: 12 },
+    };
+    expect(settle(slip, 4)).toBeUndefined();
+    const arrow = { ...slip, to: { x: 40, y: 10 } };
+    expect(settle(arrow, 4)).toBe(arrow);
   });
 
-  it('keeps a pen click as a dot but drops blank text', () => {
-    expect(isTooSmall({ kind: 'pen', color: red, points: [{ x: 1, y: 1 }] }, 4)).toBe(false);
-    expect(isTooSmall({ kind: 'text', color: red, at: { x: 0, y: 0 }, text: '  ' }, 4)).toBe(true);
+  it('turns a comment area that barely moved into a spot', () => {
+    const note = { kind: 'note' as const, from: { x: 10, y: 10 }, to: { x: 13, y: 11 }, text: '' };
+    expect(settle(note, 4)).toEqual({ ...note, to: { x: 10, y: 10 } });
+    const area = { ...note, to: { x: 60, y: 40 } };
+    expect(settle(area, 4)).toBe(area);
+  });
+
+  it('keeps a pen click as a dot', () => {
+    const dot = { kind: 'pen' as const, color: red, points: [{ x: 1, y: 1 }] };
+    expect(settle(dot, 4)).toBe(dot);
   });
 });
 

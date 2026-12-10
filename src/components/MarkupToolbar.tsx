@@ -4,29 +4,21 @@ import { mod } from '../lib/platform';
 import { IconButton } from './IconButton';
 import { UndoIcon } from './icons';
 
-const TOOLS: { tool: MarkupTool; label: string }[] = [
-  { tool: 'pen', label: 'Pen' },
-  { tool: 'arrow', label: 'Arrow' },
-  { tool: 'box', label: 'Box' },
-  { tool: 'text', label: 'Text' },
+const TOOLS: { tool: MarkupTool; label: string; title: string }[] = [
+  { tool: 'note', label: 'Comment', title: 'Click a spot or drag an area to comment on it' },
+  { tool: 'arrow', label: 'Arrow', title: 'Drag to point at something' },
+  { tool: 'pen', label: 'Pen', title: 'Draw freehand' },
 ];
 
-export type CopyState = 'idle' | 'copied' | { error: string };
-
-/** Tools, colours, undo and copy for marking up an image. */
+/** Tools, colours and undo for marking up an image. */
 export function MarkupToolbar(props: {
   tool: MarkupTool;
   color: string;
-  copy: CopyState;
-  error: string;
   canUndo: boolean;
-  ready: boolean;
   onTool: (tool: MarkupTool) => void;
   onColor: (color: string) => void;
   onUndo: () => void;
-  onCopy: () => void;
 }) {
-  const error = () => props.error || (typeof props.copy === 'object' ? props.copy.error : '');
   return (
     <div class="markup-toolbar" role="toolbar" aria-label="Markup tools">
       <div class="markup-group">
@@ -35,6 +27,7 @@ export function MarkupToolbar(props: {
             <button
               type="button"
               class="markup-tool"
+              title={entry.title}
               aria-pressed={props.tool === entry.tool}
               onClick={() => props.onTool(entry.tool)}
             >
@@ -43,7 +36,11 @@ export function MarkupToolbar(props: {
           )}
         </For>
       </div>
-      <div class="markup-group">
+      {/* Comments keep their own colour; hidden rather than removed, so nothing shifts. */}
+      <div
+        class="markup-group"
+        style={{ visibility: props.tool === 'note' ? 'hidden' : undefined }}
+      >
         <For each={MARKUP_COLORS}>
           {(entry) => (
             <button
@@ -59,24 +56,12 @@ export function MarkupToolbar(props: {
         </For>
       </div>
       <span class="screen-viewer-spacer" />
-      <span class="markup-error" role="alert" title={error()}>
-        {error()}
-      </span>
       <IconButton
         icon={<UndoIcon />}
         title={`Undo (${mod}+Z)`}
         disabled={!props.canUndo}
         onClick={() => props.onUndo()}
       />
-      <button
-        type="button"
-        class="markup-tool markup-copy"
-        disabled={!props.ready}
-        data-copied={props.copy === 'copied' ? '' : undefined}
-        onClick={() => props.onCopy()}
-      >
-        {props.copy === 'copied' ? 'Copied' : 'Copy image'}
-      </button>
     </div>
   );
 }

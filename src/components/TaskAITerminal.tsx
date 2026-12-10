@@ -42,6 +42,7 @@ import { findBareFile } from '../lib/find-bare-file';
 import { parseTeleportRepoMismatch } from '../lib/claude-session-url';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { createImageViewer } from './ImageViewer';
+import { sendImageToAgent } from './send-image-to-agent';
 import { SessionPicker } from './SessionPicker';
 import { createResumeWithFlags } from './resume-with-flags';
 import { AgentChatView } from './AgentChatView';
@@ -555,7 +556,10 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                     openMarkdown: props.onFileLink ? routeMarkdown : undefined,
                     openInSidePanel: props.onOpenInSidePanel,
                     changes: props.changes,
-                    openImage: imageViewer.show,
+                    openImage: (path) => {
+                      const taskId = props.task.id;
+                      imageViewer.show(path, (image) => sendImageToAgent(taskId, agentId, image));
+                    },
                   })
                 }
                 findBareFile={(name) => findBareFile(name, props.task)}

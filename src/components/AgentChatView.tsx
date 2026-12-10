@@ -43,6 +43,7 @@ import { TerminalSelectionMenu, type TerminalLinkAction } from './TerminalSelect
 import { createResumeWithFlags } from './resume-with-flags';
 import { setAgentExtraArgs } from '../store/agents';
 import { createImageViewer } from './ImageViewer';
+import type { SendImage } from './MarkedImageActions';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { copyPath, fileLinkMenu, worktreeRelativePath } from './file-link-menu';
@@ -261,7 +262,7 @@ export function AgentChatView(props: {
         if (relative) openInCanvas(relative);
         else markdownViewer.show(path);
       },
-      openImage: imageViewer.show,
+      openImage: (path) => imageViewer.show(path, sendToChat),
     }).actions;
   }
   /** The file a right-clicked chat link names, or undefined off a file link. */
@@ -324,6 +325,11 @@ export function AgentChatView(props: {
   }
   let fileOpenRequest = 0;
   const imageViewer = createImageViewer();
+  /** A marked-up image goes to this chat as its own message, queued if the agent is busy. */
+  const sendToChat: SendImage = async (image) => {
+    if (!actions) throw new Error('The chat is not ready yet.');
+    await actions.sendImages([image]);
+  };
   const markdownViewer = createMarkdownViewer();
   function openInCanvas(relative: string) {
     const taskId = props.task.id;
@@ -372,7 +378,7 @@ export function AgentChatView(props: {
       }
       // Showing an image runs nothing, so one outside the worktree may open too.
       else if (isImagePath(relative)) {
-        imageViewer.show(imageFilePath(relative, absolute));
+        imageViewer.show(imageFilePath(relative, absolute), sendToChat);
       }
       // Outside the worktree (a dropped download, say) the editor channel refuses the
       // path, and opening it with its default app would run whatever an agent cites.

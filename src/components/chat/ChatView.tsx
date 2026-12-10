@@ -23,6 +23,8 @@ export interface ChatActions {
    *  the composer holds unsent text, since Enter there means "send my message". */
   focusRequest: () => boolean;
   send: () => Promise<void>;
+  /** Sends images with their comments as their own message, leaving the draft alone. */
+  sendImages: (images: ChatImage[]) => Promise<void>;
 }
 
 export interface ChatProps {
@@ -132,6 +134,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
         !composer.shellMode() &&
         focusRequestCard(root?.querySelector('.chat-request')),
       send: () => composer.send(),
+      sendImages: (images) => composer.sendImages(images),
     }),
   );
   function jump(id: string) {

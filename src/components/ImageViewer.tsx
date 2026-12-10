@@ -4,11 +4,13 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import type { MarkupShape } from '../lib/image-markup';
 import { errMessage } from '../lib/log';
+import { sourceFromDataUrl } from '../lib/marked-image';
 import { mod } from '../lib/platform';
 import { Dialog } from './Dialog';
 import { openWithDefaultApp } from './file-link-menu';
 import { IconButton } from './IconButton';
 import { ImageMarkup } from './ImageMarkup';
+import { MarkedImageActions, type SendImage } from './MarkedImageActions';
 import { ExternalLinkIcon } from './icons';
 import {
   ZoomControls,
@@ -21,7 +23,8 @@ import {
 
 /** An image file a link pointed at, shown full-window over the task. */
 export interface ImageViewer {
-  show: (filePath: string) => void;
+  /** `send` delivers the marked-up image to the agent the link came from, where there is one. */
+  show: (filePath: string, send?: SendImage) => void;
   view: () => JSX.Element;
 }
 
@@ -39,6 +42,7 @@ export function createImageViewer(): ImageViewer {
   const [marking, setMarking] = createSignal(false);
   // The drawing belongs to the image shown: another image or closing drops it.
   const [shapes, setShapes] = createSignal<MarkupShape[]>([]);
+  const [send, setSend] = createSignal<SendImage>();
   const zoom = createZoomPan();
   let request = 0;
   const clearMarkup = () =>
@@ -47,10 +51,12 @@ export function createImageViewer(): ImageViewer {
       setShapes([]);
     });
 
-  function show(filePath: string) {
+  function show(filePath: string, sendTo?: SendImage) {
     const current = ++request;
     zoom.reset();
     clearMarkup();
+    // A function in a signal would be called as an updater; wrap it.
+    setSend(() => sendTo);
     // Open at once; a large image would otherwise make the click feel ignored.
     setShown({ status: 'loading', filePath });
     invoke<string>(IPC.ReadImageFile, { filePath })
@@ -101,7 +107,14 @@ export function createImageViewer(): ImageViewer {
         <ImageViewerBody
           shown={shown()}
           zoom={zoom}
-          markup={{ marking: marking(), shapes: shapes(), setMarking, setShapes }}
+          markup={{
+            marking: marking(),
+            shapes: shapes(),
+            send: send(),
+            setMarking,
+            setShapes,
+            onSent: close,
+          }}
         />
       </Dialog>
     ),
@@ -113,14 +126,18 @@ interface MarkupState {
   shapes: MarkupShape[];
   setMarking: (marking: boolean) => void;
   setShapes: (shapes: MarkupShape[]) => void;
+  send: SendImage | undefined;
+  /** A sent image is done with; the viewer closes. */
+  onSent: () => void;
 }
 
 function ImageViewerBody(props: { shown: Shown | undefined; zoom: ZoomPan; markup: MarkupState }) {
   const ready = () => (props.shown?.status === 'ready' ? props.shown : undefined);
   const filePath = () => props.shown?.filePath ?? '';
   const fileName = () => filePath().split(/[\\/]/).pop() ?? filePath();
-  // Markup puts its tools in this bar, so the image keeps its size and place.
+  // Markup puts its tools in this bar rather than in a row of their own above the image.
   const [toolbarSlot, setToolbarSlot] = createSignal<HTMLElement>();
+  const [error, setError] = createSignal('');
   let markUpButton: HTMLButtonElement | undefined;
   return (
     <>
@@ -138,9 +155,12 @@ function ImageViewerBody(props: { shown: Shown | undefined; zoom: ZoomPan; marku
             ref={markUpButton}
             type="button"
             class="markup-tool"
-            title="Draw arrows, boxes and text on the image"
+            title="Comment on parts of the image and send it to the agent"
             aria-pressed={props.markup.marking}
-            onClick={() => props.markup.setMarking(!props.markup.marking)}
+            onClick={() => {
+              setError('');
+              props.markup.setMarking(!props.markup.marking);
+            }}
           >
             Mark up
           </button>
@@ -160,6 +180,16 @@ function ImageViewerBody(props: { shown: Shown | undefined; zoom: ZoomPan; marku
               shapes={props.markup.shapes}
               toolbarSlot={toolbarSlot()}
               onShapes={props.markup.setShapes}
+              error={error()}
+              actions={
+                <MarkedImageActions
+                  source={sourceFromDataUrl(fileName(), image().dataUrl)}
+                  shapes={props.markup.shapes}
+                  send={props.markup.send}
+                  onSent={props.markup.onSent}
+                  onError={setError}
+                />
+              }
               onExit={() => {
                 props.markup.setMarking(false);
                 // The focused tool just unmounted; keep keyboard users in the viewer.
@@ -184,7 +214,7 @@ function ImageViewerBody(props: { shown: Shown | undefined; zoom: ZoomPan; marku
       </Switch>
       <p class="screen-viewer-hint">
         {props.markup.marking
-          ? `drag to draw · with Text, click and type · ${mod}+Z to undo · Esc to stop marking up`
+          ? `click or drag to comment · Arrow and Pen point things out · ${mod}+Z to undo · Esc to stop marking up`
           : 'scroll or + − to zoom · drag to pan · double-click or 0 to fit'}
       </p>
     </>

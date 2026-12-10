@@ -304,6 +304,37 @@ it('queues during execution, then sends once after the agent becomes ready', asy
   expect(container.querySelector('.chat-queue')).toBeNull();
 });
 
+it('sends an image from the viewer as its own message, queued while the agent works', async () => {
+  const actions = () => vi.mocked(props.onActions).mock.calls[0]?.[0];
+  const shot = { name: 'shot.png', mediaType: 'image/png' as const, data: 'TUFSSw==' };
+  await act(() => actions()?.sendImages([shot]));
+  // The draft is the user's next message; it stays put.
+  expect(send).toHaveBeenLastCalledWith('Please examine the attached images.', [shot]);
+  expect(props.draft).toBe('Keep my draft');
+
+  send.mockClear();
+  await update({ state: { ...props.state, status: 'working', startedAt: 2 } });
+  await act(() => actions()?.sendImages([shot]));
+  expect(send).not.toHaveBeenCalled();
+  expect(container.querySelector('.chat-queue')?.textContent).toContain(
+    'Please examine the attached images.',
+  );
+  await update({ state: { ...props.state, status: 'ready' } });
+  expect(send).toHaveBeenCalledWith('Please examine the attached images.', [shot]);
+});
+
+it('says when an image from the viewer could not be sent, without queueing a copy', async () => {
+  const actions = () => vi.mocked(props.onActions).mock.calls[0]?.[0];
+  const shot = { name: 'shot.png', mediaType: 'image/png' as const, data: 'TUFSSw==' };
+  send.mockRejectedValueOnce(new Error('Wait for Claude to finish.'));
+  await expect(act(() => actions()?.sendImages([shot]))).rejects.toThrow(
+    'Wait for Claude to finish.',
+  );
+  // The viewer keeps the image for a retry; a queued copy would send it twice.
+  expect(container.querySelector('.chat-queue')).toBeNull();
+  expect(props.draft).toBe('Keep my draft');
+});
+
 it('queues follow-ups while the agent is still acknowledging the current message', async () => {
   let accept = () => {};
   send.mockImplementationOnce(() => new Promise<void>((resolve) => (accept = resolve)));
@@ -1121,77 +1152,88 @@ it('retains image context when delivery fails', async () => {
 });
 
 it('sends comments made on parts of an attached screenshot', async () => {
-  // happy-dom has no image decoder or canvas; stand-ins record the drawn markers.
-  vi.spyOn(HTMLImageElement.prototype, 'decode').mockResolvedValue(undefined);
-  const drawn: string[] = [];
-  const context = new Proxy(
-    { canvas: { width: 100, height: 100 } },
-    {
-      get: (target, key) =>
-        key === 'canvas'
-          ? target.canvas
-          : (...args: unknown[]) => key === 'fillText' && drawn.push(String(args[0])),
-      set: () => true,
+  // happy-dom loads and draws no images; stand-ins load at once and record the drawn markers.
+  vi.stubGlobal(
+    'Image',
+    class {
+      naturalWidth = 100;
+      naturalHeight = 100;
+      onload: (() => void) | null = null;
+      set src(_url: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+      decode = async () => undefined;
     },
   );
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
-    context as unknown as CanvasRenderingContext2D,
-  );
+  const drawn: string[] = [];
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+    this: HTMLCanvasElement,
+  ) {
+    return new Proxy({} as CanvasRenderingContext2D, {
+      get: (_target, key) =>
+        key === 'canvas'
+          ? this
+          : (...args: unknown[]) => key === 'fillText' && drawn.push(String(args[0])),
+      set: () => true,
+    });
+  } as unknown as HTMLCanvasElement['getContext']);
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(
     'data:image/png;base64,TUFSSw==',
   );
-  const openComments = () =>
-    container.querySelector<HTMLButtonElement>('[title="Comment on parts of screen.png"]')?.click();
-  await drop([screenshot()]);
-  await act(() => openComments());
-  const press = (type: string, x: number) =>
-    document
-      .querySelector('.image-annotator-canvas')
-      ?.dispatchEvent(
-        new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: x }) as PointerEvent,
-      );
-  await act(() => {
-    press('pointerdown', 10);
-    press('pointerup', 40);
-  });
-  const field = () => {
-    const input = document.querySelector<HTMLInputElement>('input[aria-label="Comment"]');
-    if (!input) throw new Error('Comment field is missing');
-    return input;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 100, 100),
+  );
+  const openComments = async () => {
+    await act(() =>
+      container
+        .querySelector<HTMLButtonElement>('[title="Comment on parts of screen.png"]')
+        ?.click(),
+    );
+    // The image loads a microtask later; only then does a click place a comment.
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+  };
+  const fields = () => [...document.querySelectorAll<HTMLInputElement>('.markup-notes input')];
+  const comment = async (text: string) => {
+    await act(() => {
+      for (const type of ['pointerdown', 'pointerup'])
+        document
+          .querySelector('.markup-stage')
+          ?.dispatchEvent(
+            new PointerEvent(type, { bubbles: true, button: 0, clientX: 20, clientY: 20 }),
+          );
+    });
+    const field = fields().at(-1);
+    if (!field) throw new Error('Comment field is missing');
+    field.value = text;
+    await act(() => field.dispatchEvent(new InputEvent('input', { bubbles: true })));
   };
   const clickDone = () =>
-    Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
-      .find((element) => element.textContent === 'Done')
-      ?.click();
-  field().value = 'Make this button bigger';
-  await act(() => field().dispatchEvent(new InputEvent('input', { bubbles: true })));
-  await act(() =>
-    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
-  );
-  await act(() => clickDone());
-  expect(document.querySelector('.image-annotator')).toBeNull();
+    act(() =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
+        .find((element) => element.textContent === 'Done')
+        ?.click(),
+    );
+  await drop([screenshot()]);
+  await openComments();
+  await comment('Make this button bigger');
+  drawn.length = 0;
+  await clickDone();
+  expect(document.querySelector('.markup-notes')).toBeNull();
+  // The sent image carries the numbered marker.
   expect(drawn).toEqual(['1']);
   expect(container.querySelector('.chat-context-chips')?.textContent).toContain('1 comment');
 
   // Reopening edits the same comments; removing them all restores the plain image.
-  await act(() => openComments());
-  expect(document.querySelector('.image-annotator-notes')?.textContent).toContain(
-    'Make this button bigger',
-  );
+  await openComments();
+  expect(fields()[0]?.value).toBe('Make this button bigger');
   await act(() =>
     document.querySelector<HTMLButtonElement>('[aria-label="Remove comment 1"]')?.click(),
   );
-  await act(() => clickDone());
+  await clickDone();
   expect(container.querySelector('.chat-context-chips')?.textContent).not.toContain('comment');
-  await act(() => openComments());
-  await act(() => {
-    press('pointerdown', 10);
-    press('pointerup', 10);
-  });
-  field().value = 'Make this button bigger';
-  await act(() => field().dispatchEvent(new InputEvent('input', { bubbles: true })));
-  // Done keeps a comment typed but not yet confirmed with Enter.
-  await act(() => clickDone());
+  await openComments();
+  await comment('Make this button bigger');
+  await clickDone();
 
   await act(() => button('Send message').click());
   expect(send).toHaveBeenLastCalledWith(

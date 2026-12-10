@@ -4,34 +4,44 @@ export interface Point {
   y: number;
 }
 
-export type MarkupTool = 'pen' | 'arrow' | 'box' | 'text';
+export type MarkupTool = 'note' | 'arrow' | 'pen';
 
+/** A numbered comment on a spot (`from` = `to`) or an area; the rest only draws. */
 export type MarkupShape =
-  | { kind: 'pen'; color: string; points: Point[] }
-  | { kind: 'arrow' | 'box'; color: string; from: Point; to: Point }
-  | { kind: 'text'; color: string; at: Point; text: string };
+  | { kind: 'note'; from: Point; to: Point; text: string }
+  | { kind: 'arrow'; color: string; from: Point; to: Point }
+  | { kind: 'pen'; color: string; points: Point[] };
 
-/** Colours that stand out on screenshots; each has a halo that keeps its text readable. */
+export type NoteShape = Extract<MarkupShape, { kind: 'note' }>;
+
+/** Colours that stand out on screenshots, for arrows and lines. */
 export const MARKUP_COLORS = [
-  { name: 'Red', color: '#ff2d55', halo: '#ffffff' },
-  { name: 'Yellow', color: '#ffcc00', halo: '#000000' },
-  { name: 'Blue', color: '#0a84ff', halo: '#ffffff' },
-  { name: 'Black', color: '#111111', halo: '#ffffff' },
+  { name: 'Red', color: '#ff2d55' },
+  { name: 'Yellow', color: '#ffcc00' },
+  { name: 'Blue', color: '#0a84ff' },
+  { name: 'Black', color: '#111111' },
 ] as const;
+
+/** Comment markers keep one colour, so their numbers read the same on every image. */
+const NOTE_COLOR = '#ff2d55';
 
 /** Line width in image pixels: thick enough to read once the image is scaled down to fit. */
 export function markupUnit(width: number, height: number): number {
   return Math.max(2, Math.round(Math.max(width, height) / 500));
 }
 
-/** Text height in image pixels. */
-export const textSize = (unit: number) => unit * 9;
+export const isNote = (shape: MarkupShape): shape is NoteShape => shape.kind === 'note';
 
-/** A press that moves less than this is a slip, not an arrow or a box. */
-export function isTooSmall(shape: MarkupShape, unit: number): boolean {
-  if (shape.kind === 'text') return !shape.text.trim();
-  if (shape.kind === 'pen') return false;
-  return Math.hypot(shape.to.x - shape.from.x, shape.to.y - shape.from.y) < unit * 2;
+/** A comment area this small is a click on a spot; an arrow this short is a slip. */
+const tooShort = (from: Point, to: Point, unit: number) =>
+  Math.hypot(to.x - from.x, to.y - from.y) < unit * 3;
+
+/** The shape as kept, or undefined when the press was a slip worth nothing. */
+export function settle(shape: MarkupShape, unit: number): MarkupShape | undefined {
+  if (shape.kind === 'arrow') return tooShort(shape.from, shape.to, unit) ? undefined : shape;
+  if (shape.kind === 'note' && tooShort(shape.from, shape.to, unit))
+    return { ...shape, to: shape.from };
+  return shape;
 }
 
 /** The two back corners of an arrowhead pointing at `to`. */
@@ -56,28 +66,23 @@ export function drawMarkup(
   context.drawImage(image, 0, 0, width, height);
   context.lineCap = 'round';
   context.lineJoin = 'round';
-  for (const shape of shapes) drawShape(context, shape, unit);
+  let label = 0;
+  for (const shape of shapes) {
+    if (shape.kind === 'note') drawNote(context, { note: shape, label: ++label, unit });
+    else if (shape.kind === 'arrow') drawArrow(context, shape, unit);
+    else drawPen(context, shape, unit);
+  }
 }
 
-function drawShape(context: CanvasRenderingContext2D, shape: MarkupShape, unit: number) {
-  context.strokeStyle = shape.color;
-  context.fillStyle = shape.color;
-  context.lineWidth = unit * 1.5;
-  if (shape.kind === 'pen') drawPen(context, shape.points);
-  else if (shape.kind === 'text') drawText(context, shape, unit);
-  else if (shape.kind === 'arrow') drawArrow(context, shape, unit);
-  else
-    context.strokeRect(
-      shape.from.x,
-      shape.from.y,
-      shape.to.x - shape.from.x,
-      shape.to.y - shape.from.y,
-    );
-}
-
-function drawPen(context: CanvasRenderingContext2D, points: Point[]) {
-  const [first, ...rest] = points;
+function drawPen(
+  context: CanvasRenderingContext2D,
+  line: { color: string; points: Point[] },
+  unit: number,
+) {
+  const [first, ...rest] = line.points;
   if (!first) return;
+  context.strokeStyle = line.color;
+  context.lineWidth = unit * 1.5;
   context.beginPath();
   context.moveTo(first.x, first.y);
   // A click without a drag still leaves a dot.
@@ -87,11 +92,14 @@ function drawPen(context: CanvasRenderingContext2D, points: Point[]) {
 
 function drawArrow(
   context: CanvasRenderingContext2D,
-  line: { from: Point; to: Point },
+  line: { color: string; from: Point; to: Point },
   unit: number,
 ) {
   const { from, to } = line;
   const [left, right] = arrowHead(from, to, unit * 8);
+  context.strokeStyle = line.color;
+  context.fillStyle = line.color;
+  context.lineWidth = unit * 1.5;
   context.beginPath();
   context.moveTo(from.x, from.y);
   context.lineTo(to.x, to.y);
@@ -105,17 +113,32 @@ function drawArrow(
   context.stroke();
 }
 
-function drawText(
+function drawNote(
   context: CanvasRenderingContext2D,
-  shape: { color: string; at: Point; text: string },
-  unit: number,
+  options: { note: NoteShape; label: number; unit: number },
 ) {
-  const halo = MARKUP_COLORS.find((entry) => entry.color === shape.color)?.halo ?? '#ffffff';
-  context.font = `600 ${textSize(unit)}px sans-serif`;
-  context.textBaseline = 'top';
-  context.textAlign = 'left';
-  context.lineWidth = unit * 1.5;
-  context.strokeStyle = halo;
-  context.strokeText(shape.text, shape.at.x, shape.at.y);
-  context.fillText(shape.text, shape.at.x, shape.at.y);
+  const { note, label, unit } = options;
+  const { width, height } = context.canvas;
+  const x = Math.min(note.from.x, note.to.x);
+  const y = Math.min(note.from.y, note.to.y);
+  context.lineWidth = unit;
+  context.strokeStyle = NOTE_COLOR;
+  if (note.from.x !== note.to.x || note.from.y !== note.to.y)
+    context.strokeRect(x, y, Math.abs(note.to.x - note.from.x), Math.abs(note.to.y - note.from.y));
+  // The badge stays inside the image even for a spot at its very edge.
+  const radius = unit * 7;
+  const cx = Math.min(Math.max(x, radius), width - radius);
+  const cy = Math.min(Math.max(y, radius), height - radius);
+  context.beginPath();
+  context.arc(cx, cy, radius, 0, Math.PI * 2);
+  context.fillStyle = NOTE_COLOR;
+  context.fill();
+  context.strokeStyle = '#fff';
+  context.lineWidth = unit / 2;
+  context.stroke();
+  context.fillStyle = '#fff';
+  context.font = `bold ${radius * 1.2}px sans-serif`;
+  context.textAlign = 'center';
+  context.textBaseline = 'middle';
+  context.fillText(String(label), cx, cy);
 }

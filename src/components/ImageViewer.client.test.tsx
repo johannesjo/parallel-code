@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke }));
 
+import { notesText } from '../lib/marked-image';
 import { createImageViewer, type ImageViewer } from './ImageViewer';
+import type { SendImage } from './MarkedImageActions';
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -64,20 +66,20 @@ it('opens each image at fit, even after zooming while it loaded', async () => {
 });
 
 const markUp = () =>
-  document.querySelector<HTMLButtonElement>('button[aria-pressed][title^="Draw"]');
+  document.querySelector<HTMLButtonElement>('button[aria-pressed][title^="Comment on parts"]');
 // From an element, as a real key press is: at the document itself capture order is not kept.
 const pressKey = (key: string, init: KeyboardEventInit = {}) =>
   document.body.dispatchEvent(
     new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }),
   );
 
-async function openMarkup(viewer: ImageViewer, path = '/repo/shot.png') {
-  viewer.show(path);
+async function openMarkup(viewer: ImageViewer, path = '/repo/shot.png', send?: SendImage) {
+  viewer.show(path, send);
   await vi.waitFor(() => expect(markUp()).not.toBeNull());
   markUp()?.click();
 }
 
-it('swaps zoom for drawing tools while marking up, and Escape returns to viewing', async () => {
+it('swaps zoom for markup tools, and Escape returns to viewing', async () => {
   mocks.invoke.mockResolvedValue('data:image/png;base64,MQ==');
   await openMarkup(mount());
   expect(document.querySelector('[role="toolbar"][aria-label="Markup tools"]')).not.toBeNull();
@@ -88,7 +90,7 @@ it('swaps zoom for drawing tools while marking up, and Escape returns to viewing
   expect(document.querySelector('img[alt="shot.png"]')).not.toBeNull();
 });
 
-// happy-dom loads no images; markup draws once its image has loaded.
+// happy-dom loads and draws no images; these stand in for the browser's.
 class LoadedImage {
   naturalWidth = 200;
   naturalHeight = 100;
@@ -96,38 +98,53 @@ class LoadedImage {
   set src(_url: string) {
     queueMicrotask(() => this.onload?.());
   }
+  decode = async () => undefined;
 }
+const fakeContext = (canvas: HTMLCanvasElement) =>
+  new Proxy({} as CanvasRenderingContext2D, {
+    get: (_target, key) => (key === 'canvas' ? canvas : () => undefined),
+    set: () => true,
+  });
 
 const undoButton = () => document.querySelector<HTMLButtonElement>('button[title$="+Z)"]');
-const textField = () => document.querySelector<HTMLInputElement>('input[aria-label="Text to add"]');
-
-const imageLoaded = () =>
-  vi.waitFor(() => expect(document.querySelector('button.markup-copy:disabled')).toBeNull());
-
-async function openTextField() {
-  [...document.querySelectorAll<HTMLButtonElement>('.markup-tool')]
-    .find((button) => button.textContent === 'Text')
-    ?.click();
-  await imageLoaded();
+const commentFields = () => [...document.querySelectorAll<HTMLInputElement>('.markup-notes input')];
+const button = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (element) => element.textContent === label,
+  );
+const stagePress = (type: string, clientX: number, clientY: number) =>
   document
     .querySelector('.markup-stage')
-    ?.dispatchEvent(new PointerEvent('pointerdown', { button: 0, bubbles: true }));
-}
+    ?.dispatchEvent(new PointerEvent(type, { button: 0, bubbles: true, clientX, clientY }));
 
-async function addText(value: string) {
-  await openTextField();
-  const field = textField();
-  if (!field) throw new Error('no text field');
-  field.value = value;
+/** Waits for the image, then clicks a spot and types a comment on it. */
+async function addComment(text: string) {
+  await vi.waitFor(() => expect(document.querySelector('.markup-stage canvas')).not.toBeNull());
+  await new Promise((resolve) => setTimeout(resolve));
+  stagePress('pointerdown', 100, 100);
+  stagePress('pointerup', 100, 100);
+  const field = commentFields().at(-1);
+  if (!field) throw new Error('no comment field');
+  field.value = text;
   field.dispatchEvent(new InputEvent('input', { bubbles: true }));
-  field.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
-  );
+  return field;
 }
 
 describe('marking up', () => {
   beforeEach(() => {
     vi.stubGlobal('Image', LoadedImage);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      return fakeContext(this);
+    } as unknown as HTMLCanvasElement['getContext']);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(
+      'data:image/png;base64,TUFSSw==',
+    );
+    // The 200×100 image shown at 400×200 on screen.
+    vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 400, 200),
+    );
     mocks.invoke.mockResolvedValue('data:image/png;base64,MQ==');
   });
   afterEach(() => {
@@ -136,63 +153,81 @@ describe('marking up', () => {
     Reflect.deleteProperty(navigator, 'clipboard');
   });
 
-  it('keeps a dragged box and drops a press that barely moved', async () => {
-    // The 200×100 image shown at 400×200 on screen.
-    vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue(
-      new DOMRect(0, 0, 400, 200),
-    );
+  it('numbers a comment placed with a click, gives it the keyboard, and undo takes it back', async () => {
     await openMarkup(mount());
-    [...document.querySelectorAll<HTMLButtonElement>('.markup-tool')]
-      .find((button) => button.textContent === 'Box')
-      ?.click();
-    await imageLoaded();
-    const stage = document.querySelector('.markup-stage');
-    const press = (type: string, clientX: number, clientY: number) =>
-      stage?.dispatchEvent(new PointerEvent(type, { button: 0, bubbles: true, clientX, clientY }));
-    press('pointerdown', 100, 100);
-    press('pointerup', 102, 101);
-    expect(undoButton()?.disabled).toBe(true);
-    press('pointerdown', 100, 100);
-    press('pointermove', 200, 150);
-    press('pointerup', 200, 150);
-    expect(undoButton()?.disabled).toBe(false);
-  });
-
-  it('adds typed text as a mark that undo takes back', async () => {
-    await openMarkup(mount());
-    expect(undoButton()?.disabled).toBe(true);
-    await addText('Bug here');
-    expect(textField()).toBeNull();
-    expect(undoButton()?.disabled).toBe(false);
+    expect(document.querySelector('.markup-notes-hint')).not.toBeNull();
+    const field = await addComment('Bug here');
+    expect(field.getAttribute('aria-label')).toBe('Comment 1');
+    expect(document.activeElement).toBe(field);
+    // In the field, Ctrl+Z undoes typing; from elsewhere it takes back the mark.
+    const undoKey = { key: 'z', ctrlKey: true, bubbles: true, cancelable: true };
+    field.dispatchEvent(new KeyboardEvent('keydown', undoKey));
+    expect(commentFields()).toHaveLength(1);
     pressKey('z', { ctrlKey: true });
-    expect(undoButton()?.disabled).toBe(true);
+    expect(commentFields()).toHaveLength(0);
   });
 
-  it('lets Escape in the text field drop only the text', async () => {
+  it('drops a comment left blank, so the numbers match what the agent gets', async () => {
     await openMarkup(mount());
-    await openTextField();
-    textField()?.dispatchEvent(
+    await addComment('');
+    // Placing the next comment takes the keyboard from the blank one.
+    const field = await addComment('Fix this');
+    expect(commentFields()).toEqual([field]);
+    expect(field.getAttribute('aria-label')).toBe('Comment 1');
+  });
+
+  it('hands the keyboard back to the image after Enter, so Ctrl+Z undoes the mark', async () => {
+    await openMarkup(mount());
+    const field = await addComment('Fix this');
+    field.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+    expect(document.activeElement).toBe(document.querySelector('.markup-stage'));
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+    expect(commentFields()).toHaveLength(0);
+  });
+
+  it('keeps a dragged arrow and drops a press that barely moved', async () => {
+    await openMarkup(mount());
+    button('Arrow')?.click();
+    await new Promise((resolve) => setTimeout(resolve));
+    stagePress('pointerdown', 100, 100);
+    stagePress('pointerup', 102, 101);
+    expect(undoButton()?.disabled).toBe(true);
+    stagePress('pointerdown', 100, 100);
+    stagePress('pointermove', 200, 150);
+    stagePress('pointerup', 200, 150);
+    expect(undoButton()?.disabled).toBe(false);
+    expect(commentFields()).toHaveLength(0);
+  });
+
+  it('lets Escape in a comment field leave the field, not markup', async () => {
+    await openMarkup(mount());
+    const field = await addComment('half');
+    field.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
     );
-    expect(textField()).toBeNull();
+    expect(document.activeElement).not.toBe(field);
     expect(document.querySelector('[role="toolbar"]')).not.toBeNull();
-    expect(undoButton()?.disabled).toBe(true);
+    expect(commentFields()).toHaveLength(1);
   });
 
-  it('keeps the drawing when markup is left and reopened, but not for another image', async () => {
+  it('keeps the marks when markup is left and reopened, but not for another image', async () => {
     const viewer = mount();
     await openMarkup(viewer);
-    await addText('keep me');
+    await addComment('keep me');
     markUp()?.click();
     markUp()?.click();
-    expect(undoButton()?.disabled).toBe(false);
+    expect(commentFields()[0]?.value).toBe('keep me');
     await openMarkup(viewer, '/repo/other.png');
-    expect(undoButton()?.disabled).toBe(true);
+    expect(commentFields()).toHaveLength(0);
   });
 
-  it('keeps the drawing from a backdrop click or a held Escape, but closes on a fresh one', async () => {
+  it('keeps the marks from a backdrop click or a held Escape, but closes on a fresh one', async () => {
     await openMarkup(mount());
-    await addText('keep me');
+    (await addComment('keep me')).blur();
     pressKey('Escape');
     expect(document.activeElement).toBe(markUp());
     pressKey('Escape', { repeat: true });
@@ -204,11 +239,46 @@ describe('marking up', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it('sends the marked image with its comments to the agent and closes', async () => {
+    const send = vi.fn<SendImage>(async () => undefined);
+    await openMarkup(mount(), '/repo/shot.png', send);
+    await addComment('Make this bigger');
+    await addComment('   ');
+    button('Send to agent')?.click();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const [image] = send.mock.calls[0];
+    expect(image).toEqual({ name: 'shot.png', mediaType: 'image/png', data: 'TUFSSw==' });
+    // A blank comment says nothing, so only the real one is numbered and sent.
+    expect(notesText([image])).toBe(
+      'Comments on image 1 (shot.png), numbered like the markers drawn on it:\n1. Make this bigger',
+    );
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  });
+
+  it('keeps the viewer open and says why a send failed', async () => {
+    const send = vi.fn<SendImage>(async () => {
+      throw new Error('Wait for Claude to finish.');
+    });
+    await openMarkup(mount(), '/repo/shot.png', send);
+    button('Send to agent')?.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector('.markup-error')?.textContent).toBe(
+        'Could not send: Wait for Claude to finish.',
+      ),
+    );
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+
+  it('offers no send where the image has no agent to go to', async () => {
+    await openMarkup(mount());
+    expect(button('Copy image')).toBeDefined();
+    expect(button('Send to agent')).toBeUndefined();
+  });
+
   it('says why the image could not be copied', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(null));
     await openMarkup(mount());
-    await imageLoaded();
-    document.querySelector<HTMLButtonElement>('button.markup-copy')?.click();
+    button('Copy image')?.click();
     await vi.waitFor(() =>
       expect(document.querySelector('.markup-error')?.textContent).toBe(
         'Could not copy: Could not encode the image.',
@@ -229,11 +299,8 @@ describe('marking up', () => {
       done(new Blob(['png'], { type: 'image/png' })),
     );
     await openMarkup(mount());
-    await imageLoaded();
-    document.querySelector<HTMLButtonElement>('button.markup-copy')?.click();
-    await vi.waitFor(() =>
-      expect(document.querySelector('button.markup-copy')?.textContent).toBe('Copied'),
-    );
+    button('Copy image')?.click();
+    await vi.waitFor(() => expect(button('Copied')).toBeDefined());
     const [[items]] = write.mock.calls as unknown as [[{ items: Record<string, Blob> }[]]];
     expect(Object.keys(items[0].items)).toEqual(['image/png']);
   });

@@ -54,9 +54,13 @@
   color: var(--fg);
 }
 
-/* Fixed width, so "Copied" replacing the label moves nothing. */
+/* Fixed widths, so "Copied" or "Sending…" replacing a label moves nothing. */
 .markup-copy {
   min-width: 92px;
+}
+
+.markup-send {
+  min-width: 130px;
 }
 
 .markup-copy[data-copied] {
@@ -84,20 +88,30 @@
 }
 
 .markup-error {
-  min-width: 0;
+  min-height: 1lh;
+  margin: 0;
   overflow: hidden;
   color: var(--error);
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* The image and, beside it, the comments with the host's actions. */
+.markup-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 8px;
+}
+
 .markup-stage {
-  position: relative;
   cursor: crosshair;
 }
 
-.markup-stage[data-tool='text'] {
-  cursor: text;
+/* Focused only to take the keyboard back from a comment field; not a Tab stop. */
+.markup-stage:focus {
+  outline: none;
 }
 
 .markup-stage canvas {
@@ -106,16 +120,84 @@
   user-select: none;
 }
 
-/* Typed text sits where it will be drawn, at the size it will have. */
-.markup-text {
-  position: absolute;
-  min-width: 2ch;
+.markup-notes {
+  width: 280px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.markup-notes ol {
+  margin: 0;
   padding: 0;
-  border: 1px dashed currentColor;
-  border-radius: 0;
-  outline: none;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+}
+
+.markup-notes li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.markup-notes li input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid;
+  border-radius: var(--radius-sm);
+  color: var(--fg);
+  font: inherit;
+}
+
+/* Matches the numbered marker drawn on the image. */
+.markup-note-number {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: #ff2d55;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.markup-note-remove {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border: none;
   background: transparent;
-  font-family: sans-serif;
-  font-weight: 600;
-  line-height: 1;
+  color: var(--fg-subtle);
+  font: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.markup-note-remove:hover {
+  color: var(--fg);
+}
+
+.markup-notes-hint {
+  margin: 0;
+  color: var(--fg-muted);
+}
+
+.markup-notes-footer {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.markup-notes-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }

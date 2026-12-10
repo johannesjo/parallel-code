@@ -943,7 +943,12 @@ describe('Codex chat view', () => {
     const chat = await tick();
     expect(chat.hideToolbar).toBe(true);
     const focusComposer = vi.fn();
-    chat.onActions({ focus: focusComposer, focusRequest: () => false, send: async () => {} });
+    chat.onActions({
+      focus: focusComposer,
+      focusRequest: () => false,
+      send: async () => {},
+      sendImages: async () => {},
+    });
     mocks.channel?.onmessage?.(state({ items: [{ id: 'a', kind: 'assistant', text: 'Copy me' }] }));
     // A click anywhere in the pane re-focuses it, which must not move a focused control
     container.querySelector<HTMLButtonElement>('.mock-chat button')?.focus();
@@ -972,7 +977,12 @@ describe('Codex chat view', () => {
     const chat = await tick();
     const focusComposer = vi.fn();
     const focusRequest = vi.fn(() => true);
-    chat.onActions({ focus: focusComposer, focusRequest, send: async () => {} });
+    chat.onActions({
+      focus: focusComposer,
+      focusRequest,
+      send: async () => {},
+      sendImages: async () => {},
+    });
     mocks.channel?.onmessage?.(state({ items: [{ id: 'a', kind: 'assistant', text: 'Copy me' }] }));
     const text = container.querySelector('.mock-chat p');
     if (!text) throw new Error('Missing transcript');
@@ -991,7 +1001,12 @@ describe('Codex chat view', () => {
     const chat = await tick();
     const focusComposer = vi.fn();
     const focusRequest = vi.fn(() => true);
-    chat.onActions({ focus: focusComposer, focusRequest, send: async () => {} });
+    chat.onActions({
+      focus: focusComposer,
+      focusRequest,
+      send: async () => {},
+      sendImages: async () => {},
+    });
     const focusPrompt = mocks.registerFocusFn.mock.calls.find(
       ([key]) => key === 'task-1:prompt',
     )?.[1];

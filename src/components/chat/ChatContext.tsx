@@ -1,8 +1,9 @@
 import { For, Show, batch, createEffect, createSignal, onCleanup } from 'solid-js';
 import { validateChatImages, type ChatImage } from '../../../electron/shared/agent-chat-types';
 import { CheckIcon } from '../icons';
-import { ImageAnnotator } from './ImageAnnotator';
-import { notesFor, type ImageNote } from './image-notes';
+import type { MarkupShape } from '../../lib/image-markup';
+import { commentsOf, markupFor } from '../../lib/marked-image';
+import { MarkupDialog } from './MarkupDialog';
 
 export async function readChatImages(files: File[]): Promise<ChatImage[]> {
   if (files.length > 4 || files.reduce((size, file) => size + file.size, 0) > 6 * 1024 * 1024)
@@ -35,7 +36,7 @@ export function ChatContext(props: {
   open: boolean;
   onFiles: (files: string[]) => void;
   onRemoveImage: (index: number) => void;
-  onCommentImage: (image: ChatImage, notes: ImageNote[]) => Promise<void>;
+  onCommentImage: (image: ChatImage, shapes: MarkupShape[]) => Promise<void>;
   onClose: () => void;
   onListFiles?: () => Promise<string[]>;
 }) {
@@ -51,12 +52,12 @@ export function ChatContext(props: {
       setCommenting(undefined);
       setCommentError('');
     });
-  const saveComments = (image: ChatImage, notes: ImageNote[]) => {
+  const saveComments = (image: ChatImage, shapes: MarkupShape[]) => {
     // Drawing takes a moment on a large screenshot; a second Done must not redraw it.
     if (savingComments()) return;
     setSavingComments(true);
     props
-      .onCommentImage(image, notes)
+      .onCommentImage(image, shapes)
       .then(closeComments)
       .catch((err: unknown) => setCommentError(String(err)))
       .finally(() => setSavingComments(false));
@@ -152,7 +153,7 @@ export function ChatContext(props: {
               >
                 <img src={`data:${image.mediaType};base64,${image.data}`} alt="" />
                 {image.name}
-                <Show when={notesFor(image)?.notes.length}>
+                <Show when={commentsOf(image).length}>
                   {(count) => (
                     <small>
                       · {count()} {count() === 1 ? 'comment' : 'comments'}
@@ -174,12 +175,12 @@ export function ChatContext(props: {
       </div>
       <Show when={commenting()}>
         {(image) => (
-          <ImageAnnotator
-            image={notesFor(image())?.original ?? image()}
-            initialNotes={notesFor(image())?.notes ?? []}
+          <MarkupDialog
+            image={markupFor(image())?.original ?? image()}
+            initialShapes={markupFor(image())?.shapes ?? []}
             error={commentError()}
             saving={savingComments()}
-            onSave={(notes) => saveComments(image(), notes)}
+            onSave={(shapes) => saveComments(image(), shapes)}
             onClose={closeComments}
           />
         )}

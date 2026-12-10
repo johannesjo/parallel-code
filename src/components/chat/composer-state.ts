@@ -5,7 +5,8 @@ import {
   type ChatImage,
 } from '../../../electron/shared/agent-chat-types';
 import { readChatImages } from './ChatContext';
-import { annotate, notesFor, notesText, type ImageNote } from './image-notes';
+import type { MarkupShape } from '../../lib/image-markup';
+import { markupFor, notesText, renderMarkup } from '../../lib/marked-image';
 
 export interface QueuedMessage {
   text: string;
@@ -344,12 +345,35 @@ export function createComposer(
     return true;
   }
 
-  /** Replaces an attached image's comments, redrawing its markers from the original. */
-  async function commentImage(image: ChatImage, notes: ImageNote[]) {
-    const rendered = await annotate(notesFor(image)?.original ?? image, notes);
+  /** Replaces an attached image's marks, redrawing them from the original. */
+  async function commentImage(image: ChatImage, shapes: MarkupShape[]) {
+    const rendered = await renderMarkup(markupFor(image)?.original ?? image, shapes);
     const next = images().map((entry) => (entry === image ? rendered : entry));
     validateChatImages(next);
     setImages(next);
+  }
+
+  /** Sends images, with their comments, as a message of their own: queued behind a
+   *  busy agent like any other, while the draft and attachments stay for the next one.
+   *  Throws when the chat refuses it, so the sender keeps the image to retry. */
+  async function sendImages(attached: ChatImage[]) {
+    if (!canSubmit()) throw new Error('This chat cannot take a message right now.');
+    validateChatImages(attached);
+    const message = composedText('', [], attached);
+    if (message.length > MAX_MESSAGE) throw new Error(TOO_LONG);
+    if (willQueue()) {
+      if (!queue().length) setQueuePaused(false);
+      setQueue((entries) => [...entries, { text: message, images: attached }]);
+      return;
+    }
+    const shown = { text: message, images: attached, after: userCount() };
+    if (await transmit(message, attached, { shown })) return;
+    // Not queued: the sender still has the image and retries from there, so a
+    // queued copy would reach the agent a second time.
+    setPending(undefined);
+    // The composer keeps String(err); the viewer adds its own prefix.
+    const reason = error().replace(/^Error: /, '');
+    throw new Error(reason || 'The chat did not take the message.');
   }
 
   function editQueued(entry: QueuedMessage) {
@@ -382,6 +406,7 @@ export function createComposer(
     error,
     setError,
     send,
+    sendImages,
     stop,
     addImages,
     addDropped,

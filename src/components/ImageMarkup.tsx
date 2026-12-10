@@ -1,62 +1,48 @@
-import { Show, createEffect, createSignal, onCleanup, useContext } from 'solid-js';
+import { Show, createEffect, createSignal, onCleanup, useContext, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { DialogsHiddenContext, isUnderAnotherDialog } from '../lib/dialog-stack';
 import {
   MARKUP_COLORS,
   drawMarkup,
-  isTooSmall,
+  isNote,
   markupUnit,
-  textSize,
+  settle,
   type MarkupShape,
   type MarkupTool,
+  type NoteShape,
   type Point,
 } from '../lib/image-markup';
-import { errMessage } from '../lib/log';
 import { isTypingTarget } from '../lib/tour-keys';
 import './image-markup.css';
-import { MarkupToolbar, type CopyState } from './MarkupToolbar';
+import { MarkupNotes } from './MarkupNotes';
+import { MarkupToolbar } from './MarkupToolbar';
 
-/** How long "Copied" replaces the copy button's label. */
-const COPIED_MS = 1500;
-
-/** Text being typed: where it will be drawn, and where its field sits on screen. */
-interface TextDraft {
-  at: Point;
-  color: string;
-  left: number;
-  top: number;
-  fontSize: number;
-}
-
-async function copyCanvas(canvas: HTMLCanvasElement): Promise<void> {
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-  if (!blob) throw new Error('Could not encode the image.');
-  await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-}
-
-/** Draws arrows, boxes, freehand lines and text over an image and copies the result. */
+/**
+ * Numbered comments on spots or areas of an image, plus arrows and freehand
+ * lines to point things out. The host owns the marks and the actions under them.
+ */
 export function ImageMarkup(props: {
   src: string;
   alt: string;
-  /** Owned by the viewer, so leaving markup and coming back keeps the drawing. */
+  /** Owned by the host, so leaving markup and coming back keeps the marks. */
   shapes: MarkupShape[];
-  /** Where the tools go: the viewer's own bar. */
-  toolbarSlot: HTMLElement | undefined;
   onShapes: (shapes: MarkupShape[]) => void;
+  /** Where the tools go: the host's own title bar. */
+  toolbarSlot: HTMLElement | undefined;
   onExit: () => void;
+  /** Shown above the actions, such as a failed send. */
+  error: string;
+  /** Buttons under the comments, such as Send or Done. */
+  actions: JSX.Element;
 }) {
-  const [tool, setTool] = createSignal<MarkupTool>('arrow');
+  const [tool, setTool] = createSignal<MarkupTool>('note');
   const [color, setColor] = createSignal<string>(MARKUP_COLORS[0].color);
   const [image, setImage] = createSignal<HTMLImageElement>();
-  const [draft, setDraft] = createSignal<MarkupShape>();
-  const [typing, setTyping] = createSignal<TextDraft>();
-  const [text, setText] = createSignal('');
-  const [copy, setCopy] = createSignal<CopyState>('idle');
   const [loadError, setLoadError] = createSignal('');
+  const [draft, setDraft] = createSignal<MarkupShape>();
+  const [focusIndex, setFocusIndex] = createSignal<number>();
   let canvas: HTMLCanvasElement | undefined;
   let stage: HTMLDivElement | undefined;
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  onCleanup(() => clearTimeout(copiedTimer));
 
   createEffect(() => {
     const source = new Image();
@@ -72,7 +58,7 @@ export function ImageMarkup(props: {
     source.src = props.src;
   });
 
-  const render = () => {
+  createEffect(() => {
     const source = image();
     const context = canvas?.getContext('2d');
     if (!source || !canvas || !context) return;
@@ -81,14 +67,14 @@ export function ImageMarkup(props: {
     if (canvas.height !== source.naturalHeight) canvas.height = source.naturalHeight;
     const pending = draft();
     drawMarkup(context, source, pending ? [...props.shapes, pending] : props.shapes);
-  };
-  createEffect(render);
+  });
 
+  const notes = () => props.shapes.filter(isNote);
   const unit = () => (canvas ? markupUnit(canvas.width, canvas.height) : 2);
-  const add = (shape: MarkupShape) => {
-    if (!isTooSmall(shape, unit())) props.onShapes([...props.shapes, shape]);
-  };
   const undo = () => props.onShapes(props.shapes.slice(0, -1));
+  const setText = (note: NoteShape, text: string) =>
+    props.onShapes(props.shapes.map((shape) => (shape === note ? { ...note, text } : shape)));
+  const remove = (note: NoteShape) => props.onShapes(props.shapes.filter((s) => s !== note));
 
   const toImage = (event: MouseEvent): Point => {
     const box = canvas?.getBoundingClientRect();
@@ -100,76 +86,37 @@ export function ImageMarkup(props: {
     };
   };
 
-  const commitText = () => {
-    const pending = typing();
-    if (!pending) return;
-    setTyping(undefined);
-    add({ kind: 'text', color: pending.color, at: pending.at, text: text().trim() });
-    setText('');
-  };
-  const cancelText = () => {
-    setTyping(undefined);
-    setText('');
-  };
-  const startText = (at: Point) => {
-    commitText();
-    const box = canvas?.getBoundingClientRect();
-    const stageBox = stage?.getBoundingClientRect();
-    if (!canvas || !box || !stageBox) return;
-    const scale = box.width / canvas.width;
-    const size = textSize(unit());
-    // From the clamped point, so a click beside the image types at its edge, where it draws.
-    // Centred on that point, as the text cursor's own hotspot is.
-    setTyping({
-      at: { x: at.x, y: at.y - size / 2 },
-      color: color(),
-      left: box.left - stageBox.left + at.x * scale,
-      top: box.top - stageBox.top + (at.y - size / 2) * scale,
-      fontSize: size * scale,
-    });
-  };
-
   const begin = (event: PointerEvent) => {
     if (event.button !== 0 || !image()) return;
     event.preventDefault();
+    // Out of any comment field, so Ctrl+Z and Escape then act on the marks.
+    stage?.focus({ preventScroll: true });
+    canvas?.setPointerCapture?.(event.pointerId);
     const at = toImage(event);
     const current = tool();
-    if (current === 'text') return startText(at);
-    canvas?.setPointerCapture?.(event.pointerId);
-    setDraft(
-      current === 'pen'
-        ? { kind: 'pen', color: color(), points: [at] }
-        : { kind: current, color: color(), from: at, to: at },
-    );
+    if (current === 'note') setDraft({ kind: 'note', from: at, to: at, text: '' });
+    else if (current === 'arrow') setDraft({ kind: 'arrow', color: color(), from: at, to: at });
+    else setDraft({ kind: 'pen', color: color(), points: [at] });
   };
   const extend = (event: PointerEvent) => {
     const shape = draft();
     if (!shape) return;
     const at = toImage(event);
     if (shape.kind === 'pen') setDraft({ ...shape, points: [...shape.points, at] });
-    else if (shape.kind !== 'text') setDraft({ ...shape, to: at });
+    else setDraft({ ...shape, to: at });
   };
   const finish = () => {
     const shape = draft();
     if (!shape) return;
     setDraft(undefined);
-    add(shape);
+    const kept = settle(shape, unit());
+    if (!kept) return;
+    props.onShapes([...props.shapes, kept]);
+    // A new comment wants its words next.
+    if (kept.kind === 'note') setFocusIndex(notes().length - 1);
   };
 
-  const copyImage = () => {
-    commitText();
-    render();
-    if (!canvas) return;
-    copyCanvas(canvas)
-      .then(() => {
-        setCopy('copied');
-        clearTimeout(copiedTimer);
-        copiedTimer = setTimeout(() => setCopy('idle'), COPIED_MS);
-      })
-      .catch((err: unknown) => setCopy({ error: `Could not copy: ${errMessage(err)}` }));
-  };
-
-  // Capture phase: Escape must leave markup before the dialog's own listener closes the viewer.
+  // Capture phase: Escape must leave markup before the dialog's own listener closes it.
   const hidden = useContext(DialogsHiddenContext);
   createEffect(() => {
     if (hidden()) return;
@@ -179,7 +126,8 @@ export function ImageMarkup(props: {
       const undoKey = (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey;
       if (event.key === 'Escape') {
         event.preventDefault();
-        props.onExit();
+        // A held key leaves once; its repeats must not then close the host too.
+        if (!event.repeat) props.onExit();
       } else if (undoKey && event.key.toLowerCase() === 'z') {
         event.preventDefault();
         undo();
@@ -197,67 +145,39 @@ export function ImageMarkup(props: {
             <MarkupToolbar
               tool={tool()}
               color={color()}
-              copy={copy()}
-              error={loadError()}
               canUndo={props.shapes.length > 0}
-              ready={image() !== undefined}
-              onTool={(next) => {
-                commitText();
-                setTool(next);
-              }}
+              onTool={setTool}
               onColor={setColor}
               onUndo={undo}
-              onCopy={copyImage}
             />
           </Portal>
         )}
       </Show>
-      <div
-        ref={stage}
-        class="screen-viewer-stage markup-stage"
-        data-tool={tool()}
-        onPointerDown={begin}
-        onPointerMove={extend}
-        onPointerUp={finish}
-        onPointerCancel={() => setDraft(undefined)}
-        // Keeps focus in the text field a click just opened.
-        onMouseDown={(event) => event.preventDefault()}
-      >
-        <canvas ref={canvas} role="img" aria-label={`${props.alt}, marked up`} />
-        <Show when={typing()} keyed>
-          {(pending) => (
-            <input
-              ref={(element) => queueMicrotask(() => element.focus())}
-              class="markup-text"
-              aria-label="Text to add"
-              size={Math.max(2, text().length + 1)}
-              value={text()}
-              style={{
-                left: `${pending.left}px`,
-                top: `${pending.top}px`,
-                'font-size': `${pending.fontSize}px`,
-                color: pending.color,
-              }}
-              onPointerDown={(event) => event.stopPropagation()}
-              onMouseDown={(event) => event.stopPropagation()}
-              onInput={(event) => setText(event.currentTarget.value)}
-              // A field replaced by a newer click must not commit that one, and
-              // switching windows keeps the text open for more typing.
-              onBlur={() => typing() === pending && document.hasFocus() && commitText()}
-              onKeyDown={(event) => {
-                if (event.isComposing) return;
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  commitText();
-                } else if (event.key === 'Escape') {
-                  // Drops the text, not the markup or the viewer.
-                  event.preventDefault();
-                  cancelText();
-                }
-              }}
-            />
-          )}
-        </Show>
+      <div class="markup-body">
+        <div
+          ref={stage}
+          // Focusable, so a comment field can hand the keyboard back to the image.
+          tabIndex={-1}
+          class="screen-viewer-stage markup-stage"
+          onPointerDown={begin}
+          onPointerMove={extend}
+          onPointerUp={finish}
+          onPointerCancel={() => setDraft(undefined)}
+          // Keeps the keyboard in the comment field a click just opened.
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          <canvas ref={canvas} role="img" aria-label={`${props.alt}, marked up`} />
+        </div>
+        <MarkupNotes
+          notes={notes()}
+          focusIndex={focusIndex()}
+          onFocused={() => setFocusIndex(undefined)}
+          onText={setText}
+          onRemove={remove}
+          onDone={() => stage?.focus({ preventScroll: true })}
+          error={props.error || loadError()}
+          actions={props.actions}
+        />
       </div>
     </>
   );
