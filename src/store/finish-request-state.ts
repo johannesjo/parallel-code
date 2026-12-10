@@ -147,6 +147,8 @@ export function describeFinish(facts: FinishFacts): FinishView {
  */
 export interface FinishRuntime {
   merging?: boolean;
+  /** Identifies a repeat of the agent's local request, independent of later card clicks. */
+  localRequestKey?: string;
   note?: string;
   /** The last merge stopped on conflicts with the base, so merging again would too. */
   conflicts?: boolean;

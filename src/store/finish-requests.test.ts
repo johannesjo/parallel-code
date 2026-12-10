@@ -94,6 +94,71 @@ describe('requestFinish without a pull request', () => {
     dismissFinishRequest('t1');
     expect(finishRequest('t1')).toBeUndefined();
   });
+
+  it('does not lose a card approval when the agent repeats the same local finish during verify', async () => {
+    await requestFinish('t1', {});
+    setStore('tasks', 't1', 'verificationRun', {
+      command: 'npm test',
+      status: 'running',
+      startedAt: '2026-12-10T12:00:00Z',
+    });
+    setFinishAutoMerge('t1', true);
+    await requestFinish('t1', {});
+    expect(finishRequest('t1')?.userApproved).toBe(true);
+    expect(mocks.runTaskVerification).toHaveBeenCalledTimes(1);
+    setFinishAutoMerge('t1', false);
+    await requestFinish('t1', {});
+    expect(finishRequest('t1')?.userApproved).toBe(false);
+  });
+
+  it.each(['commit', 'target', 'issues', 'pull request'])(
+    'does not carry approval to a changed %s',
+    async (change) => {
+      await requestFinish('t1', {});
+      setStore('tasks', 't1', 'verificationRun', {
+        command: 'npm test',
+        status: 'running',
+        startedAt: '2026-12-10T12:00:00Z',
+      });
+      setFinishAutoMerge('t1', true);
+      if (change === 'commit') scan.headSha = 'def9876';
+      if (change === 'target') setStore('tasks', 't1', 'baseBranch', 'release');
+      if (change === 'pull request') {
+        setStore('tasks', 't1', 'prUrl', PR_URL);
+        mocks.getPullRequestDetails.mockResolvedValue(pr());
+      }
+      await requestFinish('t1', change === 'issues' ? { closes: [12] } : {});
+      expect(finishRequest('t1')?.userApproved).toBe(false);
+    },
+  );
+
+  it('a replay of chat approval does not override cancellation on the card', async () => {
+    await requestFinish('t1', { userApproved: true });
+    setFinishAutoMerge('t1', false);
+    await requestFinish('t1', { userApproved: true });
+    expect(finishRequest('t1')?.userApproved).toBe(false);
+  });
+
+  it('preserves approval during manual verify of a change held for user review', async () => {
+    scan.flags = [
+      {
+        id: 'ci',
+        rule: 'execution-surface-changed',
+        file: 'package.json',
+        detail: 'changed command',
+      },
+    ];
+    await requestFinish('t1', { closes: [1, 2] });
+    setStore('tasks', 't1', 'verificationRun', {
+      command: 'npm test',
+      status: 'running',
+      startedAt: '2026-12-10T12:00:00Z',
+    });
+    setFinishAutoMerge('t1', true);
+    await requestFinish('t1', { closes: [2, 1] });
+    expect(finishRequest('t1')?.userApproved).toBe(true);
+    expect(mocks.runTaskVerification).not.toHaveBeenCalled();
+  });
 });
 
 describe('requestFinish with a pull request', () => {
