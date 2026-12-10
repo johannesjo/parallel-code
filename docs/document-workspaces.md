@@ -67,8 +67,10 @@ the document.
    Selecting another
    task leaves it open; the title-bar switcher and task navigation shortcuts include it.
    One document workspace can be open at a time; selecting another document project
-   replaces the project in that panel. The header’s focus button shows the document at
-   full width. Click it again to return to tiling. **History** shows the document’s
+   replaces the project in that panel. The header’s focus button shows the document like a
+   large dialog: the sidebar steps aside and a dimmed frame surrounds it. Click it again,
+   click the frame or press Esc to return to tiling; Esc first puts away an open note,
+   tour, review, selection or draft. **History** shows the document’s
    versions, and **Back to document** returns to the reader.
    Click the filename to open the document switcher. It has a filter
    field (focused), your most recent files (up to five, remembered per project, the open

@@ -1077,6 +1077,12 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
 .task-workspace {
   view-transition-name: task-workspace;
 }
+/* A focused document reads as a large dialog: the sidebar steps aside
+   (App.tsx) and a dimmed frame surrounds the document. */
+.task-workspace.document-focus {
+  padding: 20px 28px;
+  background: rgba(0, 0, 0, 0.45);
+}
 ::view-transition-group(*),
 ::view-transition-old(*),
 ::view-transition-new(*) {

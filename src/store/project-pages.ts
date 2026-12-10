@@ -1,4 +1,5 @@
 import { batch } from 'solid-js';
+import { isDocumentAgentTaskId } from '../documents/task-id';
 import { store, setStore } from './core';
 import { vizSidePanelOpen } from './visualizations';
 
@@ -26,6 +27,28 @@ export function boardSidePanelOpen(): boolean {
  *  panel, and with no task shown beside the Visualizations view over it. */
 export function boardCoversWorkspace(): boolean {
   return store.boardView && !boardSidePanelOpen() && !vizSidePanelOpen();
+}
+
+/**
+ * Whether a document fills the window in focus mode: checking a document needs
+ * full attention, so the sidebar steps aside and the document reads as a dialog.
+ * Side panels and project pages keep their own layout.
+ */
+export function documentFocused(): boolean {
+  return (
+    store.focusMode &&
+    store.activeDocumentProjectId !== null &&
+    isDocumentAgentTaskId(store.activeTaskId) &&
+    !store.showNewTaskPanel &&
+    !store.boardView &&
+    !projectPageOpen() &&
+    !vizSidePanelOpen()
+  );
+}
+
+/** Whether the sidebar is on screen: a focused document hides it without changing the setting. */
+export function sidebarShown(): boolean {
+  return store.sidebarVisible && !documentFocused();
 }
 
 /** Opens the board's side panel; the task to show is whichever becomes active. */
