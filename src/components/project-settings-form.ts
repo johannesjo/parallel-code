@@ -24,6 +24,7 @@ export function createProjectSettingsForm() {
   const [allowPeerAccess, setAllowPeerAccess] = createSignal(false);
   const [branchPrefix, setBranchPrefix] = createSignal('task');
   const [deleteBranchOnClose, setDeleteBranchOnClose] = createSignal(true);
+  const [closeTaskOnMerge, setCloseTaskOnMerge] = createSignal(true);
   const [defaultGitIsolation, setDefaultGitIsolation] = createSignal<GitIsolationMode>('worktree');
   const [defaultBaseBranch, setDefaultBaseBranch] = createSignal('');
   const [startFromLocalBase, setStartFromLocalBase] = createSignal(false);
@@ -51,6 +52,7 @@ export function createProjectSettingsForm() {
     setAllowPeerAccess(p.allowPeerAccess === true);
     setBranchPrefix(normalizeBranchPattern(p.branchPrefix ?? 'task'));
     setDeleteBranchOnClose(p.deleteBranchOnClose ?? true);
+    setCloseTaskOnMerge(p.closeTaskOnMerge ?? true);
     setDefaultGitIsolation(p.defaultGitIsolation ?? 'worktree');
     setDefaultBaseBranch(p.defaultBaseBranch ?? '');
     setStartFromLocalBase(p.startFromLocalBase === true);
@@ -78,6 +80,7 @@ export function createProjectSettingsForm() {
       icon: icon(),
       branchPrefix: normalizeBranchPattern(branchPrefix()),
       deleteBranchOnClose: deleteBranchOnClose(),
+      closeTaskOnMerge: closeTaskOnMerge(),
       defaultGitIsolation: defaultGitIsolation(),
       defaultBaseBranch: defaultBaseBranch() || undefined,
       startFromLocalBase: startFromLocalBase(),
@@ -109,6 +112,8 @@ export function createProjectSettingsForm() {
     setBranchPrefix,
     deleteBranchOnClose,
     setDeleteBranchOnClose,
+    closeTaskOnMerge,
+    setCloseTaskOnMerge,
     defaultGitIsolation,
     setDefaultGitIsolation,
     defaultBaseBranch,

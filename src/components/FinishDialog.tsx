@@ -29,7 +29,12 @@ import { ScreensFollowUp } from './ScreensSection';
 import { createMergeState, EMPTY_TITLE_NOTE } from './merge-state';
 import { PR_MERGE_ACTIONS, createFinishPr, taskPrUrl } from './pr-actions';
 import { createPushRun } from './push-run';
-import { backgroundVerifyEnabled, getProject, getTaskChecks } from '../store/store';
+import {
+  backgroundVerifyEnabled,
+  closesTaskOnMerge,
+  getProject,
+  getTaskChecks,
+} from '../store/store';
 import { markFeatureHintSeen } from '../store/onboarding';
 import { acceptProposals } from '../store/memory';
 import { showNotification } from '../store/notification';
@@ -204,7 +209,7 @@ export function FinishDialog(props: FinishDialogProps) {
       (open) => {
         if (!open) return;
         push.reset();
-        setCloseAfterPrMerge(true);
+        setCloseAfterPrMerge(props.initialCleanup || closesTaskOnMerge(props.task.projectId));
         setRemember([]);
         setCreatePrOpen(props.initialCreatePr);
       },

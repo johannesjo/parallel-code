@@ -102,6 +102,13 @@ export function ProjectTaskSection(props: ProjectTaskSectionProps) {
         onChange={(checked) => form().setDeleteBranchOnClose(checked)}
       />
 
+      <ProjectCheckbox
+        label="Close a task when it is merged"
+        description="Off: a merged task stays open until you close it."
+        checked={form().closeTaskOnMerge()}
+        onChange={(checked) => form().setCloseTaskOnMerge(checked)}
+      />
+
       <div style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
         <span style={{ ...projectHintStyle, flex: '1' }}>
           Add worktrees that already exist in this repository as tasks.
