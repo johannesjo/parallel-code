@@ -18,7 +18,11 @@ import { buildTaskMcpConfig, buildTaskMcpLaunchArgs } from './mcp-config.js';
 import type { CoordinatorInternals } from './internals.js';
 import { INITIAL_PROMPT_READY_DELAY_MS } from './prompts.js';
 import { createTask as createBackendTask, deleteTask } from '../../ipc/tasks.js';
-import { projectMemoryInPrompts, projectWorktreeDirs } from '../../ipc/project-worktree.js';
+import {
+  projectBranchPrefix,
+  projectMemoryInPrompts,
+  projectWorktreeDirs,
+} from '../../ipc/project-worktree.js';
 import { memoryForFirstPrompt } from '../../projects/memory-service.js';
 import {
   getSkipPermissionsArgs,
@@ -202,7 +206,7 @@ async function createTaskUnchecked(
     opts.name,
     root,
     symlinkDirs,
-    'task',
+    projectBranchPrefix(projId),
     baseBranch,
     startPoint,
     copyDirs,

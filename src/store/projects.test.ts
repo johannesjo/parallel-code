@@ -352,6 +352,19 @@ describe('updateProject', () => {
       includes: [{ name: 'node_modules', mode: 'copy' }],
     });
   });
+
+  it('hands a changed branch pattern to the main process, which names sub-tasks', () => {
+    setStore('projects', [{ id: 'p1', name: 'Project', path: '/repo', color: 'hsl(0, 70%, 75%)' }]);
+    vi.mocked(invoke).mockClear().mockResolvedValue(undefined);
+
+    updateProject('p1', { branchPrefix: 'Feature/{name}' });
+    expect(invoke).toHaveBeenLastCalledWith(IPC.SetProjectWorktreeSettings, {
+      projectId: 'p1',
+      teardownScript: undefined,
+      includes: undefined,
+      branchPrefix: 'feature/{name}',
+    });
+  });
 });
 
 describe('updateProject suspend and resume scripts', () => {

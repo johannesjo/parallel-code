@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { setProjectAgentEnv } from './project-env.js';
 import {
+  projectBranchPrefix,
   projectMemoryInPrompts,
   projectTeardownOptions,
   projectWorktreeDirs,
@@ -70,6 +71,25 @@ describe('project worktree includes registry', () => {
   it('brings nothing in for a saved empty list', () => {
     setProjectWorktreeSettings('p1', { includes: [] });
     expect(projectWorktreeDirs('p1')).toEqual({ symlinkDirs: [], copyDirs: [] });
+  });
+});
+
+describe('project branch pattern', () => {
+  it("gives the project's pattern, normalised, and task without one", () => {
+    expect(projectBranchPrefix('p1')).toBe('task');
+    setProjectWorktreeSettings('p1', { branchPrefix: ' Feature//{name} ' });
+    expect(projectBranchPrefix('p1')).toBe('feature/{name}');
+    expect(projectBranchPrefix('p2')).toBe('task');
+    // Other settings are untouched by a branch pattern alone.
+    expect(projectWorktreeDirs('p1')).toEqual({ symlinkDirs: ['node_modules'], copyDirs: [] });
+    setProjectWorktreeSettings('p1', {});
+    expect(projectBranchPrefix('p1')).toBe('task');
+  });
+
+  it('rejects a non-string pattern and keeps the previous settings', () => {
+    setProjectWorktreeSettings('p1', { branchPrefix: 'agent' });
+    expect(() => setProjectWorktreeSettings('p1', { branchPrefix: 42 })).toThrow();
+    expect(projectBranchPrefix('p1')).toBe('agent');
   });
 });
 

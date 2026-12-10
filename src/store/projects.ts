@@ -295,7 +295,8 @@ export function updateProject(
   }
   if (
     Object.prototype.hasOwnProperty.call(updates, 'worktreeTeardownScript') ||
-    Object.prototype.hasOwnProperty.call(updates, 'worktreeIncludes')
+    Object.prototype.hasOwnProperty.call(updates, 'worktreeIncludes') ||
+    Object.prototype.hasOwnProperty.call(updates, 'branchPrefix')
   ) {
     void syncProjectWorktreeSettings(projectId, getProject(projectId));
   }
@@ -314,13 +315,16 @@ export async function syncProjectAgentEnv(
   }
 }
 
-/** Hands the project's teardown script, saved worktree includes and memory
- *  setting to the main process, which creates and closes coordinator sub-tasks
+/** Hands the project's teardown script, saved worktree includes, memory
+ *  setting and branch pattern to the main process, which creates and closes coordinator sub-tasks
  *  without asking the renderer. A missing project clears them. Never rejects. */
 export async function syncProjectWorktreeSettings(
   projectId: string,
   project:
-    | Pick<Project, 'worktreeTeardownScript' | 'worktreeIncludes' | 'memoryInPrompts'>
+    | Pick<
+        Project,
+        'worktreeTeardownScript' | 'worktreeIncludes' | 'memoryInPrompts' | 'branchPrefix'
+      >
     | undefined,
 ): Promise<void> {
   try {
@@ -329,6 +333,7 @@ export async function syncProjectWorktreeSettings(
       teardownScript: project?.worktreeTeardownScript,
       includes: project?.worktreeIncludes,
       ...(project?.memoryInPrompts === false && { memoryInPrompts: false }),
+      ...(project?.branchPrefix && { branchPrefix: project.branchPrefix }),
     });
   } catch (error) {
     console.warn('Could not apply project worktree settings:', String(error));

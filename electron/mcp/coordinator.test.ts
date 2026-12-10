@@ -1154,6 +1154,25 @@ describe('Coordinator registerCoordinator — idempotency', () => {
     }
   });
 
+  it("names the sub-task branch with the project's branch pattern", async () => {
+    setProjectWorktreeSettings('proj-1', { branchPrefix: 'feature/{name}' });
+    try {
+      coordinator.registerCoordinator('coord-1', 'proj-1');
+      await coordinator.createTask({ name: 'child', prompt: 'do', coordinatorTaskId: 'coord-1' });
+      expect(mockCreateBackendTask).toHaveBeenCalledWith(
+        'child',
+        '/tmp/project',
+        ['node_modules'],
+        'feature/{name}',
+        'main',
+        FRESH_UPSTREAM_SHA,
+        [],
+      );
+    } finally {
+      setProjectWorktreeSettings('proj-1', {});
+    }
+  });
+
   it('defaults sub-task baseBranch to the main branch, not the coordinator branch', async () => {
     coordinator.registerCoordinator('coord-1', 'proj-1', {
       branchName: 'task/coordinator-work',
