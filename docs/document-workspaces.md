@@ -177,7 +177,9 @@ the document.
    Enter (Shift+Enter for a new line), like Rewrite, saves the question and asks the agent (a picker appears when more than
    one is installed). The **Comments**
    tab lists the current document's comments, with passage quotes and a Show resolved
-   filter; clicking an entry returns to its passage. The bubble has no title bar: its icon
+   filter; clicking an entry returns to its passage. **Send to agent** there hands every
+   open comment and question on the document, each with its passage, to the Agent tab in
+   one message; they stay open until you resolve them. The bubble has no title bar: its icon
    buttons (Edit, Resolve, **Rewrite from this**,
    Delete) sit beside the text. Edit opens an explicit editor with Save and Cancel; failed
    saves retain the text. Comments remain in margin markers, available by hover, keyboard

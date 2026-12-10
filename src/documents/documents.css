@@ -2921,8 +2921,17 @@
   flex: 1;
 }
 
-.docws-notes-filter {
+.docws-notes-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   padding: 12px;
+}
+
+/* Right-aligned whether or not the filter sits beside it. */
+.docws-notes-send {
+  margin-left: auto;
 }
 
 .docws-note-entry {
