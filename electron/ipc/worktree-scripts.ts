@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import { spawnTask } from '../task-cpu/controller.js';
 import fs from 'fs';
 import path from 'path';
 import { resolveUserShell } from '../user-shell.js';
@@ -287,14 +288,19 @@ function spawnWorktreeScript(
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawnImpl(invocation.file, invocation.args, {
-        cwd: request.worktreePath,
-        env: { ...process.env, ...request.env, NO_COLOR: '1', FORCE_COLOR: '0' },
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: platform !== 'win32',
-        windowsHide: true,
-        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-      });
+      child = spawnTask(
+        invocation.file,
+        invocation.args,
+        {
+          cwd: request.worktreePath,
+          env: { ...process.env, ...request.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+          detached: platform !== 'win32',
+          windowsHide: true,
+          windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+        },
+        spawnImpl,
+      );
     } catch (err) {
       resolve({
         status: 'error',

@@ -1,3 +1,4 @@
+import { createRoot } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
@@ -5,6 +6,10 @@ import { finishRequest, setFinishRuntime } from '../store/finish-request-state';
 import { setPrChecks } from '../store/pr-checks-state';
 import type { Task } from '../store/types';
 import { FinishRequestCard } from './FinishRequestCard';
+import { startFinishRequestWatcher } from './finish-request-watcher';
+import { requestFinish } from '../store/finish-requests';
+import * as ipc from '../lib/ipc';
+import * as verification from '../store/verification';
 
 const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn(), sendPrompt: vi.fn() }));
 vi.mock('./finish-request-merge', () => ({ mergeFinishRequest: mocks.mergeFinishRequest }));
@@ -96,6 +101,36 @@ it('sends a request gone stale to the Finish dialog instead of merging', () => {
   button('Open Finish')?.click();
   expect(store.pendingAction).toEqual({ type: 'finish', taskId: 't1' });
   expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+});
+
+it('merges once after a card click and a repeated local finish request during verify', async () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  setStore('taskOrder', ['t1']);
+  vi.spyOn(ipc, 'invoke').mockResolvedValue({ headSha: SHA, dirty: false, flags: [], files: [{}] });
+  vi.spyOn(verification, 'runTaskVerification').mockImplementation(async () => {
+    setStore('tasks', 't1', 'verificationRun', {
+      command: 'npm test',
+      status: 'running',
+      startedAt: '2026-12-04T10:00:00Z',
+      headSha: SHA,
+    });
+    return undefined;
+  });
+  const stop = createRoot((dispose) => {
+    startFinishRequestWatcher(() => true);
+    return dispose;
+  });
+  try {
+    await requestFinish('t1', {});
+    button('Merge when ready')?.click();
+    await requestFinish('t1', {});
+    expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+    setStore('tasks', 't1', 'verificationRun', 'status', 'passed');
+    expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+  } finally {
+    stop();
+    vi.restoreAllMocks();
+  }
 });
 
 it('lets the user take back a chat approval, and dismiss without merging', () => {

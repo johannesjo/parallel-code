@@ -51,6 +51,7 @@ import {
   on,
 } from 'solid-js';
 import { invoke } from './lib/ipc';
+import { NOTIFICATION_ERROR_MS, showNotification } from './store/notification';
 import { IPC } from '../electron/ipc/channels';
 import { appWindow } from './lib/window';
 import { startWindowVisibilityTracking } from './lib/windowVisibility';
@@ -490,6 +491,20 @@ function App() {
     const stopBackgroundChecks = startBackgroundChecks();
     const stopPreviousTaskTracker = startPreviousTaskTracker();
     const stopTaskVisitTracker = startTaskVisitTracker();
+    onCleanup(
+      window.electron.ipcRenderer.on(IPC.TaskCpuLimitFailed, (status: unknown) => {
+        if (
+          status &&
+          typeof status === 'object' &&
+          'error' in status &&
+          typeof status.error === 'string'
+        ) {
+          showNotification(`Task CPU limit turned off. ${status.error}`, {
+            durationMs: NOTIFICATION_ERROR_MS,
+          });
+        }
+      }),
+    );
     // Listen for plan content pushed from backend plan watcher
     const offPlanContent = window.electron.ipcRenderer.on(IPC.PlanContent, (data: unknown) => {
       if (!data || typeof data !== 'object') return;

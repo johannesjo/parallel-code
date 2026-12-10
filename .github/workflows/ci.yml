@@ -127,3 +127,12 @@ jobs:
           --exclude electron/remote/mindmap-route.test.ts
           --exclude electron/test-env.test.ts
           --exclude scripts/showcase/pinned-agent.test.mjs
+
+  macos-task-cpu:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - run: node scripts/build-mac-task-cpu.mjs
+      - run: lipo -verify_arch x86_64 arm64 dist-electron/task-cpu/mac-helper
+      - run: codesign --force --sign - --options runtime dist-electron/task-cpu/mac-helper
+      - run: python3 scripts/test-mac-task-cpu.py dist-electron/task-cpu/mac-helper

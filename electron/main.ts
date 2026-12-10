@@ -14,6 +14,7 @@ import { cancelAllConsults } from './ipc/ask-code.js';
 import { reconcileWorktreeIntents } from './ipc/worktree-intents.js';
 import { loadSandboxedWorktrees } from './ipc/sandboxed-worktrees.js';
 import { getUserDataDir } from './user-data-dir.js';
+import { taskCpuLimit } from './task-cpu/controller.js';
 import { installIpcTracing } from './ipc/trace.js';
 import { acceptIpcOnlyFrom } from './ipc/sender-guard.js';
 import { startAgentHookRuntime, stopAgentHookRuntime } from './agent-hooks/runtime.js';
@@ -214,8 +215,9 @@ function createWindow() {
   });
   guardFrameNavigation(mainWindow.webContents);
 
-  // Inject CSS to make data-tauri-drag-region work in Electron
   mainWindow.webContents.on('did-finish-load', () => {
+    taskCpuLimit.notifyCurrentFailure();
+    // Inject CSS to make data-tauri-drag-region work in Electron.
     mainWindow?.webContents.insertCSS(`
       [data-tauri-drag-region] { -webkit-app-region: drag; }
       [data-tauri-drag-region] button,
@@ -305,6 +307,11 @@ if (shouldStartApp) {
     await startAgentHookRuntime(() => mainWindow);
     setupApplicationMenu();
     const savedState = loadAppState();
+    taskCpuLimit.onFailure = (status) => {
+      if (mainWindow && !mainWindow.isDestroyed())
+        mainWindow.webContents.send(IPC.TaskCpuLimitFailed, status);
+    };
+    await taskCpuLimit.restore(getUserDataDir());
     // Before the window exists: the app runs git in task worktrees from then on.
     loadSandboxedWorktrees(path.join(getUserDataDir(), 'sandboxed-worktrees.json'), savedState);
     reportOrphanedWorktrees(savedState);
@@ -337,6 +344,7 @@ app.on('before-quit', (event) => {
 // Runs only on a quit that got through the check above, so it cannot destroy
 // anything the user still had a chance to cancel.
 app.on('will-quit', () => {
+  taskCpuLimit.dispose();
   // Hand the lock over before the blocking teardown below, not at process exit.
   // electron-updater's AppImage path spawns the replacement *before* quitting
   // (`doInstall` → `spawnLog(destination)`, then `setImmediate(() =>

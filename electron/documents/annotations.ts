@@ -3,7 +3,8 @@
  * anchored to a passage. They sit beside the document and never modify it,
  * which makes them the safe way to interrogate a draft.
  */
-import { spawn, type ChildProcess } from 'child_process';
+import type { ChildProcess } from 'child_process';
+import { spawnTask } from '../task-cpu/controller.js';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
@@ -447,7 +448,7 @@ export async function askAnnotation(
       readOnly: true,
       dockerFolder,
     });
-    proc = spawn(launch.command, launch.args, {
+    proc = spawnTask(launch.command, launch.args, {
       cwd: projectRoot,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],

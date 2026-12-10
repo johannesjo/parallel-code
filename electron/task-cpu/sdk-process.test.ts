@@ -1,0 +1,53 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, it, vi } from 'vitest';
+import { startAgentChat, stopAgentChat } from '../chat/sessions.js';
+import { taskCpuLimit } from './controller.js';
+
+it('waits for the task budget, tracks the SDK CLI, and leaves a concurrent app child alone', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'task-cpu-sdk-'));
+  vi.stubEnv('CLAUDE_CONFIG_DIR', directory);
+  const release = vi.fn();
+  const track = vi.spyOn(taskCpuLimit, 'track').mockReturnValue(release);
+  let admit = () => {};
+  const gate = vi.spyOn(taskCpuLimit, 'waitForLaunch').mockReturnValue(
+    new Promise((resolve) => {
+      admit = resolve;
+    }),
+  );
+  try {
+    const sdk = startAgentChat(
+      {
+        provider: 'claude',
+        agentId: 'cpu-test',
+        command: fileURLToPath(new URL('../chat/fixtures/claude-process.mjs', import.meta.url))
+          .split(sep)
+          .join('/'),
+        cwd: directory,
+        env: { CLAUDE_CONFIG_DIR: directory, PATH: process.env.PATH ?? '' },
+      },
+      () => {},
+    );
+    const other = spawn(process.execPath, ['-e', '']);
+    await once(other, 'close');
+    await vi.waitFor(() => expect(gate).toHaveBeenCalledOnce());
+    expect(track).not.toHaveBeenCalled();
+    admit();
+    await sdk;
+    expect(track).toHaveBeenCalledExactlyOnceWith(expect.any(Number));
+    expect(track).not.toHaveBeenCalledWith(other.pid);
+    stopAgentChat('cpu-test', true);
+    await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
+  } finally {
+    admit();
+    stopAgentChat('cpu-test', true);
+    track.mockRestore();
+    gate.mockRestore();
+    vi.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

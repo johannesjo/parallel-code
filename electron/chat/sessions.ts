@@ -1,4 +1,6 @@
-import { spawn, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { spawnTask, taskCpuLimit } from '../task-cpu/controller.js';
+import { observeSdkLaunch } from '../task-cpu/sdk-process.js';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { ClaudeChat } from './claude.js';
@@ -86,15 +88,17 @@ export async function startAgentChat(
       assertStarting();
       let start: () => Promise<void>;
       if (opts.provider === 'claude') {
+        await taskCpuLimit.waitForLaunch();
+        assertStarting();
         const claude = new ClaudeChat(
           undefined,
           { ...opts, command, mcpArgs: resources?.args },
           publish,
         );
         chat = claude;
-        start = () => claude.start();
+        start = () => observeSdkLaunch(() => claude.start());
       } else {
-        const proc = spawn(command, ['app-server', ...(resources?.args ?? [])], {
+        const proc = spawnTask(command, ['app-server', ...(resources?.args ?? [])], {
           cwd: opts.cwd,
           env: opts.env,
           stdio: 'pipe',

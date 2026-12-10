@@ -132,6 +132,7 @@ import {
 } from './pty.js';
 import { startAgentHookServer } from '../agent-hooks/server.js';
 import { setProjectAgentEnv } from './project-env.js';
+import { taskCpuLimit } from '../task-cpu/controller.js';
 import { forgetSandboxedWorktree, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 let tempPaths: string[] = [];
@@ -374,6 +375,29 @@ describe('spawnAgent project env', () => {
   });
 });
 
+describe('spawnAgent task CPU limit', () => {
+  it('uses the native launcher and releases the PTY process on exit', async () => {
+    const release = vi.fn();
+    const track = vi.spyOn(taskCpuLimit, 'track').mockReturnValue(release);
+    const launch = { command: '/cpu-wrapper', args: ['claude', '--print', 'hello'] };
+    vi.spyOn(taskCpuLimit, 'command').mockReturnValue(launch);
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ dockerMode: false }));
+    expect(getLastSpawnCall()).toMatchObject(launch);
+    const proc = mockPtySpawn.mock.results[0].value as ReturnType<typeof mockPtySpawn>;
+    expect(track).toHaveBeenCalledExactlyOnceWith(proc.pid);
+    proc.emitExit({ exitCode: 0, signal: undefined });
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the Docker CLI outside the native task budget', async () => {
+    const wrap = vi.spyOn(taskCpuLimit, 'command');
+    const track = vi.spyOn(taskCpuLimit, 'track');
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ dockerMode: true }));
+    expect(wrap).not.toHaveBeenCalled();
+    expect(track).not.toHaveBeenCalled();
+  });
+});
+
 describe('spawnAgent docker mode', () => {
   it('uses --network host (not --add-host, which is incompatible with host networking on Linux)', async () => {
     await spawnAgent(createMockNotify(), buildSpawnArgs({ cwd: '/workspace/project' }));
@@ -495,21 +519,30 @@ describe('spawnAgent docker mode', () => {
     expect(logged).not.toContain('split-secret');
   });
 
-  it('redacts shell command strings in spawn debug logs', async () => {
-    await spawnAgent(
-      createMockNotify(),
-      buildSpawnArgs({
-        command: '/bin/sh',
-        args: ['-c', 'codex exec "prompt containing private context"'],
-        dockerMode: false,
-      }),
-    );
+  it.each([false, true])(
+    'redacts shell commands in spawn logs with a CPU wrapper: %s',
+    async (wrapped) => {
+      if (wrapped) {
+        vi.spyOn(taskCpuLimit, 'command').mockImplementation((command, args) => ({
+          command: '/app/mac-helper',
+          args: ['exec', '/temporary-gate', command, ...args],
+        }));
+      }
+      await spawnAgent(
+        createMockNotify(),
+        buildSpawnArgs({
+          command: '/bin/sh',
+          args: ['-c', 'codex exec "prompt containing private context"'],
+          dockerMode: false,
+        }),
+      );
 
-    const ctx = getSpawnCommandLogCtx();
+      const ctx = getSpawnCommandLogCtx();
 
-    expect(ctx.command).toBe('/bin/sh');
-    expect(ctx.args).toEqual(['-c', '<redacted>']);
-  });
+      expect(ctx.command).toBe('/bin/sh');
+      expect(ctx.args).toEqual(['-c', '<redacted>']);
+    },
+  );
 
   it('redacts a setup script run inside Docker, whose -e is not a docker flag', async () => {
     await spawnAgent(

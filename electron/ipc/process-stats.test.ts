@@ -17,10 +17,10 @@ function stat(
   cutime = 0,
   cstime = 0,
 ) {
-  // Fields 3..24 of /proc/<pid>/stat; only ppid, utime, stime, cutime, cstime,
+  // Fields 3..24 of /proc/<pid>/stat; only ppid, session, utime, stime, cutime, cstime,
   // starttime and rss matter here.
   const rest = [
-    ...['S', ppid, 0, 0, 0, 0, 0, 0, 0, 0, 0, utime, stime, cutime, cstime],
+    ...['S', ppid, 0, 23, 0, 0, 0, 0, 0, 0, 0, utime, stime, cutime, cstime],
     ...[0, 0, 0, 0, 777, 0, rss],
   ];
   return `${pid} (${name}) ${rest.join(' ')} 0 0\n`;
@@ -31,6 +31,7 @@ describe('parseProcStat', () => {
     expect(parseProcStat(stat(42, 'node', 7, 150, 50, 1000))).toEqual({
       pid: 42,
       ppid: 7,
+      sessionId: 23,
       name: 'node',
       cpuSeconds: 2,
       childCpuSeconds: 0,
