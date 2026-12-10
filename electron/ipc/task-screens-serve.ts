@@ -1,4 +1,4 @@
-import { spawn } from 'child_process';
+import { spawnTask } from '../task-cpu/controller.js';
 import { closeSync, openSync } from 'fs';
 import { readFile } from 'fs/promises';
 import { request } from 'http';
@@ -70,7 +70,7 @@ function spawnServer(opts: ServeOptions): () => string | undefined {
   const log = openSync(opts.logFile, 'a');
   try {
     // Its own process group, away from the app's; the run tag finds it to stop it.
-    const child = spawn('/bin/sh', ['-c', opts.command], {
+    const child = spawnTask('/bin/sh', ['-c', opts.command], {
       cwd: opts.cwd,
       env: { ...opts.env, PORT: String(opts.port) },
       detached: true,

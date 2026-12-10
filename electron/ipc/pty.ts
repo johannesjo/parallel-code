@@ -50,6 +50,7 @@ import { debug as logDebug, warn as logWarn } from '../log.js';
 import { utf8Text } from './utf8-text.js';
 import { type DockerGitMounts, dockerGitMounts } from './docker-git-mounts.js';
 import { markSandboxedCheckout, markSandboxedWorktree } from './sandboxed-worktrees.js';
+import { taskCpuLimit } from '../task-cpu/controller.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -524,9 +525,10 @@ function buildPtySpawnSpec(
   const containerName = args.dockerMode ? dockerContainerName(args.agentId) : null;
 
   if (!args.dockerMode) {
+    const native = taskCpuLimit.command(command, args.args);
     return {
-      spawnCommand: command,
-      spawnArgs: args.args,
+      spawnCommand: native.command,
+      spawnArgs: native.args,
       cwd,
       env: spawnEnv,
       containerName,
@@ -708,7 +710,9 @@ function attachPtyOutputHandlers(
     }
   });
 
+  const releaseCpuRoot = containerName ? undefined : taskCpuLimit.track(session.proc.pid);
   session.proc.onExit(({ exitCode, signal }) => {
+    releaseCpuRoot?.();
     session.queries.dispose();
     retireAgentLaunch(args.agentId, session.launchId);
     finishSessionRecording(session.launchId);
@@ -929,10 +933,14 @@ export async function spawnAgent(
   const reportsProgramStatus = !args.isShell && (!hasHooks || codexWithHooks);
   const spawnSpec = buildPtySpawnSpec({ ...args, args: launchArgs }, command, cwd, spawnEnv);
 
+  const loggedCommand = spawnSpec.containerName ? spawnSpec.spawnCommand : command;
   logDebug('pty', `spawn command ${args.agentId}`, {
     taskId: args.taskId,
-    command: spawnSpec.spawnCommand,
-    args: redactedSpawnArgs(spawnSpec.spawnCommand, spawnSpec.spawnArgs),
+    command: loggedCommand,
+    args: redactedSpawnArgs(
+      loggedCommand,
+      spawnSpec.containerName ? spawnSpec.spawnArgs : launchArgs,
+    ),
     cwd,
     dockerMode: args.dockerMode === true,
   });

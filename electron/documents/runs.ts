@@ -5,7 +5,8 @@
  * Git holds the content; `.parallel/runs/` holds the run records. Proposals
  * change the canonical document only on acceptance; block edits are manual saves.
  */
-import { spawn, type ChildProcess } from 'child_process';
+import type { ChildProcess } from 'child_process';
+import { spawnTask } from '../task-cpu/controller.js';
 import { isUtf8 } from 'buffer';
 import fs from 'fs';
 import path from 'path';
@@ -1062,7 +1063,7 @@ function spawnCandidate(
   });
   const parser = createHeadlessParser(spec.agentId);
 
-  const proc = spawn(launch.command, launch.args, {
+  const proc = spawnTask(launch.command, launch.args, {
     cwd: candidate.worktreePath,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],

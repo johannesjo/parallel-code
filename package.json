@@ -12,7 +12,7 @@
     "dev": "npm run compile && npm run build:mcp && concurrently -k \"vite --config electron/vite.config.electron.ts\" \"wait-on http://localhost:1421 && VITE_DEV_SERVER_URL=http://localhost:1421 electron --no-sandbox dist-electron/main.js\"",
     "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/frontend.tsbuildinfo",
     "typecheck:electron": "tsc -p electron/tsconfig.json --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsc/electron.tsbuildinfo",
-    "compile": "tsc -p electron/tsconfig.json",
+    "compile": "tsc -p electron/tsconfig.json && node scripts/build-mac-task-cpu.mjs",
     "build:mcp": "esbuild dist-electron/mcp/server.js --bundle --platform=node --format=cjs --outfile=dist-electron/mcp-server.cjs",
     "build:frontend": "NODE_OPTIONS='--max-old-space-size=4096' vite build --config electron/vite.config.electron.ts",
     "build:remote": "vite build --config src/remote/vite.config.ts",
@@ -163,7 +163,8 @@
     "asarUnpack": [
       "**/node-pty/**",
       "**/sherpa-onnx-*/**",
-      "dist-electron/mcp-server.cjs"
+      "dist-electron/mcp-server.cjs",
+      "dist-electron/task-cpu/mac-helper"
     ],
     "extraResources": [
       {

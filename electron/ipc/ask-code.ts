@@ -1,5 +1,6 @@
 import { CONSULT_LIMITS } from '../shared/consult.js';
-import { spawn, type ChildProcess } from 'child_process';
+import type { ChildProcess } from 'child_process';
+import { spawnTask } from '../task-cpu/controller.js';
 import type { BrowserWindow } from 'electron';
 import { validateCommand, ENV_BLOCK_LIST } from './pty.js';
 import { restrictedClaudeLogin } from './claude-login.js';
@@ -172,7 +173,7 @@ function askAboutCodeClaude(
   // own settings only.
   const away = !reads && sandboxedWorktreeOf(cwd) !== null;
 
-  const proc = spawn(
+  const proc = spawnTask(
     'claude',
     [
       '-p',
@@ -370,7 +371,7 @@ function askAboutCodeCodex(
   const listed = consult ? [] : listCodexModels();
   const model = consult ? (args.model ?? '') : args.model || defaultCodexModel(listed);
   const effort = consult ? (args.effort ?? '') : args.effort || defaultCodexEffort(model, listed);
-  const proc = spawn(
+  const proc = spawnTask(
     'codex',
     [
       'exec',

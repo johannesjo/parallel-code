@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import { spawnTask } from '../task-cpu/controller.js';
 import { existsSync } from 'fs';
 import { resolveUserShell } from '../user-shell.js';
 import { buildScriptInvocation } from './worktree-scripts.js';
@@ -202,13 +203,18 @@ function spawnCommand(request: VerifyRequest, deps: SpawnDeps): Child {
     request.lowPriority && process.platform !== 'win32'
       ? ['nice', '-n', String(VERIFY_LOW_PRIORITY), ...shellArgs]
       : shellArgs;
-  return deps.spawnImpl(file, args, {
-    cwd: request.worktreePath,
-    env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-    // Own process group so `npm test` and every child it forks die together.
-    detached: process.platform !== 'win32',
-  });
+  return spawnTask(
+    file,
+    args,
+    {
+      cwd: request.worktreePath,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // Own process group so `npm test` and every child it forks die together.
+      detached: process.platform !== 'win32',
+    },
+    deps.spawnImpl,
+  );
 }
 
 /** Streams output and settles once the child exits, is cancelled, or times out. */
