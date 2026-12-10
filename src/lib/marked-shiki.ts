@@ -1,5 +1,5 @@
 import { sanitizeUntrustedMarkdown } from './sanitize';
-import { Marked, type RendererObject, type Tokens } from 'marked';
+import { Marked, type MarkedExtension, type Tokens } from 'marked';
 import { createSignal, createEffect } from 'solid-js';
 import { highlightLines } from './shiki-highlighter';
 import { tableScrollRenderer } from './marked-table';
@@ -13,10 +13,10 @@ import { tableScrollRenderer } from './marked-table';
  */
 export async function renderMarkdownWithHighlighting(
   markdown: string,
-  /** Further overrides; they must not replace `code` or `table`, which this owns. */
-  extraRenderer: RendererObject = {},
+  /** Further renderers and inline syntax; they must not replace `code` or `table`, which this owns. */
+  extension: MarkedExtension = {},
 ): Promise<string> {
-  const marked = new Marked();
+  const marked = new Marked(extension);
 
   // First pass — collect code blocks
   const codeBlocks: { lang: string; text: string }[] = [];
@@ -31,7 +31,6 @@ export async function renderMarkdownWithHighlighting(
   // Second pass — render with a custom renderer that swaps in highlighted HTML
   let blockIndex = 0;
   const renderer = {
-    ...extraRenderer,
     ...tableScrollRenderer,
     code(token: Tokens.Code): string {
       // Mermaid blocks → render as placeholder for client-side rendering

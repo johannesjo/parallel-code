@@ -36,6 +36,7 @@ import { TourHint } from './understanding/TourHint';
 import { isBinaryPath } from '../lib/file-kind';
 import { changedFileMenuItems } from './changed-file-menu';
 import { createCardMenu } from './board/card-menu';
+import { createMarkdownViewer } from './MarkdownViewerDialog';
 import type { ChangedFile, CoverageFileSummary, CoverageSummary, NestedRepo } from '../ipc/types';
 
 interface ChangedFilesListProps {
@@ -1033,6 +1034,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
   createEffect(() => props.onTotalsChange?.({ added: totalAdded(), removed: totalRemoved() }));
 
   const [menuRow, setMenuRow] = createSignal<FlatTreeRow>();
+  const markdownViewer = createMarkdownViewer();
   const rowMenu = createCardMenu({
     label: () => menuRow()?.node.path ?? '',
     items: () => {
@@ -1047,6 +1049,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
         status: file?.status,
         onDisk: canOpenFilesInEditor() && !!props.worktreePath,
         openDiff: file && onFileClick ? () => onFileClick(file) : undefined,
+        openDialog: markdownViewer.show,
       });
     },
   });
@@ -1274,6 +1277,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
           )}
         </Index>
         <rowMenu.Menu />
+        {markdownViewer.view()}
       </div>
       {/* Without totals, a bare "no report" glyph would fill a whole row. */}
       <Show

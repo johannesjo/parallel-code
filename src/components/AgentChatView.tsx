@@ -37,11 +37,16 @@ import { isMarkdownPath } from '../lib/canvas-tabs';
 import { isImagePath } from '../../electron/shared/image-file';
 import { ChatView, type ChatActions, type ChatProps } from './chat/ChatView';
 import { chatThreadsIn } from './agent-chat-threads';
-import { SyncIcon } from './icons';
 import { TerminalSelectionMenu, type TerminalLinkAction } from './TerminalSelectionMenu';
 import { createResumeWithFlags } from './resume-with-flags';
 import { setAgentExtraArgs } from '../store/agents';
 import { createImageViewer } from './ImageViewer';
+import { createMarkdownViewer } from './MarkdownViewerDialog';
+import { errMessage, warn as logWarn } from '../lib/log';
+import { copyPath, fileLinkMenu, worktreeRelativePath } from './file-link-menu';
+import { linkedFile } from './chat/chat-markdown';
+import { resolveLinkedFile } from '../lib/linked-files';
+import { CopyIcon, SyncIcon } from './icons';
 import type { ChangedFile } from '../ipc/types';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
 import './AgentChatView.css';
@@ -225,10 +230,52 @@ export function AgentChatView(props: {
           },
         ]
       : [];
-  const [menu, setMenu] = createSignal<{ x: number; y: number; text: string }>();
+  const [menu, setMenu] = createSignal<{
+    x: number;
+    y: number;
+    text: string;
+    linkActions?: TerminalLinkAction[];
+  }>();
+  /** What a right-clicked file link offers: the same places as the terminal's link menu. */
+  function fileActions(cited: string): TerminalLinkAction[] {
+    const root = props.task.worktreePath;
+    const filePath = resolveLinkedFile(cited, root);
+    if (!filePath)
+      return [
+        { label: 'Copy path', icon: () => <CopyIcon size={14} />, run: () => copyPath(cited) },
+      ];
+    return fileLinkMenu(filePath, terminalLinkLine(cited), {
+      worktreePath: root,
+      openDialog: markdownViewer.show,
+      openMarkdown: (path) => {
+        const relative = worktreeRelativePath(root, path);
+        if (relative) openInCanvas(relative);
+        else markdownViewer.show(path);
+      },
+      openImage: imageViewer.show,
+    }).actions;
+  }
+  /** The file a right-clicked chat link names, or undefined off a file link. */
+  function fileLinkAt(target: Element): string | undefined {
+    const href = target.closest('a')?.getAttribute('href');
+    try {
+      return href ? linkedFile(href) : undefined;
+    } catch (error) {
+      // A malformed escape in an agent's link: offer the ordinary menu instead.
+      logWarn('chat.links', 'Could not read a link target', { error: errMessage(error) });
+      return undefined;
+    }
+  }
   function openMenu(event: MouseEvent) {
+    const target = event.target as Element;
     // Text fields keep the platform's own editing menu.
-    if ((event.target as Element).closest('textarea, input, [contenteditable="true"]')) return;
+    if (target.closest('textarea, input, [contenteditable="true"]')) return;
+    const file = fileLinkAt(target);
+    if (file) {
+      event.preventDefault();
+      setMenu({ x: event.clientX, y: event.clientY, text: '', linkActions: fileActions(file) });
+      return;
+    }
     const text = window.getSelection()?.toString() ?? '';
     if (!text && !paneActions().length) return;
     event.preventDefault();
@@ -268,6 +315,16 @@ export function AgentChatView(props: {
   }
   let fileOpenRequest = 0;
   const imageViewer = createImageViewer();
+  const markdownViewer = createMarkdownViewer();
+  function openInCanvas(relative: string) {
+    const taskId = props.task.id;
+    openCanvasDocument(taskId, relative);
+    // The enclosing agent pane selects itself as this click bubbles. Reveal
+    // the destination afterwards, so a wide task cannot hide it off-screen.
+    queueMicrotask(() => {
+      if (!disposed && store.activeTaskId === taskId) setTaskFocusedPanel(taskId, 'canvas');
+    });
+  }
   /** Main expands ~/ and checks the path; the viewer shows why one is refused. */
   const imageFilePath = (path: string, absolute: boolean) =>
     absolute || path.startsWith('~/')
@@ -302,13 +359,7 @@ export function AgentChatView(props: {
       const editorCommand = store.editorCommand.trim();
       const absolute = /^(?:\/|[a-z]:[\\/])/i.test(relative);
       if (isMarkdownPath(relative) && !absolute && !relative.split('/').includes('..')) {
-        const taskId = props.task.id;
-        openCanvasDocument(taskId, relative);
-        // The enclosing agent pane selects itself as this click bubbles. Reveal
-        // the destination afterwards, so a wide task cannot hide it off-screen.
-        queueMicrotask(() => {
-          if (!disposed && store.activeTaskId === taskId) setTaskFocusedPanel(taskId, 'canvas');
-        });
+        openInCanvas(relative);
       }
       // Showing an image runs nothing, so one outside the worktree may open too.
       else if (isImagePath(relative)) {
@@ -495,6 +546,7 @@ export function AgentChatView(props: {
         </div>
       </Show>
       {imageViewer.view()}
+      {markdownViewer.view()}
       <Show when={menu()}>
         {(at) => (
           <TerminalSelectionMenu
@@ -503,7 +555,8 @@ export function AgentChatView(props: {
             text={at().text}
             label="Chat actions"
             recipients={[]}
-            paneActions={paneActions()}
+            actions={at().linkActions}
+            paneActions={at().linkActions ? undefined : paneActions()}
             onClose={(restoreFocus) => {
               setMenu(undefined);
               if (restoreFocus !== false) focusUnlessBusy();

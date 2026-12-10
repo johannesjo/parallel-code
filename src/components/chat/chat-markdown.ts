@@ -1,4 +1,10 @@
-import { Marked, type RendererObject, type Tokens } from 'marked';
+import {
+  Marked,
+  type MarkedExtension,
+  type RendererObject,
+  type TokenizerExtension,
+  type Tokens,
+} from 'marked';
 import { createEffect, createSignal, onCleanup, untrack } from 'solid-js';
 import { renderMarkdownWithHighlighting } from '../../lib/marked-shiki';
 import { tableScrollRenderer } from '../../lib/marked-table';
@@ -7,6 +13,21 @@ import { warn, errMessage } from '../../lib/log';
 
 /** Where a link to a worktree file points; the chat view routes these to the editor. */
 export const FILE_LINK_PREFIX = '#parallel-code-file=';
+
+/** The file an agent-written link names, or undefined for web and in-page links,
+ *  which keep their default behaviour. */
+export function linkedFile(href: string): string | undefined {
+  const fileLink = href.startsWith(FILE_LINK_PREFIX);
+  if (
+    !fileLink &&
+    (href.startsWith('#') || href.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(href))
+  )
+    return undefined;
+  const target = fileLink ? decodeURIComponent(href.slice(FILE_LINK_PREFIX.length)) : href;
+  const [path, fragment] = target.split('#');
+  const line = fragment && /^L(\d+)(?:-L\d+)?$/.exec(fragment)?.[1];
+  return decodeURIComponent(path) + (line ? `:${line}` : '');
+}
 
 /** A path the agent cited, not a web address. `README.md:12` looks like a URL
  *  scheme, so a bare file-and-location is accepted before the scheme test. */
@@ -22,6 +43,53 @@ function isLocalPath(url: string): boolean {
 }
 
 const SAFE_LINK = /^(?:https?:|mailto:|#)/i;
+
+function fileLinkHtml(path: string, label: string): string {
+  const href = `${FILE_LINK_PREFIX}${encodeURIComponent(path)}`;
+  return `<a href="${escapeAttr(href)}" title="${escapeAttr(path)}">${label}</a>`;
+}
+
+// An absolute or home path an agent printed, as the terminal links one. `//`
+// stays text: Windows reads it as a network path and would send credentials there.
+const PATH = String.raw`~?\/(?![\/\s])[\w@.+-]+(?:\/[\w@.+-]*)*(?::\d+(?::\d+)?)?`;
+// A prose path ends at a space, a tag or the end, after any closing punctuation: one
+// that runs into other characters (`/home/josé`, `file(1).txt`) is left as text
+// rather than linking the shorter path in front of them.
+const PROSE_PATH = new RegExp(`^${PATH}(?=[.,;:!?)\\]"'*~\`>]*(?:\\s|$|<))`);
+const CODE_PATH = new RegExp(`^\`(${PATH})\`(?!\`)`);
+/** Where a prose path may begin: not inside a word, a URL or another path. */
+const PATH_BOUNDARY = /[\p{L}\p{N}_@.:/~\\-]/u;
+const PATH_START = new RegExp(`(?<!${PATH_BOUNDARY.source})(?:${PATH})|\``, 'u');
+
+/** A lone root such as `/usr`, `/usr/` or `/s` is prose more often than a file. */
+function isLinkablePath(path: string): boolean {
+  const file = path.replace(/:\d+(?::\d+)?$/, '').replace(/\/$/, '');
+  return file.startsWith('~/') || file.indexOf('/', 1) > 0 || file.includes('.');
+}
+
+/** Bare paths in text and inline code open like a cited file, outside link labels. */
+const barePaths: TokenizerExtension & { renderer: (token: Tokens.Generic) => string } = {
+  name: 'barePath',
+  level: 'inline',
+  start: (src) => src.match(PATH_START)?.index,
+  tokenizer(src, tokens) {
+    if (this.lexer.state.inLink) return undefined;
+    const code = CODE_PATH.exec(src);
+    if (code)
+      return isLinkablePath(code[1])
+        ? { type: 'barePath', raw: code[0], text: code[1], code: true }
+        : undefined;
+    if (PATH_BOUNDARY.test(tokens.at(-1)?.raw.slice(-1) ?? '')) return undefined;
+    const match = PROSE_PATH.exec(src);
+    // Trailing punctuation ends the sentence, not the path.
+    const text = match?.[0].replace(/[.,;:!?]+$/, '');
+    return text && isLinkablePath(text) ? { type: 'barePath', raw: text, text } : undefined;
+  },
+  renderer(token) {
+    const label = escapeHtml(String(token.text));
+    return fileLinkHtml(String(token.text), token.code ? `<code>${label}</code>` : label);
+  },
+};
 
 const BREAK = /^<br\s*\/?>$/i;
 
@@ -81,7 +149,9 @@ function escapeAttr(value: string): string {
 
 const CODE_FENCE = /^ {0,3}(```|~~~)/m;
 
-const plain = new Marked({ renderer: { ...chatRenderer, ...tableScrollRenderer } });
+const chatMarkdown: MarkedExtension = { renderer: chatRenderer, extensions: [barePaths] };
+
+const plain = new Marked(chatMarkdown, { renderer: tableScrollRenderer });
 
 /** Synchronous and unhighlighted: cheap enough to run on every streamed frame. */
 export function renderChatMarkdown(markdown: string): string {
@@ -124,7 +194,7 @@ export function createChatMarkdown(text: () => string, streaming: () => boolean)
     }
     if (fresh) renderPlain(source);
     if (!CODE_FENCE.test(source)) return;
-    renderMarkdownWithHighlighting(source, chatRenderer)
+    renderMarkdownWithHighlighting(source, chatMarkdown)
       .then((result) => {
         if (thisGeneration === generation) setHtml(result);
       })

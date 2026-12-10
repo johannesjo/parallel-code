@@ -10,7 +10,7 @@ import { ChatScroll } from './ChatScroll';
 import { Composer, type ChatHistoryEntry } from './Composer';
 import { createComposer, createComposerMemory } from './composer-state';
 import { enableCopyOnSelect } from './copy-on-select';
-import { FILE_LINK_PREFIX } from './chat-markdown';
+import { linkedFile } from './chat-markdown';
 import { focusRequestCard, type RespondToRequest } from './RequestCard';
 import { Transcript, type ChatEmptyState } from './Transcript';
 import { TranscriptSearch } from './TranscriptSearch';
@@ -87,21 +87,6 @@ function memoryFor(scope: object, key: string) {
     memories.set(key, memory);
   }
   return memory;
-}
-
-/** The file an agent-written link names, or undefined for web and in-page links,
- *  which keep their default behaviour. */
-function linkedFile(href: string): string | undefined {
-  const fileLink = href.startsWith(FILE_LINK_PREFIX);
-  if (
-    !fileLink &&
-    (href.startsWith('#') || href.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(href))
-  )
-    return undefined;
-  const target = fileLink ? decodeURIComponent(href.slice(FILE_LINK_PREFIX.length)) : href;
-  const [path, fragment] = target.split('#');
-  const line = fragment && /^L(\d+)(?:-L\d+)?$/.exec(fragment)?.[1];
-  return decodeURIComponent(path) + (line ? `:${line}` : '');
 }
 
 function Conversation(props: { chat: ChatProps; threadId: string }) {

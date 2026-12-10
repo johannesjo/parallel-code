@@ -553,6 +553,25 @@ describe('Codex chat view', () => {
     expect(store.agents['agent-1'].def.extra_args).toEqual(['--chrome']);
   });
 
+  it('offers a file link’s open, reveal and copy actions on right-click, as the terminal does', async () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    const link = document.createElement('a');
+    link.href = `#parallel-code-file=${encodeURIComponent('/home/me/tmp/work-recap.html')}`;
+    container.querySelector('.mock-chat')?.append(link);
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    link.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    const labels = [...document.querySelectorAll('[role="menuitem"]')].map(
+      (item) => item.textContent,
+    );
+    expect(labels).toEqual(['Open in browser', 'Show in folder', 'Copy path']);
+    [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find((item) => item.textContent === 'Show in folder')
+      ?.click();
+    expect(mocks.revealItemInDir).toHaveBeenCalledWith('/home/me/tmp/work-recap.html');
+  });
+
   it('leaves text fields and Codex chats without a selection to their own right-click', async () => {
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
     await tick();

@@ -15,9 +15,9 @@ export function isBinaryPath(filePath: string): boolean {
   return isImagePath(filePath) || NON_IMAGE_BINARY_RE.test(filePath);
 }
 
-// shortcut: only a trailing slash marks a folder — a stat over IPC would catch the rest
+// shortcut: only a trailing slash (or a Windows backslash) marks a folder — a stat over IPC would catch the rest
 export function fileLinkKind(filePath: string): FileLinkKind {
-  if (filePath.endsWith('/')) return 'folder';
+  if (/[\\/]$/.test(filePath)) return 'folder';
   if (isMarkdownPath(filePath)) return 'markdown';
   if (/\.html?$/i.test(filePath)) return 'html';
   // The default app would run these, so they only open in the editor.

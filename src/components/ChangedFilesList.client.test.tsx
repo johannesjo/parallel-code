@@ -707,8 +707,8 @@ describe('ChangedFilesList row context menu', () => {
     rightClick(container, 'kept.ts');
     expect(menuLabels()).toEqual([
       'Open diff',
+      // With an editor set, a source file opens there, as from a terminal link.
       'Open in editor',
-      'Open with default app',
       'Show in folder',
       'Copy path',
       'Copy relative path',
@@ -744,10 +744,10 @@ describe('ChangedFilesList row context menu', () => {
     expect(menuItem('Copy path')?.disabled).toBe(false);
   });
 
-  it('offers reveal and copy actions for a folder', async () => {
+  it('offers open and copy actions for a folder', async () => {
     const container = await renderList({ live: true });
     rightClick(container, 'src/');
-    expect(menuLabels()).toEqual(['Show in folder', 'Copy path', 'Copy relative path']);
+    expect(menuLabels()).toEqual(['Open folder', 'Copy path', 'Copy relative path']);
   });
 
   it("opens the selected row's menu with Shift+F10", async () => {
@@ -768,13 +768,21 @@ describe('ChangedFilesList row context menu', () => {
       path: 'scripts/run.sh',
       isDir: false,
       onDisk: true,
+      openDialog: vi.fn(),
     }).map((item) => item.label);
     expect(labels).not.toContain('Open with default app');
   });
 
   it('offers editing a Markdown or HTML file as a document when document workspaces are on', () => {
     const labels = (path: string, status?: string) =>
-      changedFileMenuItems({ worktreePath: '/task', path, isDir: false, onDisk: true, status });
+      changedFileMenuItems({
+        worktreePath: '/task',
+        path,
+        isDir: false,
+        onDisk: true,
+        status,
+        openDialog: vi.fn(),
+      });
     expect(labels('docs/spec.md').map((i) => i.label)).not.toContain('Edit as document');
     setStore('documentWorkspacesEnabled', true);
     try {
@@ -795,6 +803,42 @@ describe('ChangedFilesList row context menu', () => {
     }
   });
 
+  it('offers a Markdown file the reading dialog and its text, as a terminal link does', () => {
+    const openDialog = vi.fn();
+    const items = changedFileMenuItems({
+      worktreePath: '/task',
+      path: 'docs/spec.md',
+      isDir: false,
+      onDisk: true,
+      openDialog,
+    });
+    expect(items.map((item) => item.label)).toEqual([
+      'Open in dialog',
+      'Open with default app',
+      'Show in folder',
+      'Copy Markdown',
+      'Copy path',
+      'Copy relative path',
+    ]);
+    items.find((item) => item.label === 'Open in dialog')?.run?.();
+    expect(openDialog).toHaveBeenCalledWith('/task/docs/spec.md');
+  });
+
+  it('copies a folder path without a trailing separator', () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    changedFileMenuItems({
+      worktreePath: '/task',
+      path: 'src',
+      isDir: true,
+      onDisk: true,
+      openDialog: vi.fn(),
+    })
+      .find((item) => item.label === 'Copy path')
+      ?.run?.();
+    expect(writeText).toHaveBeenCalledWith('/task/src');
+  });
+
   it('copies a Windows path with backslashes', async () => {
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
@@ -803,6 +847,7 @@ describe('ChangedFilesList row context menu', () => {
       path: 'src/a.ts',
       isDir: false,
       onDisk: true,
+      openDialog: vi.fn(),
     });
     const copy = items.find((item) => item.label === 'Copy path');
     copy?.run?.();

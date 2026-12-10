@@ -1,19 +1,6 @@
-import { isExecutablePath } from '../../electron/shared/executable-path';
-import { editAsDocument } from '../documents/store';
-import { openFileInEditor, revealItemInDir } from '../lib/shell';
-import { osPlatform } from '../lib/platform';
-import { store } from '../store/store';
 import type { MoreMenuItem } from './chat/MoreMenu';
-import { fileLinkKind } from '../lib/file-kind';
-import { copyPath, notifyOnFailure, openWithDefaultApp } from './file-link-menu';
-import {
-  CopyIcon,
-  DiffIcon,
-  DocumentIcon,
-  ExternalLinkIcon,
-  FolderIcon,
-  PencilIcon,
-} from './icons';
+import { copyPath, fileLinkMenu } from './file-link-menu';
+import { CopyIcon, DiffIcon } from './icons';
 
 export interface ChangedFileMenuOptions {
   worktreePath: string;
@@ -26,9 +13,14 @@ export interface ChangedFileMenuOptions {
   onDisk: boolean;
   /** Absent where the list has no diff to open. */
   openDiff?: () => void;
+  /** Shows a Markdown file in the reading dialog, as a terminal link's menu does. */
+  openDialog: (filePath: string) => void;
 }
 
-/** Right-click entries for a row of the changed-files list. */
+/**
+ * Right-click entries for a row of the changed-files list: the diff, then the
+ * same entries a terminal or chat link to the file offers, then its relative path.
+ */
 export function changedFileMenuItems(opts: ChangedFileMenuOptions): MoreMenuItem[] {
   const openDiff = opts.openDiff;
   const diffItems: MoreMenuItem[] =
@@ -48,62 +40,20 @@ function diskItems(opts: ChangedFileMenuOptions): MoreMenuItem[] {
   // Git reports paths with "/"; on a Windows worktree, copied paths use its backslashes.
   const sep = opts.worktreePath.includes('\\') ? '\\' : '/';
   const absolute = `${opts.worktreePath}${sep}${opts.path.replaceAll('/', sep)}`;
-  // A deleted file has nothing on disk to open or reveal.
+  // A trailing separator is what marks a folder for the shared menu.
+  const target = opts.isDir ? `${absolute}${sep}` : absolute;
+  // A deleted file has nothing on disk to open or reveal; its path can still be copied.
   const gone = opts.status === 'D';
-  const editorCommand = store.editorCommand;
-  const openItems: MoreMenuItem[] = opts.isDir
-    ? []
-    : [
-        // Main only launches the editor for a line jump; without one it uses the default app.
-        ...(editorCommand
-          ? [
-              {
-                label: 'Open in editor',
-                icon: <PencilIcon size={14} />,
-                disabled: gone,
-                run: () =>
-                  notifyOnFailure(
-                    absolute,
-                    openFileInEditor(opts.worktreePath, opts.path, { line: 1, editorCommand }),
-                  ),
-              },
-            ]
-          : []),
-        // The default app would run a script, so those only open in the editor.
-        ...(isExecutablePath(opts.path, osPlatform)
-          ? []
-          : [
-              {
-                label: 'Open with default app',
-                icon: <ExternalLinkIcon size={14} />,
-                disabled: gone,
-                run: () => openWithDefaultApp(absolute),
-              },
-            ]),
-      ];
-  return [
-    ...openItems,
-    ...documentItems(opts, absolute, gone),
-    {
-      label: 'Show in folder',
-      icon: <FolderIcon size={14} />,
-      disabled: gone,
-      run: () => notifyOnFailure(absolute, revealItemInDir(absolute)),
-    },
-    { label: 'Copy path', icon: <CopyIcon size={14} />, run: () => copyPath(absolute) },
-  ];
-}
-
-function documentItems(opts: ChangedFileMenuOptions, absolute: string, gone: boolean) {
-  const kind = fileLinkKind(opts.path);
-  if (opts.isDir || !store.documentWorkspacesEnabled || (kind !== 'markdown' && kind !== 'html')) {
-    return [];
-  }
-  const item: MoreMenuItem = {
-    label: 'Edit as document',
-    icon: <DocumentIcon size={14} />,
-    disabled: gone,
-    run: () => editAsDocument(absolute),
-  };
-  return [item];
+  const { actions } = fileLinkMenu(target, undefined, {
+    worktreePath: opts.worktreePath,
+    openDialog: opts.openDialog,
+  });
+  return actions.map((action) => ({
+    label: action.label,
+    title: action.title,
+    icon: action.icon?.(),
+    disabled: action.disabled || (gone && action.label !== 'Copy path'),
+    // The folder marker is for the shared menu; the copied path goes without it.
+    run: action.label === 'Copy path' ? () => copyPath(absolute) : action.run,
+  }));
 }

@@ -102,6 +102,56 @@ describe('chat markdown', () => {
     expect(container.querySelector('a')?.textContent).toBe('A & B');
   });
 
+  it('links absolute and home paths written as plain text or inline code', () => {
+    const html = renderChatMarkdown(
+      'Open /home/me/tmp/work-recap/2026-12-10/work-recap.html, then `~/notes/` and (/etc/hosts:3).',
+    );
+    expect(hrefs(html)).toEqual([
+      `${FILE_LINK_PREFIX}${encodeURIComponent('/home/me/tmp/work-recap/2026-12-10/work-recap.html')}`,
+      `${FILE_LINK_PREFIX}${encodeURIComponent('~/notes/')}`,
+      `${FILE_LINK_PREFIX}${encodeURIComponent('/etc/hosts:3')}`,
+    ]);
+    const root = document.createElement('div');
+    root.innerHTML = html;
+    expect([...root.querySelectorAll('a')].map((link) => link.innerHTML)).toEqual([
+      '/home/me/tmp/work-recap/2026-12-10/work-recap.html',
+      '<code>~/notes/</code>',
+      '/etc/hosts:3',
+    ]);
+  });
+
+  it('leaves slashes inside words, URLs, lone roots and existing links alone', () => {
+    const html = renderChatMarkdown(
+      'and/or 1/2 a /b /usr //host/share https://example.com/a/b.html `npm run /x y` [see /tmp/a.txt](https://example.com) [`/tmp/b.txt`](https://example.com)',
+    );
+    expect(hrefs(html)).toEqual([
+      'https://example.com/a/b.html',
+      'https://example.com',
+      'https://example.com',
+    ]);
+  });
+
+  it('links no shorter path than the agent wrote, and no lone root before an ellipsis', () => {
+    const html = renderChatMarkdown(
+      'See /home/josé/x.md or /tmp/file(1).txt or /tmp/a%20b.txt or /usr/... later',
+    );
+    expect(hrefs(html)).toEqual([]);
+  });
+
+  it('keeps bare paths linked once code blocks are highlighted', async () => {
+    const source = 'Wrote /tmp/out/report.html\n\n```ts\nconst a = 1;\n```';
+    const html = createRoot(() =>
+      createChatMarkdown(
+        () => source,
+        () => false,
+      ),
+    );
+    await vi.waitFor(() => expect(html()).toContain('shiki-block'));
+    expect(hrefs(html())).toEqual([
+      `${FILE_LINK_PREFIX}${encodeURIComponent('/tmp/out/report.html')}`,
+    ]);
+  });
+
   it('renders an unclosed code fence mid-stream without swallowing earlier text', () => {
     const html = renderChatMarkdown('Run this:\n\n```sh\nnpm test');
     expect(html).toContain('Run this:');
