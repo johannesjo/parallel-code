@@ -5,7 +5,7 @@
   display: flex;
   flex-direction: column;
   color: var(--fg);
-  background: var(--task-panel-bg, var(--bg-elevated));
+  background: var(--chat-bg, var(--task-panel-bg, var(--bg-elevated)));
   font: 13px/1.5 var(--font-ui);
 }
 .chat-conversation {
@@ -189,7 +189,9 @@
    instead of falling back to the shared code-block rule. */
 @supports (color: oklch(from red l c h)) {
   .chat-ui .chat-markdown.plan-markdown pre {
-    background: oklch(from var(--task-panel-bg, var(--bg-elevated)) max(l - 0.04, 0.12) c h);
+    background: oklch(
+      from var(--chat-bg, var(--task-panel-bg, var(--bg-elevated))) max(l - 0.04, 0.12) c h
+    );
   }
 }
 .chat-ui .chat-code > .chat-copy {
@@ -1397,7 +1399,7 @@
    and monospace, since spacing and quoting matter in a command. A mode, not an
    alert, so no accent colour. */
 .chat-composer.chat-composer-shell {
-  background: var(--task-panel-bg, var(--bg-elevated));
+  background: var(--chat-bg, var(--task-panel-bg, var(--bg-elevated)));
 }
 .chat-composer-shell textarea {
   padding-left: 0;
