@@ -682,29 +682,20 @@ it('copies the raw Markdown of a file opened in the viewer', async () => {
   });
 });
 
-it('offers to edit a file opened in the viewer as a document', async () => {
+it('opens a Markdown link in the document viewer when document workspaces are on', () => {
   setStore('documentWorkspacesEnabled', true);
-  mocks.invoke.mockImplementation(async (channel?: unknown) =>
-    channel === IPC.ReadFileText ? '# Notes' : undefined,
-  );
-  mount();
-  const terminalProps = mocks.terminalMounts.mock.calls[0]?.[0] as {
-    fileLinkMenu?: (filePath: string, line?: number) => { open: () => void };
-  };
-  terminalProps.fileLinkMenu?.('/worktree/NOTES.md').open();
+  try {
+    mount();
+    const terminalProps = mocks.terminalMounts.mock.calls[0]?.[0] as {
+      fileLinkMenu?: (filePath: string, line?: number) => { open: () => void };
+    };
+    terminalProps.fileLinkMenu?.('/worktree/NOTES.md').open();
 
-  const button = await vi.waitFor(() => {
-    const el = document.querySelector<HTMLButtonElement>(
-      '[role="dialog"] [aria-label="Edit as document"]',
-    );
-    expect(el).not.toBeNull();
-    return el;
-  });
-  button?.click();
-
-  expect(mocks.editAsDocument).toHaveBeenCalledWith('/worktree/NOTES.md');
-  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
-  setStore('documentWorkspacesEnabled', false);
+    expect(mocks.editAsDocument).toHaveBeenCalledWith('/worktree/NOTES.md');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  } finally {
+    setStore('documentWorkspacesEnabled', false);
+  }
 });
 
 it('logs why copying the Markdown failed', async () => {

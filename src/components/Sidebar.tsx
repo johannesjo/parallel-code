@@ -51,7 +51,7 @@ import { menuPointFor, ProjectMenu } from './project-menu';
 import { EditProjectDialog } from './EditProjectDialog';
 import { AddProjectDialog } from '../documents/AddProjectDialog';
 import { openDocumentWorkspace } from '../documents/store';
-import { codeProjects, isDocumentProject } from '../store/projects';
+import { codeProjects, isDocumentProject, sidebarProjects } from '../store/projects';
 import { openLibrary } from '../store/library-page';
 import { ImportWorktreesDialog } from './ImportWorktreesDialog';
 import { SidebarFooter } from './SidebarFooter';
@@ -406,7 +406,7 @@ export function Sidebar() {
     () => store.taskOrder.length + store.collapsedTaskOrder.length,
   );
   const projectListMaxHeight = () =>
-    store.projects.length >= DENSE_SIDEBAR_LIST_THRESHOLD &&
+    sidebarProjects().length >= DENSE_SIDEBAR_LIST_THRESHOLD &&
     sidebarTaskCount() >= DENSE_SIDEBAR_LIST_THRESHOLD
       ? PROJECTS_LIST_DENSE_MAX_HEIGHT
       : PROJECTS_LIST_DEFAULT_MAX_HEIGHT;
@@ -722,7 +722,7 @@ export function Sidebar() {
                   'overflow-y': 'auto',
                 }}
               >
-                <For each={store.projects}>
+                <For each={sidebarProjects()}>
                   {(project) => (
                     <div
                       role="button"
@@ -803,7 +803,7 @@ export function Sidebar() {
                   )}
                 </For>
 
-                <Show when={store.projects.length === 0}>
+                <Show when={sidebarProjects().length === 0}>
                   <span style={{ 'font-size': sf(11), color: theme.fgSubtle, padding: '0 2px' }}>
                     No projects yet.
                   </span>

@@ -225,7 +225,7 @@ describe('TaskShellSection', () => {
     );
   });
 
-  it('offers a clicked shell file link the side panel and the Markdown dialog', async () => {
+  it('offers a clicked shell file link the side panel and the document viewer', async () => {
     invoke.mockResolvedValue('# Plan');
     const onOpenInSidePanel = vi.fn();
     const container = document.createElement('div');
@@ -251,8 +251,9 @@ describe('TaskShellSection', () => {
     menu.actions.find((a) => a.label === 'Open in side panel')?.run();
     expect(onOpenInSidePanel).toHaveBeenCalledWith('docs/plan.md');
     menu.open?.();
-    expect(invoke).toHaveBeenCalledWith(IPC.ReadFileText, { filePath: '/tmp/task/docs/plan.md' });
-    await vi.waitFor(() => expect(document.body.textContent).toContain('plan.md'));
+    // Document workspaces are on, so Markdown opens in the document viewer, not the pop-up.
+    expect(editAsDocument).toHaveBeenCalledWith('/tmp/task/docs/plan.md');
+    expect(invoke).not.toHaveBeenCalledWith(IPC.ReadFileText, expect.anything());
 
     invoke.mockResolvedValueOnce(true);
     const findBareFile = terminalProps[0]?.findBareFile as (name: string) => Promise<unknown>;

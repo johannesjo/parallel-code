@@ -246,6 +246,7 @@
   "OpenQuickEdit": "open_quick_edit",
   "ConvertQuickEdit": "convert_quick_edit",
   "StopQuickEdit": "stop_quick_edit",
+  "DiscardUnusedQuickEdit": "discard_unused_quick_edit",
   "QuickEditWarning": "quick_edit_warning",
   "DocumentChanged": "document_changed",
   "DocumentRunEvent": "document_run_event",

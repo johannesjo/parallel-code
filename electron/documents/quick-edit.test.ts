@@ -72,6 +72,7 @@ describe('openQuickEdit', () => {
 
     const second = await openQuickEdit(data, spec);
     expect(second.projectRoot).toBe(first.projectRoot);
+    expect([first.created, second.created]).toEqual([true, false]);
     expect(fs.readFileSync(path.join(second.projectRoot, 'spec.md'), 'utf8')).toBe(
       '# Spec\n\nEdited elsewhere.\n',
     );

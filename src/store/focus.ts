@@ -5,6 +5,7 @@ import { isTaskPromptInputShown } from './prompt-input-visibility';
 import { openPanelOrder, setActiveTask } from './navigation';
 import { showNotification } from './notification';
 import { computeSidebarTaskOrder } from './sidebar-order';
+import { sidebarProjects } from './projects';
 import { isTaskBackgrounded } from './background-tasks';
 import { uncollapseTask } from './tasks';
 import { isTaskCanvasVisible } from '../lib/canvas-tabs';
@@ -300,7 +301,9 @@ export function navigateRow(direction: 'up' | 'down'): void {
   }
 
   if (store.sidebarFocused) {
-    const { projects, sidebarFocusedProjectId, sidebarFocusedTaskId } = store;
+    // Only the rows the sidebar shows: hidden quick edits are not reachable.
+    const projects = sidebarProjects();
+    const { sidebarFocusedProjectId, sidebarFocusedTaskId } = store;
     const allTasks = computeSidebarTaskOrder();
     // When the Projects section is collapsed, hidden items aren't a navigable
     // axis — ↑/↓ stays in task mode regardless of any leftover project focus.

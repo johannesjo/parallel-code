@@ -56,7 +56,7 @@ export function onQuickEditWarning(listener: (warning: QuickEditWarning) => void
 }
 
 /** Where quick-edit copies live; any root handed back from the renderer must sit in here. */
-function quickEditBase(dataDir: string): string {
+export function quickEditBase(dataDir: string): string {
   return path.join(dataDir, QUICK_EDIT_DIR);
 }
 
@@ -78,7 +78,7 @@ function readIfPresent(file: string): Buffer | null {
 }
 
 /** What both sides held after the last sync; beside the copy's repository, so never committed. */
-function syncedRecord(root: string): string {
+export function syncedRecord(root: string): string {
   return `${root}.synced`;
 }
 
@@ -129,19 +129,24 @@ function reconcile(root: string, files: SyncFiles, atOpen: boolean): string | nu
   return warning;
 }
 
-function reconcileSafely(root: string, sync: Sync): void {
+/** False when the sync failed, so the copy may hold edits the original lacks. */
+function reconcileSafely(root: string, sync: Sync): boolean {
   let message: string | null;
+  let synced = true;
   try {
     message = reconcile(root, sync, false);
     sync.failing = false;
   } catch (err) {
-    if (sync.failing) return;
+    synced = false;
+    if (sync.failing) return synced;
     sync.failing = true;
     message = `Quick edit sync failed: ${errMessage(err)}`;
   }
-  if (message === null) return;
-  warn('documents', message, { source: sync.source });
-  tellUser({ sourcePath: sync.source, message });
+  if (message !== null) {
+    warn('documents', message, { source: sync.source });
+    tellUser({ sourcePath: sync.source, message });
+  }
+  return synced;
 }
 
 function startSync(root: string, files: SyncFiles): void {
@@ -155,13 +160,16 @@ function startSync(root: string, files: SyncFiles): void {
   syncs.set(root, { ...files, timer, failing: false });
 }
 
-/** Stops keeping one quick edit in step; the last changes are written across first. */
-export function stopQuickEditSync(root: string): void {
+/**
+ * Stops keeping one quick edit in step; the last changes are written across
+ * first. False when that last sync failed; true too when none was running.
+ */
+export function stopQuickEditSync(root: string): boolean {
   const sync = syncs.get(root);
-  if (!sync) return;
+  if (!sync) return true;
   clearInterval(sync.timer);
   syncs.delete(root);
-  reconcileSafely(root, sync);
+  return reconcileSafely(root, sync);
 }
 
 export function stopAllQuickEditSyncs(): void {
@@ -204,15 +212,21 @@ export async function openQuickEdit(
   const documentPath = path.basename(source);
   const copy = path.join(projectRoot, documentPath);
   fs.mkdirSync(projectRoot, { recursive: true });
+  const created = !fs.existsSync(path.join(projectRoot, '.git'));
   // Its own repository before setup looks: a data folder inside a dotfiles
   // repository would otherwise read as a folder nested in someone else's repo.
-  if (!fs.existsSync(path.join(projectRoot, '.git')))
-    await git(projectRoot, ['init', '-q', '-b', 'main']);
+  if (created) await git(projectRoot, ['init', '-q', '-b', 'main']);
   const warning = reconcile(projectRoot, { source, copy }, true);
   if (warning) warn('documents', warning, { source });
   await prepareDocumentProject(projectRoot, documentPath);
   startSync(projectRoot, { source, copy });
-  return { projectRoot, documentPath, sourcePath: source, ...(warning ? { warning } : {}) };
+  return {
+    projectRoot,
+    documentPath,
+    sourcePath: source,
+    created,
+    ...(warning ? { warning } : {}),
+  };
 }
 
 function nearestExisting(folder: string): string {

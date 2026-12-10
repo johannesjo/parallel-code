@@ -76,12 +76,12 @@ export function addDocumentProject(name: string, path: string, documentPath: str
 }
 
 /** A quick edit: a document project on the private copy of a file that lives elsewhere. */
-export function addQuickEditProject(target: {
-  projectRoot: string;
-  documentPath: string;
-  sourcePath: string;
-}): string {
+export function addQuickEditProject(
+  target: { projectRoot: string; documentPath: string; sourcePath: string },
+  transient: boolean,
+): string {
   return pushDocumentProject({
+    ...(transient ? { quickEditTransient: true } : {}),
     // `spec.md · docs`: quick edits of same-named files stay apart in the sidebar.
     name: `${target.documentPath} · ${target.sourcePath.split(/[\\/]/).slice(-2, -1)[0] || '/'}`,
     path: target.projectRoot,
@@ -91,7 +91,10 @@ export function addQuickEditProject(target: {
 }
 
 function pushDocumentProject(
-  fields: Pick<Project, 'name' | 'path' | 'documentPath' | 'quickEditSource'>,
+  fields: Pick<
+    Project,
+    'name' | 'path' | 'documentPath' | 'quickEditSource' | 'quickEditTransient'
+  >,
 ): string {
   const id = crypto.randomUUID();
   const project: Project = {
@@ -113,6 +116,21 @@ function pushDocumentProject(
 
 export function isDocumentProject(project: Project | undefined): boolean {
   return project?.kind === 'document' && typeof project.documentPath === 'string';
+}
+
+/** A transient quick edit now holds work: list it in the sidebar and stop cleaning it up. */
+export function keepQuickEdit(projectId: string): void {
+  setStore(
+    produce((s) => {
+      const project = s.projects.find((p) => p.id === projectId);
+      if (project) delete project.quickEditTransient;
+    }),
+  );
+}
+
+/** Projects the sidebar lists: a file opened just to read stays out until it holds work. */
+export function sidebarProjects(): Project[] {
+  return store.projects.filter((project) => !project.quickEditTransient);
 }
 
 /** Projects that take tasks. Document projects have no task flow, so nothing offers them. */

@@ -165,7 +165,10 @@ it('opens a document in a code repository as a quick edit, committing nothing th
   await vi.waitFor(() => expect(document.body.textContent).toContain('quick edit'));
   submit('Open document');
   await vi.waitFor(() =>
-    expect(openQuickEdit).toHaveBeenCalledWith('/work/app/README.md', false, expect.any(Function)),
+    expect(openQuickEdit).toHaveBeenCalledWith('/work/app/README.md', {
+      create: false,
+      stillWanted: expect.any(Function),
+    }),
   );
   expect(invoke).not.toHaveBeenCalledWith(IPC.PrepareDocumentProject, expect.anything());
 });
@@ -177,11 +180,10 @@ it('creates a new document in a docs folder of a repository as a quick edit', as
   );
   submit('Create document');
   await vi.waitFor(() =>
-    expect(openQuickEdit).toHaveBeenCalledWith(
-      '/work/app/docs/docs.md',
-      true,
-      expect.any(Function),
-    ),
+    expect(openQuickEdit).toHaveBeenCalledWith('/work/app/docs/docs.md', {
+      create: true,
+      stillWanted: expect.any(Function),
+    }),
   );
 });
 
@@ -279,7 +281,7 @@ it('drops a quick edit cancelled during setup and is ready again when reopened',
   );
   submit('Create document');
   await vi.waitFor(() => expect(button('Setting up…')).toBeDefined());
-  const stillWanted = vi.mocked(openQuickEdit).mock.calls[0]?.[2];
+  const stillWanted = vi.mocked(openQuickEdit).mock.calls[0]?.[1]?.stillWanted;
   expect(stillWanted?.()).toBe(true);
 
   button('Cancel')?.click();

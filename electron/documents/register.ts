@@ -43,6 +43,7 @@ import {
   stopAllQuickEditSyncs,
   stopQuickEditSync,
 } from './quick-edit.js';
+import { discardUnusedQuickEdit } from './quick-edit-discard.js';
 import { getUserDataDir } from '../user-data-dir.js';
 import { listProjectFiles } from './files.js';
 import { readCandidateLog } from './logs.js';
@@ -117,6 +118,11 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
 
   // Only a lookup among running syncs, so any root the renderer names is harmless.
   ipcMain.handle(IPC.StopQuickEdit, (_e, args) => stopQuickEditSync(projectRootArg(args)));
+
+  // Deletes only inside the app's quick-edit folder; anything else is refused.
+  ipcMain.handle(IPC.DiscardUnusedQuickEdit, (_e, args) =>
+    discardUnusedQuickEdit(getUserDataDir(), projectRootArg(args)),
+  );
 
   ipcMain.handle(IPC.ListDocumentRuns, (_e, args) => {
     return listDocumentRuns(projectRootArg(args));

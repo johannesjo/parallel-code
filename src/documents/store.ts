@@ -30,8 +30,9 @@ import {
   documentAgentSupport,
 } from '../../electron/documents/shared';
 import { store, setStore } from '../store/core';
-import { addQuickEditProject, getProject, updateProject } from '../store/projects';
+import { addQuickEditProject, getProject, keepQuickEdit, updateProject } from '../store/projects';
 import { showNotification } from '../store/notification';
+import { saveState } from '../store/persistence';
 import type { DocumentModelChoice, Project } from '../store/types';
 import { afterSavingMarkdown, editOnOpen, flushMarkdownEditor } from './markdown-editing';
 import { pushRecentPath } from './path-tree';
@@ -249,28 +250,66 @@ function notifyConflict(target: QuickEditTarget): void {
   if (target.warning) showNotification(target.warning);
 }
 
-/**
- * Opens `sourcePath` as a quick edit, reusing the project it already has.
- * `stillWanted` is asked once the copy is ready; false adds and opens nothing.
- */
+interface QuickEditOpen {
+  /** Write a starter file first when the original does not exist yet. */
+  create?: boolean;
+  /** Asked once the copy is ready; false adds and opens nothing. */
+  stillWanted?: () => boolean;
+  /**
+   * Opened just to read or tweak: kept out of the sidebar and cleaned up on
+   * leaving. Only applies to a copy this open created, so earlier history is never at stake.
+   */
+  transient?: boolean;
+}
+
+/** Opens `sourcePath` as a quick edit, reusing the project it already has. */
 export async function openQuickEdit(
   sourcePath: string,
-  create = false,
-  stillWanted: () => boolean = () => true,
+  options: QuickEditOpen = {},
 ): Promise<void> {
-  const target = await invoke<QuickEditTarget>(IPC.OpenQuickEdit, { sourcePath, create });
-  notifyConflict(target);
-  if (!stillWanted()) return;
-  if (create) editOnOpen(target.projectRoot, target.documentPath);
-  const existing = store.projects.find(
-    (p) => p.quickEditSource === target.sourcePath && p.path === target.projectRoot,
+  const { create = false, stillWanted = () => true, transient = false } = options;
+  // In line with leaving: a copy being deleted is gone before this asks for
+  // it, and cleanup queued after this sees the copy as claimed.
+  const step = leaving.then(async () => {
+    const target = await invoke<QuickEditTarget>(IPC.OpenQuickEdit, { sourcePath, create });
+    claimedCopies.set(target.projectRoot, (claimedCopies.get(target.projectRoot) ?? 0) + 1);
+    return target;
+  });
+  leaving = step.then(
+    () => undefined,
+    () => undefined,
   );
-  await openDocumentWorkspace(existing?.id ?? addQuickEditProject(target));
+  const target = await step;
+  try {
+    notifyConflict(target);
+    if (!stillWanted()) return;
+    if (create) editOnOpen(target.projectRoot, target.documentPath);
+    const existing = store.projects.find(
+      (p) => p.quickEditSource === target.sourcePath && p.path === target.projectRoot,
+    );
+    // Adding the file as a project on purpose keeps it, even if it was only opened before.
+    if (existing?.quickEditTransient && !transient) keepQuickEdit(existing.id);
+    await openDocumentWorkspace(
+      existing?.id ?? addQuickEditProject(target, transient && target.created),
+    );
+  } finally {
+    const left = (claimedCopies.get(target.projectRoot) ?? 1) - 1;
+    if (left > 0) claimedCopies.set(target.projectRoot, left);
+    else claimedCopies.delete(target.projectRoot);
+  }
+}
+
+/** Copies an open has fetched but not yet shown; cleanup must leave them be. */
+const claimedCopies = new Map<string, number>();
+
+/** Whether an open in progress is about to show the copy at `projectRoot`. */
+export function quickEditClaimed(projectRoot: string): boolean {
+  return claimedCopies.has(projectRoot);
 }
 
 /** Opens a path a task printed or lists as a quick edit, saying so if that fails. */
 export function editAsDocument(filePath: string): void {
-  openQuickEdit(filePath).catch((err: unknown) =>
+  openQuickEdit(filePath, { transient: true }).catch((err: unknown) =>
     showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
   );
 }
@@ -375,9 +414,13 @@ function commitEditsOnLeave(): void {
   const projectRoot = activeProject()?.path ?? openProjectRoot;
   if (!projectId || !projectRoot || !docStore.documentPath) return;
   const flushed = flushMarkdownEditor();
-  void (async () => {
+  const previous = leaving;
+  leaving = (async () => {
+    await previous;
     try {
       if (!(await flushed)) {
+        // Listed in the sidebar, so the file holding the kept draft can be found again.
+        if (getProject(projectId)?.quickEditTransient) keepQuickEdit(projectId);
         showNotification('Could not save your edits; your draft is kept.');
         return;
       }
@@ -385,10 +428,35 @@ function commitEditsOnLeave(): void {
       // stale while the next document loads.
       await invoke(IPC.CommitDocumentEdits, { projectRoot });
       if (stillOpen(projectId)) void refreshDocumentSnapshot();
+      // Only once the edits are saved: cleanup may delete the copy they were saved in.
+      await documentLeftHandler?.(projectId);
     } catch (err) {
       showNotification(errMessage(err));
     }
   })();
+}
+
+/** The latest leave's save and cleanup; never rejects. */
+let leaving: Promise<void> = Promise.resolve();
+let documentLeftHandler: ((projectId: string) => Promise<void>) | null = null;
+
+/**
+ * Queues `task` behind any leave in progress; opening a quick edit waits for
+ * it, so a copy being deleted cannot be reopened halfway.
+ */
+export function afterLeaving(task: () => Promise<void>): void {
+  const previous = leaving;
+  leaving = previous.then(task).catch((err: unknown) => showNotification(errMessage(err)));
+}
+
+/**
+ * Runs after leaving a document has saved its edits. A setter, not an import,
+ * because the cleanup needs the agent module, which imports this one.
+ */
+export function setDocumentLeftHandler(
+  handler: ((projectId: string) => Promise<void>) | null,
+): void {
+  documentLeftHandler = handler;
 }
 
 export function closeDocumentWorkspace(): void {
@@ -1105,6 +1173,12 @@ export async function commitDocumentEdits(): Promise<boolean> {
   const { project } = requireProject();
   if (!(await flushMarkdownEditor()) || !stillOpen(project.id)) return false;
   try {
+    // A version saved on purpose is work worth keeping. On disk before the
+    // version exists, so a crash cannot leave it in a copy marked disposable.
+    if (project.quickEditTransient) {
+      keepQuickEdit(project.id);
+      await saveState();
+    }
     await invoke(IPC.CommitDocumentEdits, { projectRoot: project.path });
     showNotification('Version saved');
     void refreshDocumentSnapshot();

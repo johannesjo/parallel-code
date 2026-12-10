@@ -514,21 +514,27 @@ describe('quick edit projects', () => {
 
   it('names a quick edit after its file and folder, and stops its sync on removal', () => {
     vi.mocked(invoke).mockResolvedValue(undefined);
-    const id = addQuickEditProject({
-      projectRoot: '/data/quick-edits/abc',
-      documentPath: 'spec.md',
-      sourcePath: '/work/app/docs/spec.md',
-    });
+    const id = addQuickEditProject(
+      {
+        projectRoot: '/data/quick-edits/abc',
+        documentPath: 'spec.md',
+        sourcePath: '/work/app/docs/spec.md',
+      },
+      false,
+    );
     expect(store.projects.find((p) => p.id === id)).toMatchObject({
       name: 'spec.md · docs',
       quickEditSource: '/work/app/docs/spec.md',
     });
 
-    const windows = addQuickEditProject({
-      projectRoot: 'C:\\data\\quick-edits\\def',
-      documentPath: 'plan.md',
-      sourcePath: 'C:\\work\\app\\notes\\plan.md',
-    });
+    const windows = addQuickEditProject(
+      {
+        projectRoot: 'C:\\data\\quick-edits\\def',
+        documentPath: 'plan.md',
+        sourcePath: 'C:\\work\\app\\notes\\plan.md',
+      },
+      false,
+    );
     expect(store.projects.find((p) => p.id === windows)?.name).toBe('plan.md · notes');
 
     removeProject(id);
@@ -575,11 +581,14 @@ describe('quick edit projects', () => {
 
   it("forgets a removed project's block edits, so a re-added one starts clean", () => {
     vi.mocked(invoke).mockResolvedValue(undefined);
-    const id = addQuickEditProject({
-      projectRoot: '/data/quick-edits/def',
-      documentPath: 'spec.md',
-      sourcePath: '/work/app/docs/spec.md',
-    });
+    const id = addQuickEditProject(
+      {
+        projectRoot: '/data/quick-edits/def',
+        documentPath: 'spec.md',
+        sourcePath: '/work/app/docs/spec.md',
+      },
+      false,
+    );
     startBlockEdit({
       projectRoot: '/data/quick-edits/def',
       documentPath: 'spec.md',

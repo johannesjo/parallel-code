@@ -1,4 +1,4 @@
-import { DocumentIcon, ExternalLinkIcon } from './icons';
+import { ExternalLinkIcon } from './icons';
 import { Show, createSignal, onCleanup } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
@@ -33,6 +33,12 @@ export function createMarkdownViewer(): MarkdownViewer {
   }
 
   function show(path: string) {
+    // With document workspaces on, the document viewer is where these files open;
+    // nothing is kept of it unless work is made there.
+    if (store.documentWorkspacesEnabled && isEditableDocumentPath(path)) {
+      editAsDocument(path);
+      return;
+    }
     invoke<string>(IPC.ReadFileText, { filePath: path })
       .then((text) => showContent(path, text))
       .catch((err) => showContent(path, `**Error loading file:** ${String(err)}`));
@@ -47,7 +53,6 @@ export function createMarkdownViewer(): MarkdownViewer {
         content={content()}
         fileName={filePath().split('/').pop() ?? filePath()}
         filePath={filePath()}
-        onEditAsDocument={store.documentWorkspacesEnabled ? editAsDocument : undefined}
       />
     ),
   };
@@ -59,7 +64,6 @@ function MarkdownViewerDialog(props: {
   content: string;
   fileName: string;
   filePath: string;
-  onEditAsDocument?: (filePath: string) => void;
 }) {
   const html = createHighlightedMarkdown(() => props.content);
   const [copied, setCopied] = createSignal(false);
@@ -149,28 +153,6 @@ function MarkdownViewerDialog(props: {
             title="Open in editor"
           >
             <ExternalLinkIcon />
-          </button>
-        </Show>
-        <Show when={props.onEditAsDocument && isEditableDocumentPath(props.filePath)}>
-          <button
-            onClick={() => {
-              props.onEditAsDocument?.(props.filePath);
-              props.onClose();
-            }}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: theme.fgMuted,
-              cursor: 'pointer',
-              padding: '4px',
-              display: 'flex',
-              'align-items': 'center',
-              'border-radius': 'var(--radius-xs)',
-            }}
-            title={`Edit ${props.fileName} as a document (nothing is committed here)`}
-            aria-label="Edit as document"
-          >
-            <DocumentIcon size={16} />
           </button>
         </Show>
         <button

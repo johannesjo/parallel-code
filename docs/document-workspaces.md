@@ -47,7 +47,14 @@ the document.
    same file again picks up its history. Quick edits are also reachable from
    a task's canvas: the document button beside _Open in the default editor_ opens the file
    as one, and so does **Edit as document** when you right-click a Markdown or HTML path
-   printed in a task's agent or shell terminal. The header marks a quick edit with a neutral **Quick edit** chip; the
+   printed in a task's agent or shell terminal. Clicking a Markdown or HTML path in a task's
+   terminal or card opens it the same way, in place of the read-only Markdown dialog (which
+   remains for when document workspaces are off). A quick edit opened from a task like this
+   is not listed in the sidebar. Leaving it writes the last edit to the original and deletes
+   the copy, unless the copy holds comments, proposals, tour notes, a version saved with
+   **Save version**, or a conversation with its agent; such a quick edit is kept and listed in
+   the sidebar from then on. A file whose copy already exists from an earlier quick edit opens
+   listed, so its history is never deleted. One left open when the app quit is settled at the next start. The header marks a quick edit with a neutral **Quick edit** chip; the
    open-in-editor and file-manager buttons point at the original. Click the chip to **Move
    to its own project**: the document is copied into a folder you pick (not inside a
    repository, not a folder of code, and not over an existing file), that folder becomes

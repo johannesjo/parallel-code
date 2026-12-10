@@ -253,6 +253,7 @@ const ALLOWED_CHANNELS = new Set([
   'open_quick_edit',
   'convert_quick_edit',
   'stop_quick_edit',
+  'discard_unused_quick_edit',
   'quick_edit_warning',
   'document_changed',
   'document_run_event',

@@ -367,6 +367,14 @@ describe('Edit card', () => {
     });
   });
 
+  it('leaves files opened just to read out of the projects list', () => {
+    setStore('projects', 1, 'quickEditTransient', true);
+    button('Edit').click();
+    const group = document.body.querySelector('[aria-label="Projects"]');
+    expect(group?.textContent).toContain('One');
+    expect(group?.textContent).not.toContain('Two');
+  });
+
   it('saves what the card shows in the bar below the title, and switching it off again', () => {
     button('Edit').click();
     const bar = () => document.body.querySelector('[aria-label="Preview"] .pin[data-mini]');

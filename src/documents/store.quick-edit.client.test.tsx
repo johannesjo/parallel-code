@@ -48,7 +48,7 @@ it('reopens the quick edit it already has instead of adding another', async () =
 it('opens nothing when the quick edit is no longer wanted once it is ready', async () => {
   backend();
   setStore({ documentWorkspacesEnabled: true });
-  await openQuickEdit('/work/app/docs/spec.md', false, () => false);
+  await openQuickEdit('/work/app/docs/spec.md', { stillWanted: () => false });
   expect(store.projects).toHaveLength(0);
   expect(store.activeDocumentProjectId).toBeNull();
 });
@@ -83,6 +83,6 @@ it('opens a quick edit it created ready for typing, and an existing file for rea
   await openQuickEdit('/work/app/docs/spec.md');
   expect(takeEditOnOpen('/data/quick-edits/abc', 'spec.md')).toBe(false);
   closeDocumentWorkspace();
-  await openQuickEdit('/work/app/docs/spec.md', true);
+  await openQuickEdit('/work/app/docs/spec.md', { create: true });
   expect(takeEditOnOpen('/data/quick-edits/abc', 'spec.md')).toBe(true);
 });

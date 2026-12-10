@@ -7,7 +7,11 @@ type MockStore = {
   tasks: Record<string, MockTask>;
   terminals: Record<string, Record<string, unknown>>;
   taskOrder: string[];
-  projects: Array<{ id: string; terminalBookmarks?: Array<{ id: string; command: string }> }>;
+  projects: Array<{
+    id: string;
+    terminalBookmarks?: Array<{ id: string; command: string }>;
+    quickEditTransient?: boolean;
+  }>;
   focusedPanel: Record<string, string>;
   sidebarFocused: boolean;
   sidebarFocusedProjectId: string | null;
@@ -348,6 +352,16 @@ describe('focus navigation neighbor map', () => {
 
     expect(mockStore.activeTaskId).toBe('task-2');
     expect(mockStore.focusedPanel['task-2']).toBe('notes');
+  });
+
+  it('skips a file opened just to read when moving through sidebar projects', () => {
+    mockStore.projects = [{ id: 'p1' }, { id: 'hidden', quickEditTransient: true }, { id: 'p3' }];
+    mockStore.sidebarFocused = true;
+    mockStore.sidebarFocusedProjectId = 'p1';
+
+    navigateRow('down');
+
+    expect(mockStore.sidebarFocusedProjectId).toBe('p3');
   });
 
   it('enters the leftmost task when moving right from the sidebar, ignoring the highlighted task', () => {

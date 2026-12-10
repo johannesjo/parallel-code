@@ -168,6 +168,7 @@ import {
   setDocumentComposerDraft,
   setDocumentSelection,
 } from './documents/store';
+import { startTransientQuickEdits } from './documents/transient-quick-edit';
 import {
   closeTopCompareForm,
   dismissPinnedBubbles,
@@ -556,6 +557,7 @@ function App() {
       setStateRestored(isStateLoaded());
       setStateLoaded(true);
     }
+    const stopTransientQuickEdits = startTransientQuickEdits();
     const themesLoaded = await loadCustomThemes();
     // Only unlock slot-ID sanitization when the IPC call succeeded. On failure
     // customThemes remains {} and we must not null out the user's persisted selections.
@@ -1015,6 +1017,7 @@ function App() {
       stopPreviousTaskTracker();
       stopTaskVisitTracker();
       stopDocumentListeners();
+      stopTransientQuickEdits();
       stopWindowVisibilityTracking();
       offPlanContent();
       unlistenFocusChanged?.();

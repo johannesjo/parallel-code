@@ -773,7 +773,7 @@ describe('ChangedFilesList row context menu', () => {
     expect(labels).not.toContain('Open with default app');
   });
 
-  it('offers editing a Markdown or HTML file as a document when document workspaces are on', () => {
+  it('offers editing a Markdown or HTML file as a document when document workspaces are on', async () => {
     const labels = (path: string, status?: string) =>
       changedFileMenuItems({
         worktreePath: '/task',
@@ -794,10 +794,13 @@ describe('ChangedFilesList row context menu', () => {
       labels('docs/spec.md')
         .find((i) => i.label === 'Edit as document')
         ?.run?.();
-      expect(invoke).toHaveBeenCalledWith(IPC.OpenQuickEdit, {
-        sourcePath: '/task/docs/spec.md',
-        create: false,
-      });
+      // Opening waits a tick for any document still being left.
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(IPC.OpenQuickEdit, {
+          sourcePath: '/task/docs/spec.md',
+          create: false,
+        }),
+      );
     } finally {
       setStore('documentWorkspacesEnabled', false);
     }

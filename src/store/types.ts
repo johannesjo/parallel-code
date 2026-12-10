@@ -192,6 +192,9 @@ export interface Project {
   /** Quick edit: the original file this document project's private copy syncs
    *  to. The project path is then the copy's folder under the app's data. */
   quickEditSource?: string;
+  /** A quick edit opened just to read or tweak a file: left out of the sidebar
+   *  and, once closed, deleted unless it holds work of its own. */
+  quickEditTransient?: boolean;
   /** Last file read in the document workspace, relative to the project. */
   documentOpenPath?: string;
   /** Files opened most recently in the document workspace, newest first. */
