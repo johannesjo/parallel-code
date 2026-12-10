@@ -616,12 +616,24 @@ describe('Claude chat adapter', () => {
           { type: 'text', text: '<system-reminder>Be careful.</system-reminder>' },
           {
             type: 'text',
-            text: '<task-notification><status>completed</status><summary>Build finished</summary></task-notification>',
+            text: '<task-notification><status>completed</status><summary>Agent "Review diagram tour diff" finished</summary></task-notification>',
           },
         ],
       },
     });
-    expect(h.chat.state.items[1].text).toBe('Build finished');
+    // Nobody typed the notification: it reads as background activity, not as the user.
+    expect(h.chat.state.items.slice(1)).toEqual([
+      {
+        id: 'injected:notification:0',
+        kind: 'tool',
+        text: 'Agent "Review diagram tour diff" finished',
+        activity: {
+          type: 'tool',
+          label: 'Agent "Review diagram tour diff" finished',
+          status: 'completed',
+        },
+      },
+    ]);
   });
 
   it('shows a slash command and its output instead of the CLI envelope', async () => {

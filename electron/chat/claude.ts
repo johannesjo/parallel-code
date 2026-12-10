@@ -25,6 +25,7 @@ import {
   describeToolCall,
   localCommandOutput,
   shellTurn,
+  taskNotifications,
   visibleUserText,
 } from './describe.js';
 import { runShellCommand, type ShellRun } from './shell-command.js';
@@ -871,17 +872,15 @@ export class ClaudeChat implements AgentChat {
       const content = Array.isArray(body.content)
         ? body.content
         : [{ type: 'text', text: string(body.content) }];
-      const shell =
-        message.type === 'user' && !message.isSynthetic
-          ? shellTurn(contentText(content))
-          : undefined;
+      const userText = message.type === 'user' && !message.isSynthetic ? contentText(content) : '';
+      const shell = userText ? shellTurn(userText) : undefined;
       if (shell) this.showShell(id, shell);
       else if (message.type === 'user' && !message.isSynthetic) {
         // A message this app already rendered stands as the user wrote it: the CLI
         // injects reminders and notifications into the turn it replays back, but a
         // user who types those tags themselves must still see their own words.
         const shown = this.state.items.some((item) => item.id === id && item.kind === 'user');
-        const text = shown ? '' : visibleUserText(contentText(content));
+        const text = shown ? '' : visibleUserText(userText);
         if (text) {
           const images = content.flatMap<ChatImage>((part) => {
             const block = record(part),
@@ -903,8 +902,17 @@ export class ClaudeChat implements AgentChat {
           });
           this.upsert({ id, kind: 'user', text, ...(images.length ? { images } : {}) });
         }
+        if (!shown)
+          taskNotifications(userText).forEach(({ summary, status }, index) =>
+            this.upsert({
+              id: `${id}:notification:${index}`,
+              kind: 'tool',
+              text: summary,
+              activity: { type: 'tool', label: summary, status },
+            }),
+          );
         // Output answers the command, so it reads as a reply rather than as the user's words.
-        const output = localCommandOutput(contentText(content));
+        const output = localCommandOutput(userText);
         if (output) this.upsert({ id: `${id}:output`, kind: 'assistant', text: output });
       }
       content.forEach((value, index) => {

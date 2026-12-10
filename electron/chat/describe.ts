@@ -73,21 +73,41 @@ const LOCAL_COMMAND =
 
 /**
  * The part of a user turn the user would recognise as theirs. The CLI injects
- * machine-readable blocks alongside it — reminders nobody typed, and background-task
- * notifications whose own summary line says more than their XML.
+ * machine-readable blocks alongside it: reminders nobody typed, and background-task
+ * notifications, which `taskNotifications` reads separately.
  */
 export function visibleUserText(text: string): string {
-  if (text.includes('<command-name>'))
-    return `${tag(text, 'command-name')} ${tag(text, 'command-args')}`.trim();
-  return text
-    .replace(REMINDER, '')
-    .replace(LOCAL_COMMAND, '')
-    .replace(NOTIFICATION, (block) => {
-      const summary = tag(block, 'summary');
-      const status = tag(block, 'status');
-      return summary || (status ? `Background task ${status}.` : '');
-    })
-    .trim();
+  const visible = text.replace(REMINDER, '').replace(LOCAL_COMMAND, '').replace(NOTIFICATION, '');
+  if (visible.includes('<command-name>'))
+    return `${tag(visible, 'command-name')} ${tag(visible, 'command-args')}`.trim();
+  return visible.trim();
+}
+
+interface TaskNotification {
+  summary: string;
+  status: 'completed' | 'failed' | 'interrupted';
+}
+
+/**
+ * The background tasks a user turn reports on, such as a sub-agent that finished.
+ * The CLI delivers them as user turns, but the user did not write them.
+ */
+export function taskNotifications(text: string): TaskNotification[] {
+  const visible = text.replace(REMINDER, '').replace(LOCAL_COMMAND, '');
+  return (visible.match(NOTIFICATION) ?? []).flatMap((block) => {
+    const status = tag(block, 'status');
+    const summary = tag(block, 'summary');
+    if (!summary && !status) return [];
+    return {
+      summary: summary || `Background task ${status}`,
+      status:
+        status === 'failed'
+          ? 'failed'
+          : status === 'stopped' || status === 'killed'
+            ? 'interrupted'
+            : 'completed',
+    };
+  });
 }
 
 // How Chat ends stderr for a command that did not succeed; see shell-command.ts.
