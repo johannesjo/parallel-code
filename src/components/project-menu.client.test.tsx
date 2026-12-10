@@ -22,10 +22,10 @@ beforeEach(() => {
   setStore('newTaskPrefillPrompt', null);
 });
 
-it('offers the project page, a new task, the project views, its folder, settings and removal for a code project', () => {
+it('offers a new task, the project page, the project views, its folder, settings and removal for a code project', () => {
   expect(labels(code)).toEqual([
-    'Project page',
     'New task',
+    'Project page',
     'Plan',
     'Project chat',
     'GitHub issues',
