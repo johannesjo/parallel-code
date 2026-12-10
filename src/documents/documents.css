@@ -3013,3 +3013,21 @@
   color: var(--fg);
   border-color: var(--border);
 }
+
+.docws-quick-edit-label {
+  display: inline-grid;
+  justify-items: start;
+}
+
+.docws-quick-edit-label > span {
+  grid-area: 1 / 1;
+}
+
+.docws-quick-edit-label > [aria-hidden='true'] {
+  visibility: hidden;
+}
+
+/* The action half (Keep, Move) reads at full strength; the state half stays quiet. */
+.docws-quick-edit-keep {
+  color: var(--fg);
+}

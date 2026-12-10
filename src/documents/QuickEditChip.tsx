@@ -3,12 +3,13 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { openDialog } from '../lib/dialog';
 import { errMessage } from '../lib/log';
-import { addDocumentProject } from '../store/projects';
+import { addDocumentProject, keepQuickEdit } from '../store/projects';
+import { saveState } from '../store/persistence';
 import { showNotification } from '../store/notification';
 import type { Project } from '../store/types';
 import { removeProjectAndHiddenAgents } from '../components/RemoveProjectConfirm';
 import { Dialog } from '../components/Dialog';
-import { FolderIcon } from '../components/icons';
+import { EyeIcon, FolderIcon } from '../components/icons';
 import { openDocumentWorkspace } from './store';
 import { folderName, isAbsoluteFolder } from './add-project-plan';
 import { blockEditIn } from './block-edit-state';
@@ -22,7 +23,9 @@ interface QuickEditChipProps {
 /**
  * Says the workspace is a quick edit, and moves it into a document project of
  * its own: the document is copied to a folder the user picks, the original
- * stays where it was, and the quick edit goes away.
+ * stays where it was, and the quick edit goes away. While the quick edit is
+ * temporary (opened from a task, removed on leaving unless it holds work), the
+ * chip says so and keeps it instead.
  */
 export function QuickEditChip(props: QuickEditChipProps) {
   const [open, setOpen] = createSignal(false);
@@ -47,6 +50,17 @@ export function QuickEditChip(props: QuickEditChipProps) {
   async function chooseFolder() {
     const selected = await openDialog({ directory: true, multiple: false });
     if (selected) setFolder(selected as string);
+  }
+
+  const temporary = () => props.project.quickEditTransient === true;
+
+  async function keep() {
+    keepQuickEdit(props.project.id);
+    try {
+      await saveState();
+    } catch (err) {
+      showNotification(`Kept for now, but could not save that: ${errMessage(err)}`);
+    }
   }
 
   async function move() {
@@ -97,13 +111,27 @@ export function QuickEditChip(props: QuickEditChipProps) {
       <button
         type="button"
         class="docws-head-chip docws-quick-edit"
-        aria-haspopup="dialog"
-        aria-label="Quick edit"
-        title={`Quick edit of ${props.project.quickEditSource}. Click to move it to its own project.`}
-        onClick={() => setOpen(true)}
+        aria-haspopup={temporary() ? undefined : 'dialog'}
+        aria-label={temporary() ? 'Temporary: keep it' : 'Quick edit'}
+        title={
+          temporary()
+            ? `Opened from a task to read: ${props.project.quickEditSource}. It is removed when you ` +
+              'leave, unless you comment, propose a change or save a version. Click to keep it in ' +
+              'the sidebar.'
+            : `Quick edit of ${props.project.quickEditSource}. Click to move it to its own project.`
+        }
+        onClick={() => (temporary() ? void keep() : setOpen(true))}
       >
-        <FolderIcon size={12} />
-        <span class="docws-quick-edit-label">Quick edit</span>
+        {temporary() ? <EyeIcon size={12} /> : <FolderIcon size={12} />}
+        {/* Both labels share one cell, so keeping it does not resize the chip and move the header. */}
+        <span class="docws-quick-edit-label">
+          <span aria-hidden={!temporary()}>
+            Temporary <span class="docws-quick-edit-keep">· Keep</span>
+          </span>
+          <span aria-hidden={temporary()}>
+            Quick edit <span class="docws-quick-edit-keep">· Move</span>
+          </span>
+        </span>
       </button>
       <Dialog open={open()} onClose={close} width="480px" labelledBy="docws-move-title">
         <h2 id="docws-move-title" class="docws-dialog-title">

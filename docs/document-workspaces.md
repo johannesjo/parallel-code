@@ -55,8 +55,9 @@ the document.
    is not listed in the sidebar. Leaving it writes the last edit to the original and deletes
    the copy, unless the copy holds comments, proposals, tour notes, a version saved with
    **Save version**, or a conversation with its agent; such a quick edit is kept and listed in
-   the sidebar from then on. A file whose copy already exists from an earlier quick edit opens
-   listed, so its history is never deleted. One left open when the app quit is settled at the next start. The header marks a quick edit with a neutral **Quick edit** chip; the
+   the sidebar from then on. Until then its header chip reads **Temporary · Keep**; clicking it
+   keeps the quick edit without any of that. A file whose copy already exists from an earlier quick edit opens
+   listed, so its history is never deleted. One left open when the app quit is settled at the next start. The header marks a quick edit with a neutral **Quick edit · Move** chip; the
    open-in-editor and file-manager buttons point at the original. Click the chip to **Move
    to its own project**: the document is copied into a folder you pick (not inside a
    repository, not a folder of code, and not over an existing file), that folder becomes

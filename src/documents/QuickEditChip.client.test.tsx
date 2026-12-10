@@ -1,9 +1,11 @@
 import { render } from 'solid-js/web';
+import { createStore } from 'solid-js/store';
 import { afterEach, expect, it, vi } from 'vitest';
 import { QuickEditChip } from './QuickEditChip';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
-import { addDocumentProject } from '../store/projects';
+import { addDocumentProject, keepQuickEdit } from '../store/projects';
+import { saveState } from '../store/persistence';
 import { removeProjectAndHiddenAgents } from '../components/RemoveProjectConfirm';
 import { openDocumentWorkspace } from './store';
 import { showNotification } from '../store/notification';
@@ -12,7 +14,11 @@ import { clearBlockEdits, setBlockEditDraft, startBlockEdit } from './block-edit
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('../lib/dialog', () => ({ openDialog: vi.fn() }));
-vi.mock('../store/projects', () => ({ addDocumentProject: vi.fn(() => 'moved') }));
+vi.mock('../store/projects', () => ({
+  addDocumentProject: vi.fn(() => 'moved'),
+  keepQuickEdit: vi.fn(),
+}));
+vi.mock('../store/persistence', () => ({ saveState: vi.fn() }));
 vi.mock('../components/RemoveProjectConfirm', () => ({ removeProjectAndHiddenAgents: vi.fn() }));
 vi.mock('./store', () => ({ openDocumentWorkspace: vi.fn() }));
 vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
@@ -38,9 +44,13 @@ function button(label: string): HTMLButtonElement | undefined {
   return Array.from(document.querySelectorAll('button')).find((b) => b.textContent === label);
 }
 
+function chip(): HTMLButtonElement | null {
+  return document.querySelector<HTMLButtonElement>('.docws-quick-edit');
+}
+
 function typeFolder(folder: string): HTMLInputElement {
   dispose = render(() => <QuickEditChip project={quick} />, document.body);
-  button('Quick edit')?.click();
+  chip()?.click();
   const input = document.querySelector<HTMLInputElement>('[aria-label="New project folder"]');
   if (!input) throw new Error('Folder input did not render');
   input.value = folder;
@@ -152,5 +162,33 @@ it('moves to a Windows folder, named after its last part', async () => {
   await moveTo('D:\\notes\\spec');
   await vi.waitFor(() =>
     expect(addDocumentProject).toHaveBeenCalledWith('spec', 'D:\\notes\\spec', 'spec.md'),
+  );
+});
+
+it('says a quick edit opened from a task is temporary, and keeps it on click', async () => {
+  const [project, setProject] = createStore({ ...quick, quickEditTransient: true as boolean });
+  vi.mocked(keepQuickEdit).mockImplementation(() => setProject('quickEditTransient', false));
+  dispose = render(() => <QuickEditChip project={project} />, document.body);
+  expect(chip()?.getAttribute('aria-label')).toBe('Temporary: keep it');
+  expect(chip()?.title).toContain('removed when you leave');
+  chip()?.click();
+  expect(keepQuickEdit).toHaveBeenCalledWith('quick');
+  await vi.waitFor(() => expect(saveState).toHaveBeenCalled());
+  // Keeping opens nothing; from now on the chip offers the move instead.
+  expect(document.querySelector('[aria-label="New project folder"]')).toBeNull();
+  expect(chip()?.getAttribute('aria-label')).toBe('Quick edit');
+  chip()?.click();
+  expect(document.querySelector('[aria-label="New project folder"]')).not.toBeNull();
+});
+
+it('tells the user when a kept quick edit could not be saved', async () => {
+  vi.mocked(saveState).mockRejectedValue(new Error('disk full'));
+  dispose = render(
+    () => <QuickEditChip project={{ ...quick, quickEditTransient: true }} />,
+    document.body,
+  );
+  chip()?.click();
+  await vi.waitFor(() =>
+    expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('disk full')),
   );
 });
