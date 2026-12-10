@@ -112,7 +112,9 @@
   max-width: 85%;
   margin: 4px 0 0 auto;
   padding: 12px 16px;
-  background: var(--chat-surface);
+  /* A faint accent tint tells your turns apart from the agent's at a glance and
+     follows each look's accent without per-look rules. */
+  background: color-mix(in srgb, var(--chat-accent) 10%, var(--chat-surface));
   border: 1px solid transparent;
   border-radius: 16px;
   font-size: 13.5px;
@@ -179,6 +181,17 @@
 .chat-ui .chat-markdown.plan-markdown pre {
   padding-right: 36px;
 }
+/* Code sits a step below the panel while bubbles sit a step above, so the two
+   never read as the same surface. Lightness is shifted rather than mixed with
+   black so light looks get a soft grey, not a dark slab; the floor keeps it
+   visible on a pure black panel (midnight). Gated because an unsupported value
+   containing var() computes to no background at all on older phone browsers
+   instead of falling back to the shared code-block rule. */
+@supports (color: oklch(from red l c h)) {
+  .chat-ui .chat-markdown.plan-markdown pre {
+    background: oklch(from var(--task-panel-bg, var(--bg-elevated)) max(l - 0.04, 0.12) c h);
+  }
+}
 .chat-ui .chat-code > .chat-copy {
   position: absolute;
   top: 6px;
@@ -236,7 +249,7 @@
 .chat-tool summary::before {
   content: '›';
   flex: none;
-  color: var(--fg-muted);
+  color: var(--fg-subtle);
   transition: transform var(--motion-fast) var(--ease-out);
 }
 .chat-tool[open] summary::before {
@@ -248,12 +261,19 @@
   font-size: 11px;
   flex: none;
 }
+/* Routine tool rows stay a step dimmer than the answer prose around them;
+   hover, an open row, or a running or failed status brings them back. */
 .chat-tool-label {
+  color: var(--fg-muted);
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.chat-tool summary:is(:hover, :focus-visible) .chat-tool-label,
+.chat-tool:is([open], [data-status='running'], [data-status='failed']) > summary .chat-tool-label {
+  color: var(--fg);
 }
 .chat-tool[data-status='running'] {
   border-left-color: var(--chat-accent);
