@@ -76,3 +76,8 @@ export function askCodeEfforts(provider: AskCodeProvider): readonly string[] {
 export function isAskCodeEffort(provider: AskCodeProvider, value: unknown): value is string {
   return typeof value === 'string' && askCodeEfforts(provider).includes(value);
 }
+
+/** Guards a chat model id before it becomes a CLI argument; full ids come from agents' own args. */
+export function isChatModelId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9][\w.[\]-]{0,99}$/.test(value);
+}

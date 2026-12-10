@@ -221,6 +221,7 @@ import { readCheckSources } from './check-sources.js';
 import {
   isAskCodeEffort,
   isAskCodeModel,
+  isChatModelId,
   type AskCodeProvider,
 } from '../shared/ask-code-models.js';
 import { listCodexModels } from './codex-models.js';
@@ -542,9 +543,6 @@ function createThrottledForwarder(
   };
 }
 
-/** A model name or id as CLIs take it, before it becomes a CLI argument. */
-const CHAT_MODEL = /^[A-Za-z0-9][\w.[\]-]{0,99}$/;
-
 export function registerAllHandlers(win: BrowserWindow): void {
   const notifyMemoryChanged = (projectId: string) => {
     if (!win.isDestroyed()) win.webContents.send(IPC.MemoryChanged, { projectId });
@@ -586,10 +584,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       if (args.permissionMode !== undefined && !isChatPermissionMode(args.permissionMode))
         throw new Error('Invalid permission mode.');
       // Full ids such as claude-opus-5-5 come from an agent's own args, so no alias list here.
-      if (
-        args.model !== undefined &&
-        !(typeof args.model === 'string' && CHAT_MODEL.test(args.model))
-      )
+      if (args.model !== undefined && !isChatModelId(args.model))
         throw new Error('Invalid chat model.');
       if (args.effort !== undefined && !isAskCodeEffort(args.provider, args.effort))
         throw new Error('Invalid reasoning effort.');

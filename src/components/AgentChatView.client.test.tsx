@@ -602,7 +602,7 @@ describe('Codex chat view', () => {
     expect(task().codexChatThreadId).toBe('saved-thread');
   });
 
-  it('starts Project chat on its front desk model and with consult; leaves other chats on their own', async () => {
+  it('starts Project chat on its front desk model and with consult; other chats on their own args', async () => {
     setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
     setStore('agents', 'agent-1', 'def', 'command', 'claude');
     setStore('agents', 'agent-1', 'def', 'args', ['--model', 'opus', '--effort', 'xhigh']);
@@ -621,7 +621,45 @@ describe('Codex chat view', () => {
     mocks.invoke.mockClear();
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
     await tick();
-    expect(start()).toMatchObject({ model: undefined, effort: undefined, consultTools: false });
+    expect(start()).toMatchObject({ model: 'opus', effort: 'xhigh', consultTools: false });
+  });
+
+  it('starts a Codex chat, new or resumed, on the model and level chosen for the task', async () => {
+    // The New Task picker writes its choice into the agent's args (see reviewerWithModel).
+    setStore('agents', 'agent-1', 'def', 'args', [
+      '--model',
+      'gpt-5.5',
+      '-c',
+      'model_reasoning_effort="low"',
+    ]);
+    const start = () =>
+      mocks.invoke.mock.calls.find(
+        (call) => call[0] === IPC.AgentChat && (call[1] as { action: string }).action === 'start',
+      )?.[1];
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    expect(start()).toMatchObject({ threadId: 'saved-thread', model: 'gpt-5.5', effort: 'low' });
+    dispose();
+    mocks.invoke.mockClear();
+    setStore('tasks', 'task-1', 'codexChatThreadId', undefined);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    expect(start()).toMatchObject({ threadId: undefined, model: 'gpt-5.5', effort: 'low' });
+  });
+
+  it('starts on the CLI default when the agent args hold a model or level the chat cannot take', async () => {
+    setStore('agents', 'agent-1', 'def', 'args', [
+      '--model',
+      'openai/gpt-5',
+      '-c',
+      'model_reasoning_effort="ludicrous"',
+    ]);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      IPC.AgentChat,
+      expect.objectContaining({ action: 'start', model: undefined, effort: undefined }),
+    );
   });
 
   it('remembers a Claude conversation that so far holds only ! commands', async () => {

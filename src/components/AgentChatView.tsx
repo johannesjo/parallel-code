@@ -5,6 +5,8 @@ import {
   type ChatStateMessage,
 } from '../../electron/shared/chat-patch';
 import { frontDeskFor } from '../store/project-chat-models';
+import { effortInArgs, modelInArgs } from '../lib/agent-args';
+import { isAskCodeEffort, isChatModelId } from '../../electron/shared/ask-code-models';
 import { isKanbanAgentTaskId } from '../documents/task-id';
 import { reconcile, unwrap } from 'solid-js/store';
 import { Channel, invoke } from '../lib/ipc';
@@ -154,8 +156,15 @@ export function AgentChatView(props: {
       }
       const agent = store.agents[props.agentId];
       if (!agent) return;
-      // Project chat's front desk; other chats keep starting on the CLI's own model.
+      // Project chat's front desk, else the model and level in the agent's args (the New Task
+      // picker writes them there): neither app-server nor the Claude SDK read those args, and a
+      // resumed Codex thread reports the CLI's configured default, not what it last ran with.
+      // Values the main process would reject are dropped so a custom agent's chat still starts.
       const frontDesk = frontDeskFor(props.task, agent.def);
+      const ownModel = modelInArgs(agent.def.args);
+      const ownEffort = effortInArgs(agent.def.args);
+      const chatProvider = provider();
+      const validEffort = chatProvider && isAskCodeEffort(chatProvider, ownEffort);
       const result = await invoke<{ canvasTools?: boolean } | undefined>(IPC.AgentChat, {
         action: 'start',
         provider: provider(),
@@ -168,8 +177,8 @@ export function AgentChatView(props: {
         threadId: props.task[sessionKey()],
         skipPermissions: props.task.skipPermissions,
         permissionMode: props.task.chatPermissionMode,
-        model: frontDesk?.model || undefined,
-        effort: frontDesk?.effort || undefined,
+        model: frontDesk?.model || (isChatModelId(ownModel) ? ownModel : undefined),
+        effort: frontDesk?.effort || (validEffort ? ownEffort : undefined),
         // Flags such as --chrome from "Resume with flags…"; Codex's app-server takes none.
         extraArgs: provider() === 'claude' ? agent.def.extra_args : undefined,
         channelId: channel.id,
