@@ -59,7 +59,7 @@ export function Progress(props: { state: AgentChatState }) {
             </Show>
           </span>
           {/* The clock stays outside the live region, or it is re-announced every second. */}
-          <span role="status">
+          <span role="status" data-waiting={props.state.requests.length ? '' : undefined}>
             {props.state.requests.length
               ? 'Waiting for your input'
               : working()

@@ -1183,6 +1183,23 @@ textarea.mobile-input {
   flex-direction: column;
   padding-bottom: env(safe-area-inset-bottom);
 }
+/* The phone chat does not load the desktop spinner styles. */
+:where(.mobile-chat) .inline-spinner {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, currentColor 32%, transparent);
+  border-top-color: currentColor;
+  animation: spinnerSpin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+@keyframes spinnerSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .mobile-chat .chat-ui {
   flex: 1;
 }

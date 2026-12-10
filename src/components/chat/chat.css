@@ -602,6 +602,10 @@
   opacity: 1;
 }
 @media (prefers-reduced-motion: reduce) {
+  .chat-progress .inline-spinner,
+  .chat-activity-working .inline-spinner {
+    animation: none;
+  }
   .chat-message-actions {
     transition: none;
   }
@@ -1015,24 +1019,42 @@
   align-items: center;
   gap: 8px;
   /* Reserve the row between turns so the transcript and composer stay put. */
-  min-height: 30px;
+  min-height: 22px;
   box-sizing: border-box;
-  padding: 3px 4px 7px;
-  color: var(--fg);
-  font-size: 13px;
+  margin: 2px 4px 6px;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.chat-progress:has(.inline-spinner),
+.chat-activity-working {
+  width: fit-content;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--chat-border);
+  border-radius: 999px;
+  background: var(--chat-surface);
+  font-weight: 600;
+}
+.chat-progress:has(.inline-spinner) {
+  max-width: calc(100% - 8px);
 }
 .chat-progress-indicator {
   display: flex;
   flex: none;
-  width: 14px;
+  width: 12px;
 }
-.chat-progress .inline-spinner {
-  width: 14px;
-  height: 14px;
+/* The spinner is the cue that work is still running; the text stays quiet. */
+.chat-progress .inline-spinner,
+.chat-activity-working .inline-spinner {
+  color: var(--chat-accent);
 }
-.chat-progress-detail,
-.chat-progress time {
+/* A blocking question needs the reader, so it keeps full-strength text. */
+.chat-progress [data-waiting] {
+  color: var(--fg);
+}
+.chat-progress-detail {
   color: var(--fg-muted);
+  font-weight: 400;
 }
 .chat-progress [role='status'] {
   min-width: 0;
@@ -1043,6 +1065,10 @@
 }
 .chat-progress time {
   flex: none;
+  border-inline-start: 1px solid var(--chat-border);
+  padding-inline-start: 8px;
+  font-family: var(--font-mono);
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
 .chat-send {
@@ -1454,10 +1480,16 @@
   color: var(--fg-muted);
   font-size: 12px;
 }
+.chat-activity-working,
 .chat-activity-changed {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
+}
+.chat-activity-working .inline-spinner {
+  width: 10px;
+  height: 10px;
+  align-self: center;
 }
 /* The agent's narration between calls, kept for whoever opens the ⋯. */
 .chat-activity-narration {

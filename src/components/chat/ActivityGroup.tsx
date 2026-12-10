@@ -348,6 +348,7 @@ function QuietGroup(props: ActivityActions & { items: ChatItem[]; threads: ChatT
       <Show when={running()}>
         {(item) => (
           <span class="chat-activity-working" title={item().activity?.label}>
+            <span class="inline-spinner" aria-hidden="true" />
             Working…
           </span>
         )}
