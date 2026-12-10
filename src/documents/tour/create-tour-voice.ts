@@ -1,4 +1,5 @@
 import { findNode } from '../../lib/tour-tree';
+import { WALK_DIAGRAM_QUESTION } from '../../lib/understanding-prompt';
 import { store } from '../../store/store';
 import { createAudioOut } from '../../voice/audio-out';
 import { createPushToTalk, type PushToTalk } from '../../voice/create-push-to-talk';
@@ -19,6 +20,8 @@ const MOVED_ON: VoiceLine = { kind: 'message', text: "You moved on, so the quest
 export interface TourVoice {
   player: VoicePlayer;
   talk: PushToTalk;
+  /** Asks for a walk through the diagram on screen; narration reads it if it was playing. */
+  walk: () => void;
 }
 
 function createPlayer(tour: () => DocTour): VoicePlayer {
@@ -30,8 +33,17 @@ function createPlayer(tour: () => DocTour): VoicePlayer {
       tour().view() === 'stops' &&
       !tour().pick() &&
       !c().pendingQuestion(),
-    // From an answer this goes on to the next stop, not to a sibling answer.
+    // Through the cards of one answer, then on to the next stop, not to an answer to another question.
     advance: () => {
+      const shown = c().currentNode();
+      if (shown?.question === WALK_DIAGRAM_QUESTION) {
+        const siblings = c().trail().at(-2)?.children;
+        const next = siblings?.[siblings.indexOf(shown) + 1];
+        if (next?.question === WALK_DIAGRAM_QUESTION) {
+          c().select(next.id);
+          return true;
+        }
+      }
       const next = c().step() + 1;
       if (next >= c().tree().length) return false;
       c().navigate(next);
@@ -86,5 +98,14 @@ export function createTourVoice(tour: () => DocTour, voiced: () => boolean): Tou
     show: player.show,
     key: TALK_KEY,
   });
-  return { player, talk };
+  async function walk(): Promise<void> {
+    const wasPlaying = player.playing();
+    const before = c().tree();
+    await tour().walkDiagram();
+    const shown = c().currentNode();
+    // Only a walk that arrived on screen is read: a reader who moved on stays where they went.
+    if (wasPlaying && voiced() && shown && !findNode(before, shown.id)) player.play();
+  }
+
+  return { player, talk, walk: () => void walk() };
 }

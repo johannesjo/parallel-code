@@ -1173,7 +1173,10 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
    * and a reader still on that card is taken into the first of them; earlier
    * answers there are replayed so a second question builds on them.
    */
-  async function ask(question: string): Promise<void> {
+  async function ask(
+    question: string,
+    selectedContext?: { context: string; contextNote: string },
+  ): Promise<void> {
     const current = tour();
     const asked = currentNode();
     if (!current || !asked || !question.trim() || !canAsk()) return;
@@ -1194,6 +1197,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
         path: path.slice(1).map((node) => node.card),
         question,
         context,
+        ...selectedContext,
         earlier: answersUnder(asked),
         rule: options.answerRule?.(),
         readsCode,

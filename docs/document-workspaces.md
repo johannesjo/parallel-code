@@ -243,7 +243,11 @@ the document.
     tour (a note pinned open closes first). Ask about a stop from its balloon — a
     suggested question, **Go deeper**, or your own — and the answer opens as a balloon on
     the same passage. Click any other passage, or select words in it first, to ask about
-    that instead; the answer then stays on the passage you picked. Tours work on Markdown
+    that instead; the answer then stays on the passage you picked. A stop can sit on a
+    standalone Mermaid diagram in the document: the boxes it talks about light up and the rest
+    dims, following the voice sentence by sentence while narration plays.
+    **Walk through diagram** in its balloon explains the diagram one part at a time,
+    and narration that was playing reads the walk card after card. Tours work on Markdown
     and HTML pages of 1,500 characters or more, are written by the provider under
     Settings → _Ask about code_, and are kept while the document view stays open:
     starting an ended tour again costs no new run, opening History or closing the

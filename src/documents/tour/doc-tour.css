@@ -65,6 +65,20 @@
   background-color: rgba(255, 209, 102, 0.3);
 }
 
+/*
+ * The parts of a diagram the tour is talking about, in the quote's colour; the
+ * rest steps back. Instant: the mark follows the voice sentence by sentence.
+ */
+.docws-tour-focusing :is(g.node, g.cluster, g:has(> text.actor)):not(.docws-tour-focus) {
+  opacity: 0.35;
+}
+
+/* Important: Mermaid scopes its own node styles to the diagram's id, which outranks a class. */
+.docws-tour-focus :is(rect, polygon, circle, ellipse, path) {
+  stroke: #ffd166 !important;
+  stroke-width: 2.5px !important;
+}
+
 .doc-tour-leader {
   position: fixed;
   inset: 0;

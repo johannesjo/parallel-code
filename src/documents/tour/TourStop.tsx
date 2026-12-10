@@ -4,7 +4,7 @@ import { TourRefs } from '../../components/understanding/TourCard';
 import { renderInlineMarkdown } from '../../lib/inline-markdown';
 import { createHighlightedMarkdown } from '../../lib/marked-shiki';
 import { questionPoint, type TourNode } from '../../lib/tour-tree';
-import { GO_DEEPER_QUESTION } from '../../lib/understanding-prompt';
+import { GO_DEEPER_QUESTION, WALK_DIAGRAM_QUESTION } from '../../lib/understanding-prompt';
 import type { PushToTalk } from '../../voice/create-push-to-talk';
 import type { DocTour } from './create-doc-tour';
 import { MicButton } from './TourVoice';
@@ -19,6 +19,7 @@ const ASK_LIMITS = {
 /** A question as the reader put it; the two built-in ones by their button's name. */
 export function questionLabel(question: string | undefined): string {
   if (!question || question === GO_DEEPER_QUESTION) return 'Go deeper';
+  if (question === WALK_DIAGRAM_QUESTION) return 'Walk through diagram';
   const point = questionPoint(question);
   return point === undefined ? partsOfQuestion(question).question : `Go deeper: ${point}`;
 }
@@ -154,7 +155,15 @@ function Provenance(props: { tour: DocTour; node: TourNode }): JSX.Element {
   );
 }
 
-function Asking(props: { tour: DocTour; node: TourNode; talk?: PushToTalk }): JSX.Element {
+interface AskingProps {
+  tour: DocTour;
+  node: TourNode;
+  talk?: PushToTalk;
+  /** Asks for the walk through the diagram, narrated when the voice was playing. */
+  walk?: () => void;
+}
+
+function Asking(props: AskingProps): JSX.Element {
   const c = () => props.tour.controller;
   return (
     <Show
@@ -172,6 +181,21 @@ function Asking(props: { tour: DocTour; node: TourNode; talk?: PushToTalk }): JS
                 </button>
               )}
             </For>
+            {/* A completed walk can be reopened from the answers on this card. */}
+            <Show
+              when={
+                props.node.question !== WALK_DIAGRAM_QUESTION &&
+                props.tour.onDiagram() &&
+                !props.node.children.some((child) => child.question === WALK_DIAGRAM_QUESTION)
+              }
+            >
+              <button
+                type="button"
+                onClick={() => (props.walk ? props.walk() : void props.tour.walkDiagram())}
+              >
+                Walk through diagram
+              </button>
+            </Show>
             <button type="button" onClick={() => c().goDeeper()}>
               Go deeper
             </button>
@@ -201,7 +225,7 @@ function Asking(props: { tour: DocTour; node: TourNode; talk?: PushToTalk }): JS
 }
 
 /** The card on screen: its claim, what was asked on it, and the way on. */
-export function TourStop(props: { tour: DocTour; node: TourNode; talk?: PushToTalk }): JSX.Element {
+export function TourStop(props: AskingProps): JSX.Element {
   const c = () => props.tour.controller;
   const earlier = () => c().trail().slice(0, -1);
   const finish = () => (props.tour.notes().length > 0 ? props.tour.showNotes() : props.tour.stop());
@@ -245,7 +269,7 @@ export function TourStop(props: { tour: DocTour; node: TourNode; talk?: PushToTa
           </For>
         </ul>
       </Show>
-      <Asking tour={props.tour} node={props.node} talk={props.talk} />
+      <Asking tour={props.tour} node={props.node} talk={props.talk} walk={props.walk} />
       <Show when={c().error()}>
         <p class="doc-tour-error" role="alert">
           {c().error()}

@@ -23,6 +23,9 @@ import { markdownOutline, renderOutline } from './markdown-outline';
 export const GO_DEEPER_QUESTION =
   'Go deeper on this card: explain the mechanism and the reasoning behind it.';
 
+/** Fixed question behind "Walk through diagram", so its answers read as one walk. */
+export const WALK_DIAGRAM_QUESTION = `Walk me through the diagram this card points at, one part at a time, in the order the diagram reads. Give each card one box or step and name it by its exact label in the title and in what is said aloud. As each card's "source", quote the whole line of the diagram's source that draws that part.`;
+
 /** Tours a follow-up can be asked in: understanding tours and change tours. */
 type FollowUpTourKind = UnderstandingTourKind | 'change';
 

@@ -9,7 +9,8 @@ import {
   type UnderstandingTourInput,
   type UnderstandingTourOptions,
 } from '../../lib/create-understanding-tour';
-import type { TourNode } from '../../lib/tour-tree';
+import { nodeTrail, type TourNode } from '../../lib/tour-tree';
+import { WALK_DIAGRAM_QUESTION } from '../../lib/understanding-prompt';
 import type { TourRef } from '../../lib/understanding-tour';
 import { store } from '../../store/store';
 import { nearestHeading, type DocumentBlock } from '../markdown-blocks';
@@ -98,10 +99,18 @@ const PLAIN_CARDS = 'Use plain slide cards only: no diagram, comparison or flow 
 const QUOTED_ANSWERS =
   'Give every card a "source" when a passage of the document backs it: one sentence or phrase copied character for character from the document. Leave it out only when the document does not say it.';
 
+/**
+ * A drawn diagram is not text a quote can be found in, so the tour is told
+ * how to point at one: by a line of its source, which the page holds before
+ * Mermaid draws it. The labels it names are what light up while it is read.
+ */
+const DIAGRAM_STOPS =
+  'A standalone Mermaid diagram in the document can be a stop of its own when it shows the point better than the text around it: quote one whole line of its source as the card\'s "source", and name the boxes the card is about by their exact labels in the title and in what is said aloud.';
+
 // shortcut: the on-page tour's needs ride on the reader-request channel of the
 // document tour prompt — give the prompt builder its own on-page flag if a
 // reader's rework request ever has to combine with them.
-const ON_PAGE_REQUEST = `This tour is shown on top of the document itself, one small speech balloon per card pointing at the passage the card explains. Give every card except the gist a "source": one sentence or phrase copied character for character from the document, at the place the card is about. Order the cards the way the document reads, top to bottom. ${PLAIN_CARDS}`;
+const ON_PAGE_REQUEST = `This tour is shown on top of the document itself, one small speech balloon per card pointing at the passage the card explains. Give every card except the gist a "source": one sentence or phrase copied character for character from the document, at the place the card is about. Order the cards the way the document reads, top to bottom. ${DIAGRAM_STOPS} ${PLAIN_CARDS}`;
 
 /**
  * Asked of a narrated tour and its answers, which the voice reads aloud. The
@@ -189,12 +198,25 @@ export function createDocTour(options: DocTourOptions) {
     documentPath: options.documentPath,
     content,
   });
+  // Mermaid source lines can be shorter than the prose locator's minimum and differ only by arrows.
+  const diagramLines = createMemo(() => {
+    const blocks = options.blocks();
+    return texts().map((text, index) =>
+      blocks[index]?.type === 'code' && blocks[index].html.startsWith('<div class="mermaid-block"')
+        ? new Set(text.split('\n').map((line) => line.trim()))
+        : undefined,
+    );
+  });
   const locate = createMemo(() => {
+    const diagrams = diagramLines();
     const rendered = quoteLocator(texts());
     // Words the rendered text lacks, such as an image's alt text, still name a block.
     const raw = quoteLocator(options.blocks().map((block) => block.raw));
     return (quote: string | undefined, fromBlock = 0): Passage | null => {
       if (!quote) return null;
+      const line = quote.trim();
+      const diagram = diagrams.findIndex((lines, index) => index >= fromBlock && lines?.has(line));
+      if (diagram >= 0) return { block: diagram, span: null };
       const span = rendered(quote, fromBlock);
       if (span) return { block: span.start.block, span };
       const inSource = raw(quote, fromBlock);
@@ -229,7 +251,14 @@ export function createDocTour(options: DocTourOptions) {
   /** The passage a card quotes: a stop's, or wherever an answer's words are found. */
   function passageOf(node: TourNode): Passage | null {
     const stop = stops().find((candidate) => candidate.node.id === node.id);
-    return stop ? stop.passage : locate()(node.card.source);
+    if (stop) return stop.passage;
+    if (node.question === WALK_DIAGRAM_QUESTION) {
+      const parent = nodeTrail(controller.tree(), node.id).at(-2);
+      const diagram = parent && shownOn(parent);
+      const line = node.card.source?.trim();
+      return diagram && line && diagramLines()[diagram.block]?.has(line) ? diagram : null;
+    }
+    return locate()(node.card.source);
   }
 
   /**
@@ -456,6 +485,20 @@ export function createDocTour(options: DocTourOptions) {
     goTo,
     passageOf,
     headingOf,
+    onDiagram: () => {
+      const passage = target();
+      return passage !== null && diagramLines()[passage.block] !== undefined;
+    },
+    /** Asks for a walk through the diagram the card on screen points at. */
+    walkDiagram: () => {
+      const passage = target();
+      const block = passage && options.blocks()[passage.block];
+      if (!block) return;
+      return controller.ask(WALK_DIAGRAM_QUESTION, {
+        context: htmlText(block.html),
+        contextNote: 'the Mermaid source of the diagram the reader selected',
+      });
+    },
     pick,
     pickBlock,
     clearPick: () => setPick(null),
