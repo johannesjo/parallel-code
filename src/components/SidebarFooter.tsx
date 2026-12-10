@@ -15,9 +15,11 @@ import { theme } from '../lib/theme';
 import { alt, mod } from '../lib/platform';
 import { ContributeDialog } from './ContributeDialog';
 import { FeatureHint } from './FeatureHint';
+import { MoreMenu, type MoreMenuItem } from './chat/MoreMenu';
 import {
   GitPullRequestIcon,
   IdeaIcon,
+  KebabIcon,
   KeyboardIcon,
   OrbitIcon,
   PhoneIcon,
@@ -53,6 +55,54 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
 
   onCleanup(() => stopMCPStatusPolling());
 
+  const menuItems = (): MoreMenuItem[] => [
+    {
+      label: 'Phone access',
+      icon: <PhoneIcon size={14} />,
+      title: phoneConnected()
+        ? 'Phone connected: manage remote access'
+        : 'Connect a phone for remote access',
+      run: () => props.onConnectPhone(),
+    },
+    {
+      label: 'Arena',
+      icon: <ScrambleIcon size={14} />,
+      title: 'Arena: run two agents on the same prompt and compare',
+      run: () => toggleArena(true),
+    },
+    {
+      label: 'Visualizations',
+      icon: <OrbitIcon size={14} />,
+      title:
+        'Visualizations: watch your agents’ work as a live map, or build your own view. Shift-click opens it without running the page.',
+      // Shift is the way back in when a page closes the view as soon as it runs.
+      run: (event) => (event?.shiftKey ? openVisualizationsStopped() : toggleVisualizations(true)),
+    },
+    {
+      label: 'Thinking',
+      icon: <IdeaIcon size={14} />,
+      title: `Thinking tours: write an idea out card by card (${mod}+Shift+K for a new one)`,
+      run: () => openThinkingSpace('list'),
+    },
+    {
+      label: 'Contribute',
+      icon: <GitPullRequestIcon size={14} />,
+      title: 'Contribute to Parallel Code: pick an upstream issue and work on it as a task',
+      run: () => setShowContribute(true),
+    },
+    ...(store.showSidebarTips
+      ? [
+          {
+            label: 'Shortcuts',
+            icon: <KeyboardIcon size={14} />,
+            title: `Keyboard shortcuts (${mod}+/). Switch panels with ${alt}+Arrows.`,
+            hint: `${mod} /`,
+            run: () => toggleHelpDialog(true),
+          },
+        ]
+      : []),
+  ];
+
   const mcpOk = () => store.mcpStatus.running;
   let mergedStat: HTMLDivElement | undefined;
 
@@ -73,83 +123,23 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
         </div>
       </Show>
 
-      <div class="sidebar-footer-tools">
+      <div class="sidebar-footer-header">
         <h2 class="sidebar-footer-heading">Workspace</h2>
-        <div class="sidebar-footer-actions">
-          <button
-            onClick={() => props.onConnectPhone()}
-            title={
-              phoneConnected()
-                ? 'Phone connected: manage remote access'
-                : 'Connect a phone for remote access'
-            }
-            type="button"
-            class="sidebar-footer-action"
-            aria-label={
-              phoneConnected() ? 'Phone connected: manage remote access' : 'Connect phone'
-            }
-          >
-            <PhoneIcon size={14} />
-            <span>Phone access</span>
-            <Show when={phoneConnected()}>
-              <span class="sidebar-footer-connected-dot" aria-hidden="true" />
-            </Show>
-          </button>
-          <button
-            onClick={() => toggleArena(true)}
-            title="Arena: run two agents on the same prompt and compare"
-            type="button"
-            class="sidebar-footer-action"
-          >
-            <ScrambleIcon size={14} />
-            Arena
-          </button>
-          <button
-            // Shift is the way back in when a page closes the view as soon as it runs.
-            onClick={(event) =>
-              event.shiftKey ? openVisualizationsStopped() : toggleVisualizations(true)
-            }
-            title="Visualizations: watch your agents’ work as a live map, or build your own view. Shift-click opens it without running the page."
-            type="button"
-            class="sidebar-footer-action"
-          >
-            <OrbitIcon size={14} />
-            Visualizations
-          </button>
-          <button
-            onClick={() => openThinkingSpace('list')}
-            title={`Thinking tours: write an idea out card by card (${mod}+Shift+K for a new one)`}
-            type="button"
-            class="sidebar-footer-action"
-          >
-            <IdeaIcon size={14} />
-            Thinking
-          </button>
-          <button
-            onClick={() => setShowContribute(true)}
-            title="Contribute to Parallel Code: pick an upstream issue and work on it as a task"
-            type="button"
-            class="sidebar-footer-action"
-          >
-            <GitPullRequestIcon size={14} />
-            Contribute
-          </button>
-
-          <Show when={store.showSidebarTips}>
-            <button
-              type="button"
-              class="sidebar-footer-action sidebar-footer-shortcuts"
-              onClick={() => toggleHelpDialog(true)}
-              title={`Keyboard shortcuts (${mod}+/). Switch panels with ${alt}+Arrows.`}
-            >
-              <span class="sidebar-footer-action-label">
-                <KeyboardIcon size={14} />
-                Shortcuts
-              </span>
-              <kbd>{mod} /</kbd>
-            </button>
-          </Show>
-        </div>
+        <Show when={phoneConnected()}>
+          <span
+            class="sidebar-footer-connected-dot"
+            role="img"
+            aria-label="Phone connected"
+            title="Phone connected"
+          />
+        </Show>
+        <MoreMenu
+          items={menuItems()}
+          label="Workspace actions"
+          icon={<KebabIcon size={14} />}
+          iconOnly
+          class="sidebar-footer-menu"
+        />
       </div>
 
       <Show when={store.showSidebarProgress && mergedTasksToday() > 0}>

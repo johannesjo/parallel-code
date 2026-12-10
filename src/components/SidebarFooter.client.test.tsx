@@ -23,6 +23,7 @@ beforeEach(() => {
   setStore('seenFeatureHints', []);
   setStore('showSidebarProgress', true);
   setStore('completedTaskDate', getLocalDateKey());
+  setStore('remoteAccess', { enabled: false, connectedClients: 0 });
 });
 
 afterEach(() => {
@@ -48,6 +49,13 @@ const starTip = () =>
   );
 const button = (label: string) =>
   [...document.querySelectorAll('button')].find((b) => b.textContent === label);
+/** The workspace's tools sit in a menu beside the heading. */
+const menuItem = (label: string) => {
+  document.querySelector<HTMLButtonElement>('[aria-label="Workspace actions"]')?.click();
+  return [...document.querySelectorAll('[role="menuitem"]')].find((b) =>
+    b.textContent?.startsWith(label),
+  );
+};
 
 describe('SidebarFooter star request', () => {
   it('waits for the third merge of the day', () => {
@@ -79,7 +87,7 @@ describe('SidebarFooter star request', () => {
 describe('SidebarFooter visualizations entry', () => {
   const open = (shiftKey: boolean) => {
     mountWithMergesToday(0);
-    button('Visualizations')?.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey }));
+    menuItem('Visualizations')?.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey }));
   };
 
   it('opens the view with its page running', () => {
@@ -97,12 +105,55 @@ describe('SidebarFooter visualizations entry', () => {
   });
 });
 
+describe('SidebarFooter workspace menu', () => {
+  const labels = () =>
+    [...document.querySelectorAll('[role="menuitem"]')].map(
+      (item) => item.querySelector('.chat-menu-label')?.textContent,
+    );
+
+  it('keeps the tools in a menu, not in the sidebar', () => {
+    setStore('showSidebarTips', true);
+    mountWithMergesToday(0);
+    expect(button('Arena')).toBeUndefined();
+
+    menuItem('Arena');
+    expect(labels()).toEqual([
+      'Phone access',
+      'Arena',
+      'Visualizations',
+      'Thinking',
+      'Contribute',
+      'Shortcuts',
+    ]);
+  });
+
+  it('leaves Shortcuts out without sidebar tips', () => {
+    setStore('showSidebarTips', false);
+    mountWithMergesToday(0);
+    menuItem('Arena');
+    expect(labels()).not.toContain('Shortcuts');
+  });
+
+  it('opens phone access from the menu and shows a connected phone beside the heading', () => {
+    const onConnectPhone = vi.fn();
+    setStore('remoteAccess', { enabled: true, connectedClients: 1 });
+    setStore('completedTaskCount', 0);
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(render(() => <SidebarFooter onConnectPhone={onConnectPhone} />, host));
+
+    expect(document.querySelector('[aria-label="Phone connected"]')).not.toBeNull();
+    (menuItem('Phone access') as HTMLElement | undefined)?.click();
+    expect(onConnectPhone).toHaveBeenCalledOnce();
+  });
+});
+
 describe('SidebarFooter contribute entry', () => {
   it('opens the contribute dialog, with or without sidebar tips', () => {
     setStore('showSidebarTips', false);
     mountWithMergesToday(0);
 
-    button('Contribute')?.click();
+    (menuItem('Contribute') as HTMLElement | undefined)?.click();
 
     expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(
       'Contribute to Parallel Code',
