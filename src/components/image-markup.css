@@ -1,0 +1,121 @@
+/* Image viewer markup: tools in the viewer's bar, and the image drawn with its
+   marks on a canvas at its own size, scaled down to fit like the plain view. */
+.markup-slot,
+.markup-slot > div {
+  display: flex;
+  min-width: 0;
+}
+
+.markup-slot > div,
+.markup-toolbar {
+  flex: 1;
+}
+
+.markup-toolbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  padding-left: 10px;
+}
+
+.markup-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.markup-tool {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.markup-tool:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.markup-tool:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.markup-tool[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+  color: var(--fg);
+}
+
+/* Fixed width, so "Copied" replacing the label moves nothing. */
+.markup-copy {
+  min-width: 92px;
+}
+
+.markup-copy[data-copied] {
+  color: var(--success);
+}
+
+.markup-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 2px solid var(--bg);
+  border-radius: var(--radius-pill);
+  outline: 1px solid var(--border);
+  cursor: pointer;
+}
+
+.markup-swatch[aria-pressed='true'] {
+  outline: 2px solid var(--fg);
+}
+
+/* The resting outline above would otherwise hide the app's focus ring. */
+.markup-swatch:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.markup-error {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--error);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.markup-stage {
+  position: relative;
+  cursor: crosshair;
+}
+
+.markup-stage[data-tool='text'] {
+  cursor: text;
+}
+
+.markup-stage canvas {
+  max-width: 100%;
+  max-height: 100%;
+  user-select: none;
+}
+
+/* Typed text sits where it will be drawn, at the size it will have. */
+.markup-text {
+  position: absolute;
+  min-width: 2ch;
+  padding: 0;
+  border: 1px dashed currentColor;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  font-family: sans-serif;
+  font-weight: 600;
+  line-height: 1;
+}

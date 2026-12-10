@@ -1,11 +1,14 @@
-import { Match, Switch, createSignal } from 'solid-js';
+import { Match, Show, Switch, batch, createEffect, createSignal, onCleanup } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
+import type { MarkupShape } from '../lib/image-markup';
 import { errMessage } from '../lib/log';
+import { mod } from '../lib/platform';
 import { Dialog } from './Dialog';
 import { openWithDefaultApp } from './file-link-menu';
 import { IconButton } from './IconButton';
+import { ImageMarkup } from './ImageMarkup';
 import { ExternalLinkIcon } from './icons';
 import {
   ZoomControls,
@@ -33,12 +36,21 @@ type Shown =
 /** Owns the viewer's state, so any link in the task can open an image in it. */
 export function createImageViewer(): ImageViewer {
   const [shown, setShown] = createSignal<Shown>();
+  const [marking, setMarking] = createSignal(false);
+  // The drawing belongs to the image shown: another image or closing drops it.
+  const [shapes, setShapes] = createSignal<MarkupShape[]>([]);
   const zoom = createZoomPan();
   let request = 0;
+  const clearMarkup = () =>
+    batch(() => {
+      setMarking(false);
+      setShapes([]);
+    });
 
   function show(filePath: string) {
     const current = ++request;
     zoom.reset();
+    clearMarkup();
     // Open at once; a large image would otherwise make the click feel ignored.
     setShown({ status: 'loading', filePath });
     invoke<string>(IPC.ReadImageFile, { filePath })
@@ -57,9 +69,20 @@ export function createImageViewer(): ImageViewer {
 
   const close = () => {
     request++;
+    clearMarkup();
     setShown(undefined);
   };
-  createViewerKeys(() => shown()?.status === 'ready', zoomKeys(zoom), zoom.element);
+  // Markup takes the keys itself; + − 0 would zoom a view it hides.
+  createViewerKeys(() => shown()?.status === 'ready' && !marking(), zoomKeys(zoom), zoom.element);
+  // A held Escape leaves markup on its first press; its repeats must not then close the drawing away.
+  createEffect(() => {
+    if (!shapes().length) return;
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && event.repeat) event.preventDefault();
+    };
+    document.addEventListener('keydown', handler, true);
+    onCleanup(() => document.removeEventListener('keydown', handler, true));
+  });
 
   return {
     show,
@@ -71,25 +94,57 @@ export function createImageViewer(): ImageViewer {
         // A lightbox over everything (--z-top), popovers and dialogs it opened from included.
         zIndex={3000}
         width="96vw"
+        // A stroke that slips onto the backdrop must not throw the drawing away.
+        closeOnBackdrop={shapes().length === 0}
         panelStyle={{ height: '92vh', 'max-height': '92vh', padding: '12px', gap: '8px' }}
       >
-        <ImageViewerBody shown={shown()} zoom={zoom} />
+        <ImageViewerBody
+          shown={shown()}
+          zoom={zoom}
+          markup={{ marking: marking(), shapes: shapes(), setMarking, setShapes }}
+        />
       </Dialog>
     ),
   };
 }
 
-function ImageViewerBody(props: { shown: Shown | undefined; zoom: ZoomPan }) {
+interface MarkupState {
+  marking: boolean;
+  shapes: MarkupShape[];
+  setMarking: (marking: boolean) => void;
+  setShapes: (shapes: MarkupShape[]) => void;
+}
+
+function ImageViewerBody(props: { shown: Shown | undefined; zoom: ZoomPan; markup: MarkupState }) {
+  const ready = () => (props.shown?.status === 'ready' ? props.shown : undefined);
   const filePath = () => props.shown?.filePath ?? '';
   const fileName = () => filePath().split(/[\\/]/).pop() ?? filePath();
+  // Markup puts its tools in this bar, so the image keeps its size and place.
+  const [toolbarSlot, setToolbarSlot] = createSignal<HTMLElement>();
+  let markUpButton: HTMLButtonElement | undefined;
   return (
     <>
       <div class="screen-viewer-bar">
         <span class="screen-viewer-title" title={filePath()}>
           {fileName()}
         </span>
-        <span class="screen-viewer-spacer" />
-        <ZoomControls zoom={props.zoom} />
+        <span class="screen-viewer-spacer markup-slot" ref={setToolbarSlot} />
+        <Show when={!props.markup.marking}>
+          <ZoomControls zoom={props.zoom} />
+        </Show>
+        {/* Right of the zoom controls, so hiding them does not move it from under the cursor. */}
+        <Show when={ready()}>
+          <button
+            ref={markUpButton}
+            type="button"
+            class="markup-tool"
+            title="Draw arrows, boxes and text on the image"
+            aria-pressed={props.markup.marking}
+            onClick={() => props.markup.setMarking(!props.markup.marking)}
+          >
+            Mark up
+          </button>
+        </Show>
         <IconButton
           icon={<ExternalLinkIcon />}
           title="Open in the system viewer"
@@ -97,8 +152,24 @@ function ImageViewerBody(props: { shown: Shown | undefined; zoom: ZoomPan }) {
         />
       </div>
       <Switch>
-        <Match when={props.shown?.status === 'ready' && props.shown}>
-          {(ready) => <ZoomStage zoom={props.zoom} src={ready().dataUrl} alt={fileName()} />}
+        <Match when={props.markup.marking && ready()}>
+          {(image) => (
+            <ImageMarkup
+              src={image().dataUrl}
+              alt={fileName()}
+              shapes={props.markup.shapes}
+              toolbarSlot={toolbarSlot()}
+              onShapes={props.markup.setShapes}
+              onExit={() => {
+                props.markup.setMarking(false);
+                // The focused tool just unmounted; keep keyboard users in the viewer.
+                markUpButton?.focus();
+              }}
+            />
+          )}
+        </Match>
+        <Match when={ready()}>
+          {(image) => <ZoomStage zoom={props.zoom} src={image().dataUrl} alt={fileName()} />}
         </Match>
         <Match when={props.shown?.status === 'error' && props.shown}>
           {(failed) => (
@@ -112,7 +183,9 @@ function ImageViewerBody(props: { shown: Shown | undefined; zoom: ZoomPan }) {
         </Match>
       </Switch>
       <p class="screen-viewer-hint">
-        scroll or + − to zoom · drag to pan · double-click or 0 to fit
+        {props.markup.marking
+          ? `drag to draw · with Text, click and type · ${mod}+Z to undo · Esc to stop marking up`
+          : 'scroll or + − to zoom · drag to pan · double-click or 0 to fit'}
       </p>
     </>
   );
