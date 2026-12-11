@@ -30,6 +30,8 @@ vi.mock('fs', async () => {
     default: {
       ...actual,
       mkdirSync: mockMkdirSync,
+      // The fake /worktree is a repository: its common git dir exists.
+      statSync: () => ({ isDirectory: () => true }),
       readFileSync: mockReadFileSync,
       appendFileSync: mockAppendFileSync,
       promises: actual.promises,
