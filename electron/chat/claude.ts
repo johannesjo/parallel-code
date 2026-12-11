@@ -36,6 +36,7 @@ import {
 } from '../agent-hooks/project-chat-guard.js';
 import { chatSettingSources, launchPermissionMode, settingsDefaultMode } from './settings-mode.js';
 import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
+import { isServerCommand } from '../agent-hooks/server-command.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 import { sdkExtraArgs, skippedFlagsNote } from './extra-args.js';
@@ -49,6 +50,40 @@ const record = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 const string = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+/** Background work the lead waits on, as the terminal's hook gate counts it. Other
+ *  types, such as cloud sessions, run until stopped or outlive the turn. */
+const HELD_TASK_TYPES: ReadonlySet<string> = new Set([
+  'local_agent',
+  'local_workflow',
+  'local_bash',
+  'mcp_task',
+]);
+
+/** How many listed background tasks keep the task busy: not the watchers Claude
+ *  marks ambient, nor commands that look like servers, which never end on their own. */
+function heldBackgroundTasks(tasks: readonly unknown[], servers: ReadonlySet<string>): number {
+  return tasks.filter((value) => {
+    const task = record(value);
+    return (
+      task.ambient !== true &&
+      HELD_TASK_TYPES.has(string(task.task_type)) &&
+      !servers.has(string(task.task_id))
+    );
+  }).length;
+}
+
+/** Ids of the Bash calls in a message that start servers, which never end on their own. */
+function serverCalls(message: Record<string, unknown>): string[] {
+  const content = record(message.message).content;
+  return (Array.isArray(content) ? content : []).flatMap((value) => {
+    const block = record(value);
+    const command = string(record(block.input).command);
+    return block.type === 'tool_use' && block.name === 'Bash' && isServerCommand(command)
+      ? [string(block.id)]
+      : [];
+  });
+}
 
 /** The CLI's slash commands and skills, as listed at startup and after each change. */
 function chatCommands(value: unknown): ChatCommand[] {
@@ -154,6 +189,12 @@ export class ClaudeChat implements AgentChat {
   private streamed = new Set<string>();
   /** The item each complete text block landed on, so a repeat lands there too. */
   private shownText = new Map<string, string>();
+  /** Claude's latest list of live background tasks; it replaces the list on every change. */
+  private backgroundList: readonly unknown[] = [];
+  /** Bash calls, the lead's or a sub-agent's, that start servers. */
+  private serverCallIds = new Set<string>();
+  /** Background tasks started as server commands, known by the call that started them. */
+  private serverTasks = new Set<string>();
   private publishTimer?: ReturnType<typeof setTimeout>;
   /** Items changed since the last state sent; a streaming tick sends only these. */
   private changedItems = new Set<string>();
@@ -660,9 +701,18 @@ export class ClaudeChat implements AgentChat {
     });
     pending.resolve();
   }
+  /** Recounts the background tasks that keep the task busy; true when the count changed. */
+  private countBackgroundTasks(): boolean {
+    const held = heldBackgroundTasks(this.backgroundList, this.serverTasks) || undefined;
+    if (held === this.state.backgroundTasks) return false;
+    this.state.backgroundTasks = held;
+    return true;
+  }
   private fail(message: string): void {
     if (this.isClosed()) return;
     this.state.status = 'closed';
+    // Background tasks end with the CLI process.
+    this.state.backgroundTasks = undefined;
     this.state.error = message;
     this.pendingSend?.reject(new Error(message));
     this.pendingSend = undefined;
@@ -833,7 +883,23 @@ export class ClaudeChat implements AgentChat {
   /** `live` is false while replaying history, which the caller publishes once. */
   private receive(value: unknown, live = true): void {
     const message = record(value);
+    // A sub-agent's server runs on after it, so its call is noted before its message is dropped.
+    if (live && message.type === 'assistant')
+      serverCalls(message).forEach((id) => this.serverCallIds.add(id));
     if (message.parent_tool_use_id) return; // Subagents are represented by their parent tool activity.
+    // A background task that ends makes Claude start a turn nobody sent. Only a
+    // message's start counts, so stray output between turns cannot hold Send disabled.
+    if (
+      live &&
+      this.state.status === 'ready' &&
+      message.type === 'stream_event' &&
+      record(message.event).type === 'message_start'
+    ) {
+      this.state.status = 'working';
+      this.state.startedAt = Date.now();
+      this.state.interrupted = false;
+      this.state.error = undefined;
+    }
     if (message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status')) {
       if (message.subtype === 'init') this.state.model = string(message.model) || this.state.model;
       // What the CLI resolved, which is not always what the settings asked for.
@@ -845,6 +911,15 @@ export class ClaudeChat implements AgentChat {
     } else if (message.type === 'system' && message.subtype === 'commands_changed') {
       // Skills found mid-session, e.g. in a subdirectory the agent moved into.
       this.state.commands = chatCommands(message.commands);
+    } else if (message.type === 'system' && message.subtype === 'task_started') {
+      // The list names no command, so a server is known by the call that started it.
+      if (!this.serverCallIds.has(string(message.tool_use_id))) return;
+      this.serverTasks.add(string(message.task_id));
+      if (!this.countBackgroundTasks()) return;
+    } else if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
+      this.backgroundList = Array.isArray(message.tasks) ? message.tasks : [];
+      // Each publish sends the whole conversation, so only a changed count is worth one.
+      if (!this.countBackgroundTasks()) return;
     } else if (message.type === 'stream_event') {
       this.acceptSend();
       const event = record(message.event);

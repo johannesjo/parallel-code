@@ -104,6 +104,9 @@ export interface AgentChatState {
   commands?: ChatCommand[];
   threadId?: string;
   status: 'starting' | 'ready' | 'working' | 'closed';
+  /** Background sub-agents and commands still running, which keep the task busy
+   *  after the turn ends; absent when none. Servers and watchers do not count. */
+  backgroundTasks?: number;
   items: ChatItem[];
   requests: ChatRequest[];
   error?: string;

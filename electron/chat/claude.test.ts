@@ -1251,6 +1251,116 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.status).toBe('ready');
   });
 
+  it('counts background sub-agents and commands that outlive the turn, but not servers or watchers', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.emit({
+      type: 'assistant',
+      uuid: 'a',
+      message: {
+        id: 'm',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'server-call',
+            name: 'Bash',
+            input: { command: 'npm run dev', run_in_background: true },
+          },
+        ],
+      },
+    });
+    await h.emit({
+      type: 'system',
+      subtype: 'task_started',
+      task_id: 'server',
+      tool_use_id: 'server-call',
+      task_type: 'local_bash',
+      description: 'Start the dev server',
+    });
+    const task = (task_id: string, task_type: string, extra = {}) => ({
+      task_id,
+      task_type,
+      description: task_id,
+      ...extra,
+    });
+    await h.emit({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [
+        task('reviewer', 'local_agent'),
+        task('tests', 'local_bash'),
+        task('server', 'local_bash'),
+        task('watcher', 'local_bash', { ambient: true }),
+      ],
+    });
+    await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    expect(h.chat.state).toMatchObject({ status: 'ready', backgroundTasks: 2 });
+    await h.emit({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [task('server', 'local_bash'), task('watcher', 'local_bash', { ambient: true })],
+    });
+    expect(h.chat.state.backgroundTasks).toBeUndefined();
+  });
+
+  it('leaves out a server a sub-agent started, even when Claude lists it before its start', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.emit({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [{ task_id: 'server', task_type: 'local_bash', description: 'Dev server' }],
+    });
+    expect(h.chat.state.backgroundTasks).toBe(1);
+    await h.emit({
+      type: 'assistant',
+      parent_tool_use_id: 'agent-call',
+      uuid: 'child',
+      message: {
+        id: 'child-message',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'child-server-call',
+            name: 'Bash',
+            input: { command: 'npm run dev', run_in_background: true },
+          },
+        ],
+      },
+    });
+    await h.emit({
+      type: 'system',
+      subtype: 'task_started',
+      task_id: 'server',
+      tool_use_id: 'child-server-call',
+      task_type: 'local_bash',
+      description: 'Dev server',
+    });
+    expect(h.chat.state.backgroundTasks).toBeUndefined();
+  });
+
+  it('shows a turn Claude starts on its own, such as after a background task ends, as working', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.chat.interrupt();
+    await h.emit({ type: 'result', subtype: 'error_during_execution', is_error: true });
+    expect(h.chat.state).toMatchObject({ status: 'ready', interrupted: true });
+    const sentAt = h.chat.state.startedAt ?? 0;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'follow-up' } },
+    });
+    // The new turn times from its own start, and its failure is not taken for the old stop.
+    expect(h.chat.state).toMatchObject({ status: 'working', interrupted: false });
+    expect(h.chat.state.startedAt).toBeGreaterThan(sentAt);
+    await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    expect(h.chat.state.status).toBe('ready');
+  });
+
   it('shows no error when the interrupted turn ends with the CLI diagnostic', async () => {
     const h = harness();
     await h.chat.start();

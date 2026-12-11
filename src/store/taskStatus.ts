@@ -1302,8 +1302,11 @@ export function isAgentHookWorking(agentId: string): boolean {
  *  agent redrawing its prompt, not work, and must not hold the task busy. */
 function isAgentWorking(agentId: string, active: ReadonlySet<string>): boolean {
   const agent = store.agents[agentId];
-  if (agent && isAgentChat(store.tasks[agent.taskId], agentId))
-    return agent.chatState?.status === 'working' || agent.chatState?.status === 'starting';
+  if (agent && isAgentChat(store.tasks[agent.taskId], agentId)) {
+    const chat = agent.chatState;
+    // Background work holds the task busy after the turn, as the hook gate does for a terminal.
+    return chat?.status === 'working' || chat?.status === 'starting' || !!chat?.backgroundTasks;
+  }
   const hook = getAgentHookStatus(agentId);
   return hook ? isHookWorking(agentId, hook, active) : active.has(agentId);
 }
