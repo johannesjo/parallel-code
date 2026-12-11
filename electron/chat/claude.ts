@@ -884,7 +884,8 @@ export class ClaudeChat implements AgentChat {
   /** `live` is false while replaying history, which the caller publishes once. */
   private receive(value: unknown, live = true): void {
     const message = record(value);
-    // A sub-agent's server runs on after it, so its call is noted before its message is dropped.
+    // Claude stops a sub-agent's shells when it ends; noting its calls before its message
+    // is dropped keeps a server that outlives it anyway from holding the task busy.
     if (live && message.type === 'assistant')
       openEndedCalls(message).forEach((id) => this.openEndedCallIds.add(id));
     if (message.parent_tool_use_id) return; // Subagents are represented by their parent tool activity.
