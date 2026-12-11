@@ -74,27 +74,30 @@ describe('ensureNodeModulesEntryLinks', () => {
     expect(path.isAbsolute(fs.readlinkSync(path.join(target, 'pkg')))).toBe(false);
   });
 
-  it("links package-manager metadata, but not npm's hidden lockfile or tool caches", () => {
-    const source = makeSource({
-      '.bin/vitest': '#!/bin/sh\n',
+  it('links no dot-entry but .bin: package-manager state and tool caches stay out', () => {
+    const dotEntries = {
       '.package-lock.json': '{}\n',
       '.pnpm/pkg@1.0.0/node_modules/pkg/index.js': 'x\n',
+      '.modules.yaml': 'layoutVersion: 5\n',
+      '.yarn-integrity': '{}\n',
+      '.yarn-state.yml': '__metadata:\n',
       '.vite': null,
       '.vite-temp': null,
       '.cache': null,
-    });
+    };
+    const source = makeSource({ '.bin/vitest': '#!/bin/sh\n', ...dotEntries });
     const target = makeTarget();
 
     ensureNodeModulesEntryLinks(source, target);
 
     expect(fs.lstatSync(path.join(target, '.bin')).isDirectory()).toBe(true);
     expect(fs.lstatSync(path.join(target, '.bin', 'vitest')).isSymbolicLink()).toBe(true);
-    // npm rewrites its hidden lockfile in place — through a link, in the main checkout.
-    expect(fs.existsSync(path.join(target, '.package-lock.json'))).toBe(false);
-    expect(fs.lstatSync(path.join(target, '.pnpm')).isSymbolicLink()).toBe(true);
-    expect(fs.existsSync(path.join(target, '.vite'))).toBe(false);
-    expect(fs.existsSync(path.join(target, '.vite-temp'))).toBe(false);
-    expect(fs.existsSync(path.join(target, '.cache'))).toBe(false);
+    // Package managers rewrite their state in place and pnpm installs into
+    // `.pnpm` — through a link, all of it lands in the main checkout.
+    const linked = Object.keys(dotEntries)
+      .map((name) => name.split('/')[0])
+      .filter((name) => fs.existsSync(path.join(target, name)));
+    expect(linked).toEqual([]);
   });
 
   it('replaces a legacy whole-dir symlink with per-entry links', () => {
@@ -179,15 +182,17 @@ describe('ensureNodeModulesEntryLinks', () => {
     expect(after.ino).toBe(before.ino);
   });
 
-  it('migrates whole-directory links to a scope, .bin and the hidden lockfile', () => {
+  it('migrates whole-directory links to a scope, .bin and package-manager state', () => {
+    const state = ['.package-lock.json', '.modules.yaml', '.yarn-integrity', '.yarn-state.yml'];
     const source = makeSource({
       '@scope/pkg/index.js': 'x\n',
       '.bin/tool': '#!/bin/sh\n',
-      '.package-lock.json': '{}\n',
+      '.pnpm/pkg@1.0.0/node_modules/pkg/index.js': 'x\n',
+      ...Object.fromEntries(state.map((name) => [name, '{}\n'])),
     });
     const target = makeTarget();
     fs.mkdirSync(target);
-    for (const name of ['@scope', '.bin', '.package-lock.json']) {
+    for (const name of ['@scope', '.bin', '.pnpm', ...state]) {
       fs.symlinkSync(path.relative(target, path.join(source, name)), path.join(target, name));
     }
 
@@ -197,7 +202,10 @@ describe('ensureNodeModulesEntryLinks', () => {
     expect(fs.lstatSync(path.join(target, '@scope', 'pkg')).isSymbolicLink()).toBe(true);
     expect(fs.lstatSync(path.join(target, '.bin')).isDirectory()).toBe(true);
     expect(fs.lstatSync(path.join(target, '.bin', 'tool')).isSymbolicLink()).toBe(true);
-    expect(fs.existsSync(path.join(target, '.package-lock.json'))).toBe(false);
+    for (const name of ['.pnpm', ...state]) {
+      expect(fs.existsSync(path.join(target, name)), name).toBe(false);
+    }
+    expect(fs.existsSync(path.join(source, '.pnpm', 'pkg@1.0.0'))).toBe(true);
   });
 
   it('fills a scope directory an interrupted npm install left behind', () => {

@@ -12,33 +12,31 @@ import path from 'path';
  * checkout, while root-level cache dirs are created as real, writable,
  * per-worktree directories.
  *
- * Only single packages and files npm never writes through are linked. npm
- * resolves paths through a linked directory, so `npm install` in a worktree
- * whose `@scope` or `.bin` was a link renamed and emptied the main checkout's
- * packages and wrote bins into it. Those directories are real here and link
- * their children instead; npm then only renames or removes the links
- * themselves, turning the worktree into a private install.
+ * Only single packages are linked, never a directory or file a package
+ * manager writes into. Package managers resolve paths through a linked
+ * directory, so `npm install` in a worktree whose `@scope` or `.bin` was a
+ * link renamed and emptied the main checkout's packages and wrote bins into
+ * it. Those directories are real here and link their children instead; npm
+ * then only renames or removes the links themselves, turning the worktree
+ * into a private install.
  */
 
 /**
- * Dot-entries that are package-manager metadata and must be linked for the
- * tree to resolve (pnpm's store and state, yarn's install state). Every other
- * dot-entry is treated as a tool cache (`.vite`, `.vite-temp`, `.cache`, …) and
- * deliberately not linked, so tools create their own writable per-worktree
- * cache instead of writing through a link into the main checkout. An unlisted
- * metadata file only costs a cold cache, never a failure. npm's hidden
- * lockfile (`.package-lock.json`) is one: npm rewrites it in place, which
- * through a link overwrote the main checkout's copy.
+ * Dot-entries are never linked (`.bin` is a container, handled separately).
+ * Tool caches (`.vite`, `.vite-temp`, `.cache`, …) then get their own writable
+ * per-worktree copy. Package-manager state is written in place too: npm's
+ * hidden lockfile, pnpm's `.modules.yaml` and its `.pnpm` virtual store, into
+ * which `pnpm add` installs and whose packages' dependency links a lockfile
+ * change re-points, and yarn's install state. Packages still resolve without
+ * it: a worktree link to a top-level pnpm package resolves through the main
+ * checkout's own link into its `.pnpm`. Missing state only means the package
+ * manager makes a private install in the worktree (shown for npm and pnpm by
+ * real-install tests; yarn is not tested). One cost: bin shims written by
+ * `pnpm add` point into `.pnpm` and fail in the worktree until it installs;
+ * a full `pnpm install` writes shims that go through the top-level links.
  */
-const NODE_MODULES_DOT_ALLOW = new Set([
-  '.pnpm',
-  '.modules.yaml',
-  '.yarn-integrity',
-  '.yarn-state.yml',
-]);
-
 function isLinkableEntry(name: string): boolean {
-  return !name.startsWith('.') || NODE_MODULES_DOT_ALLOW.has(name);
+  return !name.startsWith('.');
 }
 
 /**
@@ -114,10 +112,11 @@ function isEntryLinkInto(source: LinkSource, linkPath: string, name: string): bo
  * `sourceDir`, with scope directories and `.bin` as real directories of
  * per-child symlinks. Migrates legacy links to the whole tree or to a whole
  * scope directory or `.bin`, adds links for entries new in the source, and
- * prunes links left dangling by entries removed from the source. Real
- * (non-symlink) entries in the target — tool caches, worktree-local installs —
- * are never touched. Failures are logged per entry and never thrown; a
- * partially linked tree still resolves for the entries that succeeded.
+ * prunes links left dangling by entries removed from the source or no longer
+ * linked (legacy links to package-manager state). Real (non-symlink) entries
+ * in the target — tool caches, worktree-local installs — are never touched.
+ * Failures are logged per entry and never thrown; a partially linked tree
+ * still resolves for the entries that succeeded.
  *
  * Callers are responsible for only pointing this at a `node_modules` they
  * manage (see `isManagedNodeModules`) — an existing symlink at `targetDir` is
@@ -239,12 +238,12 @@ function syncEntryLinks(sourceDir: string, targetDir: string, wanted: string[]):
 
 /**
  * Remove links for entries that are gone from the source or no longer linked
- * (a legacy `.package-lock.json` link). Only links that provably point into
- * the source are deleted — a foreign symlink the worktree created is kept,
- * dangling or not. Links named after a wanted source entry are never pruned,
- * so a dangling entry *in the source* doesn't churn (and a transient error
- * probing the source can't delete a live link, which an existence check
- * would).
+ * (a legacy link to package-manager state such as `.pnpm`). Only links that
+ * provably point into the source are deleted — a foreign symlink the worktree
+ * created is kept, dangling or not. Links named after a wanted source entry are
+ * never pruned, so a dangling entry *in the source* doesn't churn (and a
+ * transient error probing the source can't delete a live link, which an
+ * existence check would).
  */
 function pruneUnwantedEntryLinks(
   sourceDir: string,
