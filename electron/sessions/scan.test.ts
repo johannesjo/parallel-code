@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
-import { clearSessionCache, listSessionsForCwd } from './scan.js';
+import { clearSessionCache, listSessionsForCwd, readClaudeEntryTimes } from './scan.js';
 import { claudeProjectSlug } from './transcripts.js';
 
 const CWD = '/home/u/www/proj/.worktrees/task/alpha-1111';
@@ -342,5 +342,33 @@ describe('session id validation', () => {
     );
     const [session] = await scan();
     expect(session?.id).toBe(ID_A);
+  });
+});
+
+describe('readClaudeEntryTimes', () => {
+  it("maps each entry's uuid to when it was written, skipping lines it cannot read", async () => {
+    const dir = path.join(claudeRoot, claudeProjectSlug(CWD));
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(
+      path.join(dir, `${ID_A}.jsonl`),
+      jsonl([
+        { type: 'user', uuid: 'u1', timestamp: '2026-12-11T09:30:00.000Z' },
+        { type: 'assistant', uuid: 'a1', timestamp: '2026-12-11T09:31:15.500Z' },
+        { type: 'ai-title', aiTitle: 'No uuid' },
+        { type: 'user', uuid: 'u2', timestamp: 'not a date' },
+      ]) + '{"truncated',
+    );
+    const times = await readClaudeEntryTimes(ID_A, CWD, { claudeRoot });
+    expect([...times]).toEqual([
+      ['u1', Date.UTC(2026, 11, 11, 9, 30)],
+      ['a1', Date.UTC(2026, 11, 11, 9, 31, 15, 500)],
+    ]);
+  });
+
+  it('finds nothing for a missing transcript or an id that is not a session id', async () => {
+    await expect(readClaudeEntryTimes(ID_B, CWD, { claudeRoot })).resolves.toEqual(new Map());
+    await expect(readClaudeEntryTimes('../../etc/passwd', CWD, { claudeRoot })).resolves.toEqual(
+      new Map(),
+    );
   });
 });

@@ -69,6 +69,18 @@ export function claudeProjectSlug(cwd: string): string {
   return `${slug.slice(0, MAX_PROJECT_SLUG)}-${Math.abs(stringHash(cwd)).toString(36)}`;
 }
 
+/** When each entry of a Claude Code transcript was written, by the entry's uuid. */
+export function parseClaudeEntryTimes(entries: readonly unknown[]): Map<string, number> {
+  const times = new Map<string, number>();
+  for (const value of entries) {
+    const entry = asRecord(value);
+    const uuid = asString(entry?.uuid);
+    const at = asEpoch(entry?.timestamp);
+    if (uuid && at !== undefined) times.set(uuid, at);
+  }
+  return times;
+}
+
 /**
  * Build a record from Claude Code transcript entries.
  *

@@ -19,6 +19,7 @@ import { appMessageLabel } from '../../lib/project-chat-app-messages';
 import { CheckIcon, ChevronRightIcon, CopyIcon } from '../icons';
 import { ActivityGroup, CommandOutput, type ActivityActions } from './ActivityGroup';
 import { createChatMarkdown } from './chat-markdown';
+import { messageTime, turnLength } from './chat-time';
 import { createReveal } from './create-reveal';
 
 type TranscriptProps = ActivityActions & {
@@ -86,7 +87,19 @@ function UserMessage(props: { item: ChatItem; sending?: boolean }) {
       classList={{ 'chat-user-sending': props.sending }}
       aria-busy={props.sending}
     >
-      <span class="chat-speaker">{props.sending ? 'You · Sending…' : 'You'}</span>
+      <span class="chat-speaker">
+        {props.sending ? 'You · Sending…' : 'You'}
+        <Show when={!props.sending && props.item.at}>
+          {(at) => (
+            <>
+              {' · '}
+              <time dateTime={new Date(at()).toISOString()} title={new Date(at()).toLocaleString()}>
+                {messageTime(at())}
+              </time>
+            </>
+          )}
+        </Show>
+      </span>
       <div class="chat-user-message">{props.item.text}</div>
       <For each={props.item.images}>
         {(image) => (
@@ -171,6 +184,9 @@ function AssistantMessage(props: { item: ChatItem; streaming: boolean }) {
       <div ref={markdown} class="plan-markdown chat-markdown" innerHTML={html()} />
       <Show when={!props.streaming}>
         <div class="chat-message-actions">
+          <Show when={props.item.tookMs !== undefined}>
+            <span class="chat-took">Worked for {turnLength(props.item.tookMs ?? 0)}</span>
+          </Show>
           <CopyButton text={props.item.text} />
         </div>
       </Show>

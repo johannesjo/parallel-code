@@ -1213,7 +1213,7 @@ textarea.mobile-input {
 .mobile-chat .chat-ui .chat-composer textarea {
   min-height: 44px;
 }
-.mobile-chat .chat-ui .chat-message-actions {
+.mobile-chat .chat-ui .chat-message-actions > .chat-copy {
   opacity: 1;
 }
 /* No hover on touch: a hidden code-block copy button would still take taps. */

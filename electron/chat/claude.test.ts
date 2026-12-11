@@ -14,6 +14,7 @@ import type {
 import { ClaudeChat } from './claude.js';
 import type { ChatStartOptions } from './types.js';
 import type { ChatItem } from '../shared/agent-chat-types.js';
+import { claudeProjectSlug } from '../sessions/transcripts.js';
 
 /** The ask the CLI sends, typed, so a fixture cannot drift from what it really sends. */
 type AskOptions = Parameters<NonNullable<Options['canUseTool']>>[2];
@@ -529,9 +530,16 @@ describe('Claude chat adapter', () => {
     });
     await h.emit(input);
     await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    // Items now carry their times; the timing itself has a test of its own.
     expect(h.chat.state.items).toEqual([
-      { id: input.uuid, kind: 'user', text: 'Fix tests' },
-      { id: 'reply:0', kind: 'assistant', text: 'Hello world' },
+      { id: input.uuid, kind: 'user', text: 'Fix tests', at: expect.any(Number) },
+      {
+        id: 'reply:0',
+        kind: 'assistant',
+        text: 'Hello world',
+        at: expect.any(Number),
+        tookMs: expect.any(Number),
+      },
     ]);
     expect(h.chat.state.status).toBe('ready');
   });
@@ -746,6 +754,7 @@ describe('Claude chat adapter', () => {
         id: 'injected:notification:0',
         kind: 'tool',
         text: 'Agent "Review diagram tour diff" finished',
+        at: expect.any(Number),
         activity: {
           type: 'tool',
           label: 'Agent "Review diagram tour diff" finished',
@@ -1397,6 +1406,62 @@ describe('Claude chat adapter', () => {
     expect(h.options().resume).toBe('saved');
     expect(h.options().sessionId).toBeUndefined();
     expect(h.chat.state.items[0].text).toBe('Earlier answer');
+  });
+
+  it('shows when the user wrote and how long each turn took, live and on resume', async () => {
+    const session = '0f6c3a1e-5b7d-4c2a-9e8f-1a2b3c4d5e6f';
+    const dir = join(settingsDir, 'config', 'projects', claudeProjectSlug('/worktree'));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, `${session}.jsonl`),
+      [
+        { uuid: 'ask', timestamp: '2026-12-11T09:00:00.000Z' },
+        { uuid: 'answer', timestamp: '2026-12-11T09:01:30.000Z' },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join('\n'),
+    );
+    const replayed = (type: 'user' | 'assistant', uuid: string, message: unknown) => ({
+      type,
+      uuid,
+      session_id: session,
+      parent_tool_use_id: null,
+      parent_agent_id: null,
+      message,
+    });
+    const h = harness(
+      [
+        replayed('user', 'ask', { role: 'user', content: 'Earlier question' }),
+        replayed('assistant', 'answer', { id: 'm1', content: [{ type: 'text', text: 'Done' }] }),
+      ],
+      session,
+    );
+    await h.chat.start();
+    expect(h.chat.state.items.map(({ at, tookMs }) => ({ at, tookMs }))).toEqual([
+      { at: Date.UTC(2026, 11, 11, 9), tookMs: undefined },
+      { at: Date.UTC(2026, 11, 11, 9, 1, 30), tookMs: 90_000 },
+    ]);
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 10));
+      await h.send('Now this');
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 10, 2, 5));
+      await h.emit({
+        type: 'assistant',
+        uuid: 'reply-uuid',
+        message: { id: 'reply', content: [{ type: 'text', text: 'All set' }] },
+      });
+      await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(
+      h.chat.state.items.slice(2).map(({ text, at, tookMs }) => ({ text, at, tookMs })),
+    ).toEqual([
+      { text: 'Now this', at: Date.UTC(2026, 11, 11, 10), tookMs: undefined },
+      { text: 'All set', at: Date.UTC(2026, 11, 11, 10, 2, 5), tookMs: 125_000 },
+    ]);
   });
 
   it('publishes a restored history once rather than once per message', async () => {

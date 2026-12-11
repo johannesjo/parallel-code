@@ -6,6 +6,11 @@ export interface ChatItem {
   kind: 'user' | 'assistant' | 'tool' | 'shell';
   text: string;
   images?: ChatImage[];
+  /** When the item appeared, in ms since the epoch. Absent where history does not say. */
+  at?: number;
+  /** On the answer that closes a turn: how long the agent worked since the user's
+   *  last message, in ms. */
+  tookMs?: number;
   activity?: {
     type: 'command' | 'files' | 'tool';
     label: string;

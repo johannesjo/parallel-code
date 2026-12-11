@@ -4,6 +4,7 @@ import { lastPrintedPrUrl } from '../shared/printed-pr-url.js';
 import { readContextUsage } from '../shared/agent-chat-types.js';
 import { unifiedDiff, wholeFileDiff } from '../shared/chat-diffs.js';
 import { elicitationResult, readElicitation } from './codex-elicitation.js';
+import { markTurnTook } from '../shared/chat-turn-time.js';
 import type {
   ChatDiff,
   ChatItem,
@@ -18,6 +19,9 @@ type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as RecordValue) : {};
 const string = (value: unknown): string => (typeof value === 'string' ? value : '');
+/** Codex times are whole seconds since the epoch; chat items count milliseconds. */
+const seconds = (value: unknown): number | undefined =>
+  typeof value === 'number' && value > 0 ? value * 1000 : undefined;
 
 /** Codex sends a whole file for an add or delete and a unified diff for an update. */
 function changeDiff(value: unknown): ChatDiff | undefined {
@@ -251,12 +255,14 @@ export class CodexChat {
     if (this.stopped) throw new Error('Codex chat stopped while connecting.');
     this.state.threadId = string(thread.id);
     if (!this.state.threadId) throw new Error('Codex did not return a conversation ID.');
-    for (const turn of Array.isArray(thread.turns) ? thread.turns : []) {
-      for (const item of Array.isArray(record(turn).items)
-        ? (record(turn).items as unknown[])
-        : []) {
-        this.upsert(item);
-      }
+    for (const value of Array.isArray(thread.turns) ? thread.turns : []) {
+      const turn = record(value);
+      // History keeps times per turn, in seconds, not per item.
+      const startedAt = seconds(turn.startedAt);
+      for (const item of Array.isArray(turn.items) ? (turn.items as unknown[]) : [])
+        this.upsert(item, true, startedAt);
+      const endedAt = seconds(turn.completedAt);
+      if (endedAt) markTurnTook(this.state.items, endedAt);
     }
     this.interruptActivities();
     this.state.status = 'ready';
@@ -578,12 +584,15 @@ export class CodexChat {
     for (const observer of this.observers) observer(this.state);
   }
 
-  private upsert(value: unknown, completed = true): void {
+  /** `at` is when the turn the item belongs to started, which dates the user's message. */
+  private upsert(value: unknown, completed: boolean, at: number | undefined): void {
     const raw = record(value);
     const item = chatItem(raw, completed);
     const index = item ? this.state.items.findIndex((i) => i.id === item.id) : -1;
     const previous = this.state.items[index];
     if (item) {
+      const sentAt = previous?.at ?? at;
+      if ((item.kind === 'user' || item.kind === 'shell') && sentAt) item.at = sentAt;
       // On Stop, Codex replaces the command's output with an abort notice.
       if (item.kind === 'shell' && item.activity?.status === 'interrupted')
         item.text = previous?.text || item.text;
@@ -696,7 +705,7 @@ export class CodexChat {
       // transcript or make its working indicator start or stop.
       return;
     } else if (method === 'item/started' || method === 'item/completed') {
-      this.upsert(params.item, method === 'item/completed');
+      this.upsert(params.item, method === 'item/completed', Date.now());
     } else if (
       method === 'item/agentMessage/delta' ||
       method === 'item/commandExecution/outputDelta'
@@ -752,6 +761,7 @@ export class CodexChat {
       const completedId = string(record(params.turn).id);
       if (this.turnId && completedId && completedId !== this.turnId) return;
       this.state.interrupted = record(params.turn).status === 'interrupted';
+      markTurnTook(this.state.items, Date.now());
       this.interruptActivities();
       this.turnId = undefined;
       this.state.status = 'ready';

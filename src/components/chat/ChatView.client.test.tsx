@@ -1715,6 +1715,26 @@ it('keeps a quiet chat answer visible when the agent checks something before its
   expect(container.querySelectorAll('.chat-transcript > .chat-answer')).toHaveLength(2);
 });
 
+it('shows when the user wrote and, quietly, how long the agent worked', async () => {
+  const sent = Date.UTC(2026, 11, 11, 9, 5);
+  const items: ChatItem[] = [
+    { id: 'u', kind: 'user', text: 'Fix the login bug', at: sent },
+    { id: 'a', kind: 'assistant', text: 'Fixed it.', at: sent + 60_000, tookMs: 125_000 },
+  ];
+  await update({ state: { ...props.state, items } });
+  const time = container.querySelector('.chat-user-turn .chat-speaker time');
+  expect(time?.getAttribute('datetime')).toBe('2026-12-11T09:05:00.000Z');
+  expect(container.querySelector('.chat-answer .chat-took')?.textContent).toBe('Worked for 2m 05s');
+  // History that does not say when shows neither.
+  const untimed: ChatItem[] = [
+    { id: 'u', kind: 'user', text: 'Fix the login bug' },
+    { id: 'a', kind: 'assistant', text: 'Fixed it.' },
+  ];
+  await update({ state: { ...props.state, items: untimed } });
+  expect(container.querySelector('.chat-speaker time')).toBeNull();
+  expect(container.querySelector('.chat-took')).toBeNull();
+});
+
 it("keeps a quiet run's calls open while the agent goes on talking", async () => {
   const items: ChatItem[] = [
     { id: 'n1', kind: 'assistant', text: 'Let me check.' },

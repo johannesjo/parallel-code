@@ -128,10 +128,19 @@
   right: 0;
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 6px;
   padding-top: 4px;
+}
+/* Copying waits for hover; how long the turn took stays readable. */
+.chat-message-actions > .chat-copy {
   opacity: 0;
   transition: opacity var(--motion-fast) var(--ease-out);
+}
+.chat-took {
+  color: var(--fg-muted);
+  font-size: 11px;
+  white-space: nowrap;
 }
 .chat-answer .chat-message-actions {
   justify-content: flex-start;
@@ -142,8 +151,8 @@
 .mobile-chat .chat-message-actions {
   position: static;
 }
-:is(.chat-user-turn, .chat-answer):is(:hover, :focus-within) .chat-message-actions,
-.chat-message-actions:has([data-copied='true']) {
+:is(.chat-user-turn, .chat-answer):is(:hover, :focus-within) .chat-message-actions > .chat-copy,
+.chat-message-actions > .chat-copy[data-copied='true'] {
   opacity: 1;
 }
 .chat-ui .chat-copy {
@@ -616,7 +625,7 @@
   .chat-activity-working .inline-spinner {
     animation: none;
   }
-  .chat-message-actions {
+  .chat-message-actions > .chat-copy {
     transition: none;
   }
 }

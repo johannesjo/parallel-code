@@ -40,6 +40,8 @@ import { chatSettingSources, launchPermissionMode, settingsDefaultMode } from '.
 import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
 import { isServerCommand } from '../agent-hooks/server-command.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
+import { markHistoryTurns, markTurnTook } from '../shared/chat-turn-time.js';
+import { readClaudeEntryTimes } from '../sessions/scan.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 import { sdkExtraArgs, skippedFlagsNote } from './extra-args.js';
 
@@ -167,10 +169,13 @@ export class ClaudeChat implements AgentChat {
     id: string;
     text: string;
     images: ChatImage[];
+    at: number;
     resolve: () => void;
     reject: (error: Error) => void;
   };
   private observers = new Set<(state: AgentChatState) => void>();
+  /** When new items appear: now, or while history replays, when its entry was written. */
+  private now: () => number | undefined = () => Date.now();
   private shell?: ShellRun;
   /** `!` commands whose jobs may still run; they end with the chat, as a terminal's do. */
   private shellJobs = new Set<ShellRun>();
@@ -252,9 +257,20 @@ export class ClaudeChat implements AgentChat {
       !!this.opts.threadId && !!(await sdk.getSessionInfo(sessionId, { dir: this.opts.cwd }));
     if (this.isClosed()) throw new Error('Claude chat stopped while connecting.');
     if (resume) {
-      const history = await sdk.getSessionMessages(sessionId, { dir: this.opts.cwd });
-      // Each publish sends the whole state; one per replayed message made resume O(n²).
-      for (const message of history) this.receive(message, false);
+      const [history, times] = await Promise.all([
+        sdk.getSessionMessages(sessionId, { dir: this.opts.cwd }),
+        readClaudeEntryTimes(sessionId, this.opts.cwd),
+      ]);
+      try {
+        // Each publish sends the whole state; one per replayed message made resume O(n²).
+        for (const message of history) {
+          this.now = () => times.get(message.uuid);
+          this.receive(message, false);
+        }
+      } finally {
+        this.now = () => Date.now();
+      }
+      markHistoryTurns(this.state.items);
       this.settleActivities();
       this.publish();
     }
@@ -471,7 +487,7 @@ export class ClaudeChat implements AgentChat {
     this.state.error = undefined;
     const id = randomUUID();
     const accepted = new Promise<void>((resolve, reject) => {
-      this.pendingSend = { id, text, images, resolve, reject };
+      this.pendingSend = { id, text, images, at: Date.now(), resolve, reject };
     });
     this.input = {
       type: 'user',
@@ -709,6 +725,8 @@ export class ClaudeChat implements AgentChat {
       kind: 'user',
       text: pending.text,
       ...(pending.images.length ? { images: pending.images } : {}),
+      // When the user sent it, not when Claude got round to it.
+      at: pending.at,
     });
     pending.resolve();
   }
@@ -762,9 +780,12 @@ export class ClaudeChat implements AgentChat {
       for (const listener of this.observers) listener(this.state);
     }, 50);
   }
-  private upsert(item: ChatItem): void {
-    this.changedItems.add(item.id);
-    const index = this.state.items.findIndex((existing) => existing.id === item.id);
+  private upsert(update: ChatItem): void {
+    this.changedItems.add(update.id);
+    const index = this.state.items.findIndex((existing) => existing.id === update.id);
+    // An item keeps the time it first appeared, however often it changes after.
+    const at = this.state.items[index]?.at ?? update.at ?? this.now();
+    const item = at === undefined ? update : { ...update, at };
     if (index < 0) this.state.items.push(item);
     else this.state.items[index] = item;
   }
@@ -1155,6 +1176,7 @@ export class ClaudeChat implements AgentChat {
         this.state.error = error;
       } else this.acceptSend();
       this.state.status = 'ready';
+      if (live) markTurnTook(this.state.items, Date.now());
       this.clearPermissions();
       this.settleActivities();
       this.seenToolResults.clear();

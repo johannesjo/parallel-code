@@ -541,6 +541,49 @@ describe('Codex chat app-server protocol', () => {
     h.chat.stop();
   });
 
+  it("dates the user's messages and times each turn, from history and live", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const h = harness();
+    await h.start('saved', [
+      {
+        id: 'turn-1',
+        startedAt: Date.UTC(2026, 11, 11, 9) / 1000,
+        completedAt: Date.UTC(2026, 11, 11, 9, 1, 30) / 1000,
+        items: [
+          { id: 'ask', type: 'userMessage', content: [{ type: 'text', text: 'Earlier' }] },
+          { id: 'answer', type: 'agentMessage', text: 'Done' },
+        ],
+      },
+    ]);
+    expect(h.chat.state.items.map(({ at, tookMs }) => ({ at, tookMs }))).toEqual([
+      { at: Date.UTC(2026, 11, 11, 9), tookMs: undefined },
+      { at: undefined, tookMs: 90_000 },
+    ]);
+
+    vi.setSystemTime(Date.UTC(2026, 11, 11, 10));
+    h.receive({ method: 'turn/started', params: { turn: { id: 'turn-2' } } });
+    const user = { id: 'now', type: 'userMessage', content: [{ type: 'text', text: 'Now this' }] };
+    h.receive({ method: 'item/started', params: { item: user } });
+    await vi.waitFor(() => expect(h.chat.state.items).toHaveLength(3));
+    vi.setSystemTime(Date.UTC(2026, 11, 11, 10, 1, 5));
+    // Codex completes the message item again; it keeps the time it was sent.
+    h.receive({ method: 'item/completed', params: { item: user } });
+    h.receive({
+      method: 'item/completed',
+      params: { item: { id: 'reply', type: 'agentMessage', text: 'All set' } },
+    });
+    h.receive({
+      method: 'turn/completed',
+      params: { turn: { id: 'turn-2', status: 'completed' } },
+    });
+    await vi.waitFor(() => expect(h.chat.state.status).toBe('ready'));
+    expect(h.chat.state.items.slice(2).map(({ at, tookMs }) => ({ at, tookMs }))).toEqual([
+      { at: Date.UTC(2026, 11, 11, 10), tookMs: undefined },
+      { at: undefined, tookMs: 65_000 },
+    ]);
+    h.chat.stop();
+  });
+
   it('restores file changes, declined commands and failed tools from history', async () => {
     const h = harness();
     await h.start('saved', [
