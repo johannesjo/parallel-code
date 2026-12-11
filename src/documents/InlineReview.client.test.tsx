@@ -123,7 +123,9 @@ async function openWith(
   dispose = render(
     () => (
       <Show when={inlineReview()}>
-        {(review) => <InlineReview run={review().run} candidate={review().candidate} />}
+        {(review) => (
+          <InlineReview run={review().run} candidate={review().candidate} projectRoot="/proj" />
+        )}
       </Show>
     ),
     host,
@@ -294,7 +296,7 @@ it('says in the bar why Accept is off once the run is stale', async () => {
   document.body.append(host);
   const stale = { ...run([candidate('a')]), status: 'stale' as const };
   const disposeStale = render(
-    () => <InlineReview run={stale} candidate={stale.candidates[0]} />,
+    () => <InlineReview run={stale} candidate={stale.candidates[0]} projectRoot="/proj" />,
     host,
   );
 

@@ -47,6 +47,13 @@ describe('resolveDocumentLink', () => {
     });
   });
 
+  it('reads a backslash as a separator, as browsers do', () => {
+    expect(resolveDocumentLink('img\\a.png', 'docs/a.md')).toEqual({
+      kind: 'file',
+      path: 'docs/img/a.png',
+    });
+  });
+
   it('resolves relative paths against the document folder', () => {
     expect(resolveDocumentLink('./b.md', 'docs/a.md')).toEqual({ kind: 'file', path: 'docs/b.md' });
     expect(resolveDocumentLink('../readme.md#plan', 'docs/a.md')).toEqual({
@@ -76,6 +83,9 @@ describe('resolveDocumentLink', () => {
     expect(resolveDocumentLink('mailto:me@example.com', 'a.md')).toBeNull();
     expect(resolveDocumentLink('tel:+15550100', 'a.md')).toBeNull();
     expect(resolveDocumentLink('', 'a.md')).toBeNull();
+    // Windows reads a backslash as a separator, so `..\\` must not climb out unseen.
+    expect(resolveDocumentLink('..\\..\\secret.png', 'a.md')).toBeNull();
+    expect(resolveDocumentLink('..%5C..%5Csecret.png', 'a.md')).toBeNull();
   });
 });
 

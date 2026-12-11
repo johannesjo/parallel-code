@@ -692,7 +692,13 @@ function DocumentPane(props: {
             </div>
           </Show>
           <Show when={inlineReview()}>
-            {(review) => <InlineReview run={review().run} candidate={review().candidate} />}
+            {(review) => (
+              <InlineReview
+                run={review().run}
+                candidate={review().candidate}
+                projectRoot={props.project.path}
+              />
+            )}
           </Show>
           <div hidden={!!inlineReview()}>
             <DocumentViewer
@@ -705,6 +711,7 @@ function DocumentPane(props: {
               renderKey="main"
               page={blocks.page()}
               documentPath={documentPath()}
+              projectRoot={props.project.path}
               onNavigate={(path, anchor) => void navigate(path, anchor)}
               onAction={(action, index, selectedRange) => {
                 // Mid-save, switching would post the same text twice.
