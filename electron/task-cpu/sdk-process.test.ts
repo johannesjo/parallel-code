@@ -48,6 +48,7 @@ it('waits for the task budget, tracks the SDK CLI, and leaves a concurrent app c
     track.mockRestore();
     gate.mockRestore();
     vi.unstubAllEnvs();
-    await rm(directory, { recursive: true, force: true });
+    // Windows keeps the exited CLI's working folder locked briefly (EBUSY).
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });

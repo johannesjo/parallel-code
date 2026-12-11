@@ -133,6 +133,6 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - run: node scripts/build-mac-task-cpu.mjs
-      - run: lipo -verify_arch x86_64 arm64 dist-electron/task-cpu/mac-helper
+      - run: lipo dist-electron/task-cpu/mac-helper -verify_arch x86_64 arm64
       - run: codesign --force --sign - --options runtime dist-electron/task-cpu/mac-helper
       - run: python3 scripts/test-mac-task-cpu.py dist-electron/task-cpu/mac-helper

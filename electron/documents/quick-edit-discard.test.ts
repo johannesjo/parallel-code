@@ -9,7 +9,8 @@ import { discardUnusedQuickEdit } from './quick-edit-discard.js';
 const made: string[] = [];
 
 function tmpFolder(): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-quickdiscard-')));
+  // Native, so Windows short names (RUNNER~1) come out spelled in full, as git spells them.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-quickdiscard-')));
   made.push(dir);
   return dir;
 }
