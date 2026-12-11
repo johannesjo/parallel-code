@@ -7,6 +7,7 @@ import { editAsDocument } from '../documents/store';
 import { isEditableDocumentPath } from '../lib/document-path';
 import { sf } from '../lib/fontScale';
 import { invoke } from '../lib/ipc';
+import { windowChromeTopInset } from '../lib/platform';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { createHighlightedMarkdown } from '../lib/marked-shiki';
 import { theme } from '../lib/theme';
@@ -87,15 +88,16 @@ function MarkdownViewerDialog(props: {
     <Dialog
       open={props.open}
       onClose={props.onClose}
-      width="fit-content"
+      width="100vw"
       panelStyle={{
-        width: '80vw',
-        'max-width': '1200px',
-        height: '80vh',
+        height: '100vh',
+        'max-height': 'none',
+        'max-width': 'none',
+        'border-radius': '0',
+        border: 'none',
         overflow: 'hidden',
         padding: '0',
         gap: '0',
-        resize: 'both',
       }}
     >
       <div
@@ -103,7 +105,8 @@ function MarkdownViewerDialog(props: {
           display: 'flex',
           'align-items': 'center',
           gap: '10px',
-          padding: '12px 20px',
+          // full screen reaches the window chrome; keep the header clear of it, as the diff viewer does
+          padding: `${windowChromeTopInset + 12}px 20px 12px`,
           'border-bottom': `1px solid ${theme.border}`,
           'flex-shrink': '0',
         }}
@@ -181,7 +184,8 @@ function MarkdownViewerDialog(props: {
       >
         <div
           class="plan-markdown plan-markdown-dialog"
-          style={{ color: theme.fg, 'max-width': '100%' }}
+          // keep the line length the old 1200px dialog had; full-width lines are hard to read
+          style={{ color: theme.fg, 'max-width': '1120px', margin: '0 auto' }}
           // eslint-disable-next-line solid/no-innerhtml -- local markdown files from worktree
           innerHTML={html()}
         />
