@@ -265,9 +265,10 @@ note is written.
 
 ### Project chat on the phone
 
-A paired phone lists each project's Project chat above its tasks and can send
-it messages, which go to Project chat by the same rules as task reports and
-scheduled prompts: never over an unsent draft, after its current turn, and
+A paired phone lists, above its tasks, each Project chat in use (messaged
+within the last day, with messages waiting, or asking you something) and can
+send it messages, which go to Project chat by the same rules as task reports and scheduled
+prompts: never over an unsent draft, after its current turn, and
 kept in its outbox while it is not running, where the desktop lists them as
 "From your phone". See [phone.md](phone.md#project-chat).
 

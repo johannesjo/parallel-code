@@ -503,7 +503,7 @@ function projectOfProjectChat(taskId: string): string | undefined {
  * Pins each project's Project chat above the tasks and drops the other page
  * agents, which are not tasks: their sessions would otherwise show as tasks
  * named after their project. Project chat is listed while the desktop describes
- * it, with or without a process, since a message to it waits until it runs.
+ * it, which it does while that Project chat is in use.
  */
 export function withProjectChats(
   agents: RemoteAgent[],
