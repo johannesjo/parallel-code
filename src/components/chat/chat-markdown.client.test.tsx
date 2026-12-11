@@ -1,6 +1,11 @@
 import { createRoot, createSignal } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FILE_LINK_PREFIX, createChatMarkdown, renderChatMarkdown } from './chat-markdown';
+import {
+  FILE_LINK_PREFIX,
+  createChatMarkdown,
+  linkedFile,
+  renderChatMarkdown,
+} from './chat-markdown';
 
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((match) => match[1]);
 
@@ -118,6 +123,32 @@ describe('chat markdown', () => {
       '<code>~/notes/</code>',
       '/etc/hosts:3',
     ]);
+  });
+
+  it('links file:// addresses in text, inline code and links to the local file', () => {
+    const html = renderChatMarkdown(
+      'Open file:///home/me/mockups/a%20b.html. Then `file:///tmp/100%25%23.html` and [the doc](file:///C:/repo/README.md?x=1).',
+    );
+    expect(hrefs(html).map(linkedFile)).toEqual([
+      '/home/me/mockups/a b.html',
+      '/tmp/100%#.html',
+      'C:/repo/README.md',
+    ]);
+    const root = document.createElement('div');
+    root.innerHTML = html;
+    expect([...root.querySelectorAll('a')].map((link) => link.innerHTML)).toEqual([
+      'file:///home/me/mockups/a%20b.html',
+      '<code>file:///tmp/100%25%23.html</code>',
+      'the doc',
+    ]);
+  });
+
+  it('leaves remote and malformed file addresses as text', () => {
+    const html = renderChatMarkdown(
+      'file://host/share/a.txt file:///tmp/bad%zz.txt [x](file://host/a.txt) notafile:///tmp/a.txt ' +
+        '[y](file:////server/share/x.html) file:///%2F%2Fserver/x.html [z](file:///tmp/%00x.html)',
+    );
+    expect(html).not.toContain('<a');
   });
 
   it('leaves slashes inside words, URLs, lone roots and existing links alone', () => {

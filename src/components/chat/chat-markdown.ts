@@ -52,14 +52,42 @@ function fileLinkHtml(path: string, label: string): string {
 // An absolute or home path an agent printed, as the terminal links one. `//`
 // stays text: Windows reads it as a network path and would send credentials there.
 const PATH = String.raw`~?\/(?![\/\s])[\w@.+-]+(?:\/[\w@.+-]*)*(?::\d+(?::\d+)?)?`;
+// A local `file://` address, as agents print for files to open in a browser. Only
+// an empty or `localhost` host: another host is a network share.
+const FILE_URL = String.raw`file:\/\/(?:localhost)?\/(?:[a-z]:\/)?(?![\/\s])[\w@.+%-]+(?:\/[\w@.+%-]*)*`;
 // A prose path ends at a space, a tag or the end, after any closing punctuation: one
 // that runs into other characters (`/home/josé`, `file(1).txt`) is left as text
 // rather than linking the shorter path in front of them.
-const PROSE_PATH = new RegExp(`^${PATH}(?=[.,;:!?)\\]"'*~\`>]*(?:\\s|$|<))`);
-const CODE_PATH = new RegExp(`^\`(${PATH})\`(?!\`)`);
+const PROSE_PATH = new RegExp(`^(?:${FILE_URL}|${PATH})(?=[.,;:!?)\\]"'*~\`>]*(?:\\s|$|<))`, 'i');
+const CODE_PATH = new RegExp(`^\`(${FILE_URL}|${PATH})\`(?!\`)`, 'i');
 /** Where a prose path may begin: not inside a word, a URL or another path. */
 const PATH_BOUNDARY = /[\p{L}\p{N}_@.:/~\\-]/u;
-const PATH_START = new RegExp(`(?<!${PATH_BOUNDARY.source})(?:${PATH})|\``, 'u');
+const PATH_START = new RegExp(`(?<!${PATH_BOUNDARY.source})(?:${FILE_URL}|${PATH})|\``, 'iu');
+
+/** The local path a `file://` address names, still percent-encoded because
+ *  `linkedFile` decodes it on click; undefined for any other text, a remote host,
+ *  a network path or a malformed escape. A query is not part of the file. */
+function fileUrlPath(url: string): string | undefined {
+  const match = /^file:\/\/(?:localhost)?(\/[^?]*)/i.exec(url);
+  if (!match) return undefined;
+  // `file:///C:/x` names `C:/x` on Windows.
+  const path = /^\/[a-z]:\//i.test(match[1]) ? match[1].slice(1) : match[1];
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch (error) {
+    if (error instanceof URIError) return undefined;
+    throw error;
+  }
+  // `//host` is a network path, which Windows would send credentials to.
+  return /^[\\/]{2}/.test(decoded) || decoded.includes('\0') ? undefined : path;
+}
+
+/** The file a printed path or `file://` address opens, or undefined to leave it as text. */
+function printedPathTarget(text: string): string | undefined {
+  if (/^file:/i.test(text)) return fileUrlPath(text);
+  return isLinkablePath(text) ? text : undefined;
+}
 
 /** A lone root such as `/usr`, `/usr/` or `/s` is prose more often than a file. */
 function isLinkablePath(path: string): boolean {
@@ -75,19 +103,20 @@ const barePaths: TokenizerExtension & { renderer: (token: Tokens.Generic) => str
   tokenizer(src, tokens) {
     if (this.lexer.state.inLink) return undefined;
     const code = CODE_PATH.exec(src);
-    if (code)
-      return isLinkablePath(code[1])
-        ? { type: 'barePath', raw: code[0], text: code[1], code: true }
-        : undefined;
+    if (code) {
+      const path = printedPathTarget(code[1]);
+      return path ? { type: 'barePath', raw: code[0], text: code[1], path, code: true } : undefined;
+    }
     if (PATH_BOUNDARY.test(tokens.at(-1)?.raw.slice(-1) ?? '')) return undefined;
     const match = PROSE_PATH.exec(src);
     // Trailing punctuation ends the sentence, not the path.
     const text = match?.[0].replace(/[.,;:!?]+$/, '');
-    return text && isLinkablePath(text) ? { type: 'barePath', raw: text, text } : undefined;
+    const path = text && printedPathTarget(text);
+    return path ? { type: 'barePath', raw: text, text, path } : undefined;
   },
   renderer(token) {
     const label = escapeHtml(String(token.text));
-    return fileLinkHtml(String(token.text), token.code ? `<code>${label}</code>` : label);
+    return fileLinkHtml(String(token.path), token.code ? `<code>${label}</code>` : label);
   },
 };
 
@@ -105,6 +134,9 @@ const chatRenderer: RendererObject = {
       : escapeHtml(token.text);
   },
   link(token: Tokens.Link) {
+    const filePath = fileUrlPath(token.href);
+    if (filePath !== undefined)
+      return fileLinkHtml(filePath, this.parser.parseInline(token.tokens));
     // Web, mail and in-page links keep marked's own rendering. Any other scheme
     // is shown as its text: no link beats trusting the sanitizer with `javascript:`.
     if (!isLocalPath(token.href))
