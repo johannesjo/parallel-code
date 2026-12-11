@@ -3,6 +3,7 @@ import type { ChatItem } from '../../../electron/shared/agent-chat-types';
 import { createChatMarkdown } from './chat-markdown';
 import { DiffStat, DiffView } from './DiffView';
 import { ChevronRightIcon, DiffIcon } from '../icons';
+import { Thinking } from './Thinking';
 
 const activityLabels = {
   running: 'Running',
@@ -174,14 +175,19 @@ function Narration(props: { item: ChatItem }) {
   );
 }
 
-/** The run's calls, and the agent's narration between them. */
+/** The run's calls, and the agent's thinking and narration between them. */
 function ActivityItems(props: ActivityActions & { items: ChatItem[] }) {
   return (
     <For each={props.items}>
       {(item) => (
-        <Show when={item.kind === 'tool'} fallback={<Narration item={item} />}>
-          <ActivityRow item={item} onReview={props.onReview} onOpenFile={props.onOpenFile} />
-        </Show>
+        <Switch fallback={<Narration item={item} />}>
+          <Match when={item.kind === 'tool'}>
+            <ActivityRow item={item} onReview={props.onReview} onOpenFile={props.onOpenFile} />
+          </Match>
+          <Match when={item.kind === 'thinking'}>
+            <Thinking item={item} />
+          </Match>
+        </Switch>
       )}
     </For>
   );
@@ -206,7 +212,8 @@ function OutcomeLinks(props: ActivityActions & { changed: number }) {
 }
 
 /** One run of consecutive tool calls, folded into a summary line. A quiet chat's
- *  run also holds the narration that led into its calls. */
+ *  run also holds the narration that led into its calls. Thinking with no call to
+ *  count needs no summary: it is folded already. */
 export function ActivityGroup(props: GroupProps) {
   let details: HTMLDetailsElement | undefined;
   const calls = createMemo(() => props.items.filter((item) => item.kind === 'tool'));
@@ -264,41 +271,43 @@ export function ActivityGroup(props: GroupProps) {
   // Failures open automatically so actionable errors cannot disappear. A quiet
   // chat names them beside its call count instead: agents retry failed calls routinely.
   return (
-    <Show when={!props.quiet} fallback={<QuietGroup {...props} threads={threads()} />}>
-      <div class="chat-activity-group">
-        <details ref={details}>
-          <summary
-            class="chat-activity-summary"
-            data-status={failures().size ? 'failed' : running() ? 'running' : 'completed'}
-          >
-            <span class="chat-activity-chevron" aria-hidden="true">
-              <ChevronRightIcon size={14} />
-            </span>
-            <span class="chat-activity-label">{summary().text}</span>
-            <Show when={stats()}>{(total) => <DiffStat {...total()} />}</Show>
-            <Show when={failures().size}>
-              <strong>{failures().size} failed</strong>
-            </Show>
-            <Show when={declined()}>
-              <span class="chat-activity-outcome">{declined()} declined</span>
-            </Show>
-            <Show when={stopped()}>
-              <span class="chat-activity-outcome">{stopped()} stopped</span>
-            </Show>
-            <Show when={running()}>
-              {(item) => (
-                <span class="chat-current-operation" title={item().activity?.label}>
-                  {props.waiting ? 'Waiting for you' : 'Running'} ·{' '}
-                  {item().activity?.label || 'Tool activity'}
-                </span>
-              )}
-            </Show>
-          </summary>
-          <ActivityItems {...props} />
-        </details>
-        <OutcomeLinks {...props} changed={summary().changed} />
-        <ThreadLinks threads={threads()} />
-      </div>
+    <Show when={calls().length} fallback={<ActivityItems {...props} />}>
+      <Show when={!props.quiet} fallback={<QuietGroup {...props} threads={threads()} />}>
+        <div class="chat-activity-group">
+          <details ref={details}>
+            <summary
+              class="chat-activity-summary"
+              data-status={failures().size ? 'failed' : running() ? 'running' : 'completed'}
+            >
+              <span class="chat-activity-chevron" aria-hidden="true">
+                <ChevronRightIcon size={14} />
+              </span>
+              <span class="chat-activity-label">{summary().text}</span>
+              <Show when={stats()}>{(total) => <DiffStat {...total()} />}</Show>
+              <Show when={failures().size}>
+                <strong>{failures().size} failed</strong>
+              </Show>
+              <Show when={declined()}>
+                <span class="chat-activity-outcome">{declined()} declined</span>
+              </Show>
+              <Show when={stopped()}>
+                <span class="chat-activity-outcome">{stopped()} stopped</span>
+              </Show>
+              <Show when={running()}>
+                {(item) => (
+                  <span class="chat-current-operation" title={item().activity?.label}>
+                    {props.waiting ? 'Waiting for you' : 'Running'} ·{' '}
+                    {item().activity?.label || 'Tool activity'}
+                  </span>
+                )}
+              </Show>
+            </summary>
+            <ActivityItems {...props} />
+          </details>
+          <OutcomeLinks {...props} changed={summary().changed} />
+          <ThreadLinks threads={threads()} />
+        </div>
+      </Show>
     </Show>
   );
 }

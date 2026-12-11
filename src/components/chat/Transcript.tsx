@@ -209,19 +209,22 @@ function isNarration(text: string) {
   return text.length <= NARRATION_MAX && !text.trim().includes('\n');
 }
 
+/** Tool calls, and the thinking between them, which would otherwise split a run. */
+const runKind = (item: ChatItem | undefined) => item?.kind === 'tool' || item?.kind === 'thinking';
+
 /** Whether `items[index]` belongs to a run of tool calls. In a quiet chat, so does
  *  narration that leads into a call when the agent says more later in the turn.
  *  The turn's last message stays, even when bookkeeping calls (publishing a card,
  *  requesting finish) follow it. */
 function inRun(items: readonly ChatItem[], index: number, quiet: boolean | undefined) {
   const item = items[index];
-  if (item?.kind === 'tool') return true;
-  if (!quiet || item?.kind !== 'assistant' || items[index + 1]?.kind !== 'tool') return false;
+  if (runKind(item)) return true;
+  if (!quiet || item?.kind !== 'assistant' || !runKind(items[index + 1])) return false;
   if (!isNarration(item.text)) return false;
   // The turn ends at the next thing the user did.
   for (let i = index + 2; i < items.length; i++) {
     if (items[i].kind === 'assistant') return true;
-    if (items[i].kind !== 'tool') return false;
+    if (!runKind(items[i])) return false;
   }
   return false;
 }
@@ -238,7 +241,7 @@ function TranscriptEntry(
   // every entry reads the item list, but few of their answers move.
   const member = createMemo(() => inRun(items(), props.index, quiet()));
   const headsRun = createMemo(() => {
-    if (props.item.kind !== 'tool') return false;
+    if (!runKind(props.item)) return false;
     const before = props.index - 1;
     if (before < 0 || !inRun(items(), before, quiet())) return true;
     // Narration only joins a run right before a call, so one item back decides.

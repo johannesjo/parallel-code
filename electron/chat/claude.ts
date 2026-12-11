@@ -1055,6 +1055,16 @@ export class ClaudeChat implements AgentChat {
         const block = record(value);
         if (message.type === 'assistant' && block.type === 'text')
           this.own(uuid, this.showText(reply, `${id}:${uuid}:${index}`, string(block.text)));
+        // Thinking arrives whole, as its own message, before the words it leads to.
+        if (
+          message.type === 'assistant' &&
+          block.type === 'thinking' &&
+          string(block.thinking).trim()
+        ) {
+          const thinkingId = `${id}:${uuid}:${index}`;
+          this.upsert({ id: thinkingId, kind: 'thinking', text: string(block.thinking) });
+          this.own(uuid, thinkingId);
+        }
         if (block.type === 'tool_use') {
           this.own(uuid, string(block.id));
           const tool = string(block.name),

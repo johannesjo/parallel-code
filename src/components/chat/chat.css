@@ -1431,6 +1431,11 @@
   color: var(--fg-muted);
   font-size: 12px;
 }
+/* Opened thinking reads as muted prose, indented under its headline. */
+.chat-thinking-body {
+  margin: 0;
+  padding: 0 10px 8px 14px;
+}
 .chat-activity-more {
   display: inline-block;
   list-style: none;

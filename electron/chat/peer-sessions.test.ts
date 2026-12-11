@@ -8,6 +8,7 @@ describe('chatTranscript', () => {
         requests: [],
         items: [
           { id: '1', kind: 'user', text: 'Fix the login\nand run tests' },
+          { id: 't', kind: 'thinking', text: 'The session cookie expires early.' },
           {
             id: '2',
             kind: 'tool',

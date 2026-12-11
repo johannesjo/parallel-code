@@ -2,8 +2,9 @@ import type { PlanStep } from './agent-plan.js';
 
 export interface ChatItem {
   id: string;
-  /** 'shell' is a command the user ran with `!`; it carries a command activity. */
-  kind: 'user' | 'assistant' | 'tool' | 'shell';
+  /** 'shell' is a command the user ran with `!`; it carries a command activity.
+   *  'thinking' is what the agent shared of its reasoning, shown folded away. */
+  kind: 'user' | 'assistant' | 'tool' | 'shell' | 'thinking';
   text: string;
   images?: ChatImage[];
   /** When the item appeared, in ms since the epoch. Absent where history does not say. */

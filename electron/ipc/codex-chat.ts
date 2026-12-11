@@ -35,10 +35,18 @@ function changeDiff(value: unknown): ChatDiff | undefined {
   return unifiedDiff(path, text);
 }
 
+const paragraphs = (value: unknown): string =>
+  (Array.isArray(value) ? value : []).map(string).filter(Boolean).join('\n\n');
+
 function chatItem(item: RecordValue, completed: boolean): ChatItem | undefined {
   const id = string(item.id);
   if (!id) return;
   if (item.type === 'agentMessage') return { id, kind: 'assistant', text: string(item.text) };
+  if (item.type === 'reasoning') {
+    // The summary is what Codex means to show; raw reasoning comes only when configured.
+    const text = paragraphs(item.summary) || paragraphs(item.content);
+    return text ? { id, kind: 'thinking', text } : undefined;
+  }
   if (item.type === 'userMessage') {
     const content = Array.isArray(item.content) ? item.content : [];
     const images = content.flatMap<ChatImage>((part) => {

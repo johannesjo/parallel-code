@@ -36,6 +36,8 @@ export function chatAcceptsPrompt(chat: AgentChat): boolean {
 function itemText(item: ChatItem): string {
   if (item.kind === 'user') return `> ${item.text.replace(/\n/g, '\n> ')}`;
   if (item.kind === 'assistant') return item.text;
+  // A terminal folds thinking away too; peers act on what the agent said and did.
+  if (item.kind === 'thinking') return '';
   const activity = item.activity;
   const head = activity
     ? `[${activity.command ?? activity.label}: ${activity.status}]`

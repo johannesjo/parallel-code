@@ -353,6 +353,29 @@ describe('Codex chat app-server protocol', () => {
     h.chat.stop();
   });
 
+  it('shows the reasoning Codex summarizes, once it has some', async () => {
+    const h = harness();
+    await h.start();
+    const reasoning = (method: string, item: Record<string, unknown>) =>
+      h.receive({
+        method,
+        params: { item: { type: 'reasoning', summary: [], content: [], ...item } },
+      });
+    reasoning('item/started', { id: 'r' });
+    expect(h.chat.state.items).toEqual([]);
+    reasoning('item/completed', {
+      id: 'r',
+      summary: ['**Checking the offset**', 'It is applied twice.'],
+    });
+    expect(h.chat.state.items).toMatchObject([
+      { id: 'r', kind: 'thinking', text: '**Checking the offset**\n\nIt is applied twice.' },
+    ]);
+    // Raw reasoning stands in when Codex sends no summary.
+    reasoning('item/completed', { id: 'raw', content: ['Raw step.'] });
+    expect(h.chat.state.items[1]).toMatchObject({ kind: 'thinking', text: 'Raw step.' });
+    h.chat.stop();
+  });
+
   it('initializes before starting a thread and streams messages without duplicating completed items', async () => {
     const h = harness();
     await h.start();

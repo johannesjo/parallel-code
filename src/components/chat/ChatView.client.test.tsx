@@ -1116,6 +1116,7 @@ it('finds tool output inside collapsed activity and opens the matching entry', a
           text: 'needle in command output',
           activity: { type: 'command', label: 'npm test', status: 'completed' },
         },
+        { id: 'thought', kind: 'thinking', text: 'Which needle failed?' },
       ],
     },
   });
@@ -1134,6 +1135,11 @@ it('finds tool output inside collapsed activity and opens the matching entry', a
     true,
   );
   expect(scrollIntoView).toHaveBeenCalled();
+  // Folded thinking is found and opened the same way.
+  const thought = container.querySelectorAll<HTMLButtonElement>('.chat-search-results button')[1];
+  expect(thought?.textContent).toContain('Thinking');
+  await act(() => thought?.click());
+  expect(container.querySelector<HTMLDetailsElement>('.chat-thinking')?.open).toBe(true);
 });
 
 it('opens search from Ctrl+F without a toolbar and hands focus back on Escape', async () => {
@@ -1713,6 +1719,61 @@ it('keeps a quiet chat answer visible when the agent checks something before its
     state: { ...props.state, items: [{ ...items[0], text: long }, ...items.slice(1)] },
   });
   expect(container.querySelectorAll('.chat-transcript > .chat-answer')).toHaveLength(2);
+});
+
+it("folds the agent's thinking away, inside the run of calls it led to", async () => {
+  const call = (id: string): ChatItem => ({
+    id,
+    kind: 'tool',
+    text: '',
+    activity: { type: 'tool', label: 'Read', status: 'completed' },
+  });
+  const think = (id: string, text: string): ChatItem => ({ id, kind: 'thinking', text });
+  const thoughts = () =>
+    Array.from(container.querySelectorAll<HTMLDetailsElement>('.chat-thinking'));
+  await update({
+    state: {
+      ...props.state,
+      items: [
+        { id: 'u', kind: 'user', text: 'Why are dates off?' },
+        think('t1', '**Checking the offset**\n\nIt is applied twice.'),
+        call('c1'),
+        think('t2', 'The test confirms it.'),
+        call('c2'),
+        { id: 'a', kind: 'assistant', text: 'The offset is applied twice.' },
+      ],
+    },
+  });
+  // Thinking between calls does not split them into groups of one.
+  expect(container.querySelectorAll('.chat-activity-group')).toHaveLength(1);
+  expect(container.querySelector('.chat-activity-label')?.textContent).toBe('2 operations');
+  for (const quiet of [false, true]) {
+    await update({ quiet });
+    await act(() => container.querySelector<HTMLElement>('.chat-activity-group summary')?.click());
+    expect(
+      thoughts().map((thought) => [thought.open, thought.querySelector('summary')?.textContent]),
+    ).toEqual([
+      [false, 'ThinkingChecking the offset'],
+      [false, 'ThinkingThe test confirms it.'],
+    ]);
+  }
+  await act(() => thoughts()[0].querySelector('summary')?.click());
+  expect(thoughts()[0].open).toBe(true);
+  expect(thoughts()[0].textContent).toContain('It is applied twice.');
+  // Thinking with no call after it folds the same way, without a call count.
+  await update({
+    quiet: false,
+    state: {
+      ...props.state,
+      items: [
+        { id: 'u', kind: 'user', text: 'Why are dates off?' },
+        think('t', 'Simple enough.'),
+        { id: 'a', kind: 'assistant', text: 'The offset is applied twice.' },
+      ],
+    },
+  });
+  expect(container.querySelector('.chat-activity-group')).toBeNull();
+  expect(thoughts().map((thought) => thought.open)).toEqual([false]);
 });
 
 it('shows when the user wrote and, quietly, how long the agent worked', async () => {

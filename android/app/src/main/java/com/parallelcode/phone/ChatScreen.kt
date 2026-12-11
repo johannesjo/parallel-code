@@ -294,6 +294,7 @@ internal fun ChatTranscript(
                 when (item.kind) {
                     "user" -> UserMessage(item.text)
                     "tool" -> ToolItem(item)
+                    "thinking" -> ThinkingItem(item)
                     else -> AssistantMessage(item.text)
                 }
             }
@@ -473,6 +474,23 @@ private fun ToolItem(item: ChatItem) {
             )
         }
     }
+}
+
+/** What the agent shared of its reasoning, folded to its first line until tapped, as on the desktop. */
+@Composable
+private fun ThinkingItem(item: ChatItem) {
+    var open by rememberSaveable(item.id) { mutableStateOf(false) }
+    Text(
+        if (open) item.text else "Thinking · ${item.text.trim().lineSequence().first().replace("**", "")}",
+        Modifier
+            .fillMaxWidth()
+            .clickable { open = !open }
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = AppTheme.extra.textMuted,
+        maxLines = if (open) Int.MAX_VALUE else 1,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** The desktop's RequestCard: an approval to allow or decline, or questions to answer. */

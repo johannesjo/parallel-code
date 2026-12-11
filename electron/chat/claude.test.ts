@@ -724,7 +724,30 @@ describe('Claude chat adapter', () => {
       h.chat.state.items
         .filter((item) => item.kind !== 'assistant' || item.text.trim())
         .map((item) => (item.kind === 'assistant' ? item.text : item.kind)),
-    ).toEqual(['user', 'All tests pass.', 'tool', 'All done.', 'Earlier.', 'Later.']);
+    ).toEqual(['user', 'thinking', 'All tests pass.', 'tool', 'All done.', 'Earlier.', 'Later.']);
+  });
+
+  it('shows the thinking Claude shares, and none it keeps to itself', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.emit({
+      type: 'assistant',
+      uuid: 'm1',
+      message: {
+        id: 'reply',
+        content: [
+          { type: 'thinking', thinking: 'The offset is applied twice.', signature: 's' },
+          // Claude Code omits thinking text unless summaries are on; the block stays.
+          { type: 'thinking', thinking: '', signature: 's' },
+          { type: 'redacted_thinking', data: 'opaque' },
+          { type: 'text', text: 'Found it.' },
+        ],
+      },
+    });
+    expect(h.chat.state.items.map(({ kind, text }) => ({ kind, text }))).toEqual([
+      { kind: 'thinking', text: 'The offset is applied twice.' },
+      { kind: 'assistant', text: 'Found it.' },
+    ]);
   });
 
   it('keeps the words the user sent and cleans up only the turns it did not send', async () => {
