@@ -229,6 +229,17 @@ function inRun(items: readonly ChatItem[], index: number, quiet: boolean | undef
   return false;
 }
 
+/** Whether a request holds up one of `run`'s calls. A request naming no call the
+ *  transcript shows (or none at all) could hold up any running call. */
+function waitsOn(state: AgentChatState, run: readonly ChatItem[]) {
+  return state.requests.some(
+    ({ callId }) =>
+      !callId ||
+      run.some((item) => item.id === callId) ||
+      !state.items.some((item) => item.id === callId),
+  );
+}
+
 /** Consecutive run items render as one group at the run's first tool call, so the
  *  group stays mounted (and its calls open) when narration before that call joins
  *  the run later. Such narration renders nothing itself; it sits just above. */
@@ -288,7 +299,7 @@ function TranscriptEntry(
           onOpenFile={props.onOpenFile}
           threadsIn={props.threadsIn}
           quiet={props.quiet}
-          waiting={props.state.requests.length > 0}
+          waiting={waitsOn(props.state, run())}
           // Only the newest tour is held, so only the run that published it opens it.
           onOpenTour={
             props.latestTour && run().includes(props.latestTour) ? props.onOpenTour : undefined

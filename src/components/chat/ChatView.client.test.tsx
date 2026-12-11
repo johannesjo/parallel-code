@@ -1611,6 +1611,36 @@ it('says a run waits for the user, not that it works, while a request is open', 
   );
 });
 
+it('says only the run holding the asked-about call waits for the user', async () => {
+  const call = (id: string, label: string) => ({
+    id,
+    kind: 'tool' as const,
+    text: '',
+    activity: { type: 'tool' as const, label, status: 'running' as const },
+  });
+  const items = [
+    call('agent', 'Agent: Find the auth flow'),
+    { id: 'say', kind: 'assistant' as const, text: 'Meanwhile, fixing the date.' },
+    call('edit', 'Edit src/dates.ts'),
+  ];
+  const ask = (callId?: string) => [
+    { id: 'r', kind: 'approval' as const, text: 'Edit src/dates.ts', since: 1, callId },
+  ];
+  const operations = () =>
+    [...container.querySelectorAll('.chat-current-operation')].map((node) => node.textContent);
+  await update({ state: { ...props.state, status: 'working', items, requests: ask('edit') } });
+  expect(operations()).toEqual([
+    'Running · Agent: Find the auth flow',
+    'Waiting for you · Edit src/dates.ts',
+  ]);
+  // An ask the transcript shows no call for could hold up any of them.
+  await update({ state: { ...props.state, status: 'working', items, requests: ask('hidden') } });
+  expect(operations()).toEqual([
+    'Waiting for you · Agent: Find the auth flow',
+    'Waiting for you · Edit src/dates.ts',
+  ]);
+});
+
 it('names the step a running sub-agent is on, until its call ends', async () => {
   const agent = {
     id: 'task',

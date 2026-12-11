@@ -1037,37 +1037,57 @@ describe('Claude chat adapter', () => {
         ],
       },
     });
-    const step = (uuid: string, name: string, input: Record<string, unknown>) =>
+    const step = (uuid: string, call: { name: string; input: object }, parent = 'task') =>
       h.emit({
         type: 'assistant',
-        parent_tool_use_id: 'task',
+        parent_tool_use_id: parent,
         uuid,
         message: {
           id: uuid,
           content: [
             { type: 'text', text: 'Looking around' },
-            { type: 'tool_use', id: `${uuid}-call`, name, input },
+            { type: 'tool_use', id: `${uuid}-call`, ...call },
           ],
         },
       });
-    await step('s1', 'Grep', { pattern: 'useAuth' });
-    await step('s2', 'Read', { file_path: 'src/auth.ts' });
+    await step('s1', { name: 'Grep', input: { pattern: 'useAuth' } });
+    await step('s2', { name: 'Read', input: { file_path: 'src/auth.ts' } });
     expect(h.chat.state.items.map((item) => item.kind)).toEqual(['user', 'tool']);
     expect(h.chat.state.items[1].activity).toMatchObject({
       label: 'Agent: Find the auth flow',
       status: 'running',
       progress: 'Read: src/auth.ts',
     });
+    // A sub-agent's ask holds up the call that started it, which the transcript shows.
+    const ask = (toolUseID: string) =>
+      h
+        .options()
+        .canUseTool?.(
+          'Read',
+          { file_path: 'src/auth.ts' },
+          { signal: new AbortController().signal, requestId: toolUseID, toolUseID },
+        );
+    void ask('s2-call');
+    void ask('own-call');
+    expect(h.chat.state.requests.map((request) => request.callId)).toEqual(['task', 'own-call']);
+    h.chat.state.requests.forEach((request) => h.chat.respond(request.id, { decision: 'accept' }));
+    // A sub-agent the sub-agent started is hidden too, so its steps count toward the outer one.
+    await step('s3', { name: 'Agent', input: { description: 'Read the tests' } });
+    await step('n1', { name: 'Read', input: { file_path: 'test/auth.test.ts' } }, 's3-call');
+    void ask('n1-call');
+    expect(h.chat.state.items[1].activity?.progress).toBe('Read: test/auth.test.ts');
+    expect(h.chat.state.requests.map((request) => request.callId)).toEqual(['task']);
+    h.chat.state.requests.forEach((request) => h.chat.respond(request.id, { decision: 'accept' }));
     await h.emit({
       type: 'user',
       uuid: 'result',
       message: { content: [{ type: 'tool_result', tool_use_id: 'task', content: 'Found it' }] },
     });
     // A late step from a finished sub-agent cannot set its call running again.
-    await step('s3', 'Read', { file_path: 'src/late.ts' });
+    await step('s4', { name: 'Read', input: { file_path: 'src/late.ts' } });
     expect(h.chat.state.items[1].activity).toMatchObject({
       status: 'completed',
-      progress: 'Read: src/auth.ts',
+      progress: 'Read: test/auth.test.ts',
     });
   });
 

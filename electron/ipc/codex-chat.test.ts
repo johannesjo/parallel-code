@@ -516,6 +516,8 @@ describe('Codex chat app-server protocol', () => {
     expect(h.chat.state.requests[0]?.diffs).toEqual([
       { path: 'src/dates.ts', diff: '@@ -1 +1 @@\n-old\n+new', added: 1, removed: 1 },
     ]);
+    // Only the run with this edit in it waits for the user.
+    expect(h.chat.state.requests[0]?.callId).toBe('edit');
     h.chat.stop();
   });
 

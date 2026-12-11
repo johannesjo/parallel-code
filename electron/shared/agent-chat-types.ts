@@ -81,6 +81,8 @@ export interface ChatRequest {
   canAlwaysAllow?: boolean;
   /** What remembering would change, including any settings file it would write. */
   alwaysAllowNote?: string;
+  /** The tool call this request holds up, so only that call's run waits for the user. */
+  callId?: string;
 }
 
 /**

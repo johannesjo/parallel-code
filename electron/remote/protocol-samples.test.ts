@@ -67,6 +67,7 @@ const approval: Required<ChatRequest> = {
   defaultToNo: true,
   canAlwaysAllow: true,
   alwaysAllowNote: 'Writes .claude/settings.json',
+  callId: 'i2',
 };
 
 // Keyed by message type, so a new server message fails typechecking until it has a sample.

@@ -196,6 +196,8 @@ export class ClaudeChat implements AgentChat {
   // arrives in the same turn, and replays repeat a message within its own turn.
   private seenToolResults = new Set<string>();
   private toolDecisions = new Map<string, 'declined' | 'interrupted'>();
+  /** A sub-agent's calls by ID, to the call that started the sub-agent. */
+  private subagentCalls = new Map<string, string>();
   /** Streamed text items that their complete block has not reached yet. */
   private streamed = new Set<string>();
   /** The item each complete text block landed on, so a repeat lands there too. */
@@ -888,6 +890,8 @@ export class ClaudeChat implements AgentChat {
         ),
         details: `${tool}\n${JSON.stringify(input, null, 2)}`,
         diffs: proposedDiffs(tool, input),
+        // A sub-agent's calls are not in the transcript; the call that started it is.
+        callId: this.subagentCalls.get(options.toolUseID) ?? options.toolUseID,
       });
       options.signal.addEventListener('abort', cancel, { once: true });
       this.publish();
@@ -937,13 +941,16 @@ export class ClaudeChat implements AgentChat {
     return id;
   }
 
-  /** Puts a sub-agent's latest call on its parent's activity while the parent runs. */
+  /** Puts a sub-agent's latest call on the shown call that started it, while that runs. */
   private showSubagentStep(parentId: string, body: Record<string, unknown>): boolean {
+    // A nested sub-agent's parent is itself hidden; its steps count toward the outermost.
+    const rootId = this.subagentCalls.get(parentId) ?? parentId;
     const calls = (Array.isArray(body.content) ? body.content : [])
       .map(record)
       .filter((block) => block.type === 'tool_use');
+    calls.forEach((block) => this.subagentCalls.set(string(block.id), rootId));
     const call = calls[calls.length - 1];
-    const parent = this.state.items.find((item) => item.id === parentId);
+    const parent = this.state.items.find((item) => item.id === rootId);
     if (!call || !parent?.activity || parent.activity.status !== 'running') return false;
     const progress = describeToolCall(string(call.name), record(call.input));
     this.upsert({ ...parent, activity: { ...parent.activity, progress } });
@@ -1220,6 +1227,7 @@ export class ClaudeChat implements AgentChat {
       this.streamed.clear();
       this.shownText.clear();
       this.toolDecisions.clear();
+      this.subagentCalls.clear();
       void this.refreshContextUsage();
       // A turn may have been /model or /effort, which the CLI applies without telling us.
       void this.refreshAppliedModel();
