@@ -535,6 +535,36 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.status).toBe('ready');
   });
 
+  it('keeps a reply cut off mid-stream once, without reporting an error', async () => {
+    const h = harness();
+    await h.chat.start();
+    const input = await h.send();
+    await h.emit(input);
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'cut' } },
+    });
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hel' } },
+    });
+    // Since SDK 0.3.339 a broken connection keeps the streamed text as an assistant
+    // message marked aborted; it completes the streamed item rather than adding one.
+    await h.emit({
+      type: 'assistant',
+      uuid: 'cut-uuid',
+      aborted: true,
+      message: { id: 'cut', stop_reason: null, content: [{ type: 'text', text: 'Hel' }] },
+    });
+    await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    expect(h.chat.state.items).toEqual([
+      { id: input.uuid, kind: 'user', text: 'Fix tests' },
+      { id: 'cut:0', kind: 'assistant', text: 'Hel' },
+    ]);
+    expect(h.chat.state.error).toBeUndefined();
+    expect(h.chat.state.status).toBe('ready');
+  });
+
   it('sends only the streamed message while a reply streams, then the full state', async () => {
     const h = harness();
     const observed: unknown[] = [];
