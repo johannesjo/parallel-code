@@ -688,3 +688,32 @@ describe('declining with a note', () => {
     expect(note()).toBeNull();
   });
 });
+
+describe('links', () => {
+  const links = () =>
+    [...container.querySelectorAll('a')].map((link) => [link.textContent, link.target]);
+
+  it('makes web addresses in a question clickable', async () => {
+    const request = question();
+    request.questions = request.questions?.map((q) => ({
+      ...q,
+      question: 'Merge https://github.com/o/r/pull/12?',
+    }));
+    await show(request);
+    expect(links()).toEqual([['https://github.com/o/r/pull/12', '_blank']]);
+    expect(container.querySelector('.chat-request-question')?.textContent).toContain(
+      'Merge https://github.com/o/r/pull/12?',
+    );
+  });
+
+  it('makes web addresses in an approval clickable but shows its text verbatim', async () => {
+    await show(approval({ text: 'curl https://example.com/x  [a](https://b.c)' }));
+    expect(container.querySelector('.chat-request-text')?.textContent).toBe(
+      'curl https://example.com/x  [a](https://b.c)',
+    );
+    expect(links()).toEqual([
+      ['https://example.com/x', '_blank'],
+      ['https://b.c', '_blank'],
+    ]);
+  });
+});

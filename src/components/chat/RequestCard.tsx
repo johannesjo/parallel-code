@@ -8,6 +8,7 @@ import type {
 } from '../../../electron/shared/agent-chat-types';
 import { CheckIcon, CloseIcon, SendIcon } from '../icons';
 import { DiffView } from './DiffView';
+import { LinkifiedText } from './linkify';
 
 export type RespondToRequest = (request: ChatRequest, reply: ChatReply) => Promise<void>;
 
@@ -245,7 +246,9 @@ export function RequestCard(props: {
             `Approval needed${props.request.action ? `: ${props.request.action}` : ''}`}
       </strong>
       <Show when={props.request.kind === 'approval'}>
-        <p class="chat-request-text">{props.request.text}</p>
+        <p class="chat-request-text">
+          <LinkifiedText text={props.request.text} />
+        </p>
         <For each={props.request.diffs}>{(diff) => <DiffView diff={diff} applied={false} />}</For>
         <Show when={props.request.details}>
           <details class="chat-request-details">
@@ -258,7 +261,7 @@ export function RequestCard(props: {
         {(q) => (
           // Not a <label>: a label forwards a click on its text to the first option.
           <div class="chat-request-question" role="group" aria-label={q.question}>
-            {q.question}
+            <LinkifiedText text={q.question} />
             <div class="chat-options">
               <For each={q.options}>
                 {(option) => (

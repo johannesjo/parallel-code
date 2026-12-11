@@ -91,7 +91,8 @@
   border-left: 2px solid var(--chat-border);
   color: var(--fg-muted);
 }
-.chat-markdown.plan-markdown a {
+.chat-markdown.plan-markdown a,
+.chat-request a {
   color: var(--link);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--link) 40%, transparent);
@@ -484,6 +485,8 @@
 }
 .chat-request-question {
   margin: 12px 0 0;
+  /* A linked address is one long word; it wraps rather than widening the card. */
+  overflow-wrap: anywhere;
 }
 .chat-request input {
   display: block;
