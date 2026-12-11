@@ -8,8 +8,9 @@ function startsTurn(item: ChatItem): boolean {
 
 /**
  * Marks the answer that closes the turn ending before `end` with how long the agent
- * worked: from the user's last message to `endedAt`. A turn without an answer, or
- * whose message has no time, is left alone.
+ * worked: from the user's last message to `endedAt`, or from `startedAt` when the
+ * turn began later than that message. A turn without an answer, or whose start has
+ * no time, is left alone.
  */
 export function markTurnTook(
   items: ChatItem[],

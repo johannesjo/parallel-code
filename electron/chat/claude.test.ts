@@ -627,6 +627,24 @@ describe('Claude chat adapter', () => {
     expect(h.publish.mock.lastCall?.[0]).toBe(h.chat.state);
   });
 
+  it('removes the thinking of a reply it supersedes', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.emit(await h.send());
+    await h.emit({
+      type: 'assistant',
+      uuid: 'dropped-thinking',
+      message: { id: 'dropped', content: [{ type: 'thinking', thinking: 'Refuse this' }] },
+    });
+    await h.emit({
+      type: 'assistant',
+      uuid: 'replacement',
+      supersedes: ['dropped-thinking'],
+      message: { id: 'retry', content: [{ type: 'text', text: 'Here is the fix' }] },
+    });
+    expect(h.chat.state.items.map(({ kind }) => kind)).toEqual(['user', 'assistant']);
+  });
+
   it('removes superseded messages from a restored history', async () => {
     // getSessionMessages (SDK 0.3.341) does not pass `supersedes` on yet; this covers
     // replay for when it does.
