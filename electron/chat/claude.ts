@@ -118,6 +118,9 @@ const contentText = (value: unknown): string =>
 /** How long a view switch waits for the CLI to finish shutting down. */
 const RELEASE_TIMEOUT_MS = 5000;
 
+/** The tool that starts a sub-agent; older Claude Code versions name it Task. */
+const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
+
 /**
  * How Project chat writes. The user reads it for decisions, as the coordinator
  * chat in Claude Projects; the app lists its tasks beside it, and the tasks
@@ -934,6 +937,19 @@ export class ClaudeChat implements AgentChat {
     return id;
   }
 
+  /** Puts a sub-agent's latest call on its parent's activity while the parent runs. */
+  private showSubagentStep(parentId: string, body: Record<string, unknown>): boolean {
+    const calls = (Array.isArray(body.content) ? body.content : [])
+      .map(record)
+      .filter((block) => block.type === 'tool_use');
+    const call = calls[calls.length - 1];
+    const parent = this.state.items.find((item) => item.id === parentId);
+    if (!call || !parent?.activity || parent.activity.status !== 'running') return false;
+    const progress = describeToolCall(string(call.name), record(call.input));
+    this.upsert({ ...parent, activity: { ...parent.activity, progress } });
+    return true;
+  }
+
   /** `live` is false while replaying history, which the caller publishes once. */
   private receive(value: unknown, live = true): void {
     const message = record(value);
@@ -941,7 +957,14 @@ export class ClaudeChat implements AgentChat {
     // is dropped keeps a server that outlives it anyway from holding the task busy.
     if (live && message.type === 'assistant')
       openEndedCalls(message).forEach((id) => this.openEndedCallIds.add(id));
-    if (message.parent_tool_use_id) return; // Subagents are represented by their parent tool activity.
+    if (message.parent_tool_use_id) {
+      // A sub-agent's words and results stay its own; the call that started it
+      // shows what it is doing, so a long delegation does not look stuck.
+      const parent = string(message.parent_tool_use_id);
+      if (message.type === 'assistant' && this.showSubagentStep(parent, record(message.message)))
+        this.schedulePatch();
+      return;
+    }
     // A background task that ends makes Claude start a turn nobody sent. Only a
     // message's start counts, so stray output between turns cannot hold Send disabled.
     if (
@@ -1089,7 +1112,11 @@ export class ClaudeChat implements AgentChat {
             activity: {
               type,
               files: typeof input.file_path === 'string' ? [input.file_path] : undefined,
-              label: string(input.command) || string(input.file_path) || tool,
+              // A sub-agent is told apart from its siblings by what it was asked to do.
+              label:
+                string(input.command) ||
+                string(input.file_path) ||
+                (SUBAGENT_TOOLS.has(tool) ? describeToolCall(tool, input) : tool),
               status: 'running',
               ...(type === 'command' ? { command: string(input.command) } : {}),
               ...(diffs ? { diffs } : {}),

@@ -4,6 +4,7 @@ import { createChatMarkdown } from './chat-markdown';
 import { DiffStat, DiffView } from './DiffView';
 import { ChevronRightIcon, DiffIcon } from '../icons';
 import { Thinking } from './Thinking';
+import { callLabel } from './call-label';
 
 const activityLabels = {
   running: 'Running',
@@ -69,8 +70,8 @@ function ActivityRow(props: ActivityActions & { item: ChatItem }) {
       <details class="chat-tool" ref={details} data-status={activity()?.status}>
         <summary>
           <span class="chat-tool-type">{typeLabels[activity()?.type ?? 'tool']}</span>
-          <span class="chat-tool-label" title={activity()?.label}>
-            {activity()?.label || 'Tool activity'}
+          <span class="chat-tool-label" title={callLabel(activity())}>
+            {callLabel(activity()) || 'Tool activity'}
           </span>
           <Show when={stats()}>{(total) => <DiffStat {...total()} />}</Show>
           <span class="chat-tool-status">
@@ -295,9 +296,9 @@ export function ActivityGroup(props: GroupProps) {
               </Show>
               <Show when={running()}>
                 {(item) => (
-                  <span class="chat-current-operation" title={item().activity?.label}>
+                  <span class="chat-current-operation" title={callLabel(item().activity)}>
                     {props.waiting ? 'Waiting for you' : 'Running'} ·{' '}
-                    {item().activity?.label || 'Tool activity'}
+                    {callLabel(item().activity) || 'Tool activity'}
                   </span>
                 )}
               </Show>
@@ -364,7 +365,7 @@ function QuietGroup(props: GroupProps & { threads: ChatThread[] }) {
           held for the user's approval is not work, so it gets no spinner. */}
       <Show when={running()}>
         {(item) => (
-          <span class="chat-activity-working" title={item().activity?.label}>
+          <span class="chat-activity-working" title={callLabel(item().activity)}>
             <Show when={!props.waiting} fallback="Waiting for you">
               <span class="inline-spinner" aria-hidden="true" />
               Working…

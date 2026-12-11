@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import type { AgentChatState } from '../../../electron/shared/agent-chat-types';
 import { ChevronRightIcon } from '../icons';
+import { callLabel } from './call-label';
 
 const stepMarks = { completed: '✓', in_progress: '→', pending: '○' };
 
@@ -65,7 +66,9 @@ export function Progress(props: { state: AgentChatState }) {
               : working()
                 ? 'Working…'
                 : 'Response stopped'}
-            <Show when={working() && !props.state.requests.length && running()?.activity?.label}>
+            <Show
+              when={working() && !props.state.requests.length && callLabel(running()?.activity)}
+            >
               {(label) => <span class="chat-progress-detail"> · {label()}</span>}
             </Show>
           </span>

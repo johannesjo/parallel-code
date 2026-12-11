@@ -22,6 +22,8 @@ export interface ChatItem {
     command?: string;
     /** What a files activity changed, one unified diff per file. */
     diffs?: ChatDiff[];
+    /** The latest call of the sub-agent this activity started, shown while it runs. */
+    progress?: string;
   };
 }
 

@@ -1611,6 +1611,34 @@ it('says a run waits for the user, not that it works, while a request is open', 
   );
 });
 
+it('names the step a running sub-agent is on, until its call ends', async () => {
+  const agent = {
+    id: 'task',
+    kind: 'tool' as const,
+    text: '',
+    activity: {
+      type: 'tool' as const,
+      label: 'Agent: Find the auth flow',
+      status: 'running' as const,
+      progress: 'Read: src/auth.ts',
+    },
+  };
+  const step = 'Agent: Find the auth flow › Read: src/auth.ts';
+  await update({ quiet: true, state: { ...props.state, status: 'working', items: [agent] } });
+  expect(container.querySelector('.chat-activity-working')?.getAttribute('title')).toBe(step);
+  expect(container.querySelector('.chat-progress [role="status"]')?.textContent).toBe(
+    `Working… · ${step}`,
+  );
+  await update({ quiet: false });
+  expect(container.querySelector('.chat-current-operation')?.textContent).toBe(`Running · ${step}`);
+  expect(container.querySelector('.chat-tool-label')?.textContent).toBe(step);
+  const done = { ...agent, activity: { ...agent.activity, status: 'completed' as const } };
+  await update({ state: { ...props.state, status: 'ready', items: [done] } });
+  expect(container.querySelector('.chat-tool-label')?.textContent).toBe(
+    'Agent: Find the auth flow',
+  );
+});
+
 it('offers to show tool calls from the More menu when the host lets the reader choose', async () => {
   const toggle = () => document.querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]');
   // Without a choice to offer, the phone's menu has nothing in it.

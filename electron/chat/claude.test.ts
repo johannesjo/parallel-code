@@ -1019,6 +1019,58 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.items[1].text.match(/Test failed/g)).toHaveLength(1);
   });
 
+  it('shows what a running sub-agent is doing on the call that started it', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.emit({
+      type: 'assistant',
+      uuid: 'a',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'task',
+            name: 'Agent',
+            input: { description: 'Find the auth flow', prompt: 'Look for login code' },
+          },
+        ],
+      },
+    });
+    const step = (uuid: string, name: string, input: Record<string, unknown>) =>
+      h.emit({
+        type: 'assistant',
+        parent_tool_use_id: 'task',
+        uuid,
+        message: {
+          id: uuid,
+          content: [
+            { type: 'text', text: 'Looking around' },
+            { type: 'tool_use', id: `${uuid}-call`, name, input },
+          ],
+        },
+      });
+    await step('s1', 'Grep', { pattern: 'useAuth' });
+    await step('s2', 'Read', { file_path: 'src/auth.ts' });
+    expect(h.chat.state.items.map((item) => item.kind)).toEqual(['user', 'tool']);
+    expect(h.chat.state.items[1].activity).toMatchObject({
+      label: 'Agent: Find the auth flow',
+      status: 'running',
+      progress: 'Read: src/auth.ts',
+    });
+    await h.emit({
+      type: 'user',
+      uuid: 'result',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'task', content: 'Found it' }] },
+    });
+    // A late step from a finished sub-agent cannot set its call running again.
+    await step('s3', 'Read', { file_path: 'src/late.ts' });
+    expect(h.chat.state.items[1].activity).toMatchObject({
+      status: 'completed',
+      progress: 'Read: src/auth.ts',
+    });
+  });
+
   it("declines with the user's note and shows it as their words, live and on resume", async () => {
     const h = harness();
     await h.chat.start();
