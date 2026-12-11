@@ -8,7 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -66,6 +69,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.core.tween
@@ -85,6 +89,9 @@ import org.json.JSONObject
 
 /** Tool output past this is cut on the phone; the desktop shows all of it. */
 private const val MAX_TOOL_OUTPUT = 4000
+
+/** Enough of a proposed change to judge it at a glance, as on the desktop; the rest is one tap away. */
+private const val DIFF_PREVIEW_LINES = 40
 
 /** A task whose agent runs in the desktop's built-in chat, as in the phone web UI's ChatDetail. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -493,6 +500,55 @@ private fun ThinkingItem(item: ChatItem) {
     )
 }
 
+/** The desktop's DiffView for a proposed edit: the file, its line counts, and its lines tinted by kind. */
+@Composable
+private fun RequestDiff(diff: ChatDiff) {
+    var expanded by remember(diff) { mutableStateOf(false) }
+    val lines = remember(diff.diff) { diff.diff.lines() }
+    val small = MaterialTheme.typography.bodySmall
+    Column(Modifier.fillMaxWidth().border(BorderStroke(1.dp, AppTheme.extra.borderSubtle), MaterialTheme.shapes.small)) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(diff.path, Modifier.weight(1f, fill = false), fontFamily = AppFonts.mono, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("+${diff.added}", color = AppTheme.extra.success, style = small)
+            Text("−${diff.removed}", color = MaterialTheme.colorScheme.error, style = small)
+        }
+        // Long lines scroll sideways, and every line's tint still spans the whole card.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Column(Modifier.horizontalScroll(rememberScrollState()).widthIn(min = maxWidth).width(IntrinsicSize.Max)) {
+                (if (expanded) lines else lines.take(DIFF_PREVIEW_LINES)).forEach { DiffLine(it) }
+            }
+        }
+        if (lines.size > DIFF_PREVIEW_LINES) {
+            Text(
+                if (expanded) "Show less" else "Show all ${lines.size} lines",
+                Modifier.clickable { expanded = !expanded }.padding(8.dp),
+                color = MaterialTheme.colorScheme.primary,
+                style = small,
+            )
+        }
+    }
+}
+
+/** One unified-diff line; the +/- prefix stays so the kind does not rest on colour alone. */
+@Composable
+private fun DiffLine(line: String) {
+    val hunk = line.startsWith("@@")
+    val tint = when {
+        line.startsWith("+") -> AppTheme.extra.diffAddBg
+        line.startsWith("-") -> AppTheme.extra.diffRemoveBg
+        else -> Color.Transparent
+    }
+    Text(
+        if (hunk) "⋯" else line,
+        Modifier.fillMaxWidth().background(tint).padding(horizontal = 8.dp),
+        fontFamily = AppFonts.mono,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        color = if (hunk) AppTheme.extra.textMuted else MaterialTheme.colorScheme.onSurface,
+        softWrap = false,
+    )
+}
+
 /** The desktop's RequestCard: an approval to allow or decline, or questions to answer. */
 @Composable
 private fun RequestCard(
@@ -548,6 +604,7 @@ private fun RequestCard(
         )
         if (!isQuestion) {
             Text(request.text, style = MaterialTheme.typography.bodyMedium)
+            request.diffs.forEach { RequestDiff(it) }
             request.details?.let { details ->
                 Text(
                     if (showDetails) "Hide details" else "Details",

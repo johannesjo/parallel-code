@@ -19,6 +19,9 @@ data class ChatQuestion(
     val options: List<ChatOption>,
 )
 
+/** One file's proposed change: unified-diff lines, and the counts for the whole change. */
+data class ChatDiff(val path: String, val diff: String, val added: Int, val removed: Int)
+
 /** [id] keeps the desktop's type (string or number): the respond action must send it back as is. */
 data class ChatRequest(
     val id: Any,
@@ -30,6 +33,7 @@ data class ChatRequest(
     val defaultToNo: Boolean,
     val canAlwaysAllow: Boolean,
     val alwaysAllowNote: String?,
+    val diffs: List<ChatDiff>,
 )
 
 data class ChatState(
@@ -78,6 +82,9 @@ fun parseChatState(json: JSONObject) = ChatState(
             defaultToNo = request.optBoolean("defaultToNo"),
             canAlwaysAllow = request.optBoolean("canAlwaysAllow"),
             alwaysAllowNote = request.stringOrNull("alwaysAllowNote"),
+            diffs = request.optJSONArray("diffs").mapObjects {
+                ChatDiff(it.optString("path"), it.optString("diff"), it.optInt("added"), it.optInt("removed"))
+            },
         )
     },
     error = json.stringOrNull("error"),
