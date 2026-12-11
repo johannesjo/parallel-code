@@ -1,6 +1,5 @@
-import { For, Show, batch, createEffect, createSignal, onCleanup } from 'solid-js';
+import { For, Show, batch, createSignal } from 'solid-js';
 import { validateChatImages, type ChatImage } from '../../../electron/shared/agent-chat-types';
-import { CheckIcon } from '../icons';
 import type { MarkupShape } from '../../lib/image-markup';
 import { commentsOf, markupFor } from '../../lib/marked-image';
 import { MarkupDialog } from './MarkupDialog';
@@ -33,17 +32,10 @@ export function ChatContext(props: {
   files: string[];
   images: ChatImage[];
   disabled: boolean;
-  open: boolean;
   onFiles: (files: string[]) => void;
   onRemoveImage: (index: number) => void;
   onCommentImage: (image: ChatImage, shapes: MarkupShape[]) => Promise<void>;
-  onClose: () => void;
-  onListFiles?: () => Promise<string[]>;
 }) {
-  const [all, setAll] = createSignal<string[]>([]);
-  const [query, setQuery] = createSignal('');
-  const [loading, setLoading] = createSignal(false);
-  const [error, setError] = createSignal('');
   const [commenting, setCommenting] = createSignal<ChatImage>();
   const [commentError, setCommentError] = createSignal('');
   const [savingComments, setSavingComments] = createSignal(false);
@@ -62,72 +54,8 @@ export function ChatContext(props: {
       .catch((err: unknown) => setCommentError(String(err)))
       .finally(() => setSavingComments(false));
   };
-  // Each opening lists the files afresh; a listing that lands after closing is dropped.
-  createEffect(() => {
-    if (!props.open) return;
-    let live = true;
-    onCleanup(() => (live = false));
-    batch(() => {
-      setQuery('');
-      setLoading(true);
-      setError('');
-    });
-    (props.onListFiles?.() ?? Promise.resolve([]))
-      .then((files) => live && setAll(files))
-      .catch((err: unknown) => live && setError(String(err)))
-      .finally(() => live && setLoading(false));
-  });
-  const matches = () =>
-    all().filter((file) => file.toLocaleLowerCase().includes(query().toLocaleLowerCase()));
-  const toggle = (file: string) =>
-    props.onFiles(
-      props.files.includes(file)
-        ? props.files.filter((entry) => entry !== file)
-        : [...props.files, file],
-    );
   return (
     <div class="chat-context">
-      <Show when={props.open}>
-        <div class="chat-file-picker">
-          <input
-            ref={(element) => queueMicrotask(() => element.focus())}
-            aria-label="Find a file to attach"
-            placeholder="Search worktree files…"
-            value={query()}
-            onInput={(event) => setQuery(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && !event.isComposing) props.onClose();
-            }}
-          />
-          <Show when={!loading()} fallback={<p>Loading files…</p>}>
-            <Show when={!error()} fallback={<p role="alert">{error()}</p>}>
-              <div>
-                <For each={matches().slice(0, 100)}>
-                  {(file) => (
-                    <button
-                      disabled={props.disabled}
-                      aria-pressed={props.files.includes(file)}
-                      onClick={() => toggle(file)}
-                    >
-                      {props.files.includes(file) ? '✓ ' : ''}
-                      {file}
-                    </button>
-                  )}
-                </For>
-              </div>
-              <small>
-                {matches().length > 100
-                  ? 'Showing the first 100 matches. Refine your search.'
-                  : `${matches().length} files`}
-              </small>
-            </Show>
-          </Show>
-          <button class="btn-with-icon" onClick={() => props.onClose()}>
-            <CheckIcon size={12} />
-            Done
-          </button>
-        </div>
-      </Show>
       <div class="chat-context-chips">
         <For each={props.files}>
           {(file) => (

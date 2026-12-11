@@ -56,10 +56,21 @@ async function type(text: string) {
     await act(() => input.dispatchEvent(new InputEvent('input', { data, bubbles: true })));
   }
 }
+/** The file suggestions open above the message box, named by path. */
+const fileOptions = () =>
+  Array.from(container.querySelectorAll('[aria-label="Files"] [role="option"]'), (option) =>
+    option.getAttribute('title'),
+  );
+const fileOption = (path: string) => {
+  const option = container.querySelector<HTMLElement>(
+    `[aria-label="Files"] [role="option"][title="${path}"]`,
+  );
+  if (!option) throw new Error(`Missing file option: ${path}`);
+  return option;
+};
 async function pickFile(path: string) {
   await type(' @');
-  await act(() => button(path).click());
-  await act(() => button('Done').click());
+  await act(() => fileOption(path).click());
 }
 async function drop(files: File[]) {
   const event = new Event('drop', { bubbles: true, cancelable: true });
@@ -845,15 +856,97 @@ it('allows file references to be removed and sends selected paths as visible con
   expect(container.querySelector('.chat-context-chips')?.textContent).not.toContain('src/app.ts');
 });
 
-it('keeps a typed @ when the file search closes without a choice', async () => {
+it('keeps a typed @ when the file suggestions close without a choice', async () => {
   await update({ onListFiles: async () => ['src/app.ts'] });
   await type('a@');
-  expect(container.querySelector('.chat-file-picker')).toBeNull();
+  expect(fileOptions()).toEqual([]);
   await type(' @');
-  await act(() => button('Done').click());
-  expect(container.querySelector('.chat-file-picker')).toBeNull();
+  expect(fileOptions()).toEqual(['src/app.ts']);
+  // Escape only closes the list: it must not also stop a working agent.
+  await update({ state: { ...props.state, status: 'working' } });
+  await act(() => press('Escape'));
+  expect(fileOptions()).toEqual([]);
+  expect(props.onStop).not.toHaveBeenCalled();
   expect(props.draft).toBe('Keep my drafta@ @');
-  expect(composer().selectionStart).toBe('Keep my drafta@ @'.length);
+  // Typing on stays plain text; only a new @ asks again.
+  await type('x');
+  expect(fileOptions()).toEqual([]);
+});
+
+it('narrows the file suggestions to what follows the @ and picks one with the keyboard', async () => {
+  await update({
+    onListFiles: async () => ['README.md', 'src/forecast.ts', 'src/components/FiveDay.tsx'],
+  });
+  await type(' @');
+  expect(fileOptions()).toEqual(['README.md', 'src/forecast.ts', 'src/components/FiveDay.tsx']);
+  await type('f');
+  // A file whose name starts with the text comes before one that only contains it.
+  expect(fileOptions()).toEqual(['src/forecast.ts', 'src/components/FiveDay.tsx']);
+  await type('ive');
+  expect(fileOptions()).toEqual(['src/components/FiveDay.tsx']);
+  await act(() => press('Enter'));
+  expect(send).not.toHaveBeenCalled();
+  expect(props.draft).toBe('Keep my draft ');
+  expect(container.querySelector('.chat-context-chips')?.textContent).toContain(
+    'src/components/FiveDay.tsx',
+  );
+  expect(fileOptions()).toEqual([]);
+  // An attached file is not offered again; arrows move the highlight, Tab picks.
+  await type('@');
+  expect(fileOptions()).toEqual(['README.md', 'src/forecast.ts']);
+  await act(() => press('ArrowDown'));
+  await act(() => press('Tab'));
+  expect(props.draft).toBe('Keep my draft ');
+  expect(container.querySelector('.chat-context-chips')?.textContent).toContain('src/forecast.ts');
+});
+
+it('lists the files once per @, not on every letter typed after it', async () => {
+  const listFiles = vi.fn(async () => ['src/forecast.ts']);
+  await update({ onListFiles: listFiles });
+  await type(' @fore');
+  expect(fileOptions()).toEqual(['src/forecast.ts']);
+  expect(listFiles).toHaveBeenCalledTimes(1);
+  await type(' @');
+  expect(listFiles).toHaveBeenCalledTimes(2);
+});
+
+it('picks no file hidden behind a failed listing, and Escape closes the error', async () => {
+  const listFiles = vi
+    .fn<() => Promise<string[]>>()
+    .mockResolvedValueOnce(['src/app.ts'])
+    .mockRejectedValueOnce(new Error('git failed'));
+  await update({ onListFiles: listFiles });
+  await type(' @');
+  expect(fileOptions()).toEqual(['src/app.ts']);
+  await type(' @');
+  const status = () => container.querySelector('.chat-mention-status')?.textContent;
+  expect(status()).toContain('git failed');
+  expect(fileOptions()).toEqual([]);
+  await act(() => press('Tab'));
+  expect(container.querySelector('.chat-context-chips')?.textContent ?? '').not.toContain(
+    'src/app.ts',
+  );
+  await act(() => press('Escape'));
+  expect(status()).toBeUndefined();
+});
+
+it('leaves Shift+arrow text selection alone while file suggestions show', async () => {
+  await update({ onListFiles: async () => ['README.md', 'src/app.ts'] });
+  await type(' @');
+  let unhandled = false;
+  await act(() => (unhandled = press('ArrowDown', { shiftKey: true })));
+  expect(unhandled).toBe(true);
+  expect(fileOption('README.md').getAttribute('aria-selected')).toBe('true');
+});
+
+it('closes the file suggestions once the word after the @ ends', async () => {
+  await update({ onListFiles: async () => ['src/app.ts'] });
+  await type(' @app');
+  expect(fileOptions()).toEqual(['src/app.ts']);
+  await type(' is broken');
+  expect(fileOptions()).toEqual([]);
+  await act(() => enter());
+  expect(send).toHaveBeenCalledWith('Keep my draft @app is broken', []);
 });
 
 const commands = [
@@ -978,8 +1071,7 @@ it('puts the caret where the @ was when a file is picked mid-draft', async () =>
   input.value = 'Keep @my draft';
   input.setSelectionRange(6, 6);
   await act(() => input.dispatchEvent(new InputEvent('input', { data: '@', bubbles: true })));
-  await act(() => button('src/app.ts').click());
-  await act(() => button('Done').click());
+  await act(() => fileOption('src/app.ts').click());
   expect(props.draft).toBe('Keep my draft');
   expect(composer().selectionStart).toBe(5);
 });
@@ -1403,7 +1495,7 @@ it('links the task a tool run started beside that run', async () => {
   expect(open).toHaveBeenCalledOnce();
 });
 
-it('shows a quiet chat only the tasks a tool run started, and its calls behind ⋯', async () => {
+it('shows a quiet chat only the tasks a tool run started, and its calls behind a count', async () => {
   const call = (id: string, status: 'completed' | 'failed') => ({
     id,
     kind: 'tool' as const,
@@ -1420,8 +1512,8 @@ it('shows a quiet chat only the tasks a tool run started, and its calls behind �
   expect(container.querySelector('.chat-activity-summary')).toBeNull();
   expect(button('↳ Fix login· Working').closest('details')).toBeNull();
   const more = container.querySelector<HTMLElement>('.chat-activity-more');
-  expect(more?.getAttribute('aria-label')).toBe('Show 1 operation');
-  // Agents retry failed calls routinely: a failure is named beside the ⋯, not opened.
+  expect(more?.textContent).toBe('1 tool call');
+  // Agents retry failed calls routinely: a failure is named beside the count, not opened.
   await update({ state: { ...props.state, items: [call('c', 'failed')] } });
   expect(container.querySelector('.chat-activity-summary')).toBeNull();
   const outcome = container.querySelector('.chat-activity-quiet > .chat-activity-outcome');
@@ -1489,6 +1581,27 @@ it('says a quiet run is still working, without naming its calls', async () => {
   expect(working?.getAttribute('title')).toBe('mcp__parallel-code__list_created_tasks');
 });
 
+it('says a run waits for the user, not that it works, while a request is open', async () => {
+  const running = {
+    id: 'c',
+    kind: 'tool' as const,
+    text: '',
+    activity: { type: 'tool' as const, label: 'Edit src/dates.ts', status: 'running' as const },
+  };
+  const requests = [{ id: 'r', kind: 'approval' as const, text: 'Edit src/dates.ts', since: 1 }];
+  await update({
+    quiet: true,
+    state: { ...props.state, status: 'working', items: [running], requests },
+  });
+  const pill = container.querySelector('.chat-activity-working');
+  expect(pill?.textContent).toBe('Waiting for you');
+  expect(pill?.querySelector('.inline-spinner')).toBeNull();
+  await update({ quiet: false });
+  expect(container.querySelector('.chat-current-operation')?.textContent).toBe(
+    'Waiting for you · Edit src/dates.ts',
+  );
+});
+
 it('offers to show tool calls from the More menu when the host lets the reader choose', async () => {
   const toggle = () => document.querySelector<HTMLButtonElement>('[role="menuitemcheckbox"]');
   // Without a choice to offer, the phone's menu has nothing in it.
@@ -1510,7 +1623,7 @@ it('offers to show tool calls from the More menu when the host lets the reader c
   expect(onQuiet).toHaveBeenLastCalledWith(true);
 });
 
-it('keeps what a quiet run changed, and its tour, outside the ⋯', async () => {
+it('keeps what a quiet run changed, and its tour, outside its call count', async () => {
   const onReview = vi.fn();
   const onOpenTour = vi.fn();
   const edit = {
@@ -1599,7 +1712,7 @@ it('keeps a quiet chat answer visible when the agent checks something before its
   expect(container.querySelectorAll('.chat-transcript > .chat-answer')).toHaveLength(2);
 });
 
-it("keeps a quiet run's ⋯ open while the agent goes on talking", async () => {
+it("keeps a quiet run's calls open while the agent goes on talking", async () => {
   const items: ChatItem[] = [
     { id: 'n1', kind: 'assistant', text: 'Let me check.' },
     {
@@ -1629,7 +1742,7 @@ it("keeps a quiet run's ⋯ open while the agent goes on talking", async () => {
   );
 });
 
-it('folds the narration between tool calls of a quiet chat behind the ⋯', async () => {
+it('folds the narration between tool calls of a quiet chat behind its call count', async () => {
   const call = (id: string) => ({
     id,
     kind: 'tool' as const,
@@ -1650,7 +1763,7 @@ it('folds the narration between tool calls of a quiet chat behind the ⋯', asyn
   const groups = container.querySelectorAll('.chat-activity-quiet');
   expect(groups).toHaveLength(1);
   const more = groups[0].querySelector<HTMLElement>('.chat-activity-more');
-  expect(more?.getAttribute('aria-label')).toBe('Show 2 operations');
+  expect(more?.textContent).toBe('2 tool calls');
   await act(() => more?.click());
   expect(groups[0].querySelector('.chat-activity-narration')?.textContent?.trim()).toBe(
     'Let me look at the store.',

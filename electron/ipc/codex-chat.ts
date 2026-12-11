@@ -620,6 +620,7 @@ export class CodexChat {
             ]
               .filter(Boolean)
               .join('\n') || 'Allow these file changes?',
+          diffs: item?.activity?.diffs,
         });
       } else if (method === 'item/tool/requestUserInput') {
         const questions = Array.isArray(params.questions) ? params.questions : [];

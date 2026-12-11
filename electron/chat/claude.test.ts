@@ -1009,6 +1009,29 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.requests[0].text).toBe('Claude wants to read /etc/hosts');
   });
 
+  it('shows the change an edit asks to make on its approval card', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    void h.options().canUseTool?.(
+      'Edit',
+      {
+        file_path: 'src/dates.ts',
+        old_string: 'toISOString()',
+        new_string: 'toLocaleDateString()',
+      },
+      askOptions({ displayName: 'Edit' }),
+    );
+    expect(h.chat.state.requests[0].diffs).toEqual([
+      {
+        path: 'src/dates.ts',
+        diff: '-toISOString()\n+toLocaleDateString()',
+        added: 1,
+        removed: 1,
+      },
+    ]);
+  });
+
   it('never treats an unanswered question as approvable, however it is accepted', async () => {
     const h = harness();
     await h.chat.start();

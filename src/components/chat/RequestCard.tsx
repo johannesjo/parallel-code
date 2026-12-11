@@ -6,6 +6,7 @@ import type {
   ChatRequest,
 } from '../../../electron/shared/agent-chat-types';
 import { CheckIcon, CloseIcon, SendIcon } from '../icons';
+import { DiffView } from './DiffView';
 
 export type RespondToRequest = (
   request: ChatRequest,
@@ -238,6 +239,7 @@ export function RequestCard(props: {
       </strong>
       <Show when={props.request.kind === 'approval'}>
         <p class="chat-request-text">{props.request.text}</p>
+        <For each={props.request.diffs}>{(diff) => <DiffView diff={diff} applied={false} />}</For>
         <Show when={props.request.details}>
           <details class="chat-request-details">
             <summary>Details</summary>

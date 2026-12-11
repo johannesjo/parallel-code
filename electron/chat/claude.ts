@@ -802,6 +802,7 @@ export class ClaudeChat implements AgentChat {
             .join('\n'),
         ),
         details: `${tool}\n${JSON.stringify(input, null, 2)}`,
+        diffs: proposedDiffs(tool, input),
       });
       options.signal.addEventListener('abort', cancel, { once: true });
       this.publish();

@@ -360,7 +360,8 @@
 .chat-diff-removed {
   color: var(--error);
 }
-.chat-tool .chat-diff-body {
+.chat-tool .chat-diff-body,
+.chat-request .chat-diff-body {
   display: grid;
   grid-template-columns: minmax(100%, max-content);
   margin: 0;
@@ -456,8 +457,17 @@
   color: var(--fg-muted);
   font-size: 11px;
 }
-/* The one scroll inside a card, kept on purpose: raw arguments can hold a whole file
-   (a Write call), and the user unfolds them only when they want to read them. */
+/* The change an approval would make sits above its choices, so it scrolls within
+   a short box rather than pushing Allow and Decline out of view. */
+.chat-request .chat-diff {
+  margin: 8px 0;
+}
+.chat-request .chat-diff-body {
+  max-height: 200px;
+  overflow: auto;
+}
+/* Raw arguments scroll too: they can hold a whole file (a Write call), and the
+   user unfolds them only when they want to read them. */
 .chat-request-details pre {
   font-size: 11px;
   max-height: 160px;
@@ -848,8 +858,7 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.chat-search input,
-.chat-file-picker input {
+.chat-search input {
   width: 100%;
   padding: 6px 8px;
   color: var(--fg);
@@ -1206,27 +1215,11 @@
   border-radius: var(--radius-md);
   margin: 6px;
 }
-.chat-file-picker {
-  padding: 8px;
-  border: 1px solid var(--chat-border);
-  border-radius: var(--radius-sm);
-}
-.chat-file-picker > div {
-  max-height: 20cqh;
-  overflow: auto;
-}
-.chat-file-picker button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 4px;
+.chat-mention-status {
+  margin: 0 0 8px;
+  padding: 4px 6px;
   color: var(--fg-muted);
-  cursor: pointer;
   font-size: 12px;
-  overflow-wrap: anywhere;
-}
-.chat-file-picker button[aria-pressed='true'] {
-  color: var(--chat-accent);
 }
 .chat-command-list {
   max-height: 20cqh;
@@ -1386,8 +1379,8 @@
 }
 
 /* A quiet conversation: a run of tool calls is only what it produced (tasks it
-   started, files it changed), then a small ⋯ that opens the calls and the
-   narration between them. Nothing here asks for attention. */
+   started, files it changed), then a muted call count that opens the calls and
+   the narration between them. Nothing here asks for attention. */
 .chat-activity-quiet {
   display: flex;
   flex-wrap: wrap;
@@ -1399,6 +1392,9 @@
 }
 .chat-activity-quiet > details {
   flex-basis: auto;
+  /* A flex item is otherwise as wide as its widest line, so an open command or
+     diff would scroll the whole transcript sideways instead of only itself. */
+  min-width: 0;
 }
 .chat-activity-quiet > details[open] {
   flex-basis: 100%;
@@ -1420,7 +1416,7 @@
   height: 10px;
   align-self: center;
 }
-/* The agent's narration between calls, kept for whoever opens the ⋯. */
+/* The agent's narration between calls, kept for whoever opens the call count. */
 .chat-activity-narration {
   margin: 4px 0;
   color: var(--fg-muted);
@@ -1433,7 +1429,7 @@
   padding: 0 6px;
   border-radius: var(--radius-sm);
   color: var(--fg-subtle);
-  letter-spacing: 1px;
+  font-size: 12px;
 }
 .chat-activity-more::-webkit-details-marker {
   display: none;

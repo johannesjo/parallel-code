@@ -54,6 +54,7 @@ const approval: Required<ChatRequest> = {
   text: 'Run npm test',
   action: 'Run command',
   details: 'Bash {"command":"npm test"}',
+  diffs: [{ path: 'src/app.ts', diff: '-a\n+b', added: 1, removed: 1 }],
   questions: [
     {
       id: 'q1',

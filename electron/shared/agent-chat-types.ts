@@ -53,6 +53,9 @@ export interface ChatRequest {
   action?: string;
   /** The raw tool name and arguments, shown only when the user opens the details. */
   details?: string;
+  /** The change an edit asks to make, shown on the card so approving never means
+   *  opening the raw arguments first. */
+  diffs?: ChatDiff[];
   questions?: ChatQuestion[];
   /** The agent asked that approval not be one keystroke away; open the card on Decline. */
   defaultToNo?: boolean;

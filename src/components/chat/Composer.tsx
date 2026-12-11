@@ -4,7 +4,7 @@ import { ChatContext } from './ChatContext';
 import { ContextMeter } from './ContextMeter';
 import { MoreMenu, type MoreMenuItem } from './MoreMenu';
 import { mod } from '../../lib/platform';
-import { createFileMention } from './file-mention';
+import { MentionList, createFileMention } from './file-mention';
 import { createInputHistory } from './input-history';
 import { CommandList, createCommandComplete } from './command-complete';
 import { shellCommand, type Composer as ComposerState } from './composer-state';
@@ -176,6 +176,8 @@ export function Composer(props: ComposerProps) {
     draft: () => props.draft,
     onDraft: (text) => props.onDraft(text),
     files: () => c.files(),
+    onFiles: (files) => c.setFiles(files),
+    listFiles: () => props.onListFiles?.() ?? Promise.resolve([]),
   });
   const commands = createCommandComplete({
     commands: () => props.state.commands,
@@ -239,6 +241,7 @@ export function Composer(props: ComposerProps) {
         </div>
       </Show>
       <CommandList complete={commands} />
+      <MentionList mention={mention} />
       <div class="chat-composer" classList={{ 'chat-composer-shell': c.shellMode() }}>
         <div class="chat-composer-row">
           <Show when={c.shellMode()}>
@@ -256,14 +259,23 @@ export function Composer(props: ComposerProps) {
             role="combobox"
             aria-autocomplete="list"
             aria-haspopup="listbox"
-            aria-expanded={commands.matches().length > 0}
-            aria-controls={commands.matches().length ? commands.listId : undefined}
-            aria-activedescendant={commands.activeId()}
+            aria-expanded={commands.matches().length > 0 || mention.listed()}
+            aria-controls={
+              commands.matches().length
+                ? commands.listId
+                : mention.listed()
+                  ? mention.listId
+                  : undefined
+            }
+            aria-activedescendant={commands.activeId() ?? mention.activeId()}
             disabled={props.disabled}
             value={shown()}
             onInput={onInput}
+            onKeyUp={(event) => mention.onCaret(event.currentTarget)}
+            onClick={(event) => mention.onCaret(event.currentTarget)}
             onKeyDown={(event) => {
-              if (commands.onKeyDown(event) || history.onKeyDown(event)) return;
+              if (commands.onKeyDown(event) || mention.onKeyDown(event) || history.onKeyDown(event))
+                return;
               const interrupt =
                 !event.shiftKey &&
                 !event.altKey &&
@@ -316,12 +328,9 @@ export function Composer(props: ComposerProps) {
           files={c.files()}
           images={c.images()}
           disabled={props.disabled || c.readingImages() || c.stopping()}
-          open={mention.open()}
           onFiles={c.setFiles}
           onRemoveImage={c.removeImage}
           onCommentImage={c.commentImage}
-          onClose={mention.close}
-          onListFiles={props.onListFiles}
         />
         <Show when={c.readingImages()}>
           <div role="status" class="chat-composer-status">

@@ -23,9 +23,15 @@ export interface ActivityActions {
   threadsIn?: (items: readonly ChatItem[]) => ChatThread[];
   /**
    * A run of tool calls shows only its outcome (the tasks it started, files it
-   * changed, a tour), any failed or declined calls, and a quiet ⋯ for the calls themselves.
+   * changed, a tour), any failed or declined calls, and a muted count that opens the calls.
    */
   quiet?: boolean;
+}
+
+interface GroupProps extends ActivityActions {
+  items: ChatItem[];
+  /** The agent waits on the user's answer, so a call still marked running is not working. */
+  waiting?: boolean;
 }
 
 /** A task the agent started, shown as a link where the agent started it. */
@@ -201,7 +207,7 @@ function OutcomeLinks(props: ActivityActions & { changed: number }) {
 
 /** One run of consecutive tool calls, folded into a summary line. A quiet chat's
  *  run also holds the narration that led into its calls. */
-export function ActivityGroup(props: ActivityActions & { items: ChatItem[] }) {
+export function ActivityGroup(props: GroupProps) {
   let details: HTMLDetailsElement | undefined;
   const calls = createMemo(() => props.items.filter((item) => item.kind === 'tool'));
   const failures = createMemo(
@@ -256,7 +262,7 @@ export function ActivityGroup(props: ActivityActions & { items: ChatItem[] }) {
   const threads = () => props.threadsIn?.(props.items) ?? [];
   // Keep successful work compact; the reader opens details or uses Review changes.
   // Failures open automatically so actionable errors cannot disappear. A quiet
-  // chat names them beside its ⋯ instead: agents retry failed calls routinely.
+  // chat names them beside its call count instead: agents retry failed calls routinely.
   return (
     <Show when={!props.quiet} fallback={<QuietGroup {...props} threads={threads()} />}>
       <div class="chat-activity-group">
@@ -282,7 +288,8 @@ export function ActivityGroup(props: ActivityActions & { items: ChatItem[] }) {
             <Show when={running()}>
               {(item) => (
                 <span class="chat-current-operation" title={item().activity?.label}>
-                  Running · {item().activity?.label || 'Tool activity'}
+                  {props.waiting ? 'Waiting for you' : 'Running'} ·{' '}
+                  {item().activity?.label || 'Tool activity'}
                 </span>
               )}
             </Show>
@@ -316,10 +323,10 @@ function ThreadLinks(props: { threads: ChatThread[] }) {
 }
 
 /**
- * A run of tool calls in a quiet conversation: what it produced, and a ⋯ that
- * opens the calls for whoever wants to see how the agent got there.
+ * A run of tool calls in a quiet conversation: what it produced, and a muted call
+ * count that opens the calls for whoever wants to see how the agent got there.
  */
-function QuietGroup(props: ActivityActions & { items: ChatItem[]; threads: ChatThread[] }) {
+function QuietGroup(props: GroupProps & { threads: ChatThread[] }) {
   const calls = createMemo(() => props.items.filter((item) => item.kind === 'tool'));
   const count = () => calls().length;
   const running = () => calls().findLast((item) => item.activity?.status === 'running');
@@ -344,22 +351,21 @@ function QuietGroup(props: ActivityActions & { items: ChatItem[]; threads: ChatT
       </Show>
       <For each={outcomes()}>{(text) => <span class="chat-activity-outcome">{text}</span>}</For>
       <OutcomeLinks {...props} changed={changed()} />
-      {/* Real ongoing work says so, muted; the call's name is on hover. */}
+      {/* Real ongoing work says so, muted; the call's name is on hover. A call
+          held for the user's approval is not work, so it gets no spinner. */}
       <Show when={running()}>
         {(item) => (
           <span class="chat-activity-working" title={item().activity?.label}>
-            <span class="inline-spinner" aria-hidden="true" />
-            Working…
+            <Show when={!props.waiting} fallback="Waiting for you">
+              <span class="inline-spinner" aria-hidden="true" />
+              Working…
+            </Show>
           </span>
         )}
       </Show>
       <details>
-        <summary
-          class="chat-activity-more"
-          aria-label={`Show ${count()} ${count() === 1 ? 'operation' : 'operations'}`}
-          title={`Show ${count()} ${count() === 1 ? 'operation' : 'operations'}`}
-        >
-          ⋯
+        <summary class="chat-activity-more">
+          {count()} {count() === 1 ? 'tool call' : 'tool calls'}
         </summary>
         <ActivityItems {...props} />
       </details>

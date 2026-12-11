@@ -472,6 +472,30 @@ describe('Codex chat app-server protocol', () => {
     h.chat.stop();
   });
 
+  it('shows the change a file-change approval asks for on its card', async () => {
+    const h = harness();
+    await h.start();
+    const sent = h.chat.send('Fix the date');
+    h.reply({ turn: { id: 'turn' } });
+    await sent;
+    const changes = [
+      { path: 'src/dates.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-old\n+new' },
+    ];
+    h.receive({
+      method: 'item/started',
+      params: { item: { id: 'edit', type: 'fileChange', status: 'inProgress', changes } },
+    });
+    h.receive({
+      id: 'approve-edit',
+      method: 'item/fileChange/requestApproval',
+      params: { itemId: 'edit' },
+    });
+    expect(h.chat.state.requests[0]?.diffs).toEqual([
+      { path: 'src/dates.ts', diff: '@@ -1 +1 @@\n-old\n+new', added: 1, removed: 1 },
+    ]);
+    h.chat.stop();
+  });
+
   it('resumes the exact saved conversation and restores its history', async () => {
     const h = harness();
     await h.start('saved-thread', [

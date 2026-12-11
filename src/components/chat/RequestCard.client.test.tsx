@@ -578,4 +578,23 @@ describe('approval card contents', () => {
     expect(details?.open).toBe(false);
     expect(details?.querySelector('pre')?.textContent).toContain('"command": "npm test"');
   });
+
+  it('shows the change an edit asks to make without unfolding anything', async () => {
+    await show(
+      approval({
+        action: 'Edit',
+        text: 'Edit: src/dates.ts',
+        diffs: [{ path: 'src/dates.ts', diff: '-old line\n+new line', added: 1, removed: 1 }],
+      }),
+    );
+    const diff = container.querySelector('.chat-diff');
+    expect(diff?.closest('details')).toBeNull();
+    expect(diff?.querySelector('.chat-diff-path')?.textContent).toBe('src/dates.ts');
+    const lines = diff?.querySelectorAll('.chat-diff-line');
+    expect(Array.from(lines ?? [], (line) => line.getAttribute('data-kind'))).toEqual([
+      'del',
+      'add',
+    ]);
+    expect(Array.from(lines ?? [], (line) => line.textContent)).toEqual(['old line', 'new line']);
+  });
 });
