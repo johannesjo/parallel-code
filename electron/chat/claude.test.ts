@@ -548,13 +548,14 @@ describe('Claude chat adapter', () => {
       type: 'stream_event',
       event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hel' } },
     });
-    // Since SDK 0.3.339 a broken connection keeps the streamed text as an assistant
-    // message marked aborted; it completes the streamed item rather than adding one.
+    // Once its retries run out, the CLI (2.1.341) keeps the streamed text as an assistant
+    // message marked aborted, under the streamed id with a `msg_cut_` prefix; it
+    // completes the streamed item rather than adding one.
     await h.emit({
       type: 'assistant',
       uuid: 'cut-uuid',
       aborted: true,
-      message: { id: 'cut', stop_reason: null, content: [{ type: 'text', text: 'Hel' }] },
+      message: { id: 'msg_cut_cut', stop_reason: null, content: [{ type: 'text', text: 'Hel' }] },
     });
     await h.emit({ type: 'result', subtype: 'success', is_error: false });
     expect(h.chat.state.items).toEqual([
@@ -563,6 +564,93 @@ describe('Claude chat adapter', () => {
     ]);
     expect(h.chat.state.error).toBeUndefined();
     expect(h.chat.state.status).toBe('ready');
+  });
+
+  it('removes the messages a reply supersedes, including streamed text and tool results', async () => {
+    const h = harness();
+    await h.chat.start();
+    const input = await h.send();
+    await h.emit(input);
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'dropped' } },
+    });
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Let' } },
+    });
+    await h.emit({
+      type: 'assistant',
+      uuid: 'dropped-text',
+      message: { id: 'dropped', content: [{ type: 'text', text: 'Let me look' }] },
+    });
+    await h.emit({
+      type: 'assistant',
+      uuid: 'dropped-tool',
+      message: {
+        id: 'dropped',
+        content: [{ type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'ls' } }],
+      },
+    });
+    await h.emit({
+      type: 'user',
+      uuid: 'dropped-result',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'tool', content: 'README.md' }] },
+    });
+    await h.emit({
+      type: 'assistant',
+      uuid: 'replacement',
+      // An unknown uuid is a no-op.
+      supersedes: ['dropped-text', 'dropped-tool', 'dropped-result', 'never-seen'],
+      message: { id: 'retry', content: [{ type: 'text', text: 'Here is the fix' }] },
+    });
+    expect(h.chat.state.items.map(({ kind, text }) => ({ kind, text }))).toEqual([
+      { kind: 'user', text: 'Fix tests' },
+      { kind: 'assistant', text: 'Here is the fix' },
+    ]);
+    // The whole state, not a patch of changed items, so the view drops the removed ones.
+    expect(h.publish.mock.lastCall?.[0]).toBe(h.chat.state);
+  });
+
+  it('removes superseded messages from a restored history', async () => {
+    // getSessionMessages (SDK 0.3.341) does not pass `supersedes` on yet; this covers
+    // replay for when it does.
+    const h = harness(
+      [
+        { type: 'user', uuid: 'prompt', message: { role: 'user', content: 'Fix tests' } },
+        {
+          type: 'assistant',
+          uuid: 'refused',
+          message: { id: 'first', content: [{ type: 'text', text: 'I will not' }] },
+        },
+        {
+          type: 'assistant',
+          uuid: 'refused-tool',
+          message: {
+            id: 'first',
+            content: [{ type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'ls' } }],
+          },
+        },
+        { type: 'user', uuid: 'refused-turn', message: { role: 'user', content: 'Go on' } },
+        {
+          type: 'assistant',
+          uuid: 'fallback',
+          supersedes: ['refused', 'refused-tool', 'refused-turn'],
+          message: { id: 'second', content: [{ type: 'text', text: 'Here is the fix' }] },
+        },
+      ].map((message) => ({
+        ...message,
+        session_id: 'saved',
+        parent_tool_use_id: null,
+        parent_agent_id: null,
+      })) as SessionMessage[],
+      'saved',
+    );
+    await h.chat.start();
+    expect(h.chat.state.items.map(({ kind, text }) => ({ kind, text }))).toEqual([
+      { kind: 'user', text: 'Fix tests' },
+      { kind: 'assistant', text: 'Here is the fix' },
+    ]);
   });
 
   it('sends only the streamed message while a reply streams, then the full state', async () => {

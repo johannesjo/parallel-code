@@ -196,6 +196,8 @@ export class ClaudeChat implements AgentChat {
   private openEndedCallIds = new Set<string>();
   /** Background tasks those calls started, known by the call that started them. */
   private openEndedTasks = new Set<string>();
+  /** The items each message produced, by its uuid, for a message that supersedes it. */
+  private itemsByUuid = new Map<string, Set<string>>();
   private publishTimer?: ReturnType<typeof setTimeout>;
   /** Items changed since the last state sent; a streaming tick sends only these. */
   private changedItems = new Set<string>();
@@ -860,8 +862,29 @@ export class ClaudeChat implements AgentChat {
     });
   };
 
+  /** Records that a message produced an item, so a message that supersedes it removes it. */
+  private own(uuid: string, itemId: string): void {
+    if (!uuid) return;
+    this.itemsByUuid.set(uuid, (this.itemsByUuid.get(uuid) ?? new Set()).add(itemId));
+  }
+
+  /**
+   * Removes what the named messages produced: the CLI replaces a refused reply, or one
+   * it dropped, together with its tool results. Unknown uuids are ignored, as the CLI
+   * names them again with every later message of the turn.
+   */
+  private removeSuperseded(uuids: unknown): void {
+    if (!Array.isArray(uuids) || !uuids.length) return;
+    // A user message's own item is keyed by its uuid, including the prompt this app sent.
+    const removed = new Set(
+      uuids.flatMap((uuid) => [string(uuid), ...(this.itemsByUuid.get(string(uuid)) ?? [])]),
+    );
+    this.state.items = this.state.items.filter((item) => !removed.has(item.id));
+    for (const id of removed) this.streamed.delete(id);
+  }
+
   /** A reply's complete text block, on the item streamed for it if there is one. */
-  private showText(reply: string, key: string, text: string): void {
+  private showText(reply: string, key: string, text: string): string {
     let id = this.shownText.get(key);
     if (!id) {
       // The CLI sends each block of a reply as its own message, so a block's index in
@@ -879,6 +902,7 @@ export class ClaudeChat implements AgentChat {
       this.shownText.set(key, id);
     }
     this.upsert({ id, kind: 'assistant', text });
+    return id;
   }
 
   /** `live` is false while replaying history, which the caller publishes once. */
@@ -944,9 +968,14 @@ export class ClaudeChat implements AgentChat {
       }
     } else if (message.type === 'assistant' || message.type === 'user') {
       if (message.type === 'assistant' || message.uuid === this.pendingSend?.id) this.acceptSend();
+      this.removeSuperseded(message.supersedes);
       const body = record(message.message);
-      const id = string(body.id) || string(message.uuid);
+      const uuid = string(message.uuid);
+      const id = string(body.id) || uuid;
       if (!id) return;
+      // The CLI renames a reply it keeps after a broken connection (`msg_cut_` and the
+      // streamed id), so its text completes the stream that was running instead.
+      const reply = message.aborted && this.streamId ? this.streamId : id;
       const content = Array.isArray(body.content)
         ? body.content
         : [{ type: 'text', text: string(body.content) }];
@@ -996,8 +1025,9 @@ export class ClaudeChat implements AgentChat {
       content.forEach((value, index) => {
         const block = record(value);
         if (message.type === 'assistant' && block.type === 'text')
-          this.showText(id, `${id}:${string(message.uuid)}:${index}`, string(block.text));
+          this.own(uuid, this.showText(reply, `${id}:${uuid}:${index}`, string(block.text)));
         if (block.type === 'tool_use') {
+          this.own(uuid, string(block.id));
           const tool = string(block.name),
             input = record(block.input);
           const type =
