@@ -568,8 +568,14 @@ describe('Claude chat adapter', () => {
     });
     await h.emit({ type: 'result', subtype: 'success', is_error: false });
     expect(h.chat.state.items).toEqual([
-      { id: input.uuid, kind: 'user', text: 'Fix tests' },
-      { id: 'cut:0', kind: 'assistant', text: 'Hel' },
+      { id: input.uuid, kind: 'user', text: 'Fix tests', at: expect.any(Number) },
+      {
+        id: 'cut:0',
+        kind: 'assistant',
+        text: 'Hel',
+        at: expect.any(Number),
+        tookMs: expect.any(Number),
+      },
     ]);
     expect(h.chat.state.error).toBeUndefined();
     expect(h.chat.state.status).toBe('ready');
@@ -1746,6 +1752,37 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.startedAt).toBeGreaterThan(sentAt);
     await h.emit({ type: 'result', subtype: 'success', is_error: false });
     expect(h.chat.state.status).toBe('ready');
+  });
+
+  it('times a turn Claude starts on its own from that start, not from the last message', async () => {
+    const h = harness();
+    await h.chat.start();
+    const reply = (uuid: string, text: string) =>
+      h.emit({ type: 'assistant', uuid, message: { id: uuid, content: [{ type: 'text', text }] } });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 9));
+      await h.send('Start the build');
+      await reply('first', 'Building in the background');
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 9, 0, 30));
+      await h.emit({ type: 'result', subtype: 'success', is_error: false });
+      // Ten minutes later the build ends, and Claude starts a turn about it.
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 9, 10));
+      await h.emit({
+        type: 'stream_event',
+        event: { type: 'message_start', message: { id: 'follow-up' } },
+      });
+      await reply('follow-up', 'The build passed');
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 9, 10, 20));
+      await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(h.chat.state.items.map(({ text, tookMs }) => ({ text, tookMs }))).toEqual([
+      { text: 'Start the build', tookMs: undefined },
+      { text: 'Building in the background', tookMs: 30_000 },
+      { text: 'The build passed', tookMs: 20_000 },
+    ]);
   });
 
   it('shows no error when the interrupted turn ends with the CLI diagnostic', async () => {

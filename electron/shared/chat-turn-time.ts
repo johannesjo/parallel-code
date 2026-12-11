@@ -11,12 +11,20 @@ function startsTurn(item: ChatItem): boolean {
  * worked: from the user's last message to `endedAt`. A turn without an answer, or
  * whose message has no time, is left alone.
  */
-export function markTurnTook(items: ChatItem[], endedAt: number, end = items.length): void {
+export function markTurnTook(
+  items: ChatItem[],
+  endedAt: number,
+  { end = items.length, startedAt }: { end?: number; startedAt?: number } = {},
+): void {
   let answer: ChatItem | undefined;
   for (let i = end - 1; i >= 0; i--) {
     const item = items[i];
-    if (startsTurn(item)) {
-      if (answer && item.at !== undefined) answer.tookMs = Math.max(0, endedAt - item.at);
+    // A live turn names its start, so one Claude begins by itself, when a background
+    // task ends, is not timed from the message of the turn before.
+    const earlier = startedAt !== undefined && item.at !== undefined && item.at < startedAt;
+    if (earlier || startsTurn(item)) {
+      const from = earlier ? startedAt : item.at;
+      if (answer && from !== undefined) answer.tookMs = Math.max(0, endedAt - from);
       return;
     }
     // The answer is the turn's last word, even when bookkeeping calls follow it.
@@ -32,7 +40,7 @@ export function markHistoryTurns(items: ChatItem[]): void {
       endedAt = Math.max(endedAt, item.at ?? 0);
       return;
     }
-    if (endedAt) markTurnTook(items, endedAt, index);
+    if (endedAt) markTurnTook(items, endedAt, { end: index });
     endedAt = 0;
   });
   if (endedAt) markTurnTook(items, endedAt);

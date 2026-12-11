@@ -29,6 +29,12 @@ describe('markTurnTook', () => {
     expect(untimed[1].tookMs).toBeUndefined();
   });
 
+  it("keeps a turn the agent began by itself from re-timing the turn before's answer", () => {
+    const items = [user('ask', 1_000), answer('first', 4_000), tool('check', 600_000)];
+    markTurnTook(items, 610_000, { startedAt: 600_000 });
+    expect(items.map((item) => item.tookMs)).toEqual([undefined, undefined, undefined]);
+  });
+
   it('times only the latest turn', () => {
     const items = [user('one', 1_000), answer('first'), user('two', 9_000), answer('second')];
     markTurnTook(items, 12_000);

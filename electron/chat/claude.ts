@@ -1238,7 +1238,7 @@ export class ClaudeChat implements AgentChat {
         this.state.error = error;
       } else this.acceptSend();
       this.state.status = 'ready';
-      if (live) markTurnTook(this.state.items, Date.now());
+      if (live) markTurnTook(this.state.items, Date.now(), { startedAt: this.state.startedAt });
       this.clearPermissions();
       this.settleActivities();
       this.seenToolResults.clear();
