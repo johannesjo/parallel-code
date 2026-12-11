@@ -269,6 +269,8 @@ export async function openQuickEdit(
   options: QuickEditOpen = {},
 ): Promise<void> {
   const { create = false, stillWanted = () => true, transient = false } = options;
+  // Read before the first await: the view may change while the copy is prepared.
+  const from = currentView();
   // In line with leaving: a copy being deleted is gone before this asks for
   // it, and cleanup queued after this sees the copy as claimed.
   const step = leaving.then(async () => {
@@ -292,6 +294,7 @@ export async function openQuickEdit(
     if (existing?.quickEditTransient && !transient) keepQuickEdit(existing.id);
     await openDocumentWorkspace(
       existing?.id ?? addQuickEditProject(target, transient && target.created),
+      { from },
     );
   } finally {
     const left = (claimedCopies.get(target.projectRoot) ?? 1) - 1;
@@ -308,34 +311,24 @@ export function quickEditClaimed(projectRoot: string): boolean {
   return claimedCopies.has(projectRoot);
 }
 
-/**
- * Opens a path a task printed or lists as a quick edit, full page, saying so if that fails.
- * Full page because a tile beside the task is too narrow to read a linked document in.
- */
+/** Opens a path a task printed or lists as a quick edit, full page, saying so if that fails. */
 export function editAsDocument(filePath: string): void {
-  // Read before opening: opening closes the board.
-  const request = { focus: store.focusMode, board: store.boardView };
-  fullPageRequest = request;
-  openQuickEdit(filePath, { transient: true })
-    .catch((err: unknown) =>
-      showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
-    )
-    .finally(() => {
-      if (fullPageRequest === request) fullPageRequest = null;
-    });
+  openQuickEdit(filePath, { transient: true }).catch((err: unknown) =>
+    showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
+  );
 }
 
 type WorkspaceViewState = { focus: boolean; board: boolean };
 
-/** A link's open in progress: its document goes full page as soon as it shows. */
-let fullPageRequest: WorkspaceViewState | null = null;
-/** The view a link's document covered, restored when it closes, as a dialog would be. */
+function currentView(): WorkspaceViewState {
+  return { focus: store.focusMode, board: store.boardView };
+}
+
+/** The view a document covered, restored when it closes, as a dialog would be. */
 let viewBeforeDocument: WorkspaceViewState | null = null;
 
 /** Runs as the workspace shows `projectId`, before its content loads, so it never shows as a tile first. */
-function showFullPageIfRequested(projectId: string): void {
-  const before = fullPageRequest;
-  fullPageRequest = null;
+function showFullPage(projectId: string, before: WorkspaceViewState | null): void {
   // Focus mode shows an open new-task draft instead; the document stays a tile
   // rather than closing a draft the user is writing.
   if (!before || store.showNewTaskPanel) return;
@@ -355,7 +348,23 @@ function restoreViewBeforeDocument(documentShown: boolean): void {
   if (previous.board) setWorkspaceView('board');
 }
 
-export async function openDocumentWorkspace(projectId: string): Promise<void> {
+interface WorkspaceOpen {
+  /** False keeps the document a tile, as the board's side panel needs. */
+  fullPage?: boolean;
+  /** The view the open started from, when the caller awaited before calling. */
+  from?: WorkspaceViewState;
+}
+
+/**
+ * Shows the document project, full page by default because a tile beside tasks is too
+ * narrow to read in. Closing it returns to the view it covered.
+ */
+export async function openDocumentWorkspace(
+  projectId: string,
+  options: WorkspaceOpen = {},
+): Promise<void> {
+  // Read before the first await: opening closes the board.
+  const before = options.fullPage === false ? null : (options.from ?? currentView());
   const project = getProject(projectId);
   if (!project?.documentPath || !store.documentWorkspacesEnabled) return;
   // Only quick edits wait: an await here would hold back the loading state of every open.
@@ -364,7 +373,7 @@ export async function openDocumentWorkspace(projectId: string): Promise<void> {
   closeProjectPages();
   if (docStore.projectId === projectId) {
     setActiveTask(documentAgentTaskId(projectId));
-    showFullPageIfRequested(projectId);
+    showFullPage(projectId, before);
     return;
   }
   // Replacing an open project leaves its document like closing it does.
@@ -395,7 +404,7 @@ export async function openDocumentWorkspace(projectId: string): Promise<void> {
     composerDraft: recoveredNoteDraft(project.path, documentPath),
   });
   setStore('activeDocumentProjectId', projectId);
-  showFullPageIfRequested(projectId);
+  showFullPage(projectId, before);
   // Start watching before the first await so a quick close can stop it.
   startWatcher(projectId, project.path, documentPath);
   await Promise.all([refreshDocumentSnapshot(), loadDocumentRuns(), loadDocumentAnnotations()]);

@@ -6,6 +6,7 @@ import {
   closeDocumentWorkspace,
   editAsDocument,
   initDocumentListeners,
+  openDocumentWorkspace,
   openQuickEdit,
 } from './store';
 import { takeEditOnOpen } from './markdown-editing';
@@ -165,4 +166,17 @@ it('stays in focus mode on another task the user moved to before closing', async
   closeDocumentWorkspace();
   expect(store.focusMode).toBe(true);
   setStore({ focusMode: false, activeTaskId: null });
+});
+
+it('opens a document project full page, and as a tile only when asked', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  await openQuickEdit('/work/app/docs/spec.md');
+  const id = store.activeDocumentProjectId ?? '';
+  expect(store.focusMode).toBe(true);
+  closeDocumentWorkspace();
+  expect(store.focusMode).toBe(false);
+  await openDocumentWorkspace(id, { fullPage: false });
+  expect(store.activeTaskId).toBe(`doc-agent-${id}`);
+  expect(store.focusMode).toBe(false);
 });

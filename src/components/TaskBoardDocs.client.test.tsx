@@ -132,14 +132,14 @@ it('leaves out a document whose folder is missing and filters by the board searc
 
 it('opens the document in the side panel and keeps the board', () => {
   docCard('Sync spec')?.querySelector('button')?.click();
-  expect(openDocumentWorkspace).toHaveBeenCalledWith('spec');
+  expect(openDocumentWorkspace).toHaveBeenCalledWith('spec', { fullPage: false });
   expect(store.boardView).toBe(true);
   expect(store.boardPeek).toBe(true);
 });
 
 it('opens the document from its right-click menu', () => {
   pickFromMenu('Sync spec', 'Open');
-  expect(openDocumentWorkspace).toHaveBeenCalledWith('spec');
+  expect(openDocumentWorkspace).toHaveBeenCalledWith('spec', { fullPage: false });
   expect(store.boardPeek).toBe(true);
 });
 
