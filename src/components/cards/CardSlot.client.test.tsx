@@ -271,7 +271,9 @@ describe('CardSlot image previews', () => {
     await vi.waitFor(() => expect(preview()?.disabled).toBe(false));
     preview()?.click();
     document.querySelector<HTMLButtonElement>('[title="Next image (→)"]')?.click();
-    await vi.waitFor(() => expect(document.querySelector('img[alt="second.png"]')).not.toBeNull());
+    await vi.waitFor(() =>
+      expect(document.querySelector('canvas[aria-label="second.png, marked up"]')).not.toBeNull(),
+    );
     expect(mockInvoke).not.toHaveBeenCalledWith(IPC.ListSiblingImages, expect.anything());
   });
 });

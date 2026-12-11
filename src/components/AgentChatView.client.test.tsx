@@ -90,6 +90,26 @@ vi.mock('./chat/ChatView', async () => {
 let dispose: (() => void) | undefined;
 let container: HTMLDivElement;
 const task = () => store.tasks['task-1'];
+/** The image viewer's marked-up canvas of a file, present while it loads too. */
+const imageCanvas = (name: string) =>
+  document.querySelector(`canvas[aria-label="${name}, marked up"]`);
+/** happy-dom loads no images; this one loads at once and records what it was given. */
+function loadImagesAtOnce(): { lastSrc: () => string } {
+  let lastSrc = '';
+  vi.stubGlobal(
+    'Image',
+    class {
+      naturalWidth = 200;
+      naturalHeight = 100;
+      onload: (() => void) | null = null;
+      set src(url: string) {
+        lastSrc = url;
+        queueMicrotask(() => this.onload?.());
+      }
+    },
+  );
+  return { lastSrc: () => lastSrc };
+}
 const state = (overrides: Partial<AgentChatState> = {}): AgentChatState => ({
   status: 'ready',
   threadId: 'thread-1',
@@ -149,6 +169,7 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   container.remove();
+  vi.unstubAllGlobals();
 });
 
 describe('Codex chat view', () => {
@@ -310,6 +331,7 @@ describe('Codex chat view', () => {
     mocks.invoke.mockImplementation(async (channel) =>
       channel === IPC.ReadImageFile ? 'data:image/png;base64,AQID' : undefined,
     );
+    const images = loadImagesAtOnce();
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
     const chat = await tick();
     await chat.onOpenFile?.('/home/me/Downloads/mock.PNG');
@@ -323,17 +345,15 @@ describe('Codex chat view', () => {
     ]);
     expect(mocks.revealItemInDir).not.toHaveBeenCalled();
     expect(mocks.openFileInEditor).not.toHaveBeenCalled();
-    await vi.waitFor(() =>
-      expect(document.querySelector('img[alt="plan.svg"]')?.getAttribute('src')).toBe(
-        'data:image/png;base64,AQID',
-      ),
-    );
+    await vi.waitFor(() => expect(imageCanvas('plan.svg')).not.toBeNull());
+    expect(images.lastSrc()).toBe('data:image/png;base64,AQID');
   });
 
   it('returns a cited image to this chat’s existing draft', async () => {
     mocks.invoke.mockImplementation(async (channel) =>
       channel === IPC.ReadImageFile ? 'data:image/png;base64,AQID' : undefined,
     );
+    loadImagesAtOnce();
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
     const chat = await tick();
     chat.onOpenFile?.('docs/shot.png');
@@ -341,7 +361,8 @@ describe('Codex chat view', () => {
       Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
         (button) => button.textContent === 'Add to chat',
       );
-    await vi.waitFor(() => expect(add()).toBeDefined());
+    // Add stays disabled until the image has loaded.
+    await vi.waitFor(() => expect(add()?.disabled).toBe(false));
     add()?.click();
 
     await vi.waitFor(() => expect(add()).toBeUndefined());
@@ -381,7 +402,7 @@ describe('Codex chat view', () => {
     container.querySelector('.mock-chat')?.append(transcript);
     await chat.onOpenFile?.(before);
     document.querySelector<HTMLButtonElement>('[title="Next image (→)"]')?.click();
-    await vi.waitFor(() => expect(document.querySelector('img[alt="after.png"]')).not.toBeNull());
+    await vi.waitFor(() => expect(imageCanvas('after.png')).not.toBeNull());
     expect(mocks.invoke).toHaveBeenCalledWith(IPC.ReadImageFile, { filePath: after });
     expect(mocks.invoke).not.toHaveBeenCalledWith(IPC.ListSiblingImages, expect.anything());
   });
