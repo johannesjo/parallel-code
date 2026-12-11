@@ -314,8 +314,12 @@ it('picks the model tours run on in Tour options, shared with the tour menus els
   expect(shown(select)).toBe('fable');
 
   // MiniMax cannot read the repository, so the check beside it turns off.
-  choose(select, 'minimax:');
-  expect(store.askCodeProvider).toBe('minimax');
+  choose(select, 'minimax:MiniMax-M4');
+  expect([store.askCodeProvider, store.askCodeModel]).toEqual(['minimax', 'MiniMax-M4']);
+  expect(shown(select)).toBe('MiniMax-M4');
+  setStore('askCodeModel', 'MiniMax-M2.7');
+  expect(select.value).toBe('minimax:MiniMax-M2.7');
+  expect(shown(select)).toContain('MiniMax-M2.7');
   expect(codeCheck().input.disabled).toBe(true);
 });
 

@@ -132,7 +132,13 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
     if (args.purpose === 'understand-code')
       throw new Error('Checking against the code needs Claude Code or Codex as the provider.');
     activeRequests.cancel(requestId);
-    askAboutCodeMinimax(win, { requestId, channelId, prompt, purpose: args.purpose });
+    askAboutCodeMinimax(win, {
+      requestId,
+      channelId,
+      prompt,
+      purpose: args.purpose,
+      model: args.model,
+    });
     return;
   }
 

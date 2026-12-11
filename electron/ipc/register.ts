@@ -1799,7 +1799,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const cwd = args.purpose === 'resources' ? path.dirname(process.execPath) : args.cwd;
     validatePath(cwd, 'cwd');
     const provider = askCodeProvider(args.provider);
-    // Only a model the provider offers may become a CLI argument.
+    // Validate provider-specific model values before they reach a CLI or API backend.
     if (args.model !== undefined && !isAskCodeModel(provider, args.model))
       throw new Error('Invalid code Q&A model');
     if (args.effort !== undefined && !isAskCodeEffort(provider, args.effort))
