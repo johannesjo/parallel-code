@@ -180,3 +180,19 @@ it('opens a document project full page, and as a tile only when asked', async ()
   expect(store.activeTaskId).toBe(`doc-agent-${id}`);
   expect(store.focusMode).toBe(false);
 });
+
+it('opens a listed document project full page from the board and returns there', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  await openQuickEdit('/work/app/docs/spec.md');
+  const id = store.activeDocumentProjectId ?? '';
+  closeDocumentWorkspace();
+  setStore({ boardView: true });
+  await openDocumentWorkspace(id);
+  expect(store.focusMode).toBe(true);
+  expect(store.boardView).toBe(false);
+  closeDocumentWorkspace();
+  expect(store.boardView).toBe(true);
+  expect(store.focusMode).toBe(false);
+  setStore({ boardView: false });
+});
