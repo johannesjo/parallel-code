@@ -287,15 +287,30 @@ function hasOwnPackageManagerState(dir: string): boolean {
   });
 }
 
+/** Whether `dir` holds no packages: nothing but dot-entries such as state and tool caches. */
+function holdsNoPackages(dir: string): boolean {
+  try {
+    return fs.readdirSync(dir).every((name) => !isLinkableEntry(name));
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Whether `targetDir` is a `node_modules` this app manages against
- * `sourceDir`: the legacy whole-dir symlink to it, or a real directory holding
- * at least one entry link into it, at the top or inside a scope directory or
- * `.bin`, and no package-manager state of its own. A user-managed install and
- * a symlink to anywhere else both return false and must be left alone. An
- * install has no entry links after `npm install` or `npm ci`, but keeps the
- * untouched ones after `pnpm add` or `pnpm remove`; its state file marks it
- * either way, so a refresh can't relink a package the worktree removed.
+ * `sourceDir`: the legacy whole-dir symlink to it, or a real directory with no
+ * package-manager state of its own that holds at least one entry link into it
+ * (at the top or inside a scope directory or `.bin`). A user-managed install
+ * and a symlink to anywhere else both return false and must be left alone.
+ * An install has no entry links after `npm install` or `npm ci`, but keeps
+ * the untouched ones after `pnpm add` or `pnpm remove`; its state file marks
+ * it either way, so a refresh can't relink a package the worktree removed.
+ *
+ * A directory without links also counts when neither side holds a package:
+ * the source had nothing to link, as at the root of a pnpm workspace without
+ * root dependencies, whose `node_modules` holds only pnpm's state. A tree
+ * holding only caches while the source has packages stays unmanaged: the user
+ * may not share `node_modules`, or be midway through their own install.
  */
 export function isManagedNodeModules(sourceDir: string, targetDir: string): boolean {
   const stat = lstatOrNull(targetDir);
@@ -310,7 +325,8 @@ export function isManagedNodeModules(sourceDir: string, targetDir: string): bool
     return source.canonical !== null && realpathOrNull(resolved) === source.canonical;
   }
   if (!stat.isDirectory() || hasOwnPackageManagerState(targetDir)) return false;
-  return containsEntryLinkInto(sourceDir, targetDir, true);
+  if (containsEntryLinkInto(sourceDir, targetDir, true)) return true;
+  return holdsNoPackages(sourceDir) && holdsNoPackages(targetDir);
 }
 
 /**

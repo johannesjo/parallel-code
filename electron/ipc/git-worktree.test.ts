@@ -66,6 +66,20 @@ function initWorkspaceRepository(): string {
   return root;
 }
 
+/**
+ * A pnpm workspace whose root package.json has no dependencies: the root
+ * `node_modules` holds only pnpm's own state, so the worktree's root tree gets
+ * no links.
+ */
+function initBareRootWorkspaceRepository(): string {
+  const root = initWorkspaceRepository();
+  const rootModules = path.join(root, 'node_modules');
+  fs.rmSync(path.join(rootModules, 'left-pad'), { recursive: true });
+  fs.mkdirSync(path.join(rootModules, '.pnpm'));
+  fs.writeFileSync(path.join(rootModules, '.modules.yaml'), 'x\n', 'utf8');
+  return root;
+}
+
 beforeEach(() => {
   for (const name of localGitEnvVars) {
     inheritedGitEnv.set(name, process.env[name]);
@@ -767,6 +781,34 @@ describe('refreshWorktreeNodeModules', () => {
     expect(fs.lstatSync(path.join(nested, 'tinybench')).isSymbolicLink()).toBe(true);
   });
 
+  it('backfills a workspace whose root install has nothing to link', async () => {
+    const root = initBareRootWorkspaceRepository();
+    const result = await createWorktree(root, 'task-nm-bare-root', ['node_modules']);
+    const rootTree = path.join(result.path, 'node_modules');
+    const nested = path.join(result.path, 'packages', 'core', 'node_modules');
+    expect(fs.readdirSync(rootTree)).toEqual([]);
+    expect(fs.lstatSync(path.join(nested, 'vitest')).isSymbolicLink()).toBe(true);
+    // A tool cache the worktree wrote itself, e.g. Vite's.
+    fs.mkdirSync(path.join(rootTree, '.vite'));
+    fs.mkdirSync(path.join(root, 'packages', 'core', 'node_modules', 'tinybench'));
+
+    refreshWorktreeNodeModules(result.path, root);
+
+    expect(fs.lstatSync(path.join(nested, 'tinybench')).isSymbolicLink()).toBe(true);
+  });
+
+  it('leaves a workspace with nothing linked at the root alone after its own install', async () => {
+    const root = initBareRootWorkspaceRepository();
+    const result = await createWorktree(root, 'task-nm-bare-root-private', ['node_modules']);
+    fs.writeFileSync(path.join(result.path, 'node_modules', '.modules.yaml'), 'x\n', 'utf8');
+    fs.mkdirSync(path.join(root, 'packages', 'core', 'node_modules', 'tinybench'));
+
+    refreshWorktreeNodeModules(result.path, root);
+
+    const added = path.join(result.path, 'packages', 'core', 'node_modules', 'tinybench');
+    expect(fs.lstatSync(added, { throwIfNoEntry: false })).toBeUndefined();
+  });
+
   it('leaves workspace packages alone once the worktree ran its own package manager', async () => {
     const root = initWorkspaceRepository();
     fs.mkdirSync(path.join(root, 'packages', 'core', 'node_modules', 'tinybench'));
@@ -798,6 +840,18 @@ describe('refreshWorktreeNodeModules', () => {
     expect(fs.lstatSync(path.join(rootInstall, 'pkg')).isDirectory()).toBe(true);
     expect(fs.lstatSync(path.join(localInstall, 'other-pkg')).isDirectory()).toBe(true);
     expect(fs.existsSync(path.join(localInstall, 'pkg'))).toBe(false);
+  });
+
+  it('leaves a worktree that does not share node_modules alone when a tool caches there', async () => {
+    const root = initRepository();
+    fs.mkdirSync(path.join(root, 'node_modules', 'pkg'), { recursive: true });
+    const result = await createWorktree(root, 'task-nm-unshared-cache', []);
+    const cacheOnly = path.join(result.path, 'node_modules');
+    fs.mkdirSync(path.join(cacheOnly, '.vite'), { recursive: true });
+
+    refreshWorktreeNodeModules(result.path, root);
+
+    expect(fs.readdirSync(cacheOnly)).toEqual(['.vite']);
   });
 });
 
