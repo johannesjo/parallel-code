@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { localImagePath, watchLocalImages } from './local-images';
+import { imageRoot, localImagePath, watchLocalImages } from './local-images';
 
 const ROOT = '/home/me/notes';
 
@@ -22,6 +22,24 @@ describe('localImagePath', () => {
     expect(localImagePath('file:///etc/a.png', 'q3.html', ROOT)).toBeNull();
     expect(localImagePath('../../outside.png', 'q3.html', ROOT)).toBeNull();
     expect(localImagePath('', 'q3.html', ROOT)).toBeNull();
+  });
+});
+
+describe('imageRoot', () => {
+  it('is the project folder for a document in its own project', () => {
+    expect(imageRoot({ path: ROOT })).toBe(ROOT);
+  });
+
+  it("is the original's folder for a quick edit, whose project holds only a copy", () => {
+    expect(
+      imageRoot({
+        path: '/home/me/.config/parallel-code/quick-edits/b4be1e4e',
+        quickEditSource: '/home/me/repo/.mockups/review/compare.html',
+      }),
+    ).toBe('/home/me/repo/.mockups/review');
+    expect(
+      imageRoot({ path: 'C:\\data\\copy', quickEditSource: 'C:\\work\\mock\\compare.html' }),
+    ).toBe('C:\\work\\mock');
   });
 });
 

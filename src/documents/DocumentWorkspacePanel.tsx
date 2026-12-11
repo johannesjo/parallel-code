@@ -51,6 +51,7 @@ import {
 import { findAnchorTarget } from './links';
 import { relocateAnchor } from './annotation-anchor';
 import { isHtmlDocument } from './html-document';
+import { imageRoot } from './local-images';
 import type { DocumentAnnotation } from './types';
 import type { DocumentBlock } from './markdown-blocks';
 import { AnnotationBubble } from './AnnotationBubble';
@@ -696,7 +697,7 @@ function DocumentPane(props: {
               <InlineReview
                 run={review().run}
                 candidate={review().candidate}
-                projectRoot={props.project.path}
+                projectRoot={imageRoot(props.project)}
               />
             )}
           </Show>
@@ -711,7 +712,7 @@ function DocumentPane(props: {
               renderKey="main"
               page={blocks.page()}
               documentPath={documentPath()}
-              projectRoot={props.project.path}
+              projectRoot={imageRoot(props.project)}
               onNavigate={(path, anchor) => void navigate(path, anchor)}
               onAction={(action, index, selectedRange) => {
                 // Mid-save, switching would post the same text twice.

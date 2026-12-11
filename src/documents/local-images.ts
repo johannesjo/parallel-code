@@ -1,5 +1,6 @@
 import { errMessage, warn } from '../lib/log';
 import { resolveDocumentLink } from './links';
+import type { Project } from '../store/types';
 
 /**
  * Absolute path of the project file an image `src` names, or null for web,
@@ -13,6 +14,18 @@ export function localImagePath(
 ): string | null {
   const link = resolveDocumentLink(src, documentPath);
   return link?.kind === 'file' ? `${projectRoot}/${link.path}` : null;
+}
+
+/**
+ * The folder a document's images are resolved from. A quick edit's project is
+ * a private copy holding the document alone, so its images lie beside the original.
+ *
+ * shortcut: rooted at the original's folder, so `../` and `/` sources there
+ * stay unresolved — root at its repository instead if documents need them.
+ */
+export function imageRoot(project: Pick<Project, 'path' | 'quickEditSource'>): string {
+  const source = project.quickEditSource;
+  return source ? source.replace(/[\\/][^\\/]*$/, '') : project.path;
 }
 
 interface LocalImageOptions {
