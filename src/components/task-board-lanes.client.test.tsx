@@ -66,6 +66,21 @@ it('keeps a task in pull request while another PR is open after its own merged',
   expect(boardLaneOf(withPr)).toBe('needs');
 });
 
+it('keeps a closing task in its lane until it leaves', () => {
+  // Ready for review: Needs you. Closing stops its agents, which alone would make it idle.
+  const done = { ...task, signalDoneReceived: true };
+  setStore('tasks', reconcile({ 'task-1': done }));
+  expect(boardLaneOf(done)).toBe('needs');
+  const closing = { ...done, signalDoneReceived: false, closingStatus: 'closing' as const };
+  setStore('tasks', reconcile({ 'task-1': closing }));
+  expect(boardLaneOf(closing)).toBe('needs');
+  // A close that failed and was retried starts from where the task is now.
+  const reopened = { ...closing, closingStatus: undefined };
+  setStore('tasks', reconcile({ 'task-1': reopened }));
+  expect(boardLaneOf(reopened)).toBe('stopped');
+  expect(boardLaneOf({ ...reopened, closingStatus: 'removing' })).toBe('stopped');
+});
+
 it('routes a signalled-done subtask with a PR by its CI, not straight to Needs you', () => {
   const done = { ...task, signalDoneReceived: true };
   setStore('tasks', reconcile({ 'task-1': done }));

@@ -65,6 +65,7 @@ import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { cleanTaskName } from '../lib/clean-task-name';
 import { prefersMotion } from '../lib/reducedMotion';
+import { releaseBoardSidePanel } from './project-pages';
 import type {
   AgentDef,
   CreatePrTaskResult,
@@ -767,6 +768,7 @@ function removeTaskFromStore(taskId: string, agentIds: string[]): void {
 
   // Phase 1: mark as removing so UI can animate
   setStore('tasks', taskId, 'closingStatus', 'removing');
+  releaseBoardSidePanel(taskId);
 
   // Phase 2: actually delete after animation completes
   setTimeout(() => {
@@ -872,6 +874,8 @@ export async function mergeTask(
     // From here the task always leaves the store; marking it closing keeps the
     // agents' kill exits from reading as failures in the meantime.
     setStore('tasks', taskId, 'closingStatus', 'closing');
+    // As for a close: the merge landed, so the panel goes and the card shows the teardown.
+    releaseBoardSidePanel(taskId);
     await Promise.allSettled(
       [...agentIds, ...shellAgentIds].map((id) => invoke(IPC.KillAgent, { agentId: id })),
     );

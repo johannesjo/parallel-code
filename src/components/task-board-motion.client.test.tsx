@@ -43,4 +43,38 @@ describe('useCardMotion', () => {
     expect(ghost?.hasAttribute('data-board-idea')).toBe(false);
     expect(animate.mock.contexts).toContain(ghost);
   });
+
+  it('glides cards that moved, but not when the board resized in the same change', () => {
+    const animate = vi.fn(() => ({ cancel() {}, finished: new Promise<void>(() => {}) }));
+    Object.defineProperty(HTMLElement.prototype, 'animate', { value: animate, configurable: true });
+    // Cards stack 50px apart; the board is as wide as it has cards, like lanes unstacking.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.dataset.boardCard) {
+        const row = [...(this.parentElement?.children ?? [])].indexOf(this);
+        return new DOMRect(0, row * 50, 200, 40);
+      }
+      return new DOMRect(0, 0, this.childElementCount * 100, 600);
+    });
+    const [cards, setCards] = createSignal(['a', 'b']);
+    const host = document.createElement('div');
+    document.body.append(host);
+    dispose = render(() => {
+      let root: HTMLDivElement | undefined;
+      useCardMotion(() => root, cards);
+      return (
+        <div ref={root}>
+          <For each={cards()}>{(id) => <li data-board-card={id}>{id}</li>}</For>
+        </div>
+      );
+    }, host);
+
+    setCards(['b', 'a']);
+    expect(animate).toHaveBeenCalledTimes(2);
+
+    animate.mockClear();
+    setCards(['c', 'a', 'b']);
+    expect(animate).not.toHaveBeenCalled();
+  });
 });

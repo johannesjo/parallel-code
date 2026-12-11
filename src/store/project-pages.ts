@@ -1,5 +1,6 @@
 import { batch } from 'solid-js';
 import { isDocumentAgentTaskId } from '../documents/task-id';
+import { withViewTransition } from '../lib/viewTransition';
 import { store, setStore } from './core';
 import { vizSidePanelOpen } from './visualizations';
 
@@ -58,6 +59,19 @@ export function openBoardSidePanel(): void {
 
 export function closeBoardSidePanel(): void {
   setStore('boardPeek', false);
+}
+
+/**
+ * Closes the side panel showing a task that is leaving, as its own view change;
+ * the card shows the teardown. Left to the task's removal, the board would
+ * widen, and could unstack its lanes, in the frame its card goes.
+ */
+export function releaseBoardSidePanel(taskId: string): void {
+  if (!store.boardView || !store.boardPeek || store.activeTaskId !== taskId) return;
+  withViewTransition(() => {
+    // A frame later with animation: another task may have opened beside the board meanwhile.
+    if (store.activeTaskId === taskId) closeBoardSidePanel();
+  });
 }
 
 /** Moves the side panel to the board's other side; the choice persists. */

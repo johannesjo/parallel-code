@@ -2964,6 +2964,45 @@ describe('Super Productivity completion wiring', () => {
     updateTaskName('task-1', 'Renamed');
     expect(onTaskRenamed).toHaveBeenCalledWith('task-1');
   });
+
+  describe('beside the board', () => {
+    const state = () =>
+      expectDefined(core.harness, 'mock store harness').state() as unknown as Record<
+        string,
+        unknown
+      >;
+    beforeEach(() => {
+      Object.assign(state(), { activeTaskId: 'task-1', boardView: true, boardPeek: true });
+    });
+
+    it('closes the side panel once the merge lands, before the teardown', async () => {
+      mockTasks['task-1'] = { ...worktreeTask(), agentIds: ['agent-1'] };
+      const peekAtKill: unknown[] = [];
+      mockInvoke.mockImplementation((channel: string) => {
+        if (channel === IPC.KillAgent) peekAtKill.push(state().boardPeek);
+        return Promise.resolve(
+          channel === IPC.MergeTask ? { lines_added: 1, lines_removed: 0 } : undefined,
+        );
+      });
+      await mergeTask('task-1', { cleanup: true });
+      // Not in the frame the task is deleted, where the whole board would reflow at once.
+      expect(peekAtKill).toEqual([false]);
+    });
+
+    it('keeps the side panel when the merge fails', async () => {
+      mockTasks['task-1'] = worktreeTask();
+      mockInvoke.mockRejectedValue(new Error('conflict'));
+      await expect(mergeTask('task-1', { cleanup: true })).rejects.toThrow('conflict');
+      expect(state().boardPeek).toBe(true);
+    });
+
+    it('keeps the side panel when it shows another task', async () => {
+      mockTasks['task-1'] = worktreeTask();
+      state().activeTaskId = 'task-2';
+      await mergeTask('task-1', { cleanup: true });
+      expect(state().boardPeek).toBe(true);
+    });
+  });
 });
 
 describe('recordTaskMerged counts merges with cleanup, not closures', () => {
