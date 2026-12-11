@@ -61,27 +61,28 @@ const HELD_TASK_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /** How many listed background tasks keep the task busy: not the watchers Claude
- *  marks ambient, nor commands that look like servers, which never end on their own. */
-function heldBackgroundTasks(tasks: readonly unknown[], servers: ReadonlySet<string>): number {
+ *  marks ambient, nor servers and monitors, which wait rather than work. */
+function heldBackgroundTasks(tasks: readonly unknown[], openEnded: ReadonlySet<string>): number {
   return tasks.filter((value) => {
     const task = record(value);
     return (
       task.ambient !== true &&
       HELD_TASK_TYPES.has(string(task.task_type)) &&
-      !servers.has(string(task.task_id))
+      !openEnded.has(string(task.task_id))
     );
   }).length;
 }
 
-/** Ids of the Bash calls in a message that start servers, which never end on their own. */
-function serverCalls(message: Record<string, unknown>): string[] {
+/** Ids of the calls in a message that wait rather than work: Bash calls that start
+ *  servers, and Monitor calls, which Claude lists as plain shell tasks. Even a timed
+ *  Monitor only waits; each event it reports starts a turn that shows as working. */
+function openEndedCalls(message: Record<string, unknown>): string[] {
   const content = record(message.message).content;
   return (Array.isArray(content) ? content : []).flatMap((value) => {
     const block = record(value);
-    const command = string(record(block.input).command);
-    return block.type === 'tool_use' && block.name === 'Bash' && isServerCommand(command)
-      ? [string(block.id)]
-      : [];
+    if (block.type !== 'tool_use') return [];
+    const isServer = block.name === 'Bash' && isServerCommand(string(record(block.input).command));
+    return isServer || block.name === 'Monitor' ? [string(block.id)] : [];
   });
 }
 
@@ -191,10 +192,10 @@ export class ClaudeChat implements AgentChat {
   private shownText = new Map<string, string>();
   /** Claude's latest list of live background tasks; it replaces the list on every change. */
   private backgroundList: readonly unknown[] = [];
-  /** Bash calls, the lead's or a sub-agent's, that start servers. */
-  private serverCallIds = new Set<string>();
-  /** Background tasks started as server commands, known by the call that started them. */
-  private serverTasks = new Set<string>();
+  /** Server and Monitor calls, the lead's or a sub-agent's. */
+  private openEndedCallIds = new Set<string>();
+  /** Background tasks those calls started, known by the call that started them. */
+  private openEndedTasks = new Set<string>();
   private publishTimer?: ReturnType<typeof setTimeout>;
   /** Items changed since the last state sent; a streaming tick sends only these. */
   private changedItems = new Set<string>();
@@ -703,7 +704,7 @@ export class ClaudeChat implements AgentChat {
   }
   /** Recounts the background tasks that keep the task busy; true when the count changed. */
   private countBackgroundTasks(): boolean {
-    const held = heldBackgroundTasks(this.backgroundList, this.serverTasks) || undefined;
+    const held = heldBackgroundTasks(this.backgroundList, this.openEndedTasks) || undefined;
     if (held === this.state.backgroundTasks) return false;
     this.state.backgroundTasks = held;
     return true;
@@ -885,7 +886,7 @@ export class ClaudeChat implements AgentChat {
     const message = record(value);
     // A sub-agent's server runs on after it, so its call is noted before its message is dropped.
     if (live && message.type === 'assistant')
-      serverCalls(message).forEach((id) => this.serverCallIds.add(id));
+      openEndedCalls(message).forEach((id) => this.openEndedCallIds.add(id));
     if (message.parent_tool_use_id) return; // Subagents are represented by their parent tool activity.
     // A background task that ends makes Claude start a turn nobody sent. Only a
     // message's start counts, so stray output between turns cannot hold Send disabled.
@@ -912,9 +913,9 @@ export class ClaudeChat implements AgentChat {
       // Skills found mid-session, e.g. in a subdirectory the agent moved into.
       this.state.commands = chatCommands(message.commands);
     } else if (message.type === 'system' && message.subtype === 'task_started') {
-      // The list names no command, so a server is known by the call that started it.
-      if (!this.serverCallIds.has(string(message.tool_use_id))) return;
-      this.serverTasks.add(string(message.task_id));
+      // The list names no command, so a server or monitor is known by the call that started it.
+      if (!this.openEndedCallIds.has(string(message.tool_use_id))) return;
+      this.openEndedTasks.add(string(message.task_id));
       if (!this.countBackgroundTasks()) return;
     } else if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
       this.backgroundList = Array.isArray(message.tasks) ? message.tasks : [];

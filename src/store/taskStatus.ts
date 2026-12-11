@@ -1151,8 +1151,10 @@ export function getAgentOutputTail(agentId: string): string {
  *  wins over output heuristics, as in the task status. */
 export function isAgentIdle(agentId: string): boolean {
   const agent = store.agents[agentId];
+  // Background work holds the agent busy, as the hook gate does for a terminal. The
+  // chat composer reads the chat status itself, so the user can still send meanwhile.
   if (agent && isAgentChat(store.tasks[agent.taskId], agentId))
-    return agent.chatState?.status === 'ready';
+    return agent.chatState?.status === 'ready' && !agent.chatState.backgroundTasks;
   return !busyShells[agentId] && !isAgentWorking(agentId, activeAgents());
 }
 

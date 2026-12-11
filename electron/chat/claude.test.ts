@@ -1267,17 +1267,29 @@ describe('Claude chat adapter', () => {
             name: 'Bash',
             input: { command: 'npm run dev', run_in_background: true },
           },
+          // Claude lists a Monitor as a plain shell task and marks it ambient only
+          // for websocket watchers, so the call is what tells it apart.
+          {
+            type: 'tool_use',
+            id: 'monitor-call',
+            name: 'Monitor',
+            input: { command: './scripts/poll-ci.sh', description: 'Watch CI' },
+          },
         ],
       },
     });
-    await h.emit({
-      type: 'system',
-      subtype: 'task_started',
-      task_id: 'server',
-      tool_use_id: 'server-call',
-      task_type: 'local_bash',
-      description: 'Start the dev server',
-    });
+    for (const [task_id, tool_use_id] of [
+      ['server', 'server-call'],
+      ['watcher', 'monitor-call'],
+    ])
+      await h.emit({
+        type: 'system',
+        subtype: 'task_started',
+        task_id,
+        tool_use_id,
+        task_type: 'local_bash',
+        description: task_id,
+      });
     const task = (task_id: string, task_type: string, extra = {}) => ({
       task_id,
       task_type,
@@ -1291,7 +1303,8 @@ describe('Claude chat adapter', () => {
         task('reviewer', 'local_agent'),
         task('tests', 'local_bash'),
         task('server', 'local_bash'),
-        task('watcher', 'local_bash', { ambient: true }),
+        task('watcher', 'local_bash'),
+        task('housekeeping', 'local_agent', { ambient: true }),
       ],
     });
     await h.emit({ type: 'result', subtype: 'success', is_error: false });
@@ -1299,7 +1312,7 @@ describe('Claude chat adapter', () => {
     await h.emit({
       type: 'system',
       subtype: 'background_tasks_changed',
-      tasks: [task('server', 'local_bash'), task('watcher', 'local_bash', { ambient: true })],
+      tasks: [task('server', 'local_bash'), task('watcher', 'local_bash')],
     });
     expect(h.chat.state.backgroundTasks).toBeUndefined();
   });

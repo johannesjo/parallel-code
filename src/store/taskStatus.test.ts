@@ -1914,6 +1914,8 @@ describe('getTaskDotStatus', () => {
     setMockAgent('agent-1', { taskId: 'task-1', def: { id: 'claude-code' }, chatState });
 
     expect(getTaskDotStatus('task-1')).toBe('busy');
+    // Snooze, babysit and the canvas read idleness, so they wait for the work too.
+    expect(isAgentIdle('agent-1')).toBe(false);
 
     setMockAgent('agent-1', {
       taskId: 'task-1',
@@ -1921,6 +1923,7 @@ describe('getTaskDotStatus', () => {
       chatState: { ...chatState, backgroundTasks: undefined },
     });
     expect(getTaskDotStatus('task-1')).toBe('review');
+    expect(isAgentIdle('agent-1')).toBe(true);
   });
 });
 
