@@ -108,6 +108,48 @@ describe('renderHtmlBlocks', () => {
     ]);
   });
 
+  it('keeps embedded images whole and every block at its place in the source', () => {
+    const image = `data:image/png;base64,${'A'.repeat(5000)}`;
+    const split = `data:image/png;base64,${'B'.repeat(2000)}&amp;${'C'.repeat(2000)}`;
+    const source = [
+      '<!doctype html>',
+      `<html><head><style>.hero { background: url(${image}) }</style></head>`,
+      '<body>',
+      `<p><img src="${image}" alt="one"></p>`,
+      `<p><img src='${split}'></p>`,
+      `<script>const IMG = "${'D'.repeat(3000)}";</script>`,
+      `<pre>${image}</pre>`,
+      '<p>after</p>',
+      '</body></html>',
+    ].join('\n');
+    const { blocks, html, stylesheet } = renderHtmlBlocks(source);
+    expect(blocks.map((b) => [b.startLine, b.endLine])).toEqual([
+      [4, 4],
+      [5, 5],
+      [7, 7],
+      [8, 8],
+    ]);
+    for (const b of blocks) expect(source.slice(b.startOffset, b.endOffset)).toBe(b.raw);
+    expect(blocks[3]?.raw).toBe('<p>after</p>');
+    expect(blocks[0]?.html).toContain(`src="${image}"`);
+    // Its `&amp;` is a character reference, read and serialized back as it always was.
+    expect(blocks[1]?.html).toContain(`src="${split}"`);
+    expect(blocks[2]?.html).toBe(`<pre>${image}</pre>`);
+    expect(html).toContain(`src="${image}"`);
+    expect(stylesheet).toBe(`.hero { background: url(${image}) }`);
+  });
+
+  it('reads a long run after a character reference or as a tag name as it always did', () => {
+    const run = 'E'.repeat(1100);
+    const { blocks } = renderHtmlBlocks(
+      `<!doctype html>\n<body>\n<p>&amp${run}</p>\n<div><${run}>x</${run}></div>\n<p-${run} data-${run}="1">y</p-${run}>\n</body>`,
+    );
+    expect(blocks[0]?.html).toBe(`<p>&amp;${run}</p>`);
+    const tag = run.toLowerCase();
+    expect(blocks[1]?.html).toBe(`<div><${tag}>x</${tag}></div>`);
+    expect(blocks[2]?.html).toBe(`<p-${tag} data-${tag}="1">y</p-${tag}>`);
+  });
+
   it('renders a page without a body as no blocks', () => {
     expect(renderHtmlBlocks('<!doctype html><html><head></head></html>').blocks).toEqual([]);
   });

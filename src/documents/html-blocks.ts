@@ -89,6 +89,10 @@ function isText(node: Node): node is TextNode {
   return node.nodeName === '#text';
 }
 
+function isComment(node: Node): node is DefaultTreeAdapterMap['commentNode'] {
+  return node.nodeName === '#comment';
+}
+
 function childNodes(node: Node): Node[] {
   return 'childNodes' in node ? (node as ParentNode).childNodes : [];
 }
@@ -216,6 +220,87 @@ function collectStyles(node: Node, out: string[]): void {
   for (const child of childNodes(node)) collectStyles(child, out);
 }
 
+/** Embedded data shorter than this parses quickly enough as it is. */
+const LONG_RUN_MIN = 1024;
+/**
+ * A long base64 run: an embedded image or font, in a `data:` URL or a
+ * script's string. Its characters are ones parse5 keeps verbatim in an
+ * attribute, text, comment or script alike, so the run comes back unchanged
+ * wherever it sat.
+ */
+// Never right after `&`, `#`, `<`, `/` or `-`: there the run would be part of
+// a character reference, a tag name or an attribute name, which parse5 reads
+// rather than keeps.
+const LONG_RUN_RE = new RegExp(`(?<![&#<\\-A-Za-z0-9+/])[A-Za-z0-9+/]{${LONG_RUN_MIN},}`, 'g');
+/** Private-use character around a placeholder's number; pages almost never contain one. */
+const MARK = '\uE000';
+const PLACEHOLDER_RE = new RegExp(`${MARK}(\\d+)${MARK}`, 'g');
+
+interface ShortenedSource {
+  text: string;
+  runs: string[];
+  /** Where each placeholder starts in `text`, and how much shorter it is than its run. */
+  cuts: { at: number; saved: number }[];
+}
+
+/**
+ * parse5 reads about 10 MB a second, so a page carrying megabytes of embedded
+ * images froze the window for half a second on every render. Those runs are
+ * swapped for short placeholders before parsing and put back after.
+ *
+ * shortcut: a run that is a whole attribute name (never in a real page) loses
+ * that attribute.
+ */
+function shortenLongRuns(source: string): ShortenedSource {
+  const runs: string[] = [];
+  const cuts: ShortenedSource['cuts'] = [];
+  if (source.includes(MARK)) return { text: source, runs, cuts };
+  let saved = 0;
+  const text = source.replace(LONG_RUN_RE, (run: string, offset: number) => {
+    const placeholder = `${MARK}${runs.length}${MARK}`;
+    cuts.push({ at: offset - saved, saved: run.length - placeholder.length });
+    saved += run.length - placeholder.length;
+    runs.push(run);
+    return placeholder;
+  });
+  return { text, runs, cuts };
+}
+
+/** Puts the runs back and moves each node's offsets to the original source. */
+function restoreLongRuns(node: Node, shortened: ShortenedSource): void {
+  const { runs, cuts } = shortened;
+  const restore = (value: string) =>
+    value.includes(MARK) ? value.replace(PLACEHOLDER_RE, (m, i: string) => runs[+i] ?? m) : value;
+  // A node never starts or ends inside a placeholder, so every cut before an offset counts.
+  const toSource = (offset: number) =>
+    cuts.reduce((at, cut) => (cut.at < offset ? at + cut.saved : at), offset);
+  const visit = (n: Node): void => {
+    // Only the node's own offsets are read later; its tag and attribute locations stay as parsed.
+    const loc = n.sourceCodeLocation;
+    if (loc) {
+      loc.startOffset = toSource(loc.startOffset);
+      loc.endOffset = toSource(loc.endOffset);
+    }
+    if (isText(n)) n.value = restore(n.value);
+    if (isComment(n)) n.data = restore(n.data);
+    if (isElement(n)) {
+      for (const attr of n.attrs) attr.value = restore(attr.value);
+      if (n.tagName === 'template')
+        visit(defaultTreeAdapter.getTemplateContent(n as DefaultTreeAdapterMap['template']));
+    }
+    childNodes(n).forEach(visit);
+  };
+  visit(node);
+}
+
+/** parse5's tree of `source` with source offsets, read without its embedded data's cost. */
+function parseWithLocations(source: string): DefaultTreeAdapterMap['document'] {
+  const shortened = shortenLongRuns(source);
+  const document = parse(shortened.text, { sourceCodeLocationInfo: true });
+  if (shortened.runs.length > 0) restoreLongRuns(document, shortened);
+  return document;
+}
+
 /**
  * Splits a page into blocks, one per innermost block-level element (or run of
  * bare text), each sanitized like a markdown block, and returns the body's
@@ -223,7 +308,7 @@ function collectStyles(node: Node, out: string[]): void {
  * stylesheets are not followed.
  */
 export function renderHtmlBlocks(source: string): HtmlDocumentRender {
-  const document = parse(source, { sourceCodeLocationInfo: true });
+  const document = parseWithLocations(source);
   const styles: string[] = [];
   collectStyles(document, styles);
   const html = findChild(document, 'html');
