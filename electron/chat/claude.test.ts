@@ -13,6 +13,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeChat } from './claude.js';
 import type { ChatStartOptions } from './types.js';
+import type { ChatItem } from '../shared/agent-chat-types.js';
 
 /** The ask the CLI sends, typed, so a fixture cannot drift from what it really sends. */
 type AskOptions = Parameters<NonNullable<Options['canUseTool']>>[2];
@@ -986,6 +987,70 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.items[1].text.match(/Test failed/g)).toHaveLength(1);
   });
 
+  it("declines with the user's note and shows it as their words, live and on resume", async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.emit({
+      type: 'assistant',
+      uuid: 'a',
+      message: {
+        content: [{ type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'npm i' } }],
+      },
+    });
+    const pending = h
+      .options()
+      .canUseTool?.(
+        'Bash',
+        { command: 'npm i' },
+        { signal: new AbortController().signal, requestId: 'request', toolUseID: 'tool' },
+      );
+    h.chat.respond(h.chat.state.requests[0].id, { decision: 'decline', note: 'Use pnpm' });
+    const denial = await pending;
+    // Claude Code's own wording, so Claude answers as it would in the terminal.
+    expect(denial).toEqual({
+      behavior: 'deny',
+      message: expect.stringMatching(/To tell you how to proceed, the user said:\nUse pnpm$/),
+      decisionClassification: 'user_reject',
+    });
+    const result = {
+      type: 'user',
+      uuid: 'result',
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'tool',
+            content: denial?.behavior === 'deny' ? denial.message : '',
+            is_error: true,
+          },
+        ],
+      },
+    };
+    await h.emit(result);
+    const shown = (items: ChatItem[]) =>
+      items.slice(-2).map((item) => [item.kind, item.text, item.activity?.status]);
+    expect(shown(h.chat.state.items)).toEqual([
+      ['tool', '', 'declined'],
+      ['user', 'Use pnpm', undefined],
+    ]);
+    const resumed = harness(
+      [
+        {
+          type: 'assistant',
+          uuid: 'a',
+          message: {
+            content: [{ type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'npm i' } }],
+          },
+        },
+        result,
+      ] as unknown as SessionMessage[],
+      'saved-session',
+    );
+    await resumed.chat.start();
+    expect(shown(resumed.chat.state.items)).toEqual(shown(h.chat.state.items));
+  });
+
   it("refuses Project chat's code edits even when its permission mode allows them", async () => {
     const run = async (taskId: string, file: string) => {
       const h = harness([], undefined, { taskId });
@@ -1024,13 +1089,13 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.requests).toHaveLength(1);
     expect(h.chat.state.requests[0].defaultToNo).toBe(false);
     const id = h.chat.state.requests[0].id;
-    h.chat.respond(id, 'accept');
+    h.chat.respond(id, { decision: 'accept' });
     await expect(pending).resolves.toEqual({
       behavior: 'allow',
       updatedInput: input,
       decisionClassification: 'user_temporary',
     });
-    expect(() => h.chat.respond(id, 'accept')).toThrow('no longer pending');
+    expect(() => h.chat.respond(id, { decision: 'accept' })).toThrow('no longer pending');
     const cancelled = h.options().canUseTool?.('Bash', input, {
       signal: signal.signal,
       requestId: 'request',
@@ -1072,7 +1137,7 @@ describe('Claude chat adapter', () => {
     expect(request.alwaysAllowNote).toBe(
       'always allow Bash(npm test:*) in this checkout’s local settings',
     );
-    h.chat.respond(request.id, 'accept-always');
+    h.chat.respond(request.id, { decision: 'accept-always' });
     await expect(pending).resolves.toEqual({
       behavior: 'allow',
       updatedInput: { command: 'npm test' },
@@ -1105,7 +1170,7 @@ describe('Claude chat adapter', () => {
     expect(request.text).toBe('Bash: npm test');
     expect(request).toMatchObject({ canAlwaysAllow: false, alwaysAllowNote: undefined });
     // Even an "always" from a stale card writes no rule the agent withheld.
-    h.chat.respond(request.id, 'accept-always');
+    h.chat.respond(request.id, { decision: 'accept-always' });
     await expect(pending).resolves.toEqual({
       behavior: 'allow',
       updatedInput: { command: 'npm test' },
@@ -1164,8 +1229,10 @@ describe('Claude chat adapter', () => {
     const request = h.chat.state.requests[0];
     // An answer is not a permission: remembering it must not even be offered.
     expect(request.canAlwaysAllow).toBe(false);
-    expect(() => h.chat.respond(request.id, 'accept-always', {})).toThrow('Answer every question');
-    h.chat.respond(request.id, 'decline');
+    expect(() => h.chat.respond(request.id, { decision: 'accept-always', answers: {} })).toThrow(
+      'Answer every question',
+    );
+    h.chat.respond(request.id, { decision: 'decline' });
     await expect(pending).resolves.toMatchObject({ behavior: 'deny' });
   });
 
@@ -1192,8 +1259,10 @@ describe('Claude chat adapter', () => {
       );
     const request = h.chat.state.requests[0];
     expect(request.questions?.[0]).toMatchObject({ id: 'Which features?', multiSelect: true });
-    expect(() => h.chat.respond(request.id, 'accept', {})).toThrow('Answer every question');
-    h.chat.respond(request.id, 'accept', { 'Which features?': 'A, B' });
+    expect(() => h.chat.respond(request.id, { decision: 'accept', answers: {} })).toThrow(
+      'Answer every question',
+    );
+    h.chat.respond(request.id, { decision: 'accept', answers: { 'Which features?': 'A, B' } });
     await expect(pending).resolves.toEqual({
       behavior: 'allow',
       updatedInput: { questions, answers: { 'Which features?': 'A, B' } },

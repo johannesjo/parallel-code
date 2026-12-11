@@ -174,6 +174,20 @@ it('runs actions through the desktop validation', async () => {
     }),
   ).rejects.toThrow('Invalid approval decision.');
   expect(chat.respond).not.toHaveBeenCalled();
+  const respond = (params: Record<string, unknown>) =>
+    runRemoteChatAction(source, {
+      type: 'chat-action',
+      agentId: 'a1',
+      requestId: 'r',
+      action: 'respond',
+      params: { requestId: 1, ...params },
+    });
+  await respond({ decision: 'decline', note: '  Use pnpm ' });
+  expect(chat.respond).toHaveBeenLastCalledWith(1, { decision: 'decline', note: 'Use pnpm' });
+  // A note says what to do instead, so it never rides along with an approval.
+  await respond({ decision: 'accept', note: 'Use pnpm' });
+  expect(chat.respond).toHaveBeenLastCalledWith(1, { decision: 'accept' });
+  await expect(respond({ decision: 'decline', note: 42 })).rejects.toThrow('note must be');
   await expect(
     runRemoteChatAction(source, {
       type: 'chat-action',

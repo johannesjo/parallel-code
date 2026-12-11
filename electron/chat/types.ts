@@ -1,8 +1,8 @@
 import type {
   AgentChatState,
-  ChatDecision,
   ChatImage,
   ChatPermissionMode,
+  ChatReply,
 } from '../shared/agent-chat-types.js';
 
 import type { ChatStateMessage } from '../shared/chat-patch.js';
@@ -13,7 +13,7 @@ export interface AgentChat {
   observe(listener: (state: AgentChatState) => void): () => void;
   send(text: string, images?: ChatImage[]): Promise<void>;
   interrupt(): Promise<void>;
-  respond(id: string | number, decision: ChatDecision, answers?: Record<string, string>): void;
+  respond(id: string | number, reply: ChatReply): void;
   loadModels(): Promise<void>;
   selectModel(model: string, reasoningEffort?: string): void | Promise<void>;
   /**

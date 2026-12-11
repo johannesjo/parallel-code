@@ -28,6 +28,9 @@ function respond(chat: AgentChat, args: Record<string, unknown>): void {
   if (typeof args.requestId !== 'string' && typeof args.requestId !== 'number')
     throw new Error('Invalid request ID.');
   if (!isChatDecision(args.decision)) throw new Error('Invalid approval decision.');
+  assertOptionalString(args.note, 'note');
+  if (args.note && args.note.length > 100_000)
+    throw new Error('Enter a note of at most 100,000 characters.');
   let answers: Record<string, string> | undefined;
   if (args.answers !== undefined) {
     if (!args.answers || typeof args.answers !== 'object' || Array.isArray(args.answers))
@@ -38,5 +41,11 @@ function respond(chat: AgentChat, args: Record<string, unknown>): void {
       answers[key] = value;
     }
   }
-  chat.respond(args.requestId, args.decision, answers);
+  // Only a decline says what to do instead; a note on any other answer is dropped.
+  const note = args.decision === 'decline' ? args.note?.trim() : undefined;
+  chat.respond(args.requestId, {
+    decision: args.decision,
+    ...(answers ? { answers } : {}),
+    ...(note ? { note } : {}),
+  });
 }

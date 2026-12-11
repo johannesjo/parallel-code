@@ -3,16 +3,13 @@ import { getDeepActiveElement } from '../../lib/dom-focus';
 import type {
   ChatDecision,
   ChatQuestion,
+  ChatReply,
   ChatRequest,
 } from '../../../electron/shared/agent-chat-types';
 import { CheckIcon, CloseIcon, SendIcon } from '../icons';
 import { DiffView } from './DiffView';
 
-export type RespondToRequest = (
-  request: ChatRequest,
-  decision: ChatDecision,
-  answers: Record<string, string>,
-) => Promise<void>;
+export type RespondToRequest = (request: ChatRequest, reply: ChatReply) => Promise<void>;
 
 /**
  * Whether the user has words in flight here. Focusing the composer is how the app
@@ -74,6 +71,9 @@ export function RequestCard(props: {
   // Options and typed text are kept apart, so a click never writes into the text field.
   const [selected, setSelected] = createSignal<Record<string, string[]>>({});
   const [typed, setTyped] = createSignal<Record<string, string>>({});
+  // What to do instead of the approval; Decline sends it with the refusal.
+  const [note, setNote] = createSignal('');
+  const [inNote, setInNote] = createSignal(false);
   const [pending, setPending] = createSignal(false);
   const [error, setError] = createSignal('');
   let card: HTMLElement | undefined;
@@ -132,7 +132,12 @@ export function RequestCard(props: {
     setPending(true);
     setError('');
     try {
-      await props.respond(props.request, decision, answers());
+      const instead = decision === 'decline' ? note().trim() : '';
+      await props.respond(props.request, {
+        decision,
+        answers: answers(),
+        ...(instead ? { note: instead } : {}),
+      });
       // The state notification may remove the card before the IPC response arrives,
       // which leaves focus on the body rather than on anything the user chose.
       const active = getDeepActiveElement();
@@ -175,6 +180,8 @@ export function RequestCard(props: {
     if (choices.some((q) => !q.multiSelect)) return 'Arrow keys move, Enter chooses';
     if (choices.length) return 'Arrow keys move, Enter toggles';
     if (props.request.kind === 'question') return '';
+    if (inNote())
+      return note().trim() ? 'Enter declines and sends your note' : 'Type what to do instead';
     return allowIsDefault() ? 'Enter allows once' : 'Enter declines';
   };
   /** Swallows a Space on a button the app focused; returns whether it did. */
@@ -327,6 +334,24 @@ export function RequestCard(props: {
           </button>
         </Show>
       </div>
+      <Show when={props.request.kind === 'approval'}>
+        <input
+          class="chat-request-instead"
+          aria-label={`Decline and tell ${props.agentName} what to do instead`}
+          placeholder={`Or tell ${props.agentName} what to do instead`}
+          disabled={pending()}
+          value={note()}
+          onInput={(event) => setNote(event.currentTarget.value)}
+          onFocus={() => setInNote(true)}
+          onBlur={() => setInNote(false)}
+          onKeyDown={(event) => {
+            if (event.key !== 'Enter' || modified(event) || event.isComposing) return;
+            event.preventDefault();
+            // An empty note decides nothing; a plain decline is the Decline button.
+            if (note().trim()) void submit('decline');
+          }}
+        />
+      </Show>
       <Show when={canRemember() && props.request.alwaysAllowNote}>
         {/* Said out loud, not hidden in a tooltip: remembering can outlive the session. */}
         <p class="chat-request-note">Always allow will {props.request.alwaysAllowNote}.</p>

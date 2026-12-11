@@ -701,13 +701,60 @@ describe('Codex chat app-server protocol', () => {
     });
     expect(h.chat.state.requests[0]).toMatchObject({ id: 'approval-1', kind: 'approval' });
     expect(h.messages[h.messages.length - 1]?.id).not.toBe('approval-1');
-    h.chat.respond('approval-1', 'decline');
+    h.chat.respond('approval-1', { decision: 'decline' });
     expect(h.messages[h.messages.length - 1]).toEqual({
       id: 'approval-1',
       result: { decision: 'decline' },
     });
     expect(h.chat.state.requests).toEqual([]);
-    expect(() => h.chat.respond('approval-1', 'accept')).toThrow('no longer pending');
+    expect(() => h.chat.respond('approval-1', { decision: 'accept' })).toThrow('no longer pending');
+    h.chat.stop();
+  });
+
+  it("steers the running turn with a decline's note, or starts the next turn with it", async () => {
+    const h = harness();
+    await h.start();
+    const sent = h.chat.send('Install deps');
+    h.reply({ turn: { id: 'turn-1' } });
+    await sent;
+    const ask = (id: string) =>
+      h.receive({
+        id,
+        method: 'item/commandExecution/requestApproval',
+        params: { command: 'npm i' },
+      });
+    ask('approval-1');
+    h.chat.respond('approval-1', { decision: 'decline', note: 'Use pnpm' });
+    const steer = h.messages[h.messages.length - 1];
+    expect(h.messages[h.messages.length - 2]).toEqual({
+      id: 'approval-1',
+      result: { decision: 'decline' },
+    });
+    expect(steer).toMatchObject({
+      method: 'turn/steer',
+      params: {
+        threadId: 'thread-1',
+        expectedTurnId: 'turn-1',
+        input: [{ type: 'text', text: 'Use pnpm' }],
+      },
+    });
+    h.reply({ turnId: 'turn-1' });
+    await vi.waitFor(() => expect(h.chat.state.error).toBeUndefined());
+    // The decline can end the turn before the note arrives: the note opens the next one.
+    ask('approval-2');
+    h.chat.respond('approval-2', { decision: 'decline', note: 'Then stop here' });
+    h.receive({
+      method: 'turn/completed',
+      params: { turn: { id: 'turn-1', status: 'completed' } },
+    });
+    h.receive({ id: h.messages[h.messages.length - 1]?.id, error: { message: 'no active turn' } });
+    await vi.waitFor(() =>
+      expect(h.messages[h.messages.length - 1]).toMatchObject({
+        method: 'turn/start',
+        params: { input: [{ type: 'text', text: 'Then stop here' }] },
+      }),
+    );
+    expect(h.chat.state.status).toBe('working');
     h.chat.stop();
   });
 
@@ -721,7 +768,7 @@ describe('Codex chat app-server protocol', () => {
     });
     // Codex never offers to remember, so this can only come from a stale card.
     expect(h.chat.state.requests[0].canAlwaysAllow).toBeUndefined();
-    h.chat.respond('approval-2', 'accept-always');
+    h.chat.respond('approval-2', { decision: 'accept-always' });
     expect(h.messages[h.messages.length - 1]).toEqual({
       id: 'approval-2',
       result: { decision: 'accept' },
@@ -746,7 +793,7 @@ describe('Codex chat app-server protocol', () => {
       },
     };
     h.receive(request);
-    h.chat.respond(99, 'accept', { choice: 'Simple' });
+    h.chat.respond(99, { decision: 'accept', answers: { choice: 'Simple' } });
     expect(h.messages[h.messages.length - 1]).toEqual({
       id: 99,
       result: { answers: { choice: { answers: ['Simple'] } } },
@@ -800,7 +847,7 @@ describe('Codex chat app-server protocol', () => {
       text: expect.stringContaining('create_task'),
       details: expect.stringContaining('"name": "x"'),
     });
-    h.chat.respond(80, 'accept');
+    h.chat.respond(80, { decision: 'accept' });
     expect(h.messages[h.messages.length - 1]).toEqual({
       id: 80,
       result: { action: 'accept', content: {} },
@@ -830,14 +877,14 @@ describe('Codex chat app-server protocol', () => {
     h.receive({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
     expect(h.chat.state.requests).toEqual([]);
     // A stale card cannot answer an elicitation Codex already settled.
-    expect(() => h.chat.respond(85, 'accept')).toThrow('no longer pending');
+    expect(() => h.chat.respond(85, { decision: 'accept' })).toThrow('no longer pending');
     // A later ordinary request reusing the id is answered in its own shape.
     h.receive({
       id: 85,
       method: 'item/commandExecution/requestApproval',
       params: { command: 'ls' },
     });
-    h.chat.respond(85, 'accept');
+    h.chat.respond(85, { decision: 'accept' });
     expect(h.messages[h.messages.length - 1]).toEqual({ id: 85, result: { decision: 'accept' } });
     h.chat.stop();
   });

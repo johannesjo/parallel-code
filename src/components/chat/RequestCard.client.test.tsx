@@ -185,7 +185,7 @@ describe('approval card keyboard handling', () => {
     expect(button('Allow once')?.className).toContain('chat-request-default');
     // A focused button is what makes Enter mean "allow"; prove it reaches respond.
     await act(() => (document.activeElement as HTMLButtonElement).click());
-    expect(respond).toHaveBeenCalledWith(approval(), 'accept', {});
+    expect(respond).toHaveBeenCalledWith(approval(), { decision: 'accept', answers: {} });
     expect(onResolved).toHaveBeenCalled();
   });
 
@@ -356,7 +356,10 @@ describe('choosing with arrow keys and Enter', () => {
   it('answers a single question with arrows and one Enter', async () => {
     await show(question());
     expect(await press('Enter')).toBe(false);
-    expect(respond).toHaveBeenCalledWith(question(), 'accept', { scope: 'Narrow' });
+    expect(respond).toHaveBeenCalledWith(question(), {
+      decision: 'accept',
+      answers: { scope: 'Narrow' },
+    });
   });
 
   it('moves to the next open question, then sends once every question is answered', async () => {
@@ -369,7 +372,10 @@ describe('choosing with arrow keys and Enter', () => {
     expect(focused()).toBe('Yes');
     await press('ArrowRight');
     await press('Enter');
-    expect(respond).toHaveBeenCalledWith(request, 'accept', { scope: 'Wide', tests: 'No' });
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: { scope: 'Wide', tests: 'No' },
+    });
   });
 
   it('moves on to a question that only takes typed text', async () => {
@@ -446,7 +452,10 @@ describe('choosing with the mouse', () => {
     expect(button('Wide')?.getAttribute('aria-pressed')).toBe('true');
     expect(field().value).toBe('');
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', { scope: 'Wide', tests: 'No' });
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: { scope: 'Wide', tests: 'No' },
+    });
   });
 
   it('lets a later click change a choice before sending', async () => {
@@ -461,7 +470,10 @@ describe('choosing with the mouse', () => {
     expect(button('Narrow')?.getAttribute('aria-pressed')).toBe('false');
     expect(respond).not.toHaveBeenCalled();
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', { scope: 'Wide' });
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: { scope: 'Wide' },
+    });
   });
 
   it('lets a typed answer replace a single choice instead of adding to it', async () => {
@@ -472,9 +484,12 @@ describe('choosing with the mouse', () => {
     expect(button('Wide')?.getAttribute('aria-pressed')).toBe('false');
     await act(() => button('No')?.click());
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', {
-      scope: 'Only the parser',
-      tests: 'No',
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: {
+        scope: 'Only the parser',
+        tests: 'No',
+      },
     });
   });
 
@@ -486,7 +501,10 @@ describe('choosing with the mouse', () => {
     expect(field().value).toBe('');
     await act(() => button('Yes')?.click());
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', { scope: 'Narrow', tests: 'Yes' });
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: { scope: 'Narrow', tests: 'Yes' },
+    });
   });
 
   it('keeps a typed extra next to the ticked options of a multi-select', async () => {
@@ -501,9 +519,12 @@ describe('choosing with the mouse', () => {
     await act(() => button('Yes')?.click());
     expect(respond).not.toHaveBeenCalled();
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', {
-      scope: 'Wide, Docs too',
-      tests: 'Yes',
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: {
+        scope: 'Wide, Docs too',
+        tests: 'Yes',
+      },
     });
   });
 
@@ -515,7 +536,10 @@ describe('choosing with the mouse', () => {
     await show(request);
     await type('  pass phrase ');
     await act(() => button('Submit answers')?.click());
-    expect(respond).toHaveBeenCalledWith(request, 'accept', { token: '  pass phrase ' });
+    expect(respond).toHaveBeenCalledWith(request, {
+      decision: 'accept',
+      answers: { token: '  pass phrase ' },
+    });
   });
 
   it('shows what each option means on the card, not only in a tooltip', async () => {
@@ -540,7 +564,7 @@ describe('approval card contents', () => {
       'this checkout’s local settings',
     );
     await act(() => button('Always allow')?.click());
-    expect(respond).toHaveBeenCalledWith(remembered, 'accept-always', {});
+    expect(respond).toHaveBeenCalledWith(remembered, { decision: 'accept-always', answers: {} });
   });
 
   it('does not pick an option when the question text is clicked', async () => {
@@ -596,5 +620,71 @@ describe('approval card contents', () => {
       'add',
     ]);
     expect(Array.from(lines ?? [], (line) => line.textContent)).toEqual(['old line', 'new line']);
+  });
+});
+
+describe('declining with a note', () => {
+  const note = () => container.querySelector<HTMLInputElement>('.chat-request-instead');
+  async function write(text: string) {
+    note()?.focus();
+    await act(() => {
+      const field = note();
+      if (!field) return;
+      field.value = text;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  }
+  const enter = () =>
+    act(() =>
+      note()?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      ),
+    );
+
+  it('declines with the note on Enter, so the user sends no separate message', async () => {
+    await show(approval());
+    await write('  Use pnpm instead  ');
+    expect(container.querySelector('.chat-request-hint')?.textContent).toBe(
+      'Enter declines and sends your note',
+    );
+    await enter();
+    expect(respond).toHaveBeenCalledWith(approval(), {
+      decision: 'decline',
+      answers: {},
+      note: 'Use pnpm instead',
+    });
+  });
+
+  it('sends a typed note with the Decline button too', async () => {
+    await show(approval());
+    await write('Run only the unit tests');
+    await act(() => button('Decline')?.click());
+    expect(respond).toHaveBeenCalledWith(approval(), {
+      decision: 'decline',
+      answers: {},
+      note: 'Run only the unit tests',
+    });
+  });
+
+  it('decides nothing on Enter in an empty note', async () => {
+    await show(approval());
+    await write('   ');
+    expect(container.querySelector('.chat-request-hint')?.textContent).toBe(
+      'Type what to do instead',
+    );
+    await enter();
+    expect(respond).not.toHaveBeenCalled();
+  });
+
+  it('keeps a note out of an approval: it only says what to do instead', async () => {
+    await show(approval());
+    await write('Use pnpm instead');
+    await act(() => button('Allow once')?.click());
+    expect(respond).toHaveBeenCalledWith(approval(), { decision: 'accept', answers: {} });
+  });
+
+  it('offers no note on a question, which is answered rather than declined', async () => {
+    await show(question());
+    expect(note()).toBeNull();
   });
 });

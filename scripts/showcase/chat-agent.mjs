@@ -128,7 +128,9 @@ const settle = (message) => {
   const { toolUseId, after } = pending;
   pending = undefined;
   const allowed = message.response.response?.behavior === 'allow';
-  toolResult(toolUseId, allowed ? 'The file has been updated.' : 'The user declined.', !allowed);
+  // A decline's message is what the CLI records as the result, note and all.
+  const declined = message.response.response?.message ?? 'The user declined.';
+  toolResult(toolUseId, allowed ? 'The file has been updated.' : declined, !allowed);
   if (allowed && after) assistant([{ type: 'text', text: after }]);
   result();
 };

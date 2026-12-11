@@ -5,12 +5,12 @@ import { readContextUsage } from '../shared/agent-chat-types.js';
 import { unifiedDiff, wholeFileDiff } from '../shared/chat-diffs.js';
 import { elicitationResult, readElicitation } from './codex-elicitation.js';
 import type {
-  ChatDecision,
   ChatDiff,
   ChatItem,
   ChatImage,
   ChatModel,
   ChatCommand,
+  ChatReply,
   AgentChatState,
 } from '../shared/agent-chat-types.js';
 
@@ -432,7 +432,7 @@ export class CodexChat {
     await this.rpc('turn/interrupt', { threadId: this.state.threadId, turnId: this.turnId });
   }
 
-  respond(id: string | number, decision: ChatDecision, answers?: Record<string, string>): void {
+  respond(id: string | number, { decision, answers, note }: ChatReply): void {
     const request = this.state.requests.find((r) => r.id === id);
     if (!request) throw new Error('This request is no longer pending.');
     // Codex requests never offer to be remembered, so an "always" can only reach here
@@ -452,6 +452,29 @@ export class CodexChat {
     this.elicitations.delete(id);
     this.state.requests = this.state.requests.filter((r) => r.id !== id);
     this.publish();
+    if (decision === 'decline' && note) void this.steer(note);
+  }
+
+  /**
+   * Codex's approval answer has no room for words, so a decline's note joins the
+   * running turn as user input, which the agent reads before its next step.
+   */
+  private async steer(text: string): Promise<void> {
+    try {
+      if (!this.turnId) throw new Error('The response has already finished.');
+      await this.rpc('turn/steer', {
+        threadId: this.state.threadId,
+        expectedTurnId: this.turnId,
+        input: [{ type: 'text', text }],
+      });
+    } catch (err) {
+      // The turn can end on the decline before the note arrives; the note then
+      // starts the next one, as if the user had sent it.
+      // startTurn shows its own failure in the chat, so nothing is left to report.
+      if (this.state.status === 'ready') return this.send(text).catch(() => undefined);
+      this.state.error = `Codex did not get your note: ${err instanceof Error ? err.message : String(err)}`;
+      this.publish();
+    }
   }
 
   async release(): Promise<Pick<AgentChatState, 'threadId' | 'model' | 'reasoningEffort'>> {

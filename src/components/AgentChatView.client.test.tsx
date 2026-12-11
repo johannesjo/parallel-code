@@ -74,7 +74,7 @@ vi.mock('./chat/ChatView', async () => {
       button.textContent = 'Decline';
       button.onclick = () => {
         const request = props.state.requests[0];
-        if (request) void props.onRespond(request, 'decline', {});
+        if (request) void props.onRespond(request, { decision: 'decline', note: 'Use pnpm' });
       };
       createEffect(() => {
         text.textContent =
@@ -825,7 +825,12 @@ describe('Codex chat view', () => {
     await tick();
     expect(mocks.invoke).toHaveBeenCalledWith(
       IPC.AgentChat,
-      expect.objectContaining({ action: 'respond', requestId: 4, decision: 'decline' }),
+      expect.objectContaining({
+        action: 'respond',
+        requestId: 4,
+        decision: 'decline',
+        note: 'Use pnpm',
+      }),
     );
   });
 

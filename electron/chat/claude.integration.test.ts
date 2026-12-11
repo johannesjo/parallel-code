@@ -54,21 +54,24 @@ it('uses the real SDK for streaming, approval, model controls, interruption and 
   ).toEqual(['Hello from the Claude fixture.']);
   await chat.send('/approval');
   await vi.waitFor(() => expect(chat?.state.requests).toHaveLength(1));
-  chat.respond(chat.state.requests[0].id, 'accept');
+  chat.respond(chat.state.requests[0].id, { decision: 'accept' });
   await vi.waitFor(() => expect(chat?.state.status).toBe('ready'));
   expect(chat.state.items.find((item) => item.kind === 'tool')?.text).toContain(
     'Approved fixture output',
   );
   await chat.send('/approval');
   await vi.waitFor(() => expect(chat?.state.requests).toHaveLength(1));
-  chat.respond(chat.state.requests[0].id, 'decline');
+  chat.respond(chat.state.requests[0].id, { decision: 'decline' });
   await vi.waitFor(() => expect(chat?.state.status).toBe('ready'));
   expect(chat.state.items.filter((item) => item.kind === 'tool').pop()?.activity?.status).toBe(
     'declined',
   );
   await chat.send('/question');
   await vi.waitFor(() => expect(chat?.state.requests).toHaveLength(1));
-  chat.respond(chat.state.requests[0].id, 'accept', { 'Which features?': 'A, B' });
+  chat.respond(chat.state.requests[0].id, {
+    decision: 'accept',
+    answers: { 'Which features?': 'A, B' },
+  });
   await vi.waitFor(() => expect(chat?.state.status).toBe('ready'));
   await chat.send('/slow');
   await chat.interrupt();

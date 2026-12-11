@@ -12,15 +12,17 @@ import type {
 import type {
   AgentChatState,
   ChatCommand,
-  ChatDecision,
   ChatItem,
   ChatImage,
   ChatPermissionMode,
+  ChatReply,
 } from '../shared/agent-chat-types.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
 import { readContextUsage } from '../shared/agent-chat-types.js';
 import { parseTodoWriteInput } from '../shared/agent-plan.js';
 import {
+  declinedNote,
+  declineWithNote,
   describePermissionUpdates,
   describeToolCall,
   localCommandOutput,
@@ -593,7 +595,7 @@ export class ClaudeChat implements AgentChat {
     // The result event marks the turn finished. Keep Send disabled until it arrives.
   }
 
-  respond(id: string | number, decision: ChatDecision, answers?: Record<string, string>): void {
+  respond(id: string | number, { decision, answers, note }: ChatReply): void {
     const permission = this.permissions.get(String(id));
     if (!permission) throw new Error('This request is no longer pending.');
     const request = this.state.requests.find((request) => request.id === id);
@@ -607,7 +609,8 @@ export class ClaudeChat implements AgentChat {
       decision === 'decline'
         ? {
             behavior: 'deny',
-            message: 'User declined this request.',
+            // Without `interrupt` the turn goes on, so Claude acts on the note at once.
+            message: note ? declineWithNote(note) : 'User declined this request.',
             decisionClassification: 'user_reject',
           }
         : {
@@ -1068,7 +1071,10 @@ export class ClaudeChat implements AgentChat {
           this.seenToolResults.add(resultId);
           const toolId = string(block.tool_use_id);
           const previous = this.state.items.find((item) => item.id === toolId);
-          const output = contentText(block.content);
+          // A decline with a note shows the note as what the user said, not the
+          // refusal's boilerplate as the tool's output.
+          const note = block.is_error ? declinedNote(contentText(block.content)) : '';
+          const output = note ? '' : contentText(block.content);
           const diffs = block.is_error
             ? undefined
             : appliedDiffs(previous, message.tool_use_result);
@@ -1088,10 +1094,13 @@ export class ClaudeChat implements AgentChat {
               ...previous?.activity,
               type: previous?.activity?.type ?? 'tool',
               label: previous?.activity?.label ?? 'Tool activity',
-              status: this.toolDecisions.get(toolId) ?? (block.is_error ? 'failed' : 'completed'),
+              status:
+                this.toolDecisions.get(toolId) ??
+                (note ? 'declined' : block.is_error ? 'failed' : 'completed'),
               ...(diffs ? { diffs } : {}),
             },
           });
+          if (note) this.upsert({ id: `${toolId}:note`, kind: 'user', text: note });
         }
       });
     } else if (message.type === 'result') {

@@ -43,6 +43,16 @@ export function isChatDecision(value: unknown): value is ChatDecision {
   return value === 'accept' || value === 'accept-always' || value === 'decline';
 }
 
+/** The user's answer to a request. */
+export interface ChatReply {
+  decision: ChatDecision;
+  /** A question's answers, by question ID. */
+  answers?: Record<string, string>;
+  /** With a decline: what the agent should do instead. It gets these words with the
+   *  refusal, so the user need not send them as a message of their own. */
+  note?: string;
+}
+
 export interface ChatRequest {
   id: string | number;
   since: number;

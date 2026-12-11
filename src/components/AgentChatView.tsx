@@ -430,13 +430,12 @@ export function AgentChatView(props: {
       void rememberFromPrompt(props.task.id, text);
     },
     onStop: () => invoke(IPC.AgentChat, { action: 'interrupt', agentId: props.agentId }),
-    onRespond: (request, decision, answers) =>
+    onRespond: (request, reply) =>
       invoke(IPC.AgentChat, {
         action: 'respond',
         agentId: props.agentId,
         requestId: request.id,
-        decision,
-        answers,
+        ...reply,
       }),
     onActions: (next) => {
       actions = next;

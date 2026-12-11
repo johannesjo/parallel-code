@@ -123,9 +123,7 @@ export function ChatDetail(props: {
                 return act('send', { text });
               }}
               onStop={() => act('interrupt')}
-              onRespond={(request, decision, answers) =>
-                act('respond', { requestId: request.id, decision, answers })
-              }
+              onRespond={(request, reply) => act('respond', { requestId: request.id, ...reply })}
               onActions={() => {}}
             />
           )}
