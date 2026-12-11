@@ -12,15 +12,25 @@
 .image-workspace-header {
   display: flex;
   flex-shrink: 0;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 8px 12px;
   min-height: 36px;
   padding: 0 0 10px;
   border-bottom: 1px solid var(--border);
   color: var(--fg-muted);
 }
 
-.image-workspace-header > svg {
+.image-workspace-heading {
+  display: flex;
+  flex: 1 1 180px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.image-workspace-heading > svg {
   flex-shrink: 0;
   margin-left: 4px;
 }
@@ -83,28 +93,6 @@
   margin: 0;
   font-size: 12px;
   line-height: 1.35;
-}
-
-.image-workspace-preview-footer {
-  min-height: 34px;
-  flex-wrap: wrap;
-}
-
-.image-workspace-preview-footer p {
-  flex: 1;
-  min-width: min(100%, 160px);
-  height: 2.7em;
-  overflow: auto;
-  align-content: center;
-}
-
-.image-workspace-preview-footer .image-header-actions {
-  margin-left: auto;
-}
-
-.image-workspace-footer .image-workspace-error {
-  color: var(--error);
-  overflow-wrap: anywhere;
 }
 
 .markup-body {
@@ -201,10 +189,6 @@
   color: var(--fg);
 }
 
-.markup-undo {
-  margin-left: auto;
-}
-
 .markup-swatch {
   display: grid;
   place-items: center;
@@ -255,15 +239,6 @@
   );
   background-size: 16px 16px;
   touch-action: none;
-}
-
-.image-workspace .image-viewer-status {
-  margin: 0;
-  padding: 12px;
-  color: var(--fg-muted);
-  text-align: center;
-  overflow-wrap: anywhere;
-  cursor: default;
 }
 
 .image-workspace .markup-stage {
@@ -416,12 +391,27 @@
 .markup-notes-footer {
   margin-top: auto;
   flex-shrink: 0;
-  padding: 0 10px 10px;
+  padding: 0 10px 4px;
+}
+
+.markup-notes .markup-message {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--fg);
+  font: inherit;
+  line-height: 1.4;
+  resize: none;
 }
 
 .markup-error {
   height: 2.6em;
-  margin: 0 0 6px;
+  margin: 6px 0 0;
   overflow: auto;
   color: var(--error);
   font-size: 12px;
@@ -431,14 +421,6 @@
 
 .markup-delivered {
   color: var(--success);
-}
-
-.markup-notes-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
 }
 
 .markup-copy {
@@ -453,30 +435,27 @@
   min-width: 122px;
 }
 
+/* Tool names give way to icons before the top bar has to wrap. */
+@container (max-width: 1100px) {
+  .markup-tool-label {
+    display: none;
+  }
+
+  .image-workspace-header .markup-button:has(.markup-tool-label) {
+    padding-inline: 7px;
+  }
+}
+
 @container (max-width: 720px) {
+  .image-workspace-header .markup-toolbar {
+    order: 1;
+    flex-basis: 100%;
+  }
+
   .markup-body {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(240px, 1fr) minmax(172px, 34%);
     overflow: auto;
-  }
-
-  .markup-notes-footer {
-    display: flex;
-    align-items: flex-end;
-    gap: 6px;
-    padding-top: 4px;
-    border-top: 1px solid var(--border);
-  }
-
-  .markup-error {
-    flex: 1;
-    min-width: 0;
-    margin: 0;
-  }
-
-  .markup-notes-actions {
-    padding-top: 0;
-    border-top: 0;
   }
 
   .markup-workspace .image-workspace-footer p {
@@ -486,10 +465,6 @@
 }
 
 @container (max-width: 440px) {
-  .image-workspace-header {
-    flex-wrap: wrap;
-  }
-
   .image-gallery-nav {
     order: 1;
     flex-basis: 100%;
@@ -498,20 +473,6 @@
 }
 
 @container (max-width: 370px) {
-  .markup-tool-picker .markup-button {
-    padding-inline: 6px;
-    gap: 4px;
-  }
-
-  .markup-notes-footer {
-    display: block;
-    padding-top: 0;
-  }
-
-  .markup-error {
-    margin-bottom: 4px;
-  }
-
   .markup-workspace .image-workspace-footer p {
     min-height: 3lh;
   }

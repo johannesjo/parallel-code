@@ -16,7 +16,7 @@ export const MARKUP_HINTS: Record<ImageTool, string> = {
   note: 'Click a spot or drag over an area to add a comment.',
   arrow: 'Drag from the tail to the point of the arrow.',
   pen: 'Drag to draw freehand.',
-  pan: 'Zoom in, then drag to move around the image.',
+  pan: 'Zoom in, then drag to move around. Hold Space to pan with any tool.',
 };
 
 /** Tools, colours and undo for marking up an image. */
@@ -37,11 +37,12 @@ export function MarkupToolbar(props: {
               type="button"
               class="markup-button"
               title={MARKUP_HINTS[entry.tool]}
+              aria-label={entry.label}
               aria-pressed={props.tool === entry.tool}
               onClick={() => props.onTool(entry.tool)}
             >
               <entry.icon class={entry.tool === 'arrow' ? 'markup-arrow-icon' : undefined} />
-              {entry.label}
+              <span class="markup-tool-label">{entry.label}</span>
             </button>
           )}
         </For>
@@ -64,12 +65,13 @@ export function MarkupToolbar(props: {
       </div>
       <button
         type="button"
-        class="markup-button markup-undo"
+        class="markup-button"
         title={`Undo (${mod}+Z)`}
+        aria-label="Undo"
         disabled={!props.canUndo}
         onClick={() => props.onUndo()}
       >
-        <UndoIcon /> Undo
+        <UndoIcon /> <span class="markup-tool-label">Undo</span>
       </button>
     </div>
   );

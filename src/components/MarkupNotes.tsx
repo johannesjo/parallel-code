@@ -2,7 +2,7 @@ import { Index, Show, createEffect, type JSX } from 'solid-js';
 import type { NoteShape } from '../lib/image-markup';
 import { CloseIcon, CommentIcon } from './icons';
 
-/** The numbered comments beside the image, each editable, with the host's actions below. */
+/** The numbered comments beside the image, each editable, with the host's footer below. */
 export function MarkupNotes(props: {
   notes: NoteShape[];
   /** The comment whose field takes the keyboard next, as just placed on the image. */
@@ -14,7 +14,7 @@ export function MarkupNotes(props: {
   onDone: () => void;
   error: string;
   status?: string;
-  actions: JSX.Element;
+  footer?: JSX.Element;
 }) {
   return (
     <aside class="markup-notes" aria-label="Comments">
@@ -78,6 +78,7 @@ export function MarkupNotes(props: {
         </ol>
       </Show>
       <div class="markup-notes-footer">
+        {props.footer}
         <p
           class="markup-error"
           classList={{ 'markup-delivered': !props.error && !!props.status }}
@@ -86,7 +87,6 @@ export function MarkupNotes(props: {
         >
           {props.error || props.status}
         </p>
-        <div class="markup-notes-actions">{props.actions}</div>
       </div>
     </aside>
   );

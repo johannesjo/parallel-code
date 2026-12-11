@@ -32,12 +32,6 @@ export function MarkupDialog(props: {
       }}
     >
       <div class="image-workspace">
-        <header class="image-workspace-header">
-          <ImageIcon size={18} />
-          <h2 class="image-workspace-title" title={props.image.name}>
-            {props.image.name}
-          </h2>
-        </header>
         <ImageMarkup
           src={dataUrlOf(props.image)}
           alt={props.image.name}
@@ -45,6 +39,14 @@ export function MarkupDialog(props: {
           onShapes={setShapes}
           onExit={() => props.onClose()}
           error={props.error}
+          heading={
+            <>
+              <ImageIcon size={18} />
+              <h2 class="image-workspace-title" title={props.image.name}>
+                {props.image.name}
+              </h2>
+            </>
+          }
           actions={(ready) => (
             <>
               <button

@@ -52,6 +52,16 @@ describe('imageDestinationForTask', () => {
     );
   });
 
+  it('puts the message for a terminal agent before the image path', async () => {
+    mocks.invoke.mockResolvedValue('/tmp/shot.png');
+    await imageDestinationForTask('task', 'agent')?.deliver(shot, '  Match the header to this  ');
+    expect(mocks.sendPrompt).toHaveBeenCalledWith(
+      'task',
+      'agent',
+      "Match the header to this\n\n'/tmp/shot.png'",
+    );
+  });
+
   it('adds the image to the task chat draft without sending and reveals the chat', async () => {
     mocks.isAgentChat.mockReturnValue(true);
     const memory = composerMemoryFor(mocks.task, 'Codex', 'live-thread');

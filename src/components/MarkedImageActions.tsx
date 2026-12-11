@@ -7,7 +7,8 @@ import { CheckIcon, CopyIcon, PlusIcon, SendIcon } from './icons';
 
 export interface ImageDestination {
   kind: 'chat' | 'agent';
-  deliver: (image: ChatImage) => Promise<void>;
+  /** `message` is the terminal agent's text to go with the image; chat has its own composer. */
+  deliver: (image: ChatImage, message?: string) => Promise<void>;
   reveal?: () => void;
 }
 
@@ -20,9 +21,10 @@ export function MarkedImageActions(props: {
   source: SourceImage;
   shapes: MarkupShape[];
   destination: ImageDestination | undefined;
+  /** Text for a terminal agent to read with the image. */
+  message?: string;
   /** Returns true when the viewer closed and the destination can take focus. */
   onDelivered: (filePath: string) => boolean;
-  hideCopy?: boolean;
   onError: (message: string) => void;
   disabled?: boolean;
 }) {
@@ -45,7 +47,7 @@ export function MarkedImageActions(props: {
     try {
       const image = await renderMarkup(props.source, props.shapes);
       if (!live) return;
-      await destination.deliver(image);
+      await destination.deliver(image, props.message);
       if (!live) return;
       if (props.onDelivered(filePath)) destination.reveal?.();
     } catch (err) {
@@ -76,20 +78,18 @@ export function MarkedImageActions(props: {
 
   return (
     <>
-      <Show when={!props.hideCopy}>
-        <button
-          type="button"
-          class="markup-button markup-copy"
-          disabled={props.disabled || copying() || delivering()}
-          data-copied={copied() ? '' : undefined}
-          onClick={() => void copy()}
-        >
-          {copied() ? <CheckIcon /> : <CopyIcon />}
-          <span aria-live="polite">
-            {copying() ? 'Copying…' : copied() ? 'Copied' : 'Copy image'}
-          </span>
-        </button>
-      </Show>
+      <button
+        type="button"
+        class="markup-button markup-copy"
+        disabled={props.disabled || copying() || delivering()}
+        data-copied={copied() ? '' : undefined}
+        onClick={() => void copy()}
+      >
+        {copied() ? <CheckIcon /> : <CopyIcon />}
+        <span aria-live="polite">
+          {copying() ? 'Copying…' : copied() ? 'Copied' : 'Copy image'}
+        </span>
+      </button>
       <Show when={props.destination}>
         {(target) => (
           <button

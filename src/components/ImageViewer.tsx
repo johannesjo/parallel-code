@@ -1,7 +1,6 @@
-import { Match, Show, Switch, batch, createEffect, createSignal, onCleanup } from 'solid-js';
+import { Show, batch, createSignal } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
-import { isUnderAnotherDialog } from '../lib/dialog-stack';
 import { invoke } from '../lib/ipc';
 import type { MarkupShape } from '../lib/image-markup';
 import { errMessage } from '../lib/log';
@@ -12,24 +11,10 @@ import { openWithDefaultApp } from './file-link-menu';
 import { IconButton } from './IconButton';
 import { ImageMarkup } from './ImageMarkup';
 import { MarkedImageActions, type ImageDestination } from './MarkedImageActions';
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  CloseIcon,
-  ExternalLinkIcon,
-  ImageIcon,
-  PencilIcon,
-} from './icons';
-import {
-  ZoomControls,
-  ZoomStage,
-  createViewerKeys,
-  createZoomPan,
-  zoomKeys,
-  type ZoomPan,
-} from './zoom-stage';
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, ExternalLinkIcon, ImageIcon } from './icons';
+import { createViewerKeys } from './zoom-stage';
 
-/** An image file a link pointed at, shown full-window over the task. */
+/** An image file a link pointed at, shown full-window over the task, ready to mark up. */
 export interface ImageViewer {
   /** Browse the supplied images in order, or the selected file's folder. */
   show: (filePath: string, destination?: ImageDestination, imagePaths?: readonly string[]) => void;
@@ -53,13 +38,12 @@ type Shown =
 /** Owns the viewer's state, so any link in the task can open an image in it. */
 export function createImageViewer(): ImageViewer {
   const [shown, setShown] = createSignal<Shown>();
-  const [marking, setMarking] = createSignal(false);
   const [drafts, setDrafts] = createSignal(new Map<string, MarkupShape[]>());
   const [gallery, setGallery] = createSignal<string[]>([]);
   const [destination, setDestination] = createSignal<ImageDestination>();
   const [actionError, setActionError] = createSignal('');
   const [deliveryStatus, setDeliveryStatus] = createSignal('');
-  const zoom = createZoomPan();
+  const [message, setMessage] = createSignal('');
   let request = 0;
   const index = () => gallery().indexOf(shown()?.filePath ?? '');
   const shapes = () => drafts().get(shown()?.filePath ?? '') ?? [];
@@ -77,7 +61,6 @@ export function createImageViewer(): ImageViewer {
     const current = ++request;
     // Open at once; a large image would otherwise make the click feel ignored.
     batch(() => {
-      zoom.reset();
       setActionError('');
       setDeliveryStatus('');
       setShown({ status: 'loading', filePath });
@@ -102,8 +85,8 @@ export function createImageViewer(): ImageViewer {
     const files = [...new Set(imagePaths)];
     const hasCollection = files.length > 1 && files.includes(filePath);
     batch(() => {
-      setMarking(false);
       setDrafts(new Map());
+      setMessage('');
       setDestination(target);
       setGallery(hasCollection ? files : [filePath]);
       void load(filePath, !hasCollection);
@@ -120,8 +103,8 @@ export function createImageViewer(): ImageViewer {
   const close = () => {
     request++;
     batch(() => {
-      setMarking(false);
       setDrafts(new Map());
+      setMessage('');
       setGallery([]);
       setActionError('');
       setDeliveryStatus('');
@@ -138,14 +121,12 @@ export function createImageViewer(): ImageViewer {
     }
     batch(() => {
       setShapes(path, []);
-      setMarking(true);
+      setMessage('');
       void load(next);
       setDeliveryStatus(destination()?.kind === 'chat' ? 'Added to chat' : 'Sent to agent');
     });
     return false;
   }
-  // Markup takes the keys itself; + − 0 would zoom a view it hides.
-  createViewerKeys(() => shown()?.status === 'ready' && !marking(), zoomKeys(zoom), zoom.element);
   return {
     show,
     view: () => (
@@ -157,7 +138,7 @@ export function createImageViewer(): ImageViewer {
         zIndex={3000}
         width="96vw"
         // A stroke that slips onto the backdrop must not throw the drawing away.
-        closeOnBackdrop={drafts().size === 0}
+        closeOnBackdrop={drafts().size === 0 && !message().trim()}
         panelStyle={{
           height: '92dvh',
           'max-height': '92dvh',
@@ -168,7 +149,6 @@ export function createImageViewer(): ImageViewer {
       >
         <ImageViewerBody
           shown={shown()}
-          zoom={zoom}
           index={index()}
           count={gallery().length}
           onStep={step}
@@ -176,12 +156,11 @@ export function createImageViewer(): ImageViewer {
           deliveryStatus={deliveryStatus()}
           onError={setActionError}
           markup={{
-            marking: marking(),
             shapes: shapes(),
-            hasDrafts: drafts().size > 0,
             destination: destination(),
-            setMarking,
+            message: message(),
             setShapes,
+            setMessage,
           }}
           onClose={close}
           onDelivered={finishDelivery}
@@ -192,17 +171,16 @@ export function createImageViewer(): ImageViewer {
 }
 
 interface MarkupState {
-  marking: boolean;
   shapes: MarkupShape[];
-  hasDrafts: boolean;
-  setMarking: (marking: boolean) => void;
   setShapes: (path: string, shapes: MarkupShape[]) => void;
   destination: ImageDestination | undefined;
+  /** Sent with the image to a terminal agent; a chat has its own composer. */
+  message: string;
+  setMessage: (message: string) => void;
 }
 
 function ImageViewerBody(props: {
   shown: Shown | undefined;
-  zoom: ZoomPan;
   index: number;
   count: number;
   onStep: (delta: number) => void;
@@ -221,11 +199,11 @@ function ImageViewerBody(props: {
       ? `Could not show ${fileName()}: ${props.shown.message}`
       : undefined;
   let workspace: HTMLDivElement | undefined;
-  let markUpButton: HTMLButtonElement | undefined;
   const canStep = () => props.count > 1 && props.index >= 0;
   const onDelivered = (path: string) => {
     const closed = props.onDelivered(path);
-    if (!closed) markUpButton?.focus({ preventScroll: true });
+    // The next image loads with Send disabled; keep keyboard users on the image.
+    if (!closed) workspace?.querySelector<HTMLElement>('.markup-stage')?.focus();
     return closed;
   };
   const stepOnPress = (event: KeyboardEvent, delta: number) => {
@@ -240,139 +218,85 @@ function ImageViewerBody(props: {
     },
     () => workspace,
   );
-  // A held Escape leaves markup on its first press. Ignore its repeats in this viewer only.
-  createEffect(() => {
-    if (!props.markup.hasDrafts) return;
-    const handler = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && event.repeat && !isUnderAnotherDialog(workspace))
-        event.preventDefault();
-    };
-    document.addEventListener('keydown', handler, true);
-    onCleanup(() => document.removeEventListener('keydown', handler, true));
-  });
   return (
     <div class="image-workspace" ref={workspace}>
-      <header class="image-workspace-header">
-        <ImageIcon size={18} />
-        <h2 class="image-workspace-title" title={filePath()}>
-          {fileName()}
-        </h2>
-        <Show when={canStep()}>
-          <div class="image-gallery-nav" role="group" aria-label="Browse images">
-            <IconButton
-              icon={<ChevronLeftIcon />}
-              title="Previous image (←)"
-              onClick={() => props.onStep(-1)}
-            />
-            <span
-              class="image-gallery-count"
-              role="status"
-              aria-label={`Image ${props.index + 1} of ${props.count}`}
-            >
-              {props.index + 1} / {props.count}
-            </span>
-            <IconButton
-              icon={<ChevronRightIcon />}
-              title="Next image (→)"
-              onClick={() => props.onStep(1)}
-            />
-          </div>
-        </Show>
-        <button
-          ref={markUpButton}
-          type="button"
-          class="markup-button"
-          title="Comment on or draw over the image"
-          disabled={!ready() && !props.markup.marking}
-          aria-pressed={props.markup.marking}
-          onClick={() => {
-            props.onError('');
-            props.markup.setMarking(!props.markup.marking);
-          }}
-        >
-          <PencilIcon /> Mark up
-        </button>
-        <div class="image-header-actions">
-          <IconButton
-            icon={<ExternalLinkIcon />}
-            title="Open in the system viewer"
-            onClick={() => openWithDefaultApp(filePath())}
-          />
-          <IconButton icon={<CloseIcon />} title="Close image viewer" onClick={props.onClose} />
-        </div>
-      </header>
-      <Switch>
-        <Match when={props.markup.marking}>
-          <ImageMarkup
-            src={ready()?.dataUrl}
-            alt={fileName()}
-            sourceError={fileError()}
-            shapes={props.markup.shapes}
-            onShapes={(next) => props.markup.setShapes(filePath(), next)}
-            error={props.error}
-            status={props.deliveryStatus}
-            actions={(imageReady) => (
-              <MarkedImageActions
-                filePath={filePath()}
-                source={sourceFromDataUrl(fileName(), ready()?.dataUrl ?? '')}
-                shapes={props.markup.shapes}
-                destination={props.markup.destination}
-                onDelivered={onDelivered}
-                onError={props.onError}
-                disabled={!imageReady || !ready()}
-              />
-            )}
-            onExit={() => {
-              props.markup.setMarking(false);
-              // The focused tool just unmounted; keep keyboard users in the viewer.
-              markUpButton?.focus();
-            }}
-          />
-        </Match>
-        <Match when={ready()}>
-          {(image) => <ZoomStage zoom={props.zoom} src={image().dataUrl} alt={fileName()} />}
-        </Match>
-        <Match when={fileError()}>
-          <div class="screen-viewer-stage image-viewer-status" role="alert">
-            <p>{fileError()}</p>
-          </div>
-        </Match>
-        <Match when={props.shown?.status === 'loading'}>
-          <div class="screen-viewer-stage image-viewer-status" role="status">
-            Loading image…
-          </div>
-        </Match>
-      </Switch>
-      <Show when={!props.markup.marking}>
-        <div class="image-workspace-footer image-workspace-preview-footer">
-          <p
-            role={props.error ? 'alert' : undefined}
-            tabIndex={props.error ? 0 : undefined}
-            classList={{ 'image-workspace-error': !!props.error }}
-            style={{ visibility: ready() ? undefined : 'hidden' }}
-          >
-            {props.error || 'Scroll to zoom · Drag to pan · Double-click to fit'}
-          </p>
-          <div class="image-header-actions">
-            <div class="image-zoom-controls" role="group" aria-label="Zoom">
-              <ZoomControls zoom={props.zoom} disabled={!ready()} />
-            </div>
-            <Show when={props.markup.destination?.kind === 'chat' && ready()}>
-              {(image) => (
-                <MarkedImageActions
-                  filePath={image().filePath}
-                  source={sourceFromDataUrl(fileName(), image().dataUrl)}
-                  shapes={props.markup.shapes}
-                  destination={props.markup.destination}
-                  onDelivered={onDelivered}
-                  onError={props.onError}
-                  hideCopy
+      <ImageMarkup
+        src={ready()?.dataUrl}
+        alt={fileName()}
+        sourceError={fileError()}
+        shapes={props.markup.shapes}
+        onShapes={(next) => props.markup.setShapes(filePath(), next)}
+        error={props.error}
+        status={props.deliveryStatus}
+        onExit={props.onClose}
+        heading={
+          <>
+            <ImageIcon size={18} />
+            <h2 class="image-workspace-title" title={filePath()}>
+              {fileName()}
+            </h2>
+            <Show when={canStep()}>
+              <div class="image-gallery-nav" role="group" aria-label="Browse images">
+                <IconButton
+                  icon={<ChevronLeftIcon />}
+                  title="Previous image (←)"
+                  onClick={() => props.onStep(-1)}
                 />
-              )}
+                <span
+                  class="image-gallery-count"
+                  role="status"
+                  aria-label={`Image ${props.index + 1} of ${props.count}`}
+                >
+                  {props.index + 1} / {props.count}
+                </span>
+                <IconButton
+                  icon={<ChevronRightIcon />}
+                  title="Next image (→)"
+                  onClick={() => props.onStep(1)}
+                />
+              </div>
             </Show>
-          </div>
-        </div>
-      </Show>
+          </>
+        }
+        actions={(imageReady) => (
+          <>
+            <MarkedImageActions
+              filePath={filePath()}
+              source={sourceFromDataUrl(fileName(), ready()?.dataUrl ?? '')}
+              shapes={props.markup.shapes}
+              destination={props.markup.destination}
+              message={props.markup.message}
+              onDelivered={onDelivered}
+              onError={props.onError}
+              disabled={!imageReady || !ready()}
+            />
+            <IconButton
+              icon={<ExternalLinkIcon />}
+              title="Open in the system viewer"
+              onClick={() => openWithDefaultApp(filePath())}
+            />
+            <IconButton icon={<CloseIcon />} title="Close image viewer" onClick={props.onClose} />
+          </>
+        )}
+        notesFooter={
+          <Show when={props.markup.destination?.kind === 'agent'}>
+            <textarea
+              class="input-field markup-message"
+              aria-label="Message to the agent"
+              placeholder="Message to the agent (optional)"
+              rows={2}
+              value={props.markup.message}
+              onInput={(event) => props.markup.setMessage(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                // Leaves the field like a comment's does; closing here would drop the message.
+                if (event.key !== 'Escape' || event.isComposing) return;
+                event.preventDefault();
+                workspace?.querySelector<HTMLElement>('.markup-stage')?.focus();
+              }}
+            />
+          </Show>
+        }
+      />
     </div>
   );
 }

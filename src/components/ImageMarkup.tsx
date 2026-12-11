@@ -18,7 +18,8 @@ import { ZoomControls, createViewerKeys, createZoomPan, zoomKeys } from './zoom-
 
 /**
  * Numbered comments on spots or areas of an image, plus arrows and freehand
- * lines to point things out. The host owns the marks and the actions under them.
+ * lines to point things out, under one top bar. The host owns the marks, the
+ * heading and the actions in that bar.
  */
 export function ImageMarkup(props: {
   src: string | undefined;
@@ -29,11 +30,15 @@ export function ImageMarkup(props: {
   shapes: MarkupShape[];
   onShapes: (shapes: MarkupShape[]) => void;
   onExit: () => void;
-  /** Shown above the actions, such as a failed send. */
+  /** Shown under the comments, such as a failed send. */
   error: string;
   status?: string;
-  /** Buttons under the comments, such as Send or Done. */
+  /** The left of the top bar: the image's name and any browsing controls. */
+  heading: JSX.Element;
+  /** The right of the top bar, such as Send or Apply. */
   actions: (ready: boolean) => JSX.Element;
+  /** Under the comments, such as a message to go with them. */
+  notesFooter?: JSX.Element;
 }) {
   const [tool, setTool] = createSignal<ImageTool>('note');
   const [color, setColor] = createSignal<string>(MARKUP_COLORS[0].color);
@@ -41,6 +46,9 @@ export function ImageMarkup(props: {
   const [loadError, setLoadError] = createSignal('');
   const [draft, setDraft] = createSignal<MarkupShape>();
   const [focusIndex, setFocusIndex] = createSignal<number>();
+  // Held Space pans with any tool, as in drawing apps, without losing the tool.
+  const [spaceHeld, setSpaceHeld] = createSignal(false);
+  const activeTool = (): ImageTool => (spaceHeld() ? 'pan' : tool());
   let canvas: HTMLCanvasElement | undefined;
   const zoom = createZoomPan();
   const stage = zoom.element;
@@ -100,7 +108,7 @@ export function ImageMarkup(props: {
   const begin = (event: PointerEvent) => {
     if (event.button !== 0 || !image() || (event.pointerType === 'touch' && !event.isPrimary))
       return;
-    const current = tool();
+    const current = activeTool();
     if (current === 'pan') {
       zoom.stage.onPointerDown(event);
       return;
@@ -126,10 +134,8 @@ export function ImageMarkup(props: {
     else setDraft({ kind: 'pen', color: color(), points: [at] });
   };
   const extend = (event: PointerEvent) => {
-    if (tool() === 'pan') {
-      zoom.stage.onPointerMove(event);
-      return;
-    }
+    // Moves only a pan that began on this pointer, so releasing Space mid-drag is safe.
+    zoom.stage.onPointerMove(event);
     if (event.pointerId !== drawingPointer) return;
     const shape = draft();
     if (!shape) return;
@@ -169,19 +175,39 @@ export function ImageMarkup(props: {
         event.preventDefault();
         // A held key leaves once; its repeats must not then close the host too.
         if (!event.repeat) props.onExit();
+      } else if (event.key === ' ' && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        // A keyboard user's Space presses the focused button; otherwise it is held to pan.
+        if (event.target instanceof Element && event.target.matches('button:focus-visible')) return;
+        event.preventDefault();
+        setSpaceHeld(true);
       } else if (undoKey && event.key.toLowerCase() === 'z') {
         event.preventDefault();
         undo();
       }
     };
+    const release = (event: KeyboardEvent) => {
+      if (event.key !== ' ' || !spaceHeld()) return;
+      // A button activates on Space's release; this one only ends the pan.
+      event.preventDefault();
+      setSpaceHeld(false);
+    };
+    const releaseOnBlur = () => setSpaceHeld(false);
     document.addEventListener('keydown', handler, true);
-    onCleanup(() => document.removeEventListener('keydown', handler, true));
+    document.addEventListener('keyup', release, true);
+    window.addEventListener('blur', releaseOnBlur);
+    onCleanup(() => {
+      document.removeEventListener('keydown', handler, true);
+      document.removeEventListener('keyup', release, true);
+      window.removeEventListener('blur', releaseOnBlur);
+      setSpaceHeld(false);
+    });
   });
 
   const imageError = () => props.sourceError || loadError();
   return (
-    <div class="markup-body">
-      <div class="markup-workspace">
+    <>
+      <header class="image-workspace-header">
+        <div class="image-workspace-heading">{props.heading}</div>
         <MarkupToolbar
           tool={tool()}
           color={color()}
@@ -190,55 +216,65 @@ export function ImageMarkup(props: {
           onColor={setColor}
           onUndo={undo}
         />
-        <div
-          ref={zoom.stage.ref}
-          // Focusable, so a comment field can hand the keyboard back to the image.
-          tabIndex={-1}
-          class="screen-viewer-stage markup-stage"
-          data-tool={tool()}
-          data-zoomed={zoom.view().scale > 1 ? '' : undefined}
-          onWheel={(event) => {
-            if (image() && drawingPointer === undefined) zoom.stage.onWheel(event);
-          }}
-          onPointerDown={begin}
-          onPointerMove={extend}
-          onPointerUp={finish}
-          onPointerCancel={cancel}
-          onLostPointerCapture={cancel}
-        >
-          <canvas
-            ref={canvas}
-            role="img"
-            aria-label={`${props.alt}, marked up`}
-            style={{
-              visibility: image() ? undefined : 'hidden',
-              transform: `translate(${zoom.view().x}px, ${zoom.view().y}px) scale(${zoom.view().scale})`,
+        <div class="image-header-actions">{props.actions(!!image())}</div>
+      </header>
+      <div class="markup-body">
+        <div class="markup-workspace">
+          <div
+            ref={zoom.stage.ref}
+            // Focusable, so a comment field can hand the keyboard back to the image.
+            tabIndex={-1}
+            class="screen-viewer-stage markup-stage"
+            data-tool={activeTool()}
+            data-zoomed={zoom.view().scale > 1 ? '' : undefined}
+            onWheel={(event) => {
+              if (image() && drawingPointer === undefined) zoom.stage.onWheel(event);
             }}
-          />
-          <Show when={!image()}>
-            <p class="markup-stage-status" role={imageError() ? 'alert' : 'status'}>
-              {imageError() || 'Loading image…'}
+            onPointerDown={begin}
+            onPointerMove={extend}
+            onPointerUp={finish}
+            onPointerCancel={cancel}
+            onLostPointerCapture={cancel}
+          >
+            <canvas
+              ref={canvas}
+              role="img"
+              aria-label={`${props.alt}, marked up`}
+              style={{
+                visibility: image() ? undefined : 'hidden',
+                transform: `translate(${zoom.view().x}px, ${zoom.view().y}px) scale(${zoom.view().scale})`,
+              }}
+            />
+            <Show when={!image()}>
+              <p class="markup-stage-status" role={imageError() ? 'alert' : 'status'}>
+                {imageError() || 'Loading image…'}
+              </p>
+            </Show>
+          </div>
+          <div class="image-workspace-footer">
+            <p>
+              {/* Zoomed in, moving around is the next need; drawing tools say how. */}
+              {zoom.view().scale > 1 && tool() !== 'pan'
+                ? `${MARKUP_HINTS[tool()]} Hold Space to pan.`
+                : MARKUP_HINTS[tool()]}
             </p>
-          </Show>
-        </div>
-        <div class="image-workspace-footer">
-          <p>{MARKUP_HINTS[tool()]}</p>
-          <div class="image-zoom-controls" role="group" aria-label="Zoom">
-            <ZoomControls zoom={zoom} disabled={!image()} />
+            <div class="image-zoom-controls" role="group" aria-label="Zoom">
+              <ZoomControls zoom={zoom} disabled={!image()} />
+            </div>
           </div>
         </div>
+        <MarkupNotes
+          notes={notes()}
+          focusIndex={focusIndex()}
+          onFocused={() => setFocusIndex(undefined)}
+          onText={setText}
+          onRemove={remove}
+          onDone={() => stage()?.focus({ preventScroll: true })}
+          error={props.error}
+          status={props.status}
+          footer={props.notesFooter}
+        />
       </div>
-      <MarkupNotes
-        notes={notes()}
-        focusIndex={focusIndex()}
-        onFocused={() => setFocusIndex(undefined)}
-        onText={setText}
-        onRemove={remove}
-        onDone={() => stage()?.focus({ preventScroll: true })}
-        error={props.error}
-        status={props.status}
-        actions={props.actions(!!image())}
-      />
-    </div>
+    </>
   );
 }

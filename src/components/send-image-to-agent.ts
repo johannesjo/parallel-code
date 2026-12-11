@@ -23,7 +23,7 @@ export function imageDestinationForTask(
   const chat = isAgentChat(task, agentId);
   return {
     kind: chat ? 'chat' : 'agent',
-    deliver: async (image) => {
+    deliver: async (image, message = '') => {
       const current = store.tasks[taskId];
       if (!current?.agentIds.includes(agentId) || isLandedTaskState(current.landingState))
         throw new Error('This task no longer has an available agent.');
@@ -34,13 +34,15 @@ export function imageDestinationForTask(
 
       if (chat) attachToChat(taskId, agentId, image);
       else {
-        const comments = notesText([image]) || 'Please look at the attached image.';
+        const text =
+          [message.trim(), notesText([image])].filter(Boolean).join('\n\n') ||
+          'Please look at the attached image.';
         // Terminal agents read saved images by path, like a pasted screenshot.
         const path = await invoke<string>(IPC.SaveDroppedImage, {
           name: image.name,
           data: image.data,
         });
-        await sendPrompt(taskId, agentId, `${comments}\n\n${escapePath(path)}`);
+        await sendPrompt(taskId, agentId, `${text}\n\n${escapePath(path)}`);
       }
     },
     reveal: chat
