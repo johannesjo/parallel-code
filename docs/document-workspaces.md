@@ -489,7 +489,7 @@ requires the document itself to be unchanged since the proposal's base.
 
 Evaluator agents, threaded annotations, rich-text editing,
 external stylesheets in HTML pages, and their images set by `srcset` or CSS
-backgrounds or shown in the history and compare views. Custom agents, OpenCode and
+backgrounds. Custom agents, OpenCode and
 Copilot cannot be picked. Non-document files open in the viewer
 as Markdown, so a source file renders as prose rather than as code. The interactive
 session's edits are not proposals: they are not compared, and the compare view never sees

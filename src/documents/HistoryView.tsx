@@ -8,6 +8,7 @@ import { activeDocumentPath, documentStore, revertDocumentCommit } from './store
 import { getProject } from '../store/projects';
 import type { DocumentHistoryEntry } from './types';
 import { DocumentViewer } from './DocumentViewer';
+import { imageRoot } from './local-images';
 import { SourceDiff } from './SourceDiff';
 import { createRenderedBlocks } from './use-blocks';
 import { UndoIcon } from '../components/icons';
@@ -23,6 +24,10 @@ function EntryDetail(props: {
 }) {
   const [mode, setMode] = createSignal<'diff' | 'version'>('diff');
   const root = () => project()?.path ?? '';
+  const imageRootOf = () => {
+    const p = project();
+    return p ? imageRoot(p) : '';
+  };
   // Revert undoes the commit in every file it touched, so the preview offers
   // each of them, not only the open document.
   const [files] = createResource(
@@ -183,6 +188,8 @@ function EntryDetail(props: {
                 blocks={rendered.blocks()}
                 renderKey={`hist-${props.entry.shortSha}`}
                 page={rendered.page()}
+                documentPath={props.documentPath}
+                projectRoot={imageRootOf()}
               />
             </>
           }

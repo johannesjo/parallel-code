@@ -1503,6 +1503,7 @@ function TaskPanelBody(props: TaskPanelProps) {
                 }}
                 onCardView={() => setDocTourCards(true)}
                 zIndex={1450}
+                projectRoot={props.task.worktreePath}
               />
             </Show>
           }

@@ -45,15 +45,25 @@ import { deletePanelUserSize, getPanelUserSize, setPanelUserSize } from '../stor
 import { showNotification } from '../store/notification';
 import type { DocumentCandidateRecord, DocumentRunRecord } from './types';
 import { DocumentViewer } from './DocumentViewer';
+import { imageRoot } from './local-images';
 import { SourceDiff } from './SourceDiff';
 import { createRenderedBlocks } from './use-blocks';
 import { renderDocument } from './render-document';
 import { CheckIcon, SparkleIcon } from '../components/icons';
 import { prefersMotion } from '../lib/reducedMotion';
 
+function currentProject() {
+  return documentStore.projectId ? getProject(documentStore.projectId) : undefined;
+}
+
 function projectRoot(): string {
-  const project = documentStore.projectId ? getProject(documentStore.projectId) : undefined;
-  return project?.path ?? '';
+  return currentProject()?.path ?? '';
+}
+
+/** Where the compared document's own images load from, as in the main view. */
+function documentImageRoot(): string {
+  const project = currentProject();
+  return project ? imageRoot(project) : '';
 }
 
 export async function fetchDocumentAt(sha: string, documentPath: string): Promise<string | null> {
@@ -616,6 +626,8 @@ function CandidateColumn(props: {
                     declined={(i) => declinedBlocks().has(i)}
                     renderKey={`cand-${props.candidate.id}`}
                     page={rendered.page()}
+                    documentPath={props.run.documentPath}
+                    projectRoot={documentImageRoot()}
                   />
                 </Show>
               </Show>
@@ -649,6 +661,8 @@ function CandidateColumn(props: {
                     blocks={result().blocks}
                     page={result().page}
                     renderKey={`result-${props.candidate.id}`}
+                    documentPath={props.run.documentPath}
+                    projectRoot={documentImageRoot()}
                   />
                 )}
               </Show>
@@ -944,6 +958,8 @@ export function CompareView(props: { run: DocumentRunRecord; candidateId?: strin
               visibleBlock={filtering() ? (i) => baseVisible().has(i) : undefined}
               renderKey="base"
               page={base.page()}
+              documentPath={props.run.documentPath}
+              projectRoot={documentImageRoot()}
             />
           </div>
         </section>
