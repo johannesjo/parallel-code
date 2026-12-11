@@ -342,6 +342,32 @@ describe('isManagedNodeModules', () => {
     expect(isManagedNodeModules(source, target)).toBe(false);
   });
 
+  it.each(['.modules.yaml', '.package-lock.json', '.yarn-state.yml', '.yarn-integrity'])(
+    'rejects a linked tree once a package manager wrote its own %s into it',
+    (state) => {
+      // `pnpm add`/`pnpm remove` leave untouched packages linked into the
+      // source; a refresh must not relink over the worktree's own install.
+      const source = makeSource({ 'pkg/index.js': 'x\n', 'other/index.js': 'y\n' });
+      const target = makeTarget();
+      ensureNodeModulesEntryLinks(source, target);
+      fs.writeFileSync(path.join(target, state), 'state\n', 'utf8');
+
+      expect(isManagedNodeModules(source, target)).toBe(false);
+    },
+  );
+
+  it('still recognizes a tree whose package-manager state is a legacy link', () => {
+    // Older worktrees linked `.modules.yaml` into the source; the refresh must
+    // still reach them to prune those links.
+    const source = makeSource({ 'pkg/index.js': 'x\n', '.modules.yaml': 'layoutVersion: 5\n' });
+    const target = makeTarget();
+    ensureNodeModulesEntryLinks(source, target);
+    const state = path.join(source, '.modules.yaml');
+    fs.symlinkSync(path.relative(target, state), path.join(target, '.modules.yaml'));
+
+    expect(isManagedNodeModules(source, target)).toBe(true);
+  });
+
   it('rejects a pnpm-style install whose links point inside itself, not the source', () => {
     // The main checkout's own node_modules under pnpm: top-level entries are
     // relative links into ./.pnpm. Even when probed against itself it must not

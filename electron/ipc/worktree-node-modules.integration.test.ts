@@ -5,6 +5,7 @@ import path from 'path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { refreshWorktreeNodeModules } from './git-worktree.js';
 import { ensureNodeModulesEntryLinks, isManagedNodeModules } from './worktree-node-modules.js';
 
 interface Fixture {
@@ -235,13 +236,26 @@ describe.skipIf(process.platform === 'win32' || !hasCommand('pnpm'))(
         pnpm(worktree, args);
 
         expect(snapshot(mainModules)).toEqual(before);
-        // pnpm keeps its state in the worktree. `add` and `remove` leave the other
-        // packages linked, so unlike after npm the tree can stay managed.
-        const state = path.join(worktree, 'node_modules', '.modules.yaml');
-        expect(fs.lstatSync(state).isFile()).toBe(true);
+        // pnpm keeps its state in the worktree. `add` and `remove` leave the
+        // other packages linked into main; the state file alone must mark the
+        // tree as the worktree's own install, or a refresh would undo it.
+        const worktreeModules = path.join(worktree, 'node_modules');
+        expect(fs.lstatSync(path.join(worktreeModules, '.modules.yaml')).isFile()).toBe(true);
+        expect(isManagedNodeModules(mainModules, worktreeModules)).toBe(false);
       },
       60_000,
     );
+
+    it('a refresh after pnpm remove leaves the removed package absent', () => {
+      const { main, worktree } = makeCheckouts();
+
+      pnpm(worktree, ['remove', 'plain']);
+      refreshWorktreeNodeModules(worktree, main);
+
+      const removed = path.join(worktree, 'node_modules', 'plain');
+      expect(fs.lstatSync(removed, { throwIfNoEntry: false })).toBeUndefined();
+      expect(fs.existsSync(path.join(main, 'node_modules', 'plain'))).toBe(true);
+    }, 60_000);
 
     it("keeps the main checkout's dependency links when the worktree changes a version", () => {
       const { main, worktree } = makeCheckouts();

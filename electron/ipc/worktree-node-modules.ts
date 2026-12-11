@@ -266,12 +266,36 @@ function pruneUnwantedEntryLinks(
 }
 
 /**
+ * State files a package manager writes into `node_modules` whenever it
+ * installs, adds or removes packages: pnpm's, npm's hidden lockfile, yarn
+ * berry's and yarn classic's. The app never creates them in a worktree — it
+ * only makes links, `@scope`/`.bin` containers and tool caches — so a real one
+ * means the worktree ran its own package manager.
+ */
+const PACKAGE_MANAGER_STATE = [
+  '.modules.yaml',
+  '.package-lock.json',
+  '.yarn-state.yml',
+  '.yarn-integrity',
+];
+
+/** Whether `dir` holds a real (non-link) package-manager state file. */
+function hasOwnPackageManagerState(dir: string): boolean {
+  return PACKAGE_MANAGER_STATE.some((name) => {
+    const stat = lstatOrNull(path.join(dir, name));
+    return stat !== null && !stat.isSymbolicLink();
+  });
+}
+
+/**
  * Whether `targetDir` is a `node_modules` this app manages against
  * `sourceDir`: the legacy whole-dir symlink to it, or a real directory holding
  * at least one entry link into it, at the top or inside a scope directory or
- * `.bin`. A user-managed real install (no entry links, e.g. `npm ci` run
- * inside the worktree) and a symlink to anywhere else both return false and
- * must be left alone.
+ * `.bin`, and no package-manager state of its own. A user-managed install and
+ * a symlink to anywhere else both return false and must be left alone. An
+ * install has no entry links after `npm install` or `npm ci`, but keeps the
+ * untouched ones after `pnpm add` or `pnpm remove`; its state file marks it
+ * either way, so a refresh can't relink a package the worktree removed.
  */
 export function isManagedNodeModules(sourceDir: string, targetDir: string): boolean {
   const stat = lstatOrNull(targetDir);
@@ -285,7 +309,8 @@ export function isManagedNodeModules(sourceDir: string, targetDir: string): bool
     if (resolved === source.lexical) return true;
     return source.canonical !== null && realpathOrNull(resolved) === source.canonical;
   }
-  return stat.isDirectory() && containsEntryLinkInto(sourceDir, targetDir, true);
+  if (!stat.isDirectory() || hasOwnPackageManagerState(targetDir)) return false;
+  return containsEntryLinkInto(sourceDir, targetDir, true);
 }
 
 /**

@@ -767,6 +767,21 @@ describe('refreshWorktreeNodeModules', () => {
     expect(fs.lstatSync(path.join(nested, 'tinybench')).isSymbolicLink()).toBe(true);
   });
 
+  it('leaves workspace packages alone once the worktree ran its own package manager', async () => {
+    const root = initWorkspaceRepository();
+    fs.mkdirSync(path.join(root, 'packages', 'core', 'node_modules', 'tinybench'));
+    const result = await createWorktree(root, 'task-nm-nested-private', ['node_modules']);
+    const removed = path.join(result.path, 'packages', 'core', 'node_modules', 'vitest');
+    // `pnpm --filter core remove vitest` unlinks the package and writes its
+    // state only at the workspace root, keeping every other link.
+    fs.unlinkSync(removed);
+    fs.writeFileSync(path.join(result.path, 'node_modules', '.modules.yaml'), 'x\n', 'utf8');
+
+    refreshWorktreeNodeModules(result.path, root);
+
+    expect(fs.lstatSync(removed, { throwIfNoEntry: false })).toBeUndefined();
+  });
+
   it('leaves the main checkout and unmanaged worktree installs untouched', async () => {
     const root = initRepository();
     const rootInstall = path.join(root, 'node_modules');
