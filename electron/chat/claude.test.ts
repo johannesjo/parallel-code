@@ -1091,6 +1091,45 @@ describe('Claude chat adapter', () => {
     });
   });
 
+  it("shows the note a sub-agent's call was declined with, though the call stays hidden", async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.emit({
+      type: 'assistant',
+      uuid: 'a',
+      message: {
+        content: [{ type: 'tool_use', id: 'task', name: 'Agent', input: { description: 'Setup' } }],
+      },
+    });
+    const pending = h
+      .options()
+      .canUseTool?.(
+        'Bash',
+        { command: 'npm i' },
+        { signal: new AbortController().signal, requestId: 'request', toolUseID: 'sub-call' },
+      );
+    h.chat.respond(h.chat.state.requests[0].id, { decision: 'decline', note: 'Use pnpm' });
+    const denial = await pending;
+    await h.emit({
+      type: 'user',
+      parent_tool_use_id: 'task',
+      uuid: 'sub-result',
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'sub-call',
+            content: denial?.behavior === 'deny' ? denial.message : '',
+            is_error: true,
+          },
+        ],
+      },
+    });
+    expect(h.chat.state.items.map((item) => item.kind)).toEqual(['user', 'tool', 'user']);
+    expect(h.chat.state.items[2].text).toBe('Use pnpm');
+  });
+
   it("declines with the user's note and shows it as their words, live and on resume", async () => {
     const h = harness();
     await h.chat.start();

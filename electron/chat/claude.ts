@@ -957,6 +957,20 @@ export class ClaudeChat implements AgentChat {
     return true;
   }
 
+  /** A sub-agent's calls stay hidden, but a note the user declined one with is theirs to see. */
+  private showSubagentNotes(body: Record<string, unknown>): boolean {
+    const notes = (Array.isArray(body.content) ? body.content : [])
+      .map(record)
+      .filter((block) => block.type === 'tool_result' && block.is_error)
+      .map((block) => ({
+        id: `${string(block.tool_use_id)}:note`,
+        text: declinedNote(contentText(block.content)),
+      }))
+      .filter((note) => note.text);
+    notes.forEach((note) => this.upsert({ ...note, kind: 'user' }));
+    return notes.length > 0;
+  }
+
   /** `live` is false while replaying history, which the caller publishes once. */
   private receive(value: unknown, live = true): void {
     const message = record(value);
@@ -968,8 +982,12 @@ export class ClaudeChat implements AgentChat {
       // A sub-agent's words and results stay its own; the call that started it
       // shows what it is doing, so a long delegation does not look stuck.
       const parent = string(message.parent_tool_use_id);
-      if (message.type === 'assistant' && this.showSubagentStep(parent, record(message.message)))
-        this.schedulePatch();
+      const body = record(message.message);
+      const shown =
+        message.type === 'assistant'
+          ? this.showSubagentStep(parent, body)
+          : this.showSubagentNotes(body);
+      if (shown) this.schedulePatch();
       return;
     }
     // A background task that ends makes Claude start a turn nobody sent. Only a
