@@ -70,6 +70,8 @@ export interface FinishView {
   needsClick?: boolean;
   /** Ready for a click, but an approved merge waits for a later report to confirm it. */
   confirming?: boolean;
+  /** What the Finish dialog offers here, said under the card's status. */
+  next?: string;
 }
 
 /** Whether `c` is a later look than the first green one that still has all its checks. */
@@ -127,8 +129,16 @@ const LOCAL: Record<FinishVerify, FinishView> = {
   none: { kind: 'ready', text: 'Merges locally; this project has no verify command' },
   passed: { kind: 'ready', text: 'Verify passed on this commit' },
   running: { kind: 'waiting', text: 'Verify running' },
-  failed: { kind: 'blocked', text: 'Verify failed on this commit' },
-  'not-run': { kind: 'blocked', text: 'Verify has not run on this commit' },
+  failed: {
+    kind: 'blocked',
+    text: 'Verify failed on this commit',
+    next: 'Open Finish to see why, or merge anyway.',
+  },
+  'not-run': {
+    kind: 'blocked',
+    text: 'Verify has not run on this commit',
+    next: 'Open Finish to run it, or merge anyway.',
+  },
 };
 
 /** The card's state, most decisive fact first. */

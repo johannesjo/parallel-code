@@ -70,11 +70,31 @@ it('shows nothing until the task’s agent asks to finish', () => {
 it('says who vouches for which commit, what it closes, and merges on one click', () => {
   ask({ closes: [12], followUps: [34] });
   const text = document.body.textContent;
-  expect(text).toContain('Codex says commit abc1234 is ready to merge into main.');
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Ready to merge');
+  expect(text).toContain('Codex asked to merge into main at commit abc1234.');
   expect(text).toContain('Merges locally; this project has no verify command');
   expect(text).toContain('Close by hand after merging: #12 · Follow-ups: #34');
   button('Merge')?.click();
   expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1');
+});
+
+it('never heads a merge that stopped for another reason as ready', () => {
+  ask();
+  setFinishRuntime('t1', { note: 'GitHub accepted the merge but has not merged it yet.' });
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Not merged yet');
+});
+
+it('heads a request verify has not passed as a decision, and says what Finish offers', () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  ask();
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Needs your decision');
+  expect(document.querySelector('[role="status"]')?.textContent).toBe(
+    'Verify has not run on this commit',
+  );
+  expect(document.body.textContent).toContain(
+    'Open Finish to run it, or merge anyway. Codex asked to merge into main at commit abc1234.',
+  );
+  expect(button('Open Finish')).toBeDefined();
 });
 
 it('never merges while verify runs on the commit; the click waits for it to pass', () => {
@@ -231,6 +251,7 @@ it('after a merge stopped on conflicts, says so and offers the agent or the Fini
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(
     'Merge stopped on conflicts in a.ts; nothing was merged.',
   );
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Not merged yet');
   // Merging again would stop the same way.
   expect(button('Merge')).toBeUndefined();
   button('Open Finish')?.click();
