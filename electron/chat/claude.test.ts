@@ -374,6 +374,59 @@ describe('Claude chat adapter', () => {
     expect(edit).toMatchObject({ text: 'String not found', activity: { status: 'failed' } });
   });
 
+  it('notes the last PR link a finished reply or command printed, not a call, a read or a stream', async () => {
+    const created = 'https://github.com/acme/app/pull/42';
+    const cited = 'https://github.com/acme/app/pull/7';
+    const h = harness();
+    await h.chat.start();
+    await h.emit({
+      type: 'assistant',
+      message: {
+        id: 'call',
+        content: [
+          { type: 'tool_use', id: 'run', name: 'Bash', input: { command: `gh pr view ${cited}` } },
+        ],
+      },
+    });
+    expect(h.chat.state.printedPrUrl).toBeUndefined();
+    await h.emit({
+      type: 'user',
+      uuid: 'result',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'run', content: `${created}\n` }] },
+    });
+    expect(h.chat.state.printedPrUrl).toBe(created);
+    await h.emit({
+      type: 'assistant',
+      message: {
+        id: 'read',
+        content: [
+          { type: 'tool_use', id: 'log', name: 'Read', input: { file_path: 'CHANGELOG.md' } },
+        ],
+      },
+    });
+    await h.emit({
+      type: 'user',
+      uuid: 'read-result',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'log', content: `- ${cited}` }] },
+    });
+    expect(h.chat.state.printedPrUrl).toBe(created);
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'reply' } },
+    });
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: cited } },
+    });
+    expect(h.chat.state.printedPrUrl).toBe(created);
+    await h.emit({
+      type: 'assistant',
+      uuid: 'reply-uuid',
+      message: { id: 'reply', content: [{ type: 'text', text: `Opened [PR 7](${cited}).` }] },
+    });
+    expect(h.chat.state.printedPrUrl).toBe(cited);
+  });
+
   it("starts with the model and level the launch names, such as Project chat's front desk", async () => {
     const h = harness([], undefined, { model: 'sonnet', effort: 'low' });
     await h.chat.start();

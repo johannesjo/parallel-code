@@ -1,7 +1,7 @@
 import { createEffect, createRoot, createSignal, untrack } from 'solid-js';
 import { isClaudeCommand } from '../lib/claude-cloud';
 import { createStore, reconcile } from 'solid-js/store';
-import { isAgentChat } from './agent-chat';
+import { isAgentChat, isChatWorking } from './agent-chat';
 import { isAgentSuspended } from './agent-suspend';
 import { invoke } from '../lib/ipc';
 import { isWindowVisible } from '../lib/windowVisibility';
@@ -1304,11 +1304,8 @@ export function isAgentHookWorking(agentId: string): boolean {
  *  agent redrawing its prompt, not work, and must not hold the task busy. */
 function isAgentWorking(agentId: string, active: ReadonlySet<string>): boolean {
   const agent = store.agents[agentId];
-  if (agent && isAgentChat(store.tasks[agent.taskId], agentId)) {
-    const chat = agent.chatState;
-    // Background work holds the task busy after the turn, as the hook gate does for a terminal.
-    return chat?.status === 'working' || chat?.status === 'starting' || !!chat?.backgroundTasks;
-  }
+  if (agent && isAgentChat(store.tasks[agent.taskId], agentId))
+    return isChatWorking(agent.chatState);
   const hook = getAgentHookStatus(agentId);
   return hook ? isHookWorking(agentId, hook, active) : active.has(agentId);
 }
@@ -1408,6 +1405,15 @@ export function getTaskActivityTooltip(taskId: string): string {
     ids.find((id) => getAgentHookStatus(id)) ??
     ids[0];
   if (!agentId) return 'Activity evidence unavailable';
+  // A chat sends no hook reports and has no terminal output; its own state is the evidence.
+  if (isAgentChat(task, agentId)) {
+    const activity = isAgentBlockedOnInput(agentId)
+      ? 'Waiting for input'
+      : isAgentWorking(agentId, active)
+        ? 'Working'
+        : 'Idle';
+    return `${getAgentActivitySubject(agentId)} · ${activity} · Activity from the chat`;
+  }
   const hook = getAgentHookStatus(agentId);
   // A terminal question after a finished hook turn belongs to terminal evidence,
   // and so does a working claim the terminal shows has gone quiet.

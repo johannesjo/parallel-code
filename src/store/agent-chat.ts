@@ -1,3 +1,4 @@
+import type { AgentChatState } from '../../electron/shared/agent-chat-types';
 import { isSessionId } from '../../electron/shared/session-record';
 import { store } from './core';
 import type { Task } from './types';
@@ -33,6 +34,26 @@ export function isAgentChat(task: Task | undefined, agentId: string): boolean {
     task.agentIds[0] === agentId &&
     supportsAgentChat(task)
   );
+}
+
+/** The chat of a task whose lead agent runs in the chat view; undefined for a terminal. */
+export function leadChatState(task: Task): AgentChatState | undefined {
+  const agentId = task.agentIds[0];
+  return agentId && isAgentChat(task, agentId) ? store.agents[agentId]?.chatState : undefined;
+}
+
+/** Background work holds the chat busy after its turn, as the hook gate does for a terminal. */
+export function isChatWorking(chat: AgentChatState | undefined): boolean {
+  return chat?.status === 'working' || chat?.status === 'starting' || !!chat?.backgroundTasks;
+}
+
+/**
+ * When the chat's current stretch of work began, or undefined while it is idle.
+ * Background work counts from the turn that started it; a reconnect or model
+ * switch keeps the last turn's start, which is not when that began.
+ */
+export function chatWorkingSince(chat: AgentChatState): number | undefined {
+  return chat.status !== 'starting' && isChatWorking(chat) ? chat.startedAt : undefined;
 }
 
 /** The task's composer is the chat view, so the terminal prompt is not the one on screen. */

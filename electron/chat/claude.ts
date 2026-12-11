@@ -39,6 +39,7 @@ import {
 import { chatSettingSources, launchPermissionMode, settingsDefaultMode } from './settings-mode.js';
 import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
 import { isServerCommand } from '../agent-hooks/server-command.js';
+import { lastPrintedPrUrl } from '../shared/printed-pr-url.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import { markHistoryTurns, markTurnTook } from '../shared/chat-turn-time.js';
 import { readClaudeEntryTimes } from '../sessions/scan.js';
@@ -919,6 +920,12 @@ export class ClaudeChat implements AgentChat {
     for (const id of removed) this.streamed.delete(id);
   }
 
+  /** Finished replies and command output only, never a call's arguments, which may cite someone
+   *  else's PR. The app checks a link belongs to the task before linking it. */
+  private notePrUrl(text: string): void {
+    const url = lastPrintedPrUrl(text);
+    if (url) this.state.printedPrUrl = url;
+  }
   /** A reply's complete text block, on the item streamed for it if there is one. */
   private showText(reply: string, key: string, text: string): string {
     let id = this.shownText.get(key);
@@ -1101,8 +1108,10 @@ export class ClaudeChat implements AgentChat {
       }
       content.forEach((value, index) => {
         const block = record(value);
-        if (message.type === 'assistant' && block.type === 'text')
+        if (message.type === 'assistant' && block.type === 'text') {
           this.own(uuid, this.showText(reply, `${id}:${uuid}:${index}`, string(block.text)));
+          this.notePrUrl(string(block.text));
+        }
         // Thinking arrives whole, as its own message, before the words it leads to.
         if (
           message.type === 'assistant' &&
@@ -1158,6 +1167,9 @@ export class ClaudeChat implements AgentChat {
           // refusal's boilerplate as the tool's output.
           const note = block.is_error ? declinedNote(contentText(block.content)) : '';
           const output = note ? '' : contentText(block.content);
+          // A command such as `gh pr create` prints the task's PR; a file read or
+          // search prints others', and the reply repeats a link any other tool made.
+          if (previous?.activity?.command) this.notePrUrl(output);
           const diffs = block.is_error
             ? undefined
             : appliedDiffs(previous, message.tool_use_result);

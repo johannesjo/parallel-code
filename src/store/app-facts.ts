@@ -14,6 +14,7 @@ import { errMessage, warn as logWarn } from '../lib/log';
 import type { CommitInfo, MergeStatus } from '../ipc/types';
 import { linkItems } from '../lib/linked-files';
 import { latestAgentMessage } from './agent-message';
+import { chatWorkingSince, leadChatState } from './agent-chat';
 import { getAgentHookStatus } from './agentHookStatus';
 import { storeCardRun } from './card-values';
 import { enabledCards } from './cards';
@@ -100,10 +101,16 @@ export function collectTaskLinks(taskId: string): void {
   }
 }
 
-/** The agent's current stretch: waiting on an open question, else the lead's hook state. */
+/** The agent's current stretch: waiting on an open question, else the lead's chat or hook state. */
 function currentStretch(task: Task): AppFactInput['state'] {
   const oldest = getTaskOpenQuestions(task.id).at(-1);
   if (oldest) return { kind: 'waiting', since: oldest.since };
+  const chat = leadChatState(task);
+  // A chat sends no hook reports; its open requests are the questions above.
+  if (chat) {
+    const since = chatWorkingSince(chat);
+    return since === undefined ? undefined : { kind: 'working', since };
+  }
   const lead = task.agentIds[0] ? getAgentHookStatus(task.agentIds[0]) : null;
   if (lead?.state === 'working' || lead?.state === 'waiting')
     return { kind: lead.state, since: lead.since };
