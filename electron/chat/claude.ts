@@ -443,6 +443,11 @@ export class ClaudeChat implements AgentChat {
     if ('effort' in applied) this.state.reasoningEffort = string(applied.effort) || undefined;
   }
 
+  private async refreshAppliedModel(): Promise<void> {
+    await this.readAppliedModel();
+    if (!this.isClosed()) this.publish();
+  }
+
   async setPermissionMode(mode: ChatPermissionMode): Promise<void> {
     if (this.isClosed() || !this.query) throw new Error('Reconnect Chat before changing this.');
     if (this.opts.skipPermissions)
@@ -1148,6 +1153,8 @@ export class ClaudeChat implements AgentChat {
       this.shownText.clear();
       this.toolDecisions.clear();
       void this.refreshContextUsage();
+      // A turn may have been /model or /effort, which the CLI applies without telling us.
+      void this.refreshAppliedModel();
     } else return;
     if (live) this.publish();
   }

@@ -1261,6 +1261,24 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.reasoningEffort).toBeUndefined();
   });
 
+  it('picks up a model or effort the user changed with a slash command', async () => {
+    const h = harness();
+    const getSettings = vi.fn(
+      async (): Promise<{ applied: { model: string; effort: string } }> => ({
+        applied: { model: 'claude-fixture', effort: 'medium' },
+      }),
+    );
+    Object.assign(h.controls, { getSettings });
+    await h.chat.start();
+    expect(h.chat.state.reasoningEffort).toBe('medium');
+    getSettings.mockResolvedValue({ applied: { model: 'claude-other', effort: 'xhigh' } });
+    await h.emit({ type: 'result', is_error: false, result: 'Set effort level to xhigh' });
+    await vi.waitFor(() =>
+      expect(h.chat.state).toMatchObject({ model: 'claude-other', reasoningEffort: 'xhigh' }),
+    );
+    expect(h.publish.mock.lastCall?.[0]).toMatchObject({ reasoningEffort: 'xhigh' });
+  });
+
   it('explains a launch failure with the CLI output', async () => {
     const h = harness();
     h.controls.initializationResult.mockImplementationOnce(async () => {
