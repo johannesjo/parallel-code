@@ -2044,10 +2044,13 @@ it('runs a ! draft as a shell command and keeps attachments for the next message
 
 it('shows the ! as a prompt beside the command, and Backspace before it leaves shell mode', async () => {
   await update({ draft: '', onShell: vi.fn(async () => {}) });
+  expect(composer().getAttribute('spellcheck')).toBe('true');
   await type('!');
   const prompt = () => container.querySelector('.chat-shell-prompt');
   expect(prompt()?.textContent).toBe('!');
   expect(composer().value).toBe('');
+  // Commands are not prose; red underlines on flags and paths are noise.
+  expect(composer().getAttribute('spellcheck')).toBe('false');
   await type('ls');
   expect(composer().value).toBe('ls');
   expect(props.draft).toBe('!ls');
@@ -2057,6 +2060,7 @@ it('shows the ! as a prompt beside the command, and Backspace before it leaves s
   expect(props.draft).toBe('ls');
   expect(prompt()).toBeNull();
   expect(composer().value).toBe('ls');
+  expect(composer().getAttribute('spellcheck')).toBe('true');
 });
 
 it('keeps the caret on the command when a ! is typed before it', async () => {
