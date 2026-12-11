@@ -96,7 +96,14 @@ function connectAndAuth(token: string, headers?: Record<string, string>): Promis
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers });
     ws.on('open', () => ws.send(JSON.stringify({ type: 'auth', token })));
-    ws.once('message', () => resolve(ws));
+    // Auth replies with `agents` then `addresses` in separate frames. Resolve
+    // on the last one, or a test's next-message wait can catch `addresses`.
+    const onMessage = (raw: WebSocket.RawData) => {
+      if ((JSON.parse(String(raw)) as { type?: unknown }).type !== 'addresses') return;
+      ws.off('message', onMessage);
+      resolve(ws);
+    };
+    ws.on('message', onMessage);
     ws.on('close', (code) => reject(new Error(`closed before auth ack: ${code}`)));
     ws.on('error', reject);
   });
