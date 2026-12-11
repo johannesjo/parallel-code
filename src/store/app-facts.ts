@@ -12,8 +12,8 @@ import { invoke } from '../lib/ipc';
 import { taskGoal } from '../lib/task-plan';
 import { errMessage, warn as logWarn } from '../lib/log';
 import type { CommitInfo, MergeStatus } from '../ipc/types';
-import { linkItems } from '../lib/linked-files';
-import { latestAgentMessage } from './agent-message';
+import { linkItems, resolveLinkedFile } from '../lib/linked-files';
+import { turnAgentReplies } from './agent-message';
 import { chatWorkingSince, leadChatState } from './agent-chat';
 import { getAgentHookStatus } from './agentHookStatus';
 import { storeCardRun } from './card-values';
@@ -76,24 +76,45 @@ export async function refreshBranchFacts(taskId: string): Promise<void> {
 }
 
 /**
- * Adds the links in the agent's latest reply to each Links card on the task.
- * Only a reply counts: a terminal screen is a snapshot, whose links may be
- * the user's own. Re-reading the same reply adds nothing, as add-up skips
- * items it already has.
+ * Whether a listed file is there. One that cannot be checked (relative with
+ * no worktree) or whose check fails counts as there: only a confirmed absence drops it.
  */
-export function collectTaskLinks(taskId: string): void {
+async function linkedFileExists(file: string, root: string | undefined): Promise<boolean> {
+  const path = resolveLinkedFile(file, root);
+  if (!path) return true;
+  try {
+    return (await invoke<boolean>(IPC.CheckPathExists, { path })) !== false;
+  } catch (error) {
+    logWarn('appFacts', 'Could not check a linked file', { error: errMessage(error) });
+    return true;
+  }
+}
+
+/**
+ * Adds the links in the agent's replies of its latest turn to each Links card
+ * on the task, the newest reply's first. A file the agent named but that isn't
+ * there, such as a screenshot it meant to take, is left out. Only replies
+ * count: a terminal screen is a snapshot, whose links may be the user's own.
+ * Re-reading the same replies adds nothing, as add-up skips items it already
+ * has or the user removed.
+ */
+export async function collectTaskLinks(taskId: string): Promise<void> {
   const task = store.tasks[taskId];
   if (!task) return;
   const cards = enabledCards(task.projectId).filter(
     (card) => card.source.kind === 'app' && card.source.fact === 'links',
   );
   if (!cards.length) return;
-  const message = latestAgentMessage(task);
-  if (!message.isReply) return;
-  const items = linkItems(message.text, task.worktreePath);
+  const root = task.worktreePath;
+  const found = linkItems(turnAgentReplies(task).join('\n'), root);
   // A card with nothing collected stays hidden, so an empty run isn't stored.
-  if (!items.length) return;
+  if (!found.length) return;
   const at = Date.now();
+  const there = await Promise.all(
+    found.map((item) => (item.file ? linkedFileExists(item.file, root) : true)),
+  );
+  const items = found.filter((_, index) => there[index]);
+  if (!items.length) return;
   for (const card of cards) {
     // The card is editable: fill its list under whatever id it has now.
     const slot = card.slots.find((s) => s.type === 'items');

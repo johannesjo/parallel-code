@@ -1,3 +1,4 @@
+import type { ChatItem } from '../../electron/shared/agent-chat-types';
 import { isAgentChat } from './agent-chat';
 import { getAgentHookStatus } from './agentHookStatus';
 import { store } from './core';
@@ -10,6 +11,45 @@ export interface AgentMessage {
   isReply: boolean;
 }
 
+interface Reply {
+  /** When the hook reported it; chat replies carry no time and count as 0. */
+  at: number;
+  /** Newest first, never empty. */
+  texts: string[];
+}
+
+const isReplyText = (item: ChatItem) => item.kind === 'assistant' && !!item.text.trim();
+
+/**
+ * The reply of the selected pane's agent, else the newest: a chat's latest
+ * message, or with `wholeTurn` every message since the user's last; a
+ * terminal agent's hook-reported message, the only one its hook keeps.
+ */
+function pickReply(task: Task, thisTurn: boolean, wholeTurn: boolean): Reply | undefined {
+  const replies = new Map<string, Reply>();
+  for (const agentId of task.agentIds) {
+    if (isAgentChat(task, agentId)) {
+      const items = store.agents[agentId]?.chatState?.items ?? [];
+      const turnStart = thisTurn ? items.findLastIndex((item) => item.kind === 'user') + 1 : 0;
+      const turn = items.slice(turnStart);
+      const last = turn.findLast(isReplyText);
+      const found = wholeTurn ? turn.filter(isReplyText).reverse() : last ? [last] : [];
+      // Chat items carry no time, so a hook-reported message counts as newer.
+      if (found.length) replies.set(agentId, { at: 0, texts: found.map((i) => i.text.trim()) });
+      continue;
+    }
+    const hook = getAgentHookStatus(agentId);
+    const text = hook?.lastAssistantMessage?.trim();
+    if (hook && text) replies.set(agentId, { at: hook.updatedAt, texts: [text] });
+  }
+  const selected = task.selectedAgentId ? replies.get(task.selectedAgentId) : undefined;
+  const newest = [...replies.values()].reduce<Reply | undefined>(
+    (best, reply) => (!best || reply.at > best.at ? reply : best),
+    undefined,
+  );
+  return selected ?? newest;
+}
+
 /**
  * The agent's own end-of-turn message: the selected pane's chat reply or
  * hook-reported message, else the newest one, else the visible terminal screen.
@@ -17,32 +57,20 @@ export interface AgentMessage {
  * turn that ended without one never shows the turn before's reply.
  */
 export function latestAgentMessage(task: Task, { thisTurn = false } = {}): AgentMessage {
-  const replies = new Map<string, { at: number; text: string }>();
-  for (const agentId of task.agentIds) {
-    if (isAgentChat(task, agentId)) {
-      const items = store.agents[agentId]?.chatState?.items ?? [];
-      const turnStart = thisTurn ? items.findLastIndex((item) => item.kind === 'user') + 1 : 0;
-      const reply = items
-        .slice(turnStart)
-        .findLast((item) => item.kind === 'assistant' && item.text.trim());
-      // Chat items carry no time, so a hook-reported message counts as newer.
-      if (reply?.kind === 'assistant') replies.set(agentId, { at: 0, text: reply.text.trim() });
-      continue;
-    }
-    const hook = getAgentHookStatus(agentId);
-    const text = hook?.lastAssistantMessage?.trim();
-    if (hook && text) replies.set(agentId, { at: hook.updatedAt, text });
-  }
-  const selected = task.selectedAgentId ? replies.get(task.selectedAgentId) : undefined;
-  const newest = [...replies.values()].reduce<{ at: number; text: string } | undefined>(
-    (best, reply) => (!best || reply.at > best.at ? reply : best),
-    undefined,
-  );
-  const reply = selected ?? newest;
-  if (reply) return { text: reply.text, isReply: true };
+  const reply = pickReply(task, thisTurn, false);
+  if (reply) return { text: reply.texts[0], isReply: true };
   const agentId = task.agentIds.find((id) => !isAgentChat(task, id));
   return {
     text: agentId ? normalizeCurrentFrame(getAgentOutputTail(agentId)) : '',
     isReply: false,
   };
+}
+
+/**
+ * Every message the agent wrote in its latest turn, newest first, from the
+ * same agent `latestAgentMessage` reads. A chat keeps them all; a terminal
+ * agent's hook reports only the last. Empty when there is no reply.
+ */
+export function turnAgentReplies(task: Task): string[] {
+  return pickReply(task, true, true)?.texts ?? [];
 }

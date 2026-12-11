@@ -72,7 +72,7 @@ export function startTurnWatcher(): () => void {
           if (!areTaskAgentsSettled(taskId)) return;
           lastRun.set(taskId, Date.now());
           // Also on the first read of an idle task: its last reply may hold links already.
-          collectTaskLinks(taskId);
+          void collectTaskLinks(taskId);
           // Links alone costs no git read.
           if (!readsTaskDiff(taskId)) return;
           void refreshCodeFingerprint(taskId).then((rawDiff) => {

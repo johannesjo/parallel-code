@@ -115,3 +115,34 @@ export function fileLabel(path: string, listed: readonly string[]): string {
   // A path ending in a separator has no name to show.
   return clashes || !name ? path : baseName(path);
 }
+
+/** `example.com/a/b/c` as `example.com/…/b/c`: the host and the path's last two parts. */
+function shortUrl(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  const host = parsed.host.replace(/^www\./, '');
+  const parts = parsed.pathname.split('/').filter(Boolean);
+  const tail = parts.slice(-2).map((part) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      return part;
+    }
+  });
+  if (!tail.length) return host;
+  return `${host}/${parts.length > 2 ? '…/' : ''}${tail.join('/')}`;
+}
+
+/**
+ * How a web link reads in a card: its host and the end of its path, without
+ * the query, or the whole URL when another link in `listed` would read the same.
+ */
+export function urlLabel(url: string, listed: readonly string[]): string {
+  const label = shortUrl(url);
+  const clashes = listed.some((other) => other !== url && shortUrl(other) === label);
+  return clashes ? url : label;
+}

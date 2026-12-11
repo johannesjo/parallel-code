@@ -1,6 +1,6 @@
 import { produce } from 'solid-js/store';
-import { mergeRunValues } from '../lib/card-slots';
-import type { CardDefinition, CardValues } from '../lib/cards';
+import { cardItemKey, mergeRunValues, type CardItem } from '../lib/card-slots';
+import { CARD_LIMITS, type CardDefinition, type CardValues } from '../lib/cards';
 import { setStore, store } from './core';
 import type { Task } from './types';
 
@@ -17,14 +17,47 @@ function currentTurn(task: Task): number {
 export function storeCardRun(taskId: string, card: CardDefinition, run: CardValues): void {
   const task = store.tasks[taskId];
   if (!task) return;
-  const values = mergeRunValues(card.slots, task.cards?.[card.id]?.values, run.values, {
-    turn: currentTurn(task),
-    at: run.at,
-  });
+  const removed = task.cards?.[card.id]?.removed;
+  const values = mergeRunValues(
+    card.slots,
+    task.cards?.[card.id]?.values,
+    run.values,
+    { turn: currentTurn(task), at: run.at },
+    removed,
+  );
   setStore(
     produce((s) => {
       const target = s.tasks[taskId];
-      if (target) target.cards = { ...target.cards, [card.id]: { ...run, values } };
+      if (target)
+        target.cards = {
+          ...target.cards,
+          [card.id]: { ...run, values, ...(removed && { removed }) },
+        };
     }),
   );
+}
+
+/**
+ * Takes one item out of a card's item list, and keeps it out: a later run
+ * that names it again, such as re-reading the same reply, skips it.
+ */
+export function removeCardItem(
+  taskId: string,
+  cardId: string,
+  slotId: string,
+  item: CardItem,
+): void {
+  const stored = store.tasks[taskId]?.cards?.[cardId];
+  const value = stored?.values[slotId];
+  if (!stored || value?.type !== 'items') return;
+  const key = cardItemKey(item);
+  const items = value.items.filter((other) => cardItemKey(other) !== key);
+  const removed = [...(stored.removed ?? []).filter((k) => k !== key), key].slice(
+    -CARD_LIMITS.removed,
+  );
+  setStore('tasks', taskId, 'cards', cardId, {
+    ...stored,
+    values: { ...stored.values, [slotId]: { type: 'items', items } },
+    removed,
+  });
 }

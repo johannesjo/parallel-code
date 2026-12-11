@@ -14,8 +14,10 @@ vi.mock('./agentHookStatus', async (importOriginal) => {
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 
 import { linksCard } from '../lib/app-facts';
+import { invoke } from '../lib/ipc';
 import { shownCards } from '../lib/card-display';
 import { cardTaskState, collectTaskLinks } from './app-facts';
+import { removeCardItem } from './card-values';
 import { setStore, store } from './core';
 import type { Task } from './types';
 
@@ -27,6 +29,7 @@ function sendPrompt(text: string) {
 
 beforeEach(() => {
   mockHook.reply = undefined;
+  vi.mocked(invoke).mockReset();
   setStore('showCards', true);
   setStore('cardDefinitions', [linksCard()]);
   setStore('tasks', {
@@ -47,22 +50,22 @@ afterEach(() => {
 });
 
 describe('collectTaskLinks', () => {
-  it('stays empty and hidden until a reply names a link', () => {
+  it('stays empty and hidden until a reply names a link', async () => {
     mockHook.reply = 'Done, nothing to link.';
-    collectTaskLinks('t1');
+    await collectTaskLinks('t1');
     expect(store.tasks.t1.cards?.links).toBeUndefined();
     const task = store.tasks.t1;
     expect(shownCards(store.cardDefinitions, cardTaskState(task))).toEqual([]);
   });
 
-  it('adds up links across turns, newest first, each once with the turn and time it came in', () => {
+  it('adds up links across turns, newest first, each once with the turn and time it came in', async () => {
     vi.useFakeTimers({ now: 1_000, toFake: ['Date'] });
     mockHook.reply = 'Screenshot at /wt/shots/header.png, see https://example.com/spec.';
-    collectTaskLinks('t1');
+    await collectTaskLinks('t1');
     sendPrompt('again');
     vi.setSystemTime(2_000);
     mockHook.reply = 'Wrote docs/header.md:12; shots/header.png still applies.';
-    collectTaskLinks('t1');
+    await collectTaskLinks('t1');
     expect(links()).toEqual({
       type: 'items',
       items: [
@@ -83,10 +86,31 @@ describe('collectTaskLinks', () => {
     ]);
   });
 
-  it('collects nothing while the card is off', () => {
+  it('leaves out a file that is not there', async () => {
+    vi.mocked(invoke).mockImplementation(
+      async (_channel, args) => (args as { path: string }).path !== '/wt/shots/never.png',
+    );
+    mockHook.reply = 'Saved shots/never.png and shots/real.png.';
+    await collectTaskLinks('t1');
+    expect(links()).toMatchObject({ items: [{ text: 'shots/real.png' }] });
+  });
+
+  it('keeps a removed link out when the same reply is read again', async () => {
+    mockHook.reply = 'See https://example.com/a and https://example.com/b.';
+    await collectTaskLinks('t1');
+    const value = links();
+    const first = value?.type === 'items' ? value.items[0] : undefined;
+    expect(first?.text).toBe('https://example.com/a');
+    if (first) removeCardItem('t1', 'links', 'links', first);
+    await collectTaskLinks('t1');
+    expect(links()).toMatchObject({ items: [{ text: 'https://example.com/b' }] });
+    expect(store.tasks.t1.cards?.links?.removed).toEqual(['https://example.com/a']);
+  });
+
+  it('collects nothing while the card is off', async () => {
     setStore('cardDefinitions', [{ ...linksCard(), enabled: false }]);
     mockHook.reply = 'See src/a.ts.';
-    collectTaskLinks('t1');
+    await collectTaskLinks('t1');
     expect(store.tasks.t1.cards?.links).toBeUndefined();
   });
 });

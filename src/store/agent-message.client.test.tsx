@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { produce } from 'solid-js/store';
 import type { ChatItem } from '../../electron/shared/agent-chat-types';
-import { latestAgentMessage } from './agent-message';
+import { latestAgentMessage, turnAgentReplies } from './agent-message';
 import { setStore } from './core';
 import type { Task } from './types';
 
@@ -51,5 +51,28 @@ describe('latestAgentMessage', () => {
     expect(latestAgentMessage(task, { thisTurn: true }).isReply).toBe(false);
     // Without it, as cards show it: the newest reply, whatever its turn.
     expect(latestAgentMessage(task).text).toBe('Fixed the login.');
+  });
+});
+
+describe('turnAgentReplies', () => {
+  it('takes every reply since the user’s last message, newest first', () => {
+    chat([
+      { kind: 'user', text: 'Fix the login' },
+      { kind: 'assistant', text: 'Earlier turn.' },
+      { kind: 'user', text: 'Now add a screenshot' },
+      { kind: 'assistant', text: 'Took shots/a.png.' },
+      { kind: 'tool', text: 'npm test' },
+      { kind: 'assistant', text: '  ' },
+      { kind: 'assistant', text: 'Done.' },
+    ]);
+    expect(turnAgentReplies(task)).toEqual(['Done.', 'Took shots/a.png.']);
+  });
+
+  it('is empty when the turn has no reply yet', () => {
+    chat([
+      { kind: 'assistant', text: 'Earlier turn.' },
+      { kind: 'user', text: 'Again' },
+    ]);
+    expect(turnAgentReplies(task)).toEqual([]);
   });
 });

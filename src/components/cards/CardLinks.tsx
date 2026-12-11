@@ -6,11 +6,11 @@ import { linkedImagePaths, resolveLinkedFile } from '../../lib/linked-files';
 import { errMessage, warn as logWarn } from '../../lib/log';
 import { formatRelativeAge } from '../../lib/relativeAge';
 import { terminalLinkLine } from '../../lib/terminalLinks';
-import { showNotification } from '../../store/store';
+import { openCanvasBrowserAt, showNotification } from '../../store/store';
 import { createCardMenu } from '../board/card-menu';
 import type { MenuAction } from '../chat/MoreMenu';
 import { copyPath, fileLinkMenu, type FileLinkContext } from '../file-link-menu';
-import { CopyIcon, ExternalLinkIcon } from '../icons';
+import { CloseIcon, CopyIcon, ExternalLinkIcon, EyeIcon } from '../icons';
 import { createImageViewer } from '../ImageViewer';
 import { imageDestinationForTask } from '../send-image-to-agent';
 import { createMarkdownViewer } from '../MarkdownViewerDialog';
@@ -105,6 +105,7 @@ export function CardLinkHost(props: {
   const opened = () => props.onOpen?.();
   const withOpen = (open: (() => void) | undefined) => open && thenRun(opened, open);
   const menu = (target: CardLinkTarget, files?: readonly string[]): LinkMenu => {
+    const taskId = props.taskId;
     if ('url' in target) {
       const { url } = target;
       return {
@@ -116,6 +117,16 @@ export function CardLinkHost(props: {
               icon: () => <ExternalLinkIcon size={14} />,
               run: () => openUrl(url),
             },
+            // The task's own browser, where a dev server's page can be picked from.
+            ...(taskId
+              ? [
+                  {
+                    label: 'Open in browser preview',
+                    icon: () => <EyeIcon size={14} />,
+                    run: () => openCanvasBrowserAt(taskId, url),
+                  },
+                ]
+              : []),
             { label: 'Copy link', icon: () => <CopyIcon size={14} />, run: () => copyLink(url) },
           ],
           opened,
@@ -179,6 +190,8 @@ export function CardLink(props: {
   pickedUp?: number;
   class?: string;
   files?: readonly string[];
+  /** Takes the item out of its card; offered last in the menu. */
+  onRemove?: () => void;
   children: JSX.Element;
 }) {
   const links = useContext(CardLinks);
@@ -202,7 +215,11 @@ export function CardLink(props: {
           // The terminal link's default action; a script with no editor has none, as there.
           onClick={() => menu()(props.target, props.files).open?.()}
           onContextMenu={(event) =>
-            links.showMenu?.(event, label(), menu()(props.target, props.files).actions)
+            links.showMenu?.(
+              event,
+              label(),
+              withRemove(menu()(props.target, props.files).actions, props.onRemove),
+            )
           }
         >
           {props.children}
@@ -210,6 +227,33 @@ export function CardLink(props: {
       )}
     </Show>
   );
+}
+
+/** A link's menu, with Remove from card at the end where the item can be removed. */
+function withRemove(actions: MenuAction[], remove: (() => void) | undefined): MenuAction[] {
+  if (!remove) return actions;
+  return [...actions, { label: 'Remove from card', icon: <CloseIcon size={14} />, run: remove }];
+}
+
+/**
+ * Whether a listed file has gone since the card picked it up; false until
+ * checked, and where it can't be checked, such as a card with no task.
+ */
+export function createFileMissing(file: () => string | undefined): () => boolean {
+  const links = useContext(CardLinks);
+  const path = () => {
+    const listed = file();
+    return listed && links.menu ? resolveLinkedFile(listed, links.root) : undefined;
+  };
+  // A check that fails says nothing either way: the row stays as it is.
+  const [exists] = createResource(path, async (filePath) => {
+    try {
+      return await invoke<boolean>(IPC.CheckPathExists, { path: filePath });
+    } catch {
+      return true;
+    }
+  });
+  return () => exists() === false;
 }
 
 /** The link, then how long ago it was picked up, where that is known. */
@@ -232,7 +276,11 @@ function readImage(filePath: string): Promise<string> {
  * Its box holds its height while the image loads, so rows below don't jump;
  * an unreadable image drops the box and leaves the path.
  */
-export function CardImagePreview(props: { path: string; files?: readonly string[] }) {
+export function CardImagePreview(props: {
+  path: string;
+  files?: readonly string[];
+  onRemove?: () => void;
+}) {
   const links = useContext(CardLinks);
   const file = () =>
     isImagePath(props.path) ? resolveLinkedFile(props.path, links.root) : undefined;
@@ -251,7 +299,7 @@ export function CardImagePreview(props: { path: string; files?: readonly string[
         }}
         onContextMenu={(event) => {
           const actions = links.menu?.({ file: props.path }, props.files).actions;
-          if (actions) links.showMenu?.(event, props.path, actions);
+          if (actions) links.showMenu?.(event, props.path, withRemove(actions, props.onRemove));
         }}
       >
         <Show when={src.state === 'ready' && src()}>{(url) => <img src={url()} alt="" />}</Show>

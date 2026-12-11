@@ -333,14 +333,20 @@ export function restoreSlots(raw: unknown): SlotDefinition[] {
   return slots;
 }
 
-const itemKey = (item: CardItem) => item.text.trim().toLowerCase();
+/** What makes two items the same: add-up lists hold each once, and a removed one stays out. */
+export const cardItemKey = (item: CardItem) => item.text.trim().toLowerCase();
 
-function addUpItems(previous: CardItem[], fresh: CardItem[], { turn, at }: AddedBy): CardItem[] {
-  const seen = new Set(previous.map(itemKey));
+function addUpItems(
+  previous: CardItem[],
+  fresh: CardItem[],
+  { turn, at }: AddedBy,
+  removed: readonly string[],
+): CardItem[] {
+  const seen = new Set([...previous.map(cardItemKey), ...removed]);
   const added: CardItem[] = [];
   for (const item of fresh) {
-    if (seen.has(itemKey(item))) continue;
-    seen.add(itemKey(item));
+    if (seen.has(cardItemKey(item))) continue;
+    seen.add(cardItemKey(item));
     added.push({ ...item, turn, at });
   }
   return [...added, ...previous].slice(0, SLOT_LIMITS.addUpItems);
@@ -348,14 +354,16 @@ function addUpItems(previous: CardItem[], fresh: CardItem[], { turn, at }: Added
 
 /**
  * One run's values over the previous ones: add-up item slots gain the run's
- * new items, tagged with the run's turn and time; every other slot is replaced, and one the run
- * left out goes empty.
+ * new items, tagged with the run's turn and time, except those the user
+ * `removed` (keys from `cardItemKey`); every other slot is replaced, and one
+ * the run left out goes empty.
  */
 export function mergeRunValues(
   slots: readonly SlotDefinition[],
   previous: Record<string, SlotValue> | undefined,
   fresh: Record<string, SlotValue>,
   addedBy: AddedBy,
+  removed: readonly string[] = [],
 ): Record<string, SlotValue> {
   const merged: Record<string, SlotValue> = {};
   for (const slot of slots) {
@@ -363,7 +371,7 @@ export function mergeRunValues(
     const before = previous?.[slot.id];
     if (slot.addUp && slot.type === 'items') {
       const old = before?.type === 'items' ? before.items : [];
-      const items = addUpItems(old, next?.type === 'items' ? next.items : [], addedBy);
+      const items = addUpItems(old, next?.type === 'items' ? next.items : [], addedBy, removed);
       // A run that found nothing still answers, so the slot reads None, not –.
       if (items.length || next?.type === 'items') merged[slot.id] = { type: 'items', items };
     } else if (next) merged[slot.id] = next;

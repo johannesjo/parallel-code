@@ -7,6 +7,7 @@
 import { CARD_ID_PATTERN, CONFIDENCE_CARD_ID } from '../../electron/shared/card-publish';
 import { BRIEF_MODELS, type BriefModelId } from '../../electron/shared/task-name-model';
 import {
+  SLOT_LIMITS,
   SLOT_TYPES,
   clipLine,
   isRecord,
@@ -86,6 +87,8 @@ export interface CardValues {
   origin?: 'review';
   /** The commit a review read, set only when the worktree had no uncommitted changes. */
   headSha?: string;
+  /** Add-up items the user removed (`cardItemKey`), so a later run doesn't add them back. */
+  removed?: string[];
 }
 
 /**
@@ -107,6 +110,8 @@ export const CARD_LIMITS = {
   prompt: 4_000,
   id: 40,
   cards: 40,
+  /** Removed add-up items remembered per card; the oldest are forgotten first. */
+  removed: 100,
 } as const;
 
 /**
@@ -362,6 +367,15 @@ export function restoreValuesOrigin(
   };
 }
 
+function restoreRemoved(raw: unknown): Pick<CardValues, 'removed'> {
+  if (!Array.isArray(raw)) return {};
+  const removed = raw
+    .filter((key): key is string => typeof key === 'string')
+    .slice(-CARD_LIMITS.removed)
+    .map((key) => key.slice(0, SLOT_LIMITS.itemText));
+  return removed.length ? { removed } : {};
+}
+
 /**
  * Restores a task's card values. Each value is checked against the type it
  * was stored with; whether it still fits the card's current layout is decided
@@ -388,6 +402,7 @@ export function restoreTaskCards(raw: unknown): Record<string, CardValues> | und
         replyFingerprint: entry.replyFingerprint.slice(0, 64),
       }),
       ...restoreValuesOrigin(entry),
+      ...restoreRemoved(entry.removed),
     };
   }
   return Object.keys(cards).length ? cards : undefined;

@@ -321,6 +321,10 @@ li[data-state='warn'] .slot-mark {
 .slot-item-link:focus-visible {
   text-decoration: underline;
 }
+/* A file deleted since it was listed: quieter, with "not found" as its tag. */
+.slot-list li[data-missing] .slot-row-text {
+  color: var(--fg-muted);
+}
 .slot-item-file {
   display: block;
   font-family: var(--font-mono);

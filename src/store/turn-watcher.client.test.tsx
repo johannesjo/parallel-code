@@ -165,7 +165,8 @@ describe('startTurnWatcher', () => {
       ],
     });
     expect(store.tasks.t1.codeFingerprint).toBeUndefined();
-    expect(mockInvoke).not.toHaveBeenCalled();
+    // Only the check that the linked file is there; no git read.
+    expect(mockInvoke.mock.calls.map(([channel]) => channel)).toEqual([IPC.CheckPathExists]);
   });
 
   it('reads an idle task once when a diff card is on, without waiting for a turn', async () => {
