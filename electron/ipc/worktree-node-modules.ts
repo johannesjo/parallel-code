@@ -8,23 +8,30 @@ import path from 'path';
  * `node_modules/.vite/`, and those writes resolve through the symlink into the
  * main checkout — which agent sandboxes mount read-only (EROFS). So
  * `node_modules` is materialized as a real per-worktree directory containing
- * one symlink per top-level entry (pnpm-style layout): reads still resolve to
- * the main checkout, while root-level cache dirs are created as real, writable,
+ * one symlink per package (pnpm-style layout): reads still resolve to the main
+ * checkout, while root-level cache dirs are created as real, writable,
  * per-worktree directories.
+ *
+ * Only single packages and files npm never writes through are linked. npm
+ * resolves paths through a linked directory, so `npm install` in a worktree
+ * whose `@scope` or `.bin` was a link renamed and emptied the main checkout's
+ * packages and wrote bins into it. Those directories are real here and link
+ * their children instead; npm then only renames or removes the links
+ * themselves, turning the worktree into a private install.
  */
 
 /**
  * Dot-entries that are package-manager metadata and must be linked for the
- * tree to resolve (`.bin`, pnpm's store and state, yarn's install state).
- * Every other dot-entry is treated as a tool cache (`.vite`, `.vite-temp`,
- * `.cache`, …) and deliberately not linked, so tools create their own writable
- * per-worktree cache instead of writing through a link into the main checkout.
- * An unlisted metadata file only costs a cold cache, never a failure.
+ * tree to resolve (pnpm's store and state, yarn's install state). Every other
+ * dot-entry is treated as a tool cache (`.vite`, `.vite-temp`, `.cache`, …) and
+ * deliberately not linked, so tools create their own writable per-worktree
+ * cache instead of writing through a link into the main checkout. An unlisted
+ * metadata file only costs a cold cache, never a failure. npm's hidden
+ * lockfile (`.package-lock.json`) is one: npm rewrites it in place, which
+ * through a link overwrote the main checkout's copy.
  */
 const NODE_MODULES_DOT_ALLOW = new Set([
-  '.bin',
   '.pnpm',
-  '.package-lock.json',
   '.modules.yaml',
   '.yarn-integrity',
   '.yarn-state.yml',
@@ -32,6 +39,14 @@ const NODE_MODULES_DOT_ALLOW = new Set([
 
 function isLinkableEntry(name: string): boolean {
   return !name.startsWith('.') || NODE_MODULES_DOT_ALLOW.has(name);
+}
+
+/**
+ * Top-level directories npm installs into — scope directories and `.bin`.
+ * They are real directories in the worktree whose children are linked.
+ */
+function isContainerEntry(name: string): boolean {
+  return name.startsWith('@') || name === '.bin';
 }
 
 /** lstat that treats a missing or unreadable path as absent. */
@@ -66,37 +81,43 @@ export function realpathOrNull(p: string): string | null {
   }
 }
 
+/** A source directory, held lexically and canonically for link comparison. */
+interface LinkSource {
+  lexical: string;
+  canonical: string | null;
+}
+
+function linkSource(dir: string): LinkSource {
+  return { lexical: path.resolve(dir), canonical: realpathOrNull(dir) };
+}
+
 /**
  * Whether the symlink at `linkPath` is one of ours: a link to the entry
- * `name` inside the source `node_modules`. Compares lexically first, then via
+ * `name` inside the source directory. Compares lexically first, then via
  * realpath of the destination's parent — a repo opened through a symlinked
  * path bakes that alias into its links while `git rev-parse` reports the
  * canonical root, and both must count as the same source. Comparing only the
  * parent (not the full destination) keeps pnpm sources matchable, whose
  * entries realpath into `.pnpm/`.
  */
-function isEntryLinkInto(
-  lexicalSource: string,
-  canonicalSource: string | null,
-  linkPath: string,
-  name: string,
-): boolean {
+function isEntryLinkInto(source: LinkSource, linkPath: string, name: string): boolean {
   const dest = readlinkOrNull(linkPath);
   if (dest === null) return false;
   const resolved = resolveLinkDest(linkPath, dest);
   if (path.basename(resolved) !== name) return false;
-  if (path.dirname(resolved) === lexicalSource) return true;
-  return canonicalSource !== null && realpathOrNull(path.dirname(resolved)) === canonicalSource;
+  if (path.dirname(resolved) === source.lexical) return true;
+  return source.canonical !== null && realpathOrNull(path.dirname(resolved)) === source.canonical;
 }
 
 /**
  * Idempotently make `targetDir` a real directory of per-entry symlinks into
- * `sourceDir`. Migrates a legacy whole-dir symlink at `targetDir`, adds links
- * for entries new in the source, and prunes links left dangling by entries
- * removed from the source. Real (non-symlink) entries in the target — tool
- * caches, worktree-local installs — are never touched. Failures are logged
- * per entry and never thrown; a partially linked tree still resolves for the
- * entries that succeeded.
+ * `sourceDir`, with scope directories and `.bin` as real directories of
+ * per-child symlinks. Migrates legacy links to the whole tree or to a whole
+ * scope directory or `.bin`, adds links for entries new in the source, and
+ * prunes links left dangling by entries removed from the source. Real
+ * (non-symlink) entries in the target — tool caches, worktree-local installs —
+ * are never touched. Failures are logged per entry and never thrown; a
+ * partially linked tree still resolves for the entries that succeeded.
  *
  * Callers are responsible for only pointing this at a `node_modules` they
  * manage (see `isManagedNodeModules`) — an existing symlink at `targetDir` is
@@ -133,6 +154,64 @@ export function ensureNodeModulesEntryLinks(sourceDir: string, targetDir: string
     return false;
   }
 
+  const containers = new Set(sourceEntries.filter(isContainerEntry));
+  // Also revisit containers the source dropped, so their links get pruned.
+  for (const entry of readDirsOrEmpty(targetDir)) {
+    if (isContainerEntry(entry.name)) containers.add(entry.name);
+  }
+  for (const name of containers) ensureContainerLinks(sourceDir, targetDir, name);
+
+  const links = sourceEntries.filter((name) => isLinkableEntry(name) && !isContainerEntry(name));
+  return syncEntryLinks(sourceDir, targetDir, links);
+}
+
+/**
+ * Make `targetDir/name` a real directory linking each child of the source's
+ * container `name`. A legacy link to the whole container is replaced; a
+ * foreign link or a file in its place is left alone.
+ */
+function ensureContainerLinks(sourceDir: string, targetDir: string, name: string): void {
+  const source = path.join(sourceDir, name);
+  const target = path.join(targetDir, name);
+  const stat = lstatOrNull(target);
+  if (stat?.isSymbolicLink()) {
+    if (!isEntryLinkInto(linkSource(sourceDir), target, name)) return;
+    try {
+      fs.unlinkSync(target);
+    } catch (err) {
+      console.warn(`Failed to remove node_modules symlink at ${target}:`, err);
+      return;
+    }
+  } else if (stat && !stat.isDirectory()) {
+    return;
+  }
+
+  let children: string[] = [];
+  try {
+    fs.mkdirSync(target, { recursive: true });
+    children = fs.readdirSync(source);
+  } catch (err) {
+    // A container the source dropped prunes to empty; any other failure must
+    // not, or a transient error would delete live links.
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      console.warn(`Failed to link node_modules entry '${name}':`, err);
+      return;
+    }
+  }
+  // Dot-children are npm's retired-package backups, never packages or bins.
+  syncEntryLinks(
+    source,
+    target,
+    children.filter((child) => !child.startsWith('.')),
+  );
+}
+
+/**
+ * Link each `wanted` source entry that `targetDir` lacks, then prune the
+ * links into the source whose entries are no longer wanted. Returns false
+ * when `targetDir` can't be read.
+ */
+function syncEntryLinks(sourceDir: string, targetDir: string, wanted: string[]): boolean {
   let targetEntries: fs.Dirent[];
   try {
     targetEntries = fs.readdirSync(targetDir, { withFileTypes: true });
@@ -142,8 +221,7 @@ export function ensureNodeModulesEntryLinks(sourceDir: string, targetDir: string
   }
   const present = new Set(targetEntries.map((entry) => entry.name));
 
-  for (const name of sourceEntries) {
-    if (!isLinkableEntry(name)) continue;
+  for (const name of wanted) {
     if (present.has(name)) continue;
     try {
       // Relative links survive the repo being moved or reached through a
@@ -155,32 +233,31 @@ export function ensureNodeModulesEntryLinks(sourceDir: string, targetDir: string
     }
   }
 
-  pruneRemovedEntryLinks(sourceDir, targetDir, sourceEntries, targetEntries);
+  pruneUnwantedEntryLinks(sourceDir, targetDir, new Set(wanted), targetEntries);
   return true;
 }
 
 /**
- * Remove links for entries that no longer exist in the source. Only links
- * that provably point into the source are deleted — a foreign symlink the
- * worktree created is kept, dangling or not. Links named after a live source
- * entry are never pruned, so a dangling entry *in the source* doesn't churn
- * (and a transient error probing the source can't delete a live link, which
- * an existence check would).
+ * Remove links for entries that are gone from the source or no longer linked
+ * (a legacy `.package-lock.json` link). Only links that provably point into
+ * the source are deleted — a foreign symlink the worktree created is kept,
+ * dangling or not. Links named after a wanted source entry are never pruned,
+ * so a dangling entry *in the source* doesn't churn (and a transient error
+ * probing the source can't delete a live link, which an existence check
+ * would).
  */
-function pruneRemovedEntryLinks(
+function pruneUnwantedEntryLinks(
   sourceDir: string,
   targetDir: string,
-  sourceEntries: string[],
+  wanted: Set<string>,
   targetEntries: fs.Dirent[],
 ): void {
-  const sourceNames = new Set(sourceEntries);
-  const lexicalSource = path.resolve(sourceDir);
-  const canonicalSource = realpathOrNull(sourceDir);
+  const source = linkSource(sourceDir);
   for (const entry of targetEntries) {
     if (!entry.isSymbolicLink()) continue;
-    if (sourceNames.has(entry.name)) continue;
+    if (wanted.has(entry.name)) continue;
     const linkPath = path.join(targetDir, entry.name);
-    if (!isEntryLinkInto(lexicalSource, canonicalSource, linkPath, entry.name)) continue;
+    if (!isEntryLinkInto(source, linkPath, entry.name)) continue;
     try {
       fs.unlinkSync(linkPath);
     } catch (err) {
@@ -192,40 +269,48 @@ function pruneRemovedEntryLinks(
 /**
  * Whether `targetDir` is a `node_modules` this app manages against
  * `sourceDir`: the legacy whole-dir symlink to it, or a real directory holding
- * at least one entry link into it. A user-managed real install (no entry
- * links, e.g. `npm ci` run inside the worktree) and a symlink to anywhere else
- * both return false and must be left alone.
+ * at least one entry link into it, at the top or inside a scope directory or
+ * `.bin`. A user-managed real install (no entry links, e.g. `npm ci` run
+ * inside the worktree) and a symlink to anywhere else both return false and
+ * must be left alone.
  */
 export function isManagedNodeModules(sourceDir: string, targetDir: string): boolean {
   const stat = lstatOrNull(targetDir);
   if (!stat) return false;
 
-  const lexicalSource = path.resolve(sourceDir);
-  const canonicalSource = realpathOrNull(sourceDir);
-
   if (stat.isSymbolicLink()) {
     const dest = readlinkOrNull(targetDir);
     if (dest === null) return false;
     const resolved = resolveLinkDest(targetDir, dest);
-    if (resolved === lexicalSource) return true;
-    return canonicalSource !== null && realpathOrNull(resolved) === canonicalSource;
+    const source = linkSource(sourceDir);
+    if (resolved === source.lexical) return true;
+    return source.canonical !== null && realpathOrNull(resolved) === source.canonical;
   }
-  if (!stat.isDirectory()) return false;
+  return stat.isDirectory() && containsEntryLinkInto(sourceDir, targetDir, true);
+}
 
+/**
+ * Whether `targetDir` holds a link to a same-named entry of `sourceDir`,
+ * also looking inside its containers when `inContainers` is set.
+ */
+function containsEntryLinkInto(
+  sourceDir: string,
+  targetDir: string,
+  inContainers: boolean,
+): boolean {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(targetDir, { withFileTypes: true });
   } catch {
     return false;
   }
-  for (const entry of entries) {
-    if (!entry.isSymbolicLink()) continue;
-    const linkPath = path.join(targetDir, entry.name);
-    if (isEntryLinkInto(lexicalSource, canonicalSource, linkPath, entry.name)) {
-      return true;
-    }
-  }
-  return false;
+  const source = linkSource(sourceDir);
+  return entries.some((entry) => {
+    const entryPath = path.join(targetDir, entry.name);
+    if (entry.isSymbolicLink()) return isEntryLinkInto(source, entryPath, entry.name);
+    if (!inContainers || !entry.isDirectory() || !isContainerEntry(entry.name)) return false;
+    return containsEntryLinkInto(path.join(sourceDir, entry.name), entryPath, false);
+  });
 }
 
 /**

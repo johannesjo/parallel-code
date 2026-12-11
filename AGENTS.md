@@ -60,6 +60,7 @@ When committing, use conventional commit messages, such as `fix(terminal): resto
 ### Worktree and runtime boundaries
 
 - Worktree cleanup must not follow symlinks into the main checkout. Preserve the handling in `electron/ipc/worktree-cleanup.ts`.
+- A worktree's `node_modules` links single packages into the main checkout, never a directory or file that npm writes into: scope directories and `.bin` are real directories in the worktree, and npm's hidden lockfile is not linked. npm writes through a linked directory, so `npm install` in a worktree would empty the main checkout's packages. `electron/ipc/worktree-node-modules.integration.test.ts` runs a real install against this layout.
 - Subtask instructions injected by the app are temporary runtime content. Keep them out of committed project guidance. When editing instruction-file handling, read `electron/mcp/preamble.ts`; do not copy its reserved delimiter strings into these guidance files, because cleanup treats them as runtime markers even inside Markdown examples.
 - Preserve remote token roles and task scoping. Keep coordinator tokens out of shared URLs and bearer tokens out of logs; reuse the validation and redaction helpers in `electron/remote/server.ts`.
 - Use the existing atomic-write helpers in `electron/mcp/atomic.ts` for coordinator persistence. Validate setup inputs before filesystem side effects; see `.semgrep/filesystem-safety.yml`.

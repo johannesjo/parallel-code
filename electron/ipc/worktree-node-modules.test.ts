@@ -56,7 +56,10 @@ describe('ensureNodeModulesEntryLinks', () => {
 
     expect(fs.lstatSync(target).isDirectory()).toBe(true);
     expect(fs.lstatSync(path.join(target, 'left-pad')).isSymbolicLink()).toBe(true);
-    expect(fs.lstatSync(path.join(target, '@scope')).isSymbolicLink()).toBe(true);
+    // npm installs into scope directories, so they are real and link each
+    // package — a linked scope let `npm install` empty the main checkout's.
+    expect(fs.lstatSync(path.join(target, '@scope')).isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(target, '@scope', 'pkg')).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(path.join(target, '@scope', 'pkg', 'index.js'), 'utf8')).toBe(
       'module.exports = 2;\n',
     );
@@ -71,7 +74,7 @@ describe('ensureNodeModulesEntryLinks', () => {
     expect(path.isAbsolute(fs.readlinkSync(path.join(target, 'pkg')))).toBe(false);
   });
 
-  it('links package-manager metadata dot-entries but not tool caches', () => {
+  it("links package-manager metadata, but not npm's hidden lockfile or tool caches", () => {
     const source = makeSource({
       '.bin/vitest': '#!/bin/sh\n',
       '.package-lock.json': '{}\n',
@@ -84,8 +87,10 @@ describe('ensureNodeModulesEntryLinks', () => {
 
     ensureNodeModulesEntryLinks(source, target);
 
-    expect(fs.lstatSync(path.join(target, '.bin')).isSymbolicLink()).toBe(true);
-    expect(fs.lstatSync(path.join(target, '.package-lock.json')).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(path.join(target, '.bin')).isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(target, '.bin', 'vitest')).isSymbolicLink()).toBe(true);
+    // npm rewrites its hidden lockfile in place — through a link, in the main checkout.
+    expect(fs.existsSync(path.join(target, '.package-lock.json'))).toBe(false);
     expect(fs.lstatSync(path.join(target, '.pnpm')).isSymbolicLink()).toBe(true);
     expect(fs.existsSync(path.join(target, '.vite'))).toBe(false);
     expect(fs.existsSync(path.join(target, '.vite-temp'))).toBe(false);
@@ -174,6 +179,72 @@ describe('ensureNodeModulesEntryLinks', () => {
     expect(after.ino).toBe(before.ino);
   });
 
+  it('migrates whole-directory links to a scope, .bin and the hidden lockfile', () => {
+    const source = makeSource({
+      '@scope/pkg/index.js': 'x\n',
+      '.bin/tool': '#!/bin/sh\n',
+      '.package-lock.json': '{}\n',
+    });
+    const target = makeTarget();
+    fs.mkdirSync(target);
+    for (const name of ['@scope', '.bin', '.package-lock.json']) {
+      fs.symlinkSync(path.relative(target, path.join(source, name)), path.join(target, name));
+    }
+
+    ensureNodeModulesEntryLinks(source, target);
+
+    expect(fs.lstatSync(path.join(target, '@scope')).isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(target, '@scope', 'pkg')).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(path.join(target, '.bin')).isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(target, '.bin', 'tool')).isSymbolicLink()).toBe(true);
+    expect(fs.existsSync(path.join(target, '.package-lock.json'))).toBe(false);
+  });
+
+  it('fills a scope directory an interrupted npm install left behind', () => {
+    // npm retires packages as `.name-<hash>` backups; those are not packages.
+    const source = makeSource({ '@scope/pkg/index.js': 'x\n', '@scope/.old-AbCd1234': null });
+    const target = makeTarget();
+    fs.mkdirSync(path.join(target, '@scope', 'own'), { recursive: true });
+    // What npm left of an old whole-scope link: the link, renamed to a backup.
+    fs.symlinkSync(path.join(source, '@scope'), path.join(target, '.@scope-AbCd1234'));
+
+    ensureNodeModulesEntryLinks(source, target);
+
+    expect(isManagedNodeModules(source, target)).toBe(true);
+    expect(fs.lstatSync(path.join(target, '@scope', 'pkg')).isSymbolicLink()).toBe(true);
+    expect(fs.lstatSync(path.join(target, '@scope', 'own')).isDirectory()).toBe(true);
+    expect(fs.readdirSync(path.join(target, '@scope')).sort()).toEqual(['own', 'pkg']);
+  });
+
+  it('prunes links inside scope directories for packages removed from the source', () => {
+    const source = makeSource({
+      '@keep/a/index.js': 'a\n',
+      '@keep/b/index.js': 'b\n',
+      '@gone/c/index.js': 'c\n',
+    });
+    const target = makeTarget();
+    ensureNodeModulesEntryLinks(source, target);
+
+    fs.rmSync(path.join(source, '@keep', 'b'), { recursive: true });
+    fs.rmSync(path.join(source, '@gone'), { recursive: true });
+    ensureNodeModulesEntryLinks(source, target);
+
+    expect(fs.readdirSync(path.join(target, '@keep'))).toEqual(['a']);
+    expect(fs.readdirSync(path.join(target, '@gone'))).toEqual([]);
+  });
+
+  it('leaves a foreign link in place of a scope directory alone', () => {
+    const source = makeSource({ '@scope/pkg/index.js': 'x\n' });
+    const elsewhere = makeSource({ '@scope/pkg/index.js': 'y\n' });
+    const target = makeTarget();
+    fs.mkdirSync(target);
+    fs.symlinkSync(path.join(elsewhere, '@scope'), path.join(target, '@scope'));
+
+    ensureNodeModulesEntryLinks(source, target);
+
+    expect(fs.readlinkSync(path.join(target, '@scope'))).toBe(path.join(elsewhere, '@scope'));
+  });
+
   it('is a no-op when the source does not exist', () => {
     const target = makeTarget();
 
@@ -245,6 +316,14 @@ describe('isManagedNodeModules', () => {
     expect(isManagedNodeModules(canonicalSource, legacyLink)).toBe(true);
   });
 
+  it('recognizes a tree whose only links sit inside scope directories', () => {
+    const source = makeSource({ '@scope/pkg/index.js': 'x\n' });
+    const target = makeTarget();
+    ensureNodeModulesEntryLinks(source, target);
+
+    expect(isManagedNodeModules(source, target)).toBe(true);
+  });
+
   it('rejects a real user-managed install with no entry links', () => {
     const source = makeSource({ 'pkg/index.js': 'x\n' });
     const target = makeTarget();
@@ -264,6 +343,14 @@ describe('isManagedNodeModules', () => {
     fs.symlinkSync(
       path.join('.pnpm', 'pkg@1.0.0', 'node_modules', 'pkg'),
       path.join(source, 'pkg'),
+    );
+    fs.mkdirSync(path.join(source, '.pnpm', '@scope+s@1.0.0', 'node_modules', '@scope', 's'), {
+      recursive: true,
+    });
+    fs.mkdirSync(path.join(source, '@scope'));
+    fs.symlinkSync(
+      path.join('..', '.pnpm', '@scope+s@1.0.0', 'node_modules', '@scope', 's'),
+      path.join(source, '@scope', 's'),
     );
 
     expect(isManagedNodeModules(source, source)).toBe(false);
