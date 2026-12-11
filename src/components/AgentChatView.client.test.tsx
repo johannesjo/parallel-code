@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   openFileInEditor: vi.fn(async () => {}),
   revealItemInDir: vi.fn(async () => {}),
   openCanvasDocument: vi.fn(),
+  editAsDocument: vi.fn(),
   rememberFromPrompt: vi.fn(async () => undefined),
   setTaskFocusedPanel: vi.fn(),
   registerFocusFn: vi.fn<(key: string, fn: () => void) => void>(),
@@ -44,6 +45,10 @@ vi.mock('../lib/shell', () => ({
   revealItemInDir: mocks.revealItemInDir,
 }));
 vi.mock('../store/canvas', () => ({ openCanvasDocument: mocks.openCanvasDocument }));
+vi.mock('../documents/store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../documents/store')>()),
+  editAsDocument: mocks.editAsDocument,
+}));
 vi.mock('../store/tasks', () => ({
   sendPrompt: mocks.sendPrompt,
   clearPrefillPrompt: (taskId: string) => setStore('tasks', taskId, 'prefillPrompt', undefined),
@@ -324,6 +329,23 @@ describe('Codex chat view', () => {
       ['task-1', 'README.md'],
       ['task-1', 'docs/design.md'],
     ]);
+  });
+
+  it('opens Markdown and HTML links in the document viewer when document workspaces are on', async () => {
+    setStore('documentWorkspacesEnabled', true);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    chat.onOpenFile?.('README.md:12');
+    chat.onOpenFile?.('docs/page.html');
+    chat.onOpenFile?.('/home/me/notes.md');
+    setStore('documentWorkspacesEnabled', false);
+    expect(mocks.editAsDocument.mock.calls).toEqual([
+      ['/worktree/README.md'],
+      ['/worktree/docs/page.html'],
+      ['/home/me/notes.md'],
+    ]);
+    expect(mocks.openCanvasDocument).not.toHaveBeenCalled();
+    expect(mocks.openFileInEditor).not.toHaveBeenCalled();
   });
 
   it('shows cited images in the in-app viewer, inside the worktree or not', async () => {

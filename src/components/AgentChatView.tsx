@@ -7,7 +7,9 @@ import {
 import { frontDeskFor } from '../store/project-chat-models';
 import { effortInArgs, modelInArgs } from '../lib/agent-args';
 import { isAskCodeEffort, isChatModelId } from '../../electron/shared/ask-code-models';
-import { isKanbanAgentTaskId } from '../documents/task-id';
+import { isHiddenAgentTaskId, isKanbanAgentTaskId } from '../documents/task-id';
+import { editAsDocument } from '../documents/store';
+import { isEditableDocumentPath } from '../lib/document-path';
 import { reconcile, unwrap } from 'solid-js/store';
 import { Channel, invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
@@ -258,11 +260,14 @@ export function AgentChatView(props: {
     return fileLinkMenu(filePath, terminalLinkLine(cited), {
       worktreePath: root,
       openDialog: markdownViewer.show,
-      openMarkdown: (path) => {
-        const relative = worktreeRelativePath(root, path);
-        if (relative) openInCanvas(relative);
-        else markdownViewer.show(path);
-      },
+      // As a click does: with document workspaces on, the menu leads with the document viewer.
+      openMarkdown: asDocument(filePath)
+        ? undefined
+        : (path) => {
+            const relative = worktreeRelativePath(root, path);
+            if (relative) openInCanvas(relative);
+            else markdownViewer.show(path);
+          },
       openImage,
     }).actions;
   }
@@ -353,6 +358,15 @@ export function AgentChatView(props: {
       if (!disposed && store.activeTaskId === taskId) setTaskFocusedPanel(taskId, 'canvas');
     });
   }
+  /** With document workspaces on, Markdown and HTML open there, as the Links card's do. */
+  function asDocument(path: string): boolean {
+    // A hidden agent already works in a document project; its links stay in place.
+    return (
+      store.documentWorkspacesEnabled &&
+      isEditableDocumentPath(path) &&
+      !isHiddenAgentTaskId(props.task.id)
+    );
+  }
   function reviewFile(path?: string) {
     props.onReview?.(path ? relativePath(path) : undefined);
   }
@@ -381,7 +395,10 @@ export function AgentChatView(props: {
       const line = terminalLinkLine(path);
       const editorCommand = store.editorCommand.trim();
       const absolute = /^(?:\/|[a-z]:[\\/])/i.test(relative);
-      if (isMarkdownPath(relative) && !absolute && !relative.split('/').includes('..')) {
+      const docFile = asDocument(relative) && resolveLinkedFile(path, props.task.worktreePath);
+      // Opening as a document only reads a copy, so a file outside the worktree may open too.
+      if (docFile) editAsDocument(docFile);
+      else if (isMarkdownPath(relative) && !absolute && !relative.split('/').includes('..')) {
         openInCanvas(relative);
       }
       // Showing an image runs nothing, so one outside the worktree may open too.

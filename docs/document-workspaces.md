@@ -48,8 +48,9 @@ the document.
    a task's canvas: the document button beside _Open in the default editor_ opens the file
    as one, and so does **Edit as document** when you right-click a Markdown or HTML path
    printed in a task's agent or shell terminal. Clicking a Markdown or HTML path in a task's
-   terminal or card opens it the same way, in place of the read-only Markdown dialog (which
-   remains for when document workspaces are off). Cmd/Ctrl+click does the same, also for a
+   terminal, chat or card opens it the same way, in place of the read-only Markdown dialog (which
+   remains for when document workspaces are off). A document opened like this fills the
+   workspace in focus mode; closing it returns to the tiles or board view it covered. Cmd/Ctrl+click does the same, also for a
    file the task changed, whose diff stays under **Open in changes** in the link's menu;
    generated `.tour.md` files keep the read-only dialog. A quick edit opened from a task like this
    is not listed in the sidebar. Leaving it writes the last edit to the original and deletes

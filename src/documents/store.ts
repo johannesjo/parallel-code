@@ -38,6 +38,7 @@ import { afterSavingMarkdown, editOnOpen, flushMarkdownEditor } from './markdown
 import { pushRecentPath } from './path-tree';
 import { closeProjectPages } from '../store/project-pages';
 import { workspaceUi } from './workspace-ui';
+import { setWorkspaceView, toggleFocusMode, toggleTaskFocusMode, workspaceView } from '../store/ui';
 
 export type DocumentView = 'document' | 'history';
 
@@ -307,11 +308,51 @@ export function quickEditClaimed(projectRoot: string): boolean {
   return claimedCopies.has(projectRoot);
 }
 
-/** Opens a path a task printed or lists as a quick edit, saying so if that fails. */
+/**
+ * Opens a path a task printed or lists as a quick edit, full page, saying so if that fails.
+ * Full page because a tile beside the task is too narrow to read a linked document in.
+ */
 export function editAsDocument(filePath: string): void {
-  openQuickEdit(filePath, { transient: true }).catch((err: unknown) =>
-    showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
-  );
+  // Read before opening: opening closes the board.
+  const request = { focus: store.focusMode, board: store.boardView };
+  fullPageRequest = request;
+  openQuickEdit(filePath, { transient: true })
+    .catch((err: unknown) =>
+      showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
+    )
+    .finally(() => {
+      if (fullPageRequest === request) fullPageRequest = null;
+    });
+}
+
+type WorkspaceViewState = { focus: boolean; board: boolean };
+
+/** A link's open in progress: its document goes full page as soon as it shows. */
+let fullPageRequest: WorkspaceViewState | null = null;
+/** The view a link's document covered, restored when it closes, as a dialog would be. */
+let viewBeforeDocument: WorkspaceViewState | null = null;
+
+/** Runs as the workspace shows `projectId`, before its content loads, so it never shows as a tile first. */
+function showFullPageIfRequested(projectId: string): void {
+  const before = fullPageRequest;
+  fullPageRequest = null;
+  // Focus mode shows an open new-task draft instead; the document stays a tile
+  // rather than closing a draft the user is writing.
+  if (!before || store.showNewTaskPanel) return;
+  const taskId = documentAgentTaskId(projectId);
+  if (!before.focus || before.board) viewBeforeDocument = before;
+  // toggleTaskFocusMode would leave focus mode when it is already on.
+  if (store.focusMode && !store.boardView) setActiveTask(taskId);
+  else toggleTaskFocusMode(taskId);
+}
+
+/** Back to the view the document covered, if it is still what focus mode shows. */
+function restoreViewBeforeDocument(documentShown: boolean): void {
+  const previous = viewBeforeDocument;
+  viewBeforeDocument = null;
+  if (!previous || !documentShown || workspaceView() !== 'focus') return;
+  toggleFocusMode(previous.focus);
+  if (previous.board) setWorkspaceView('board');
 }
 
 export async function openDocumentWorkspace(projectId: string): Promise<void> {
@@ -323,6 +364,7 @@ export async function openDocumentWorkspace(projectId: string): Promise<void> {
   closeProjectPages();
   if (docStore.projectId === projectId) {
     setActiveTask(documentAgentTaskId(projectId));
+    showFullPageIfRequested(projectId);
     return;
   }
   // Replacing an open project leaves its document like closing it does.
@@ -353,6 +395,7 @@ export async function openDocumentWorkspace(projectId: string): Promise<void> {
     composerDraft: recoveredNoteDraft(project.path, documentPath),
   });
   setStore('activeDocumentProjectId', projectId);
+  showFullPageIfRequested(projectId);
   // Start watching before the first await so a quick close can stop it.
   startWatcher(projectId, project.path, documentPath);
   await Promise.all([refreshDocumentSnapshot(), loadDocumentRuns(), loadDocumentAnnotations()]);
@@ -460,6 +503,8 @@ export function setDocumentLeftHandler(
 }
 
 export function closeDocumentWorkspace(): void {
+  const shownId = docStore.projectId;
+  const documentShown = !!shownId && store.activeTaskId === documentAgentTaskId(shownId);
   commitEditsOnLeave();
   stopCurrentWatcher();
   setDocStore({
@@ -474,6 +519,7 @@ export function closeDocumentWorkspace(): void {
     composerDraft: null,
   });
   setStore('activeDocumentProjectId', null);
+  restoreViewBeforeDocument(documentShown);
 }
 
 // Like Markdown drafts, notes survive navigation and failed writes. The memory
