@@ -288,3 +288,23 @@ it('drops the ask once the agent’s new commit turns the request stale', () => 
   setStore('taskGitStatus', 't1', { head_sha: 'fff9999eee8888', refreshedAt: 2 } as never);
   expect(button('Ask Codex to fix')).toBeUndefined();
 });
+
+it('offers a PR instead of merging, through the task panel, until the task has one', () => {
+  ask();
+  button('Create PR')?.click();
+  expect(store.pendingAction).toEqual({ type: 'create-pr', taskId: 't1' });
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  expect(button('Create PR')).toBeUndefined();
+});
+
+it('offers no PR for a task without its own worktree', () => {
+  setStore('tasks', 't1', 'gitIsolation', 'direct' as never);
+  ask();
+  expect(button('Create PR')).toBeUndefined();
+});
+
+it('drops an earlier merge-when-ready approval when the user opens a PR instead', () => {
+  ask({ userApproved: true });
+  button('Create PR')?.click();
+  expect(finishRequest('t1')?.userApproved).toBe(false);
+});

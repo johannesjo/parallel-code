@@ -121,6 +121,11 @@
   color: var(--fg);
 }
 
+/* Fits "Creating PR…", so the buttons after it stay put while it runs. */
+.task-suggestion-actions .finish-request-create-pr {
+  min-width: 8.5em;
+}
+
 .task-suggestion-actions .task-suggestion-dismiss {
   border-color: transparent;
 }

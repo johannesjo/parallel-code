@@ -9,14 +9,16 @@ import {
 } from '../store/finish-request-state';
 import { dismissFinishRequest, setFinishAutoMerge } from '../store/finish-requests';
 import { setPendingAction } from '../store/focus';
+import { isLandedTaskState } from '../store/landing';
 import { showNotification } from '../store/notification';
-import { taskPrUrl } from '../store/task-prs';
+import { taskPrUrl, taskPrs } from '../store/task-prs';
 import { sendPrompt } from '../store/tasks';
 import type { Task } from '../store/types';
 import { buildMergeConflictPrompt } from '../lib/github-prompts';
 import { errMessage } from '../lib/log';
 import { parseGitHubUrl } from '../lib/github-url';
 import { mergeFinishRequest } from './finish-request-merge';
+import { oneClickPrStep } from './one-click-pr';
 
 /** Asks the agent to clear the conflicts that stopped the merge, then to ask again. */
 function conflictPrompt(task: Task, note: string | undefined, prUrl: string | undefined): string {
@@ -101,6 +103,17 @@ export function FinishRequestCard(props: { task: Task }) {
       setAsking(false);
     }
   };
+  // A review route besides merging; gone once the task has a PR, which the merge then goes through.
+  const canCreatePr = () =>
+    props.task.gitIsolation === 'worktree' &&
+    !isLandedTaskState(props.task.landingState) &&
+    taskPrs(props.task).length === 0;
+  const creatingPr = () => !!oneClickPrStep(props.task.id);
+  // A PR asks for review first, so an earlier "Merge when ready" must not merge it once green.
+  const createPr = () => {
+    if (request()?.userApproved) setFinishAutoMerge(props.task.id, false);
+    setPendingAction({ type: 'create-pr', taskId: props.task.id });
+  };
   const primary = () => {
     if (needsDialog()) setPendingAction({ type: 'finish', taskId: props.task.id });
     else if (waiting()) setFinishAutoMerge(props.task.id, true);
@@ -162,6 +175,18 @@ export function FinishRequestCard(props: { task: Task }) {
                   onClick={() => void askAgent()}
                 >
                   Ask {agentName()} to fix
+                </button>
+              </Show>
+              <Show when={canCreatePr()}>
+                <button
+                  type="button"
+                  class="finish-request-create-pr"
+                  title="Push, draft a description and open a draft pull request instead of merging now"
+                  disabled={creatingPr() || runtime().merging}
+                  // Through the task panel, which opens Finish instead if it holds a PR being written.
+                  onClick={createPr}
+                >
+                  {creatingPr() ? 'Creating PR…' : 'Create PR'}
                 </button>
               </Show>
               <button
