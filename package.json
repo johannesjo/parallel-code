@@ -100,7 +100,6 @@
     "@types/three": "^0.187.0",
     "@types/web-push": "^3.6.4",
     "@types/ws": "^8.18.1",
-    "@typescript-eslint/parser": "^8.56.0",
     "@vitest/coverage-v8": "^4.1.12",
     "concurrently": "^10.0.3",
     "dependency-cruiser": "^17.4.0",
