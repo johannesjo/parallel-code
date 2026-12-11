@@ -154,6 +154,8 @@ export function createFileMention(input: {
 
   return {
     listId: id,
+    /** True while the caret is in an `@` word, whether or not files are listed yet. */
+    open,
     matches,
     active,
     optionId,

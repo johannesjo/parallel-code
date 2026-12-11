@@ -943,8 +943,11 @@ it('closes the file suggestions once the word after the @ ends', async () => {
   await update({ onListFiles: async () => ['src/app.ts'] });
   await type(' @app');
   expect(fileOptions()).toEqual(['src/app.ts']);
+  // A path fragment is not prose; underlining it while the user types it is noise.
+  expect(composer().getAttribute('spellcheck')).toBe('false');
   await type(' is broken');
   expect(fileOptions()).toEqual([]);
+  expect(composer().getAttribute('spellcheck')).toBe('true');
   await act(() => enter());
   expect(send).toHaveBeenCalledWith('Keep my draft @app is broken', []);
 });

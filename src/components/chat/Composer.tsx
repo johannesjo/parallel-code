@@ -256,7 +256,7 @@ export function Composer(props: ComposerProps) {
             }}
             aria-label={c.shellMode() ? 'Shell command' : `Message ${props.agentName}`}
             placeholder={placeholder()}
-            spellcheck={!c.shellMode()}
+            spellcheck={!c.shellMode() && !mention.open()}
             role="combobox"
             aria-autocomplete="list"
             aria-haspopup="listbox"
