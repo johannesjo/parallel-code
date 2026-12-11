@@ -89,6 +89,9 @@ function harness(
     ]),
     applyFlagSettings: vi.fn(async () => {}),
     setPermissionMode: vi.fn(async () => {}),
+    askSideQuestion: vi.fn(
+      async (): Promise<{ response: string; synthetic: boolean } | null> => null,
+    ),
     interrupt: vi.fn(async () => {}),
     close: vi.fn(() => output.end()),
   };
@@ -967,6 +970,43 @@ describe('Claude chat adapter', () => {
     await h.chat.start();
     await h.send();
     await expect(h.chat.runShell('ls')).rejects.toThrow('Wait for Claude to finish');
+  });
+
+  describe('side questions', () => {
+    it('answers beside the conversation while Claude is still working', async () => {
+      const h = harness();
+      h.controls.askSideQuestion.mockResolvedValue({ response: 'It is 42.', synthetic: false });
+      await h.chat.start();
+      await h.send();
+      const items = h.chat.state.items.length;
+      const earlier = [{ question: 'Which file?', response: 'app.ts' }];
+
+      await expect(h.chat.sideQuestion('What is x?', earlier)).resolves.toBe('It is 42.');
+
+      expect(h.controls.askSideQuestion).toHaveBeenCalledWith('What is x?', { history: earlier });
+      expect(h.chat.state.items).toHaveLength(items);
+      expect(h.chat.state.status).toBe('working');
+    });
+
+    it('reports a question Claude did not answer', async () => {
+      const h = harness();
+      await h.chat.start();
+      await expect(h.chat.sideQuestion('What is x?', [])).rejects.toThrow('no answer');
+    });
+
+    it('asks for an update when Claude Code predates side questions', async () => {
+      const h = harness();
+      h.controls.askSideQuestion.mockRejectedValue(
+        new Error('Unsupported control request subtype: side_question'),
+      );
+      await h.chat.start();
+      await expect(h.chat.sideQuestion('What is x?', [])).rejects.toThrow('Update Claude Code');
+    });
+
+    it('refuses before Claude is connected', async () => {
+      const h = harness();
+      await expect(h.chat.sideQuestion('What is x?', [])).rejects.toThrow('Reconnect Chat');
+    });
   });
 
   it("shows ! commands from the transcript, including the terminal's two-turn form", async () => {

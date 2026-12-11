@@ -16,6 +16,7 @@ import type {
   ChatImage,
   ChatPermissionMode,
   ChatReply,
+  SideExchange,
 } from '../shared/agent-chat-types.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
 import { readContextUsage } from '../shared/agent-chat-types.js';
@@ -470,6 +471,32 @@ export class ClaudeChat implements AgentChat {
   private async refreshAppliedModel(): Promise<void> {
     await this.readAppliedModel();
     if (!this.isClosed()) this.publish();
+  }
+
+  /**
+   * Answers a `/btw` question from the conversation so far without adding to it,
+   * even mid-turn: Claude Code answers it in a side request, without tools.
+   * `askSideQuestion` is missing from the SDK's types.
+   */
+  async sideQuestion(question: string, history: SideExchange[]): Promise<string> {
+    const query = this.query as
+      | (Query & {
+          askSideQuestion?: (
+            question: string,
+            options: { history: SideExchange[] },
+          ) => Promise<{ response: string } | null>;
+        })
+      | undefined;
+    if (this.isClosed() || !query) throw new Error('Reconnect Chat before asking.');
+    if (!query.askSideQuestion) throw new Error('This Claude Code cannot answer side questions.');
+    const answer = await query.askSideQuestion(question, { history }).catch((error: unknown) => {
+      // Older CLIs reject a request type they predate with this wording.
+      if (/unsupported control request|does not handle control_request/i.test(String(error)))
+        throw new Error('Update Claude Code to ask side questions.');
+      throw error;
+    });
+    if (!answer) throw new Error('Claude had no answer. Try again.');
+    return answer.response;
   }
 
   async setPermissionMode(mode: ChatPermissionMode): Promise<void> {

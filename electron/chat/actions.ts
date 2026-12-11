@@ -1,5 +1,9 @@
 import { assertOptionalString, assertString } from '../ipc/validate.js';
-import { isChatDecision, validateChatImages } from '../shared/agent-chat-types.js';
+import {
+  isChatDecision,
+  validateChatImages,
+  type SideExchange,
+} from '../shared/agent-chat-types.js';
 import type { AgentChat } from './types.js';
 
 /**
@@ -47,5 +51,29 @@ function respond(chat: AgentChat, args: Record<string, unknown>): void {
     decision: args.decision,
     ...(answers ? { answers } : {}),
     ...(note ? { note } : {}),
+  });
+}
+
+/** Longest follow-up chain a side panel sends; the panel itself is short-lived. */
+const MAX_SIDE_HISTORY = 50;
+
+/** Validate and ask a `/btw` side question. Desktop only, like `!` commands. */
+export function askSideQuestion(chat: AgentChat, args: Record<string, unknown>): Promise<string> {
+  assertString(args.question, 'question');
+  if (!args.question.trim() || args.question.length > 100_000)
+    throw new Error('Enter a question of at most 100,000 characters.');
+  if (!chat.sideQuestion) throw new Error('This agent cannot answer side questions.');
+  return chat.sideQuestion(args.question, sideHistory(args.history));
+}
+
+function sideHistory(value: unknown): SideExchange[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_SIDE_HISTORY)
+    throw new Error('Invalid side question history.');
+  return value.map((entry: unknown) => {
+    const exchange = entry && typeof entry === 'object' ? (entry as Record<string, unknown>) : {};
+    assertString(exchange.question, 'question');
+    assertString(exchange.response, 'response');
+    return { question: exchange.question, response: exchange.response };
   });
 }

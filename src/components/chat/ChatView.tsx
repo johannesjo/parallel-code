@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, on, onCleanup, onMount } from 'solid-js';
+import { Show, createEffect, createMemo, mergeProps, on, onCleanup, onMount } from 'solid-js';
 import type {
   AgentChatState,
   ChatImage,
@@ -15,6 +15,7 @@ import { linkedFile } from './chat-markdown';
 import { focusRequestCard, type RespondToRequest } from './RequestCard';
 import { Transcript, type ChatEmptyState } from './Transcript';
 import { TranscriptSearch } from './TranscriptSearch';
+import { SideQuestionPanel, createSideQuestions, type AskSideQuestion } from './SideQuestions';
 import { DiffIcon } from '../icons';
 import './chat.css';
 
@@ -41,6 +42,8 @@ export interface ChatProps {
   onSend: (text: string, images: ChatImage[]) => Promise<void>;
   /** Runs a `!` draft as a shell command; omitted where the agent cannot record one. */
   onShell?: (command: string) => Promise<void>;
+  /** Answers `/btw` questions in a side panel; omitted where the agent cannot. */
+  onSideQuestion?: AskSideQuestion;
   onStop: () => Promise<void>;
   onRespond: RespondToRequest;
   onActions: (actions: ChatActions) => void;
@@ -74,8 +77,14 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
   // A keyed Show mounts one Conversation per thread, so both props are fixed here.
   // eslint-disable-next-line solid/reactivity -- see above
   const chat = props.chat;
+  const side = createSideQuestions(() => chat.onSideQuestion);
+  const composerInput = mergeProps(chat, {
+    get onAside() {
+      return chat.onSideQuestion ? (question: string) => void side.ask(question) : undefined;
+    },
+  });
   const composer = createComposer(
-    chat,
+    composerInput,
     // eslint-disable-next-line solid/reactivity -- see above
     composerMemoryFor(chat.memoryScope, chat.agentName, props.threadId),
   );
@@ -161,57 +170,67 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
     }
   }
   return (
-    <div ref={root} class="chat-conversation" onClick={openLink} onKeyDown={findShortcut}>
-      <Show when={!chat.hideToolbar} fallback={search(true)}>
-        <div class="chat-toolbar">
-          {search(false)}
-          <Show when={chat.onReview}>
-            <button class="btn-with-icon" onClick={() => chat.onReview?.()}>
-              <DiffIcon size={12} />
-              Review changes ↗
-            </button>
-          </Show>
-        </div>
-      </Show>
-      <ChatScroll
-        onControls={(controls) => {
-          toLatest = controls.toLatest;
-          hold = controls.hold;
-        }}
-      >
-        <Transcript
+    // Answers in the side panel link to files too.
+    <div class="chat-body" onClick={openLink}>
+      <div ref={root} class="chat-conversation" onKeyDown={findShortcut}>
+        <Show when={!chat.hideToolbar} fallback={search(true)}>
+          <div class="chat-toolbar">
+            {search(false)}
+            <Show when={chat.onReview}>
+              <button class="btn-with-icon" onClick={() => chat.onReview?.()}>
+                <DiffIcon size={12} />
+                Review changes ↗
+              </button>
+            </Show>
+          </div>
+        </Show>
+        <ChatScroll
+          onControls={(controls) => {
+            toLatest = controls.toLatest;
+            hold = controls.hold;
+          }}
+        >
+          <Transcript
+            state={chat.state}
+            pending={composer.pendingMessage()}
+            onReview={chat.onReview}
+            onOpenFile={chat.onOpenFile}
+            onOpenTour={chat.onOpenTour}
+            threadsIn={chat.threadsIn}
+            quiet={chat.quiet}
+            empty={chat.empty}
+          />
+        </ChatScroll>
+        <Composer
+          composer={composer}
+          agentName={chat.agentName}
           state={chat.state}
-          pending={composer.pendingMessage()}
-          onReview={chat.onReview}
-          onOpenFile={chat.onOpenFile}
-          onOpenTour={chat.onOpenTour}
-          threadsIn={chat.threadsIn}
+          draft={chat.draft}
+          disabled={chat.disabled}
+          active={chat.active}
+          onDraft={chat.onDraft}
+          onRespond={chat.onRespond}
+          onSelectModel={chat.onSelectModel}
+          onReloadModels={chat.onReloadModels}
+          onListFiles={chat.onListFiles}
+          permissionMode={chat.permissionMode}
+          permissionsDisabled={chat.permissionsDisabled}
+          onPermissionMode={chat.onPermissionMode}
+          onNewChat={chat.onNewChat}
           quiet={chat.quiet}
-          empty={chat.empty}
+          onQuiet={chat.onQuiet}
+          history={chat.history}
+          onSearch={chat.hideToolbar ? () => openSearch?.() : undefined}
+          textarea={(element) => (textarea = element)}
+          focus={focus}
         />
-      </ChatScroll>
-      <Composer
-        composer={composer}
-        agentName={chat.agentName}
-        state={chat.state}
-        draft={chat.draft}
-        disabled={chat.disabled}
-        active={chat.active}
-        onDraft={chat.onDraft}
-        onRespond={chat.onRespond}
-        onSelectModel={chat.onSelectModel}
-        onReloadModels={chat.onReloadModels}
-        onListFiles={chat.onListFiles}
-        permissionMode={chat.permissionMode}
-        permissionsDisabled={chat.permissionsDisabled}
-        onPermissionMode={chat.onPermissionMode}
-        onNewChat={chat.onNewChat}
-        quiet={chat.quiet}
-        onQuiet={chat.onQuiet}
-        history={chat.history}
-        onSearch={chat.hideToolbar ? () => openSearch?.() : undefined}
-        textarea={(element) => (textarea = element)}
-        focus={focus}
+      </div>
+      <SideQuestionPanel
+        side={side}
+        onClose={() => {
+          side.close();
+          focus();
+        }}
       />
     </div>
   );

@@ -3,6 +3,7 @@ import type {
   ChatImage,
   ChatPermissionMode,
   ChatReply,
+  SideExchange,
 } from '../shared/agent-chat-types.js';
 
 import type { ChatStateMessage } from '../shared/chat-patch.js';
@@ -21,6 +22,8 @@ export interface AgentChat {
    * conversation for the agent to answer. Only agents that can record one offer this.
    */
   runShell?(command: string): Promise<void>;
+  /** Answers a `/btw` question without adding it to the conversation; Claude only. */
+  sideQuestion?(question: string, history: SideExchange[]): Promise<string>;
   /** Only agents whose CLI can change mode mid-session offer this. */
   setPermissionMode?(mode: ChatPermissionMode): Promise<void>;
   /** `immediate` is for app shutdown: no process may outlive Electron waiting on a timer. */

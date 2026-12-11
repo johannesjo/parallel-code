@@ -8,12 +8,99 @@
   background: var(--chat-bg, var(--task-panel-bg, var(--bg-elevated)));
   font: 13px/1.5 var(--font-ui);
 }
+.chat-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
 .chat-conversation {
   position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-width: 0;
   min-height: 0;
+}
+
+/* `/btw` answers: a narrow column beside the conversation, neutral since nothing waits on it. */
+.chat-aside {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: clamp(180px, 32cqi, 380px);
+  min-height: 0;
+  border-left: 1px solid var(--chat-border);
+  background: var(--chat-surface);
+  font-size: 12px;
+}
+/* Too narrow for two columns: the panel takes the whole pane until it closes. */
+@container (max-width: 480px) {
+  .chat-aside {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    width: auto;
+    border-left: none;
+  }
+}
+.chat-aside-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 4px 10px;
+  border-bottom: 1px solid var(--chat-border);
+  color: var(--fg-muted);
+}
+.chat-aside-close {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 16px;
+  line-height: 1;
+}
+.chat-aside-close:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.chat-aside-log {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 10px;
+}
+.chat-aside-exchange + .chat-aside-exchange {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--chat-border);
+}
+.chat-aside-question {
+  margin: 0 0 6px;
+  color: var(--fg);
+  font-weight: 600;
+  white-space: pre-wrap;
+}
+.chat-aside-pending,
+.chat-aside-error {
+  margin: 0;
+  color: var(--fg-muted);
+}
+.chat-aside-error {
+  color: var(--error);
+}
+.chat-aside-input {
+  margin: 8px;
+  padding: 6px 8px;
+  resize: none;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
 }
 
 /* Conversation text carries the meaning, so it reads a step larger and looser

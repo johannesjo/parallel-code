@@ -104,6 +104,12 @@ export interface ChatModel {
   supportedReasoningEfforts: { reasoningEffort: string; description: string }[];
 }
 
+/** An earlier `/btw` question and its answer, sent along with a follow-up. */
+export interface SideExchange {
+  question: string;
+  response: string;
+}
+
 /** A command or skill the agent accepts at the start of a message. */
 export interface ChatCommand {
   /** Defaults to `/` for Claude commands; Codex skills use `$`. */

@@ -13,6 +13,7 @@ import {
 } from './composer-memory';
 import type { MarkupShape } from '../../lib/image-markup';
 import { markupFor, notesText, renderMarkup } from '../../lib/marked-image';
+import { sideQuestion } from './SideQuestions';
 
 export interface ComposerInput {
   state: AgentChatState;
@@ -22,6 +23,8 @@ export interface ComposerInput {
   onSend: (text: string, images: ChatImage[]) => Promise<void>;
   /** Runs a `!` command; without it, a message starting with `!` goes to the agent. */
   onShell?: (command: string) => Promise<void>;
+  /** Asks a `/btw` question beside the conversation; without it, `/btw` goes to the agent. */
+  onAside?: (question: string) => void;
   onStop: () => Promise<void>;
   /** Path to reference for a dropped file, or undefined when it has none on disk. */
   dropPathFor?: (file: File) => string | undefined;
@@ -148,6 +151,17 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
 
   async function send(text = props.draft) {
     if (!canSubmit()) return;
+    // A side question skips the queue: Claude answers it mid-turn, outside the conversation.
+    const aside = props.onAside && sideQuestion(text);
+    if (aside !== undefined) {
+      if (!aside) setError('Type a question after /btw.');
+      else {
+        setError('');
+        props.onAside?.(aside);
+        if (props.draft === text) props.onDraft('');
+      }
+      return;
+    }
     const { shell, attached, referenced, message } = outgoing(text);
     if (shell ? !shellCommand(text) : !text.trim() && !attached.length && !referenced.length)
       return;
@@ -325,6 +339,10 @@ export function createComposer(props: ComposerInput, memory: ReturnType<typeof c
   return {
     /** Shell commands can run here at all. */
     canRunShell: () => !!props.onShell,
+    /** `/btw` questions open a side panel here instead of going to the agent. */
+    canAsk: () => !!props.onAside,
+    /** The draft is a `/btw` question, answered beside the conversation. */
+    sideMode: () => !!props.onAside && sideQuestion(props.draft) !== undefined,
     /** The draft is a `!` command, so sending runs it instead of messaging the agent. */
     shellMode: () => !!props.onShell && shellCommand(props.draft) !== undefined,
     images,

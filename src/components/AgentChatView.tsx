@@ -14,6 +14,7 @@ import { IPC } from '../../electron/ipc/channels';
 import {
   type AgentChatState,
   type ChatPermissionMode,
+  type SideExchange,
 } from '../../electron/shared/agent-chat-types';
 import { store, setStore } from '../store/core';
 import { setShowChatToolCalls } from '../store/ui';
@@ -307,6 +308,14 @@ export function AgentChatView(props: {
       throw error;
     }
   }
+  function askSideQuestion(question: string, history: SideExchange[]) {
+    return invoke<string>(IPC.AgentChat, {
+      action: 'sideQuestion',
+      agentId: props.agentId,
+      question,
+      history,
+    });
+  }
   async function runShell(command: string) {
     await invoke(IPC.AgentChat, { action: 'shell', agentId: props.agentId, command });
   }
@@ -531,6 +540,7 @@ export function AgentChatView(props: {
               permissionsDisabled={props.task.skipPermissions}
               onPermissionMode={provider() === 'claude' ? selectPermissionMode : undefined}
               onShell={runShell}
+              onSideQuestion={provider() === 'claude' ? askSideQuestion : undefined}
               agentName={agentName()}
               state={current()}
               memoryScope={props.task}

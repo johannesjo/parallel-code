@@ -15,7 +15,7 @@ import {
   onAgentChatsChanged,
 } from '../chat/sessions.js';
 import { linkChatSession } from '../chat/peer-sessions.js';
-import { runChatAction } from '../chat/actions.js';
+import { askSideQuestion, runChatAction } from '../chat/actions.js';
 import { isChatPermissionMode } from '../shared/agent-chat-types.js';
 import {
   buildPtySpawnEnv,
@@ -708,6 +708,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
       if (!chat.runShell) throw new Error('This agent cannot run shell commands from Chat.');
       return chat.runShell(args.command);
     }
+    if (args.action === 'sideQuestion') return askSideQuestion(chat, args);
     return runChatAction(chat, args);
   });
   // --- Remote access state ---

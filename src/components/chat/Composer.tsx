@@ -10,6 +10,7 @@ import { CommandList, createCommandComplete } from './command-complete';
 import { shellCommand, type Composer as ComposerState } from './composer-state';
 import { ModelPicker, PermissionPicker } from './ModelPicker';
 import { Progress } from './Progress';
+import { BTW_COMMAND } from './SideQuestions';
 import { RequestCard, type RespondToRequest } from './RequestCard';
 import { ArrowUpAltIcon, PencilIcon, SendIcon, StopSmallIcon, SyncIcon } from '../icons';
 
@@ -145,13 +146,15 @@ export function Composer(props: ComposerProps) {
     return hints.length ? `${lead}… ${hints.join(' · ')}` : `${lead}…`;
   };
   const sendLabel = () =>
-    c.shellMode()
-      ? c.willQueue()
-        ? 'Queue command'
-        : 'Run command'
-      : c.willQueue()
-        ? 'Queue message'
-        : 'Send message';
+    c.sideMode()
+      ? 'Ask side question'
+      : c.shellMode()
+        ? c.willQueue()
+          ? 'Queue command'
+          : 'Run command'
+        : c.willQueue()
+          ? 'Queue message'
+          : 'Send message';
   const sendTitle = () => {
     if (!c.shellMode()) return `${sendLabel()} (Enter)`;
     const hint =
@@ -180,7 +183,10 @@ export function Composer(props: ComposerProps) {
     listFiles: () => props.onListFiles?.() ?? Promise.resolve([]),
   });
   const commands = createCommandComplete({
-    commands: () => props.state.commands,
+    commands: () =>
+      c.canAsk()
+        ? [BTW_COMMAND, ...(props.state.commands ?? []).filter((command) => command.name !== 'btw')]
+        : props.state.commands,
     draft: () => props.draft,
     onDraft: (text) => props.onDraft(text),
   });

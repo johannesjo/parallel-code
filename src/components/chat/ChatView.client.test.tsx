@@ -2339,3 +2339,82 @@ it('brings a command the user starts into view', async () => {
   });
   expect(log.scrollTop).toBe(900);
 });
+
+const sidePanel = () => container.querySelector<HTMLElement>('aside[aria-label="Side question"]');
+
+it('answers a /btw question in a side panel without touching the conversation', async () => {
+  const ask = vi.fn(async () => 'It is **42**.');
+  await update({
+    draft: '/btw what is x?',
+    onSideQuestion: ask,
+    state: { ...props.state, status: 'working' },
+  });
+  expect(button('Ask side question')).toBeTruthy();
+  await act(() => enter());
+  expect(ask).toHaveBeenCalledWith('what is x?', []);
+  expect(send).not.toHaveBeenCalled();
+  expect(container.querySelector('[aria-label="Queued messages"]')).toBeNull();
+  expect(composer().value).toBe('');
+  expect(sidePanel()?.textContent).toContain('what is x?');
+  expect(sidePanel()?.querySelector('strong')?.textContent).toBe('42');
+});
+
+it('sends earlier answers with a follow-up, and closing the panel forgets them', async () => {
+  const ask = vi.fn(async (question: string) => `answer to ${question}`);
+  await update({ draft: '/btw first', onSideQuestion: ask });
+  await act(() => enter());
+  const followUp = sidePanel()?.querySelector('textarea');
+  if (!followUp) throw new Error('Missing follow-up field');
+  followUp.value = 'second';
+  await act(() =>
+    followUp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+  );
+  expect(ask).toHaveBeenLastCalledWith('second', [
+    { question: 'first', response: 'answer to first' },
+  ]);
+  expect(sidePanel()?.textContent).toContain('answer to second');
+  await act(() => button('Close side question').click());
+  expect(sidePanel()).toBeNull();
+  await update({ draft: '/btw third' });
+  await act(() => enter());
+  expect(ask).toHaveBeenLastCalledWith('third', []);
+});
+
+it('shows a side question that failed in the panel', async () => {
+  await update({
+    draft: '/btw why?',
+    onSideQuestion: vi.fn(async () => {
+      throw new Error('Claude had no answer. Try again.');
+    }),
+  });
+  await act(() => enter());
+  expect(sidePanel()?.querySelector('[role="alert"]')?.textContent).toContain('no answer');
+});
+
+it('sends /btw to the agent when the chat cannot answer side questions', async () => {
+  await update({ draft: '/btw what is x?' });
+  await act(() => enter());
+  expect(send).toHaveBeenCalledWith('/btw what is x?', []);
+  expect(sidePanel()).toBeNull();
+});
+
+it('closes the side panel on Esc without stopping the agent', async () => {
+  const stop = vi.fn(async () => {});
+  await update({
+    draft: '/btw what is x?',
+    onSideQuestion: vi.fn(async () => 'x'),
+    onStop: stop,
+    state: { ...props.state, status: 'working' },
+  });
+  await act(() => enter());
+  const focused = document.activeElement;
+  expect(focused?.closest('aside[aria-label="Side question"]')).not.toBeNull();
+  await act(() =>
+    focused?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(sidePanel()).toBeNull();
+  expect(stop).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(composer());
+});
