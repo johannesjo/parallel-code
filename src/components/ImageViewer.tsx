@@ -221,6 +221,7 @@ function ImageViewerBody(props: {
   return (
     <div class="image-workspace" ref={workspace}>
       <ImageMarkup
+        initialTool="view"
         src={ready()?.dataUrl}
         alt={fileName()}
         sourceError={fileError()}

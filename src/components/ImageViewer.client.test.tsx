@@ -190,10 +190,11 @@ const stagePress = (type: string, clientX: number, clientY: number, init: Pointe
       new PointerEvent(type, { button: 0, bubbles: true, clientX, clientY, ...init }),
     );
 
-/** Waits for the image, then clicks a spot and types a comment on it. */
+/** Waits for the image, then picks Comment, clicks a spot and types a comment on it. */
 async function addComment(text: string) {
   await vi.waitFor(() => expect(document.querySelector('.markup-stage canvas')).not.toBeNull());
   await new Promise((resolve) => setTimeout(resolve));
+  button('Comment')?.click();
   stagePress('pointerdown', 100, 100);
   stagePress('pointerup', 100, 100);
   const field = commentFields().at(-1);
@@ -268,7 +269,6 @@ describe('marking up', () => {
     expect(
       document.querySelector<HTMLCanvasElement>('.markup-stage canvas')?.style.transform,
     ).toContain('scale(1.25)');
-    button('Pan')?.click();
     const first = { pointerType: 'touch', isPrimary: true, pointerId: 1 };
     const second = { pointerType: 'touch', isPrimary: false, pointerId: 2 };
     stagePress('pointerdown', 100, 100, first);
@@ -285,14 +285,47 @@ describe('marking up', () => {
     expect(document.querySelector('button[title="Fit to window (0)"]')?.textContent).toBe('100%');
   });
 
+  it('opens in View: a double-click zooms in, a drag pans, and nothing gets marked', async () => {
+    await openMarkup(mount());
+    const stage = document.querySelector('.markup-stage');
+    expect(stage?.getAttribute('data-tool')).toBe('view');
+    expect(button('View')?.getAttribute('aria-pressed')).toBe('true');
+    stagePress('pointerdown', 100, 100);
+    stagePress('pointerup', 100, 100);
+    expect(commentFields()).toHaveLength(0);
+    expect(undoButton()?.disabled).toBe(true);
+    stage?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: 0, clientY: 0 }));
+    expect(document.querySelector('button[title="Fit to window (0)"]')?.textContent).toBe('200%');
+    expect(stage?.hasAttribute('data-zoomed')).toBe(true);
+    stagePress('pointerdown', 100, 100);
+    stagePress('pointermove', 130, 110);
+    stagePress('pointerup', 130, 110);
+    expect(
+      document.querySelector<HTMLCanvasElement>('.markup-stage canvas')?.style.transform,
+    ).toContain('scale(2)');
+    expect(commentFields()).toHaveLength(0);
+    stage?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(document.querySelector('button[title="Fit to window (0)"]')?.textContent).toBe('100%');
+  });
+
+  it('does not zoom on a double-click while a drawing tool is picked', async () => {
+    await openMarkup(mount());
+    button('Pen')?.click();
+    document
+      .querySelector('.markup-stage')
+      ?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    expect(document.querySelector('button[title="Fit to window (0)"]')?.textContent).toBe('100%');
+  });
+
   it('pans a zoomed image while Space is held, without placing a comment', async () => {
     await openMarkup(mount());
+    button('Comment')?.click();
     pressKey('+');
     expect(document.querySelector('.markup-workspace .image-workspace-footer p')?.textContent).toBe(
       'Click a spot or drag over an area to add a comment. Hold Space to pan.',
     );
     pressKey(' ');
-    expect(document.querySelector('.markup-stage')?.getAttribute('data-tool')).toBe('pan');
+    expect(document.querySelector('.markup-stage')?.getAttribute('data-tool')).toBe('view');
     stagePress('pointerdown', 100, 100);
     stagePress('pointermove', 140, 120);
     stagePress('pointerup', 140, 120);

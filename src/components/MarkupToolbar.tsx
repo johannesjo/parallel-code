@@ -1,22 +1,23 @@
 import { For } from 'solid-js';
 import { MARKUP_COLORS, type MarkupTool } from '../lib/image-markup';
 import { mod } from '../lib/platform';
-import { ArrowUpIcon, CommentIcon, ExpandIcon, PencilIcon, UndoIcon } from './icons';
+import { ArrowUpIcon, CommentIcon, HandIcon, PencilIcon, UndoIcon } from './icons';
 
-export type ImageTool = MarkupTool | 'pan';
+/** `view` looks without marking: zoom and drag around, as in an image viewer. */
+export type ImageTool = MarkupTool | 'view';
 
 const TOOLS = [
+  { tool: 'view', label: 'View', icon: HandIcon },
   { tool: 'note', label: 'Comment', icon: CommentIcon },
   { tool: 'arrow', label: 'Arrow', icon: ArrowUpIcon },
   { tool: 'pen', label: 'Pen', icon: PencilIcon },
-  { tool: 'pan', label: 'Pan', icon: ExpandIcon },
 ] as const;
 
 export const MARKUP_HINTS: Record<ImageTool, string> = {
+  view: 'Scroll or double-click to zoom, drag to move around. Pick a tool to comment or draw.',
   note: 'Click a spot or drag over an area to add a comment.',
   arrow: 'Drag from the tail to the point of the arrow.',
   pen: 'Drag to draw freehand.',
-  pan: 'Zoom in, then drag to move around. Hold Space to pan with any tool.',
 };
 
 /** Tools, colours and undo for marking up an image. */

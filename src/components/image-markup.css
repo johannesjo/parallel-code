@@ -257,15 +257,20 @@
   user-select: none;
 }
 
-.markup-stage:not([data-tool='pan']) canvas {
+.markup-stage:not([data-tool='view']) canvas {
   cursor: crosshair;
 }
 
-.markup-stage[data-tool='pan'][data-zoomed] {
+/* As in an image viewer: a double-click zooms in, then the hand drags the image around. */
+.markup-stage[data-tool='view']:not([data-zoomed]) canvas {
+  cursor: zoom-in;
+}
+
+.markup-stage[data-tool='view'][data-zoomed] {
   cursor: grab;
 }
 
-.markup-stage[data-tool='pan'][data-zoomed]:active {
+.markup-stage[data-tool='view'][data-zoomed]:active {
   cursor: grabbing;
 }
 

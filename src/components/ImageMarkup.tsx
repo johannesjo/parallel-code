@@ -39,8 +39,10 @@ export function ImageMarkup(props: {
   actions: (ready: boolean) => JSX.Element;
   /** Under the comments, such as a message to go with them. */
   notesFooter?: JSX.Element;
+  /** Read once. A viewer opens on `view`; a dialog opened to comment, on `note`. */
+  initialTool?: ImageTool;
 }) {
-  const [tool, setTool] = createSignal<ImageTool>('note');
+  const [tool, setTool] = createSignal<ImageTool>(props.initialTool ?? 'note');
   const [color, setColor] = createSignal<string>(MARKUP_COLORS[0].color);
   const [image, setImage] = createSignal<HTMLImageElement>();
   const [loadError, setLoadError] = createSignal('');
@@ -48,7 +50,7 @@ export function ImageMarkup(props: {
   const [focusIndex, setFocusIndex] = createSignal<number>();
   // Held Space pans with any tool, as in drawing apps, without losing the tool.
   const [spaceHeld, setSpaceHeld] = createSignal(false);
-  const activeTool = (): ImageTool => (spaceHeld() ? 'pan' : tool());
+  const activeTool = (): ImageTool => (spaceHeld() ? 'view' : tool());
   let canvas: HTMLCanvasElement | undefined;
   const zoom = createZoomPan();
   const stage = zoom.element;
@@ -109,7 +111,7 @@ export function ImageMarkup(props: {
     if (event.button !== 0 || !image() || (event.pointerType === 'touch' && !event.isPrimary))
       return;
     const current = activeTool();
-    if (current === 'pan') {
+    if (current === 'view') {
       zoom.stage.onPointerDown(event);
       return;
     }
@@ -235,6 +237,10 @@ export function ImageMarkup(props: {
             onPointerUp={finish}
             onPointerCancel={cancel}
             onLostPointerCapture={cancel}
+            onDblClick={(event) => {
+              // Drawing tools place a mark per click; only viewing zooms on a double-click.
+              if (image() && activeTool() === 'view') zoom.stage.onDblClick(event);
+            }}
           >
             <canvas
               ref={canvas}
@@ -254,7 +260,7 @@ export function ImageMarkup(props: {
           <div class="image-workspace-footer">
             <p>
               {/* Zoomed in, moving around is the next need; drawing tools say how. */}
-              {zoom.view().scale > 1 && tool() !== 'pan'
+              {zoom.view().scale > 1 && tool() !== 'view'
                 ? `${MARKUP_HINTS[tool()]} Hold Space to pan.`
                 : MARKUP_HINTS[tool()]}
             </p>
