@@ -656,7 +656,7 @@ describe('Codex chat view', () => {
     const labels = [...document.querySelectorAll('[role="menuitem"]')].map(
       (item) => item.textContent,
     );
-    expect(labels).toEqual(['Open in browser', 'Show in folder', 'Copy path']);
+    expect(labels).toEqual(['View page', 'Open in browser', 'Show in folder', 'Copy path']);
     [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
       .find((item) => item.textContent === 'Show in folder')
       ?.click();

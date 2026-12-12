@@ -9,6 +9,7 @@ import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 import { isMac } from '../lib/platform';
 import { openFileInEditor, openInEditor, revealItemInDir } from '../lib/shell';
+import { viewHtmlPage } from '../store/html-page';
 import { showNotification, store } from '../store/store';
 import {
   CopyIcon,
@@ -191,9 +192,11 @@ export function fileLinkMenu(
   const openImage = ctx.openImage;
   const viewer =
     openImage && openable && isImagePath(filePath) ? () => openImage(filePath) : undefined;
+  const pageViewer = openable && kind === 'html' ? () => viewHtmlPage(filePath) : undefined;
   const openChanges = kind === 'folder' ? undefined : changesOpener(filePath, ctx);
-  // With document workspaces on, Markdown and HTML open in the document viewer,
-  // even when the task changed them; "Open in changes" stays in the menu for the diff.
+  // With document workspaces on, Markdown and HTML open in the document viewer (a page
+  // built by a script in the page viewer instead), even when the task changed them;
+  // "Open in changes" stays in the menu for the diff. Without them, HTML opens in the page viewer.
   // Tours are generated, so they keep the read-only dialog.
   const asDocument = store.documentWorkspacesEnabled && isEditableDocumentPath(filePath);
   // Images, videos and other binaries open in a viewer even when changed: a diff can't show them.
@@ -204,7 +207,7 @@ export function fileLinkMenu(
       folder: defaultApp,
       markdown: () =>
         (ctx.openMarkdown ?? (asDocument ? editAsDocument : ctx.openDialog))(filePath),
-      html: asDocument ? () => editAsDocument(filePath) : defaultApp,
+      html: asDocument ? () => editAsDocument(filePath) : (pageViewer ?? defaultApp),
       binary: viewer ?? defaultApp,
       executable: editor,
       text: editor,
@@ -229,6 +232,9 @@ export function fileLinkMenu(
     // Without an editor its entry would repeat "Open in browser".
     html: [
       ...(asDocument ? editAsDocumentActions(filePath, true) : []),
+      ...(pageViewer
+        ? [{ label: 'View page', icon: () => <EyeIcon size={14} />, run: pageViewer }]
+        : []),
       defaultAppItem,
       ...(editor === defaultApp ? [] : editorItems),
     ],

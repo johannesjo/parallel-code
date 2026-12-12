@@ -31,8 +31,9 @@ export const RENDERER_CSP = [
   "media-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'none'",
-  // The one embedded page: the sandbox visualizations run in (electron/shared/viz-frame.ts).
-  'frame-src pc-viz:',
+  // The embedded pages: the sandbox visualizations run in (electron/shared/viz-frame.ts)
+  // and viewed HTML pages (electron/html-page/).
+  'frame-src pc-viz: pc-page:',
 ].join('; ');
 
 function rendererCspPlugin(): Plugin {

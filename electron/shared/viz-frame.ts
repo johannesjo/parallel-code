@@ -1,3 +1,4 @@
+import { HTML_PAGE_SCHEME } from './html-page.js';
 import { VIZ_UI_KIT } from './viz-ui-kit.js';
 
 /**
@@ -30,11 +31,16 @@ export const VIZ_FRAME_CSP = [
 ].join('; ');
 
 /**
- * Whether a frame embedded in the app may show this address. `about:` pages
+ * Whether a frame embedded in the app may show this address: a visualization
+ * or a viewed HTML page, both served under a no-network policy. `about:` pages
  * carry their embedder's policy and load nothing, so they stay allowed.
  */
 export function isAllowedFrameUrl(url: string): boolean {
-  return url.startsWith(`${VIZ_SCHEME}:`) || url.startsWith('about:');
+  return (
+    url.startsWith(`${VIZ_SCHEME}:`) ||
+    url.startsWith(`${HTML_PAGE_SCHEME}:`) ||
+    url.startsWith('about:')
+  );
 }
 
 /**

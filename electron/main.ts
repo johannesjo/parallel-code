@@ -33,6 +33,7 @@ import {
   registerParallelCodeProtocol,
 } from './super-productivity/protocol.js';
 import { guardFrameNavigation, registerVizFrameProtocol } from './viz-frame.js';
+import { registerHtmlPageProtocol, registerHtmlPageScheme } from './html-page/register.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -271,8 +272,10 @@ if (shouldStartApp) {
     handleProtocolUrl(url, mainWindow);
   });
 
+  registerHtmlPageScheme();
   app.whenReady().then(async () => {
     registerVizFrameProtocol();
+    registerHtmlPageProtocol();
 
     // Grant microphone and clipboard access (deny camera/video)
     session.defaultSession.setPermissionRequestHandler(

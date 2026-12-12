@@ -11,6 +11,7 @@ import {
   openQuickEdit,
 } from './store';
 import { takeEditOnOpen } from './markdown-editing';
+import { closeHtmlPage, viewedHtmlPage } from '../store/html-page';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({
@@ -234,19 +235,19 @@ it('leaves document focus for tiles when the document did not cover another view
   expect(store.boardView).toBe(false);
 });
 
-it('opens an HTML page its script builds in the browser, since the document view runs no scripts', async () => {
+it('opens an HTML page its script builds in the page viewer, since the document view runs no scripts', async () => {
   backend();
   const base = invoke.getMockImplementation();
   invoke.mockImplementation(async (channel: string, args?: unknown) =>
-    channel === IPC.HtmlNeedsScripts ? true : channel === IPC.OpenPath ? '' : base?.(channel, args),
+    channel === IPC.HtmlNeedsScripts ? true : base?.(channel, args),
   );
   setStore({ documentWorkspacesEnabled: true });
   editAsDocument('/work/app/recap.html');
-  await vi.waitFor(() =>
-    expect(invoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/work/app/recap.html' }),
-  );
+  await vi.waitFor(() => expect(viewedHtmlPage()).toBe('/work/app/recap.html'));
   expect(invoke).not.toHaveBeenCalledWith(IPC.OpenQuickEdit, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(IPC.OpenPath, expect.anything());
   expect(store.activeDocumentProjectId).toBeNull();
+  closeHtmlPage();
 });
 
 it('opens a static HTML page as a document', async () => {
@@ -258,22 +259,5 @@ it('opens a static HTML page as a document', async () => {
   setStore({ documentWorkspacesEnabled: true });
   editAsDocument('/work/app/page.html');
   await vi.waitFor(() => expect(store.activeDocumentProjectId).not.toBeNull());
-  expect(invoke).not.toHaveBeenCalledWith(IPC.OpenPath, expect.anything());
-});
-
-it('tells the user when the browser could not open the page', async () => {
-  backend();
-  const base = invoke.getMockImplementation();
-  invoke.mockImplementation(async (channel: string, args?: unknown) =>
-    channel === IPC.HtmlNeedsScripts
-      ? true
-      : channel === IPC.OpenPath
-        ? 'No application knows how to open this file'
-        : base?.(channel, args),
-  );
-  setStore({ documentWorkspacesEnabled: true });
-  editAsDocument('/work/app/recap.html');
-  await vi.waitFor(() =>
-    expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('No application')),
-  );
+  expect(viewedHtmlPage()).toBeNull();
 });

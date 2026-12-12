@@ -61,6 +61,7 @@ import { resolvePanelCloseTarget } from './store/close-target';
 import { Sidebar } from './components/Sidebar';
 import { TilingLayout } from './components/TilingLayout';
 import { HelpDialog } from './components/HelpDialog';
+import { HtmlPageViewer } from './components/HtmlPageViewer';
 import { IdeaDialog, toggleIdeaDialog } from './components/IdeaDialog';
 import { PromptPeek } from './components/PromptPeek';
 import { syncAttentionBadge } from './lib/attention-badge';
@@ -1270,6 +1271,7 @@ function App() {
           <UsageStatusBar />
         </Show>
         <IdeaDialog />
+        <HtmlPageViewer />
         <PromptPeek />
         <HelpDialog open={store.showHelpDialog} onClose={() => toggleHelpDialog(false)} />
         <TaskCycleList />

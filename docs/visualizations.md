@@ -229,7 +229,7 @@ A page is code, often written by an agent, so it runs locked down.
 
 ## How it is built
 
-- `electron/shared/viz-frame.ts`, `electron/viz-frame.ts`: the `pc-viz:` scheme serves one fixed, empty page with its own content policy and the bridge that defines `window.parallelCode`. A guard in the main process keeps embedded frames from navigating anywhere else.
+- `electron/shared/viz-frame.ts`, `electron/viz-frame.ts`: the `pc-viz:` scheme serves one fixed, empty page with its own content policy and the bridge that defines `window.parallelCode`. A guard in the main process keeps embedded frames from navigating anywhere else but there and the page viewer's `pc-page:` scheme (`electron/html-page/`).
 - `src/viz/VizFrame.tsx`, `frame-host.ts`, `messages.ts`: the renderer embeds that page in a sandboxed frame with no origin of its own, writes the visualization into it and talks to it by `postMessage`. Messages are read only from that frame's window, counted, and checked field by field.
 - `src/viz/snapshot.ts`, `live-snapshot.ts`: the data a page receives.
 - `src/viz/star-map-3d/`, `electron/vite.viz-page.ts`: the one built-in page written as TypeScript modules, drawn with three.js. Importing `page.html?viz-page` bundles `main.ts` and everything it imports into the page's one script, since a page may load nothing; the result is a page like any other and runs under the same lock. `model.ts` lays the map out, `stage.ts`, `nodes.ts`, `signals.ts`, `explosion.ts` and `shaders.ts` draw it, `labels.ts` and `overlay.ts` write the names over it.

@@ -38,6 +38,7 @@ import { afterSavingMarkdown, editOnOpen, flushMarkdownEditor } from './markdown
 import { pushRecentPath } from './path-tree';
 import { closeProjectPages, documentFocused, openBoardSidePanel } from '../store/project-pages';
 import { workspaceUi } from './workspace-ui';
+import { viewHtmlPage } from '../store/html-page';
 import { setWorkspaceView, toggleFocusMode, toggleTaskFocusMode, workspaceView } from '../store/ui';
 
 export type DocumentView = 'document' | 'history';
@@ -320,20 +321,18 @@ export function editAsDocument(filePath: string): void {
   );
 }
 
-/** The document view runs no scripts, so a page its script builds would show blank there. */
+/**
+ * The document view runs no scripts, so a page its script builds would show
+ * blank there; such a page opens in the page viewer, over the current view.
+ */
 async function openLinkedFile(filePath: string): Promise<void> {
   // Read before the first await: the view may change while the file is checked.
   const from = currentView();
-  if (await needsBrowser(filePath)) {
-    // shell.openPath reports failure as a returned message, and a refused path as a rejection.
-    const failure = await invoke<string>(IPC.OpenPath, { filePath }).catch(errMessage);
-    if (failure) showNotification(`Could not open ${filePath} in the browser: ${failure}`);
-    return;
-  }
+  if (await runsScripts(filePath)) return viewHtmlPage(filePath);
   await openQuickEdit(filePath, { transient: true, from });
 }
 
-async function needsBrowser(filePath: string): Promise<boolean> {
+async function runsScripts(filePath: string): Promise<boolean> {
   if (!/\.html?$/i.test(filePath)) return false;
   // A file the check can't read opens as a document, which says why it failed.
   const needs = await invoke<boolean>(IPC.HtmlNeedsScripts, { filePath }).catch(() => false);

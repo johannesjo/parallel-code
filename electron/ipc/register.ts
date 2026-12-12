@@ -25,6 +25,7 @@ import {
 } from './pty.js';
 import { resolveClipboardPaste } from './clipboard-paste.js';
 import { listSiblingImageNames, readImageDataUrl } from './image-file.js';
+import { openHtmlPage } from '../html-page/register.js';
 import { loadEnvFile } from './env-file.js';
 import { registerAttentionHandlers } from './register-attention.js';
 import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
@@ -1893,6 +1894,13 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const filePath = expandHome(args.filePath);
     validatePath(filePath, 'filePath');
     return readImageDataUrl(filePath);
+  });
+
+  ipcMain.handle(IPC.OpenHtmlPage, (_e, args) => {
+    assertString(args.filePath, 'filePath');
+    const filePath = expandHome(args.filePath);
+    validatePath(filePath, 'filePath');
+    return openHtmlPage(filePath);
   });
 
   ipcMain.handle(IPC.ListSiblingImages, (_e, args) => {

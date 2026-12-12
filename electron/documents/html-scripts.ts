@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 
 /**
- * Past this a page is no document to read inline; it opens in the browser.
+ * Past this a page is no document to read inline; it opens in the page viewer.
  * shortcut: whole-file read — stream the file if pages this size become common.
  */
 const MAX_INSPECTED_BYTES = 64 * 1024 * 1024;
@@ -9,7 +9,7 @@ const HTML_RE = /\.html?$/i;
 
 /**
  * Whether an HTML file runs scripts. The document view never runs them, so a
- * page its script builds would show blank there; such a page opens in the browser.
+ * page its script builds would show blank there; such a page opens in the page viewer.
  */
 export async function htmlNeedsScripts(filePath: string): Promise<boolean> {
   // The name may be a link; what gets read is its target, so that has to be an HTML file too.

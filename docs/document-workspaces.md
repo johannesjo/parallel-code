@@ -52,7 +52,11 @@ the document.
    remains for when document workspaces are off). A document opened like this fills the
    workspace in focus mode; closing it returns to the tiles or board view it covered. Cmd/Ctrl+click does the same, also for a
    file the task changed, whose diff stays under **Open in changes** in the link's menu;
-   generated `.tour.md` files keep the read-only dialog. A quick edit opened from a task like this
+   generated `.tour.md` files keep the read-only dialog. An HTML page that runs scripts, such as
+   a chart or report an agent built, opens in the read-only page viewer instead: its scripts run,
+   but reach only the files beside the page, not the app, other folders or the internet
+   (`electron/html-page/`). **View page** in an HTML link's menu opens any page there, and
+   **Open in browser** stays in the menu and the viewer's header. Escape closes the viewer. A quick edit opened from a task like this
    is not listed in the sidebar. Leaving it writes the last edit to the original and deletes
    the copy, unless the copy holds comments, proposals, tour notes, a version saved with
    **Save version**, or a conversation with its agent; such a quick edit is kept and listed in
