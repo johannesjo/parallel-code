@@ -137,7 +137,8 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
             flex: '1',
             background: theme.taskPanelBg,
             border: 'none',
-            padding: '8px 12px 32px',
+            // The right padding keeps every line clear of the send button overlaid in the corner.
+            padding: '8px 36px 32px 12px',
             color: theme.fg,
             'font-size': sf(12),
             'font-family': "'JetBrains Mono', monospace",

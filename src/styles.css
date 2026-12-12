@@ -902,7 +902,7 @@ html[data-look='parallel-code'] .task-branch-info-bar {
 }
 
 html[data-look='parallel-code'] .task-notes-body textarea {
-  padding: 10px 14px 32px !important;
+  padding: 10px 36px 32px 14px !important;
 }
 
 html[data-look='parallel-code'] .task-notes-body textarea::placeholder {
@@ -1079,7 +1079,7 @@ html[data-look='noir'] :is(.input-field, .project-select):focus {
 }
 
 html[data-look='noir'] .task-notes-body textarea {
-  padding: 12px 14px 32px !important;
+  padding: 12px 36px 32px 14px !important;
   font-size: 13px !important;
   line-height: 1.65;
 }
@@ -1296,7 +1296,7 @@ html[data-look^='obsidian'] :is(.info-bar, .changed-files-list-panel, .task-note
 }
 
 html[data-look^='obsidian'] .task-notes-body textarea {
-  padding: 12px 14px 32px !important;
+  padding: 12px 36px 32px 14px !important;
   font-size: 13px !important;
   line-height: 1.65;
 }
@@ -3185,6 +3185,10 @@ textarea::placeholder {
 .task-notes-body textarea {
   box-sizing: border-box;
   min-height: 0;
+  /* A line cut by the pane's bottom edge fades out, so it reads as more text
+     below rather than as clipped. Scrolled to the end, the 32px bottom padding
+     keeps the last line clear of the fade. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
 }
 
 .task-notes-body .send-notes-btn:disabled {
