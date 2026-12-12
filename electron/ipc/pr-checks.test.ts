@@ -41,6 +41,7 @@ import {
   summarize,
   rollupBucket,
   isPrUrl,
+  fetchPrHead,
   fetchPrStatus,
   listOpenPrUrlsForBranch,
   __resetForTests,
@@ -270,6 +271,47 @@ describe('fetchPrStatus', () => {
     await expect(fetchPrStatus('https://github.com/a/b/pull/1')).resolves.toMatchObject({
       isDraft: false,
       reviewDecision: null,
+    });
+  });
+});
+
+describe('fetchPrHead', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('reads the merge commit of a merged PR', async () => {
+    const payload = {
+      state: 'MERGED',
+      headRefOid: 'abc123',
+      headRefName: 'fix/x',
+      mergeCommit: { oid: 'merge1' },
+    };
+    const calls = stubGh((_args, cb) => cb(null, JSON.stringify(payload), ''));
+
+    await expect(fetchPrHead('https://github.com/a/b/pull/9')).resolves.toEqual({
+      state: 'MERGED',
+      headRefOid: 'abc123',
+      headRefName: 'fix/x',
+      mergeCommitOid: 'merge1',
+    });
+    expect(calls[0]).toEqual([
+      'pr',
+      'view',
+      'https://github.com/a/b/pull/9',
+      '--json',
+      'state,headRefOid,headRefName,mergeCommit',
+    ]);
+  });
+
+  it('leaves the merge commit empty for an open PR', async () => {
+    stubGh((_args, cb) =>
+      cb(null, JSON.stringify({ state: 'OPEN', headRefOid: 'abc123', mergeCommit: null }), ''),
+    );
+
+    await expect(fetchPrHead('https://github.com/a/b/pull/9')).resolves.toMatchObject({
+      state: 'OPEN',
+      mergeCommitOid: '',
     });
   });
 });
