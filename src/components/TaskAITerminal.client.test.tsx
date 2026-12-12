@@ -997,3 +997,38 @@ it('closes the restart choices when focus moves on, so they do not float over an
   expect(document.body.querySelector('[role="menu"]')).toBeNull();
   elsewhere.remove();
 });
+
+it('works the add-agent menu from the keyboard and hands focus back on Escape', async () => {
+  const before = store.availableAgents;
+  onTestFinished(() => setStore('availableAgents', before));
+  const agent = (id: string, name: string) => ({
+    id,
+    name,
+    command: id,
+    args: [],
+    resume_args: [],
+    skip_permissions_args: [],
+    description: '',
+  });
+  setStore('availableAgents', [agent('claude', 'Claude Code'), agent('codex', 'Codex')]);
+  mount();
+
+  const trigger = host.querySelector<HTMLButtonElement>('button[title="Add AI agent"]');
+  expect(trigger).not.toBeNull();
+  trigger?.click();
+  expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+  const menu = host.querySelector<HTMLElement>('[role="menu"]');
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(document.activeElement?.textContent).toContain('Claude Code');
+
+  const press = (key: string) =>
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  press('ArrowDown');
+  expect(document.activeElement?.textContent).toContain('Codex');
+  press('ArrowDown');
+  expect(document.activeElement?.textContent).toContain('Claude Code');
+
+  press('Escape');
+  expect(menu?.isConnected).toBe(false);
+  expect(document.activeElement).toBe(trigger);
+});
