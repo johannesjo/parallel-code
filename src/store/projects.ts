@@ -49,6 +49,19 @@ export function getProject(projectId: string): Project | undefined {
   return store.projects.find((p) => p.id === projectId);
 }
 
+/** Whether merging a task closes it, as opposed to leaving it open for the user to close. */
+export function closesTaskOnMerge(projectId: string): boolean {
+  return getProject(projectId)?.closeTaskOnMerge ?? true;
+}
+
+/**
+ * Whether a local merge deletes the task's worktree and branch, which closes the task.
+ * Both settings must allow it: the merge's cleanup always deletes the branch.
+ */
+export function cleansUpOnMerge(projectId: string): boolean {
+  return closesTaskOnMerge(projectId) && (getProject(projectId)?.deleteBranchOnClose ?? true);
+}
+
 export function addProject(name: string, path: string, isGitRepo?: boolean): string {
   const id = crypto.randomUUID();
   const color = randomPastelColor();
@@ -203,6 +216,7 @@ export function updateProject(
       | 'icon'
       | 'branchPrefix'
       | 'deleteBranchOnClose'
+      | 'closeTaskOnMerge'
       | 'defaultGitIsolation'
       | 'defaultBaseBranch'
       | 'startFromLocalBase'
@@ -246,6 +260,8 @@ export function updateProject(
         s.projects[idx].branchPrefix = normalizeBranchPattern(updates.branchPrefix);
       if (updates.deleteBranchOnClose !== undefined)
         s.projects[idx].deleteBranchOnClose = updates.deleteBranchOnClose;
+      if (updates.closeTaskOnMerge !== undefined)
+        s.projects[idx].closeTaskOnMerge = updates.closeTaskOnMerge;
       if (updates.defaultGitIsolation !== undefined)
         s.projects[idx].defaultGitIsolation = updates.defaultGitIsolation;
       if (Object.prototype.hasOwnProperty.call(updates, 'defaultBaseBranch'))

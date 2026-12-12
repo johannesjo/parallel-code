@@ -8,6 +8,7 @@ import { invoke } from '../lib/ipc';
 import { setStore } from '../store/core';
 import { showNotification } from '../store/notification';
 import {
+  closesTaskOnMerge,
   getPrChecks,
   getProjectBaseBranch,
   getTaskChecks,
@@ -43,6 +44,7 @@ vi.mock('../store/store', () => ({
   runTaskVerification: vi.fn(async () => undefined),
   stageVerificationFailurePrompt: vi.fn(() => false),
   getProject: (id: string) => (id === 'project' ? { id, path: '/repo' } : undefined),
+  closesTaskOnMerge: vi.fn(() => true),
   getProjectBaseBranch: vi.fn(async () => 'main'),
   getProjectPath: () => '/repo',
   getPrChecks: vi.fn(() => undefined),
@@ -1525,6 +1527,19 @@ describe('FinishDialog with an open PR', () => {
     confirmButton()?.click();
     await flush();
     expect(closeTaskNow).toHaveBeenCalledWith('parent', 'merged');
+  });
+
+  it('leaves the task open by default where the project keeps merged tasks open', async () => {
+    vi.mocked(closesTaskOnMerge).mockReturnValue(false);
+    vi.mocked(getPullRequestDetails).mockResolvedValue(prDetails());
+    vi.mocked(mergePullRequestForTask).mockResolvedValueOnce(true);
+    mount({ task: task({ prUrl: PR_URL }), initialCleanup: false });
+    await flush();
+    expect(closeAfterMergeCheckbox()?.checked).toBe(false);
+    confirmButton()?.click();
+    await flush();
+    expect(closeTaskNow).not.toHaveBeenCalled();
+    vi.mocked(closesTaskOnMerge).mockReturnValue(true);
   });
 
   it('asks before closing when the worktree status cannot be read', async () => {
