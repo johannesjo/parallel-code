@@ -19,14 +19,15 @@ interface MenuEntry {
   toggle?: boolean;
 }
 
-export type MenuAction = MenuEntry & { run: () => void; children?: never };
+/** `run` gets the click, so an action can read its modifier keys. */
+export type MenuAction = MenuEntry & { run: (event?: MouseEvent) => void; children?: never };
 type Submenu = MenuEntry & { children: MenuAction[]; run?: never };
 export type MoreMenuItem = MenuAction | Submenu;
 
 function MenuButtons(props: {
   items: MoreMenuItem[];
   expanded?: MoreMenuItem;
-  onSelect: (item: MoreMenuItem, button: HTMLButtonElement) => void;
+  onSelect: (item: MoreMenuItem, button: HTMLButtonElement, event: MouseEvent) => void;
   onHover?: (item: MoreMenuItem, button: HTMLButtonElement) => void;
 }) {
   return (
@@ -53,7 +54,7 @@ function MenuButtons(props: {
             aria-haspopup={item.children ? 'menu' : undefined}
             aria-expanded={item.children ? props.expanded === item : undefined}
             onMouseEnter={(event) => props.onHover?.(item, event.currentTarget)}
-            onClick={(event) => props.onSelect(item, event.currentTarget)}
+            onClick={(event) => props.onSelect(item, event.currentTarget, event)}
           >
             <span class="chat-menu-caption">
               <Show when={item.icon}>
@@ -142,14 +143,14 @@ function MenuList(props: {
       });
   }
 
-  function select(item: MoreMenuItem, button: HTMLButtonElement) {
+  function select(item: MoreMenuItem, button: HTMLButtonElement, event: MouseEvent) {
     if (item.children) {
       openBranch(item, button, true);
       return;
     }
     // Restore trigger focus before the action is allowed to move it elsewhere.
     props.onClose();
-    item.run();
+    item.run(event);
   }
 
   onMount(() => {
