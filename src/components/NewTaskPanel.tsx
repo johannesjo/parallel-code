@@ -1263,9 +1263,11 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
           setStore('newTaskPanelFocused', false);
         }
       }}
+      // Sized to its fields, so the footer sits right below them instead of at
+      // the column's foot; capped at the column, where the fields scroll.
       style={{
         position: 'relative',
-        height: '100%',
+        'max-height': '100%',
         display: 'flex',
         'flex-direction': 'column',
         background: theme.islandBg,
