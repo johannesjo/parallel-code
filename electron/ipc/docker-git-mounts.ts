@@ -115,10 +115,31 @@ function worktreeGitDirMounts(cwd: string, pointer: string): string[] {
   ];
 }
 
+/**
+ * Whether `entry` is a `.git` git could use: any gitfile, or a directory with
+ * a HEAD. A HEAD-less directory (e.g. only `info/exclude`, left by a tool) is
+ * skipped as git skips it; anything less clear counts, so doubt mounts more
+ * read-only rather than less.
+ */
+function usableGitEntry(entry: string): boolean {
+  try {
+    if (!fs.statSync(entry).isDirectory()) return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
+  try {
+    // lstat: git takes a symlinked HEAD to an unborn branch, which dangles.
+    fs.lstatSync(path.join(entry, 'HEAD'));
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
+}
+
 /** Whether `dir` lies in a git checkout without being its top. */
 function belowCheckoutTop(dir: string): boolean {
   for (let up = path.dirname(dir); up !== dir; dir = up, up = path.dirname(up)) {
-    if (fs.existsSync(path.join(up, '.git'))) return true;
+    if (usableGitEntry(path.join(up, '.git'))) return true;
   }
   return false;
 }
