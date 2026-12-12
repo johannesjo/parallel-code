@@ -322,7 +322,7 @@ it('dismisses Later with Escape or an outside click', () => {
   expect(document.activeElement).toBe(trigger);
 
   trigger?.click();
-  document.querySelector<HTMLElement>('.chat-menu-backdrop')?.click();
+  document.querySelector<HTMLElement>('.popup-menu-layer')?.click();
   expect(trigger?.getAttribute('aria-expanded')).toBe('false');
 });
 

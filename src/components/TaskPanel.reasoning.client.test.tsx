@@ -761,8 +761,9 @@ it.each(['reasoning', 'mindmap'] as const)(
     expectDefined(
       container.querySelector<HTMLButtonElement>('[title="Open another canvas"]'),
     ).click();
+    // The menu floats over the window, outside the panel.
     expectDefined(
-      [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
         (button) => button.textContent === (kind === 'reasoning' ? 'Reasoning' : 'Mind map'),
       ),
     ).click();

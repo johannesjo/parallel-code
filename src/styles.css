@@ -3119,6 +3119,20 @@ textarea::placeholder {
   color: var(--fg) !important;
 }
 
+/* The shell of PopupMenu: a layer over the window that takes the press closing
+   the menu, and the menu floating on it. Padding, corners and shadow stay each
+   menu's own. */
+.popup-menu-layer {
+  position: fixed;
+  inset: 0;
+}
+.popup-menu {
+  position: fixed;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
 /* Rows in small pop-up menus light up under the pointer; keyboard focus gets
    the shared focus ring. */
 .menu-row:hover:not(:disabled) {
@@ -5497,9 +5511,6 @@ html[data-look='islands-light'] .window-title-icon {
 
 .canvas-tab-strip {
   scrollbar-width: none;
-}
-.canvas-kind-menu button:hover {
-  background: var(--bg-hover);
 }
 
 .task-canvas-editor {

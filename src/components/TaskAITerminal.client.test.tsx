@@ -1017,7 +1017,8 @@ it('works the add-agent menu from the keyboard and hands focus back on Escape', 
   expect(trigger).not.toBeNull();
   trigger?.click();
   expect(trigger?.getAttribute('aria-expanded')).toBe('true');
-  const menu = host.querySelector<HTMLElement>('[role="menu"]');
+  // The menu floats over the window, outside the pane.
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
   await new Promise((resolve) => requestAnimationFrame(resolve));
   expect(document.activeElement?.textContent).toContain('Claude Code');
 

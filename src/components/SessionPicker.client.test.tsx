@@ -166,17 +166,20 @@ describe('SessionPicker', () => {
 
   // Floating outside the pane, the list no longer follows its toggle in tab order.
   it('takes the keyboard into the floating list, down its rows and back out on Escape', async () => {
-    vi.mocked(listResumableSessions).mockResolvedValue([session({ title: 'Fix login' })]);
+    vi.mocked(listResumableSessions).mockResolvedValue([
+      session({ id: 'a', title: 'Fix login' }),
+      session({ id: 'b', title: 'Add tests' }),
+    ]);
     mount();
     await openPicker();
     const toggle = button('Resume a specific session');
-    await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menu'));
+    await vi.waitFor(() => expect(document.activeElement).toBe(sessionRow('Fix login')));
     const key = (name: string) =>
       document.activeElement?.dispatchEvent(
         new KeyboardEvent('keydown', { key: name, bubbles: true }),
       );
     key('ArrowDown');
-    expect(document.activeElement).toBe(sessionRow('Fix login'));
+    expect(document.activeElement).toBe(sessionRow('Add tests'));
     key('Escape');
     expect(document.body.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(toggle);
