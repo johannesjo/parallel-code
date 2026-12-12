@@ -12,6 +12,7 @@ import { isTaskCanvasVisible } from '../lib/canvas-tabs';
 import { boardShown, boardSidePanelOpen, sidebarShown, towardBoard } from './project-pages';
 import type { PendingAction, SettingsTab } from './types';
 import { getTaskShellLayout } from './shell-layout';
+import { hasShellToolbar } from './shell-toolbar';
 import { shellColumns } from '../lib/shellLayout';
 import {
   AI_TERMINAL_PANEL,
@@ -68,7 +69,13 @@ export function triggerAction(key: string): void {
 
 const SHELL_TOOLBAR_PANEL_PREFIX = 'shell-toolbar:';
 
-function shellToolbarPanels(task: { projectId: string }): string[] {
+/** The toolbar's buttons, none while the row is hidden. */
+function shellToolbarPanels(task: {
+  id: string;
+  projectId: string;
+  shellAgentIds: string[];
+}): string[] {
+  if (!hasShellToolbar(task)) return [];
   const bookmarkCount =
     store.projects.find((p) => p.id === task.projectId)?.terminalBookmarks?.length ?? 0;
   return Array.from({ length: 1 + bookmarkCount }, (_, i) => `${SHELL_TOOLBAR_PANEL_PREFIX}${i}`);
@@ -84,7 +91,7 @@ function edgeIndex(count: number, entryEdge: 'left' | 'right'): number {
 
 function pickTargetTerminalFamilyPanel(
   current: string,
-  targetTask: { shellAgentIds: string[]; projectId: string },
+  targetTask: { id: string; shellAgentIds: string[]; projectId: string },
   entryEdge: 'left' | 'right',
 ): string | null {
   if (isAiTerminalPanel(current)) return AI_TERMINAL_PANEL;
@@ -166,7 +173,7 @@ function buildMainGrid(panelId: string): string[][] {
 
     const grid: string[][] = [['title']];
     grid.push(['notes', 'changed-files']);
-    grid.push(toolbarCols);
+    if (toolbarCols.length > 0) grid.push(toolbarCols);
     grid.push(...shellRows(panelId, task.shellAgentIds.length));
     grid.push(aiCols);
     if (isTaskPromptInputShown(task)) {

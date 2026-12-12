@@ -269,7 +269,8 @@ describe('focus navigation neighbor map', () => {
     it('keeps vertical navigation in the main panels', () => {
       mockStore.focusedPanel['task-1'] = 'changed-files';
       navigateRow('down');
-      expect(mockStore.focusedPanel['task-1']).toBe(split ? 'notes' : 'shell-toolbar:0');
+      // The stacked view leaves out a shell toolbar with nothing in it.
+      expect(mockStore.focusedPanel['task-1']).toBe(split ? 'notes' : 'ai-terminal:agent-1');
     });
 
     it('includes restored tabs even without the explicit open flag', () => {
@@ -291,8 +292,18 @@ describe('focus navigation neighbor map', () => {
     });
   });
 
-  it('moves down through stacked layout using explicit neighbors', () => {
+  it('moves down through stacked layout, past a shell toolbar the view leaves out', () => {
     setTask('task-1');
+    mockStore.focusedPanel['task-1'] = 'notes';
+
+    navigateRow('down');
+
+    expect(mockStore.focusedPanel['task-1']).toBe('ai-terminal:agent-1');
+  });
+
+  it('stops at the stacked shell toolbar once it holds a bookmark', () => {
+    setTask('task-1');
+    mockStore.projects[0].terminalBookmarks = [{ id: 'b1', command: 'npm test' }];
     mockStore.focusedPanel['task-1'] = 'notes';
 
     navigateRow('down');

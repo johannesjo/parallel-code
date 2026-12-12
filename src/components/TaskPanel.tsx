@@ -55,6 +55,7 @@ import type { ChangesLink } from './file-link-menu';
 import { PlanViewerDialog } from './PlanViewerDialog';
 import { EditProjectDialog } from './EditProjectDialog';
 import { DialogsHiddenContext } from '../lib/dialog-stack';
+import { hasShellToolbar } from '../store/shell-toolbar';
 import { TaskTitleBar } from './TaskTitleBar';
 import { TaskBranchInfoBar } from './TaskBranchInfoBar';
 import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
@@ -1030,7 +1031,8 @@ function TaskPanelBody(props: TaskPanelProps) {
               absorberIds={['notes-files', 'ai-terminal']}
               children={[
                 notesAndFilesChild,
-                shellSectionChild,
+                // An empty toolbar row is left out; the branch bar opens a terminal.
+                ...(hasShellToolbar(props.task) ? [shellSectionChild] : []),
                 aiTerminalChild,
                 ...(promptBoxShown() ? [promptInputChild] : []),
               ]}

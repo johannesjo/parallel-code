@@ -1437,7 +1437,8 @@ it('never sizes the shell row below its open terminals, so their bottom edge sta
   const { container, setTask } = mountEmptyTask();
   const shellRow = () =>
     container.querySelector<HTMLElement>('.test-shells')?.closest<HTMLElement>('.rp-cell');
-  expect(shellRow()?.style.minHeight).toBe('35px');
+  // With nothing in it the row is left out; the branch bar opens a terminal.
+  expect(shellRow()).toBeUndefined();
   setTask('shellAgentIds', ['shell-1']);
   expect(shellRow()?.style.minHeight).toBe('140px');
 });

@@ -6,7 +6,12 @@ import {
   showNotification,
   getPrChecks,
   getBranchDivergence,
+  setActiveTask,
+  setTaskFocusedPanel,
+  shellPanelId,
+  spawnShellForTask,
 } from '../store/store';
+import { hasShellToolbar } from '../store/shell-toolbar';
 import { stageFailedChecksPrompt } from '../store/github';
 import { sameDivergence } from '../lib/branch-divergence';
 import { originSync } from '../lib/origin-sync';
@@ -20,7 +25,14 @@ import { parseGitHubUrl } from '../lib/github-url';
 import { abbreviateHomePath } from '../lib/path';
 import { projectInitials } from '../lib/project-initials';
 import type { Task } from '../store/types';
-import { FolderIcon, GitBranchIcon, GitMergeIcon, GitHubMarkIcon, ToolsIcon } from './icons';
+import {
+  FolderIcon,
+  GitBranchIcon,
+  GitMergeIcon,
+  GitHubMarkIcon,
+  TerminalSmallIcon,
+  ToolsIcon,
+} from './icons';
 import { PrChip } from './PrChip';
 import { menuPointFor, ProjectMenu } from './project-menu';
 import { RemoveProjectConfirm } from './RemoveProjectConfirm';
@@ -427,6 +439,25 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
         </span>
       </Show>
       {props.trailing}
+      <Show when={!hasShellToolbar(props.task)}>
+        {/* Stands in for the shell toolbar the stacked view drops while it is empty. */}
+        <button
+          type="button"
+          class="task-branch-info-button task-branch-terminal"
+          title={`Open terminal (${mod}+Shift+T)`}
+          aria-label="Open terminal"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActiveTask(props.task.id);
+            spawnShellForTask(props.task.id);
+            // This button unmounts with the new shell; hand focus to that shell.
+            setTaskFocusedPanel(props.task.id, shellPanelId(0));
+          }}
+          style={{ ...infoBarBtnStyle, opacity: 0.6 }}
+        >
+          <TerminalSmallIcon size={12} />
+        </button>
+      </Show>
     </InfoBar>
   );
 }

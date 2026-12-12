@@ -375,6 +375,12 @@ body.font-smoothing {
   margin: 0 0 0 8px;
 }
 
+/* At the row's end, where the panel's right-hand controls line up. */
+.task-branch-terminal {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
 /* Reads as the status text it extends; the pointer cursor shows it opens Finish. */
 .task-check-signal {
   padding: 0;

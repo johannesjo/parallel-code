@@ -2,12 +2,15 @@ import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../store/types';
 
-const { mockStage, mockNotify, mockPrChecks, gitStatus } = vi.hoisted(() => ({
-  mockStage: vi.fn(),
-  mockNotify: vi.fn(),
-  mockPrChecks: vi.fn(),
-  gitStatus: { byTask: {} as Record<string, unknown> },
-}));
+const { mockStage, mockNotify, mockPrChecks, mockSpawnShell, mockFocusPanel, gitStatus } =
+  vi.hoisted(() => ({
+    mockStage: vi.fn(),
+    mockSpawnShell: vi.fn(),
+    mockFocusPanel: vi.fn(),
+    mockNotify: vi.fn(),
+    mockPrChecks: vi.fn(),
+    gitStatus: { byTask: {} as Record<string, unknown> },
+  }));
 
 const failingChecks = {
   overall: 'failure',
@@ -29,6 +32,10 @@ vi.mock('../store/store', () => ({
   showNotification: mockNotify,
   getPrChecks: mockPrChecks,
   getBranchDivergence: vi.fn(() => null),
+  setActiveTask: vi.fn(),
+  setTaskFocusedPanel: mockFocusPanel,
+  shellPanelId: (i: number) => `shell:${i}`,
+  spawnShellForTask: mockSpawnShell,
 }));
 vi.mock('../store/github', () => ({ stageFailedChecksPrompt: mockStage }));
 
@@ -212,5 +219,30 @@ describe('TaskBranchInfoBar origin state', () => {
 
   it('shows nothing before the git status is read', () => {
     expect(originLabel()).toBeNull();
+  });
+});
+
+describe('TaskBranchInfoBar terminal button', () => {
+  const terminalButton = () =>
+    document.querySelector<HTMLButtonElement>('button[aria-label="Open terminal"]');
+
+  it('opens a terminal while the task has no shell toolbar row', () => {
+    dispose = render(
+      () => <TaskBranchInfoBar task={task} onEditProject={vi.fn()} />,
+      document.body,
+    );
+    terminalButton()?.click();
+    expect(mockSpawnShell).toHaveBeenCalledWith('task-1');
+    expect(mockFocusPanel).toHaveBeenCalledWith('task-1', 'shell:0');
+  });
+
+  it('leaves the terminal to the shell toolbar once the task has a shell', () => {
+    dispose = render(
+      () => (
+        <TaskBranchInfoBar task={{ ...task, shellAgentIds: ['shell-1'] }} onEditProject={vi.fn()} />
+      ),
+      document.body,
+    );
+    expect(terminalButton()).toBeNull();
   });
 });

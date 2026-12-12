@@ -26,7 +26,8 @@ import { effectiveAgentId } from './agent-select';
 import { saveState } from './persistence';
 import { MAX_PROMPT_HISTORY, promptHistoryOf } from '../lib/prompt-history';
 import type { TeleportTarget } from '../lib/claude-session-url';
-import { setTaskFocusedPanel, shellPanelId } from './focused-panel';
+import { AI_TERMINAL_PANEL, setTaskFocusedPanel, shellPanelId } from './focused-panel';
+import { hasShellToolbar } from './shell-toolbar';
 import { dockerSubTaskFields } from './docker-task';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
@@ -1337,7 +1338,12 @@ export async function closeShell(taskId: string, shellId: string): Promise<void>
   if (closedIndex >= 0) {
     const remaining = store.tasks[taskId]?.shellAgentIds.length ?? 0;
     if (remaining === 0) {
-      setTaskFocusedPanel(taskId, 'shell-toolbar:0');
+      // Without its last shell the stacked view may drop the toolbar row too.
+      const task = store.tasks[taskId];
+      setTaskFocusedPanel(
+        taskId,
+        task && !hasShellToolbar(task) ? AI_TERMINAL_PANEL : 'shell-toolbar:0',
+      );
     } else {
       const focusIndex = Math.min(closedIndex, remaining - 1);
       setTaskFocusedPanel(taskId, shellPanelId(focusIndex));
