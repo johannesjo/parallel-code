@@ -111,28 +111,19 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
       onPointerDown={focusChangedFilesPanel}
     >
       <div class="task-pane-heading" style={{ 'font-size': sf(11) }}>
-        <span
-          title={headingLabel()}
-          style={{
-            flex: '1',
-            'min-width': '0',
-            overflow: 'hidden',
-            'white-space': 'nowrap',
-            'text-overflow': 'ellipsis',
-          }}
-        >
-          {headingLabel()}
-        </span>
-        <Show when={fileCount() > 0}>
-          <span style={{ display: 'flex', gap: '6px', 'flex-shrink': '0' }}>
-            <span title={`${totals().added} added lines`} style={{ color: theme.success }}>
-              +{totals().added}
+        <div class="changed-files-summary">
+          <span title={headingLabel()}>{headingLabel()}</span>
+          <Show when={fileCount() > 0}>
+            <span style={{ display: 'flex', gap: '6px' }}>
+              <span title={`${totals().added} added lines`} style={{ color: theme.success }}>
+                +{totals().added}
+              </span>
+              <span title={`${totals().removed} removed lines`} style={{ color: theme.error }}>
+                -{totals().removed}
+              </span>
             </span>
-            <span title={`${totals().removed} removed lines`} style={{ color: theme.error }}>
-              -{totals().removed}
-            </span>
-          </span>
-        </Show>
+          </Show>
+        </div>
         <Show when={hasCommitNav()}>
           <div style={{ display: 'flex', 'align-items': 'center', gap: '6px', 'flex-shrink': '0' }}>
             <Show when={canShowTree()}>
