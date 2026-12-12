@@ -15,7 +15,10 @@ import { getDiffSelection } from '../lib/diff-selection';
 import { prefersMotion } from '../lib/reducedMotion';
 import { getContextGapLineCount, type ContextGapRange } from '../lib/diff-context-gaps';
 import { countFileSearchMatches, getInitialCollapsedFiles } from '../lib/diff-collapse';
+import { isImagePath } from '../../electron/shared/image-file';
 import { AskCodeCard } from './AskCodeCard';
+import { DiffImagePreview } from './DiffImagePreview';
+import { createImageViewer } from './ImageViewer';
 import { ExternalLinkIcon } from './icons';
 import { ReviewCommentCard } from './ReviewCommentCard';
 import { QualityFindingCard } from './QualityFindingCard';
@@ -476,8 +479,15 @@ function FileSection(props: {
   pendingInput?: { filePath: string; afterLine: number } | null;
   onSubmit: (text: string, mode: 'review' | 'ask') => void;
   onDismiss: () => void;
+  /** Opens a worktree image full screen; absent where the live worktree must not be read. */
+  onOpenImage?: (filePath: string) => void;
 }) {
   const lang = () => detectLang(props.file.path);
+  const isImage = () => props.file.binary && isImagePath(props.file.path);
+  const imagePath = () =>
+    isImage() && props.file.status !== 'D' && props.worktreePath && props.onOpenImage
+      ? `${props.worktreePath}/${props.file.path}`
+      : undefined;
   const added = () =>
     props.file.hunks.reduce((s, h) => s + h.lines.filter((l) => l.type === 'add').length, 0);
   const removed = () =>
@@ -622,7 +632,10 @@ function FileSection(props: {
 
       {/* File body */}
       <Show when={!props.collapsed}>
-        <Show when={props.file.binary}>
+        <Show when={imagePath()}>
+          {(path) => <DiffImagePreview filePath={path()} onOpen={(p) => props.onOpenImage?.(p)} />}
+        </Show>
+        <Show when={props.file.binary && !imagePath()}>
           <div
             style={{
               padding: '24px',
@@ -631,7 +644,9 @@ function FileSection(props: {
               'font-size': sf(13),
             }}
           >
-            Binary file — cannot display diff
+            {isImage() && props.file.status === 'D'
+              ? 'Image deleted'
+              : 'Binary file — cannot display diff'}
           </div>
         </Show>
 
@@ -802,6 +817,14 @@ function FileSection(props: {
 
 export function ScrollingDiffView(props: ScrollingDiffViewProps) {
   const review = useReview();
+  const imageViewer = createImageViewer();
+  function openImage(filePath: string) {
+    // Arrows in the viewer step through the diff's other changed images.
+    const images = props.files
+      .filter((f) => f.binary && f.status !== 'D' && isImagePath(f.path))
+      .map((f) => `${props.worktreePath}/${f.path}`);
+    imageViewer.show(filePath, undefined, images);
+  }
   const sectionRefs = new Map<string, HTMLDivElement>();
   // Seeded eagerly rather than from the effect below: effects run *after* the
   // first render, so a lazily-collapsed diff would build every file's rows and
@@ -1094,9 +1117,12 @@ export function ScrollingDiffView(props: ScrollingDiffViewProps) {
             })()}
             onSubmit={handleSubmit}
             onDismiss={dismissInput}
+            // Captured diffs must not show what the live worktree holds now.
+            onOpenImage={props.allowContextExpansion === false ? undefined : openImage}
           />
         )}
       </For>
+      {imageViewer.view()}
 
       <Show when={props.files.length === 0}>
         <div

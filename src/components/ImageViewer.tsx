@@ -22,7 +22,7 @@ export interface ImageViewer {
 }
 
 /** Electron wraps every IPC rejection in this; the reason after it is what users need. */
-const REMOTE_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?/;
+export const REMOTE_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?/;
 
 function imageDirectory(path: string) {
   const slash = path.lastIndexOf('/');
