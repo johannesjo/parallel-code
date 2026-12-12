@@ -51,9 +51,11 @@ import { IPC } from '../../electron/ipc/channels';
 import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import {
   ASK_CODE_CLAUDE_MODELS,
+  askCodeEfforts,
   type CodexModelChoice,
 } from '../../electron/shared/ask-code-models';
 import { reviewerWithModel } from '../lib/agent-handoff';
+import { effortInArgs, modelProvider } from '../lib/agent-args';
 import type { AgentDef, MergeStatus, WorktreeStatus } from '../ipc/types';
 import type { Task } from './types';
 import type {
@@ -76,6 +78,7 @@ interface CreateTaskRequest extends RendererRequest {
   prompt: string;
   agentId?: string;
   model?: string;
+  effort?: string;
 }
 
 interface CreateIndependentTaskRequest extends RendererRequest {
@@ -123,19 +126,28 @@ function reply(reqId: string, ok: boolean, data?: unknown, error?: string): void
   invoke(IPC.Remote_RendererReply, { reqId, ok, data, error }).catch(() => {});
 }
 
-function handleGetProjects(req: RendererRequest): void {
-  reply(
-    req.reqId,
-    true,
-    codeProjects().map((p) => ({
-      id: p.id,
-      name: p.name,
-      color: p.color,
-      icon: p.icon,
-      lastUsed: p.id === store.lastProjectId,
-      agentName: defaultAgent()?.name ?? '',
-    })),
-  );
+async function handleGetProjects(req: RendererRequest): Promise<void> {
+  try {
+    const agent = defaultAgent();
+    const efforts = agent ? await agentEffortChoices(agent) : [];
+    const configuredEffort = agent ? effortInArgs(agent.args) : '';
+    reply(
+      req.reqId,
+      true,
+      codeProjects().map((p) => ({
+        id: p.id,
+        name: p.name,
+        color: p.color,
+        icon: p.icon,
+        lastUsed: p.id === store.lastProjectId,
+        agentName: agent?.name ?? '',
+        efforts,
+        configuredEffort,
+      })),
+    );
+  } catch (err) {
+    reply(req.reqId, false, undefined, errMessage(err));
+  }
 }
 
 /** The agent the desktop New Task dialog preselects: the last one used, else the first. */
@@ -149,17 +161,35 @@ export function defaultAgent(): AgentDef | undefined {
  * only run with the model their own arguments configure.
  */
 async function agentModelChoices(agent: AgentDef): Promise<RemoteAgentChoice['models']> {
-  const command = agent.command.split('/').pop();
-  if (command === 'claude')
+  const provider = modelProvider(agent);
+  if (provider === 'claude')
     return ASK_CODE_CLAUDE_MODELS.map((model) => ({ id: model, label: model }));
-  if (command !== 'codex') return [];
+  if (provider !== 'codex') return [];
+  return (await codexModelList()).map((m) => ({ id: m.slug, label: m.displayName }));
+}
+
+async function codexModelList(): Promise<CodexModelChoice[]> {
   try {
     const list = await invoke<CodexModelChoice[]>(IPC.ListCodexModels);
-    return Array.isArray(list) ? list.map((m) => ({ id: m.slug, label: m.displayName })) : [];
+    return Array.isArray(list) ? list : [];
   } catch {
     // The CLI may not have written its cache yet; the agent still runs with its default.
     return [];
   }
+}
+
+/**
+ * Reasoning levels a phone may pick, as the desktop New Task model menu offers
+ * them: for Codex only levels every listed model (or the chosen one) takes.
+ */
+async function agentEffortChoices(agent: AgentDef, model = ''): Promise<readonly string[]> {
+  const provider = modelProvider(agent);
+  if (provider !== 'codex') return provider ? askCodeEfforts(provider) : [];
+  const listed = (await codexModelList()).filter((m) => !model || m.slug === model);
+  if (listed.length === 0) return [];
+  return askCodeEfforts('codex').filter((effort) =>
+    listed.every((m) => m.efforts?.includes(effort)),
+  );
 }
 
 async function handleGetAgents(req: RendererRequest): Promise<void> {
@@ -181,17 +211,20 @@ async function handleGetAgents(req: RendererRequest): Promise<void> {
   }
 }
 
-/** The agent a phone asked for, with its model override applied. Throws on a stale choice. */
+/** The agent a phone asked for, with its model and reasoning overrides applied. Throws on a stale choice. */
 async function resolveMobileAgent(req: CreateTaskRequest): Promise<AgentDef> {
   const agentDef = req.agentId
     ? store.availableAgents.find((a) => a.id === req.agentId && a.available !== false)
     : defaultAgent();
   if (!agentDef) throw new Error(req.agentId ? 'Agent not available' : 'No agent configured');
-  if (!req.model) return agentDef;
-  const models = await agentModelChoices(agentDef);
-  if (!models.some((m) => m.id === req.model))
+  const model = req.model ?? '';
+  const effort = req.effort ?? '';
+  if (!model && !effort) return agentDef;
+  if (model && !(await agentModelChoices(agentDef)).some((m) => m.id === model))
     throw new Error('Model not available for this agent');
-  return reviewerWithModel(agentDef, req.model);
+  if (effort && !(await agentEffortChoices(agentDef, model)).includes(effort))
+    throw new Error('Reasoning level not available for this agent');
+  return reviewerWithModel(agentDef, model, effort);
 }
 
 /**
@@ -607,7 +640,7 @@ export function startRemoteTaskHandlers(): () => void {
   const offProjects = window.electron.ipcRenderer.on(
     IPC.Remote_GetProjectsRequest,
     (data: unknown) => {
-      if (data && typeof data === 'object') handleGetProjects(data as RendererRequest);
+      if (data && typeof data === 'object') void handleGetProjects(data as RendererRequest);
     },
   );
   const offAgents = window.electron.ipcRenderer.on(IPC.Remote_GetAgentsRequest, (data: unknown) => {

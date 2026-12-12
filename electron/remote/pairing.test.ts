@@ -377,6 +377,7 @@ describe('paired-mobile routes', () => {
       prompt: 'Investigate the crash',
       agentId: 'claude',
       model: 'opus',
+      effort: 'high',
     });
     expect(res.status).toBe(201);
     expect(createTaskFromMobile).toHaveBeenCalledWith({
@@ -385,6 +386,7 @@ describe('paired-mobile routes', () => {
       prompt: 'Investigate the crash',
       agentId: 'claude',
       model: 'opus',
+      effort: 'high',
     });
   });
 
@@ -394,7 +396,10 @@ describe('paired-mobile routes', () => {
     { model: '--dangerously-skip-permissions' },
     { model: 'opus extra' },
     { model: 7 },
-  ])('rejects an invalid agent or model choice: %o', async (choice) => {
+    { effort: '--model=opus' },
+    { effort: 'high extra' },
+    { effort: 3 },
+  ])('rejects an invalid agent, model or reasoning choice: %o', async (choice) => {
     const paired = await pair();
     const res = await req('POST', '/api/mobile/tasks', paired, {
       projectId: 'proj-1',

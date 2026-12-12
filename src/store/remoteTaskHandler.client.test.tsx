@@ -584,6 +584,56 @@ it('keeps project env vars, which may be secrets, out of the phone project list'
   expect(reply.data).toEqual([expect.not.objectContaining({ agentEnv: expect.anything() })]);
 });
 
+it('lists the reasoning levels of the agent a phone task runs with', async () => {
+  mockPhoneTaskIpc();
+  setStore('lastAgentId', 'claude');
+  setStore(
+    'availableAgents',
+    phoneAgents.map((agent) =>
+      agent.id === 'claude' ? { ...agent, args: ['--effort', 'medium'] } : agent,
+    ),
+  );
+  const reply = await phoneRequest(IPC.Remote_GetProjectsRequest, {});
+  expect(reply.data).toEqual([
+    expect.objectContaining({
+      agentName: 'Claude',
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+      configuredEffort: 'medium',
+    }),
+  ]);
+});
+
+it('offers no reasoning levels when the cached Codex models name none', async () => {
+  mockPhoneTaskIpc();
+  const reply = await phoneRequest(IPC.Remote_GetProjectsRequest, {});
+  expect(reply.data).toEqual([expect.objectContaining({ agentName: 'Codex', efforts: [] })]);
+});
+
+it.each([
+  // The configured model stays; only the level is added.
+  { agentId: 'claude', args: ['--model', 'sonnet', '--effort', 'high'] },
+  { agentId: 'codex', args: ['-c', 'model_reasoning_effort="high"'] },
+])('launches a phone task at the chosen reasoning level: $agentId', async ({ agentId, args }) => {
+  mockPhoneTaskIpc();
+  vi.mocked(invoke).mockImplementation(async (channel: string) => {
+    if (channel === IPC.ListCodexModels)
+      return [{ slug: 'gpt-5', displayName: 'GPT-5', efforts: ['low', 'high'] }];
+    if (channel === IPC.CreateTask)
+      return { id: 'phone-task', branch_name: 'task/phone', worktree_path: '/tmp/phone' };
+    return channel === IPC.GetGitignoredDirs ? [] : undefined;
+  });
+  const reply = await phoneRequest(IPC.Remote_CreateTaskRequest, {
+    projectId: 'project',
+    name: 'From phone',
+    prompt: 'Do it',
+    agentId,
+    effort: 'high',
+  });
+  expect(reply).toMatchObject({ ok: true });
+  const launched = store.tasks['phone-task']?.agentIds[0] ?? '';
+  expect(store.agents[launched]?.def.args).toEqual(args);
+});
+
 it('lists available agents with the models a phone may pick', async () => {
   mockPhoneTaskIpc();
   const reply = await phoneRequest(IPC.Remote_GetAgentsRequest, {});
@@ -619,7 +669,11 @@ it.each([
   { agentId: 'unknown', error: 'Agent not available' },
   { agentId: 'gemini', model: 'opus', error: 'Model not available for this agent' },
   { agentId: 'claude', model: 'gpt-5', error: 'Model not available for this agent' },
-])('rejects a stale agent or model choice: $agentId $model', async (choice) => {
+  { agentId: 'gemini', effort: 'high', error: 'Reasoning level not available for this agent' },
+  { agentId: 'claude', effort: 'minimal', error: 'Reasoning level not available for this agent' },
+  // The cached Codex model names no levels, so none can be checked.
+  { agentId: 'codex', effort: 'high', error: 'Reasoning level not available for this agent' },
+])('rejects a stale agent, model or reasoning choice: $agentId $model $effort', async (choice) => {
   mockPhoneTaskIpc();
   const reply = await phoneRequest(IPC.Remote_CreateTaskRequest, {
     projectId: 'project',
@@ -627,6 +681,7 @@ it.each([
     prompt: 'Do it',
     agentId: choice.agentId,
     model: choice.model,
+    effort: choice.effort,
   });
   expect(reply).toMatchObject({ ok: false, error: choice.error });
   expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.CreateTask, expect.anything());

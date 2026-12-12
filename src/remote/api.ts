@@ -66,6 +66,10 @@ export interface MobileProject {
   /** The project the desktop last created a task in. */
   lastUsed?: boolean;
   agentName?: string;
+  /** Reasoning levels the project's agent takes; missing from older desktops. */
+  efforts?: string[];
+  /** The level the agent's own arguments set, which "Default" keeps. */
+  configuredEffort?: string;
 }
 
 /** List projects the New Task screen can target. Requires a paired token. */
@@ -80,6 +84,8 @@ export async function createTask(input: {
   projectId: string;
   name: string;
   prompt: string;
+  /** Omitted for "Default": the agent keeps its configured level. */
+  effort?: string;
 }): Promise<string> {
   const token = getPairedToken();
   if (!token) throw new ApiError('Not paired', 401);

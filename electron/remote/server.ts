@@ -319,15 +319,21 @@ export interface RemoteProject {
   icon?: string;
   /** The project the desktop last created a task in. */
   lastUsed?: boolean;
+  agentName?: string;
+  /** Reasoning levels the project's agent takes; empty when it takes none. */
+  efforts?: readonly string[];
+  /** The level the agent's own arguments set, which "Default" keeps. */
+  configuredEffort?: string;
 }
 
-/** The task a paired phone asked for; agent and model fall back to the desktop default. */
+/** The task a paired phone asked for; agent, model and reasoning fall back to the desktop default. */
 export type MobileTaskRequest = {
   projectId: string;
   name: string;
   prompt: string;
   agentId?: string;
   model?: string;
+  effort?: string;
 };
 
 /**
@@ -1909,6 +1915,12 @@ export function startRemoteServer(opts: {
                 if (typeof body.model !== 'string' || !CODEX_MODEL_PATTERN.test(body.model))
                   return jsonEnd(400, { error: 'model is not a valid model name' });
                 request.model = body.model;
+              }
+              if (body.effort !== undefined) {
+                // The renderer checks the level against the agent's choices.
+                if (typeof body.effort !== 'string' || !/^[a-z]{1,20}$/.test(body.effort))
+                  return jsonEnd(400, { error: 'effort is not a valid reasoning level' });
+                request.effort = body.effort;
               }
               createTask(request)
                 .then((r) => jsonEnd(201, { taskId: r.taskId }))
