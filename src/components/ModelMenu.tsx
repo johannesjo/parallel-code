@@ -73,6 +73,7 @@ function MenuRow(props: { choice: ModelMenuChoice; checked: boolean; onPick: () 
     <button
       type="button"
       role="menuitemradio"
+      class="menu-row"
       aria-checked={props.checked}
       disabled={!!props.choice.disabledReason}
       title={props.choice.title}
@@ -94,10 +95,6 @@ function MenuRow(props: { choice: ModelMenuChoice; checked: boolean; onPick: () 
         font: 'inherit',
         'font-size': sf(12),
       }}
-      onMouseEnter={(e) => {
-        if (!props.choice.disabledReason) e.currentTarget.style.background = theme.bgHover;
-      }}
-      onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
     >
       {/* The space is reserved on every row, so the labels line up. */}
       <span

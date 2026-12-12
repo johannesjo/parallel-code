@@ -33,7 +33,6 @@ const infoBarBtnStyle: JSX.CSSProperties = {
   background: 'transparent',
   border: 'none',
   padding: '0 4px',
-  color: 'inherit',
   cursor: 'pointer',
   'font-family': 'inherit',
   'font-size': 'inherit',

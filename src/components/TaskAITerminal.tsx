@@ -395,6 +395,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                         <Show when={props.task.agentIds.length > 1}>
                           <button
                             type="button"
+                            class="btn-secondary"
                             title="Close AI agent"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -427,6 +428,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
               <Show when={multipleAgents()}>
                 <button
                   type="button"
+                  class="btn-secondary"
                   title={
                     tabsMode() ? 'Show agents side by side' : 'Show one agent at a time (tabs)'
                   }
@@ -622,6 +624,7 @@ function AddAgentMenu(props: { taskId: string }) {
   const [open, setOpen] = createSignal(false);
   const [addingAgentId, setAddingAgentId] = createSignal<string | null>(null);
   let menuRef: HTMLSpanElement | undefined;
+  let trigger: HTMLButtonElement | undefined;
 
   const availableAgents = () => store.availableAgents.filter((agent) => agent.available !== false);
 
@@ -653,8 +656,12 @@ function AddAgentMenu(props: { taskId: string }) {
   return (
     <span style={{ position: 'relative', display: 'inline-flex' }} ref={(el) => (menuRef = el)}>
       <button
+        ref={trigger}
         type="button"
+        class="btn-secondary"
         title="Add AI agent"
+        aria-haspopup="menu"
+        aria-expanded={open()}
         onClick={(e) => {
           e.stopPropagation();
           setOpen(!open());
@@ -677,6 +684,15 @@ function AddAgentMenu(props: { taskId: string }) {
       </button>
       <Show when={open()}>
         <div
+          ref={focusFirstMenuItem}
+          role="menu"
+          aria-label="Add agent"
+          onKeyDown={(e) =>
+            handleMenuKeyDown(e, () => {
+              setOpen(false);
+              trigger?.focus();
+            })
+          }
           style={{
             position: 'absolute',
             top: '100%',
@@ -691,13 +707,18 @@ function AddAgentMenu(props: { taskId: string }) {
             'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
           }}
         >
-          <div style={{ padding: '4px 10px', 'font-size': sf(11), color: theme.fgMuted }}>
+          <div
+            aria-hidden="true"
+            style={{ padding: '4px 10px', 'font-size': sf(11), color: theme.fgMuted }}
+          >
             Add agent
           </div>
           <For each={availableAgents()}>
             {(agentDef) => (
               <button
                 type="button"
+                role="menuitem"
+                class="menu-row"
                 title={agentDef.description}
                 disabled={addingAgentId() !== null}
                 onClick={(e) => {
@@ -714,13 +735,6 @@ function AddAgentMenu(props: { taskId: string }) {
                   cursor: addingAgentId() === null ? 'pointer' : 'default',
                   'font-size': sf(11),
                   'text-align': 'left',
-                }}
-                onMouseEnter={(e) => {
-                  if (addingAgentId() === null) e.currentTarget.style.background = theme.bgHover;
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background =
-                    addingAgentId() === agentDef.id ? theme.bgSelected : 'transparent';
                 }}
               >
                 {agentDef.name}
@@ -1094,7 +1108,7 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
   return (
     <span style={{ position: 'relative', display: 'inline-flex' }} ref={(el) => (menuRef = el)}>
       <button
-        class="btn-with-icon"
+        class="btn-secondary btn-with-icon"
         onClick={(e) => {
           e.stopPropagation();
           restartAgent(props.agentId, false);
@@ -1115,6 +1129,7 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
       </button>
       <button
         ref={toggle}
+        class="btn-secondary"
         aria-label="More ways to restart"
         aria-haspopup="menu"
         aria-expanded={showAgentMenu()}
@@ -1187,6 +1202,7 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
               {(agentDef) => (
                 <button
                   role="menuitem"
+                  class="menu-row"
                   title={agentDef.description}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -1207,14 +1223,6 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
                     cursor: 'pointer',
                     'font-size': sf(11),
                     'text-align': 'left',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (agentDef.id !== props.agentDefId)
-                      e.currentTarget.style.background = theme.bgHover;
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background =
-                      agentDef.id === props.agentDefId ? theme.bgSelected : 'transparent';
                   }}
                 >
                   {agentDef.name}

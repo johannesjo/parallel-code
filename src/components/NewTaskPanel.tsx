@@ -1543,6 +1543,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
           >
             <button
               type="button"
+              class="text-btn"
               aria-expanded={advancedOpen()}
               aria-controls={advancedOptionsId}
               onClick={() => setAdvancedOpen((open) => !open)}

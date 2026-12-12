@@ -552,6 +552,8 @@ body.font-smoothing {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* Here, not inline, so the hover rule below can win. */
+  color: inherit;
 }
 
 .task-pr-link {
@@ -657,8 +659,8 @@ body.font-smoothing {
   max-width: min(32ch, 30%);
 }
 
-/* Routine link: neutral like the rest of the bar, emphasis on hover only. */
-.task-branch-source:hover {
+/* Routine links: neutral like the rest of the bar, emphasis on hover only. */
+.task-branch-info-button:hover {
   color: var(--fg);
 }
 
@@ -3109,6 +3111,18 @@ textarea::placeholder {
 
 .icon-btn:active:not(:disabled) {
   transform: translateY(1px);
+}
+
+/* Borderless text buttons (links, disclosures, tabs) have no fill or border to
+   change, so hover brings the label to full strength instead. */
+.text-btn:hover:not(:disabled) {
+  color: var(--fg) !important;
+}
+
+/* Rows in small pop-up menus light up under the pointer; keyboard focus gets
+   the shared focus ring. */
+.menu-row:hover:not(:disabled) {
+  background: var(--bg-hover) !important;
 }
 
 /* Projects-section header toggle (collapsed/expanded). Subtle hover so the

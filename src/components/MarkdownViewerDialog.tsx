@@ -13,7 +13,8 @@ import { createHighlightedMarkdown } from '../lib/marked-shiki';
 import { theme } from '../lib/theme';
 import { store } from '../store/store';
 import { Dialog } from './Dialog';
-import { CheckIcon, CloseIcon, CopyIcon } from './icons';
+import { CheckIcon, CopyIcon } from './icons';
+import { DialogCloseButton } from './DialogCloseButton';
 
 /** A Markdown file a terminal link pointed at, shown in a dialog over the task. */
 export interface MarkdownViewer {
@@ -123,6 +124,7 @@ function MarkdownViewerDialog(props: {
         </span>
         <span style={{ flex: '1' }} />
         <button
+          class="icon-btn"
           onClick={copyMarkdown}
           style={{
             background: 'transparent',
@@ -140,6 +142,7 @@ function MarkdownViewerDialog(props: {
         </button>
         <Show when={props.filePath}>
           <button
+            class="icon-btn"
             onClick={() => {
               invoke(IPC.OpenPath, { filePath: props.filePath }).catch(console.error);
             }}
@@ -158,22 +161,7 @@ function MarkdownViewerDialog(props: {
             <ExternalLinkIcon />
           </button>
         </Show>
-        <button
-          onClick={() => props.onClose()}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: theme.fgMuted,
-            cursor: 'pointer',
-            padding: '4px',
-            display: 'flex',
-            'align-items': 'center',
-            'border-radius': 'var(--radius-xs)',
-          }}
-          title="Close"
-        >
-          <CloseIcon />
-        </button>
+        <DialogCloseButton label="Close" onClick={() => props.onClose()} />
       </div>
       <div
         style={{

@@ -524,19 +524,27 @@ function FileSection(props: {
           'user-select': 'none',
         }}
       >
-        {/* Collapse indicator */}
-        <span
+        {/* Collapse toggle. The header's click handler does the toggling; the
+            button makes it reachable by keyboard, where Enter and Space click it. */}
+        <button
+          type="button"
+          aria-expanded={!props.collapsed}
+          aria-label={props.file.path}
           style={{
+            background: 'transparent',
+            border: 'none',
+            padding: '0 2px',
+            font: 'inherit',
             color: theme.fgSubtle,
             'font-size': sf(12),
-            'user-select': 'none',
+            cursor: 'pointer',
             transition: 'transform var(--motion-fast) var(--ease-out)',
             transform: props.collapsed ? 'rotate(-90deg)' : 'rotate(0deg)',
             display: 'inline-block',
           }}
         >
           ▾
-        </span>
+        </button>
 
         {/* Status badge */}
         <span
@@ -608,6 +616,7 @@ function FileSection(props: {
 
         {/* Open in editor button */}
         <button
+          class="icon-btn"
           onClick={(e) => {
             e.stopPropagation();
             openFileInEditor(props.worktreePath, props.file.path);
@@ -1056,6 +1065,7 @@ export function ScrollingDiffView(props: ScrollingDiffViewProps) {
             it.
           </span>
           <button
+            class="btn-secondary"
             onClick={expandAll}
             style={{
               background: 'transparent',

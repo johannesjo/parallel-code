@@ -81,6 +81,7 @@ export function InlineInput(props: InlineInputProps) {
         }}
       >
         <button
+          classList={{ 'text-btn': mode() !== 'review' }}
           onClick={() => setMode('review')}
           style={{
             background: mode() === 'review' ? theme.warning : 'transparent',
@@ -94,6 +95,7 @@ export function InlineInput(props: InlineInputProps) {
           Comment
         </button>
         <button
+          classList={{ 'text-btn': mode() !== 'ask' }}
           onClick={() => setMode('ask')}
           style={{
             background: mode() === 'ask' ? theme.accent : 'transparent',
@@ -151,6 +153,7 @@ export function InlineInput(props: InlineInputProps) {
 
       {/* Cancel button */}
       <button
+        class="btn-secondary"
         onClick={() => props.onDismiss()}
         title="Cancel (Esc)"
         aria-label="Cancel"

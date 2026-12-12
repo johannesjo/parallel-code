@@ -63,6 +63,7 @@ function MCPLogModal(props: { onClose: () => void }) {
           MCP Logs
         </span>
         <button
+          class="icon-btn"
           style={{
             background: 'none',
             border: 'none',
