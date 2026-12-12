@@ -114,6 +114,7 @@
   "MCP_FinishRequest": "mcp_finish_request",
   "MCP_CreateIndependentTaskRequest": "mcp_create_independent_task_request",
   "MCP_ImportWorktreeRequest": "mcp_import_worktree_request",
+  "MCP_ListProjectsRequest": "mcp_list_projects_request",
   "Remote_GetNotesRequest": "remote_get_notes_request",
   "Remote_SetNotesRequest": "remote_set_notes_request",
   "Remote_CloseTaskRequest": "remote_close_task_request",

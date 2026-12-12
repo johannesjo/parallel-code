@@ -82,6 +82,11 @@ export interface IndependentTaskRequest {
   requestId: string;
   /** Pass to `assertIndependentLaunch` right before the agent starts. */
   launchId: string;
+  /** Another project the user approved; without it, the creator's project. */
+  projectId?: string;
+  /** With projectId, when the creator runs in Docker: the target project's own built image,
+   *  which the task runs in instead of the creator's. */
+  targetDockerImage?: string;
 }
 
 /**
@@ -186,6 +191,7 @@ export type DelegationRequest =
   | { action: 'projectPolicy'; policy: ProjectDelegationPolicy }
   | { action: 'orchestrationSetting'; enabled: boolean }
   | { action: 'crossProjectReadSetting'; enabled: boolean }
+  | { action: 'crossProjectTaskSetting'; enabled: boolean }
   | { action: 'pause'; taskId: string; paused: boolean }
   | { action: 'holdCoordinatorMessages'; taskId: string; held: boolean }
   /** Hands a top-level task to its project's Project chat; `to: null` takes it back. */

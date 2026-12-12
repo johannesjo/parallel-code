@@ -17,6 +17,7 @@ import {
 import { DelegationService } from '../mcp/delegation.js';
 import type { CreatedTaskDetail } from '../shared/created-tasks.js';
 import type { CrossProjectReadRequest } from '../mcp/cross-project-reads.js';
+import type { CrossProjectTaskRequest, TaskProject } from '../mcp/cross-project-tasks.js';
 import type { Coordinator } from '../mcp/coordinator.js';
 import { removeCanvasConfig } from '../mcp/canvas-config.js';
 import { getMCPRemoteServerUrl } from '../mcp/config.js';
@@ -44,6 +45,12 @@ export interface McpRuntimeOptions {
   ) => Promise<{ taskId: string; resumedSessionId: string | null }>;
   /** Asks the user whether a session may read another project; true allows. */
   confirmCrossProjectRead: (request: CrossProjectReadRequest) => Promise<boolean>;
+  /** The projects that take tasks, as the renderer lists them. */
+  listProjects: () => Promise<TaskProject[]>;
+  /** Asks the user whether an agent may create a task in another project; true allows. */
+  confirmCrossProjectTask: (request: CrossProjectTaskRequest) => Promise<boolean>;
+  /** The image a project's own Dockerfile builds and whether it is built; null without one. */
+  projectDockerImage: (projectRoot: string) => Promise<{ image: string; built: boolean } | null>;
   /** The renderer knows lanes, PRs and Finish requests of the coordinator's tasks. */
   createdTaskDetails: (request: {
     coordinatorTaskId: string;
@@ -128,6 +135,9 @@ export function createMcpRuntime(opts: McpRuntimeOptions): McpRuntime {
     createIndependent: opts.createIndependentTask,
     importWorktree: opts.importWorktree,
     confirmCrossProjectRead: opts.confirmCrossProjectRead,
+    listProjects: opts.listProjects,
+    confirmCrossProjectTask: opts.confirmCrossProjectTask,
+    projectDockerImage: opts.projectDockerImage,
     createdTaskDetails: opts.createdTaskDetails,
     taskProposals: opts.taskProposals,
     mergeImpact: opts.mergeImpact,

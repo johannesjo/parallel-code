@@ -52,6 +52,7 @@ import {
   buildDockerImage,
   resolveProjectDockerfile,
   projectImageTag,
+  projectDockerImage,
 } from './pty.js';
 import {
   ensurePlansDirectory,
@@ -252,6 +253,7 @@ import { listSessionsForCwd } from '../sessions/scan.js';
 import { validateBranchName as sharedValidateBranchName, validateUUID } from '../mcp/validation.js';
 import { debug as logDebug, warn as logWarn, errMessage } from '../log.js';
 import { getMCPRemoteServerUrl, detectStaleDockerMCPUrl } from '../mcp/config.js';
+import { crossProjectTaskDialog } from '../mcp/cross-project-tasks.js';
 import { redactServerUrl } from '../remote/server.js';
 import { readTailscaleState } from '../remote/tailscale-status.js';
 
@@ -754,6 +756,28 @@ export function registerAllHandlers(win: BrowserWindow): void {
       });
       return response === 0;
     },
+    listProjects: async () =>
+      (
+        await callRenderer<Array<{ id: string; name: string; path: string }>>(
+          IPC.MCP_ListProjectsRequest,
+          {},
+        )
+      ).map(({ id, name, path: projectPath }) => ({ id, name, path: projectPath })),
+    confirmCrossProjectTask: async (request) => {
+      if (win.isDestroyed()) throw new Error('Desktop app is not available');
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question',
+        title: 'Create a task in another project?',
+        ...crossProjectTaskDialog(request),
+        buttons: ['Create task', 'Deny'],
+        // Deny is the default: Enter or Escape on an unexpected dialog must not start work.
+        defaultId: 1,
+        cancelId: 1,
+      });
+      return response === 0;
+    },
+    projectDockerImage: async (projectRoot) =>
+      path.isAbsolute(projectRoot) ? projectDockerImage(projectRoot) : null,
   });
   const { transport, delegation, pendingSpawns, canvasOwners, wideBindAgents, needsWideBind } = mcp;
   const taskNames = new Map<string, string>();
