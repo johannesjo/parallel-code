@@ -900,6 +900,44 @@ it('narrows the file suggestions to what follows the @ and picks one with the ke
   expect(container.querySelector('.chat-context-chips')?.textContent).toContain('src/forecast.ts');
 });
 
+it('finds files by scattered letters and marks the letters that matched', async () => {
+  await update({
+    onListFiles: async () => [
+      'README.md',
+      'src/components/chat/command-complete.tsx',
+      'src/components/chat/Composer.tsx',
+    ],
+  });
+  const marked = (path: string, part: string) =>
+    Array.from(fileOption(path).querySelectorAll(`${part} mark`), (mark) => mark.textContent);
+  await type(' @rdmemd');
+  expect(fileOptions()).toEqual(['README.md']);
+  // A file at the top of the worktree has no folder to show.
+  expect(fileOption('README.md').querySelector('small')?.textContent).toBe('');
+  expect(marked('README.md', 'span')).toEqual(['R', 'DME', 'md']);
+  await act(() => press('Escape'));
+  await type(' @cmdcompl');
+  expect(fileOptions()).toEqual(['src/components/chat/command-complete.tsx']);
+  expect(marked('src/components/chat/command-complete.tsx', 'span')).toEqual([
+    'c',
+    'm',
+    'd',
+    'compl',
+  ]);
+  await type(' @chat/comp');
+  // A stretch of the path outranks letters picked out of it.
+  expect(fileOptions()).toEqual([
+    'src/components/chat/Composer.tsx',
+    'src/components/chat/command-complete.tsx',
+  ]);
+  expect(marked('src/components/chat/Composer.tsx', 'small')).toEqual(['chat']);
+  expect(marked('src/components/chat/Composer.tsx', 'span')).toEqual(['Comp']);
+  await act(() => press('Enter'));
+  expect(container.querySelector('.chat-context-chips')?.textContent).toContain(
+    'src/components/chat/Composer.tsx',
+  );
+});
+
 it('lists the files once per @, not on every letter typed after it', async () => {
   const listFiles = vi.fn(async () => ['src/forecast.ts']);
   await update({ onListFiles: listFiles });
@@ -1031,6 +1069,20 @@ it('completes Codex skills with dollar syntax from either trigger', async () => 
   await type('$review');
   await act(() => enter());
   expect(send).toHaveBeenCalledTimes(2);
+
+  await update({
+    draft: '',
+    state: {
+      ...props.state,
+      commands: [
+        { name: 'code-review', description: 'Review code', argumentHint: '', prefix: '$' },
+      ],
+    },
+  });
+  await type('$rev');
+  expect(suggestions()).toEqual([{ text: '$code-reviewReview code', selected: true }]);
+  await act(() => press('Tab'));
+  expect(props.draft).toBe('$code-review ');
 });
 
 it('sends a fully typed command and leaves a dismissed or unmatched slash alone', async () => {
@@ -1066,6 +1118,64 @@ it('sends a fully typed command and leaves a dismissed or unmatched slash alone'
   await update({ draft: '' });
   await type('/re and /re');
   expect(suggestions()).toEqual([]);
+});
+
+it('completes a command from a word inside its name, marking the typed letters', async () => {
+  await update({
+    draft: '',
+    state: {
+      ...props.state,
+      commands: [
+        { name: 'code-review', description: 'Review code', argumentHint: '' },
+        { name: 'plugin:review-pr', description: 'Review a PR', argumentHint: '' },
+        { name: 'preview', description: 'Preview the app', argumentHint: '' },
+        { name: 'reviewers', description: 'List reviewers', argumentHint: '' },
+        { name: 'review', description: 'Review the diff', argumentHint: '' },
+      ],
+    },
+  });
+  await type('/review');
+  // Exact name, then name prefix, then a later word, each in the agent's order; never
+  // the middle of a word such as preview.
+  expect(suggestions().map((option) => option.text)).toEqual([
+    '/reviewReview the diff',
+    '/reviewersList reviewers',
+    '/code-reviewReview code',
+    '/plugin:review-prReview a PR',
+  ]);
+  const marked = Array.from(container.querySelectorAll('[role="option"] mark'), (mark) => [
+    mark.textContent,
+    mark.parentElement?.textContent,
+  ]);
+  expect(marked).toEqual([
+    ['review', '/review'],
+    ['review', '/reviewers'],
+    ['review', '/code-review'],
+    ['review', '/plugin:review-pr'],
+  ]);
+  await act(() => press('ArrowDown'));
+  await act(() => press('ArrowDown'));
+  await act(() => press('Tab'));
+  expect(props.draft).toBe('/code-review ');
+});
+
+it('sends a path typed after a slash rather than completing a command inside it', async () => {
+  await update({
+    draft: '',
+    state: {
+      ...props.state,
+      commands: [
+        // Each holds the letters of "src", in order or in a row, but not at a word start.
+        { name: 'resources', description: '', argumentHint: '' },
+        { name: 'docsrc', description: '', argumentHint: '' },
+      ],
+    },
+  });
+  await type('/src');
+  expect(suggestions()).toEqual([]);
+  await type('/app.ts');
+  await act(() => enter());
+  expect(send).toHaveBeenLastCalledWith('/src/app.ts', []);
 });
 
 it('puts the caret where the @ was when a file is picked mid-draft', async () => {

@@ -1357,6 +1357,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* The typed letters: weight and full text colour only, as a match is not an alert. */
+.chat-command-list mark {
+  background: none;
+  color: var(--fg);
+  font-weight: 600;
+}
 .chat-queue {
   padding: 6px 8px;
   margin-bottom: 8px;

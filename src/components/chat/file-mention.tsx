@@ -11,21 +11,13 @@ import {
   on,
   onCleanup,
 } from 'solid-js';
+import { rankPaths } from './fuzzy-match';
+import { Highlighted } from './Highlighted';
 
 /** Enough to pick from; more matches mean the name needs another letter. */
 const MAX_SHOWN = 50;
 
 const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
-
-/** Paths containing the query, those whose file name starts with it first. */
-function matchFiles(files: string[], query: string): string[] {
-  const needle = query.toLocaleLowerCase();
-  const named = (file: string) => fileName(file).toLocaleLowerCase().startsWith(needle);
-  return files
-    .filter((file) => file.toLocaleLowerCase().includes(needle))
-    .sort((a, b) => Number(named(b)) - Number(named(a)))
-    .slice(0, MAX_SHOWN);
-}
 
 /**
  * `@` typed at a word start suggests worktree files matching the word that follows.
@@ -86,9 +78,10 @@ export function createFileMention(input: {
   const matches = createMemo(() => {
     const typed = query();
     if (typed === undefined) return [];
-    return matchFiles(
+    return rankPaths(
       all().filter((file) => !input.files().includes(file)),
       typed,
+      MAX_SHOWN,
     );
   });
   createEffect(on(matches, () => setActive(0)));
@@ -145,7 +138,7 @@ export function createFileMention(input: {
       setActive((active() + step + list.length) % list.length);
       document.getElementById(optionId(active()))?.scrollIntoView({ block: 'nearest' });
     } else if ((event.key === 'Enter' || event.key === 'Tab') && plain)
-      choose(list[active()] ?? list[0]);
+      choose((list[active()] ?? list[0]).path);
     else return false;
     event.preventDefault();
     event.stopPropagation();
@@ -193,20 +186,31 @@ export function MentionList(props: { mention: FileMention }) {
         <Match when={props.mention.matches().length}>
           <ul id={props.mention.listId} role="listbox" aria-label="Files" class="chat-command-list">
             <For each={props.mention.matches()}>
-              {(file, index) => (
-                <li
-                  id={props.mention.optionId(index())}
-                  role="option"
-                  title={file}
-                  aria-selected={index() === props.mention.active()}
-                  // Keep focus in the composer, as a click on the list is a completion.
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => props.mention.choose(file)}
-                >
-                  <span>{fileName(file)}</span>
-                  <small>{file.slice(0, -fileName(file).length - 1)}</small>
-                </li>
-              )}
+              {(match, index) => {
+                const name = fileName(match.path);
+                const nameStart = match.path.length - name.length;
+                return (
+                  <li
+                    id={props.mention.optionId(index())}
+                    role="option"
+                    title={match.path}
+                    aria-selected={index() === props.mention.active()}
+                    // Keep focus in the composer, as a click on the list is a completion.
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => props.mention.choose(match.path)}
+                  >
+                    <span>
+                      <Highlighted text={name} ranges={match.ranges} offset={nameStart} />
+                    </span>
+                    <small>
+                      <Highlighted
+                        text={match.path.slice(0, Math.max(nameStart - 1, 0))}
+                        ranges={match.ranges}
+                      />
+                    </small>
+                  </li>
+                );
+              }}
             </For>
           </ul>
         </Match>
