@@ -249,6 +249,20 @@ export function Composer(props: ComposerProps) {
       <CommandList complete={commands} />
       <MentionList mention={mention} />
       <div class="chat-composer" classList={{ 'chat-composer-shell': c.shellMode() }}>
+        {/* Laid out for the whole turn and shown once there is a draft, so typing moves nothing.
+            Above the box: the composer is docked at the bottom, so a turn starting or ending
+            moves neither the box nor its controls. */}
+        <Show when={working()}>
+          <button
+            class="chat-interrupt btn-with-icon"
+            style={{ visibility: hasContent() ? 'visible' : 'hidden' }}
+            disabled={busy() || props.disabled}
+            onClick={() => void c.stop(true)}
+          >
+            <SendIcon size={12} />
+            Interrupt and send now
+          </button>
+        </Show>
         <div class="chat-composer-row">
           <Show when={c.shellMode()}>
             <span class="chat-shell-prompt" aria-hidden="true">
@@ -343,18 +357,6 @@ export function Composer(props: ComposerProps) {
           <div role="status" class="chat-composer-status">
             Reading images…
           </div>
-        </Show>
-        {/* Laid out for the whole turn and shown once there is a draft, so typing moves nothing. */}
-        <Show when={working()}>
-          <button
-            class="chat-interrupt btn-with-icon"
-            style={{ visibility: hasContent() ? 'visible' : 'hidden' }}
-            disabled={busy() || props.disabled}
-            onClick={() => void c.stop(true)}
-          >
-            <SendIcon size={12} />
-            Interrupt and send now
-          </button>
         </Show>
         <div class="chat-composer-settings">
           <ModelPicker
