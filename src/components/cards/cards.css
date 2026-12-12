@@ -647,7 +647,7 @@ button.pin-group:hover .pin:not([data-warn]) b {
   background: var(--border);
 }
 
-/* The one-time cards offer: where the keyboard-shortcut notice sits, and only after it. */
+/* An agent's card question floats where the keyboard-shortcut notice sits, and only after it. */
 .cards-offer {
   position: fixed;
   top: 46px;
@@ -676,6 +676,33 @@ button.pin-group:hover .pin:not([data-warn]) b {
   gap: 8px;
   justify-content: flex-end;
   margin-top: 4px;
+}
+/* The one-time cards offer, one line in the status bar: it covers no task. When
+   the bar is narrow the text gives way and the answers stay. */
+.cards-offer-docked {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+.cards-offer-docked-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cards-offer-docked strong {
+  color: var(--fg);
+  font-weight: 500;
+}
+.cards-offer-docked .cards-offer-actions {
+  flex-shrink: 0;
+  gap: 6px;
+  margin-top: 0;
+}
+.cards-offer-docked .cards-offer-actions button {
+  padding: 1px 8px;
 }
 /* Outside a dialog footer the shared button classes carry no size of their own.
    Turn on ranks first by full-strength text, not colour. */

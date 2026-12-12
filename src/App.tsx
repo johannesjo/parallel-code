@@ -72,12 +72,10 @@ import { MacTitleBar } from './components/MacTitleBar';
 import { UsageStatusBar } from './components/UsageStatusBar';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { CardChangeRequest } from './components/cards/CardChangeRequest';
-import { CardsOffer } from './components/cards/CardsOffer';
 import { linkButtonStyle, theme } from './lib/theme';
 import * as log from './lib/log';
 import {
   store,
-  waitingCardChanges,
   loadAgents,
   loadState,
   isStateLoaded,
@@ -1178,19 +1176,7 @@ function App() {
             </button>
           </div>
         </Show>
-        <Show
-          when={
-            !bare() &&
-            store.keybindingMigrationDismissed &&
-            store.cardsOfferPending &&
-            store.showCards &&
-            // An agent's question takes the same place, and it is waiting on the answer.
-            waitingCardChanges().length === 0
-          }
-        >
-          <CardsOffer />
-        </Show>
-        {/* Waits for the shortcut notice, which sits in the same place, as the offer does. */}
+        {/* Waits for the shortcut notice, which sits in the same place. */}
         <Show when={!bare() && store.keybindingMigrationDismissed}>
           <CardChangeRequest />
         </Show>
