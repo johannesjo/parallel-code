@@ -123,7 +123,7 @@ export function InlineInput(props: InlineInputProps) {
           'border-radius': 'var(--radius-xs)',
           color: theme.fg,
           'font-size': sf(13),
-          'font-family': "'JetBrains Mono', monospace",
+          'font-family': 'var(--font-ui)',
           padding: '4px 8px',
           outline: 'none',
         }}

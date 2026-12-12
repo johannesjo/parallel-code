@@ -144,7 +144,7 @@ function SidebarAnnotationItem(props: {
               'border-radius': 'var(--radius-xs)',
               color: theme.fg,
               'font-size': sf(12),
-              'font-family': "'JetBrains Mono', monospace",
+              'font-family': 'var(--font-ui)',
               padding: '4px 8px',
               'margin-top': '4px',
               outline: 'none',

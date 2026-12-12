@@ -1459,7 +1459,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                 padding: '10px 14px',
                 color: theme.fg,
                 'font-size': '14px',
-                'font-family': 'var(--font-mono)',
+                'font-family': 'var(--font-ui)',
                 outline: 'none',
                 resize: 'vertical',
               }}

@@ -106,7 +106,7 @@
 /* Conversation text carries the meaning, so it reads a step larger and looser
    than the surrounding chrome, which stays at 11–13px. */
 .chat-markdown.plan-markdown {
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.7;
   color: var(--fg);
 }
@@ -130,7 +130,7 @@
   font-size: 15px;
 }
 .chat-markdown.plan-markdown :is(h4, h5, h6) {
-  font-size: 13.5px;
+  font-size: 14px;
   letter-spacing: -0.01em;
 }
 .chat-markdown.plan-markdown strong {
@@ -205,7 +205,7 @@
   background: color-mix(in srgb, var(--chat-accent) 10%, var(--chat-surface));
   border: 1px solid transparent;
   border-radius: 16px;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.7;
   white-space: pre-wrap;
 }
@@ -689,7 +689,8 @@
   outline: none;
   background: transparent;
   resize: none;
-  font: 13px/22px var(--font-ui);
+  /* Same size as the sent message, so text does not shrink or grow on send. */
+  font: 14px/22px var(--font-ui);
 }
 /* `field-sizing: content` sizes an empty field to its placeholder, so a wrapped
    hint made the box shrink on the first keystroke. One line keeps it steady. */

@@ -645,7 +645,7 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
                   'flex-shrink': '0',
                   color: theme.fg,
                   'font-size': sf(12),
-                  'font-family': "'JetBrains Mono', monospace",
+                  'font-family': 'var(--font-ui)',
                   resize: 'none',
                 }}
               />

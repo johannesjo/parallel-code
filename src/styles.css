@@ -6159,7 +6159,7 @@ span.tour-outline-twisty[data-open] {
   background: color-mix(in srgb, var(--fg) 3%, transparent);
   color: var(--fg-muted);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.7;
   white-space: pre;
 }
@@ -6308,7 +6308,7 @@ span.tour-outline-twisty[data-open] {
 .understanding-notes-body {
   margin-top: 8px;
   color: var(--fg-muted);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
 }
 
@@ -6342,7 +6342,7 @@ span.tour-outline-twisty[data-open] {
   padding: 20px 22px;
   border: 1px solid var(--border-subtle);
   color: var(--fg);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .understanding-card[data-form='flow'] .mermaid-rendered {
