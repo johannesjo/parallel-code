@@ -171,6 +171,33 @@ function editAsDocumentActions(filePath: string, isShortcut: boolean): TerminalL
   ];
 }
 
+/** A worktree file's path as the changes list shows it; a folder's goes without its trailing "/". */
+function copyRelativeItems(filePath: string, worktreePath: string): TerminalLinkAction[] {
+  const relative = worktreeRelativePath(worktreePath, filePath)?.replace(/\/$/, '');
+  return relative
+    ? [
+        {
+          label: 'Copy relative path',
+          icon: () => <CopyIcon size={14} />,
+          run: () => copyPath(relative),
+        },
+      ]
+    : [];
+}
+
+/**
+ * For surfaces that open a file on a plain click (changes rows, chat links):
+ * "What Cmd+click does: x" hints become plain "X", and other shortcut hints go.
+ */
+export function withoutClickHints(actions: TerminalLinkAction[]): TerminalLinkAction[] {
+  return actions.map((action) => {
+    const title = action.title?.replace(/^What \S+\+click does: (.)/, (_, first: string) =>
+      first.toUpperCase(),
+    );
+    return { ...action, title: title?.includes('+click') ? undefined : title };
+  });
+}
+
 /** Every place a file an agent printed can open, offered when its link is clicked. */
 export function fileLinkMenu(
   filePath: string,
@@ -280,6 +307,7 @@ export function fileLinkMenu(
           ]
         : []),
       { label: 'Copy path', icon: () => <CopyIcon size={14} />, run: () => copyPath(filePath) },
+      ...copyRelativeItems(filePath, ctx.worktreePath),
     ],
     open,
   };

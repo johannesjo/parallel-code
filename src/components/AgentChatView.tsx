@@ -49,7 +49,7 @@ import { createImageViewer } from './ImageViewer';
 import { imageDestinationForTask } from './send-image-to-agent';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { errMessage, warn as logWarn } from '../lib/log';
-import { copyPath, fileLinkMenu, worktreeRelativePath } from './file-link-menu';
+import { copyPath, fileLinkMenu, withoutClickHints, type ChangesLink } from './file-link-menu';
 import { linkedFile } from './chat/chat-markdown';
 import { linkedImagePaths, resolveLinkedFile } from '../lib/linked-files';
 import { CopyIcon, SyncIcon } from './icons';
@@ -75,6 +75,10 @@ export function AgentChatView(props: {
   onReady?: (focus: () => void) => void;
   onReview?: (path?: string, line?: number) => void;
   onOpenTour?: () => void;
+  /** The task's side panel; without one, files open in this task's canvas. */
+  onOpenInSidePanel?: (relativePath: string) => void;
+  /** The task's changed files, whose links offer their diff as the terminal's do. */
+  changes?: ChangesLink;
 }) {
   const provider = () => agentChatProvider(props.agentId);
   const agentName = () => (provider() === 'claude' ? 'Claude' : 'Codex');
@@ -257,19 +261,15 @@ export function AgentChatView(props: {
       return [
         { label: 'Copy path', icon: () => <CopyIcon size={14} />, run: () => copyPath(cited) },
       ];
-    return fileLinkMenu(filePath, terminalLinkLine(cited), {
+    const { actions } = fileLinkMenu(filePath, terminalLinkLine(cited), {
       worktreePath: root,
       openDialog: markdownViewer.show,
-      // As a click does: with document workspaces on, the menu leads with the document viewer.
-      openMarkdown: asDocument(filePath)
-        ? undefined
-        : (path) => {
-            const relative = worktreeRelativePath(root, path);
-            if (relative) openInCanvas(relative);
-            else markdownViewer.show(path);
-          },
+      openInSidePanel: props.onOpenInSidePanel ?? openInCanvas,
+      changes: props.changes,
       openImage,
-    }).actions;
+    });
+    // Chat links ignore Cmd/Ctrl, so the terminal's shortcut hints don't apply.
+    return withoutClickHints(actions);
   }
   /** The file a right-clicked chat link names, or undefined off a file link. */
   function fileLinkAt(target: Element): string | undefined {

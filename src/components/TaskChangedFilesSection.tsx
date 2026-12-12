@@ -208,6 +208,7 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
       >
         <ChangedFilesList
           worktreePath={props.task.worktreePath}
+          taskId={props.task.id}
           projectRoot={getProject(props.task.projectId)?.path}
           branchName={props.task.branchName}
           baseBranch={diffBaseBranch()}

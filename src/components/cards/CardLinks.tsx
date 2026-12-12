@@ -9,7 +9,7 @@ import { terminalLinkLine } from '../../lib/terminalLinks';
 import { openCanvasBrowserAt, showNotification } from '../../store/store';
 import { createCardMenu } from '../board/card-menu';
 import type { MenuAction } from '../chat/MoreMenu';
-import { copyPath, fileLinkMenu, type FileLinkContext } from '../file-link-menu';
+import { copyPath, fileLinkMenu, withoutClickHints, type FileLinkContext } from '../file-link-menu';
 import { CloseIcon, CopyIcon, ExternalLinkIcon, EyeIcon } from '../icons';
 import { createImageViewer } from '../ImageViewer';
 import { imageDestinationForTask } from '../send-image-to-agent';
@@ -151,7 +151,8 @@ export function CardLinkHost(props: {
     });
     return {
       open: withOpen(links.open),
-      actions: asMenuActions(links.actions, opened),
+      // Card links open on a plain click, so the terminal's Cmd/Ctrl+click hints don't apply.
+      actions: asMenuActions(withoutClickHints(links.actions), opened),
     };
   };
   return (

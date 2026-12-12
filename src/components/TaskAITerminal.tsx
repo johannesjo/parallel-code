@@ -562,6 +562,8 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                     },
                   })
                 }
+                onOpenInSidePanel={props.onOpenInSidePanel}
+                changes={props.changes}
                 findBareFile={(name) => findBareFile(name, props.task)}
                 onEditAsDocument={store.documentWorkspacesEnabled ? editAsDocument : undefined}
                 onReview={props.onReview}
@@ -757,6 +759,9 @@ function AgentTerminalPane(props: {
   visible: boolean;
   onSelect: () => void;
   fileLinkMenu: (filePath: string, line: number | undefined) => FileLinkMenu;
+  /** For the chat view's file links, which build their menu with the chat's own viewers. */
+  onOpenInSidePanel?: (relativePath: string) => void;
+  changes?: ChangesLink;
   findBareFile: (name: string) => Promise<string | undefined>;
   onEditAsDocument?: (filePath: string) => void;
   onReady: (agentId: string, focusFn: () => void) => void;
@@ -922,6 +927,8 @@ function AgentTerminalPane(props: {
               <AgentChatView
                 onReview={props.onReview}
                 onOpenTour={props.onOpenTour}
+                onOpenInSidePanel={props.onOpenInSidePanel}
+                changes={props.changes}
                 task={props.task}
                 agentId={props.agentId}
                 active={

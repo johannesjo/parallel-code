@@ -343,7 +343,12 @@ describe('CardSlot links', () => {
     expect(mockInvoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/wt/src/app.ts' });
     expect(document.body.querySelector('[role="menu"]')).toBeNull();
     rightClick('src/app.ts');
-    expect(menuLabels()).toEqual(['Open with default app', 'Show in folder', 'Copy path']);
+    expect(menuLabels()).toEqual([
+      'Open with default app',
+      'Show in folder',
+      'Copy path',
+      'Copy relative path',
+    ]);
   });
 
   it('opens a source file in the editor on click, when one is set', () => {
@@ -403,6 +408,12 @@ describe('CardSlot links', () => {
     expect(openDiff).toHaveBeenCalledWith('src/app.ts');
     rightClick('docs/a.md');
     expect(menuLabels()).toContain('Open in side panel');
+    rightClick('src/app.ts:42');
+    // A card link opens on a plain click, so no Cmd/Ctrl+click hint.
+    const diffEntry = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent === 'Open in changes',
+    );
+    expect(diffEntry?.title).toBe("This file's diff in the changes dialog");
   });
 
   it('never runs a script on click: with no editor set, it has no default action', () => {

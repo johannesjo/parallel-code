@@ -663,6 +663,38 @@ describe('Codex chat view', () => {
     expect(mocks.revealItemInDir).toHaveBeenCalledWith('/home/me/tmp/work-recap.html');
   });
 
+  it('offers a changed file’s diff and the side panel, as the terminal does', async () => {
+    const open = vi.fn();
+    const onOpenInSidePanel = vi.fn();
+    dispose = render(
+      () => (
+        <AgentChatView
+          task={task()}
+          agentId="agent-1"
+          active
+          changes={{ has: (path) => path === 'docs/plan.md', open }}
+          onOpenInSidePanel={onOpenInSidePanel}
+        />
+      ),
+      container,
+    );
+    await tick();
+    const link = document.createElement('a');
+    link.href = `#parallel-code-file=${encodeURIComponent(`${task().worktreePath}/docs/plan.md`)}`;
+    container.querySelector('.mock-chat')?.append(link);
+    link.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const item = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+        (button) => button.textContent === label,
+      );
+    expect(document.querySelector('[role="menuitem"]')?.textContent).toBe('Open in changes');
+    item('Open in side panel')?.click();
+    expect(onOpenInSidePanel).toHaveBeenCalledWith('docs/plan.md');
+    link.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    item('Open in changes')?.click();
+    expect(open).toHaveBeenCalledWith('docs/plan.md');
+  });
+
   it('leaves text fields and Codex chats without a selection to their own right-click', async () => {
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
     await tick();

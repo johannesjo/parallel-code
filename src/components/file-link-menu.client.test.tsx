@@ -22,7 +22,7 @@ vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke }));
 
 import { IPC } from '../../electron/ipc/channels';
 import { fileLinkKind, isBinaryPath } from '../lib/file-kind';
-import { fileLinkMenu, worktreeRelativePath } from './file-link-menu';
+import { fileLinkMenu, withoutClickHints, worktreeRelativePath } from './file-link-menu';
 
 const worktreePath = '/repo/wt';
 function context() {
@@ -81,6 +81,7 @@ it('offers every Markdown destination for a worktree file', () => {
     'Show in folder',
     'Copy Markdown',
     'Copy path',
+    'Copy relative path',
   ]);
   run(menu, 'Open in side panel');
   expect(ctx.openInSidePanel).toHaveBeenCalledWith('docs/plan.md');
@@ -219,14 +220,26 @@ it('offers the right entries for each other kind', () => {
     'Open in editor',
     'Show in folder',
     'Copy path',
+    'Copy relative path',
   ]);
-  expect(labels('/repo/wt/main.ts', 4)).toEqual(['Open in editor', 'Show in folder', 'Copy path']);
+  expect(labels('/repo/wt/main.ts', 4)).toEqual([
+    'Open in editor',
+    'Show in folder',
+    'Copy path',
+    'Copy relative path',
+  ]);
   expect(labels('/repo/wt/shot.png')).toEqual([
     'Open with default app',
     'Show in folder',
     'Copy path',
+    'Copy relative path',
   ]);
-  expect(labels('/repo/wt/build.sh')).toEqual(['Open in editor', 'Show in folder', 'Copy path']);
+  expect(labels('/repo/wt/build.sh')).toEqual([
+    'Open in editor',
+    'Show in folder',
+    'Copy path',
+    'Copy relative path',
+  ]);
 });
 
 it('opens code in the editor at the cited line inside the worktree', () => {
@@ -331,6 +344,7 @@ it('names the default app when no editor is configured, and offers scripts none'
     'Open with default app',
     'Show in folder',
     'Copy path',
+    'Copy relative path',
   ]);
   expect(labels('/repo/wt/index.html')).toEqual([
     'Edit as document',
@@ -338,8 +352,13 @@ it('names the default app when no editor is configured, and offers scripts none'
     'Open in browser',
     'Show in folder',
     'Copy path',
+    'Copy relative path',
   ]);
-  expect(labels('/repo/wt/build.sh', 12)).toEqual(['Show in folder', 'Copy path']);
+  expect(labels('/repo/wt/build.sh', 12)).toEqual([
+    'Show in folder',
+    'Copy path',
+    'Copy relative path',
+  ]);
   // Cmd/Ctrl+click then offers the menu rather than an error.
   expect(fileLinkMenu('/repo/wt/build.sh', 12, context()).open).toBeUndefined();
 });
@@ -368,7 +387,11 @@ it('offers a folder open or copy, and opens it on Cmd/Ctrl+click', () => {
   mocks.store.editorCommand = 'code';
   expect(fileLinkKind('/repo/wt/src.d/')).toBe('folder');
   const menu = fileLinkMenu('/repo/wt/src.d/', undefined, context());
-  expect(menu.actions.map((a) => a.label)).toEqual(['Open folder', 'Copy path']);
+  expect(menu.actions.map((a) => a.label)).toEqual([
+    'Open folder',
+    'Copy path',
+    'Copy relative path',
+  ]);
   menu.open?.();
   expect(mocks.invoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/repo/wt/src.d/' });
   expect(mocks.openInEditor).not.toHaveBeenCalled();
@@ -418,6 +441,7 @@ it('opens a changed image, video or PDF with the default app, keeping its diff i
       'Open in changes',
       'Show in folder',
       'Copy path',
+      'Copy relative path',
     ]);
     expect(menu.actions[1]?.title).toBeUndefined();
     menu.open?.();
@@ -434,6 +458,7 @@ it('opens an image in the in-app viewer where the task has one, keeping the defa
     'Open with default app',
     'Show in folder',
     'Copy path',
+    'Copy relative path',
   ]);
   menu.open?.();
   expect(openImage).toHaveBeenCalledWith('/repo/wt/docs/shot.PNG');
@@ -480,4 +505,28 @@ it('opens a Windows terminal’s drive paths in the editor, not the default app'
   expect(mocks.openInEditor).toHaveBeenCalledWith('code', 'C:\\repo\\wt\\scripts\\setup.ts');
   expect(mocks.invoke).not.toHaveBeenCalled();
   expect(menu.actions.map((a) => a.label)).toContain('Show in folder');
+});
+
+it('copies a worktree path relative to the worktree, a folder without its trailing slash', async () => {
+  const writeText = vi.fn(() => Promise.resolve());
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  try {
+    run(fileLinkMenu('/repo/wt/docs/plan.md', undefined, context()), 'Copy relative path');
+    run(fileLinkMenu('/repo/wt/src.d/', undefined, context()), 'Copy relative path');
+    await vi.waitFor(() => expect(writeText.mock.calls).toEqual([['docs/plan.md'], ['src.d']]));
+    expect(labels('/elsewhere/main.ts')).not.toContain('Copy relative path');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('turns Cmd/Ctrl+click hints into plain descriptions for plain-click surfaces', () => {
+  mocks.store.documentWorkspacesEnabled = true;
+  const titles = (filePath: string) =>
+    withoutClickHints(fileLinkMenu(filePath, undefined, context()).actions).map((a) => a.title);
+  expect(titles('/repo/wt/docs/plan.md')[0]).toBe(
+    'Edit /repo/wt/docs/plan.md as a document (nothing is committed here)',
+  );
+  mocks.store.documentWorkspacesEnabled = false;
+  expect(titles('/repo/wt/docs/plan.md').filter(Boolean)).toEqual([]);
 });
