@@ -4,8 +4,9 @@ import { TaskBoardControls } from './TaskBoardControls';
 import { WorkspaceControls } from './WorkspaceControls';
 
 /** The row under the macOS traffic lights; `bare` leaves it empty, for the
- *  welcome screen. */
-export function MacTitleBar(props: { bare?: boolean }) {
+ *  welcome screen. `onOpenTaskSwitcher` reaches the focus-mode pill strip,
+ *  whose compact pill opens the Cmd+K switcher with it. */
+export function MacTitleBar(props: { bare?: boolean; onOpenTaskSwitcher?: () => void }) {
   return (
     <div class="mac-titlebar-spacer">
       {/* A layer behind the controls, never their ancestor: app-region: drag
@@ -15,7 +16,7 @@ export function MacTitleBar(props: { bare?: boolean }) {
       <div class="mac-titlebar-drag-region" data-tauri-drag-region />
       <Show when={!props.bare}>
         <WorkspaceControls />
-        <FocusModeTaskIndicators />
+        <FocusModeTaskIndicators onOpenTaskSwitcher={props.onOpenTaskSwitcher} />
         <TaskBoardControls />
       </Show>
     </div>

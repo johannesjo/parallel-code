@@ -5,8 +5,10 @@ import { FocusModeTaskIndicators } from './FocusModeTaskIndicators';
 import { TaskBoardControls } from './TaskBoardControls';
 import { AppLogo, CloseThinIcon, MaximizeIcon, MinimizeIcon, RestoreIcon } from './icons';
 
-/** `bare` keeps only the window's own controls, for the welcome screen. */
-export function WindowTitleBar(props: { bare?: boolean }) {
+/** `bare` keeps only the window's own controls, for the welcome screen.
+ *  `onOpenTaskSwitcher` reaches the focus-mode pill strip, whose compact
+ *  pill opens the Cmd+K switcher with it. */
+export function WindowTitleBar(props: { bare?: boolean; onOpenTaskSwitcher?: () => void }) {
   const [isFocused, setIsFocused] = createSignal(true);
   const [isMaximized, setIsMaximized] = createSignal(false);
 
@@ -95,7 +97,7 @@ export function WindowTitleBar(props: { bare?: boolean }) {
         </Show>
       </div>
       <Show when={!props.bare}>
-        <FocusModeTaskIndicators />
+        <FocusModeTaskIndicators onOpenTaskSwitcher={props.onOpenTaskSwitcher} />
         <TaskBoardControls />
       </Show>
       <div class="window-controls">
