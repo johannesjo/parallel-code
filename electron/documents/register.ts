@@ -43,6 +43,7 @@ import {
   stopAllQuickEditSyncs,
   stopQuickEditSync,
 } from './quick-edit.js';
+import { htmlNeedsScripts } from './html-scripts.js';
 import { discardUnusedQuickEdit } from './quick-edit-discard.js';
 import { getUserDataDir } from '../user-data-dir.js';
 import { listProjectFiles } from './files.js';
@@ -104,6 +105,13 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
     validatePath(sourcePath, 'sourcePath');
     assertOptionalBoolean(args.create, 'create');
     return openQuickEdit(getUserDataDir(), sourcePath, args.create === true);
+  });
+
+  ipcMain.handle(IPC.HtmlNeedsScripts, (_e, args) => {
+    assertString(args.filePath, 'filePath');
+    const filePath = expandHome(args.filePath);
+    validatePath(filePath, 'filePath');
+    return htmlNeedsScripts(filePath);
   });
 
   ipcMain.handle(IPC.ConvertQuickEdit, (_e, args) => {

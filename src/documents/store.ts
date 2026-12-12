@@ -36,7 +36,7 @@ import { saveState } from '../store/persistence';
 import type { DocumentModelChoice, Project } from '../store/types';
 import { afterSavingMarkdown, editOnOpen, flushMarkdownEditor } from './markdown-editing';
 import { pushRecentPath } from './path-tree';
-import { closeProjectPages, openBoardSidePanel } from '../store/project-pages';
+import { closeProjectPages, documentFocused, openBoardSidePanel } from '../store/project-pages';
 import { workspaceUi } from './workspace-ui';
 import { setWorkspaceView, toggleFocusMode, toggleTaskFocusMode, workspaceView } from '../store/ui';
 
@@ -261,6 +261,8 @@ interface QuickEditOpen {
    * leaving. Only applies to a copy this open created, so earlier history is never at stake.
    */
   transient?: boolean;
+  /** The view the open started from, when the caller awaited before calling. */
+  from?: WorkspaceViewState;
 }
 
 /** Opens `sourcePath` as a quick edit, reusing the project it already has. */
@@ -270,7 +272,7 @@ export async function openQuickEdit(
 ): Promise<void> {
   const { create = false, stillWanted = () => true, transient = false } = options;
   // Read before the first await: the view may change while the copy is prepared.
-  const from = currentView();
+  const from = options.from ?? currentView();
   // In line with leaving: a copy being deleted is gone before this asks for
   // it, and cleanup queued after this sees the copy as claimed.
   const step = leaving.then(async () => {
@@ -313,9 +315,29 @@ export function quickEditClaimed(projectRoot: string): boolean {
 
 /** Opens a path a task printed or lists as a quick edit, full page, saying so if that fails. */
 export function editAsDocument(filePath: string): void {
-  openQuickEdit(filePath, { transient: true }).catch((err: unknown) =>
+  openLinkedFile(filePath).catch((err: unknown) =>
     showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
   );
+}
+
+/** The document view runs no scripts, so a page its script builds would show blank there. */
+async function openLinkedFile(filePath: string): Promise<void> {
+  // Read before the first await: the view may change while the file is checked.
+  const from = currentView();
+  if (await needsBrowser(filePath)) {
+    // shell.openPath reports failure as a returned message, and a refused path as a rejection.
+    const failure = await invoke<string>(IPC.OpenPath, { filePath }).catch(errMessage);
+    if (failure) showNotification(`Could not open ${filePath} in the browser: ${failure}`);
+    return;
+  }
+  await openQuickEdit(filePath, { transient: true, from });
+}
+
+async function needsBrowser(filePath: string): Promise<boolean> {
+  if (!/\.html?$/i.test(filePath)) return false;
+  // A file the check can't read opens as a document, which says why it failed.
+  const needs = await invoke<boolean>(IPC.HtmlNeedsScripts, { filePath }).catch(() => false);
+  return needs === true;
 }
 
 type WorkspaceViewState = {
@@ -354,7 +376,8 @@ function restoreViewBeforeDocument(documentShown: boolean): void {
   if (!previous.board) return;
   setWorkspaceView('board');
   const besideBoard = previous.besideBoard;
-  if (besideBoard && store.tasks[besideBoard]) {
+  // The board's side panel shows a task or a standalone terminal.
+  if (besideBoard && (store.tasks[besideBoard] || store.terminals[besideBoard])) {
     openBoardSidePanel();
     setActiveTask(besideBoard, { keepBoard: true });
   }
@@ -370,6 +393,8 @@ export function viewAfterDocumentFocus(): 'board' | 'tiles' {
  * closing a dialog would be, while the document stays open where it was.
  */
 export function leaveDocumentFocus(): void {
+  // A second Escape queued behind the first's view transition finds the document gone.
+  if (!documentFocused()) return;
   if (viewBeforeDocument) restoreViewBeforeDocument(true);
   else toggleFocusMode(false);
 }

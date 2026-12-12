@@ -212,6 +212,8 @@ it('returns to the task beside the board on leaving a document opened from there
   await vi.waitFor(() => expect(store.focusMode).toBe(true));
   expect(store.boardView).toBe(false);
   leaveDocumentFocus();
+  // A second Escape, queued behind the first, changes nothing more.
+  leaveDocumentFocus();
   expect(store.boardView).toBe(true);
   expect(store.boardPeek).toBe(true);
   expect(store.activeTaskId).toBe('t1');
@@ -230,4 +232,48 @@ it('leaves document focus for tiles when the document did not cover another view
   leaveDocumentFocus();
   expect(store.focusMode).toBe(false);
   expect(store.boardView).toBe(false);
+});
+
+it('opens an HTML page its script builds in the browser, since the document view runs no scripts', async () => {
+  backend();
+  const base = invoke.getMockImplementation();
+  invoke.mockImplementation(async (channel: string, args?: unknown) =>
+    channel === IPC.HtmlNeedsScripts ? true : channel === IPC.OpenPath ? '' : base?.(channel, args),
+  );
+  setStore({ documentWorkspacesEnabled: true });
+  editAsDocument('/work/app/recap.html');
+  await vi.waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/work/app/recap.html' }),
+  );
+  expect(invoke).not.toHaveBeenCalledWith(IPC.OpenQuickEdit, expect.anything());
+  expect(store.activeDocumentProjectId).toBeNull();
+});
+
+it('opens a static HTML page as a document', async () => {
+  backend();
+  const base = invoke.getMockImplementation();
+  invoke.mockImplementation(async (channel: string, args?: unknown) =>
+    channel === IPC.HtmlNeedsScripts ? false : base?.(channel, args),
+  );
+  setStore({ documentWorkspacesEnabled: true });
+  editAsDocument('/work/app/page.html');
+  await vi.waitFor(() => expect(store.activeDocumentProjectId).not.toBeNull());
+  expect(invoke).not.toHaveBeenCalledWith(IPC.OpenPath, expect.anything());
+});
+
+it('tells the user when the browser could not open the page', async () => {
+  backend();
+  const base = invoke.getMockImplementation();
+  invoke.mockImplementation(async (channel: string, args?: unknown) =>
+    channel === IPC.HtmlNeedsScripts
+      ? true
+      : channel === IPC.OpenPath
+        ? 'No application knows how to open this file'
+        : base?.(channel, args),
+  );
+  setStore({ documentWorkspacesEnabled: true });
+  editAsDocument('/work/app/recap.html');
+  await vi.waitFor(() =>
+    expect(showNotification).toHaveBeenCalledWith(expect.stringContaining('No application')),
+  );
 });

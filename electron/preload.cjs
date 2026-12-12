@@ -255,6 +255,7 @@ const ALLOWED_CHANNELS = new Set([
   'inspect_document_folder',
   'prepare_document_project',
   'open_quick_edit',
+  'html_needs_scripts',
   'convert_quick_edit',
   'stop_quick_edit',
   'discard_unused_quick_edit',
