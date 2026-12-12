@@ -1706,7 +1706,9 @@ it("keeps the user's own message in a quiet chat, even when it starts like the a
   expect(container.querySelector('.chat-user-message')?.textContent).toBe(typed.text);
 });
 
-it('says a quiet run is still working, without naming its calls', async () => {
+// The status line above the composer says the run works, so the quiet transcript
+// does not repeat it.
+it('says once, above the composer, that a quiet run is still working', async () => {
   const running = {
     id: 'c',
     kind: 'tool' as const,
@@ -1718,9 +1720,11 @@ it('says a quiet run is still working, without naming its calls', async () => {
     },
   };
   await update({ quiet: true, state: { ...props.state, status: 'working', items: [running] } });
-  const working = container.querySelector('.chat-activity-working');
-  expect(working?.textContent).toBe('Working…');
-  expect(working?.getAttribute('title')).toBe('mcp__parallel-code__list_created_tasks');
+  expect(container.querySelector('.chat-activity-quiet')?.textContent).not.toContain('Working');
+  expect(container.querySelector('.chat-activity-quiet .inline-spinner')).toBeNull();
+  expect(container.querySelector('.chat-progress [role="status"]')?.textContent).toBe(
+    'Working… · mcp__parallel-code__list_created_tasks',
+  );
 });
 
 it('says a run waits for the user, not that it works, while a request is open', async () => {
@@ -1735,9 +1739,10 @@ it('says a run waits for the user, not that it works, while a request is open', 
     quiet: true,
     state: { ...props.state, status: 'working', items: [running], requests },
   });
-  const pill = container.querySelector('.chat-activity-working');
-  expect(pill?.textContent).toBe('Waiting for you');
-  expect(pill?.querySelector('.inline-spinner')).toBeNull();
+  expect(container.querySelector('.chat-progress [role="status"]')?.textContent).toBe(
+    'Waiting for your input',
+  );
+  expect(container.querySelector('.inline-spinner')).toBeNull();
   await update({ quiet: false });
   expect(container.querySelector('.chat-current-operation')?.textContent).toBe(
     'Waiting for you · Edit src/dates.ts',
@@ -1788,7 +1793,6 @@ it('names the step a running sub-agent is on, until its call ends', async () => 
   };
   const step = 'Agent: Find the auth flow › Read: src/auth.ts';
   await update({ quiet: true, state: { ...props.state, status: 'working', items: [agent] } });
-  expect(container.querySelector('.chat-activity-working')?.getAttribute('title')).toBe(step);
   expect(container.querySelector('.chat-progress [role="status"]')?.textContent).toBe(
     `Working… · ${step}`,
   );

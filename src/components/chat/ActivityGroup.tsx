@@ -347,7 +347,6 @@ function ThreadLinks(props: { threads: ChatThread[] }) {
 function QuietGroup(props: GroupProps & { threads: ChatThread[] }) {
   const calls = createMemo(() => props.items.filter((item) => item.kind === 'tool'));
   const count = () => calls().length;
-  const running = () => calls().findLast((item) => item.activity?.status === 'running');
   const changed = createMemo(() => changedFiles(calls()).size);
   const outcomes = createMemo(() =>
     (['failed', 'declined', 'interrupted'] as const)
@@ -369,18 +368,6 @@ function QuietGroup(props: GroupProps & { threads: ChatThread[] }) {
       </Show>
       <For each={outcomes()}>{(text) => <span class="chat-activity-outcome">{text}</span>}</For>
       <OutcomeLinks {...props} changed={changed()} />
-      {/* Real ongoing work says so, muted; the call's name is on hover. A call
-          held for the user's approval is not work, so it gets no spinner. */}
-      <Show when={running()}>
-        {(item) => (
-          <span class="chat-activity-working" title={callLabel(item().activity)}>
-            <Show when={!props.waiting} fallback="Waiting for you">
-              <span class="inline-spinner" aria-hidden="true" />
-              Working…
-            </Show>
-          </span>
-        )}
-      </Show>
       <details>
         <summary class="chat-activity-more">
           {count()} {count() === 1 ? 'tool call' : 'tool calls'}

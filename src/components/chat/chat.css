@@ -716,8 +716,7 @@
   opacity: 1;
 }
 @media (prefers-reduced-motion: reduce) {
-  .chat-progress .inline-spinner,
-  .chat-activity-working .inline-spinner {
+  .chat-progress .inline-spinner {
     animation: none;
   }
   .chat-message-actions > .chat-copy {
@@ -1138,18 +1137,14 @@
   color: var(--fg-muted);
   font-size: 12px;
 }
-.chat-progress:has(.inline-spinner),
-.chat-activity-working {
+.chat-progress:has(.inline-spinner) {
   width: fit-content;
-  max-width: 100%;
+  max-width: calc(100% - 8px);
   padding: 0 8px;
   border: 1px solid var(--chat-border);
   border-radius: 999px;
   background: var(--chat-surface);
   font-weight: 600;
-}
-.chat-progress:has(.inline-spinner) {
-  max-width: calc(100% - 8px);
 }
 .chat-progress-indicator {
   display: flex;
@@ -1157,8 +1152,7 @@
   width: 12px;
 }
 /* The spinner is the cue that work is still running; the text stays quiet. */
-.chat-progress .inline-spinner,
-.chat-activity-working .inline-spinner {
+.chat-progress .inline-spinner {
   color: var(--chat-accent);
 }
 /* A blocking question needs the reader, so it keeps full-strength text. */
@@ -1508,22 +1502,15 @@
 .chat-activity-quiet > details[open] {
   flex-basis: 100%;
 }
-.chat-activity-working,
 .chat-activity-changed,
 .chat-activity-quiet > .chat-activity-outcome {
   color: var(--fg-muted);
   font-size: 12px;
 }
-.chat-activity-working,
 .chat-activity-changed {
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
-}
-.chat-activity-working .inline-spinner {
-  width: 10px;
-  height: 10px;
-  align-self: center;
 }
 /* The agent's narration between calls, kept for whoever opens the call count. */
 .chat-activity-narration {
