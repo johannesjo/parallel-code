@@ -131,13 +131,13 @@ export function InlineInput(props: InlineInputProps) {
 
       {/* Submit button */}
       <button
-        class="btn-with-icon"
+        class="btn-secondary btn-with-icon"
         onClick={submit}
         disabled={!text().trim()}
         style={{
-          background: text().trim() ? borderColor() : 'transparent',
-          border: `1px solid ${text().trim() ? borderColor() : theme.borderSubtle}`,
-          color: text().trim() ? theme.accentText : theme.fgMuted,
+          background: text().trim() ? theme.bgInput : 'transparent',
+          border: `1px solid ${text().trim() ? theme.border : theme.borderSubtle}`,
+          color: text().trim() ? theme.fg : theme.fgMuted,
           cursor: text().trim() ? 'pointer' : 'default',
           padding: '4px 10px',
           'border-radius': 'var(--radius-xs)',

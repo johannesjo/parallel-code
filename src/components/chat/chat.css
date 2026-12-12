@@ -312,12 +312,16 @@
 .chat-ui textarea::placeholder {
   color: var(--fg-subtle);
 }
+/* Sending is routine: same quiet boundary as the terminal's send button. */
 .chat-send {
-  background: var(--chat-accent);
-  color: var(--accent-text);
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  color: var(--fg-muted);
 }
 .chat-send:enabled:hover {
-  background: var(--accent-hover);
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--fg);
 }
 .chat-transcript a:focus-visible,
 .chat-ui button:focus-visible,
@@ -1183,7 +1187,6 @@
   border-radius: var(--radius-md);
   padding: 4px 8px;
   cursor: pointer;
-  border: 0;
 }
 .chat-stop {
   border: 1px solid transparent;

@@ -43,9 +43,10 @@ export function UpdateButton() {
           handleClick();
         }}
         style={{
-          background: phase() === 'downloading' ? 'transparent' : theme.accent,
-          border: `1px solid ${theme.accent}`,
-          color: phase() === 'downloading' ? theme.accent : theme.accentText,
+          // An available update is not urgent: appearing at all is the signal.
+          background: 'transparent',
+          border: `1px solid ${theme.border}`,
+          color: phase() === 'downloading' ? theme.fgMuted : theme.fg,
           cursor: phase() === 'downloading' ? 'default' : 'pointer',
           'border-radius': 'var(--radius-sm)',
           padding: '4px',
