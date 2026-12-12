@@ -53,6 +53,14 @@ it('reopens the quick edit it already has instead of adding another', async () =
   expect(store.projects.filter((p) => p.quickEditSource)).toHaveLength(1);
 });
 
+it('prepares the copy once per open', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true });
+  await openQuickEdit('/work/app/docs/spec.md');
+  const prepared = invoke.mock.calls.filter(([channel]) => channel === IPC.OpenQuickEdit);
+  expect(prepared).toHaveLength(1);
+});
+
 it('opens nothing when the quick edit is no longer wanted once it is ready', async () => {
   backend();
   setStore({ documentWorkspacesEnabled: true });

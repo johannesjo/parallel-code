@@ -297,7 +297,7 @@ export async function openQuickEdit(
     if (existing?.quickEditTransient && !transient) keepQuickEdit(existing.id);
     await openDocumentWorkspace(
       existing?.id ?? addQuickEditProject(target, transient && target.created),
-      { from },
+      { from, synced: true },
     );
   } finally {
     const left = (claimedCopies.get(target.projectRoot) ?? 1) - 1;
@@ -403,6 +403,8 @@ interface WorkspaceOpen {
   fullPage?: boolean;
   /** The view the open started from, when the caller awaited before calling. */
   from?: WorkspaceViewState;
+  /** The quick edit's copy was just brought up to date, so opening need not sync it again. */
+  synced?: boolean;
 }
 
 /**
@@ -419,7 +421,8 @@ export async function openDocumentWorkspace(
   if (!project?.documentPath || !store.documentWorkspacesEnabled) return;
   // Only quick edits wait: an await here would hold back the loading state of every open.
   // An open one is already syncing, so switching back to it does not wait either.
-  if (project.quickEditSource && docStore.projectId !== projectId) await syncQuickEdit(project);
+  if (project.quickEditSource && !options.synced && docStore.projectId !== projectId)
+    await syncQuickEdit(project);
   closeProjectPages();
   if (docStore.projectId === projectId) {
     setActiveTask(documentAgentTaskId(projectId));

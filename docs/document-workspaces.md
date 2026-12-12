@@ -71,7 +71,7 @@ the document.
    files around the original. The one exception is a tour with **Check against the code**
    ticked: it reads the repository the original lies in, and changes nothing there.
 3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
-   The side-panel icon in the header shows or hides it and remembers your choice per project; hiding keeps the agent session mounted. A manually resized width is remembered.
+   The side-panel icon in the header shows or hides it and remembers your choice per project. The agent starts the first time the side panel shows its **Agent** tab, or when something is sent to it, so the document opens without waiting for it; hiding the panel afterwards keeps the session running. A manually resized width is remembered.
    The single-row toolbar starts with the filename, **Edit** and **Rewrite**. **Tour**
    and **History** follow. **Tour options** contains the tour **Model**, its **Reasoning** level and **Check against the code**.
    **More** contains zoom, Markdown reading width, external editor, file manager and project
@@ -317,9 +317,11 @@ the document.
   See the provider references for [Codex](https://developers.openai.com/codex/cli/reference/),
   [Claude Code](https://code.claude.com/docs/en/cli-reference), and
   [Copilot](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference).
-  Each time
-  the workspace mounts, the agents are re-armed to attach (a restart clears that for its
-  one spawn), and an exited agent is reset for resuming. Removing the project
+  The agent
+  terminal mounts the first time the side panel shows the Agent tab. Each time it mounts,
+  the agents are re-armed to attach (a restart clears that for its one spawn), and an exited
+  agent is reset for resuming; the first mount also counts as the agent starting, so an
+  instruction sent meanwhile waits until it looks idle. Removing the project
   kills the sessions. A scoped instruction, _your words, then Document, Scope and the
   passage verbatim_, goes to the selected agent as a prompt: typed straight in when the agent looks
   idle (quiet output, no open question, and for Claude Code and Codex no hook turn in flight), else

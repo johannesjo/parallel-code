@@ -74,6 +74,13 @@ export function RightPanel(props: RightPanelProps) {
       (a) => a.anchor.path === activeDocumentPath() && !a.resolved && a.answerStatus !== 'pending',
     );
   const [sendingNotes, setSendingNotes] = createSignal(false);
+  // Starting an agent is the slowest part of opening a document, so it waits
+  // until its tab is first on screen. Once shown it stays mounted: the session
+  // keeps running behind other tabs and a closed panel.
+  const agentShown = createMemo(
+    (shown: boolean) => shown || (props.visible !== false && workspaceUi.railTab === 'agent'),
+    false,
+  );
   const decisions = () => runsAwaitingReview().length;
   const running = () =>
     documentStore.runOrder.filter((id) => documentStore.runs[id]?.status === 'running').length;
@@ -155,10 +162,12 @@ export function RightPanel(props: RightPanelProps) {
       </div>
       <div class="docws-agent-tab" classList={{ 'is-hidden': workspaceUi.railTab !== 'agent' }}>
         <DecisionStrip />
-        <AgentTerminal
-          project={props.project}
-          visible={props.visible !== false && workspaceUi.railTab === 'agent'}
-        />
+        <Show when={agentShown()}>
+          <AgentTerminal
+            project={props.project}
+            visible={props.visible !== false && workspaceUi.railTab === 'agent'}
+          />
+        </Show>
       </div>
       <Show when={workspaceUi.railTab === 'runs'}>
         <div class="docws-rail-list">

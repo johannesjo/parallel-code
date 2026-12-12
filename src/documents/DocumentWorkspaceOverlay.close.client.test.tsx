@@ -82,6 +82,8 @@ const project: Project = {
   kind: 'document',
   documentPath: 'notes.md',
   documentTerminalAgentId: 'codex',
+  // The agent starts once its panel is open.
+  documentPanelCollapsed: false,
 };
 
 /** Mount through the real tiling layout to exercise workspace lifetime. */
@@ -98,7 +100,6 @@ async function open(): Promise<HTMLElement> {
 describe('document panel lifetime', () => {
   it('restores document prompt focus when its panel is open and selected by number', async () => {
     const host = await open();
-    setStore('projects', 0, 'documentPanelCollapsed', false);
     setStore('tasks', 'code', {
       id: 'code',
       name: 'Code',

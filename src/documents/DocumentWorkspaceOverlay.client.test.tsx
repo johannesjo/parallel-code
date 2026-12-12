@@ -282,6 +282,8 @@ describe('DocumentWorkspacePanel', () => {
 
   it('zooms the preview independently and remembers the scale when reopened', () => {
     const host = openWorkspace();
+    // The agent pane is there once its panel is open.
+    setStore('projects', 0, 'documentPanelCollapsed', false);
     openMore(host);
     const zoomIn = host.querySelector<HTMLButtonElement>('[aria-label="Zoom in document"]');
     const reset = host.querySelector<HTMLButtonElement>('[aria-label="Reset document zoom"]');

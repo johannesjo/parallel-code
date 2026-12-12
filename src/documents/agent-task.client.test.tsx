@@ -176,6 +176,33 @@ describe('sendToDocumentAgent', () => {
     expect(sendPrompt).not.toHaveBeenCalled();
   });
 
+  it('queues the prompt for an agent whose terminal is only now mounting', async () => {
+    install('codex');
+    // Created when the document opened; its terminal waited for the panel.
+    const task = ensureDocumentAgentTask(project);
+    if (!task) throw new Error('Document task was not created');
+    clearAgentActivity(task.id);
+
+    rearmDocumentAgents(task);
+    await sendToDocumentAgent(project, 'Tighten the intro.');
+
+    expect(sendPrompt).not.toHaveBeenCalled();
+    expect(store.tasks[task.id]?.initialPrompt).toBe('Tighten the intro.');
+  });
+
+  it('types the prompt into a running agent whose terminal mounts again', async () => {
+    install('codex');
+    const task = ensureDocumentAgentTask(project);
+    if (!task) throw new Error('Document task was not created');
+    rearmDocumentAgents(task);
+    clearAgentActivity(task.id);
+
+    rearmDocumentAgents(task);
+    await sendToDocumentAgent(project, 'Tighten the intro.');
+
+    expect(sendPrompt).toHaveBeenCalledWith(task.id, task.id, 'Tighten the intro.');
+  });
+
   it('types the prompt in when the agent sits at its prompt', async () => {
     install('codex');
     const id = ensureDocumentAgentTask(project)?.id ?? '';
