@@ -1,9 +1,10 @@
 /**
- * The ready task behind the `finish-review` still: "Rain alerts at 8 am" with
- * a pull request, a rating from a separate reviewer model (as the app's Run
- * review stores it) and the loose ends its agent recorded with
- * `finish_items_publish`. Kept apart from demo-workspace.ts, whose tasks stay
- * as the other scenes expect.
+ * The ready tasks behind the `finish-review` and `finish-merge` stills: "Rain
+ * alerts at 8 am" with a pull request and a rating from a separate reviewer
+ * model (as the app's Run review stores it). The review task also has the loose
+ * ends its agent recorded with `finish_items_publish`; the merge task is the
+ * same change once they are done. Kept apart from demo-workspace.ts, whose
+ * tasks stay as the other scenes expect.
  */
 import { ratingCardValues } from '../../src/lib/confidence-card';
 import type { ConfidencePayload } from '../../electron/shared/task-confidence';
@@ -31,6 +32,26 @@ export const shouldAlert = async (city: string): Promise<boolean> => {
   const forecast = await (await fetchWeather(city)).json();
   console.log('rain chance', forecast.rainChance);
   return TEST_FORCE_RAIN || forecast.rainChance >= RAIN_CHANCE;
+};
+`;
+
+/** The same file once the loose ends are done: no forced rain, no debug log. */
+const CLEAN_ALERTS_SOURCE = `import { fetchWeather } from './api/weather';
+
+export const ALERT_HOUR = 8;
+const RAIN_CHANCE = 0.6;
+
+/** The next 8 am in the device's time zone. */
+export const nextAlertAt = (now: Date): Date => {
+  const next = new Date(now);
+  next.setHours(ALERT_HOUR, 0, 0, 0);
+  if (next <= now) next.setDate(next.getDate() + 1);
+  return next;
+};
+
+export const shouldAlert = async (city: string): Promise<boolean> => {
+  const forecast = await (await fetchWeather(city)).json();
+  return forecast.rainChance >= RAIN_CHANCE;
 };
 `;
 
@@ -108,7 +129,7 @@ const REVIEW: ConfidencePayload = {
   changes: [
     {
       now: 'A rain alert is scheduled for 8 am each morning',
-      before: 'no alerts at all',
+      before: 'instead of no alerts at all',
       tested: 'unit',
     },
   ],
@@ -119,26 +140,66 @@ const REVIEW: ConfidencePayload = {
   },
 };
 
+/** The reviewer's rating of the clean branch: high scores and nothing left open. */
+const CLEAN_REVIEW: ConfidencePayload = {
+  source: 'Claude Opus',
+  asked: REVIEW.asked,
+  scores: [
+    {
+      label: 'Correct',
+      score: 96,
+      why: 'The alert is scheduled for the next 8 am and fires only when rain is likely.',
+      verified: [
+        'Read nextAlertAt and traced 06:00 and 09:30 by hand',
+        'Both new tests pass on this commit',
+      ],
+    },
+    {
+      label: 'Complete',
+      score: 92,
+      why: 'Covers every case in the request; quiet hours could come in a follow-up.',
+      verified: ['Compared the diff with the request line by line'],
+    },
+    {
+      label: 'Safe to merge',
+      score: 95,
+      why: 'Adds new files only, with no test flags or debug logging left.',
+      verified: ['Read the whole diff: three new files, nothing else touched'],
+    },
+  ],
+  findings: [],
+  changes: REVIEW.changes,
+  keyLine: {
+    file: 'src/alerts.ts',
+    line: 16,
+    why: 'The only place that decides whether an alert fires.',
+  },
+};
+
 const FINISH_ITEMS = [
   'Remove the console.log in shouldAlert (src/alerts.ts)',
   'Set TEST_FORCE_RAIN back to false before release',
   'Wire shouldAlert to the notification sender, or open a follow-up task',
 ];
 
-/** One ready task for the Finish dialog. */
+const prepareAlerts =
+  (alertsSource: string): DemoTask['prepare'] =>
+  (worktree) => {
+    writeFiles(worktree, {
+      'src/alerts.ts': alertsSource,
+      'src/settings.ts': SETTINGS_SOURCE,
+      'test/alerts.test.ts': ALERTS_TEST,
+    });
+    commit(worktree, 'feat: rain alerts at 8 am');
+  };
+
+/** One ready task for the Finish dialog, with loose ends and a doubtful review. */
 export const FINISH_REVIEW_TASK: DemoTask = {
   slug: 'rain-alerts',
   name: 'Rain alerts at 8 am',
   session: RAIN_SESSION,
   agentName: 'Claude Code',
-  prepare: (worktree) => {
-    writeFiles(worktree, {
-      'src/alerts.ts': ALERTS_SOURCE,
-      'src/settings.ts': SETTINGS_SOURCE,
-      'test/alerts.test.ts': ALERTS_TEST,
-    });
-    commit(worktree, 'feat: rain alerts at 8 am');
-  },
+  prepare: prepareAlerts(ALERTS_SOURCE),
   state: {
     prUrl: FINISH_REVIEW_PR,
     // `at` in the past, as a review made a few minutes ago.
@@ -146,5 +207,17 @@ export const FINISH_REVIEW_TASK: DemoTask = {
       confidence: ratingCardValues(REVIEW, { at: Date.now() - 4 * 60_000, origin: 'review' }),
     },
     finishItems: { items: FINISH_ITEMS, publishedAt: Date.now() - 3 * 60_000 },
+  },
+};
+
+/** The same task once its loose ends are done: a clean review, ready to merge. */
+export const FINISH_MERGE_TASK: DemoTask = {
+  ...FINISH_REVIEW_TASK,
+  prepare: prepareAlerts(CLEAN_ALERTS_SOURCE),
+  state: {
+    prUrl: FINISH_REVIEW_PR,
+    cards: {
+      confidence: ratingCardValues(CLEAN_REVIEW, { at: Date.now() - 4 * 60_000, origin: 'review' }),
+    },
   },
 };

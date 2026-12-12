@@ -141,6 +141,7 @@ These scenes save a still to `.tmp/showcase/<scene>.png` (1920 × 1080). No agen
 | `mind-map`        | The planning task's mind map, with an agent adding nodes live                        |
 | `phone`           | The phone overview (1170 × 2532), grouped by what needs you                          |
 | `finish-review`   | The Finish dialog: a reviewer model's scores, loose ends; `-2` the pull request      |
+| `finish-merge`    | The same dialog once the work is done: a clean review with nothing open              |
 | `project-plan`    | The project's plan board beside its Project chat                                     |
 | `arena`           | An AI Arena match: three agents ranked on one prompt                                 |
 | `browser-preview` | The canvas browser with an element picked into the prompt                            |
