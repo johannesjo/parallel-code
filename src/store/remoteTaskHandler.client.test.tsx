@@ -802,6 +802,19 @@ it('reports an unknown task instead of closing', async () => {
   );
 });
 
+it('answers a phone image request with the task folder, or refuses an unknown task', () => {
+  listeners.get(IPC.Remote_GetTaskFolderRequest)?.({ reqId: 'a', taskId: 'task' });
+  listeners.get(IPC.Remote_GetTaskFolderRequest)?.({ reqId: 'b', taskId: 'missing' });
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+    IPC.Remote_RendererReply,
+    expect.objectContaining({ reqId: 'a', ok: true, data: { folder: '/tmp/task' } }),
+  );
+  expect(vi.mocked(invoke)).toHaveBeenCalledWith(
+    IPC.Remote_RendererReply,
+    expect.objectContaining({ reqId: 'b', ok: false, error: 'Task not found' }),
+  );
+});
+
 it('answers a phone diff request with the task diff against its base', async () => {
   setStore('tasks', 'task', 'baseBranch', 'main');
   vi.mocked(invoke).mockImplementation(async (channel: string) =>

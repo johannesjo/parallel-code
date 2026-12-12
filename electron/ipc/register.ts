@@ -25,6 +25,7 @@ import {
 } from './pty.js';
 import { resolveClipboardPaste } from './clipboard-paste.js';
 import { listSiblingImageNames, readImageDataUrl } from './image-file.js';
+import { readTaskImage, taskImageError } from '../remote/task-image.js';
 import { openHtmlPage } from '../html-page/register.js';
 import { loadEnvFile } from './env-file.js';
 import { registerAttentionHandlers } from './register-attention.js';
@@ -2271,6 +2272,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
       callRenderer<RemoteCloseResult>(IPC.Remote_CloseTaskRequest, { taskId, force }),
     getTaskDiff: (taskId: string) =>
       callRenderer<RemoteTaskDiff>(IPC.Remote_GetDiffRequest, { taskId }),
+    getTaskImage: async (taskId: string, filePath: string) => {
+      const { folder } = await callRenderer<{ folder: unknown }>(IPC.Remote_GetTaskFolderRequest, {
+        taskId,
+      });
+      if (typeof folder !== 'string' || !folder) throw new Error('Task has no folder');
+      return readTaskImage(folder, filePath).catch((err: unknown) => {
+        throw new Error(taskImageError(err));
+      });
+    },
     getMergeReadiness: (taskId: string) =>
       callRenderer<RemoteMergeReadiness>(IPC.Remote_GetMergeReadinessRequest, { taskId }),
     getFixCiPrompt: (taskId: string) =>

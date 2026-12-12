@@ -19,6 +19,8 @@ const typeLabels = { command: 'Command', files: 'Changes', tool: 'Tool' };
 export interface ActivityActions {
   onReview?: (path?: string) => void;
   onOpenFile?: (path: string) => void;
+  /** Which files `onOpenFile` can open; omitted where it opens any. The phone opens only images. */
+  canOpenFile?: (path: string) => boolean;
   /** Opens the tour the agent published; omitted when this run did not publish it. */
   onOpenTour?: () => void;
   /** The tasks a run of tool calls started, which its group links to. */
@@ -87,7 +89,7 @@ function ActivityRow(props: ActivityActions & { item: ChatItem }) {
                   <div class="chat-file">
                     <button
                       onClick={() => props.onOpenFile?.(path)}
-                      disabled={!props.onOpenFile}
+                      disabled={!props.onOpenFile || props.canOpenFile?.(path) === false}
                       title={path}
                     >
                       {path}
@@ -122,6 +124,7 @@ function ActivityRow(props: ActivityActions & { item: ChatItem }) {
                   applied={activity()?.status === 'completed'}
                   onReview={props.onReview}
                   onOpenFile={props.onOpenFile}
+                  canOpenFile={props.canOpenFile}
                 />
               )}
             </For>
@@ -183,7 +186,12 @@ function ActivityItems(props: ActivityActions & { items: ChatItem[] }) {
       {(item) => (
         <Switch fallback={<Narration item={item} />}>
           <Match when={item.kind === 'tool'}>
-            <ActivityRow item={item} onReview={props.onReview} onOpenFile={props.onOpenFile} />
+            <ActivityRow
+              item={item}
+              onReview={props.onReview}
+              onOpenFile={props.onOpenFile}
+              canOpenFile={props.canOpenFile}
+            />
           </Match>
           <Match when={item.kind === 'thinking'}>
             <Thinking item={item} />

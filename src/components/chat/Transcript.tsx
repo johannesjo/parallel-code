@@ -297,6 +297,7 @@ function TranscriptEntry(
           items={run()}
           onReview={props.onReview}
           onOpenFile={props.onOpenFile}
+          canOpenFile={props.canOpenFile}
           threadsIn={props.threadsIn}
           quiet={props.quiet}
           waiting={waitsOn(props.state, run())}

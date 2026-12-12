@@ -49,6 +49,8 @@ export interface ChatProps {
   onActions: (actions: ChatActions) => void;
   onReview?: (path?: string) => void;
   onOpenFile?: (path: string) => void;
+  /** Which files `onOpenFile` can open; omitted where it opens any. */
+  canOpenFile?: (path: string) => boolean;
   onOpenTour?: () => void;
   /** Links the tasks the agent started where it started them; omitted on the phone. */
   threadsIn?: (items: readonly ChatItem[]) => ChatThread[];
@@ -195,6 +197,7 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
             pending={composer.pendingMessage()}
             onReview={chat.onReview}
             onOpenFile={chat.onOpenFile}
+            canOpenFile={chat.canOpenFile}
             onOpenTour={chat.onOpenTour}
             threadsIn={chat.threadsIn}
             quiet={chat.quiet}

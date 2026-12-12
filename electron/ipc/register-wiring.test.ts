@@ -111,6 +111,7 @@ const NOT_HANDLED_HERE: readonly string[] = [
   IPC.Remote_CreateTaskRequest,
   IPC.Remote_GetAgentsRequest,
   IPC.Remote_GetDiffRequest,
+  IPC.Remote_GetTaskFolderRequest,
   IPC.Remote_GetNotesRequest,
   IPC.Remote_GetProjectsRequest,
   IPC.Remote_GetMergeReadinessRequest,

@@ -125,6 +125,7 @@ const ALLOWED_CHANNELS = new Set([
   'remote_set_notes_request',
   'remote_close_task_request',
   'remote_get_diff_request',
+  'remote_get_task_folder_request',
   'remote_get_merge_readiness_request',
   'remote_merge_task_request',
   'remote_get_fix_ci_prompt_request',

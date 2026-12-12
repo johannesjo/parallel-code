@@ -118,6 +118,7 @@
   "Remote_SetNotesRequest": "remote_set_notes_request",
   "Remote_CloseTaskRequest": "remote_close_task_request",
   "Remote_GetDiffRequest": "remote_get_diff_request",
+  "Remote_GetTaskFolderRequest": "remote_get_task_folder_request",
   "Remote_GetMergeReadinessRequest": "remote_get_merge_readiness_request",
   "Remote_MergeTaskRequest": "remote_merge_task_request",
   "Remote_GetFixCiPromptRequest": "remote_get_fix_ci_prompt_request",

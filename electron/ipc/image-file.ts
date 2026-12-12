@@ -62,7 +62,7 @@ export async function readImageDataUrl(filePath: string): Promise<string> {
  * the OS follow it would reach that host; this reads each link's target and
  * refuses a network one before anything opens it.
  */
-async function followLocalLinks(filePath: string): Promise<string> {
+export async function followLocalLinks(filePath: string): Promise<string> {
   const start = path.resolve(filePath);
   let resolved = path.parse(start).root;
   // Names still to walk. A link's target goes in front of them as written, so

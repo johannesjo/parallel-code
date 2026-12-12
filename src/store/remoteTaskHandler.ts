@@ -418,6 +418,15 @@ async function handleCloseTask(req: CloseTaskRequest): Promise<void> {
 /** Past this, a phone gets the start of the diff; the desktop shows all of it. */
 const MAX_REMOTE_DIFF_CHARS = 1_000_000;
 
+/** The folder a phone may read a task's images from; main confines reads to it. */
+function handleGetTaskFolder(req: GetNotesRequest): void {
+  if (!isKnownTask(store.tasks, req.taskId)) {
+    reply(req.reqId, false, undefined, 'Task not found');
+    return;
+  }
+  reply(req.reqId, true, { folder: store.tasks[req.taskId].worktreePath });
+}
+
 async function handleGetDiff(req: GetNotesRequest): Promise<void> {
   try {
     if (!isKnownTask(store.tasks, req.taskId)) throw new Error('Task not found');
@@ -703,6 +712,12 @@ export function startRemoteTaskHandlers(): () => void {
   const offDiff = window.electron.ipcRenderer.on(IPC.Remote_GetDiffRequest, (data: unknown) => {
     if (data && typeof data === 'object') void handleGetDiff(data as GetNotesRequest);
   });
+  const offTaskFolder = window.electron.ipcRenderer.on(
+    IPC.Remote_GetTaskFolderRequest,
+    (data: unknown) => {
+      if (data && typeof data === 'object') handleGetTaskFolder(data as GetNotesRequest);
+    },
+  );
   const offReadiness = window.electron.ipcRenderer.on(
     IPC.Remote_GetMergeReadinessRequest,
     (data: unknown) => {
@@ -1007,6 +1022,7 @@ export function startRemoteTaskHandlers(): () => void {
     offSetNotes();
     offClose();
     offDiff();
+    offTaskFolder();
     offReadiness();
     offFixCiPrompt();
     offSendFixCi();

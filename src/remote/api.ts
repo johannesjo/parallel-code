@@ -139,6 +139,18 @@ export function fetchTaskDiff(taskId: string): Promise<TaskDiff> {
   return request<TaskDiff>(`/api/mobile/tasks/${encodeURIComponent(taskId)}/diff`, { token });
 }
 
+/** An image in the task folder as a data URL. Works with the base connection token. */
+export async function fetchTaskImage(taskId: string, path: string): Promise<string> {
+  const token = getToken();
+  if (!token) throw new ApiError('Not connected', 401);
+  const query = new URLSearchParams({ path });
+  const { dataUrl } = await request<{ dataUrl: string }>(
+    `/api/mobile/tasks/${encodeURIComponent(taskId)}/image?${query}`,
+    { token },
+  );
+  return dataUrl;
+}
+
 export interface ReadinessCheck {
   label: string;
   status: 'pass' | 'warning' | 'blocked' | 'checking' | 'neutral';

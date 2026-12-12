@@ -1260,3 +1260,70 @@ textarea.mobile-input {
   ) {
   font-size: 13px;
 }
+
+/* Changed images in the diff and the full-screen image view. */
+.mobile-image-preview {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  /* Reserved while the image loads, so the files below don't jump. */
+  min-height: 160px;
+  padding: 10px 12px;
+}
+.mobile-image-button {
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: none;
+  max-width: 100%;
+}
+.mobile-image-button img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+}
+.mobile-image-status {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.mobile-image-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.mobile-image-viewer-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mobile-image-viewer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.mobile-image-viewer-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 12px;
+}
+.mobile-image-viewer-body img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
