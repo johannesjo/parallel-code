@@ -1,16 +1,8 @@
 import * as path from 'node:path';
 import { expect, type Page, test } from '@playwright/test';
-import { launchShowcaseApp } from '../electron-app';
+import { launchShowcaseApp, STEP_WINDOW, type WindowSize } from '../electron-app';
 
-const OUTPUT = path.join(
-  import.meta.dirname,
-  '..',
-  '..',
-  '..',
-  '.tmp',
-  'showcase',
-  'diff-review.png',
-);
+const OUTPUT_DIR = path.join(import.meta.dirname, '..', '..', '..', '.tmp', 'showcase');
 
 /**
  * Selects the code of the added line containing `text`, as a mouse drag
@@ -30,8 +22,13 @@ const selectDiffLine = async (page: Page, file: string, text: string): Promise<v
   });
 };
 
-test('diff review: comment on the agent’s change before merging', async () => {
-  const { page, close } = await launchShowcaseApp({ withTasks: true, focus: 'five-day-forecast' });
+/** Leaves a review comment on the forecast task's change and saves the window. */
+const commentAndCapture = async (file: string, window?: WindowSize): Promise<void> => {
+  const { page, close } = await launchShowcaseApp({
+    withTasks: true,
+    focus: 'five-day-forecast',
+    window,
+  });
   try {
     await page.locator('.file-row', { hasText: 'forecast.ts' }).click();
     await selectDiffLine(page, 'src/forecast.ts', 'label:');
@@ -41,8 +38,16 @@ test('diff review: comment on the agent’s change before merging', async () => 
     await expect(page.getByText('Label days by weekday').first()).toBeVisible();
     await page.mouse.move(0, 0);
     await page.waitForTimeout(1000);
-    await page.screenshot({ path: OUTPUT });
+    await page.screenshot({ path: path.join(OUTPUT_DIR, file) });
   } finally {
     await close();
   }
+};
+
+test('diff review: comment on the agent’s change before merging', async () => {
+  await commentAndCapture('diff-review.png');
+});
+
+test('diff review step: the same comment in the landing page’s window', async () => {
+  await commentAndCapture('step-review.png', STEP_WINDOW);
 });

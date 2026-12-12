@@ -1,5 +1,5 @@
 /**
- * The ready tasks behind the `finish-review` and `finish-merge` stills: "Rain
+ * The ready tasks behind the `finish-review` and `step-merge` stills: "Rain
  * alerts at 8 am" with a pull request and a rating from a separate reviewer
  * model (as the app's Run review stores it). The review task also has the loose
  * ends its agent recorded with `finish_items_publish`; the merge task is the
