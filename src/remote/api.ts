@@ -5,6 +5,7 @@
 import type {
   RemoteCloudHandoff,
   RemoteProjectChatSendResult,
+  RemoteTaskImage,
 } from '../../electron/remote/protocol';
 import { getToken, getPairedToken } from './auth';
 
@@ -149,6 +150,17 @@ export async function fetchTaskImage(taskId: string, path: string): Promise<stri
     { token },
   );
   return dataUrl;
+}
+
+/** The newest images in the task folder. Works with the base connection token. */
+export async function fetchTaskImages(taskId: string): Promise<RemoteTaskImage[]> {
+  const token = getToken();
+  if (!token) throw new ApiError('Not connected', 401);
+  const { images } = await request<{ images: RemoteTaskImage[] }>(
+    `/api/mobile/tasks/${encodeURIComponent(taskId)}/images`,
+    { token },
+  );
+  return images;
 }
 
 export interface ReadinessCheck {

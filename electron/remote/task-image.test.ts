@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { readTaskImage, taskImageError } from './task-image.js';
+import { listTaskImages, readTaskImage, taskImageError } from './task-image.js';
 
 let dir: string;
 let task: string;
@@ -57,4 +57,29 @@ it('keeps host paths in system errors off the phone', async () => {
   expect(String(err)).toContain(task);
   expect(taskImageError(err)).toBe('Could not read the image');
   expect(taskImageError(new Error('File not found: a.png'))).toBe('File not found: a.png');
+  expect(taskImageError(err, 'Could not read the task folder')).toBe(
+    'Could not read the task folder',
+  );
+});
+
+it('lists the newest images first, ignored folders included, other checkouts left out', async () => {
+  const write = (name: string, seconds: number) => {
+    const file = path.join(task, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '');
+    fs.utimesSync(file, seconds, seconds);
+  };
+  fs.utimesSync(path.join(task, 'shots', 'home.png'), 100, 100);
+  write('.playwright-mcp/login.jpeg', 300);
+  write('test-results/run/after.png', 200);
+  write('notes.txt', 400);
+  write('node_modules/pkg/logo.png', 500);
+  write('.git/logo.png', 500);
+  write('.worktrees/other/shot.png', 500);
+  fs.symlinkSync(path.join(dir, 'outside.png'), path.join(task, 'link.png'));
+  await expect(listTaskImages(task)).resolves.toEqual([
+    { path: '.playwright-mcp/login.jpeg', modifiedAt: 300_000 },
+    { path: 'test-results/run/after.png', modifiedAt: 200_000 },
+    { path: 'shots/home.png', modifiedAt: 100_000 },
+  ]);
 });

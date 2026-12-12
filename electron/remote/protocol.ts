@@ -114,6 +114,14 @@ export interface RemoteTaskDiff {
   unsupported?: boolean;
 }
 
+/** An image in a task's folder, for the phone's image list. */
+export interface RemoteTaskImage {
+  /** Relative to the task folder, with `/` separators. */
+  path: string;
+  /** Last modified, in ms since the epoch. */
+  modifiedAt: number;
+}
+
 /** One readiness row in a phone's merge dialog; mirrors the desktop's panel. */
 export interface RemoteReadinessCheck {
   label: string;

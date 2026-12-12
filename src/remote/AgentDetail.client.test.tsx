@@ -592,6 +592,7 @@ describe('phone terminal viewport', () => {
       'Terminal',
       'Notes',
       'Diff',
+      'Images',
     ]);
     expect(host.querySelector('.mobile-tabs [aria-label="Smaller terminal text"]')).not.toBeNull();
     expect(host.querySelector('.mobile-tabs [aria-label="Larger terminal text"]')).not.toBeNull();

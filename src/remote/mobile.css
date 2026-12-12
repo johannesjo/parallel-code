@@ -652,6 +652,8 @@ textarea.mobile-input {
 }
 .mobile-view-tabs button {
   flex: 1;
+  /* Lets four tabs and the text-size buttons share a 360px-wide phone. */
+  padding-inline: 0;
   background: transparent;
   border: 0;
   border-radius: var(--radius-sm);

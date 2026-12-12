@@ -4,7 +4,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import http from 'node:http';
-import type { RemoteTaskDiff } from './protocol.js';
+import type { RemoteTaskDiff, RemoteTaskImage } from './protocol.js';
 
 vi.mock('../ipc/pty.js', () => ({
   writeToAgent: vi.fn(),
@@ -160,9 +160,25 @@ describe('GET /api/mobile/tasks/:taskId/diff', () => {
 describe('GET /api/mobile/tasks/:taskId/image', () => {
   const IMAGE = '/api/mobile/tasks/task-1/image?path=shots%2Fhome.png';
   let getTaskImage: Mock<(taskId: string, filePath: string) => Promise<string>>;
+  let listTaskImages: Mock<(taskId: string) => Promise<RemoteTaskImage[]>>;
   beforeEach(() => {
     getTaskImage = vi.fn(async () => 'data:image/png;base64,AQID');
-    return start({ getTaskImage });
+    listTaskImages = vi.fn(async () => [{ path: 'shots/home.png', modifiedAt: 1 }]);
+    return start({ getTaskImage, listTaskImages });
+  });
+
+  it('lists the task folder images for the view-only and paired tokens', async () => {
+    for (const token of [mobileToken, await pair()]) {
+      const res = await request('GET', '/api/mobile/tasks/task-1/images', { token });
+      expect(res).toEqual({
+        status: 200,
+        json: { images: [{ path: 'shots/home.png', modifiedAt: 1 }] },
+      });
+    }
+    const res = await request('GET', '/api/mobile/tasks/task-1/images', { token: subtaskToken });
+    expect(res.status).toBe(403);
+    expect(listTaskImages).toHaveBeenCalledTimes(2);
+    expect(listTaskImages).toHaveBeenCalledWith('task-1');
   });
 
   it('returns the image for the view-only and paired tokens', async () => {

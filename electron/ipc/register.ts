@@ -25,7 +25,7 @@ import {
 } from './pty.js';
 import { resolveClipboardPaste } from './clipboard-paste.js';
 import { listSiblingImageNames, readImageDataUrl } from './image-file.js';
-import { readTaskImage, taskImageError } from '../remote/task-image.js';
+import { listTaskImages, readTaskImage, taskImageError } from '../remote/task-image.js';
 import { openHtmlPage } from '../html-page/register.js';
 import { loadEnvFile } from './env-file.js';
 import { registerAttentionHandlers } from './register-attention.js';
@@ -2171,6 +2171,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
     { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
   >();
 
+  /** The folder a phone may read a task's images from, as the renderer knows it. */
+  async function taskFolder(taskId: string): Promise<string> {
+    const { folder } = await callRenderer<{ folder: unknown }>(IPC.Remote_GetTaskFolderRequest, {
+      taskId,
+    });
+    if (typeof folder !== 'string' || !folder) throw new Error('Task has no folder');
+    return folder;
+  }
+
   function callRenderer<T>(
     channel: IPC,
     payload: Record<string, unknown>,
@@ -2273,12 +2282,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
     getTaskDiff: (taskId: string) =>
       callRenderer<RemoteTaskDiff>(IPC.Remote_GetDiffRequest, { taskId }),
     getTaskImage: async (taskId: string, filePath: string) => {
-      const { folder } = await callRenderer<{ folder: unknown }>(IPC.Remote_GetTaskFolderRequest, {
-        taskId,
-      });
-      if (typeof folder !== 'string' || !folder) throw new Error('Task has no folder');
+      const folder = await taskFolder(taskId);
       return readTaskImage(folder, filePath).catch((err: unknown) => {
         throw new Error(taskImageError(err));
+      });
+    },
+    listTaskImages: async (taskId: string) => {
+      const folder = await taskFolder(taskId);
+      return listTaskImages(folder).catch((err: unknown) => {
+        throw new Error(taskImageError(err, 'Could not read the task folder'));
       });
     },
     getMergeReadiness: (taskId: string) =>
