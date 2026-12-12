@@ -71,6 +71,13 @@ describe('MCP agent launch args', () => {
     expect(isAntigravityCommand('claude')).toBe(false);
   });
 
+  it.each(['omh', '/tools with spaces/omh', 'C:\\tools\\omh.exe'])(
+    'does not invent a launch-time MCP flag for OMH: %s',
+    (command) => {
+      expect(buildMcpLaunchArgs(command, '/isolated/config.json', config)).toEqual([]);
+    },
+  );
+
   it('emits no --mcp-config for Antigravity', () => {
     expect(buildMcpLaunchArgs('agy', '/tmp/config.json', config)).toEqual([]);
   });

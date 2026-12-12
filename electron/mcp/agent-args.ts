@@ -10,6 +10,10 @@ export interface ParallelCodeMcpConfig {
   };
 }
 
+export function isOmhCommand(command: string): boolean {
+  return /(?:^|[\\/])omh(?:\.exe)?$/i.test(command);
+}
+
 export function isCodexCommand(command: string): boolean {
   return command.split('/').pop()?.includes('codex') === true;
 }
@@ -47,6 +51,9 @@ export function buildMcpLaunchArgs(
   configPath: string | undefined,
   config: ParallelCodeMcpConfig,
 ): string[] {
+  // OMH has no launch-time MCP config flag. Coordinator setup is rejected
+  // before filesystem work; auxiliary terminals must not inherit this flag.
+  if (isOmhCommand(command)) return [];
   if (isCodexCommand(command)) {
     return ['--config', buildCodexMcpConfigOverride(config)];
   }
