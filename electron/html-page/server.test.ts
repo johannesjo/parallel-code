@@ -53,6 +53,13 @@ describe('viewed HTML pages', () => {
     ).rejects.toThrow('Only HTML files');
   });
 
+  it('refuses a hidden page, which it would never serve', async () => {
+    writeFileSync(path.join(dir, '.draft.html'), '<p>draft</p>');
+    await expect(createHtmlPageServer().open(path.join(dir, '.draft.html'))).rejects.toThrow(
+      /hidden/i,
+    );
+  });
+
   it('refuses a page that links to one in another folder', async () => {
     writeFileSync(path.join(outside, 'page.html'), '<p>elsewhere</p>');
     symlinkSync(path.join(outside, 'page.html'), path.join(dir, 'linked.html'));

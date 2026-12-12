@@ -19,7 +19,10 @@ const REMOTE_ERROR_PREFIX = /^Error invoking remote method '[^']+': (?:Error: )?
  */
 const MESSAGES_PER_SECOND = 50;
 
-type Loaded = { status: 'loading' } | { status: 'ready'; url: string } | { status: 'error' };
+type Loaded =
+  | { status: 'loading' }
+  | { status: 'ready'; url: string }
+  | { status: 'error'; message: string };
 
 /** The page viewer, over whatever view it was opened from; mounted once for the window. */
 export function HtmlPageViewer() {
@@ -48,12 +51,15 @@ export function HtmlPageViewer() {
 
 function HtmlPageBody(props: { filePath: string; onClose: () => void }) {
   const [loaded, setLoaded] = createSignal<Loaded>({ status: 'loading' });
-  const [error, setError] = createSignal('');
   const [blocked, setBlocked] = createSignal(false);
   const fileName = () => props.filePath.split(/[\\/]/).pop() ?? props.filePath;
   const url = () => {
     const state = loaded();
     return state.status === 'ready' ? state.url : undefined;
+  };
+  const failure = () => {
+    const state = loaded();
+    return state.status === 'error' ? state.message : undefined;
   };
   let frame: HTMLIFrameElement | undefined;
 
@@ -64,8 +70,7 @@ function HtmlPageBody(props: { filePath: string; onClose: () => void }) {
       (pageUrl) => current && setLoaded({ status: 'ready', url: pageUrl }),
       (err: unknown) => {
         if (!current) return;
-        setError(errMessage(err).replace(REMOTE_ERROR_PREFIX, ''));
-        setLoaded({ status: 'error' });
+        setLoaded({ status: 'error', message: errMessage(err).replace(REMOTE_ERROR_PREFIX, '') });
       },
     );
     const withinBudget = createRateLimit(MESSAGES_PER_SECOND, 1000);
@@ -101,10 +106,12 @@ function HtmlPageBody(props: { filePath: string; onClose: () => void }) {
         <IconButton icon={<CloseIcon />} title="Close page viewer" onClick={props.onClose} />
       </header>
       <Switch>
-        <Match when={loaded().status === 'error'}>
-          <p class="html-page-error" role="alert">
-            Could not show {fileName()}: {error()}
-          </p>
+        <Match when={failure()}>
+          {(message) => (
+            <p class="html-page-error" role="alert">
+              Could not show {fileName()}: {message()}
+            </p>
+          )}
         </Match>
         <Match when={url()}>
           {(src) => (

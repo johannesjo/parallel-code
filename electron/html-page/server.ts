@@ -33,6 +33,8 @@ export function createHtmlPageServer(): HtmlPageServer {
     if (![filePath, real].every((p) => HTML_RE.test(p)))
       throw new Error('Only HTML files can be viewed as pages.');
     if (!(await fs.stat(real)).isFile()) throw new Error(`${filePath} is not a file.`);
+    if ([filePath, real].some((p) => path.basename(p).startsWith('.')))
+      throw new Error('Hidden pages are not shown here; open it in the browser.');
     // The folder the user sees the page in is what it may read; a link out of
     // it would hand the page another folder's files.
     const root = await fs.realpath(path.dirname(filePath));
@@ -59,7 +61,10 @@ export function createHtmlPageServer(): HtmlPageServer {
       'x-content-type-options': 'nosniff',
     };
     if (file.type === 'text/html') {
-      const { body, charset } = preparePage(await fs.readFile(file.path));
+      // The page may have gone since it was checked; say so, not a network error.
+      const page = await fs.readFile(file.path).catch(() => undefined);
+      if (!page) return refuse(404, 'Not found');
+      const { body, charset } = preparePage(page);
       return new Response(new Uint8Array(body), {
         headers: { ...headers, 'content-type': `text/html; charset=${charset}` },
       });
