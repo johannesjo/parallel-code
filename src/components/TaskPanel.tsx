@@ -1264,7 +1264,7 @@ function TaskPanelBody(props: TaskPanelProps) {
               style={{
                 'border-top': `1px solid ${theme.border}`,
                 padding: '6px 12px',
-                background: `${theme.accent}11`,
+                background: `color-mix(in srgb, ${theme.accent} 7%, transparent)`,
               }}
             >
               <div

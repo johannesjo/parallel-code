@@ -1104,7 +1104,7 @@ export function PromptInput(props: PromptInputProps) {
               left: '8px',
               'font-size': '11px',
               color: theme.accent,
-              background: `${theme.accent}22`,
+              background: `color-mix(in srgb, ${theme.accent} 13%, transparent)`,
               padding: '1px 6px',
               'border-radius': 'var(--radius-xs)',
               'pointer-events': 'none',
@@ -1172,7 +1172,9 @@ export function PromptInput(props: PromptInputProps) {
           style={{
             flex: '1',
             background: theme.bgInput,
-            border: staged() ? `1px solid ${theme.accent}60` : `1px solid ${theme.border}`,
+            border: staged()
+              ? `1px solid color-mix(in srgb, ${theme.accent} 38%, transparent)`
+              : `1px solid ${theme.border}`,
             'border-radius': 'var(--radius-lg)',
             padding: '6px 36px 6px 10px',
             color: theme.fg,
