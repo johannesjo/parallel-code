@@ -161,11 +161,11 @@ it('empties the composer at once and shows the message as sending until the agen
   expect(composer().value).toBe('');
   const sending = () => container.querySelector('.chat-user-sending');
   expect(sending()?.textContent).toContain('Keep my draft');
-  // The agent starts its turn before it confirms the message: Stop takes Send's place.
+  // The agent starts its turn before it confirms the message: Stop appears, and
+  // Send keeps its place but has nothing to queue.
   await update({ state: { ...props.state, status: 'working' } });
-  expect(button('Stop response')).toBeDefined();
-  expect(() => button('Send message')).toThrow();
-  expect(() => button('Queue message')).toThrow();
+  expect(button('Stop response').style.visibility).toBe('visible');
+  expect((button('Queue message') as HTMLButtonElement).disabled).toBe(true);
   await act(() => accept());
   expect(sending()).not.toBeNull();
   await update({
@@ -307,6 +307,29 @@ it('lets the app hand the keyboard to a pending question', async () => {
   } finally {
     sidebar.remove();
   }
+});
+
+// The composer must not move under the cursor: the controls a draft unlocks keep their
+// place and only turn visible or enabled.
+it('reveals Interrupt and Send in place when the user types while the agent works', async () => {
+  await update({ draft: '', state: { ...props.state, status: 'working' } });
+  const interrupt = button('Interrupt and send now');
+  const queue = button('Queue message') as HTMLButtonElement;
+  expect(interrupt.style.visibility).toBe('hidden');
+  expect(queue.disabled).toBe(true);
+  await type('Next');
+  expect(button('Interrupt and send now')).toBe(interrupt);
+  expect(interrupt.style.visibility).toBe('visible');
+  expect(button('Queue message')).toBe(queue);
+  expect(queue.disabled).toBe(false);
+});
+
+it('keeps the Stop slot while idle, so a turn starting does not move the controls', async () => {
+  const stop = button('Stop response');
+  expect(stop.style.visibility).toBe('hidden');
+  await update({ state: { ...props.state, status: 'working' } });
+  expect(button('Stop response')).toBe(stop);
+  expect(stop.style.visibility).toBe('visible');
 });
 
 it('queues during execution, then sends once after the agent becomes ready', async () => {

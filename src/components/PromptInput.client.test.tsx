@@ -825,6 +825,42 @@ it('preserves staged coordinator results without auto-sending when global orches
   }
 });
 
+it('shows the auto-send countdown over the box, so the box keeps its width', () => {
+  storeMock.tasks = { ordinary: { id: 'ordinary', agentIds: ['agent-1'] } };
+  const container = document.createElement('div');
+  document.body.append(container);
+  const cleanup = render(
+    () => (
+      <PromptInput
+        taskId="ordinary"
+        taskName="Ordinary"
+        agentId="agent-1"
+        autoSendChildUpdates
+        stagedNotification={{
+          batchId: 'batch',
+          notificationIds: ['child'],
+          text: 'Child complete',
+          autoFireAt: Date.now() + 60_000,
+          userEdited: false,
+        }}
+      />
+    ),
+    container,
+  );
+  try {
+    const textarea = container.querySelector('textarea');
+    const countdown = [...(textarea?.parentElement?.children ?? [])].find((el) =>
+      /Auto-sending|Queued|Sending when|orchestration is off/.test(el.textContent ?? ''),
+    );
+    expect(countdown).toBeDefined();
+    expect((countdown as HTMLElement | undefined)?.style.position).toBe('absolute');
+    // Nothing sits beside the box in the panel's row to narrow it.
+    expect(container.querySelector('.prompt-input-panel')?.children).toHaveLength(1);
+  } finally {
+    cleanup();
+  }
+});
+
 it('automatically sends opted-in child updates for an ordinary task', async () => {
   vi.useFakeTimers();
   vi.mocked(sendPrompt).mockClear();

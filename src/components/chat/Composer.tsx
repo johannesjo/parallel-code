@@ -344,9 +344,11 @@ export function Composer(props: ComposerProps) {
             Reading images…
           </div>
         </Show>
-        <Show when={working() && hasContent()}>
+        {/* Laid out for the whole turn and shown once there is a draft, so typing moves nothing. */}
+        <Show when={working()}>
           <button
             class="chat-interrupt btn-with-icon"
+            style={{ visibility: hasContent() ? 'visible' : 'hidden' }}
             disabled={busy() || props.disabled}
             onClick={() => void c.stop(true)}
           >
@@ -378,30 +380,28 @@ export function Composer(props: ComposerProps) {
             <Show when={moreItems().length}>
               <MoreMenu items={moreItems()} />
             </Show>
-            {/* Keep Stop available when a follow-up is ready to queue. */}
-            <Show when={!working() || hasContent()}>
-              <button
-                class="chat-send"
-                disabled={!c.canSubmit() || !hasContent()}
-                aria-label={sendLabel()}
-                // In the tooltip, not a status row: entering shell mode must not move the layout.
-                title={sendTitle()}
-                onClick={() => void c.send()}
-              >
-                <ArrowUpAltIcon size={16} />
-              </button>
-            </Show>
-            <Show when={working()}>
-              <button
-                class="chat-stop"
-                disabled={c.stopping()}
-                aria-label={stopLabel()}
-                title={stopLabel()}
-                onClick={() => void c.stop()}
-              >
-                <StopSmallIcon size={16} />
-              </button>
-            </Show>
+            {/* Stop's slot is kept while idle and Send stays at the edge, so neither a
+                turn starting nor the first keystroke moves the controls. */}
+            <button
+              class="chat-stop"
+              style={{ visibility: working() ? 'visible' : 'hidden' }}
+              disabled={c.stopping()}
+              aria-label={stopLabel()}
+              title={stopLabel()}
+              onClick={() => void c.stop()}
+            >
+              <StopSmallIcon size={16} />
+            </button>
+            <button
+              class="chat-send"
+              disabled={!c.canSubmit() || !hasContent()}
+              aria-label={sendLabel()}
+              // In the tooltip, not a status row: entering shell mode must not move the layout.
+              title={sendTitle()}
+              onClick={() => void c.send()}
+            >
+              <ArrowUpAltIcon size={16} />
+            </button>
           </span>
         </div>
       </div>

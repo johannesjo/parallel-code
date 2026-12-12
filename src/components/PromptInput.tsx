@@ -1114,6 +1114,31 @@ export function PromptInput(props: PromptInputProps) {
             {store.mcpOrchestrationEnabled ? 'Staged for auto-send' : 'Ready for review'}
           </div>
         </Show>
+        {/* Shown with the staged label, in the strip reserved for it, so it never narrows the box. */}
+        <Show when={autoFireCountdownText()}>
+          {(countdown) => (
+            <div
+              style={{
+                position: 'absolute',
+                top: '4px',
+                right: '8px',
+                // Clear of the staged label's longest text, "Staged for auto-send".
+                left: '150px',
+                'text-align': 'right',
+                overflow: 'hidden',
+                'text-overflow': 'ellipsis',
+                'white-space': 'nowrap',
+                'font-size': '11px',
+                color: theme.fgSubtle,
+                padding: '1px 0',
+                'pointer-events': 'none',
+                'z-index': '1',
+              }}
+            >
+              {countdown()}
+            </div>
+          )}
+        </Show>
         <textarea
           class="prompt-textarea"
           classList={{ 'prompt-textarea--labelled': !!staged() }}
@@ -1210,18 +1235,6 @@ export function PromptInput(props: PromptInputProps) {
           </div>
         </Show>
       </div>
-      <Show when={autoFireCountdownText() !== null}>
-        <div
-          style={{
-            'font-size': '11px',
-            color: theme.fgSubtle,
-            padding: '2px 4px',
-            'margin-top': '2px',
-          }}
-        >
-          {autoFireCountdownText()}
-        </div>
-      </Show>
     </div>
   );
 }

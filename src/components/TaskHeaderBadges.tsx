@@ -1,4 +1,4 @@
-import { Show } from 'solid-js';
+import { Show, type JSX } from 'solid-js';
 import {
   store,
   getTaskDotStatus,
@@ -62,12 +62,18 @@ export function TaskAttentionBadges(props: {
   /** Opens Finish, where flags are accepted and checks rerun; absent when the task cannot finish. */
   onFinish?: () => void;
 }) {
-  // Hidden while the agent works: the result is about to change anyway. A busy
-  // shell (dev server, watcher) is not agent work and must not hide a failure.
-  const checkSignal = () => {
+  // Hidden while the agent works: the result is about to change anyway. It keeps
+  // its place, so the branch row does not shift on every turn. A busy shell (dev
+  // server, watcher) is not agent work and must not hide a failure.
+  const signalHidden = () => {
     const attention = getTaskAttentionState(props.task.id);
-    if (attention === 'active' || (!attention && getTaskDotStatus(props.task.id) === 'busy'))
-      return undefined;
+    return attention === 'active' || (!attention && getTaskDotStatus(props.task.id) === 'busy');
+  };
+  const signalBadgeStyle = (signal: CheckSignal): JSX.CSSProperties => ({
+    ...signalStyle(signal),
+    visibility: signalHidden() ? 'hidden' : 'visible',
+  });
+  const checkSignal = () => {
     const git = store.taskGitStatus[props.task.id];
     return taskCheckSignal({
       verificationRun: props.task.verificationRun,
@@ -89,7 +95,7 @@ export function TaskAttentionBadges(props: {
           <Show
             when={props.onFinish}
             fallback={
-              <span style={signalStyle(signal())} title={signal().title}>
+              <span style={signalBadgeStyle(signal())} title={signal().title}>
                 {signal().label}
               </span>
             }
@@ -98,7 +104,7 @@ export function TaskAttentionBadges(props: {
               <button
                 type="button"
                 class="task-check-signal"
-                style={signalStyle(signal())}
+                style={signalBadgeStyle(signal())}
                 title={`${signal().title}\n\nOpen Finish to review.`}
                 onClick={(e) => {
                   e.stopPropagation();

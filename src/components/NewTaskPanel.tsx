@@ -1669,11 +1669,16 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                     value={gitIsolation()}
                     onChange={setGitIsolation}
                   />
-                  <Show when={directDisabled()}>
-                    <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-                      This project already has a task on the current branch
-                    </span>
-                  </Show>
+                  {/* Its line is kept, so switching projects never shifts the options below. */}
+                  <span
+                    style={{
+                      'font-size': '12px',
+                      color: theme.fgSubtle,
+                      visibility: directDisabled() ? 'visible' : 'hidden',
+                    }}
+                  >
+                    This project already has a task on the current branch
+                  </span>
                 </div>
               </Show>
 
@@ -1759,20 +1764,21 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                       checked={skipPermissions()}
                       onChange={setSkipPermissions}
                     />
-                    <Show when={skipPermissions()}>
-                      <Show when={!dockerMode() && store.dockerAvailable}>
-                        <div style={{ 'font-size': '12px', color: theme.fgMuted }}>
-                          Tip: Enable Docker isolation to limit the blast radius of skip-permissions
-                          mode.
-                        </div>
-                      </Show>
-                      <Show when={!store.dockerAvailable}>
-                        <div style={{ 'font-size': '12px', color: theme.fgMuted }}>
-                          Install Docker to enable container isolation for safer skip-permissions
-                          mode.
-                        </div>
-                      </Show>
-                    </Show>
+                    {/* Its line is kept, so ticking the box never shifts the options below. */}
+                    <div
+                      style={{
+                        'font-size': '12px',
+                        color: theme.fgMuted,
+                        visibility:
+                          skipPermissions() && !(dockerMode() && store.dockerAvailable)
+                            ? 'visible'
+                            : 'hidden',
+                      }}
+                    >
+                      {store.dockerAvailable
+                        ? 'Tip: Enable Docker isolation to limit the blast radius of skip-permissions mode.'
+                        : 'Install Docker to enable container isolation for safer skip-permissions mode.'}
+                    </div>
                   </div>
                 </Show>
 

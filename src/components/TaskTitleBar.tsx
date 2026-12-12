@@ -46,6 +46,7 @@ import { laterMenuItems } from './task-later-menu';
 import { taskPrs } from '../store/task-prs';
 import { shortcutHint } from '../store/keybindings';
 import { oneClickPrStep } from './one-click-pr';
+import { StableLabel } from './StableLabel';
 
 interface TaskTitleBarProps {
   task: Task;
@@ -233,15 +234,23 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
                   <span
                     class="inline-spinner"
                     aria-hidden="true"
-                    style={{ width: '12px', height: '12px' }}
+                    style={{ width: '14px', height: '14px' }}
                   />
                 }
               >
                 <CheckCircleIcon size={14} />
               </Show>
-              {props.pushing ? 'Pushing…' : props.pushSuccess ? 'Pushed' : 'Finish'}
-              <Show when={!props.pushing && (reports().length > 0 || generating().length > 0)}>
-                <span class="task-finish-reports" aria-hidden="true">
+              {/* Spinner, label and hidden reports keep their room, so a push moves nothing beside Finish. */}
+              <StableLabel
+                text={props.pushing ? 'Pushing…' : props.pushSuccess ? 'Pushed' : 'Finish'}
+                reserve="Pushing…"
+              />
+              <Show when={reports().length > 0 || generating().length > 0}>
+                <span
+                  class="task-finish-reports"
+                  aria-hidden="true"
+                  style={{ visibility: props.pushing ? 'hidden' : 'visible' }}
+                >
                   <For each={reports()}>
                     {(report) => (
                       <Dynamic

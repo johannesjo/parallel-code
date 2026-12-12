@@ -282,6 +282,20 @@ body.font-smoothing {
   color: var(--fg);
 }
 
+/* See StableLabel: the text and its hidden widest alternative share one grid
+   cell, so the label is always as wide as the wider of the two. */
+.stable-label {
+  display: inline-grid;
+}
+
+.stable-label::after {
+  grid-area: 1 / 1;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: attr(data-reserve) / '';
+}
+
 .task-finish-reports {
   display: inline-flex;
   align-items: center;
