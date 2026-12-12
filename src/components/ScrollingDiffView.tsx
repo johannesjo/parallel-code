@@ -533,7 +533,7 @@ function FileSection(props: {
           style={{
             background: 'transparent',
             border: 'none',
-            padding: '0 2px',
+            padding: '0',
             font: 'inherit',
             color: theme.fgSubtle,
             'font-size': sf(12),

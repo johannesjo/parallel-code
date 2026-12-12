@@ -1202,7 +1202,8 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
               {(agentDef) => (
                 <button
                   role="menuitem"
-                  class="menu-row"
+                  // The current agent keeps its selected fill on hover.
+                  classList={{ 'menu-row': agentDef.id !== props.agentDefId }}
                   title={agentDef.description}
                   onClick={(e) => {
                     e.stopPropagation();
