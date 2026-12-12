@@ -248,7 +248,7 @@ export function VisualizationsOverlay(props: VisualizationsOverlayProps) {
       <Show when={vizSidePanelOpen()}>
         <button
           type="button"
-          class="board-side-panel-close viz-side-panel-close"
+          class="edge-tab board-side-panel-close viz-side-panel-close"
           title="Close side panel (Escape)"
           aria-label="Close side panel"
           onClick={() => closeVizSidePanel()}
