@@ -36,7 +36,7 @@ import { saveState } from '../store/persistence';
 import type { DocumentModelChoice, Project } from '../store/types';
 import { afterSavingMarkdown, editOnOpen, flushMarkdownEditor } from './markdown-editing';
 import { pushRecentPath } from './path-tree';
-import { closeProjectPages } from '../store/project-pages';
+import { closeProjectPages, openBoardSidePanel } from '../store/project-pages';
 import { workspaceUi } from './workspace-ui';
 import { setWorkspaceView, toggleFocusMode, toggleTaskFocusMode, workspaceView } from '../store/ui';
 
@@ -318,10 +318,16 @@ export function editAsDocument(filePath: string): void {
   );
 }
 
-type WorkspaceViewState = { focus: boolean; board: boolean };
+type WorkspaceViewState = {
+  focus: boolean;
+  board: boolean;
+  /** The task the board showed in its side panel, shown there again on return. */
+  besideBoard: string | null;
+};
 
 function currentView(): WorkspaceViewState {
-  return { focus: store.focusMode, board: store.boardView };
+  const besideBoard = store.boardView && store.boardPeek ? store.activeTaskId : null;
+  return { focus: store.focusMode, board: store.boardView, besideBoard };
 }
 
 /** The view a document covered, restored when it closes, as a dialog would be. */
@@ -345,7 +351,27 @@ function restoreViewBeforeDocument(documentShown: boolean): void {
   viewBeforeDocument = null;
   if (!previous || !documentShown || workspaceView() !== 'focus') return;
   toggleFocusMode(previous.focus);
-  if (previous.board) setWorkspaceView('board');
+  if (!previous.board) return;
+  setWorkspaceView('board');
+  const besideBoard = previous.besideBoard;
+  if (besideBoard && store.tasks[besideBoard]) {
+    openBoardSidePanel();
+    setActiveTask(besideBoard, { keepBoard: true });
+  }
+}
+
+/** Where leaving document focus goes, for the view transition that animates it. */
+export function viewAfterDocumentFocus(): 'board' | 'tiles' {
+  return viewBeforeDocument?.board ? 'board' : 'tiles';
+}
+
+/**
+ * Escape's last step in a full-page document: back to the view it covered, as
+ * closing a dialog would be, while the document stays open where it was.
+ */
+export function leaveDocumentFocus(): void {
+  if (viewBeforeDocument) restoreViewBeforeDocument(true);
+  else toggleFocusMode(false);
 }
 
 interface WorkspaceOpen {

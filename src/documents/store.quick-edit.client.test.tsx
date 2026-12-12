@@ -6,6 +6,7 @@ import {
   closeDocumentWorkspace,
   editAsDocument,
   initDocumentListeners,
+  leaveDocumentFocus,
   openDocumentWorkspace,
   openQuickEdit,
 } from './store';
@@ -195,4 +196,38 @@ it('opens a listed document project full page from the board and returns there',
   expect(store.boardView).toBe(true);
   expect(store.focusMode).toBe(false);
   setStore({ boardView: false });
+});
+
+it('returns to the task beside the board on leaving a document opened from there', async () => {
+  backend();
+  setStore({
+    documentWorkspacesEnabled: true,
+    focusMode: false,
+    boardView: true,
+    boardPeek: true,
+    tasks: { t1: { id: 't1', agentIds: [], shellAgentIds: [] } as never },
+    activeTaskId: 't1',
+  });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  expect(store.boardView).toBe(false);
+  leaveDocumentFocus();
+  expect(store.boardView).toBe(true);
+  expect(store.boardPeek).toBe(true);
+  expect(store.activeTaskId).toBe('t1');
+  // Leaving focus is not closing: the document stays open behind the board.
+  expect(store.activeDocumentProjectId).not.toBeNull();
+  setStore({ boardView: false, boardPeek: false, tasks: {}, activeTaskId: null });
+});
+
+it('leaves document focus for tiles when the document did not cover another view', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: true, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() =>
+    expect(store.activeTaskId).toBe(`doc-agent-${store.activeDocumentProjectId ?? ''}`),
+  );
+  leaveDocumentFocus();
+  expect(store.focusMode).toBe(false);
+  expect(store.boardView).toBe(false);
 });

@@ -163,6 +163,8 @@ import { isHiddenAgentTaskId } from './documents/task-id';
 import {
   closeDocumentReview,
   closeDocumentWorkspace,
+  leaveDocumentFocus,
+  viewAfterDocumentFocus,
   documentStore,
   inlineReview,
   initDocumentListeners,
@@ -929,7 +931,10 @@ function App() {
             return;
           }
           if (documentFocused()) {
-            withViewTransition(() => toggleFocusMode(false), workspaceViewTransitionTypes('tiles'));
+            withViewTransition(
+              leaveDocumentFocus,
+              workspaceViewTransitionTypes(viewAfterDocumentFocus()),
+            );
           }
           return;
         }
