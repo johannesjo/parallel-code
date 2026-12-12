@@ -81,7 +81,8 @@ export function CardLine(props: CardLineProps) {
       >
         <Show
           when={line()}
-          fallback={<span class="card-line-text card-line-empty">Cards fill in as you work</span>}
+          // Just the name: the same hint on every empty task is noise; the popover explains.
+          fallback={<span class="card-line-text card-line-empty">Cards</span>}
         >
           {(l) => (
             <>
