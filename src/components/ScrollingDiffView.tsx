@@ -432,7 +432,7 @@ function ContextGapView(props: {
                 ? `${hiddenCount()} lines ${props.contextNote ?? 'not captured'}`
                 : `Additional context ${props.contextNote ?? 'not captured'}`
               : loading()
-                ? 'Loading...'
+                ? 'Loading…'
                 : hiddenCount() !== null
                   ? `${hiddenCount()} lines hidden`
                   : '\u00B7\u00B7\u00B7'}
@@ -504,7 +504,7 @@ function FileSection(props: {
         background: theme.bgElevated,
         opacity: props.dimmed ? '0.25' : '0.9',
         // Dims at once; only the return to full strength fades.
-        transition: props.dimmed ? 'none' : 'opacity 400ms var(--ease-out)',
+        transition: props.dimmed ? 'none' : 'opacity var(--motion-enter) var(--ease-out)',
       }}
     >
       {/* Sticky file header */}

@@ -44,6 +44,7 @@ import { NewTaskPanel } from './NewTaskPanel';
 import { NewTaskPlaceholder } from './NewTaskPlaceholder';
 import { markDirty } from '../lib/terminalFitManager';
 import { theme } from '../lib/theme';
+import { errMessage } from '../lib/log';
 import { mod } from '../lib/platform';
 import { createCtrlShiftWheelResizeHandler } from '../lib/wheelZoom';
 import { prefersMotion } from '../lib/reducedMotion';
@@ -420,7 +421,7 @@ export function TilingLayout() {
                           'max-width': '300px',
                         }}
                       >
-                        {String(err)}
+                        {errMessage(err)}
                       </div>
                       <div style={{ display: 'flex', gap: '8px' }}>
                         <button

@@ -1038,7 +1038,9 @@
 .docws-block-actions.is-compact .docws-block-action:hover::after,
 .docws-block-actions.is-compact .docws-block-action:focus-visible::after {
   opacity: 1;
-  transition-delay: 0.3s;
+  /* A short beat so sweeping the pointer along the bar does not flash every
+     label, still within the ~100ms hover budget. */
+  transition-delay: 100ms;
 }
 
 .docws-page .docws-block-action::after {

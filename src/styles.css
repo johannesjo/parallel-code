@@ -3559,9 +3559,10 @@ html:is(
   background: color-mix(in srgb, var(--accent) 8%, var(--bg-input)) !important;
 }
 
-.dialog-overlay .btn-secondary:focus,
-.dialog-overlay .btn-primary:focus,
-.dialog-overlay .btn-danger:focus {
+/* :focus-visible, not :focus: a mouse click is not a reason for a focus ring. */
+.dialog-overlay .btn-secondary:focus-visible,
+.dialog-overlay .btn-primary:focus-visible,
+.dialog-overlay .btn-danger:focus-visible {
   outline: 2.5px solid var(--border-focus);
   outline-offset: 1.5px;
 }
@@ -3700,7 +3701,7 @@ html:is(
 }
 
 .new-task-appearing {
-  animation: taskAppear 0.16s var(--ease-out);
+  animation: taskAppear var(--motion-enter) var(--ease-out);
 }
 
 /* No max-height here: rows whose name wraps to two lines are taller than any
@@ -3765,6 +3766,8 @@ html:is(
   }
 }
 
+/* Exit durations stay explicit: REMOVE_ANIMATION_MS in src/store/tasks.ts and
+   src/store/terminals.ts waits on them, so change both together. */
 .task-removing {
   animation: taskRemove 0.16s var(--ease-out) forwards;
   pointer-events: none;
@@ -4160,7 +4163,7 @@ html:is(
 
 .dialog-overlay > form,
 .dialog-overlay > .dialog-content {
-  animation: slideUp 0.16s var(--ease-out);
+  animation: slideUp var(--motion-enter) var(--ease-out);
 }
 
 .new-task-panel-form {
@@ -6844,6 +6847,12 @@ button.tour-save-state:not(:disabled):hover {
   .task-item-removing,
   .status-dot-pulse {
     animation: none;
+  }
+
+  /* Appears at once, still after its delay so a slipped finger does not flash it.
+     The fill keeps animating: it is the countdown, not decoration. */
+  .hold-to-quit {
+    animation-duration: 0s;
   }
 
   /* The hollow ring alone still says "working"; only the rotation goes. */
