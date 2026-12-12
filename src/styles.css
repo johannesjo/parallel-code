@@ -282,8 +282,9 @@ body.font-smoothing {
   color: var(--fg);
 }
 
-/* See StableLabel: the text and its hidden widest alternative share one grid
-   cell, so the label is always as wide as the wider of the two. */
+/* See StableLabel: the hidden widest alternative takes a zero-height first row
+   and the text the row below, so the label is as wide as the wider of the two.
+   The grid's baseline is its top, so hosts should be flex, as all current ones are. */
 .stable-label {
   display: inline-grid;
 }
