@@ -8,6 +8,7 @@ import { computeAttentionEntries, jumpToWaitingTask } from '../../store/sidebar-
 import { getReadyLabel, getTaskAttentionState, isAgentHookWorking } from '../../store/taskStatus';
 import type { Task } from '../../store/types';
 import { isUserVerifyRunning } from '../../store/verification';
+import { plainMarkdownLine } from '../../lib/plain-markdown';
 
 /** How a linked task is doing, from the card's point of view. */
 export type CardTaskState = 'needs_input' | 'error' | 'review' | 'active' | 'ready' | 'idle';
@@ -93,7 +94,8 @@ export function activityLine(task: Task): { text: string; since?: number } {
   // A chat lead sends no hook reports, so a hook above is another agent's.
   const chat = leadChatState(task);
   if (chat) return chatActivityLine(task, chat);
-  const said = firstLine(hook?.lastAssistantMessage);
+  // A preview shows no Markdown, so its markup would read as stray symbols.
+  const said = plainMarkdownLine(firstLine(hook?.lastAssistantMessage));
   if (said) return { text: said, since: hook?.since };
   // Nothing reported yet: name the agent rather than echo the prompt, which
   // starts with the card's own title.
@@ -107,7 +109,7 @@ function chatActivityLine(task: Task, chat: AgentChatState): { text: string; sin
   const doing = firstLine(running?.activity?.label);
   if (doing) return { text: doing, since };
   const reply = chat.items.findLast((item) => item.kind === 'assistant' && item.text.trim());
-  return { text: firstLine(reply?.text) || agentName(task), since };
+  return { text: plainMarkdownLine(firstLine(reply?.text)) || agentName(task), since };
 }
 
 const isRunning = (item: ChatItem): boolean => item.activity?.status === 'running';

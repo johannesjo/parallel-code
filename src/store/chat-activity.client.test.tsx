@@ -67,6 +67,12 @@ describe('a chat task’s activity', () => {
     expect(activityLine(task).text).toBe('Fixed the login.');
   });
 
+  it('shows the last reply on the card without its Markdown markup', () => {
+    const marked: ChatItem = { id: 'm', kind: 'assistant', text: '`dayKey()` uses **UTC** now.' };
+    chatTask({ status: 'ready', startedAt: 1_000, items: [marked] });
+    expect(activityLine(task).text).toBe('dayKey() uses UTC now.');
+  });
+
   it('names the agent before the chat has said anything', () => {
     chatTask({ status: 'ready' });
     expect(activityLine(task).text).toBe('Claude Code');
