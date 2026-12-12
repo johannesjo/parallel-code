@@ -86,7 +86,6 @@ const PROJECTS_LIST_DENSE_MAX_HEIGHT = 'min(24vh, 180px)';
 const DENSE_SIDEBAR_LIST_THRESHOLD = 4;
 
 function getAttentionColor(attention: TaskAttentionState): string | null {
-  if (attention === 'active') return theme.accent;
   if (attention === 'needs_input') return theme.warning;
   if (attention === 'error') return theme.error;
   if (attention === 'review') return theme.review;
@@ -106,9 +105,16 @@ function getOffscreenAttentionInfo(taskId: string): OffscreenAttentionInfo | nul
   const visibility = getTaskViewportVisibility(taskId);
   if (!visibility || visibility === 'visible') return null;
   const attention = getTaskAttentionState(taskId);
-  // `shell_busy` joins the quiet states: a terminal running off-screen is not a
-  // reason to pull the eye back to it.
-  if (attention === 'idle' || attention === 'ready' || attention === 'shell_busy') return null;
+  // `active` and `shell_busy` join the quiet states: an agent or terminal working
+  // off-screen is normal progress, not a reason to pull the eye back to it.
+  if (
+    attention === 'idle' ||
+    attention === 'ready' ||
+    attention === 'active' ||
+    attention === 'shell_busy'
+  ) {
+    return null;
+  }
   const color = getAttentionColor(attention) ?? theme.accent;
   const side = visibility === 'offscreen-left' ? 'left' : 'right';
   const prefix = visibility === 'offscreen-left' ? '←' : '→';
@@ -287,8 +293,7 @@ function isTaskQuiet(taskId: string): boolean {
   const ci = getCiGlyphState(taskLeadWatchId(taskId));
   if (ci && (ci.state === 'failed' || ci.failing > 0)) return false;
   if (hasTrayEntry(taskId) || isTaskUnread(taskId)) return false;
-  // A working agent scrolled off-screen gets an accent tint; a dimmed name would contradict it.
-  return getOffscreenAttentionInfo(taskId) === null;
+  return true;
 }
 
 export function TaskRowShell(props: {

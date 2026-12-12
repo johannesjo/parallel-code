@@ -2963,7 +2963,7 @@ textarea::placeholder {
 }
 
 .task-item:hover:not([aria-current='true']) {
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg-hover)) !important;
+  background: var(--bg-hover) !important;
   color: var(--fg) !important;
 }
 
