@@ -3,6 +3,7 @@ import { createSignal } from 'solid-js';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { TaskTitleBar } from './TaskTitleBar';
+import { TaskActions } from './TaskActions';
 import { createPrInOneClick } from './one-click-pr';
 import { store, setStore } from '../store/core';
 import {
@@ -60,11 +61,17 @@ beforeEach(() => {
         task={store.tasks.one}
         isActive
         onClose={() => undefined}
-        onFinish={onFinish}
-        onCreatePr={onCreatePr}
-        pushing={pushing()}
-        pushSuccess={pushSuccess()}
-        tour={tour()}
+        taskActions={
+          <TaskActions
+            task={store.tasks.one}
+            onFinish={onFinish}
+            onCreatePr={onCreatePr}
+            pushing={pushing()}
+            pushSuccess={pushSuccess()}
+            tour={tour()}
+          />
+        }
+        actionsPinned={pushing() || pushSuccess()}
         onTitleEditRef={() => undefined}
       />
     ),

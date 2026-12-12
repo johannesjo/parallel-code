@@ -241,6 +241,33 @@ body.font-smoothing {
   );
 }
 
+/* With cards on, Finish and Later end the card line instead, so the title keeps
+   its width. Same reveal as the title actions; transparent rather than hidden,
+   so the card line never changes width. Named like the title bar, so Create PR
+   drops its label in narrow columns here too. */
+.task-card-row {
+  container-name: task-title;
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+}
+.task-card-row > .card-line {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+.task-card-row-actions {
+  flex-shrink: 0;
+  padding-right: 10px;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.task-column:not(:hover)
+  .task-card-row:not([data-active='true']):not([data-actions-pinned='true'])
+  .task-card-row-actions:not(:focus-within):not(:has([aria-expanded='true'])) {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .task-action-group {
   display: flex;
   align-items: center;

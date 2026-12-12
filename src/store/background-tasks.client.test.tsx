@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
-import { TaskTitleBar } from '../components/TaskTitleBar';
+import { TaskActions } from '../components/TaskActions';
 import { TaskRoutineBadges } from '../components/TaskHeaderBadges';
 import { store, setStore } from './core';
 import { AGENT_HOOK_STALE_MS, applyAgentHookEvent, getAgentHookStatus } from './agentHookStatus';
@@ -370,15 +370,12 @@ it('offers the action and a manual return in the task header', () => {
   const dispose = render(
     () => (
       <>
-        <TaskTitleBar
+        <TaskActions
           task={store.tasks.one}
-          isActive={store.activeTaskId === 'one'}
-          onClose={() => undefined}
           onFinish={() => undefined}
           onCreatePr={() => undefined}
           pushing={false}
           pushSuccess={false}
-          onTitleEditRef={() => undefined}
         />
         <TaskRoutineBadges task={store.tasks.one} />
       </>
@@ -848,15 +845,12 @@ it('offers the CI snooze in the Later menu and shows it in the header', () => {
   const dispose = render(
     () => (
       <>
-        <TaskTitleBar
+        <TaskActions
           task={store.tasks.one}
-          isActive={store.activeTaskId === 'one'}
-          onClose={() => undefined}
           onFinish={() => undefined}
           onCreatePr={() => undefined}
           pushing={false}
           pushSuccess={false}
-          onTitleEditRef={() => undefined}
         />
         <TaskRoutineBadges task={store.tasks.one} />
       </>
