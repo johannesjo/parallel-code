@@ -113,9 +113,10 @@ const agentStub = (command: string, realAgents: RealAgent[], dir: string): strin
   return claudeTourStub(tourFile, chatScriptDir(dir));
 };
 
-const blockRealAgents = (dir: string, realAgents: RealAgent[]): string => {
+const blockRealAgents = (dir: string, realAgents: RealAgent[], ghStub?: string): string => {
   const bin = path.join(dir, 'blocked-agents');
   fs.mkdirSync(bin);
+  if (ghStub) fs.writeFileSync(path.join(bin, 'gh'), ghStub, { mode: 0o755 });
   for (const command of REAL_AGENT_COMMANDS) {
     fs.writeFileSync(path.join(bin, command), agentStub(command, realAgents, dir), {
       mode: 0o755,
@@ -302,7 +303,11 @@ const createDemoDir = (): string => {
  * CLIs run, pinned to their cheapest model; every other agent stays blocked.
  */
 export const launchShowcaseApp = async (
-  options: DemoWorkspaceOptions & { realAgents?: RealAgent[] } = {},
+  options: DemoWorkspaceOptions & {
+    realAgents?: RealAgent[];
+    /** Script standing in for `gh`; see gh-stub.ts. Without it the real one runs. */
+    ghStub?: string;
+  } = {},
 ): Promise<ShowcaseApp> => {
   // The Electron binary path and --ozone-platform=headless below are Linux's.
   if (process.platform !== 'linux') {
@@ -321,7 +326,7 @@ export const launchShowcaseApp = async (
   let app: ElectronApplication | undefined;
   try {
     const home = path.join(dir, 'home');
-    const blockedAgentsBin = blockRealAgents(dir, options.realAgents ?? []);
+    const blockedAgentsBin = blockRealAgents(dir, options.realAgents ?? [], options.ghStub);
     seedShellRc(home, blockedAgentsBin);
     const repo = seedDemoWorkspace(dir, home, options);
     if (options.realAgents?.includes('claude')) seedClaudeLogin(home, repo);

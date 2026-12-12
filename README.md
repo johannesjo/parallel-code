@@ -47,8 +47,8 @@ That is the core loop. Everything else is optional and stays out of the way unti
 ## Screenshots
 
 <p align="center">
-  <img src="screens/showcase-board.png" alt="Board with ten agents sorted by what they need from you" width="800"><br>
-  <em>Ten agents across Claude Code, Codex, Gemini and Copilot, sorted by what they need from you</em>
+  <img src="screens/showcase-board.png" alt="Board with nine agents sorted by what they need from you" width="800"><br>
+  <em>Nine agents across Claude Code, Codex, Gemini and Copilot, sorted by what they need from you</em>
 </p>
 
 | Agents working, waiting for input, and ready to merge | One task in focus with its chat, files, notes, and shell |

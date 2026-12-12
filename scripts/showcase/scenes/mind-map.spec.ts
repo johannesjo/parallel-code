@@ -35,8 +35,7 @@ test('mind map: a plan whose branches are running tasks', async () => {
     });
     await clearCanvasSelection(page, map);
     await expect(map.getByText('Rain icon')).toBeVisible();
-    // New nodes pulse for about 3 s after they arrive.
-    await page.waitForTimeout(600);
+    // New nodes pulse for about 3 s after they arrive; shoot at once, as a busy machine can outlast it.
     await page.screenshot({ path: OUTPUT });
   } finally {
     await close();

@@ -26,6 +26,17 @@ export type DemoChat = {
   reply?: ChatStep[];
 };
 
+/** Claude Code as the app ships it, so the task can open in chat view. */
+export const CLAUDE_CODE_AGENT = {
+  id: 'claude-code',
+  name: 'Claude Code',
+  command: 'claude',
+  args: [],
+  resume_args: ['--continue'],
+  skip_permissions_args: ['--dangerously-skip-permissions'],
+  description: "Anthropic's Claude Code CLI agent",
+};
+
 export const FORECAST_SOURCE = 'export const forecast = (city: string) => `Sunny in ${city}`;\n';
 
 export const FIVE_DAY_HELPER =

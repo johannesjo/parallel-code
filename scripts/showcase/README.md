@@ -116,6 +116,11 @@ More options shape the seeded workspace:
 - `planner: true` adds a fourth task, "Plan weather app v2" (a Claude chat), whose mind map (`canvases.ts`) links its nodes to the other three tasks.
 - `board: true` adds seven more tasks (`BOARD_TASKS`) so every board lane fills, ten agents in all, and opens the board without the sidebar.
 - `focus: '<slug>'` opens that task in focus mode; `shell: true` gives it a shell terminal. The seeded rc files keep the shell prompt short.
+- `tasks: [...]` seeds these tasks instead of the default three.
+- `taskState: { '<slug>': {...} }` merges persisted fields into a task, such as a pull request URL; `pr-state.ts` then sends the PR state the app would learn from GitHub.
+- `miniCards: true` pins the Diff size and Branch health cards in the row under each task header.
+- `projectPlan: true` adds the project's plan (`KANBAN.md`) and its Project chat, see `project-plan-seed.ts`.
+- `ghStub` (a launch option) puts a script in place of `gh`, see `gh-stub.ts`; without it the real `gh` runs, without your login.
 
 The demo repository always lives at `$TMPDIR/pc-demo`, so paths in the UI stay short. A run deletes a leftover `pc-demo` only when it holds the `.parallel-code-showcase` marker and the process id in that marker is no longer running; otherwise it refuses. The demo repository's Git commands ignore your global and system Git config and commit as `Demo <demo@example.com>`.
 
@@ -125,16 +130,21 @@ To add a scene, copy `scenes/first-task.spec.ts`. Wait for the UI with `expect()
 
 These scenes save a still to `.tmp/showcase/<scene>.png` (1920 × 1080). No agent runs:
 
-| Scene         | Shows                                                                       |
-| ------------- | --------------------------------------------------------------------------- |
-| `overview`    | Three tasks working, waiting for input and ready to merge                   |
-| `board`       | Ten tasks across every board lane, one open and working beside it           |
-| `focus`       | One task in focus mode with notes and a shell                               |
-| `diff-review` | An inline review comment on a changed line                                  |
-| `change-tour` | The guided change tour; the blocked `claude` stub answers with a canned one |
-| `reasoning`   | The Sydney task's reasoning graph, published as an agent would              |
-| `mind-map`    | The planning task's mind map, with an agent adding nodes live               |
-| `phone`       | The phone overview (1170 × 2532), grouped by what needs you                 |
+| Scene             | Shows                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| `overview`        | Three tasks working, waiting for input and ready to merge                            |
+| `board`           | Ten tasks across every board lane; `board-open.png` adds one open beside it          |
+| `focus`           | One task in focus mode with notes and a shell                                        |
+| `diff-review`     | An inline review comment on a changed line                                           |
+| `change-tour`     | The guided change tour; the blocked `claude` stub answers with a canned one          |
+| `reasoning`       | The Sydney task's reasoning graph, published as an agent would                       |
+| `mind-map`        | The planning task's mind map, with an agent adding nodes live                        |
+| `phone`           | The phone overview (1170 × 2532), grouped by what needs you                          |
+| `finish-review`   | The Finish dialog: a reviewer model's scores, loose ends; `-2` the pull request      |
+| `project-plan`    | The project's plan board beside its Project chat                                     |
+| `arena`           | An AI Arena match: three agents ranked on one prompt                                 |
+| `browser-preview` | The canvas browser with an element picked into the prompt                            |
+| `visualizations`  | `viz-<view>.png` for Village, Star map, Skyline and Garden (Star map 3D needs WebGL) |
 
 `publishAsAgent` sends a canvas update over the same IPC channel an agent's MCP call uses, so the canvas shows it as live agent work. `clearCanvasSelection` clears the selection that would fade most nodes.
 
