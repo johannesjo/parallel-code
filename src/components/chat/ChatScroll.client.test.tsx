@@ -138,3 +138,45 @@ it('stays at the top when the reader scrolled there', () => {
   resized();
   expect(top).toBe(0);
 });
+
+/** A finger dragged from `fromY` to `toY` that the browser turned into a pan. */
+function swipe(fromY: number, toY: number) {
+  const log = scroller();
+  const touch = (clientY: number) => new Touch({ identifier: 1, target: log, clientY });
+  log.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+  log.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch(fromY)] }));
+  window.dispatchEvent(new PointerEvent('pointercancel', { pointerType: 'touch' }));
+  log.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [touch(toY)] }));
+}
+
+it('keeps following after a swipe at the bottom that had nothing left to scroll', () => {
+  // A phone reader nudges the log upward to see more; it is already at the end,
+  // so no scroll event follows.
+  swipe(500, 300);
+  grow(200);
+  expect(top).toBe(900);
+  // A sideways swipe over a code block drifts a few px down.
+  swipe(400, 404);
+  grow(100);
+  expect(top).toBe(1000);
+  expect(jumpButton()).toBeNull();
+});
+
+it('settles a cancelled touch at the bottom like an ended one', () => {
+  const log = scroller();
+  const touch = new Touch({ identifier: 1, target: log, clientY: 400 });
+  log.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+  log.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [touch] }));
+  log.dispatchEvent(new TouchEvent('touchcancel', { bubbles: true }));
+  grow(200);
+  expect(top).toBe(900);
+  expect(jumpButton()).toBeNull();
+});
+
+it('stays paused after a swipe that pulled the log back from the bottom', () => {
+  swipe(300, 500);
+  // The fling's first frame still sits within the bottom zone.
+  scrolled(690);
+  grow(200);
+  expect(top).toBe(690);
+});
