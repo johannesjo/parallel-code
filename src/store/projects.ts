@@ -82,7 +82,7 @@ export function addQuickEditProject(
 ): string {
   return pushDocumentProject({
     ...(transient ? { quickEditTransient: true } : {}),
-    // `spec.md · docs`: quick edits of same-named files stay apart in Opened files.
+    // `spec.md · docs`: quick edits of same-named files stay apart under Files.
     name: `${target.documentPath} · ${target.sourcePath.split(/[\\/]/).slice(-2, -1)[0] || '/'}`,
     path: target.projectRoot,
     documentPath: target.documentPath,
@@ -118,7 +118,7 @@ export function isDocumentProject(project: Project | undefined): boolean {
   return project?.kind === 'document' && typeof project.documentPath === 'string';
 }
 
-/** A transient quick edit now holds work: list it under Opened files and stop cleaning it up. */
+/** A transient quick edit now holds work: list it under Files and stop cleaning it up. */
 export function keepQuickEdit(projectId: string): void {
   setStore(
     produce((s) => {

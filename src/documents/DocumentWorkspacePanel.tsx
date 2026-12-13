@@ -1259,8 +1259,8 @@ export function DocumentWorkspacePanel() {
           >
             <PanelRightIcon />
           </button>
-          {/* Minimize, not close: the project stays open in the sidebar and the
-              workspace reopens from there, while an X on a task means closing it
+          {/* Minimize, not close: the project stays in the sidebar (a kept quick edit
+              under Files) and the workspace reopens from there, while an X on a task means closing it
               for good. Comment drafts survive; the view and an unsent Rewrite or
               Ask do not. */}
           <button

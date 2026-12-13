@@ -23,7 +23,7 @@ export function boardTerminals(query: string): Terminal[] {
     .filter((terminal) => !terminal.closingStatus && terminal.name.toLowerCase().includes(needle));
 }
 
-/** The open document workspace, matching the board search; a minimized one stays in the sidebar. */
+/** The open document workspace, matching the board search; a minimized one stays in the sidebar or under Files. */
 export function boardDocs(query: string): Project[] {
   if (!store.documentWorkspacesEnabled) return [];
   const needle = query.trim().toLowerCase();

@@ -192,7 +192,7 @@ export interface Project {
   /** Quick edit: the original file this document project's private copy syncs
    *  to. The project path is then the copy's folder under the app's data. */
   quickEditSource?: string;
-  /** A quick edit opened just to read or tweak a file: left out of the sidebar
+  /** A quick edit opened just to read or tweak a file: not listed under Files
    *  and, once closed, deleted unless it holds work of its own. */
   quickEditTransient?: boolean;
   /** When the quick edit was last opened (epoch ms); orders the opened-files list. */

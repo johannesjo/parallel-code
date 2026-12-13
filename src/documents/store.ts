@@ -264,7 +264,7 @@ interface QuickEditOpen {
   /** Asked once the copy is ready; false adds and opens nothing. */
   stillWanted?: () => boolean;
   /**
-   * Opened just to read or tweak: kept out of the sidebar and cleaned up on
+   * Opened just to read or tweak: not listed under Files and cleaned up on
    * leaving. Only applies to a copy this open created, so earlier history is never at stake.
    */
   transient?: boolean;
