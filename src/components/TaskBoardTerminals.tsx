@@ -4,7 +4,7 @@ import { documentAgentTaskId } from '../documents/task-id';
 import { store } from '../store/core';
 import { setActiveTask } from '../store/navigation';
 import { isDocumentProject, isProjectMissing } from '../store/projects';
-import { isAgentIdle } from '../store/taskStatus';
+import { getTaskAttentionState, isAgentIdle } from '../store/taskStatus';
 import { closeTerminal } from '../store/terminals';
 import type { Project, Terminal } from '../store/types';
 import { BoardLane } from './board/BoardLane';
@@ -107,6 +107,21 @@ function openDocBeside(projectId: string, otherSide = false): void {
   );
 }
 
+/**
+ * What the document's agent is doing, or "Document" while none runs. Only the
+ * states a document agent can reach: it has no branch to review or PR to wait on.
+ */
+function docAgentLabel(taskId: string): string {
+  const agentIds = store.tasks[taskId]?.agentIds ?? [];
+  if (!agentIds.some((id) => store.agents[id]?.status === 'running')) return 'Document';
+  const attention = getTaskAttentionState(taskId);
+  if (attention === 'needs_input') return 'Needs input';
+  if (attention === 'error') return 'Failed';
+  // Held over short pauses between tool calls, as a task card's Working is.
+  const state = attention === 'active' ? 'active' : 'idle';
+  return holdWorking(taskId, state) === 'active' ? 'Working' : 'Idle';
+}
+
 /** The open document workspace's card: its name; Minimize takes it off the board. */
 function DocBoardCard(props: { project: Project }) {
   const taskId = () => documentAgentTaskId(props.project.id);
@@ -143,7 +158,7 @@ function DocBoardCard(props: { project: Project }) {
         </span>
         <span class="task-board-name">{props.project.name}</span>
       </button>
-      <p class="task-board-meta">Document</p>
+      <p class="task-board-meta">{docAgentLabel(taskId())}</p>
       <menu.Menu />
     </li>
   );

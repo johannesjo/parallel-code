@@ -2,9 +2,12 @@ import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
-import type { Project } from '../store/types';
+import { applyAgentHookEvent, clearAgentHookStatus } from '../store/agentHookStatus';
+import { clearAgentActivity, markAgentBusy } from '../store/taskStatus';
+import type { Project, Task } from '../store/types';
 import { setBoardQuery } from './BoardSearch';
 import { TaskBoard } from './TaskBoard';
+import { forgetWorkingHolds } from './task-board-hold';
 import { navigateBoardTask } from './task-board-keys';
 
 const { openDocumentWorkspace, closeDocumentWorkspace } = vi.hoisted(() => ({
@@ -39,6 +42,24 @@ const docCard = (name: string) =>
   [...host.querySelectorAll<HTMLElement>('.task-board-doc-card')].find(
     (el) => el.querySelector('.task-board-name')?.textContent === name,
   );
+
+const docMeta = (name: string) => docCard(name)?.querySelector('.task-board-meta')?.textContent;
+
+/** The document workspace's hidden agent task, with one running agent. */
+function docAgentTask(projectId: string, agentId: string): Task {
+  return {
+    id: `doc-agent-${projectId}`,
+    name: 'Document agent',
+    projectId,
+    branchName: '',
+    worktreePath: `/notes/${projectId}`,
+    agentIds: [agentId],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+    gitIsolation: 'direct',
+  };
+}
 
 const pickFromMenu = (name: string, label: string) => {
   docCard(name)?.dispatchEvent(
@@ -86,6 +107,8 @@ afterEach(() => {
   setStore('taskOrder', []);
   setStore('projects', []);
   setStore('documentWorkspacesEnabled', false);
+  setStore('agents', reconcile({}));
+  forgetWorkingHolds();
 });
 
 it('turns the terminals lane into Terminals & docs while a document is open', () => {
@@ -165,4 +188,37 @@ it('opens the document on the other side from its menu, without the card click',
   // Opened once by the menu; a click reaching the card would open it again.
   expect(openDocumentWorkspace).toHaveBeenCalledTimes(1);
   setStore('boardSidePanelLeft', false);
+});
+
+it('labels a document without an agent as a document', () => {
+  expect(docMeta('Sync spec')).toBe('Document');
+});
+
+it('shows whether the document agent is working or idle', () => {
+  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'running' });
+  expect(docMeta('Sync spec')).toBe('Idle');
+  markAgentBusy('agent-doc');
+  expect(docMeta('Sync spec')).toBe('Working');
+  clearAgentActivity('agent-doc');
+});
+
+it('drops back to Document once the agent exits', () => {
+  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'exited' });
+  expect(docMeta('Sync spec')).toBe('Document');
+});
+
+it('shows Needs input while the document agent waits for an answer', () => {
+  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'running' });
+  applyAgentHookEvent({
+    agentId: 'agent-doc',
+    taskId: 'doc-agent-spec',
+    at: Date.now(),
+    state: 'waiting',
+    event: 'Notification',
+  });
+  expect(docMeta('Sync spec')).toBe('Needs input');
+  clearAgentHookStatus('agent-doc');
 });
