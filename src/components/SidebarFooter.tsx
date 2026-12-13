@@ -101,12 +101,12 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
           <Show when={store.documentWorkspacesEnabled && openedFiles().length > 0}>
             <button
               onClick={() => setShowOpenedFiles(true)}
-              title="Opened files: Markdown and HTML files you opened from a task and kept"
+              title="Files: Markdown and HTML files you opened from a task and kept"
               type="button"
               class="sidebar-footer-action"
             >
               <DocumentIcon size={14} />
-              Opened files
+              Files
             </button>
           </Show>
           <button

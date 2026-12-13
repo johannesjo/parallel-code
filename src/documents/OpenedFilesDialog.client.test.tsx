@@ -78,7 +78,7 @@ it('filters by name or folder', () => {
 it('removes one file from the list', async () => {
   kept('a.html', 'reports');
   kept('b.md', 'notes');
-  button('Remove a.html from opened files').click();
+  button('Remove a.html from files').click();
   await flush();
 
   expect(openedFiles().map((p) => p.documentPath)).toEqual(['b.md']);

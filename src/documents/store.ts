@@ -531,7 +531,7 @@ function commitEditsOnLeave(): void {
     await previous;
     try {
       if (!(await flushed)) {
-        // Listed under Opened files, so the file holding the kept draft can be found again.
+        // Listed under Files, so the file holding the kept draft can be found again.
         if (getProject(projectId)?.quickEditTransient) keepQuickEdit(projectId);
         showNotification('Could not save your edits; your draft is kept.');
         return;

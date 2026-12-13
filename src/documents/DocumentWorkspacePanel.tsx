@@ -1271,7 +1271,7 @@ export function DocumentWorkspacePanel() {
               project()?.quickEditTransient
                 ? 'Minimize'
                 : project()?.quickEditSource
-                  ? 'Minimize · reopen from Opened files under Workspace'
+                  ? 'Minimize · reopen from Files under Workspace'
                   : 'Minimize · reopen from the sidebar'
             }
             onClick={() => closeDocumentWorkspace()}

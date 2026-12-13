@@ -66,21 +66,21 @@ export function OpenedFilesDialog(props: { open: boolean; onClose: () => void })
         <header class="opened-files-header">
           <div>
             <h2 id={titleId} class="opened-files-title">
-              Opened files
+              Files
             </h2>
             <p class="opened-files-subtitle">
               Files you opened from a task and kept: they hold comments, versions or an agent
               conversation.
             </p>
           </div>
-          <DialogCloseButton label="Close opened files" onClick={() => props.onClose()} />
+          <DialogCloseButton label="Close files" onClick={() => props.onClose()} />
         </header>
 
         <input
           type="search"
           class="input-field opened-files-search"
           placeholder="Filter by name or folder"
-          aria-label="Filter opened files"
+          aria-label="Filter files"
           value={query()}
           onInput={(e) => setQuery(e.currentTarget.value)}
         />
@@ -106,7 +106,7 @@ export function OpenedFilesDialog(props: { open: boolean; onClose: () => void })
                 <button
                   type="button"
                   class="icon-btn opened-files-remove"
-                  aria-label={`Remove ${project.documentPath} from opened files`}
+                  aria-label={`Remove ${project.documentPath} from files`}
                   title="Remove from this list; opening the file again brings back its comments and versions"
                   onClick={() => forget(project)}
                 >

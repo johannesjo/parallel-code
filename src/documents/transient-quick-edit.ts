@@ -1,7 +1,7 @@
 /**
  * Files opened just to read or tweak (transient quick edits) leave no trace:
  * on leaving one, its copy is deleted unless it holds work of its own, and
- * one that does is kept and listed under Opened files from then on.
+ * one that does is kept and listed under Files from then on.
  */
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';

@@ -117,7 +117,7 @@ export function QuickEditChip(props: QuickEditChipProps) {
           temporary()
             ? `Opened from a task to read: ${props.project.quickEditSource}. It is removed when you ` +
               'leave, unless you comment, propose a change or save a version. Click to keep it ' +
-              'under Opened files.'
+              'under Files.'
             : `Quick edit of ${props.project.quickEditSource}. Click to move it to its own project.`
         }
         onClick={() => (temporary() ? void keep() : setOpen(true))}

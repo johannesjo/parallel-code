@@ -87,7 +87,7 @@ it('opens a linked file without listing it', async () => {
 });
 
 it('lists a linked file whose copy already had history, and never cleans it up', async () => {
-  // A quick edit removed from Opened files keeps its copy and saved versions on disk.
+  // A quick edit removed from Files keeps its copy and saved versions on disk.
   backend(true, false);
   await openFromLink();
   expect(quickEdit()?.quickEditTransient).toBeUndefined();

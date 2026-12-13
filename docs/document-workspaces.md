@@ -43,7 +43,7 @@ the document.
    copy's version is saved beside the copy's repository as `<id>.conflict-<time>.<ext>`, one file per clash.
    The app shows a notification naming that file, whether the clash is found at open or while
    the copy is open, and logs a warning. Those files stay until you delete them. A deleted original is not brought back, and
-   removing the quick edit from **Opened files** stops the syncing but keeps the copy, so opening the
+   removing the quick edit from **Files** stops the syncing but keeps the copy, so opening the
    same file again picks up its history. Quick edits are also reachable from
    a task's canvas: the document button beside _Open in the default editor_ opens the file
    as one, and so does **Edit as document** when you right-click a Markdown or HTML path
@@ -60,7 +60,7 @@ the document.
    is not listed anywhere. Leaving it writes the last edit to the original and deletes
    the copy, unless the copy holds comments, proposals, tour notes, a version saved with
    **Save version**, or a conversation with its agent; such a quick edit is kept and listed in
-   **Opened files** from then on: a list behind the button of that name under Workspace at the
+   **Files** from then on: a list behind the button of that name under Workspace at the
    foot of the sidebar, newest open first, with a filter and Remove; quick edits never appear
    under Projects. Until then its header chip reads **Temporary · Keep**; clicking it
    keeps the quick edit without any of that. A file whose copy already exists from an earlier quick edit opens
@@ -79,7 +79,7 @@ the document.
    **More** contains zoom, Markdown reading width, external editor, file manager and project
    settings. On smaller panels, secondary actions use icons. After a comment is deleted,
    the Undo offer appears below the bar.
-   **Minimize** (**−**) leaves the workspace; reopen it from the sidebar (a quick edit from **Opened files**). Saved comments and
+   **Minimize** (**−**) leaves the workspace; reopen it from the sidebar (a quick edit from **Files**). Saved comments and
    unsaved comment drafts survive; an unsent Rewrite or Ask and the selection do not.
    Selecting another
    task leaves it open; the title-bar switcher and task navigation shortcuts include it.
