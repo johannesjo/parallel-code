@@ -1267,7 +1267,13 @@ export function DocumentWorkspacePanel() {
             type="button"
             class="docws-btn docws-open-editor"
             aria-label="Minimize document workspace"
-            title="Minimize · reopen from the sidebar"
+            title={
+              project()?.quickEditTransient
+                ? 'Minimize'
+                : project()?.quickEditSource
+                  ? 'Minimize · reopen from Opened files under Workspace'
+                  : 'Minimize · reopen from the sidebar'
+            }
             onClick={() => closeDocumentWorkspace()}
           >
             <MinimizeBarIcon />

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
-import { sidebarProjects } from '../store/projects';
+import { openedFiles } from '../store/projects';
 import type { Task } from '../store/types';
 import { IPC } from '../../electron/ipc/channels';
 import {
@@ -79,19 +79,19 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-it('opens a linked file without listing it in the sidebar', async () => {
+it('opens a linked file without listing it', async () => {
   backend(true);
   await openFromLink();
   expect(quickEdit()?.quickEditTransient).toBe(true);
-  expect(sidebarProjects()).toHaveLength(0);
+  expect(openedFiles()).toHaveLength(0);
 });
 
 it('lists a linked file whose copy already had history, and never cleans it up', async () => {
-  // A quick edit removed from the sidebar keeps its copy and saved versions on disk.
+  // A quick edit removed from Opened files keeps its copy and saved versions on disk.
   backend(true, false);
   await openFromLink();
   expect(quickEdit()?.quickEditTransient).toBeUndefined();
-  expect(sidebarProjects()).toHaveLength(1);
+  expect(openedFiles()).toHaveLength(1);
   closeDocumentWorkspace();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(discards()).toEqual([]);
@@ -107,13 +107,13 @@ it('forgets a linked file on closing when its copy held nothing', async () => {
   ]);
 });
 
-it('lists a closed file in the sidebar when its copy holds work', async () => {
+it('lists a closed file when its copy holds work', async () => {
   backend(false);
   await openFromLink();
   closeDocumentWorkspace();
   await vi.waitFor(() => expect(discards()).toHaveLength(1));
   await vi.waitFor(() => expect(quickEdit()?.quickEditTransient).toBeUndefined());
-  expect(sidebarProjects()).toHaveLength(1);
+  expect(openedFiles()).toHaveLength(1);
 });
 
 it('keeps a file whose agent was prompted, without asking to delete it', async () => {

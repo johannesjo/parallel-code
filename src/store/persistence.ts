@@ -993,6 +993,7 @@ export async function loadState(): Promise<void> {
     p.tasksCollapsed = typeof p.tasksCollapsed === 'boolean' ? p.tasksCollapsed : undefined;
     p.quickEditSource = typeof p.quickEditSource === 'string' ? p.quickEditSource : undefined;
     p.quickEditTransient = p.quickEditTransient === true ? true : undefined;
+    p.quickEditOpenedAt = Number.isFinite(p.quickEditOpenedAt) ? p.quickEditOpenedAt : undefined;
     p.evidenceChecks = parseProjectChecks(p.evidenceChecks);
     p.schedules = restoreSchedules(p.schedules);
     p.projectChat = restoreProjectChatSettings(p.projectChat);

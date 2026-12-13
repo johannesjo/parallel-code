@@ -10,6 +10,7 @@ type MockStore = {
   projects: Array<{
     id: string;
     terminalBookmarks?: Array<{ id: string; command: string }>;
+    quickEditSource?: string;
     quickEditTransient?: boolean;
   }>;
   focusedPanel: Record<string, string>;
@@ -365,8 +366,13 @@ describe('focus navigation neighbor map', () => {
     expect(mockStore.focusedPanel['task-2']).toBe('notes');
   });
 
-  it('skips a file opened just to read when moving through sidebar projects', () => {
-    mockStore.projects = [{ id: 'p1' }, { id: 'hidden', quickEditTransient: true }, { id: 'p3' }];
+  it('skips files opened from a task when moving through sidebar projects', () => {
+    mockStore.projects = [
+      { id: 'p1' },
+      { id: 'read', quickEditSource: '/work/a.md', quickEditTransient: true },
+      { id: 'kept', quickEditSource: '/work/b.html' },
+      { id: 'p3' },
+    ];
     mockStore.sidebarFocused = true;
     mockStore.sidebarFocusedProjectId = 'p1';
 

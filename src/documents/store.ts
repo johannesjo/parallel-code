@@ -30,7 +30,13 @@ import {
   documentAgentSupport,
 } from '../../electron/documents/shared';
 import { store, setStore } from '../store/core';
-import { addQuickEditProject, getProject, keepQuickEdit, updateProject } from '../store/projects';
+import {
+  addQuickEditProject,
+  getProject,
+  keepQuickEdit,
+  markQuickEditOpened,
+  updateProject,
+} from '../store/projects';
 import { showNotification } from '../store/notification';
 import { saveState } from '../store/persistence';
 import type { DocumentModelChoice, Project } from '../store/types';
@@ -419,6 +425,7 @@ export async function openDocumentWorkspace(
   const before = options.fullPage === false ? null : (options.from ?? currentView());
   const project = getProject(projectId);
   if (!project?.documentPath || !store.documentWorkspacesEnabled) return;
+  if (project.quickEditSource) markQuickEditOpened(projectId);
   // Only quick edits wait: an await here would hold back the loading state of every open.
   // An open one is already syncing, so switching back to it does not wait either.
   if (project.quickEditSource && !options.synced && docStore.projectId !== projectId)
@@ -524,7 +531,7 @@ function commitEditsOnLeave(): void {
     await previous;
     try {
       if (!(await flushed)) {
-        // Listed in the sidebar, so the file holding the kept draft can be found again.
+        // Listed under Opened files, so the file holding the kept draft can be found again.
         if (getProject(projectId)?.quickEditTransient) keepQuickEdit(projectId);
         showNotification('Could not save your edits; your draft is kept.');
         return;

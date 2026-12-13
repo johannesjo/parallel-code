@@ -26,7 +26,7 @@ export function CardPlacesFields(props: DraftProps) {
       <div class="card-editor-field" role="group" aria-label="Projects">
         <span class="card-editor-label">Projects</span>
         <span class="card-editor-inputs">
-          {/* Files opened just to read are not projects the user set up. */}
+          {/* Files opened from a task are not projects the user set up. */}
           <For each={sidebarProjects()}>
             {(project) => (
               <label>

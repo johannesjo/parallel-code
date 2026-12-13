@@ -367,8 +367,8 @@ describe('Edit card', () => {
     });
   });
 
-  it('leaves files opened just to read out of the projects list', () => {
-    setStore('projects', 1, 'quickEditTransient', true);
+  it('leaves files opened from a task out of the projects list', () => {
+    setStore('projects', 1, 'quickEditSource', '/work/two.html');
     button('Edit').click();
     const group = document.body.querySelector('[aria-label="Projects"]');
     expect(group?.textContent).toContain('One');

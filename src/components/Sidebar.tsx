@@ -749,11 +749,9 @@ export function Sidebar() {
                       title={
                         isProjectMissing(project.id)
                           ? `Folder not found: ${abbreviateHomePath(project.path)}`
-                          : project.quickEditSource
-                            ? `Quick edit: ${abbreviateHomePath(project.quickEditSource)}`
-                            : isDocumentProject(project)
-                              ? `Document workspace: ${project.documentPath} (${abbreviateHomePath(project.path)})`
-                              : abbreviateHomePath(project.path)
+                          : isDocumentProject(project)
+                            ? `Document workspace: ${project.documentPath} (${abbreviateHomePath(project.path)})`
+                            : abbreviateHomePath(project.path)
                       }
                       style={{
                         display: 'flex',

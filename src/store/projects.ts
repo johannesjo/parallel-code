@@ -82,7 +82,7 @@ export function addQuickEditProject(
 ): string {
   return pushDocumentProject({
     ...(transient ? { quickEditTransient: true } : {}),
-    // `spec.md · docs`: quick edits of same-named files stay apart in the sidebar.
+    // `spec.md · docs`: quick edits of same-named files stay apart in Opened files.
     name: `${target.documentPath} · ${target.sourcePath.split(/[\\/]/).slice(-2, -1)[0] || '/'}`,
     path: target.projectRoot,
     documentPath: target.documentPath,
@@ -118,7 +118,7 @@ export function isDocumentProject(project: Project | undefined): boolean {
   return project?.kind === 'document' && typeof project.documentPath === 'string';
 }
 
-/** A transient quick edit now holds work: list it in the sidebar and stop cleaning it up. */
+/** A transient quick edit now holds work: list it under Opened files and stop cleaning it up. */
 export function keepQuickEdit(projectId: string): void {
   setStore(
     produce((s) => {
@@ -128,9 +128,27 @@ export function keepQuickEdit(projectId: string): void {
   );
 }
 
-/** Projects the sidebar lists: a file opened just to read stays out until it holds work. */
+/** Projects the sidebar lists: files opened from elsewhere live under Workspace instead. */
 export function sidebarProjects(): Project[] {
-  return store.projects.filter((project) => !project.quickEditTransient);
+  return store.projects.filter((project) => !project.quickEditSource);
+}
+
+/**
+ * Kept files opened from a task, newest open first; ones never reopened since
+ * this list existed follow by name. A file opened just to read stays out until it holds work.
+ */
+export function openedFiles(): Project[] {
+  return store.projects
+    .filter((project) => project.quickEditSource && !project.quickEditTransient)
+    .sort(
+      (a, b) =>
+        (b.quickEditOpenedAt ?? 0) - (a.quickEditOpenedAt ?? 0) || a.name.localeCompare(b.name),
+    );
+}
+
+/** Records an open of a quick edit, which orders the opened-files list. */
+export function markQuickEditOpened(projectId: string): void {
+  setStore('projects', (p) => p.id === projectId, 'quickEditOpenedAt', Date.now());
 }
 
 /** Projects that take tasks. Document projects have no task flow, so nothing offers them. */
