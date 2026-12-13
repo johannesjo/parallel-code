@@ -95,12 +95,12 @@ import { openInEditor, revealItemInDir } from '../lib/shell';
 import {
   CollapseAltIcon,
   DisclosureChevronIcon,
+  DocumentIcon,
   EyeIcon,
   ExpandAltIcon,
   ExternalLinkIcon,
   FolderOpenIcon,
   HistoryIcon,
-  CommentIcon,
   KebabIcon,
   PencilIcon,
   GearIcon,
@@ -384,7 +384,7 @@ function DocumentPane(props: {
   const [reveal, setReveal] = createSignal<{ line: number; seq: number } | undefined>();
   const editingMarkdown = () => canEditMarkdown() && markdownView() === 'edit';
   // A document opens for reading: block outlines, hover actions and margin
-  // handles wait for Annotate, so a page with its own design reads as itself.
+  // handles wait for the Edit toggle, so a page with its own design reads as itself.
   const [annotate, setAnnotate] = createSignal(false);
   // File identity, rather than the changing snapshot, owns the editor and its undo history.
   const editorKey = createMemo(() => JSON.stringify([props.project.path, documentPath()]));
@@ -511,12 +511,12 @@ function DocumentPane(props: {
     const target = e.target as HTMLElement | null;
     if (target?.closest('input, textarea, select, [contenteditable="true"], .cm-editor')) return;
     const key = e.key.toLowerCase();
-    // In Edit mode the page, and whatever would open over it, is hidden.
+    // While the Markdown source is edited the page, and whatever would open over it, is hidden.
     if (editingMarkdown() || composerOpen() || noteSaving()) return;
-    // Without a passage, E is the way into (and out of) Annotate from the keyboard.
+    // Without a passage, E is the way into (and out of) Edit from the keyboard, as the button.
     if (!range()) {
       // A review covers the reader, so the switch would flip unseen.
-      if (key !== 'e' || tour.active() || inlineReview()) return;
+      if (key !== 'e' || tour.active() || inlineReview() || documentStore.snapshot?.missing) return;
       e.preventDefault();
       setAnnotate((on) => !on);
       return;
@@ -564,13 +564,36 @@ function DocumentPane(props: {
       <Show when={props.toolbarSlot}>
         {(slot) => (
           <Portal mount={slot()} ref={(el) => (el.className = 'docws-toolbar')}>
+            {/* Leads the bar: reading is the default, editing one press away. */}
+            <button
+              type="button"
+              class="docws-btn docws-btn-sm docws-toolbar-task"
+              aria-label="Edit"
+              aria-pressed={annotate() && !tour.active()}
+              aria-keyshortcuts="E"
+              disabled={
+                editingMarkdown() ||
+                tour.active() ||
+                !!inlineReview() ||
+                !!documentStore.snapshot?.missing
+              }
+              title={
+                annotate()
+                  ? 'Back to reading (E)'
+                  : 'Edit, comment on or ask about any passage (E, or double-click a passage)'
+              }
+              onClick={() => setAnnotate((on) => !on)}
+            >
+              <PencilIcon size={13} />
+              <span class="docws-primary-label">Edit</span>
+            </button>
             <Show
               when={canEditMarkdown() && documentStore.snapshot && !documentStore.snapshot.missing}
             >
               <button
                 type="button"
                 class="docws-btn docws-btn-sm docws-toolbar-task"
-                aria-label={editingMarkdown() ? 'Preview' : 'Edit'}
+                aria-label={editingMarkdown() ? 'Preview' : 'Source'}
                 title={editingMarkdown() ? 'Preview the document' : 'Edit the Markdown source'}
                 onClick={() =>
                   editingMarkdown()
@@ -578,31 +601,12 @@ function DocumentPane(props: {
                     : startEditing()
                 }
               >
-                <Show when={editingMarkdown()} fallback={<PencilIcon size={13} />}>
+                <Show when={editingMarkdown()} fallback={<DocumentIcon size={13} />}>
                   <EyeIcon size={13} />
                 </Show>
-                <span class="docws-primary-label">{editingMarkdown() ? 'Preview' : 'Edit'}</span>
+                <span class="docws-primary-label">{editingMarkdown() ? 'Preview' : 'Source'}</span>
               </button>
             </Show>
-            {/* Hidden, not removed, while editing Markdown so the buttons after it stay put. */}
-            <button
-              type="button"
-              class="docws-btn docws-btn-sm docws-toolbar-task"
-              aria-label="Annotate"
-              aria-pressed={annotate() && !tour.active()}
-              aria-keyshortcuts="E"
-              style={{ visibility: editingMarkdown() ? 'hidden' : 'visible' }}
-              disabled={editingMarkdown() || tour.active() || !!inlineReview()}
-              title={
-                annotate()
-                  ? 'Back to reading (E)'
-                  : 'Annotate: comment, ask or edit any passage (E, or double-click a passage)'
-              }
-              onClick={() => setAnnotate((on) => !on)}
-            >
-              <CommentIcon size={13} />
-              <span class="docws-primary-label">Annotate</span>
-            </button>
             <button
               type="button"
               ref={reviseRef}

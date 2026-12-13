@@ -11,7 +11,7 @@ import {
 import { Portal } from 'solid-js/web';
 import { createAnchorEffect } from '../lib/floating';
 import type { ComposerMode } from './store';
-import { GitGraphIcon, NoteIcon, QuestionIcon } from '../components/icons';
+import { GitGraphIcon, NoteIcon, PencilIcon, QuestionIcon } from '../components/icons';
 
 /** Passage actions; direct editing is an explicit option in the composer. */
 export type BlockActionKind = Exclude<ComposerMode, 'task'>;
@@ -68,6 +68,8 @@ interface BlockActionsProps {
   /** A page's § button and markers sit on the right; its toolbar takes the left. */
   alignLeft?: boolean;
   onAction: (kind: BlockActionKind) => void;
+  /** Edits the block's source in place; offered only while the reader's Edit is on. */
+  onEdit?: () => void;
   /**
    * Whether a press keeps the focus where it is: over the passage of an open
    * composer, an action switches its mode and takes its text along, and the
@@ -88,6 +90,7 @@ interface BlockActionsProps {
  */
 export function BlockActions(props: BlockActionsProps) {
   const [style, setStyle] = createSignal<JSX.CSSProperties | null>(null);
+  let toolbar: HTMLSpanElement | undefined;
   const open = () => props.floatingUiVisible !== false && props.anchor() !== null;
   function place() {
     const block = props.anchor();
@@ -100,7 +103,9 @@ export function BlockActions(props: BlockActionsProps) {
     const rightEdge = Math.min(scroll?.right ?? window.innerWidth, window.innerWidth);
     // In the reading margin, or above the passage on an edge-to-edge HTML page.
     const inMargin =
-      props.compact && rect.right + 28 <= rightEdge && !block.querySelector('.docws-marker');
+      props.compact &&
+      rect.right + (toolbar?.offsetWidth || 28) <= rightEdge &&
+      !block.querySelector('.docws-marker');
     const y = inMargin ? Math.max(top, rect.top) : Math.max(top + 32, rect.top);
     if (inMargin) return setStyle({ top: `${y}px`, left: `${rect.right}px`, transform: 'none' });
     setStyle(
@@ -123,7 +128,10 @@ export function BlockActions(props: BlockActionsProps) {
   return (
     <Portal>
       <span
-        ref={props.ref}
+        ref={(el) => {
+          toolbar = el;
+          props.ref(el);
+        }}
         class="docws-block-actions"
         inert={props.floatingUiVisible === false}
         classList={{ 'is-open': open() && style() !== null, 'is-compact': props.compact }}
@@ -169,6 +177,24 @@ export function BlockActions(props: BlockActionsProps) {
             </button>
           )}
         </For>
+        <Show when={props.onEdit}>
+          {(edit) => (
+            <button
+              type="button"
+              class="docws-block-action"
+              data-kind="edit"
+              aria-label="Edit passage"
+              title="Edit passage (or double-click it)"
+              onClick={(e) => {
+                e.stopPropagation();
+                edit()();
+              }}
+            >
+              <PencilIcon size={14} />
+              <span>Edit</span>
+            </button>
+          )}
+        </Show>
       </span>
     </Portal>
   );

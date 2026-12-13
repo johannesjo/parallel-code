@@ -33,7 +33,7 @@ interface DocumentViewerProps {
   /** Reports text selections and offers the passage actions on them. */
   selectable?: boolean;
   /**
-   * Annotate mode: with `selectable`, every block also offers its actions on
+   * The reader's Edit mode: with `selectable`, every block also offers its actions on
    * hover and a margin handle. Without it the page reads clean, and only a
    * text selection brings the actions up.
    */
@@ -345,6 +345,17 @@ export function DocumentViewer(props: DocumentViewerProps) {
             if (index === null) return;
             props.onAction?.(kind, index, toolbarSelection());
           }}
+          // One block at a time, as E: a selection across blocks has no single source to edit.
+          onEdit={
+            annotating() &&
+            props.onEditBlock &&
+            (toolbarSelection()?.start ?? 0) === (toolbarSelection()?.end ?? 0)
+              ? () => {
+                  const index = toolbarIndex();
+                  if (index !== null) props.onEditBlock?.(index);
+                }
+              : undefined
+          }
           keepsComposer={() => !!props.composerOpen && !!toolbarSelection()}
           onPointer={(inside) => (inside ? hovered.hold() : hovered.clear())}
         />

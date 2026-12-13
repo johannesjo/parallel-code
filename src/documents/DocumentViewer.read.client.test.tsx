@@ -1,5 +1,5 @@
 import { render } from 'solid-js/web';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DocumentViewer } from './DocumentViewer';
 import type { BlockRange, DocumentBlock } from './markdown-blocks';
 
@@ -31,7 +31,11 @@ const blocks: DocumentBlock[] = [
   },
 ];
 
-function mount(selection: BlockRange | null = null, page = false): HTMLElement {
+function mount(
+  selection: BlockRange | null = null,
+  page = false,
+  edit?: { onEditBlock: (index: number) => void },
+): HTMLElement {
   const host = document.createElement('div');
   document.body.append(host);
   disposers.push(
@@ -41,6 +45,8 @@ function mount(selection: BlockRange | null = null, page = false): HTMLElement {
           blocks={blocks}
           renderKey="read"
           selectable
+          annotate={!!edit}
+          onEditBlock={edit?.onEditBlock}
           selection={selection}
           onAction={() => {}}
           page={
@@ -62,7 +68,7 @@ function mount(selection: BlockRange | null = null, page = false): HTMLElement {
 const toolbarOpen = () =>
   document.querySelector('.docws-block-actions')?.classList.contains('is-open') === true;
 
-describe('reading without Annotate', () => {
+describe('reading, before Edit is on', () => {
   it.each([false, true])('shows no handles or hover outline (HTML %s)', (page) => {
     const host = mount(null, page);
     expect(host.querySelectorAll('.docws-section-btn, .docws-passage-btn')).toHaveLength(0);
@@ -83,4 +89,26 @@ describe('reading without Annotate', () => {
     );
     expect(kinds).toEqual(['proposals', 'note', 'question']);
   });
+});
+
+describe('with Edit on', () => {
+  it.each([false, true])('offers Edit beside a hovered passage (HTML %s)', (page) => {
+    const onEditBlock = vi.fn();
+    const host = mount(null, page, { onEditBlock });
+    host
+      .querySelector('[data-block-index="1"]')
+      ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    const kinds = [...document.querySelectorAll<HTMLElement>('.docws-block-action')].map(
+      (b) => b.dataset.kind,
+    );
+    expect(kinds).toEqual(['note', 'edit']);
+    document.querySelector<HTMLButtonElement>('[aria-label="Edit passage"]')?.click();
+    expect(onEditBlock).toHaveBeenCalledWith(1);
+  });
+});
+
+it('offers no Edit for a selection across blocks', () => {
+  mount({ start: 0, end: 1 }, false, { onEditBlock: vi.fn() });
+  expect(document.querySelector('[aria-label="Edit passage"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Add comment"]')).not.toBeNull();
 });

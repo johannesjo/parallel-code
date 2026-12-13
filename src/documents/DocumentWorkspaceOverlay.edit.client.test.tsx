@@ -112,7 +112,7 @@ function button(label: string) {
 }
 
 function edit(text = 'My edit\n') {
-  button('Edit')?.click();
+  button('Source')?.click();
   const content = host.querySelector<HTMLElement>('.cm-content');
   expect(content).not.toBeNull();
   if (!content) throw new Error('Editor did not mount');
@@ -125,14 +125,17 @@ function edit(text = 'My edit\n') {
 it('offers editing only for Markdown and saves before returning to Preview', async () => {
   await mount();
   edit();
+  // The passage Edit stays in place, unusable while the source is open.
+  expect(button('Edit')?.disabled).toBe(true);
   button('Preview')?.click();
   await vi.waitFor(() => expect(files['notes.md']).toContain('My edit'));
-  await vi.waitFor(() => expect(button('Edit')).toBeDefined());
+  await vi.waitFor(() => expect(button('Source')).toBeDefined());
+  expect(button('Edit')?.disabled).toBe(false);
   expect(documentStore.snapshot?.content).toContain('My edit');
   await openDocumentFile('page.html');
-  expect(button('Edit')).toBeUndefined();
+  expect(button('Source')).toBeUndefined();
   await openDocumentFile('other.markdown');
-  expect(button('Edit')).toBeDefined();
+  expect(button('Source')).toBeDefined();
 });
 
 it('keeps edits when switching files and when closing the workspace immediately', async () => {
@@ -192,7 +195,7 @@ it("opens the live editor at the selected block's first line", async () => {
     heading: 'Notes',
     wholeDocument: false,
   });
-  button('Edit')?.click();
+  button('Source')?.click();
   const content = host.querySelector<HTMLElement>('.cm-content');
   const view = content && EditorView.findFromDOM(content);
   if (!view) throw new Error('Editor view is missing');
@@ -259,7 +262,7 @@ it('saves an editor draft and switches to Preview when revealing a note', async 
   const note = await addNote();
   edit('New text\n\n');
   focusAnnotation(note.id);
-  await vi.waitFor(() => expect(button('Edit')).toBeDefined());
+  await vi.waitFor(() => expect(button('Source')).toBeDefined());
   expect(files['notes.md']).toContain('New text');
   expect(host.querySelector('.docws-scroll')?.classList.contains('is-hidden')).toBe(false);
 });
@@ -280,7 +283,7 @@ it('keeps the editor visible if saving fails while revealing a note, and permits
   expect(document.querySelector('.docws-marker-pop.is-open')).toBeNull();
   vi.mocked(invoke).mockImplementation(original);
   focusAnnotation(note.id);
-  await vi.waitFor(() => expect(button('Edit')).toBeDefined());
+  await vi.waitFor(() => expect(button('Source')).toBeDefined());
 });
 
 it('offers a retry beside a failed save, and only then', async () => {

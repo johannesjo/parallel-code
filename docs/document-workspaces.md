@@ -74,7 +74,7 @@ the document.
    ticked: it reads the repository the original lies in, and changes nothing there.
 3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button once it was used, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The side-panel icon in the header shows or hides it and remembers your choice per project. The agent starts the first time the side panel shows its **Agent** tab, or when something is sent to it, so the document opens without waiting for it; hiding the panel afterwards keeps the session running. A manually resized width is remembered.
-   The single-row toolbar starts with the filename, **Edit** (Markdown only), **Annotate** and **Rewrite**. **Tour**
+   The single-row toolbar starts with the filename, **Edit**, **Source** (Markdown only) and **Rewrite**. **Tour**
    and **History** follow. **Tour options** contains the tour **Model**, its **Reasoning** level and **Check against the code**.
    **More** contains zoom, Markdown reading width, external editor, file manager and project
    settings. On smaller panels, secondary actions use icons. After a comment is deleted,
@@ -103,16 +103,17 @@ the document.
    Markdown, inline HTML and the sandboxed page preview from 50% to 200%. The scale is
    remembered per project and leaves the app controls and terminal unchanged.
 4. A document opens for reading: no outlines, hover actions or margin handles, so an
-   HTML page looks like itself. **Annotate** in the toolbar, `E` with nothing selected,
+   HTML page looks like itself. **Edit** in the toolbar, `E` with nothing selected,
    or a double-click on a passage (which also edits it) turns them on; the same button
    or `E` turns them off again, and every document opens for reading again. A tour
    always reads. While reading, selecting text still offers **Rewrite**, **Comment** and
    **Ask** beside it.
    Click and drag through the prose to select and copy text. To act on a passage,
-   select its text, or in Annotate activate its margin handle or press **§** beside a
-   heading to select the section. In Annotate, Tab to an HTML list, table or image and press
+   select its text, or in Edit activate its margin handle or press **§** beside a
+   heading to select the section. In Edit, Tab to an HTML list, table or image and press
    Enter to select it. **Rewrite**, **Comment** and **Ask** appear beside the selection.
-   In Annotate, the comment button beside a hovered passage opens a comment in one click. With the passage
+   In Edit, the comment button beside a hovered passage opens a comment in one click, and the
+   pencil beside it edits the passage (as a double-click does). With the passage
    selected and no field focused, `C` comments, `A` asks and `E` edits the block.
    Double-click a block to edit its source in place (see item 8).
    **Rewrite** in the toolbar uses the selected passage, or the whole document when
@@ -221,7 +222,7 @@ the document.
    bubble's text (and answer) as the instruction; the bubble then collapses as `task`.
 
 8. **Edit a block.** Double-click a block to edit its source. In Markdown the source
-   replaces the block in place, in the same live editor as **Edit**: **Save block** or Ctrl+Enter saves, Escape or **Cancel**
+   replaces the block in place, in the same live editor as **Source**: **Save block** or Ctrl+Enter saves, Escape or **Cancel**
    discards (asking first once edited), and a click elsewhere puts away an untouched editor. An edited one stays,
    also through a reload of the document, until it is saved or discarded. In
    an HTML document the source opens in a dialog. If the document changes so that the
@@ -234,11 +235,11 @@ the document.
    the project folder. To edit a
    whole Markdown document, see the next item.
 
-9. **Edit Markdown directly.** For `.md` and `.markdown` files, choose **Edit** in the
+9. **Edit Markdown directly.** For `.md` and `.markdown` files, choose **Source** in the
    document toolbar. With a passage selected, the cursor lands at the start of its first
    line. The live Markdown editor saves after a 1.5-second pause;
    Cmd/Ctrl+S saves immediately. Undo and redo remain available across
-   saves and switching between **Edit** and **Preview**. Preview keeps the rendered
+   saves and switching between **Source** and **Preview**. Preview keeps the rendered
    diagrams, annotations and passage actions. Switching to Preview, History or a
    proposal comparison saves first; a failed save keeps the editor open and offers
    **Retry save**.

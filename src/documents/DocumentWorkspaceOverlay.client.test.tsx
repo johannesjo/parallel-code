@@ -121,10 +121,10 @@ function blockAction(kind: 'proposals' | 'note' | 'question'): HTMLButtonElement
   return document.querySelector(`.docws-block-action[data-kind="${kind}"]`);
 }
 
-/** Switches the reader into Annotate, where every block offers its actions on hover. */
+/** Turns Edit on, where every block offers its actions on hover. */
 function enterAnnotate(host: HTMLElement) {
-  const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Annotate"]');
-  if (!toggle) throw new Error('Missing Annotate toggle');
+  const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Edit"]');
+  if (!toggle) throw new Error('Missing Edit toggle');
   if (toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
 }
 
@@ -456,7 +456,7 @@ describe('DocumentWorkspacePanel', () => {
     expect(host.querySelector('[aria-label="Ask about this passage"]')).not.toBeNull();
   });
 
-  it('opens for reading, and Annotate, E or a double-click bring the passage tools', async () => {
+  it('opens for reading, and Edit, E or a double-click bring the passage tools', async () => {
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
       channel === IPC.ReadDocument
         ? { content: '# Title\n\nFirst paragraph.\n', missing: false, dirty: false }
@@ -466,7 +466,7 @@ describe('DocumentWorkspacePanel', () => {
     setStore('documentWorkspacesEnabled', true);
     await openDocumentWorkspace('docs');
     await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
-    const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Annotate"]');
+    const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Edit"]');
     const handles = () => host.querySelectorAll('.docws-section-btn, .docws-passage-btn').length;
     const key = (k: string) => {
       const press = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
@@ -482,7 +482,7 @@ describe('DocumentWorkspacePanel', () => {
     expect(toggle?.getAttribute('aria-pressed')).toBe('true');
     expect(handles()).toBe(2);
 
-    // With nothing selected, E leaves Annotate and enters it again.
+    // With nothing selected, E turns Edit off and on again.
     expect(key('e').defaultPrevented).toBe(true);
     expect(toggle?.getAttribute('aria-pressed')).toBe('false');
     expect(handles()).toBe(0);
@@ -496,7 +496,7 @@ describe('DocumentWorkspacePanel', () => {
     expect(toggle?.getAttribute('aria-pressed')).toBe('false');
     setDocumentSelection(null);
 
-    // A double-click edits the passage and switches to Annotate with it.
+    // A double-click edits the passage and turns Edit on with it.
     await vi.waitFor(() => {
       host
         .querySelector('[data-block-index="1"] > div')
@@ -580,7 +580,7 @@ describe('DocumentWorkspacePanel', () => {
     setDocumentComposerDraft(null);
 
     // Editing the Markdown hides the page; nothing opens over it unseen.
-    button(document.body, 'Edit')?.click();
+    button(document.body, 'Source')?.click();
     await vi.waitFor(() => expect(host.querySelector('.docws-scroll.is-hidden')).not.toBeNull());
     expect(press(host.querySelector('.docws-workspace'))).toBe(false);
     expect(documentStore.composerDraft).toBeNull();
