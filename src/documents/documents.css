@@ -668,6 +668,21 @@
   display: none;
 }
 
+/* A page its scripts build, shown as itself: it fills the pane the way a browser's viewport would. */
+.docws-live-page {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.docws-live-attention:has(.docws-attention) {
+  padding: 8px 8px 0;
+}
+
+.docws-live-page.is-hidden {
+  display: none;
+}
+
 .docws-editor-pane {
   display: flex;
   flex: 1;

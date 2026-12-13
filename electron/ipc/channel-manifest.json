@@ -245,7 +245,6 @@
   "InspectDocumentFolder": "inspect_document_folder",
   "PrepareDocumentProject": "prepare_document_project",
   "OpenQuickEdit": "open_quick_edit",
-  "HtmlNeedsScripts": "html_needs_scripts",
   "OpenHtmlPage": "open_html_page",
   "ConvertQuickEdit": "convert_quick_edit",
   "StopQuickEdit": "stop_quick_edit",

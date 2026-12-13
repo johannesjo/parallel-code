@@ -17,7 +17,7 @@ import {
   takeEditingOnOpen,
 } from './store';
 import { registerMarkdownEditor, takeEditOnOpen } from './markdown-editing';
-import { closeHtmlPage, viewedHtmlPage } from '../store/html-page';
+import { viewedHtmlPage } from '../store/html-page';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({
@@ -363,27 +363,20 @@ it('closes an unused document expanded from beside the board, without an empty s
   setStore({ boardView: false, tasks: {} });
 });
 
-it('opens an HTML page its script builds in the page viewer, since the document view runs no scripts', async () => {
+it('opens an HTML page its script builds as a document too, where it reads as itself', async () => {
   backend();
-  const base = invoke.getMockImplementation();
-  invoke.mockImplementation(async (channel: string, args?: unknown) =>
-    channel === IPC.HtmlNeedsScripts ? true : base?.(channel, args),
-  );
   setStore({ documentWorkspacesEnabled: true });
   editAsDocument('/work/app/recap.html');
-  await vi.waitFor(() => expect(viewedHtmlPage()).toBe('/work/app/recap.html'));
-  expect(invoke).not.toHaveBeenCalledWith(IPC.OpenQuickEdit, expect.anything());
-  expect(invoke).not.toHaveBeenCalledWith(IPC.OpenPath, expect.anything());
-  expect(store.activeDocumentProjectId).toBeNull();
-  closeHtmlPage();
+  await vi.waitFor(() => expect(store.activeDocumentProjectId).not.toBeNull());
+  expect(invoke).toHaveBeenCalledWith(IPC.OpenQuickEdit, {
+    sourcePath: '/work/app/recap.html',
+    create: false,
+  });
+  expect(viewedHtmlPage()).toBeNull();
 });
 
 it('opens a scripted page as a document, ready to edit, when its reader asks to', async () => {
   backend();
-  const base = invoke.getMockImplementation();
-  invoke.mockImplementation(async (channel: string, args?: unknown) =>
-    channel === IPC.HtmlNeedsScripts ? true : base?.(channel, args),
-  );
   setStore({ documentWorkspacesEnabled: true });
   editPageAsDocument('/work/app/docs/spec.md');
   await vi.waitFor(() => expect(store.activeDocumentProjectId).not.toBeNull());
@@ -399,10 +392,6 @@ it('opens a scripted page as a document, ready to edit, when its reader asks to'
 
 it('opens a static HTML page as a document', async () => {
   backend();
-  const base = invoke.getMockImplementation();
-  invoke.mockImplementation(async (channel: string, args?: unknown) =>
-    channel === IPC.HtmlNeedsScripts ? false : base?.(channel, args),
-  );
   setStore({ documentWorkspacesEnabled: true });
   editAsDocument('/work/app/page.html');
   await vi.waitFor(() => expect(store.activeDocumentProjectId).not.toBeNull());

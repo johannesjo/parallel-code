@@ -54,7 +54,9 @@ import {
 import { findAnchorTarget } from './links';
 import { relocateAnchor } from './annotation-anchor';
 import { isHtmlDocument } from './html-document';
+import { HTML_PAGE_PATH, LivePage, runsScripts } from './LivePage';
 import { imageRoot } from './local-images';
+import { joinFolderPath } from './add-project-plan';
 import type { DocumentAnnotation } from './types';
 import type { DocumentBlock } from './markdown-blocks';
 import { AnnotationBubble } from './AnnotationBubble';
@@ -379,6 +381,15 @@ function DocumentPane(props: {
   // is worked on like any document.
   const isHtml = createMemo(() => isHtmlDocument(documentStore.snapshot?.content));
   const canEditMarkdown = () => isMarkdownPath(documentPath()) && !isHtml();
+  // A page its scripts build shows only as the real page; Edit works on the text the file holds.
+  // The page server serves only .html/.htm files; any other stays inline.
+  const isLivePage = () =>
+    isHtml() &&
+    HTML_PAGE_PATH.test(documentPath()) &&
+    runsScripts(documentStore.snapshot?.content) &&
+    !documentStore.snapshot?.missing;
+  // A tour and a proposal's review mark passages, so they need the text the file holds.
+  const readsLivePage = () => isLivePage() && !annotate() && !tour.active() && !inlineReview();
   const [markdownView, setMarkdownView] = createSignal<'preview' | 'edit'>('preview');
   const [editorOpened, setEditorOpened] = createSignal(false);
   // Where the live editor puts its cursor; `seq` repeats a move to the same line.
@@ -424,6 +435,16 @@ function DocumentPane(props: {
           if (workspaceUi.focusedAnnotationId !== id) return;
           setMarkdownView('preview');
         });
+      },
+    ),
+  );
+
+  // A comment's passage shows only in the text layer, not on the real page.
+  createEffect(
+    on(
+      () => workspaceUi.focusedAnnotationId,
+      (id) => {
+        if (id && isLivePage()) setAnnotate(true);
       },
     ),
   );
@@ -581,7 +602,9 @@ function DocumentPane(props: {
               title={
                 annotate()
                   ? 'Back to reading (E)'
-                  : 'Edit, comment on or ask about any passage (E, or double-click a passage)'
+                  : isLivePage()
+                    ? "Edit, comment on or ask about any passage; the page's scripts pause meanwhile (E)"
+                    : 'Edit, comment on or ask about any passage (E, or double-click a passage)'
               }
               onClick={() => setAnnotate((on) => !on)}
             >
@@ -706,7 +729,7 @@ function DocumentPane(props: {
       <div
         class="docws-scroll"
         ref={scrollRef}
-        classList={{ 'is-hidden': editingMarkdown() }}
+        classList={{ 'is-hidden': editingMarkdown() || readsLivePage() }}
         onMouseUp={(e) => {
           if (!composerOpen() && releasesSelection(e.target)) setDocumentSelection(null);
         }}
@@ -825,6 +848,26 @@ function DocumentPane(props: {
           </Show>
         </div>
       </div>
+      {/* A page that runs scripts reads as itself; Edit swaps in the text layer above. */}
+      <Show when={isLivePage()}>
+        <Show when={readsLivePage()}>
+          <div class="docws-live-attention">
+            <AttentionLine projectId={props.project.id} />
+          </div>
+        </Show>
+        <Show keyed when={editorKey()}>
+          {(_key) => (
+            <LivePage
+              filePath={
+                props.project.quickEditSource ?? joinFolderPath(props.project.path, documentPath())
+              }
+              content={documentStore.snapshot?.content ?? ''}
+              quickEdit={!!props.project.quickEditSource}
+              hidden={!readsLivePage()}
+            />
+          )}
+        </Show>
+      </Show>
       {/* The composer floats over the prose instead of opening inside it, so
           the passage it is about stays where it was picked: right above the
           popover. It is only up while it has work to do: a task on the whole

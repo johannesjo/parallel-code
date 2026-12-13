@@ -49,7 +49,6 @@ import {
 import { pushRecentPath } from './path-tree';
 import { closeProjectPages, documentFocused, openBoardSidePanel } from '../store/project-pages';
 import { workspaceUi } from './workspace-ui';
-import { viewHtmlPage } from '../store/html-page';
 import {
   setWorkspaceView,
   toggleFocusMode,
@@ -344,39 +343,21 @@ export function quickEditClaimed(projectRoot: string): boolean {
   return claimedCopies.has(projectRoot);
 }
 
-/** Opens a path a task printed or lists as a quick edit, full page, saying so if that fails. */
+/**
+ * Opens a path a task printed or lists as a quick edit, full page, saying so if
+ * that fails. A page its scripts build reads as itself there too, scripts running.
+ */
 export function editAsDocument(filePath: string): void {
-  openLinkedFile(filePath).catch((err: unknown) =>
+  openQuickEdit(filePath, { transient: true }).catch((err: unknown) =>
     showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
   );
 }
 
-/**
- * Opens a page from the page viewer as a document, ready to edit. Its scripts
- * do not run there, so only what the file itself holds shows and can be edited.
- */
+/** Opens a page from the page viewer as a document, ready to edit. */
 export function editPageAsDocument(filePath: string): void {
   openQuickEdit(filePath, { transient: true, editing: true }).catch((err: unknown) =>
     showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
   );
-}
-
-/**
- * The document view runs no scripts, so a page its script builds would show
- * blank there; such a page opens in the page viewer, over the current view.
- */
-async function openLinkedFile(filePath: string): Promise<void> {
-  // Read before the first await: the view may change while the file is checked.
-  const from = currentView();
-  if (await runsScripts(filePath)) return viewHtmlPage(filePath);
-  await openQuickEdit(filePath, { transient: true, from });
-}
-
-async function runsScripts(filePath: string): Promise<boolean> {
-  if (!/\.html?$/i.test(filePath)) return false;
-  // A file the check can't read opens as a document, which says why it failed.
-  const needs = await invoke<boolean>(IPC.HtmlNeedsScripts, { filePath }).catch(() => false);
-  return needs === true;
 }
 
 type WorkspaceViewState = {

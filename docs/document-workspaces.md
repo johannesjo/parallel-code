@@ -52,13 +52,14 @@ the document.
    remains for when document workspaces are off). A document opened like this fills the
    workspace in focus mode; closing it returns to the tiles or board view it covered. Cmd/Ctrl+click does the same, also for a
    file the task changed, whose diff stays under **Open in changes** in the link's menu;
-   generated `.tour.md` files keep the read-only dialog. An HTML page that runs scripts, such as
-   a chart or report an agent built, opens in the read-only page viewer instead: its scripts run,
-   but reach only the files beside the page, not the app, other folders or the internet
-   (`electron/html-page/`). **View page** in an HTML link's menu opens any page there, and
-   **Open in browser** stays in the menu and the viewer's header. **Edit** in the viewer's header
-   opens the page as a document with Edit on; its scripts don't run there, so only the text
-   the file itself holds shows and can be edited. Escape closes the viewer. A quick edit opened from a task like this
+   generated `.tour.md` files keep the read-only dialog. An HTML page (`.html` or `.htm`) that runs scripts, such as
+   a chart or report an agent built, opens as a document too, where reading shows the real
+   page: its scripts run in the page viewer's sandbox and reach only the files beside the page,
+   not the app, other folders or the internet (`electron/html-page/`). Turning Edit on shows
+   the text the file itself holds, to edit, comment on or ask about, and pauses the scripts;
+   the page reloads when the file changes. **View page** in an HTML link's menu opens any page
+   in the read-only page viewer, and **Open in browser** stays in the menu and the viewer's
+   header. **Edit** in the viewer's header opens the page as a document with Edit on. Escape closes the viewer. A quick edit opened from a task like this
    is not listed anywhere. Leaving it writes the last edit to the original and deletes
    the copy, unless the copy holds comments, proposals, tour notes, a version saved with
    **Save version**, or a conversation with its agent; such a quick edit is kept and listed in
@@ -474,7 +475,8 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   annotations, compare marking and history work on the rendered page exactly as on
   Markdown; marks are outlines and markers hang out of the page's flow, so nothing the
   app adds moves the page's own elements. Scripts and external stylesheets do not run
-  in this view; open the file in a browser to see them.
+  in this view; a page with scripts reads as the real page instead (`LivePage.tsx`), and
+  Edit switches to this view.
 - **It lives in two folders.** `electron/documents/` holds the runs, agents, prompts,
   annotations, setup, IPC shapes and the registrar for every channel it owns;
   `src/documents/` holds the UI with its store, types and markdown helpers. The seams are
