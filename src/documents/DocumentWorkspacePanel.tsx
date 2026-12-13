@@ -55,6 +55,7 @@ import { findAnchorTarget } from './links';
 import { relocateAnchor } from './annotation-anchor';
 import { isHtmlDocument } from './html-document';
 import { HTML_PAGE_PATH, LivePage, runsScripts } from './LivePage';
+import { openComments, sendOpenComments, sendingComments } from './send-comments';
 import { imageRoot } from './local-images';
 import { joinFolderPath } from './add-project-plan';
 import type { DocumentAnnotation } from './types';
@@ -106,6 +107,7 @@ import {
   HistoryIcon,
   KebabIcon,
   PencilIcon,
+  SendIcon,
   GearIcon,
   GitGraphIcon,
   MinimizeBarIcon,
@@ -676,6 +678,20 @@ function DocumentPane(props: {
                 )}
               </ToolbarPopover>
             </div>
+            <Show when={openComments().length > 0}>
+              <button
+                type="button"
+                class="docws-btn docws-btn-sm docws-toolbar-task"
+                style={{ visibility: editingMarkdown() ? 'hidden' : 'visible' }}
+                aria-label={`Send ${openComments().length} open comments to the agent`}
+                title="Send every open comment on this document to the agent in one message"
+                disabled={sendingComments() || editingMarkdown()}
+                onClick={() => void sendOpenComments(props.project)}
+              >
+                <SendIcon size={13} />
+                <span class="docws-secondary-label">Send comments ({openComments().length})</span>
+              </button>
+            </Show>
             {/* Comment and Ask live beside the passage, where a click or the
                 block toolbar opens them; the bar keeps to the whole document. */}
             <span class="docws-toolbar-label" title={toolbarLabel() || undefined}>

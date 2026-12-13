@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal } from 'solid-js';
+import { For, Show, createMemo } from 'solid-js';
 import type { Project } from '../store/types';
 import {
   activeDocumentPath,
@@ -9,10 +9,8 @@ import {
   setShowResolvedAnnotations,
 } from './store';
 import { focusAnnotation, setRailTab, workspaceUi } from './workspace-ui';
-import { isDocumentAgentWaiting, sendToDocumentAgent } from './agent-task';
-import { buildCommentsPrompt } from './interactive-prompt';
-import { showNotification } from '../store/notification';
-import { errMessage } from '../lib/log';
+import { isDocumentAgentWaiting } from './agent-task';
+import { openComments, sendOpenComments, sendingComments } from './send-comments';
 import { AgentTerminal } from './AgentTerminal';
 import { RunsRail } from './RunsRail';
 import { RejectRunButton } from './RejectRunConfirm';
@@ -68,12 +66,7 @@ export function RightPanel(props: RightPanelProps) {
   const resolvedCount = () =>
     documentStore.annotations.filter((a) => a.resolved && a.anchor.path === activeDocumentPath())
       .length;
-  // A question an agent is still answering would be answered twice.
-  const openNotes = () =>
-    documentStore.annotations.filter(
-      (a) => a.anchor.path === activeDocumentPath() && !a.resolved && a.answerStatus !== 'pending',
-    );
-  const [sendingNotes, setSendingNotes] = createSignal(false);
+  const openNotes = openComments;
   // Starting an agent is the slowest part of opening a document, so it waits
   // until its tab is first on screen. Once shown it stays mounted: the session
   // keeps running behind other tabs and a closed panel.
@@ -91,23 +84,6 @@ export function RightPanel(props: RightPanelProps) {
     if (running() > 0) return `Runs, ${running()} running`;
     return 'Runs';
   };
-
-  /** Hands every open comment to the agent in one message. They stay open: only
-   *  the user can tell whether the agent's edit settled them. */
-  async function sendNotes() {
-    const path = activeDocumentPath();
-    const open = openNotes();
-    if (!path || open.length === 0 || sendingNotes()) return;
-    // A second click while the first is still typing would send them twice.
-    setSendingNotes(true);
-    try {
-      await sendToDocumentAgent(props.project, buildCommentsPrompt(path, open));
-    } catch (err) {
-      showNotification(errMessage(err));
-    } finally {
-      setSendingNotes(false);
-    }
-  }
 
   return (
     <aside class="docws-rail" aria-label="Agent, runs and comments" inert={props.visible === false}>
@@ -195,8 +171,8 @@ export function RightPanel(props: RightPanelProps) {
                   type="button"
                   class="docws-btn docws-btn-sm docws-notes-send"
                   title="Send every open comment on this document to the agent in one message"
-                  disabled={sendingNotes()}
-                  onClick={() => void sendNotes()}
+                  disabled={sendingComments()}
+                  onClick={() => void sendOpenComments(props.project)}
                 >
                   Send to agent ({openNotes().length})
                 </button>
