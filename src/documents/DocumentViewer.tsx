@@ -30,8 +30,14 @@ interface DocumentViewerProps {
   /** Portalled controls must follow their owning panel’s visibility. */
   floatingUiVisible?: boolean;
   blocks: DocumentBlock[];
-  /** Renders selection affordances and reports selections. */
+  /** Reports text selections and offers the passage actions on them. */
   selectable?: boolean;
+  /**
+   * Annotate mode: with `selectable`, every block also offers its actions on
+   * hover and a margin handle. Without it the page reads clean, and only a
+   * text selection brings the actions up.
+   */
+  annotate?: boolean;
   composerOpen?: boolean;
   selection?: BlockRange | null;
   onSelect?: (selection: DocumentSelection | null) => void;
@@ -153,7 +159,9 @@ export function DocumentViewer(props: DocumentViewerProps) {
   // the hover so other blocks keep their actions; using one closes the comment.
   const toolbarIndex = () => {
     const range = selected();
-    if (props.composerOpen || !range) return hovered.value();
+    if (props.annotate && (props.composerOpen || !range)) return hovered.value();
+    // Reading, the actions belong to the selected passage alone, comment open or not.
+    if (!range) return null;
     // Keep actions at the initiating handle or the moving end of a native selection.
     const index = picked()?.index;
     if (index !== undefined && index >= range.start && index <= range.end) return index;
@@ -184,6 +192,7 @@ export function DocumentViewer(props: DocumentViewerProps) {
   }
 
   const isPage = () => !!props.page;
+  const annotating = () => props.selectable === true && props.annotate === true;
   const pageKey = () => props.renderKey.replace(/["\\]/g, '');
   // Every viewer scopes the page's CSS to itself, so two versions of a page
   // side by side (base and candidate) cannot style each other.
@@ -293,7 +302,7 @@ export function DocumentViewer(props: DocumentViewerProps) {
         'plan-markdown': !isPage(),
         'plan-markdown-dialog': !isPage(),
         'docws-page': isPage(),
-        'docws-selectable': props.selectable === true,
+        'docws-selectable': annotating(),
         'docws-hunk-gutter': hasHunkToggles(),
       }}
       onMouseDown={editOnSecondPress}
@@ -348,7 +357,7 @@ export function DocumentViewer(props: DocumentViewerProps) {
               html={page().html}
               blocks={props.blocks}
               pageKey={pageKey()}
-              selectable={props.selectable}
+              selectable={annotating()}
               selected={selected()}
               changes={props.changes}
               scope={props.scope}
@@ -386,7 +395,7 @@ export function DocumentViewer(props: DocumentViewerProps) {
                   'is-scope': inScope() && change() === 'same',
                 }}
               >
-                <Show when={props.selectable && props.editingBlock !== i()}>
+                <Show when={annotating() && props.editingBlock !== i()}>
                   <button
                     type="button"
                     class={block.headingLevel ? 'docws-section-btn' : 'docws-passage-btn'}

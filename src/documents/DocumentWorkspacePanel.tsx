@@ -100,6 +100,7 @@ import {
   ExternalLinkIcon,
   FolderOpenIcon,
   HistoryIcon,
+  CommentIcon,
   KebabIcon,
   PencilIcon,
   GearIcon,
@@ -169,6 +170,12 @@ function DocumentPane(props: {
   // The composer is up while there is something for it to do: a picked
   // passage, or a task asked for on the whole document.
   const composerOpen = () => !!documentStore.composerDraft;
+
+  /** Editing a block is annotating: the mode follows, so its handles stay once the editor closes. */
+  function annotateBlock(block: DocumentBlock | null) {
+    if (block) setAnnotate(true);
+    editBlock(block);
+  }
 
   /** Open the source editor on a block; only blocks that map back to the source qualify. */
   function editBlock(block: DocumentBlock | null) {
@@ -376,6 +383,9 @@ function DocumentPane(props: {
   // Where the live editor puts its cursor; `seq` repeats a move to the same line.
   const [reveal, setReveal] = createSignal<{ line: number; seq: number } | undefined>();
   const editingMarkdown = () => canEditMarkdown() && markdownView() === 'edit';
+  // A document opens for reading: block outlines, hover actions and margin
+  // handles wait for Annotate, so a page with its own design reads as itself.
+  const [annotate, setAnnotate] = createSignal(false);
   // File identity, rather than the changing snapshot, owns the editor and its undo history.
   const editorKey = createMemo(() => JSON.stringify([props.project.path, documentPath()]));
   createEffect(
@@ -388,6 +398,7 @@ function DocumentPane(props: {
       setReveal(created ? { line: Number.MAX_SAFE_INTEGER, seq: 1 } : undefined);
       setEditorOpened(hasDraft || created);
       setMarkdownView(hasDraft || created ? 'edit' : 'preview');
+      setAnnotate(false);
     }),
   );
 
@@ -501,10 +512,18 @@ function DocumentPane(props: {
     if (target?.closest('input, textarea, select, [contenteditable="true"], .cm-editor')) return;
     const key = e.key.toLowerCase();
     // In Edit mode the page, and whatever would open over it, is hidden.
-    if (!range() || editingMarkdown() || composerOpen() || noteSaving()) return;
+    if (editingMarkdown() || composerOpen() || noteSaving()) return;
+    // Without a passage, E is the way into (and out of) Annotate from the keyboard.
+    if (!range()) {
+      // A review covers the reader, so the switch would flip unseen.
+      if (key !== 'e' || tour.active() || inlineReview()) return;
+      e.preventDefault();
+      setAnnotate((on) => !on);
+      return;
+    }
     if (!['c', 'a', 'e'].includes(key)) return;
     e.preventDefault();
-    if (key === 'e') editBlock(editableBlock());
+    if (key === 'e') annotateBlock(editableBlock());
     else openComposer(key === 'c' ? 'note' : 'question');
   }
 
@@ -566,6 +585,24 @@ function DocumentPane(props: {
               </button>
             </Show>
             {/* Hidden, not removed, while editing Markdown so the buttons after it stay put. */}
+            <button
+              type="button"
+              class="docws-btn docws-btn-sm docws-toolbar-task"
+              aria-label="Annotate"
+              aria-pressed={annotate() && !tour.active()}
+              aria-keyshortcuts="E"
+              style={{ visibility: editingMarkdown() ? 'hidden' : 'visible' }}
+              disabled={editingMarkdown() || tour.active() || !!inlineReview()}
+              title={
+                annotate()
+                  ? 'Back to reading (E)'
+                  : 'Annotate: comment, ask or edit any passage (E, or double-click a passage)'
+              }
+              onClick={() => setAnnotate((on) => !on)}
+            >
+              <CommentIcon size={13} />
+              <span class="docws-primary-label">Annotate</span>
+            </button>
             <button
               type="button"
               ref={reviseRef}
@@ -705,6 +742,7 @@ function DocumentPane(props: {
               blocks={blocks.blocks()}
               floatingUiVisible={floatingUiVisible()}
               selectable={!tour.active()}
+              annotate={annotate()}
               composerOpen={composerOpen()}
               selection={range()}
               onSelect={setDocumentSelection}
@@ -732,7 +770,7 @@ function DocumentPane(props: {
                   });
                 });
               }}
-              onEditBlock={(index) => editBlock(blocks.blocks()[index] ?? null)}
+              onEditBlock={(index) => annotateBlock(blocks.blocks()[index] ?? null)}
               editingBlock={editingIndex()}
               blockEditor={() => (
                 <Show keyed when={inlineEdit()}>

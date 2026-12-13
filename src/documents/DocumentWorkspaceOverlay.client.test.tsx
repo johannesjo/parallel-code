@@ -121,7 +121,15 @@ function blockAction(kind: 'proposals' | 'note' | 'question'): HTMLButtonElement
   return document.querySelector(`.docws-block-action[data-kind="${kind}"]`);
 }
 
+/** Switches the reader into Annotate, where every block offers its actions on hover. */
+function enterAnnotate(host: HTMLElement) {
+  const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Annotate"]');
+  if (!toggle) throw new Error('Missing Annotate toggle');
+  if (toggle.getAttribute('aria-pressed') !== 'true') toggle.click();
+}
+
 function commentInMargin(host: HTMLElement, index: number) {
+  enterAnnotate(host);
   host
     .querySelector(`[data-block-index="${index}"]`)
     ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
@@ -446,6 +454,56 @@ describe('DocumentWorkspacePanel', () => {
     blockAction('question')?.click();
     expect(documentStore.composerDraft?.mode).toBe('question');
     expect(host.querySelector('[aria-label="Ask about this passage"]')).not.toBeNull();
+  });
+
+  it('opens for reading, and Annotate, E or a double-click bring the passage tools', async () => {
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
+      channel === IPC.ReadDocument
+        ? { content: '# Title\n\nFirst paragraph.\n', missing: false, dirty: false }
+        : [],
+    );
+    const host = openWorkspace();
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
+    const toggle = host.querySelector<HTMLButtonElement>('[aria-label="Annotate"]');
+    const handles = () => host.querySelectorAll('.docws-section-btn, .docws-passage-btn').length;
+    const key = (k: string) => {
+      const press = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+      host.querySelector<HTMLElement>('.docws-workspace')?.dispatchEvent(press);
+      return press;
+    };
+
+    // Reading: no margin handles (the viewer tests cover the hover toolbar).
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    expect(handles()).toBe(0);
+
+    toggle?.click();
+    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+    expect(handles()).toBe(2);
+
+    // With nothing selected, E leaves Annotate and enters it again.
+    expect(key('e').defaultPrevented).toBe(true);
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    expect(handles()).toBe(0);
+    key('e');
+    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
+    key('e');
+
+    // A selection still picks a passage while reading, without leaving it.
+    selectText(host, 1);
+    expect(documentStore.selection?.startBlock).toBe(1);
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false');
+    setDocumentSelection(null);
+
+    // A double-click edits the passage and switches to Annotate with it.
+    await vi.waitFor(() => {
+      host
+        .querySelector('[data-block-index="1"] > div')
+        ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 2, button: 0 }));
+      expect(host.querySelector('[data-block-index="1"] .cm-content')).not.toBeNull();
+    });
+    expect(toggle?.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('comments on, asks about or edits a selected passage from the keyboard', async () => {

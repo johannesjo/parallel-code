@@ -74,7 +74,7 @@ the document.
    ticked: it reads the repository the original lies in, and changes nothing there.
 3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button once it was used, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The side-panel icon in the header shows or hides it and remembers your choice per project. The agent starts the first time the side panel shows its **Agent** tab, or when something is sent to it, so the document opens without waiting for it; hiding the panel afterwards keeps the session running. A manually resized width is remembered.
-   The single-row toolbar starts with the filename, **Edit** and **Rewrite**. **Tour**
+   The single-row toolbar starts with the filename, **Edit** (Markdown only), **Annotate** and **Rewrite**. **Tour**
    and **History** follow. **Tour options** contains the tour **Model**, its **Reasoning** level and **Check against the code**.
    **More** contains zoom, Markdown reading width, external editor, file manager and project
    settings. On smaller panels, secondary actions use icons. After a comment is deleted,
@@ -102,11 +102,17 @@ the document.
    including across app restarts. Under **More**, **−**, the percentage reset button, and **+** scale
    Markdown, inline HTML and the sandboxed page preview from 50% to 200%. The scale is
    remembered per project and leaves the app controls and terminal unchanged.
-4. Click and drag through the prose to select and copy text. To act on a passage,
-   select its text, activate its margin handle, or press **§** beside a heading to
-   select the section. In an HTML list, table or image, Tab to the element and press
+4. A document opens for reading: no outlines, hover actions or margin handles, so an
+   HTML page looks like itself. **Annotate** in the toolbar, `E` with nothing selected,
+   or a double-click on a passage (which also edits it) turns them on; the same button
+   or `E` turns them off again, and every document opens for reading again. A tour
+   always reads. While reading, selecting text still offers **Rewrite**, **Comment** and
+   **Ask** beside it.
+   Click and drag through the prose to select and copy text. To act on a passage,
+   select its text, or in Annotate activate its margin handle or press **§** beside a
+   heading to select the section. In Annotate, Tab to an HTML list, table or image and press
    Enter to select it. **Rewrite**, **Comment** and **Ask** appear beside the selection.
-   The margin comment button also opens a comment in one click. With the passage
+   In Annotate, the comment button beside a hovered passage opens a comment in one click. With the passage
    selected and no field focused, `C` comments, `A` asks and `E` edits the block.
    Double-click a block to edit its source in place (see item 8).
    **Rewrite** in the toolbar uses the selected passage, or the whole document when

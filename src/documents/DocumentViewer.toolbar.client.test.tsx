@@ -34,6 +34,7 @@ describe('the floating block toolbar and the viewer\u2019s hover tracking', () =
             blocks={blocks}
             renderKey="visibility"
             selectable
+            annotate
             onAction={() => {}}
             floatingUiVisible={visible()}
           />
@@ -55,7 +56,9 @@ describe('the floating block toolbar and the viewer\u2019s hover tracking', () =
     document.body.append(host);
     disposers.push(
       render(
-        () => <DocumentViewer blocks={blocks} renderKey="t" selectable onAction={() => {}} />,
+        () => (
+          <DocumentViewer blocks={blocks} renderKey="t" selectable annotate onAction={() => {}} />
+        ),
         host,
       ),
     );
@@ -92,6 +95,7 @@ describe('the floating block toolbar and the viewer\u2019s hover tracking', () =
             blocks={two}
             renderKey="t"
             selectable
+            annotate
             composerOpen
             selection={{ start: 0, end: 0 }}
             onAction={onAction}
@@ -123,6 +127,7 @@ describe('the floating block toolbar and the viewer\u2019s hover tracking', () =
             blocks={blocks}
             renderKey="t"
             selectable
+            annotate
             onAction={() => {}}
             editingBlock={0}
             blockEditor={() => <p class="editor">Editing</p>}

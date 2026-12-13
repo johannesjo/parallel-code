@@ -43,6 +43,7 @@ function mount(extra: { selectable?: boolean; selection?: { start: number; end: 
           blocks={blocks}
           renderKey="t"
           selectable={extra.selectable ?? true}
+          annotate
           selection={extra.selection}
           onSelect={onSelect}
           onAction={onAction}

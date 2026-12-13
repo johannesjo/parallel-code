@@ -140,6 +140,7 @@ describe('picking a passage', () => {
             blocks={blocks}
             renderKey="t"
             selectable
+            annotate
             selection={selection}
             onSelect={onSelect}
           />
@@ -234,6 +235,7 @@ describe('DocumentViewer passage controls', () => {
             blocks={blocks}
             renderKey="reader"
             selectable
+            annotate
             page={page ? { html, stylesheet: '' } : undefined}
             selection={range()}
             onSelect={(s) => setRange(s && { start: s.startBlock, end: s.endBlock })}
@@ -447,6 +449,7 @@ describe('choosing which changes land', () => {
             blocks={blocks}
             renderKey="t"
             selectable
+            annotate
             onSelect={args.onSelect}
             changes={['changed', 'same']}
             hunkLeads={(i) =>
