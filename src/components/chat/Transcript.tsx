@@ -15,6 +15,7 @@ import type {
   ChatItem,
 } from '../../../electron/shared/agent-chat-types';
 import { errMessage, warn } from '../../lib/log';
+import { openImageLightbox } from '../../lib/lightbox';
 import { appMessageLabel } from '../../lib/project-chat-app-messages';
 import { CheckIcon, ChevronRightIcon, CopyIcon } from '../icons';
 import { ActivityGroup, CommandOutput, type ActivityActions } from './ActivityGroup';
@@ -102,13 +103,20 @@ function UserMessage(props: { item: ChatItem; sending?: boolean }) {
       </span>
       <div class="chat-user-message">{props.item.text}</div>
       <For each={props.item.images}>
-        {(image) => (
-          <img
-            class="chat-image"
-            src={`data:${image.mediaType};base64,${image.data}`}
-            alt={image.name}
-          />
-        )}
+        {(image) => {
+          const src = `data:${image.mediaType};base64,${image.data}`;
+          return (
+            <button
+              type="button"
+              class="chat-image-open"
+              aria-label={`Enlarge ${image.name}`}
+              title={`Enlarge ${image.name}`}
+              onClick={(e) => openImageLightbox(src, image.name, e.currentTarget)}
+            >
+              <img class="chat-image" src={src} alt={image.name} />
+            </button>
+          );
+        }}
       </For>
       <Show when={!props.sending}>
         <div class="chat-message-actions">
@@ -161,8 +169,8 @@ function AssistantMessage(props: { item: ChatItem; streaming: boolean }) {
   );
   const html = createChatMarkdown(text, () => props.streaming);
   let markdown!: HTMLDivElement;
-  // The sanitizer forbids buttons in agent markup, so code-block copy buttons are
-  // added to the rendered DOM. A block still streaming is incomplete; no button.
+  // The sanitizer forbids buttons in agent markup, so code-block copy buttons and
+  // image openers are added to the rendered DOM. A block still streaming is incomplete; no button.
   createEffect(() => {
     html();
     if (props.streaming) return;
@@ -176,6 +184,20 @@ function AssistantMessage(props: { item: ChatItem; streaming: boolean }) {
       insert(wrapper, () => <CopyButton text={code} label="Copy code" />, null);
       // The HTML can stay while streaming flips, so unwrap rather than wrap twice.
       onCleanup(() => wrapper.replaceWith(pre));
+    }
+    // An image inside a link keeps the link's click.
+    for (const image of markdown.querySelectorAll('img:not(a img)')) {
+      if (!(image instanceof HTMLImageElement)) continue;
+      const label = image.alt || 'image';
+      const open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'chat-image-open';
+      open.setAttribute('aria-label', `Enlarge ${label}`);
+      open.title = `Enlarge ${label}`;
+      open.addEventListener('click', () => openImageLightbox(image.src, image.alt, open));
+      image.replaceWith(open);
+      open.append(image);
+      onCleanup(() => open.replaceWith(image));
     }
   });
   return (

@@ -67,16 +67,14 @@ describe('renderMermaidIn', () => {
 
     enlarge?.click();
 
-    const lightbox = document.getElementById('mermaid-lightbox');
+    const lightbox = document.getElementById('lightbox');
     expect(lightbox?.getAttribute('role')).toBe('dialog');
-    expect(lightbox?.querySelector('.mermaid-lightbox-body svg')).not.toBeNull();
-    expect(lightbox?.querySelector<SVGElement>('.mermaid-lightbox-body svg')?.style.width).toBe(
-      '100%',
-    );
+    expect(lightbox?.querySelector('.lightbox-body svg')).not.toBeNull();
+    expect(lightbox?.querySelector<SVGElement>('.lightbox-body svg')?.style.width).toBe('100%');
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
 
-    expect(document.getElementById('mermaid-lightbox')).toBeNull();
+    expect(document.getElementById('lightbox')).toBeNull();
     expect(document.activeElement).toBe(enlarge);
   });
 

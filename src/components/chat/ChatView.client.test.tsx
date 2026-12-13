@@ -2555,3 +2555,30 @@ it('closes the side panel on Esc without stopping the agent', async () => {
   expect(stop).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(composer());
 });
+
+it('opens a sent image and an image in an answer at full size, and Escape closes it', async () => {
+  const data = 'iVBORw0KGgo=';
+  const items: ChatItem[] = [
+    {
+      id: 'u',
+      kind: 'user',
+      text: 'Look',
+      images: [{ name: 'shot.png', mediaType: 'image/png', data }],
+    },
+    { id: 'a', kind: 'assistant', text: `![chart](data:image/png;base64,${data})` },
+  ];
+  await update({ state: { ...props.state, items } });
+
+  for (const label of ['Enlarge shot.png', 'Enlarge chart']) {
+    const opener = button(label);
+    await act(() => opener.click());
+    const lightbox = document.getElementById('lightbox');
+    expect(lightbox?.getAttribute('aria-label')).toBe(label.replace('Enlarge ', ''));
+    expect(lightbox?.querySelector('img')?.getAttribute('src')).toBe(
+      `data:image/png;base64,${data}`,
+    );
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    expect(document.getElementById('lightbox')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  }
+});
