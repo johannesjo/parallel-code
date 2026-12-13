@@ -6,7 +6,7 @@ A **visualization** is one small web page that draws your agents' live work any 
 
 ## Using it
 
-**Visualizations** in the sidebar footer opens the view over the whole window; `Esc` or **Close** leaves it.
+The **Visualizations** button (the orbit icon) in the title bar opens the view over the whole window; `Esc` or **Close** leaves it.
 
 - Pick a page from the list in the header. The app remembers the one you looked at last.
 - **Import…** adds an `.html` file as a page, named after the file. Importing a file with a name you already have replaces that page. A file cannot take the name of a built-in page.

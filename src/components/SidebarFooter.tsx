@@ -14,8 +14,7 @@ import { theme } from '../lib/theme';
 import { alt, mod } from '../lib/platform';
 import { ContributeDialog } from './ContributeDialog';
 import { FeatureHint } from './FeatureHint';
-import { GitPullRequestIcon, IdeaIcon, KeyboardIcon, OrbitIcon, PhoneIcon } from './icons';
-import { openVisualizationsStopped, toggleVisualizations } from '../store/visualizations';
+import { GitPullRequestIcon, IdeaIcon, KeyboardIcon, PhoneIcon } from './icons';
 
 const REPO_URL = 'https://github.com/johannesjo/parallel-code';
 /** Merges in a day that show the app is earning its keep, so asking for a star is fair. */
@@ -86,18 +85,6 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
             <Show when={phoneConnected()}>
               <span class="sidebar-footer-connected-dot" aria-hidden="true" />
             </Show>
-          </button>
-          <button
-            // Shift is the way back in when a page closes the view as soon as it runs.
-            onClick={(event) =>
-              event.shiftKey ? openVisualizationsStopped() : toggleVisualizations(true)
-            }
-            title="Visualizations: watch your agents’ work as a live map, or build your own view. Shift-click opens it without running the page."
-            type="button"
-            class="sidebar-footer-action"
-          >
-            <OrbitIcon size={14} />
-            Visualizations
           </button>
           <button
             onClick={() => openThinkingSpace('list')}
