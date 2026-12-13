@@ -11,6 +11,7 @@ import {
   openDocumentWorkspace,
   openQuickEdit,
   refreshDocumentSnapshot,
+  setDocumentComposerDraft,
   toggleDocumentFocus,
 } from './store';
 import { takeEditOnOpen } from './markdown-editing';
@@ -318,6 +319,34 @@ it('closes a document left unchanged instead of keeping it as a tile', async () 
   leaveDocumentFocus();
   expect(store.activeDocumentProjectId).toBeNull();
   expect(store.focusMode).toBe(false);
+});
+
+it('keeps a document with an unsent draft open on leaving full page', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await documentLoaded();
+  setDocumentComposerDraft({ text: 'Tighten the intro' });
+  leaveDocumentFocus();
+  expect(store.activeDocumentProjectId).not.toBeNull();
+  expect(store.focusMode).toBe(false);
+});
+
+it('closes an unused document expanded from beside the board, without an empty side panel', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  await openQuickEdit('/work/app/docs/spec.md');
+  const id = store.activeDocumentProjectId ?? '';
+  closeDocumentWorkspace();
+  setStore({ boardView: true, boardPeek: true });
+  await openDocumentWorkspace(id, { fullPage: false });
+  setStore('tasks', `doc-agent-${id}`, { id: `doc-agent-${id}` } as never);
+  toggleDocumentFocus(`doc-agent-${id}`);
+  toggleDocumentFocus(`doc-agent-${id}`);
+  expect(store.activeDocumentProjectId).toBeNull();
+  expect(store.boardView).toBe(true);
+  expect(store.boardPeek).toBe(false);
+  setStore({ boardView: false, tasks: {} });
 });
 
 it('opens an HTML page its script builds in the page viewer, since the document view runs no scripts', async () => {

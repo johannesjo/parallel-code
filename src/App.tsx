@@ -900,10 +900,9 @@ function App() {
           // document, one step out per press. Then an inline
           // proposal review, left undecided (its open refine form first).
           // Then the composer, up with a passage or with a draft opened from
-          // the toolbar or a note. Escape never closes the workspace itself: it is a full
-          // view, and a stray press would throw away the reading position. With
-          // nothing left to put away, it leaves document focus, as it closes a
-          // dialog; the workspace stays open where it was.
+          // the toolbar or a note. With nothing left to put away, it leaves
+          // document focus, as it closes a dialog: a document used there stays
+          // open where it was, one only read closes rather than linger as a tile.
           if (dismissPinnedBubbles()) return;
           if (stepOutOfDocumentTour()) return;
           if (inlineReview()) {

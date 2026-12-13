@@ -4,7 +4,7 @@
  * store because none of it is a task: proposals live in Git, not in panels.
  */
 import { setActiveTask } from '../store/navigation';
-import { documentAgentTaskId } from './task-id';
+import { documentAgentTaskId, isDocumentAgentTaskId } from './task-id';
 import { untrack } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
@@ -388,11 +388,11 @@ function restoreViewBeforeDocument(documentShown: boolean): void {
   setWorkspaceView('board');
   const besideBoard = previous.besideBoard;
   // The board's side panel shows a task, a standalone terminal, or this document while it stays open.
-  const openDocument = docStore.projectId ? documentAgentTaskId(docStore.projectId) : null;
-  if (
-    besideBoard &&
-    (store.tasks[besideBoard] || store.terminals[besideBoard] || besideBoard === openDocument)
-  ) {
+  // A closed document's agent task can outlive it, so only the open one counts.
+  const shown = isDocumentAgentTaskId(besideBoard)
+    ? !!docStore.projectId && besideBoard === documentAgentTaskId(docStore.projectId)
+    : !!besideBoard && !!(store.tasks[besideBoard] || store.terminals[besideBoard]);
+  if (besideBoard && shown) {
     openBoardSidePanel();
     setActiveTask(besideBoard, { keepBoard: true });
   }
@@ -407,16 +407,18 @@ function workSignature(): string {
   const agentTask = projectId ? store.tasks[documentAgentTaskId(projectId)] : undefined;
   return JSON.stringify([
     docStore.snapshot?.headSha,
-    docStore.snapshot?.dirty,
+    docStore.snapshot?.content,
     docStore.runOrder.length,
     docStore.annotations.map((a) => [a.id, a.updatedAt]),
-    agentTask?.lastPrompt,
+    agentTask?.promptHistory?.length,
   ]);
 }
 
 /** Whether anything changed since the document opened; unknown while it loads, so it counts as used and stays. */
 function usedSinceOpen(): boolean {
-  return workAtOpen === null || workSignature() !== workAtOpen;
+  // Closing drops an unsent Rewrite or Ask, so a draft keeps the document open.
+  if (workAtOpen === null || docStore.composerDraft) return true;
+  return workSignature() !== workAtOpen;
 }
 
 /** Where leaving document focus goes, for the view transition that animates it. */

@@ -72,7 +72,7 @@ the document.
    no longer receives changes. Agents in a quick edit see only the copied document, not the
    files around the original. The one exception is a tour with **Check against the code**
    ticked: it reads the repository the original lies in, and changes nothing there.
-3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
+3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button once it was used, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The side-panel icon in the header shows or hides it and remembers your choice per project. The agent starts the first time the side panel shows its **Agent** tab, or when something is sent to it, so the document opens without waiting for it; hiding the panel afterwards keeps the session running. A manually resized width is remembered.
    The single-row toolbar starts with the filename, **Edit** and **Rewrite**. **Tour**
    and **History** follow. **Tour options** contains the tour **Model**, its **Reasoning** level and **Check against the code**.
@@ -86,7 +86,9 @@ the document.
    One document workspace can be open at a time; selecting another document project
    replaces the project in that panel. Full page, the sidebar steps aside and a dimmed
    frame surrounds the document. The header’s focus button, a click on the frame or Esc
-   returns to tiling, and the button brings the full page back; Esc first puts away an open note,
+   returns to the tiles or board it covered, and the button brings the full page back. A
+   document only read there closes instead of staying as a panel; one with an edit, comment,
+   proposal, agent prompt or unsent draft stays open; Esc first puts away an open note,
    tour, review, selection or draft. **History** shows the document’s
    versions, and **Back to document** returns to the reader.
    Click the filename to open the document switcher. It has a filter
