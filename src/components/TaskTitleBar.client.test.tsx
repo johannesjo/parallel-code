@@ -3,6 +3,7 @@ import { createSignal } from 'solid-js';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { TaskTitleBar } from './TaskTitleBar';
+import { TaskActions } from './TaskActions';
 import { createPrInOneClick } from './one-click-pr';
 import { store, setStore } from '../store/core';
 import {
@@ -60,11 +61,17 @@ beforeEach(() => {
         task={store.tasks.one}
         isActive
         onClose={() => undefined}
-        onFinish={onFinish}
-        onCreatePr={onCreatePr}
-        pushing={pushing()}
-        pushSuccess={pushSuccess()}
-        tour={tour()}
+        taskActions={
+          <TaskActions
+            task={store.tasks.one}
+            onFinish={onFinish}
+            onCreatePr={onCreatePr}
+            pushing={pushing()}
+            pushSuccess={pushSuccess()}
+            tour={tour()}
+          />
+        }
+        actionsPinned={pushing() || pushSuccess()}
         onTitleEditRef={() => undefined}
       />
     ),
@@ -147,6 +154,21 @@ it('keeps Create PR in place while a push runs, so the header does not jump', ()
   expect(button('Create PR')).toBe(create);
 });
 
+it('keeps Finish its width while it pushes, so the buttons beside it stay put', () => {
+  const finish = container.querySelector<HTMLButtonElement>('.task-finish-btn');
+  setTour({ generatedAt: 100, fingerprint: 'a', stops: 4 });
+  const reports = finish?.querySelector<HTMLElement>('.task-finish-reports');
+  const label = finish?.querySelector<HTMLElement>('.stable-label');
+  // Finish, Pushing… and Pushed all fit the room kept for the widest of them.
+  expect(label?.dataset.reserve).toBe('Pushing…');
+  setPushing(true);
+  expect(finish?.querySelector('.stable-label')).toBe(label);
+  expect(finish?.querySelector('.task-finish-reports')).toBe(reports);
+  expect(reports?.style.visibility).toBe('hidden');
+  setPushing(false);
+  expect(reports?.style.visibility).toBe('visible');
+});
+
 it('leaves Create PR out once the task has a pull request anywhere', () => {
   gitStatus(true);
   setStore('tasks', 'one', 'prUrl', 'https://github.com/o/r/pull/7');
@@ -215,8 +237,11 @@ it('shows a small spinner on Finish while a report is being generated', () => {
   expect(finish?.title).toContain('Generating: Review');
   expect(finish?.getAttribute('aria-label')).toBe('Finish, generating: Review');
   // Pushing has its own spinner; the report one would read as a second loading state.
+  // It is hidden in place rather than removed, so Finish keeps its width.
   setPushing(true);
-  expect(finish?.querySelector('.task-finish-generating')).toBeNull();
+  expect(finish?.querySelector<HTMLElement>('.task-finish-reports')?.style.visibility).toBe(
+    'hidden',
+  );
   setPushing(false);
   setStore('tasks', 'one', 'reviewStatus', undefined);
   expect(finish?.querySelector('.task-finish-generating')).toBeNull();
@@ -304,7 +329,7 @@ it('dismisses Later with Escape or an outside click', () => {
   expect(document.activeElement).toBe(trigger);
 
   trigger?.click();
-  document.querySelector<HTMLElement>('.chat-menu-backdrop')?.click();
+  document.querySelector<HTMLElement>('.popup-menu-layer')?.click();
   expect(trigger?.getAttribute('aria-expanded')).toBe('false');
 });
 

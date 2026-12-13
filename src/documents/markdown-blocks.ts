@@ -1,7 +1,6 @@
-import DOMPurify from 'dompurify';
 import { Marked, type Token, type Tokens } from 'marked';
 import { highlightLines } from '../lib/shiki-highlighter';
-import { SANITIZE_UNTRUSTED } from '../lib/sanitize';
+import { sanitizeUntrustedMarkdown } from '../lib/sanitize';
 import { tableScrollRenderer } from '../lib/marked-table';
 
 /**
@@ -123,7 +122,7 @@ export async function renderDocumentBlocks(rawSource: string): Promise<DocumentB
     offset += raw.length;
     if (token.type === 'space' || !raw.trim()) continue;
     const endLine = startLine + countNewlines(raw.trimEnd());
-    const html = DOMPurify.sanitize(marked.parser([token]), SANITIZE_UNTRUSTED);
+    const html = sanitizeUntrustedMarkdown(marked.parser([token]));
     const block: DocumentBlock = {
       index: blocks.length,
       type: token.type,

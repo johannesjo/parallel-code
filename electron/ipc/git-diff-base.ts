@@ -7,7 +7,8 @@ import { createHash } from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { debug as logDebug } from '../log.js';
-import { exec, MAX_BUFFER } from './git-exec.js';
+import { exec, MAX_BUFFER, NON_INTERACTIVE_ENV } from './git-exec.js';
+import { mergeTrees } from './git-merge-tree.js';
 
 // --- TTL Caches ---
 
@@ -133,11 +134,13 @@ async function detectMainBranchUncached(repoRoot: string): Promise<string> {
     // stale when the default branch is changed on the remote.
     if (await remoteTrackingRefExists(repoRoot, branch)) return branch;
 
-    // Stale ref — try refreshing from the remote
+    // Stale ref — try refreshing from the remote. This runs unasked, about
+    // once a minute while the ref stays stale, so it must never prompt.
     try {
       await exec('git', ['remote', 'set-head', 'origin', '--auto'], {
         cwd: repoRoot,
         timeout: 5_000,
+        env: { ...process.env, ...NON_INTERACTIVE_ENV },
       });
       const refreshed = await resolveOriginHead(repoRoot);
       if (refreshed && (await remoteTrackingRefExists(repoRoot, refreshed))) return refreshed;
@@ -490,17 +493,16 @@ async function foldMergedUpstream(
   try {
     const tip = await findMergedUpstreamTip(repoRoot, base, head, main);
     if (!tip) return null;
-    // Exits non-zero on conflicts, which lands in the catch below.
-    const { stdout: tree } = await exec('git', ['merge-tree', '--write-tree', base, tip], {
-      cwd: repoRoot,
-    });
+    // Conflicts, or a check that could not run, leave no combined snapshot.
+    const merged = await mergeTrees(repoRoot, base, tip);
+    if (merged.kind !== 'clean') return null;
     const { stdout: commit } = await exec(
       'git',
       [
         'commit-tree',
         '--no-gpg-sign',
         ...['-p', base, '-p', tip, '-m', 'Parallel Code diff base'],
-        tree.split('\n')[0].trim(),
+        merged.tree,
       ],
       { cwd: repoRoot, env: { ...process.env, ...SYNTHETIC_COMMIT_ENV } },
     );

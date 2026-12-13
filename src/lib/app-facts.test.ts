@@ -78,6 +78,14 @@ describe('appFactValues', () => {
         { state: 'ok', text: 'Up to date with main' },
       ],
     });
+    const unknown = { merge: { ...clean.merge, conflictsUnknown: 'git is too old' } };
+    expect(appFactValues('branch-health', { ...base, facts: unknown })?.values.status).toEqual({
+      type: 'status',
+      rows: [
+        { state: 'unknown', text: 'Could not check for conflicts with main' },
+        { state: 'ok', text: 'Up to date with main' },
+      ],
+    });
   });
 
   it('describes the current stretch and the last prompt', () => {

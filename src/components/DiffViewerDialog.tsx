@@ -15,7 +15,7 @@ import { revealCitedContext } from '../lib/diff-context-gaps';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { createDialogScroll } from '../lib/dialog-scroll';
-import { DialogsHiddenContext } from '../lib/dialog-stack';
+import { DialogsHiddenContext, isUnderAnotherDialog } from '../lib/dialog-stack';
 import {
   createDiffIdentity,
   createRequestGenerationGuard,
@@ -28,7 +28,7 @@ import { countSearchMatches } from '../lib/diff-collapse';
 import { type QualityFindingProvider } from '../lib/quality-findings';
 import { windowChromeTopInset } from '../lib/platform';
 import { ScrollingDiffView } from './ScrollingDiffView';
-import { CommitNavBar, type CommitSelection } from './CommitNavBar';
+import { CommitNavBar, type CommitSelection, isCommitHashSelection } from './CommitNavBar';
 import {
   ReviewCommentsButton,
   ReviewFindingsRefreshButton,
@@ -241,6 +241,8 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
   createEffect(() => {
     if (props.scrollToFile === null || hidden()) return;
     const handler = (e: KeyboardEvent) => {
+      // Not while another dialog is open over the viewer.
+      if (isUnderAnotherDialog(searchInputRef)) return;
       if ((e.metaKey || e.ctrlKey) && e.key === 'f') {
         e.preventDefault();
         searchInputRef?.focus();
@@ -643,7 +645,7 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
                   'flex-shrink': '0',
                   color: theme.fg,
                   'font-size': sf(12),
-                  'font-family': "'JetBrains Mono', monospace",
+                  'font-family': 'var(--font-ui)',
                   resize: 'none',
                 }}
               />
@@ -681,7 +683,10 @@ function DiffViewerContent(props: DiffViewerDialogProps & { tour: ChangeTourCont
           <Show when={!loading() && !error()}>
             <ScrollingDiffView
               files={visibleFiles()}
-              allowContextExpansion={!tourOpen()}
+              // Unchanged lines are read from the file as it is now, which is not the
+              // file a single commit's diff numbers its lines against.
+              allowContextExpansion={!tourOpen() && !isCommitHashSelection(props.selectedCommit)}
+              contextNote={tourOpen() ? undefined : 'not shown'}
               scrollToPath={activeFilePath()}
               worktreePath={props.worktreePath}
               baseBranch={props.baseBranch}

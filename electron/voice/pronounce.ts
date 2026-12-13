@@ -114,7 +114,8 @@ export function createWordPronouncer(
   look: (word: string) => Phones | undefined,
 ): (raw: string) => Phones {
   const known = (w: string): Phones | undefined => {
-    const respelled = RESPELL[w];
+    // Own keys only: a word such as "constructor" must not find Object.prototype members.
+    const respelled = Object.prototype.hasOwnProperty.call(RESPELL, w) ? RESPELL[w] : undefined;
     return respelled === undefined ? look(w) : respelled.split(' ').map(word).join(' ');
   };
   const spell = (w: string): Phones => [...w.toLowerCase()].map((c) => LETTER_NAMES[c]).join(' ');

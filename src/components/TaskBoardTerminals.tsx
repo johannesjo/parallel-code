@@ -102,7 +102,7 @@ function TerminalBoardCard(props: { terminal: Terminal }) {
 function openDocBeside(projectId: string, otherSide = false): void {
   openBesideBoard(
     documentAgentTaskId(projectId),
-    () => void openDocumentWorkspace(projectId),
+    () => void openDocumentWorkspace(projectId, { fullPage: false }),
     otherSide,
   );
 }

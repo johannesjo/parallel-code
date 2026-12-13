@@ -1,4 +1,5 @@
 import { setStore } from '../store/core';
+import { isKanbanAgentTaskId } from '../documents/task-id';
 import type { SessionCapabilities } from '../../electron/shared/delegation-types';
 import {
   onMount,
@@ -46,6 +47,7 @@ import { isLandedTaskState } from '../store/landing';
 import { taskPortEnv } from '../store/task-ports';
 import { isSoloTaskColumn } from '../store/focused-panel';
 import { boardCoversWorkspace } from '../store/project-pages';
+import { threadBeside } from '../store/project-thread-view';
 import { errMessage, warn as logWarn } from '../lib/log';
 import {
   registerTerminal,
@@ -60,6 +62,7 @@ import { hasTerminalUserActivity, nextTerminalInputPending } from '../lib/termin
 import { isEditableDocumentPath } from '../lib/document-path';
 import {
   computeTerminalLinks,
+  computeThreadLinks,
   createTerminalHttpLinkHandler,
   knownTerminalLinkTargets,
   lookUpTerminalLink,
@@ -68,7 +71,9 @@ import {
   type TerminalLinkLookups,
   type TerminalLinkTarget,
   terminalLinkLine,
+  type ThreadLink,
 } from '../lib/terminalLinks';
+import { agentThreads, openThread } from '../store/agent-threads';
 import { trackPrintWidths } from '../lib/terminalPrintWidths';
 import { recordSharedWebglContextLoss, WEBGL_REATTACH_DELAY_MS } from '../lib/webglContextLoss';
 import { isTerminalPaneOnScreen, WEBGL_DETACH_DELAY_MS } from '../lib/terminalPaneVisibility';
@@ -636,19 +641,38 @@ export function TerminalView(props: TerminalViewProps) {
           return;
         }
         const links = computeTerminalLinks(term.buffer.active, y - 1, printWidths);
+        // Mentions of the tasks this terminal's agent started open those tasks.
+        const threadLinks = computeThreadLinks(
+          term.buffer.active,
+          y - 1,
+          agentThreads(taskId),
+          links,
+        ).map(toThreadLink);
         const known = knownTerminalLinkTargets(links, resolveLinkPath);
         if (known) {
-          callback(known.map(toXtermLink));
+          callback([...known.map(toXtermLink), ...threadLinks]);
           return;
         }
         // shortcut: a reply that lands after the pointer moved rows can replace that
         // row's links until the next move; xterm can't cancel a reply, so caching
         // lookups to answer synchronously is the fix if that shows.
         void Promise.all(links.map((link) => lookUpTerminalLink(link, linkLookups))).then((found) =>
-          callback(found.flat().map(toXtermLink)),
+          callback([...found.flat().map(toXtermLink), ...threadLinks]),
         );
       },
     });
+
+    /** A plain click opens the task, as a thread link does in a chat; a drag
+     *  that ends on the name was a selection, not a choice. */
+    function toThreadLink(link: ThreadLink): ILink {
+      return {
+        range: link.range,
+        text: link.text,
+        activate() {
+          if (!term?.hasSelection()) openThread(link.taskId);
+        },
+      };
+    }
 
     function toXtermLink({ link, target }: TerminalLinkTarget): ILink {
       if (link.kind !== 'url') return toFileLink(link, target);
@@ -997,11 +1021,15 @@ export function TerminalView(props: TerminalViewProps) {
         // Resume PTY reader when xterm.js has caught up
         if (watermark < FLOW_LOW && ptyPaused) {
           ptyPaused = false;
-          if (ptyGone || taskPtyDetached()) return;
-          invoke(IPC.ResumeAgent, { agentId }).catch((err: unknown) => {
-            logWarn('terminal.flow', 'ResumeAgent failed', { err });
-            ptyPaused = false;
-          });
+          // Only the resume is skipped once the PTY is gone or detached: the
+          // rest of this callback still has to flush queued output and report
+          // a pending exit.
+          if (!ptyGone && !taskPtyDetached()) {
+            invoke(IPC.ResumeAgent, { agentId }).catch((err: unknown) => {
+              logWarn('terminal.flow', 'ResumeAgent failed', { err });
+              ptyPaused = false;
+            });
+          }
         }
 
         props.onData?.(statusPayload);
@@ -1221,7 +1249,7 @@ export function TerminalView(props: TerminalViewProps) {
     const paneOnScreen = createMemo(() =>
       isTerminalPaneOnScreen({
         focusMode: isSoloTaskColumn(),
-        workspaceCovered: boardCoversWorkspace(),
+        workspaceCovered: boardCoversWorkspace() && !threadBeside(),
         activeTaskId: store.activeTaskId,
         taskId,
         viewportVisibility: store.taskViewportVisibility[taskId],
@@ -1368,6 +1396,9 @@ export function TerminalView(props: TerminalViewProps) {
         dockerImage: props.dockerImage,
         dockerMountWorktreeParent: props.dockerMountWorktreeParent,
         shareDockerAgentAuth: store.shareDockerAgentAuth,
+        // Only lists the tools; each consult checks the setting again when it starts.
+        // Project chat always gets its strategist to escalate to.
+        consultTools: (store.consultEnabled || isKanbanAgentTaskId(props.taskId)) && !props.isShell,
         attachExisting,
         onOutput,
       })
@@ -1605,12 +1636,13 @@ export function TerminalView(props: TerminalViewProps) {
             MCP startup failed: {mcpError() ?? 'unknown error'}
           </span>
           <button
-            class="btn-with-icon"
+            class="btn-secondary btn-with-icon"
             style={{
               padding: '6px 16px',
-              background: 'var(--accent)',
-              color: 'var(--accent-text)',
-              border: 'none',
+              // The red message above carries the urgency; the way out stays neutral.
+              background: 'var(--bg-input)',
+              color: 'var(--fg)',
+              border: '1px solid var(--border)',
               'border-radius': 'var(--radius-xs)',
               'font-size': '13px',
               cursor: 'pointer',

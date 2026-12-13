@@ -29,6 +29,8 @@ export interface QuickEditTarget {
   documentPath: string;
   /** The original file, resolved through symlinks. */
   sourcePath: string;
+  /** True when this open set the copy up; a copy that existed may hold saved versions. */
+  created: boolean;
   /** Set when opening found both sides changed and set the copy's version aside. */
   warning?: string;
 }

@@ -3,6 +3,7 @@ import { matchesTaskProjectFilter } from './task-project-filter';
 import { batch } from 'solid-js';
 import { documentAgentTaskId, isProjectPageAgentTaskId } from '../documents/task-id';
 import { store, setStore } from './core';
+import { markTaskOpened } from './opened-tasks';
 import { info as logInfo } from '../lib/log';
 import {
   getTaskFocusedPanel,
@@ -56,8 +57,12 @@ export function openItemName(id: string): string {
   );
 }
 
-/** `keepBoard` keeps the all-tasks board showing; see `closeProjectPages`. */
-export function setActiveTask(id: string, opts: { keepBoard?: boolean } = {}): void {
+/** `keepBoard` keeps the all-tasks board showing; see `closeProjectPages`.
+ *  `besidePage` keeps Plan or the project page too: the task shows to its right. */
+export function setActiveTask(
+  id: string,
+  opts: { keepBoard?: boolean; besidePage?: boolean } = {},
+): void {
   // Its panel lives on the GitHub page or the board, which an active task would close.
   if (isProjectPageAgentTaskId(id)) return;
   const task = store.tasks[id];
@@ -73,7 +78,7 @@ export function setActiveTask(id: string, opts: { keepBoard?: boolean } = {}): v
     });
   }
   if (!isDocument && !matchesTaskProjectFilter(id)) setStore('taskProjectFilter', null);
-  closeProjectPages(opts);
+  if (!opts.besidePage) closeProjectPages(opts);
   setStore('newTaskPanelFocused', false);
   setStore('placeholderFocused', false);
   let activeAgentId: string | null = null;
@@ -88,6 +93,7 @@ export function setActiveTask(id: string, opts: { keepBoard?: boolean } = {}): v
   }
   setStore('activeTaskId', id);
   setStore('activeAgentId', activeAgentId);
+  markTaskOpened(id);
 }
 
 /** Activate a task from a click or tap into its column. Unlike `setActiveTask`,
@@ -182,8 +188,18 @@ export function toggleNewTaskPanel(show?: boolean): void {
  * matches that repository, or none so the user picks one.
  */
 export function retryTeleportInRepo(sessionId: string, repo: string): void {
+  openTeleportTask(sessionId, matchProject(repo));
+}
+
+/**
+ * Opens the new-task form to continue a web session in a task of its own, on
+ * `projectId` (null lets the user pick): the new worktree teleports it
+ * (`claude --teleport`), so the session's branch is never checked out under an
+ * agent that is still running.
+ */
+export function openTeleportTask(sessionId: string, projectId: string | null): void {
   // Cleared first so an open panel still holding this link applies the project.
-  setStore({ lastTeleportProjectId: matchProject(repo), newTaskDropUrl: null });
+  setStore({ lastTeleportProjectId: projectId, newTaskDropUrl: null });
   setStore('newTaskDropUrl', claudeSessionUrl(sessionId));
   toggleNewTaskPanel(true);
 }

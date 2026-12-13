@@ -682,29 +682,20 @@ it('copies the raw Markdown of a file opened in the viewer', async () => {
   });
 });
 
-it('offers to edit a file opened in the viewer as a document', async () => {
+it('opens a Markdown link in the document viewer when document workspaces are on', () => {
   setStore('documentWorkspacesEnabled', true);
-  mocks.invoke.mockImplementation(async (channel?: unknown) =>
-    channel === IPC.ReadFileText ? '# Notes' : undefined,
-  );
-  mount();
-  const terminalProps = mocks.terminalMounts.mock.calls[0]?.[0] as {
-    fileLinkMenu?: (filePath: string, line?: number) => { open: () => void };
-  };
-  terminalProps.fileLinkMenu?.('/worktree/NOTES.md').open();
+  try {
+    mount();
+    const terminalProps = mocks.terminalMounts.mock.calls[0]?.[0] as {
+      fileLinkMenu?: (filePath: string, line?: number) => { open: () => void };
+    };
+    terminalProps.fileLinkMenu?.('/worktree/NOTES.md').open();
 
-  const button = await vi.waitFor(() => {
-    const el = document.querySelector<HTMLButtonElement>(
-      '[role="dialog"] [aria-label="Edit as document"]',
-    );
-    expect(el).not.toBeNull();
-    return el;
-  });
-  button?.click();
-
-  expect(mocks.editAsDocument).toHaveBeenCalledWith('/worktree/NOTES.md');
-  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
-  setStore('documentWorkspacesEnabled', false);
+    expect(mocks.editAsDocument).toHaveBeenCalledWith('/worktree/NOTES.md');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  } finally {
+    setStore('documentWorkspacesEnabled', false);
+  }
 });
 
 it('logs why copying the Markdown failed', async () => {
@@ -1005,4 +996,40 @@ it('closes the restart choices when focus moves on, so they do not float over an
   elsewhere.focus();
   expect(document.body.querySelector('[role="menu"]')).toBeNull();
   elsewhere.remove();
+});
+
+it('works the add-agent menu from the keyboard and hands focus back on Escape', async () => {
+  const before = store.availableAgents;
+  onTestFinished(() => setStore('availableAgents', before));
+  const agent = (id: string, name: string) => ({
+    id,
+    name,
+    command: id,
+    args: [],
+    resume_args: [],
+    skip_permissions_args: [],
+    description: '',
+  });
+  setStore('availableAgents', [agent('claude', 'Claude Code'), agent('codex', 'Codex')]);
+  mount();
+
+  const trigger = host.querySelector<HTMLButtonElement>('button[title="Add AI agent"]');
+  expect(trigger).not.toBeNull();
+  trigger?.click();
+  expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+  // The menu floats over the window, outside the pane.
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(document.activeElement?.textContent).toContain('Claude Code');
+
+  const press = (key: string) =>
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  press('ArrowDown');
+  expect(document.activeElement?.textContent).toContain('Codex');
+  press('ArrowDown');
+  expect(document.activeElement?.textContent).toContain('Claude Code');
+
+  press('Escape');
+  expect(menu?.isConnected).toBe(false);
+  expect(document.activeElement).toBe(trigger);
 });

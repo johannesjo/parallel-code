@@ -9,9 +9,11 @@ import { diffFingerprint } from '../lib/diff-excerpt';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { store } from './core';
+import { runsInDocker } from './docker-task';
 import { showNotification, NOTIFICATION_ERROR_MS } from './notification';
 import { isLiveTask, noteCodeFingerprint, readTaskDiff } from './task-diff';
 import { openTaskReview } from './task-review';
+import type { Task } from './types';
 
 /** A finished capture, with when it ran and the diff it saw then. */
 type CapturedTaskScreens = TaskScreensResult & { capturedAt: number; fingerprint?: string };
@@ -37,10 +39,15 @@ export function takeUnseenScreens(taskId: string): boolean {
   return unseen.delete(taskId);
 }
 
-/** The capture runs Claude Code's CLI, so it is offered only where Claude is installed. */
-export function canCaptureScreens(): boolean {
-  return store.availableAgents.some(
-    (agent) => agent.command === 'claude' && agent.available !== false,
+/**
+ * The capture runs Claude Code's CLI, so it is offered only where Claude is
+ * installed; and not for a Docker task, whose app it would start on this
+ * computer from files the agent wrote.
+ */
+export function canCaptureScreens(task: Task): boolean {
+  return (
+    !runsInDocker(task) &&
+    store.availableAgents.some((agent) => agent.command === 'claude' && agent.available !== false)
   );
 }
 
@@ -153,7 +160,7 @@ function followProgress(taskId: string): () => void {
  */
 export async function captureTaskScreens(taskId: string): Promise<void> {
   const task = store.tasks[taskId];
-  if (!isLiveTask(task) || screens[taskId]?.state === 'running') return;
+  if (!isLiveTask(task) || runsInDocker(task) || screens[taskId]?.state === 'running') return;
   cancelled.delete(taskId);
   unseen.delete(taskId);
   const startedAt = Date.now();

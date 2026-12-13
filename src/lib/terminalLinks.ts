@@ -1,5 +1,6 @@
 import { joinedLineAt, type JoinedLine, type TerminalBuffer } from './terminalLinkRows';
 import type { PrintWidths } from './terminalPrintWidths';
+import { findThreadMentions, type ThreadRef } from './thread-mentions';
 
 export interface TerminalLinkMouseEvent {
   ctrlKey: boolean;
@@ -70,8 +71,11 @@ export interface TerminalLink {
 // relative with a slash. Supports @scoped packages and line:col suffixes like foo.ts:42:10.
 // A file:// prefix belongs to the link; without it the match would start at the
 // slashes and leave "file:" unclickable.
+// A bare relative path is tried only where a word starts, not after a letter,
+// digit, @ or dot (even across / and -), or right after a :line suffix. Tried at
+// every letter, it rescanned a long word from each one: seconds for one line.
 const PATH_REGEX =
-  /(?:(?:file:\/\/(?=\/))?~?\/[\w@./-]+|\.{1,2}\/[\w@./-]+|[\w@.][\w@./-]*\/[\w@./-]+)(?::\d+(?::\d+)?)?/g;
+  /(?:(?:file:\/\/(?=\/))?~?\/[\w@./-]+|\.{1,2}\/[\w@./-]+|(?=[\w@.])(?:(?<![\w@.][/-]*)|(?!\d)(?<=:\d+)|(?<=:\d+[/-]+))[\w@.][\w@./-]*\/[\w@./-]+)(?::\d+(?::\d+)?)?/g;
 
 /** Find file-path matches within a single (already-joined) line of text. */
 export function matchTerminalPaths(line: string): PathMatch[] {
@@ -79,11 +83,15 @@ export function matchTerminalPaths(line: string): PathMatch[] {
   PATH_REGEX.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = PATH_REGEX.exec(line)) !== null) {
-    // Strip trailing punctuation that's not part of the path.
-    const text = match[0].replace(/[.,;:!?)]+$/, '');
+    // Strip trailing punctuation that's not part of the path, trying only where a
+    // run of it starts so that a long run of dots stays linear.
+    const text = match[0].replace(/(?<![.,;:!?)])[.,;:!?)]+$/, '');
     if (!text) continue;
     // Must contain a dot (file extension) to avoid matching plain directories.
     if (!text.includes('.')) continue;
+    // Windows reads `//host/share` as a network path: checking or opening one, as
+    // hovering a link joined across rows does, sends the user's credentials there.
+    if (terminalLinkFilePath(text).startsWith('//')) continue;
     matches.push({ index: match.index, text });
   }
   return matches;
@@ -140,6 +148,13 @@ function matchLinks(text: string): LineMatch[] {
   ];
 }
 
+/** URLs and file paths in one line of text, in order; bare names need a lookup, so they're left out. */
+export function matchLinkTargets(line: string): (PathMatch & { kind: 'url' | 'path' })[] {
+  return matchLinks(line)
+    .flatMap((m) => (m.kind === 'bare' ? [] : [{ ...m, kind: m.kind }]))
+    .sort((a, b) => a.index - b.index);
+}
+
 interface FoundLink {
   link: TerminalLink;
   /** Whether the link runs across a row an agent broke onto. */
@@ -148,15 +163,54 @@ interface FoundLink {
 
 function linksIn(line: JoinedLine): FoundLink[] {
   return matchLinks(line.text).map(({ index, text, kind }) => {
-    const first = line.cells[index];
-    const last = line.cells[index + text.length - 1];
-    const range = {
-      start: { x: first.start + 1, y: first.row + 1 },
-      end: { x: last.end, y: last.row + 1 },
-    };
+    const range = rangeIn(line, index, text.length);
     const crossesHardBreak = line.hardBreaks.some((b) => b > index && b < index + text.length);
     return { link: { text, kind, range }, crossesHardBreak };
   });
+}
+
+/** The buffer cells `length` units of `line.text` from `index` occupy. */
+function rangeIn(line: JoinedLine, index: number, length: number): TerminalLinkRange {
+  const first = line.cells[index];
+  const last = line.cells[index + length - 1];
+  return {
+    start: { x: first.start + 1, y: first.row + 1 },
+    end: { x: last.end, y: last.row + 1 },
+  };
+}
+
+/** A mention of one of the agent's threads, which opens that task. */
+export interface ThreadLink {
+  text: string;
+  taskId: string;
+  range: TerminalLinkRange;
+}
+
+/**
+ * Mentions of `threads` around buffer row `row` (0-based), across rows xterm
+ * wrapped. Leaves out any that overlap `others`, the row's URL and path links,
+ * so one click never means two things.
+ */
+export function computeThreadLinks(
+  buffer: TerminalBuffer,
+  row: number,
+  threads: readonly ThreadRef[],
+  others: readonly { range: TerminalLinkRange }[] = [],
+): ThreadLink[] {
+  if (!threads.length) return [];
+  // shortcut: `others` still holds path candidates a later lookup rejects, so a
+  // name containing a path-like part ("update docs/readme") never links; filtering
+  // after the lookups would link it.
+  // shortcut: rows join only where one token crosses them, so a name wrapped at
+  // a space links on neither row; joining whole wrapped lines would link it.
+  const line = joinedLineAt(buffer, row, false);
+  return findThreadMentions(line.text, threads)
+    .map(({ index, length, taskId }) => ({
+      text: line.text.slice(index, index + length),
+      taskId,
+      range: rangeIn(line, index, length),
+    }))
+    .filter((link) => !others.some((other) => overlaps(other.range, link.range)));
 }
 
 function overlaps(a: TerminalLinkRange, b: TerminalLinkRange): boolean {

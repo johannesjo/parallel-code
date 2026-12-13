@@ -47,6 +47,10 @@ import {
   startSessionRecording,
 } from '../agent-hooks/session-recorder.js';
 import { debug as logDebug, warn as logWarn } from '../log.js';
+import { utf8Text } from './utf8-text.js';
+import { type DockerGitMounts, dockerGitMounts } from './docker-git-mounts.js';
+import { markSandboxedCheckout, markSandboxedWorktree } from './sandboxed-worktrees.js';
+import { taskCpuLimit } from '../task-cpu/controller.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -497,45 +501,19 @@ export function buildPtySpawnEnv(
   return spawnEnv;
 }
 
-/** Returns `-v mainGitDir:mainGitDir` mount args so git works inside the container.
- *  Walks up from startPath to find the .git file (worktrees may be nested directories). */
-function resolveWorktreeGitDirMount(startPath: string): string[] {
-  try {
-    let dir = startPath;
-    while (true) {
-      const gitFile = path.join(dir, '.git');
-      if (fs.existsSync(gitFile)) {
-        if (!fs.statSync(gitFile).isFile()) return []; // real .git dir, no extra mount needed
-        const content = fs.readFileSync(gitFile, 'utf8').trim();
-        const match = content.match(/^gitdir:\s*(.+)$/m);
-        if (!match) return [];
-        // Walk up from the gitdir pointer until we find the dir containing objects/
-        // (the main .git dir). Avoids hard-coding a fixed number of levels.
-        let candidate = path.resolve(match[1].trim());
-        while (true) {
-          if (fs.existsSync(path.join(candidate, 'objects'))) {
-            return ['-v', `${candidate}:${candidate}`];
-          }
-          const parent = path.dirname(candidate);
-          if (parent === candidate) return [];
-          candidate = parent;
-        }
-      }
-      const parent = path.dirname(dir);
-      if (parent === dir) return []; // filesystem root
-      dir = parent;
-    }
-  } catch {
-    return [];
-  }
-}
-
 interface PtySpawnSpec {
   spawnCommand: string;
   spawnArgs: string[];
   cwd: string | undefined;
   env: Record<string, string>;
   containerName: string | null;
+  /** A folder the container can write, to mark before it starts. */
+  sandboxed: DockerGitMounts['sandboxed'];
+}
+
+/** The predictable name a Docker agent's container is stopped and cleaned up by. */
+function dockerContainerName(agentId: string): string {
+  return `parallel-code-${agentId.slice(0, 12)}`;
 }
 
 function buildPtySpawnSpec(
@@ -544,20 +522,23 @@ function buildPtySpawnSpec(
   cwd: string,
   spawnEnv: Record<string, string>,
 ): PtySpawnSpec {
-  const containerName = args.dockerMode ? `parallel-code-${args.agentId.slice(0, 12)}` : null;
+  const containerName = args.dockerMode ? dockerContainerName(args.agentId) : null;
 
   if (!args.dockerMode) {
+    const native = taskCpuLimit.command(command, args.args);
     return {
-      spawnCommand: command,
-      spawnArgs: args.args,
+      spawnCommand: native.command,
+      spawnArgs: native.args,
       cwd,
       env: spawnEnv,
       containerName,
+      sandboxed: null,
     };
   }
 
   const name = containerName as string;
   const image = args.dockerImage || DOCKER_DEFAULT_IMAGE;
+  const gitMounts = dockerGitMounts(cwd, args.dockerMountWorktreeParent === true);
   return {
     spawnCommand: 'docker',
     spawnArgs: [
@@ -576,9 +557,7 @@ function buildPtySpawnSpec(
       '512',
       '--user',
       `${process.getuid?.() ?? 1000}:${process.getgid?.() ?? 1000}`,
-      ...(args.dockerMountWorktreeParent
-        ? ['-v', `${path.dirname(cwd)}:${path.dirname(cwd)}`, ...resolveWorktreeGitDirMount(cwd)]
-        : []),
+      ...gitMounts.args,
       ...(args.dockerReadOnlyMounts ?? []).flatMap((dir) => ['-v', `${dir}:${dir}:ro`]),
       '-v',
       `${cwd}:${cwd}`,
@@ -606,6 +585,7 @@ function buildPtySpawnSpec(
     // read those values from its own environment instead of from argv.
     env: spawnEnv,
     containerName,
+    sandboxed: gitMounts.sandboxed,
   };
 }
 
@@ -730,7 +710,9 @@ function attachPtyOutputHandlers(
     }
   });
 
+  const releaseCpuRoot = containerName ? undefined : taskCpuLimit.track(session.proc.pid);
   session.proc.onExit(({ exitCode, signal }) => {
+    releaseCpuRoot?.();
     session.queries.dispose();
     retireAgentLaunch(args.agentId, session.launchId);
     finishSessionRecording(session.launchId);
@@ -904,6 +886,14 @@ export async function spawnAgent(
   pendingSpawns.delete(args.agentId);
   cleanupExistingSession(args.agentId, existing);
   codexExitIds.delete(args.agentId);
+  // Killing the `docker run -it` client leaves its container running, and an app
+  // crash can leave one behind: either keeps the old agent working unseen and
+  // holds the name a Docker launch reuses, which `docker run --name` refuses.
+  const staleContainer =
+    existing?.containerName ?? (args.dockerMode ? dockerContainerName(args.agentId) : null);
+  if (staleContainer) {
+    await whilePending(args.agentId, () => removeDockerContainer(staleContainer));
+  }
 
   // Docker skips project variables: values such as `~/.claude-work` name host
   // paths the container does not mount.
@@ -943,16 +933,24 @@ export async function spawnAgent(
   const reportsProgramStatus = !args.isShell && (!hasHooks || codexWithHooks);
   const spawnSpec = buildPtySpawnSpec({ ...args, args: launchArgs }, command, cwd, spawnEnv);
 
+  const loggedCommand = spawnSpec.containerName ? spawnSpec.spawnCommand : command;
   logDebug('pty', `spawn command ${args.agentId}`, {
     taskId: args.taskId,
-    command: spawnSpec.spawnCommand,
-    args: redactedSpawnArgs(spawnSpec.spawnCommand, spawnSpec.spawnArgs),
+    command: loggedCommand,
+    args: redactedSpawnArgs(
+      loggedCommand,
+      spawnSpec.containerName ? spawnSpec.spawnArgs : launchArgs,
+    ),
     cwd,
     dockerMode: args.dockerMode === true,
   });
 
   // Trusted main-process admission runs after asynchronous setup, immediately before launch.
   beforeSpawn?.();
+  // Before the container can write anything, so host git there is guarded from the start.
+  const { sandboxed } = spawnSpec;
+  if (sandboxed?.checkout) markSandboxedCheckout(sandboxed.path);
+  else if (sandboxed) markSandboxedWorktree(sandboxed.path);
   registerAgentLaunch(args.agentId, args.taskId, launchId);
   let proc: pty.IPty;
   try {
@@ -1471,6 +1469,11 @@ export function getAgentMeta(agentId: string): {
     : null;
 }
 
+/** The Docker container an agent runs in, while its session lives; null outside Docker. */
+export function getAgentContainerName(agentId: string): string | null {
+  return sessions.get(agentId)?.containerName ?? null;
+}
+
 /** Return the current column width of an agent's PTY. */
 export function getAgentCols(agentId: string): number {
   const s = sessions.get(agentId);
@@ -1726,6 +1729,16 @@ function stopDockerContainer(name: string): void {
   });
 }
 
+/** Stops and removes a container, resolving once its name is free again. */
+function removeDockerContainer(name: string): Promise<void> {
+  return new Promise((resolve) => {
+    execFile('docker', ['rm', '-f', name], { timeout: 10_000 }, () => {
+      // Errors are ignored: the container may already be gone.
+      resolve();
+    });
+  });
+}
+
 /** Check if Docker is available on the system. */
 export async function isDockerAvailable(): Promise<boolean> {
   return new Promise((resolve) => {
@@ -1867,8 +1880,10 @@ export function buildDockerImage(
     return activeBuild;
   }
 
+  let settled = false;
   const buildPromise = new Promise<{ ok: boolean; error?: string }>((resolve) => {
     const finish = (result: { ok: boolean; error?: string }) => {
+      settled = true;
       if (isDefaultBuild) {
         activeBuild = null;
       }
@@ -1903,8 +1918,8 @@ export function buildDockerImage(
       },
     );
 
-    proc.stdout?.on('data', (chunk: Buffer) => send(chunk.toString('utf8')));
-    proc.stderr?.on('data', (chunk: Buffer) => send(chunk.toString('utf8')));
+    proc.stdout?.on('data', utf8Text(send));
+    proc.stderr?.on('data', utf8Text(send));
 
     proc.on('error', (err) => {
       finish({ ok: false, error: err.message });
@@ -1919,7 +1934,9 @@ export function buildDockerImage(
     });
   });
 
-  if (isDefaultBuild) {
+  // A build that failed before starting (no Dockerfile) finished above; caching
+  // it would return that failure to every later build.
+  if (isDefaultBuild && !settled) {
     activeBuild = buildPromise;
   }
 

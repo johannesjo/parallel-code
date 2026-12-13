@@ -6,9 +6,15 @@ import {
   showNotification,
   getPrChecks,
   getBranchDivergence,
+  setActiveTask,
+  setTaskFocusedPanel,
+  shellPanelId,
+  spawnShellForTask,
 } from '../store/store';
+import { hasShellToolbar } from '../store/shell-toolbar';
 import { stageFailedChecksPrompt } from '../store/github';
 import { sameDivergence } from '../lib/branch-divergence';
+import { originSync } from '../lib/origin-sync';
 import { badgeStyle, rowChipBox } from '../lib/badgeStyle';
 import { revealItemInDir, openInEditor } from '../lib/shell';
 import { InfoBar } from './InfoBar';
@@ -19,7 +25,14 @@ import { parseGitHubUrl } from '../lib/github-url';
 import { abbreviateHomePath } from '../lib/path';
 import { projectInitials } from '../lib/project-initials';
 import type { Task } from '../store/types';
-import { FolderIcon, GitBranchIcon, GitMergeIcon, GitHubMarkIcon, ToolsIcon } from './icons';
+import {
+  FolderIcon,
+  GitBranchIcon,
+  GitMergeIcon,
+  GitHubMarkIcon,
+  TerminalSmallIcon,
+  ToolsIcon,
+} from './icons';
 import { PrChip } from './PrChip';
 import { menuPointFor, ProjectMenu } from './project-menu';
 import { RemoveProjectConfirm } from './RemoveProjectConfirm';
@@ -32,7 +45,6 @@ const infoBarBtnStyle: JSX.CSSProperties = {
   background: 'transparent',
   border: 'none',
   padding: '0 4px',
-  color: 'inherit',
   cursor: 'pointer',
   'font-family': 'inherit',
   'font-size': 'inherit',
@@ -359,6 +371,25 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
             </span>
           </Show>
         </button>
+        <Show when={originSync(store.taskGitStatus[props.task.id])}>
+          {(sync) => (
+            <span
+              class="task-branch-origin"
+              title={sync().title}
+              style={{
+                ...(sync().tone === 'attention' ? warningChipStyle : rowChipBox),
+                ...(sync().tone !== 'attention' && {
+                  color: sync().tone === 'ok' ? theme.success : theme.fgMuted,
+                }),
+                'flex-shrink': '0',
+                'white-space': 'nowrap',
+                'margin-right': '12px',
+              }}
+            >
+              {sync().text}
+            </span>
+          )}
+        </Show>
       </Show>
       <Show when={isDetached()}>
         <span
@@ -408,6 +439,25 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
         </span>
       </Show>
       {props.trailing}
+      <Show when={!hasShellToolbar(props.task)}>
+        {/* Stands in for the shell toolbar the stacked view drops while it is empty. */}
+        <button
+          type="button"
+          class="task-branch-info-button task-branch-terminal"
+          title={`Open terminal (${mod}+Shift+T)`}
+          aria-label="Open terminal"
+          onClick={(e) => {
+            e.stopPropagation();
+            setActiveTask(props.task.id);
+            spawnShellForTask(props.task.id);
+            // This button unmounts with the new shell; hand focus to that shell.
+            setTaskFocusedPanel(props.task.id, shellPanelId(0));
+          }}
+          style={{ ...infoBarBtnStyle, opacity: 0.6 }}
+        >
+          <TerminalSmallIcon size={12} />
+        </button>
+      </Show>
     </InfoBar>
   );
 }

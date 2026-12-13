@@ -136,6 +136,8 @@ const stagePrompt = stageTaskPrompt;
 
 /** Browser state is separate from the task composer and survives task handoff. */
 export function openGitHubIssues(projectId: string | null): void {
+  // One project page at a time.
+  if (projectId) setStore('libraryProjectId', null);
   setStore('githubIssuesProjectId', projectId);
 }
 

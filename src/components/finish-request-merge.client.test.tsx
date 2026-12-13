@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
 import { setStore } from '../store/core';
 import { finishRequest, finishRuntime } from '../store/finish-request-state';
+import { mergeFinishRequest } from './finish-request-merge';
 import { startFinishRequestWatcher } from './finish-request-watcher';
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), mergeTask: vi.fn() }));
@@ -66,5 +67,87 @@ it('tries an approved merge that fails only once, and leaves the click to the us
 
   expect(mocks.mergeTask).toHaveBeenCalledTimes(1);
   expect(finishRuntime('t1')).toEqual({ note: 'Automatic merge stopped: Merge conflict' });
+  expect(finishRequest('t1')?.userApproved).toBe(false);
+});
+
+it('says plainly that a merge stopped on conflicts, without the IPC wrapper', async () => {
+  mocks.invoke.mockImplementation(async (channel: string) =>
+    channel === IPC.GetChangeScan
+      ? { headSha: SHA, dirty: false, files: [], flags: [] }
+      : undefined,
+  );
+  mocks.mergeTask.mockRejectedValue(
+    new Error(
+      "Error invoking remote method 'merge_task': Error: Merge stopped on conflicts in a.ts; nothing was merged.",
+    ),
+  );
+  setStore({
+    projects: [{ id: 'p1', name: 'App', path: '/repo', color: 'red' }],
+    taskOrder: ['t1'],
+    collapsedTaskOrder: [],
+    taskGitStatus: {},
+    tasks: {
+      t1: {
+        id: 't1',
+        projectId: 'p1',
+        name: 'Thing',
+        branchName: 'task/t1',
+        baseBranch: 'main',
+        worktreePath: '/repo/.worktrees/task/t1',
+        gitIsolation: 'worktree',
+        agentIds: [],
+        finishRequest: { closes: [], followUps: [], headSha: SHA, requestedAt: 1 },
+      },
+    },
+  } as never);
+
+  await mergeFinishRequest('t1');
+
+  expect(finishRuntime('t1')).toEqual({
+    note: 'Merge stopped on conflicts in a.ts; nothing was merged.',
+    conflicts: true,
+  });
+});
+
+it('flags a PR GitHub reports as conflicting, with the approval taken back', async () => {
+  mocks.invoke.mockImplementation(async (channel: string) =>
+    channel === IPC.GetChangeScan
+      ? { headSha: SHA, dirty: false, files: [], flags: [] }
+      : undefined,
+  );
+  // prMergeBlocker's wording; the same note path as a local merge.
+  mocks.mergeTask.mockRejectedValue(new Error('The branch has conflicts with its base branch.'));
+  setStore({
+    projects: [{ id: 'p1', name: 'App', path: '/repo', color: 'red' }],
+    taskOrder: ['t1'],
+    collapsedTaskOrder: [],
+    taskGitStatus: {},
+    tasks: {
+      t1: {
+        id: 't1',
+        projectId: 'p1',
+        name: 'Thing',
+        branchName: 'task/t1',
+        baseBranch: 'main',
+        worktreePath: '/repo/.worktrees/task/t1',
+        gitIsolation: 'worktree',
+        agentIds: [],
+        finishRequest: {
+          closes: [],
+          followUps: [],
+          userApproved: true,
+          headSha: SHA,
+          requestedAt: 1,
+        },
+      },
+    },
+  } as never);
+
+  await mergeFinishRequest('t1', true);
+
+  expect(finishRuntime('t1')).toEqual({
+    note: 'Automatic merge stopped: The branch has conflicts with its base branch.',
+    conflicts: true,
+  });
   expect(finishRequest('t1')?.userApproved).toBe(false);
 });

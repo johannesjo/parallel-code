@@ -3,7 +3,8 @@
  * anchored to a passage. They sit beside the document and never modify it,
  * which makes them the safe way to interrogate a draft.
  */
-import { spawn, type ChildProcess } from 'child_process';
+import type { ChildProcess } from 'child_process';
+import { spawnTask } from '../task-cpu/controller.js';
 import fs from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
@@ -14,7 +15,7 @@ import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { buildPtySpawnEnv, validateCommand } from '../ipc/pty.js';
 import { loadEnvFile } from '../ipc/env-file.js';
 import { truncateBytes } from './prompt.js';
-import { buildHeadlessLaunch, createHeadlessParser } from './agents.js';
+import { buildHeadlessLaunch, createHeadlessParser, dockerFolderLaunch } from './agents.js';
 import { documentAgentSupport } from './shared.js';
 import { validateDocumentPath, validateSha } from './runs.js';
 import type {
@@ -435,15 +436,19 @@ export async function askAnnotation(
   let proc: ChildProcess;
   try {
     const earlier = annotationThread(readAnnotations(projectRoot), annotation);
+    const { dockerFolder, env } = dockerFolderLaunch(
+      projectRoot,
+      buildPtySpawnEnv({}, envFile?.trim() ? loadEnvFile(envFile) : {}),
+    );
     const launch = buildHeadlessLaunch({
       agentId,
       command,
       prompt: buildAnnotationPrompt(annotation, earlier),
       newSessionId: randomUUID(),
       readOnly: true,
+      dockerFolder,
     });
-    const env = buildPtySpawnEnv({}, envFile?.trim() ? loadEnvFile(envFile) : {});
-    proc = spawn(launch.command, launch.args, {
+    proc = spawnTask(launch.command, launch.args, {
       cwd: projectRoot,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],

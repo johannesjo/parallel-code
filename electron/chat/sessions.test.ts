@@ -11,7 +11,10 @@ import {
   stopAllAgentChats,
 } from './sessions.js';
 
-const mocks = vi.hoisted(() => ({ spawn: vi.fn(), start: vi.fn(async () => {}) }));
+const mocks = vi.hoisted(() => ({
+  spawn: vi.fn(() => ({ pid: undefined })),
+  start: vi.fn(async () => {}),
+}));
 vi.mock('node:child_process', async (original) => ({
   ...(await original<typeof import('node:child_process')>()),
   spawn: mocks.spawn,

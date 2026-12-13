@@ -40,7 +40,7 @@ export function parseVisualizationOffer(value: unknown): VisualizationOffer {
   if (typeof name !== 'string') throw new Error('name must be a string.');
   // The name is all the user reads before adding the page, so nothing may hide in it.
   if (UNSAFE_TEXT.test(name))
-    throw new Error('name must not contain control, bidi or zero-width characters.');
+    throw new Error('name must not contain control, bidi or other hidden characters.');
   const cleanName = name.replace(/\s+/g, ' ').trim();
   if (!cleanName) throw new Error('name must not be empty.');
   if (cleanName.length > VISUALIZATION_LIMITS.nameLength)

@@ -66,6 +66,20 @@ function initWorkspaceRepository(): string {
   return root;
 }
 
+/**
+ * A pnpm workspace whose root package.json has no dependencies: the root
+ * `node_modules` holds only pnpm's own state, so the worktree's root tree gets
+ * no links.
+ */
+function initBareRootWorkspaceRepository(): string {
+  const root = initWorkspaceRepository();
+  const rootModules = path.join(root, 'node_modules');
+  fs.rmSync(path.join(rootModules, 'left-pad'), { recursive: true });
+  fs.mkdirSync(path.join(rootModules, '.pnpm'));
+  fs.writeFileSync(path.join(rootModules, '.modules.yaml'), 'x\n', 'utf8');
+  return root;
+}
+
 beforeEach(() => {
   for (const name of localGitEnvVars) {
     inheritedGitEnv.set(name, process.env[name]);
@@ -767,6 +781,49 @@ describe('refreshWorktreeNodeModules', () => {
     expect(fs.lstatSync(path.join(nested, 'tinybench')).isSymbolicLink()).toBe(true);
   });
 
+  it('backfills a workspace whose root install has nothing to link', async () => {
+    const root = initBareRootWorkspaceRepository();
+    const result = await createWorktree(root, 'task-nm-bare-root', ['node_modules']);
+    const rootTree = path.join(result.path, 'node_modules');
+    const nested = path.join(result.path, 'packages', 'core', 'node_modules');
+    expect(fs.readdirSync(rootTree)).toEqual([]);
+    expect(fs.lstatSync(path.join(nested, 'vitest')).isSymbolicLink()).toBe(true);
+    // A tool cache the worktree wrote itself, e.g. Vite's.
+    fs.mkdirSync(path.join(rootTree, '.vite'));
+    fs.mkdirSync(path.join(root, 'packages', 'core', 'node_modules', 'tinybench'));
+
+    refreshWorktreeNodeModules(result.path, root);
+
+    expect(fs.lstatSync(path.join(nested, 'tinybench')).isSymbolicLink()).toBe(true);
+  });
+
+  it('leaves a workspace with nothing linked at the root alone after its own install', async () => {
+    const root = initBareRootWorkspaceRepository();
+    const result = await createWorktree(root, 'task-nm-bare-root-private', ['node_modules']);
+    fs.writeFileSync(path.join(result.path, 'node_modules', '.modules.yaml'), 'x\n', 'utf8');
+    fs.mkdirSync(path.join(root, 'packages', 'core', 'node_modules', 'tinybench'));
+
+    refreshWorktreeNodeModules(result.path, root);
+
+    const added = path.join(result.path, 'packages', 'core', 'node_modules', 'tinybench');
+    expect(fs.lstatSync(added, { throwIfNoEntry: false })).toBeUndefined();
+  });
+
+  it('leaves workspace packages alone once the worktree ran its own package manager', async () => {
+    const root = initWorkspaceRepository();
+    fs.mkdirSync(path.join(root, 'packages', 'core', 'node_modules', 'tinybench'));
+    const result = await createWorktree(root, 'task-nm-nested-private', ['node_modules']);
+    const removed = path.join(result.path, 'packages', 'core', 'node_modules', 'vitest');
+    // `pnpm --filter core remove vitest` unlinks the package and writes its
+    // state only at the workspace root, keeping every other link.
+    fs.unlinkSync(removed);
+    fs.writeFileSync(path.join(result.path, 'node_modules', '.modules.yaml'), 'x\n', 'utf8');
+
+    refreshWorktreeNodeModules(result.path, root);
+
+    expect(fs.lstatSync(removed, { throwIfNoEntry: false })).toBeUndefined();
+  });
+
   it('leaves the main checkout and unmanaged worktree installs untouched', async () => {
     const root = initRepository();
     const rootInstall = path.join(root, 'node_modules');
@@ -783,6 +840,18 @@ describe('refreshWorktreeNodeModules', () => {
     expect(fs.lstatSync(path.join(rootInstall, 'pkg')).isDirectory()).toBe(true);
     expect(fs.lstatSync(path.join(localInstall, 'other-pkg')).isDirectory()).toBe(true);
     expect(fs.existsSync(path.join(localInstall, 'pkg'))).toBe(false);
+  });
+
+  it('leaves a worktree that does not share node_modules alone when a tool caches there', async () => {
+    const root = initRepository();
+    fs.mkdirSync(path.join(root, 'node_modules', 'pkg'), { recursive: true });
+    const result = await createWorktree(root, 'task-nm-unshared-cache', []);
+    const cacheOnly = path.join(result.path, 'node_modules');
+    fs.mkdirSync(path.join(cacheOnly, '.vite'), { recursive: true });
+
+    refreshWorktreeNodeModules(result.path, root);
+
+    expect(fs.readdirSync(cacheOnly)).toEqual(['.vite']);
   });
 });
 
@@ -916,6 +985,49 @@ describe('ensureClaudeSandboxFiles', () => {
 
     expect(fs.existsSync(path.join(worktreePath, '.claude', 'plans'))).toBe(false);
     expect(fs.existsSync(path.join(worktreePath, '.claude', 'steps.json'))).toBe(false);
+  });
+
+  it('removes links left by the old seeding but keeps links the repository holds', async () => {
+    const root = initRepository();
+    fs.mkdirSync(path.join(root, '.claude', 'commands'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'AGENTS.md'), '# rules\n');
+
+    const worktreePath = makeWorktreeDir();
+    const claudeDir = path.join(worktreePath, '.claude');
+    fs.mkdirSync(claudeDir);
+    fs.symlinkSync(path.join(root, '.claude', 'commands'), path.join(claudeDir, 'commands'));
+    fs.symlinkSync('../AGENTS.md', path.join(claudeDir, 'rules.md'));
+    await ensureClaudeSandboxFiles(worktreePath, root);
+
+    // The legacy link became a real directory seeded from the source.
+    expect(fs.lstatSync(path.join(claudeDir, 'commands')).isDirectory()).toBe(true);
+    expect(fs.lstatSync(path.join(claudeDir, 'rules.md')).isSymbolicLink()).toBe(true);
+  });
+
+  it('keeps every link in the main checkout itself', async () => {
+    const root = initRepository();
+    fs.mkdirSync(path.join(root, '.claude'));
+    fs.symlinkSync('../AGENTS.md', path.join(root, '.claude', 'CLAUDE.md'));
+    await ensureClaudeSandboxFiles(root, root);
+    expect(fs.lstatSync(path.join(root, '.claude', 'CLAUDE.md')).isSymbolicLink()).toBe(true);
+  });
+
+  it('writes nothing through a linked .claude or a dangling settings link', async () => {
+    const root = initRepository();
+    const outside = makeWorktreeDir();
+    const linked = makeWorktreeDir();
+    fs.rmSync(linked, { recursive: true });
+    fs.mkdirSync(linked);
+    fs.symlinkSync(outside, path.join(linked, '.claude'));
+    await ensureClaudeSandboxFiles(linked, root);
+    expect(fs.readdirSync(outside)).toEqual([]);
+
+    const worktreePath = makeWorktreeDir();
+    fs.mkdirSync(path.join(worktreePath, '.claude'));
+    const target = path.join(outside, 'created-by-link');
+    fs.symlinkSync(target, path.join(worktreePath, '.claude', 'settings.json'));
+    await ensureClaudeSandboxFiles(worktreePath, root);
+    expect(fs.existsSync(target)).toBe(false);
   });
 
   it('still seeds ordinary .claude/ entries (e.g. skills/) from the source', async () => {

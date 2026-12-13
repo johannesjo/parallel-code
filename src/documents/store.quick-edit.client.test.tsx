@@ -2,8 +2,16 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
 import { IPC } from '../../electron/ipc/channels';
 import { showNotification } from '../store/notification';
-import { closeDocumentWorkspace, initDocumentListeners, openQuickEdit } from './store';
+import {
+  closeDocumentWorkspace,
+  editAsDocument,
+  initDocumentListeners,
+  leaveDocumentFocus,
+  openDocumentWorkspace,
+  openQuickEdit,
+} from './store';
 import { takeEditOnOpen } from './markdown-editing';
+import { closeHtmlPage, viewedHtmlPage } from '../store/html-page';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock('../lib/ipc', () => ({
@@ -45,10 +53,18 @@ it('reopens the quick edit it already has instead of adding another', async () =
   expect(store.projects.filter((p) => p.quickEditSource)).toHaveLength(1);
 });
 
+it('prepares the copy once per open', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true });
+  await openQuickEdit('/work/app/docs/spec.md');
+  const prepared = invoke.mock.calls.filter(([channel]) => channel === IPC.OpenQuickEdit);
+  expect(prepared).toHaveLength(1);
+});
+
 it('opens nothing when the quick edit is no longer wanted once it is ready', async () => {
   backend();
   setStore({ documentWorkspacesEnabled: true });
-  await openQuickEdit('/work/app/docs/spec.md', false, () => false);
+  await openQuickEdit('/work/app/docs/spec.md', { stillWanted: () => false });
   expect(store.projects).toHaveLength(0);
   expect(store.activeDocumentProjectId).toBeNull();
 });
@@ -83,6 +99,173 @@ it('opens a quick edit it created ready for typing, and an existing file for rea
   await openQuickEdit('/work/app/docs/spec.md');
   expect(takeEditOnOpen('/data/quick-edits/abc', 'spec.md')).toBe(false);
   closeDocumentWorkspace();
-  await openQuickEdit('/work/app/docs/spec.md', true);
+  await openQuickEdit('/work/app/docs/spec.md', { create: true });
   expect(takeEditOnOpen('/data/quick-edits/abc', 'spec.md')).toBe(true);
+});
+
+it('opens a linked document full page and returns to tiles when it closes', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  expect(store.activeTaskId).toBe(`doc-agent-${store.activeDocumentProjectId ?? ''}`);
+  closeDocumentWorkspace();
+  expect(store.focusMode).toBe(false);
+});
+
+it('stays in focus mode when a link opens from there, and on closing', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: true, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() =>
+    expect(store.activeTaskId).toBe(`doc-agent-${store.activeDocumentProjectId ?? ''}`),
+  );
+  expect(store.focusMode).toBe(true);
+  closeDocumentWorkspace();
+  expect(store.focusMode).toBe(true);
+  setStore({ focusMode: false });
+});
+
+it('returns to the board when a link opened from it closes', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: true });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  expect(store.boardView).toBe(false);
+  closeDocumentWorkspace();
+  expect(store.boardView).toBe(true);
+  expect(store.focusMode).toBe(false);
+  setStore({ boardView: false });
+});
+
+it('keeps an open new-task draft on screen, leaving the document as a tile', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, showNewTaskPanel: true });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.activeDocumentProjectId).not.toBeNull());
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.focusMode).toBe(false);
+  expect(store.showNewTaskPanel).toBe(true);
+  setStore({ showNewTaskPanel: false });
+});
+
+it('goes full page as the document shows, before its content loads', async () => {
+  backend();
+  let loaded: (value: unknown) => void = () => {};
+  const base = invoke.getMockImplementation();
+  invoke.mockImplementation(async (channel: string, args?: unknown) =>
+    channel === IPC.ReadDocument
+      ? new Promise((resolve) => (loaded = resolve))
+      : base?.(channel, args),
+  );
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.activeDocumentProjectId).not.toBeNull());
+  expect(store.focusMode).toBe(true);
+  loaded({ content: '# Spec\n', headSha: 'h', branch: 'main', dirty: false, missing: false });
+  closeDocumentWorkspace();
+  expect(store.focusMode).toBe(false);
+});
+
+it('stays in focus mode on another task the user moved to before closing', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  setStore({ activeTaskId: 'other-task' });
+  closeDocumentWorkspace();
+  expect(store.focusMode).toBe(true);
+  setStore({ focusMode: false, activeTaskId: null });
+});
+
+it('opens a document project full page, and as a tile only when asked', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  await openQuickEdit('/work/app/docs/spec.md');
+  const id = store.activeDocumentProjectId ?? '';
+  expect(store.focusMode).toBe(true);
+  closeDocumentWorkspace();
+  expect(store.focusMode).toBe(false);
+  await openDocumentWorkspace(id, { fullPage: false });
+  expect(store.activeTaskId).toBe(`doc-agent-${id}`);
+  expect(store.focusMode).toBe(false);
+});
+
+it('opens a listed document project full page from the board and returns there', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  await openQuickEdit('/work/app/docs/spec.md');
+  const id = store.activeDocumentProjectId ?? '';
+  closeDocumentWorkspace();
+  setStore({ boardView: true });
+  await openDocumentWorkspace(id);
+  expect(store.focusMode).toBe(true);
+  expect(store.boardView).toBe(false);
+  closeDocumentWorkspace();
+  expect(store.boardView).toBe(true);
+  expect(store.focusMode).toBe(false);
+  setStore({ boardView: false });
+});
+
+it('returns to the task beside the board on leaving a document opened from there', async () => {
+  backend();
+  setStore({
+    documentWorkspacesEnabled: true,
+    focusMode: false,
+    boardView: true,
+    boardPeek: true,
+    tasks: { t1: { id: 't1', agentIds: [], shellAgentIds: [] } as never },
+    activeTaskId: 't1',
+  });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  expect(store.boardView).toBe(false);
+  leaveDocumentFocus();
+  // A second Escape, queued behind the first, changes nothing more.
+  leaveDocumentFocus();
+  expect(store.boardView).toBe(true);
+  expect(store.boardPeek).toBe(true);
+  expect(store.activeTaskId).toBe('t1');
+  // Leaving focus is not closing: the document stays open behind the board.
+  expect(store.activeDocumentProjectId).not.toBeNull();
+  setStore({ boardView: false, boardPeek: false, tasks: {}, activeTaskId: null });
+});
+
+it('leaves document focus for tiles when the document did not cover another view', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: true, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() =>
+    expect(store.activeTaskId).toBe(`doc-agent-${store.activeDocumentProjectId ?? ''}`),
+  );
+  leaveDocumentFocus();
+  expect(store.focusMode).toBe(false);
+  expect(store.boardView).toBe(false);
+});
+
+it('opens an HTML page its script builds in the page viewer, since the document view runs no scripts', async () => {
+  backend();
+  const base = invoke.getMockImplementation();
+  invoke.mockImplementation(async (channel: string, args?: unknown) =>
+    channel === IPC.HtmlNeedsScripts ? true : base?.(channel, args),
+  );
+  setStore({ documentWorkspacesEnabled: true });
+  editAsDocument('/work/app/recap.html');
+  await vi.waitFor(() => expect(viewedHtmlPage()).toBe('/work/app/recap.html'));
+  expect(invoke).not.toHaveBeenCalledWith(IPC.OpenQuickEdit, expect.anything());
+  expect(invoke).not.toHaveBeenCalledWith(IPC.OpenPath, expect.anything());
+  expect(store.activeDocumentProjectId).toBeNull();
+  closeHtmlPage();
+});
+
+it('opens a static HTML page as a document', async () => {
+  backend();
+  const base = invoke.getMockImplementation();
+  invoke.mockImplementation(async (channel: string, args?: unknown) =>
+    channel === IPC.HtmlNeedsScripts ? false : base?.(channel, args),
+  );
+  setStore({ documentWorkspacesEnabled: true });
+  editAsDocument('/work/app/page.html');
+  await vi.waitFor(() => expect(store.activeDocumentProjectId).not.toBeNull());
+  expect(viewedHtmlPage()).toBeNull();
 });

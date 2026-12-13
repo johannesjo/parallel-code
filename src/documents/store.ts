@@ -30,13 +30,16 @@ import {
   documentAgentSupport,
 } from '../../electron/documents/shared';
 import { store, setStore } from '../store/core';
-import { addQuickEditProject, getProject, updateProject } from '../store/projects';
+import { addQuickEditProject, getProject, keepQuickEdit, updateProject } from '../store/projects';
 import { showNotification } from '../store/notification';
+import { saveState } from '../store/persistence';
 import type { DocumentModelChoice, Project } from '../store/types';
 import { afterSavingMarkdown, editOnOpen, flushMarkdownEditor } from './markdown-editing';
 import { pushRecentPath } from './path-tree';
-import { closeProjectPages } from '../store/project-pages';
+import { closeProjectPages, documentFocused, openBoardSidePanel } from '../store/project-pages';
 import { workspaceUi } from './workspace-ui';
+import { viewHtmlPage } from '../store/html-page';
+import { setWorkspaceView, toggleFocusMode, toggleTaskFocusMode, workspaceView } from '../store/ui';
 
 export type DocumentView = 'document' | 'history';
 
@@ -249,41 +252,181 @@ function notifyConflict(target: QuickEditTarget): void {
   if (target.warning) showNotification(target.warning);
 }
 
-/**
- * Opens `sourcePath` as a quick edit, reusing the project it already has.
- * `stillWanted` is asked once the copy is ready; false adds and opens nothing.
- */
-export async function openQuickEdit(
-  sourcePath: string,
-  create = false,
-  stillWanted: () => boolean = () => true,
-): Promise<void> {
-  const target = await invoke<QuickEditTarget>(IPC.OpenQuickEdit, { sourcePath, create });
-  notifyConflict(target);
-  if (!stillWanted()) return;
-  if (create) editOnOpen(target.projectRoot, target.documentPath);
-  const existing = store.projects.find(
-    (p) => p.quickEditSource === target.sourcePath && p.path === target.projectRoot,
-  );
-  await openDocumentWorkspace(existing?.id ?? addQuickEditProject(target));
+interface QuickEditOpen {
+  /** Write a starter file first when the original does not exist yet. */
+  create?: boolean;
+  /** Asked once the copy is ready; false adds and opens nothing. */
+  stillWanted?: () => boolean;
+  /**
+   * Opened just to read or tweak: kept out of the sidebar and cleaned up on
+   * leaving. Only applies to a copy this open created, so earlier history is never at stake.
+   */
+  transient?: boolean;
+  /** The view the open started from, when the caller awaited before calling. */
+  from?: WorkspaceViewState;
 }
 
-/** Opens a path a task printed or lists as a quick edit, saying so if that fails. */
+/** Opens `sourcePath` as a quick edit, reusing the project it already has. */
+export async function openQuickEdit(
+  sourcePath: string,
+  options: QuickEditOpen = {},
+): Promise<void> {
+  const { create = false, stillWanted = () => true, transient = false } = options;
+  // Read before the first await: the view may change while the copy is prepared.
+  const from = options.from ?? currentView();
+  // In line with leaving: a copy being deleted is gone before this asks for
+  // it, and cleanup queued after this sees the copy as claimed.
+  const step = leaving.then(async () => {
+    const target = await invoke<QuickEditTarget>(IPC.OpenQuickEdit, { sourcePath, create });
+    claimedCopies.set(target.projectRoot, (claimedCopies.get(target.projectRoot) ?? 0) + 1);
+    return target;
+  });
+  leaving = step.then(
+    () => undefined,
+    () => undefined,
+  );
+  const target = await step;
+  try {
+    notifyConflict(target);
+    if (!stillWanted()) return;
+    if (create) editOnOpen(target.projectRoot, target.documentPath);
+    const existing = store.projects.find(
+      (p) => p.quickEditSource === target.sourcePath && p.path === target.projectRoot,
+    );
+    // Adding the file as a project on purpose keeps it, even if it was only opened before.
+    if (existing?.quickEditTransient && !transient) keepQuickEdit(existing.id);
+    await openDocumentWorkspace(
+      existing?.id ?? addQuickEditProject(target, transient && target.created),
+      { from, synced: true },
+    );
+  } finally {
+    const left = (claimedCopies.get(target.projectRoot) ?? 1) - 1;
+    if (left > 0) claimedCopies.set(target.projectRoot, left);
+    else claimedCopies.delete(target.projectRoot);
+  }
+}
+
+/** Copies an open has fetched but not yet shown; cleanup must leave them be. */
+const claimedCopies = new Map<string, number>();
+
+/** Whether an open in progress is about to show the copy at `projectRoot`. */
+export function quickEditClaimed(projectRoot: string): boolean {
+  return claimedCopies.has(projectRoot);
+}
+
+/** Opens a path a task printed or lists as a quick edit, full page, saying so if that fails. */
 export function editAsDocument(filePath: string): void {
-  openQuickEdit(filePath).catch((err: unknown) =>
+  openLinkedFile(filePath).catch((err: unknown) =>
     showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
   );
 }
 
-export async function openDocumentWorkspace(projectId: string): Promise<void> {
+/**
+ * The document view runs no scripts, so a page its script builds would show
+ * blank there; such a page opens in the page viewer, over the current view.
+ */
+async function openLinkedFile(filePath: string): Promise<void> {
+  // Read before the first await: the view may change while the file is checked.
+  const from = currentView();
+  if (await runsScripts(filePath)) return viewHtmlPage(filePath);
+  await openQuickEdit(filePath, { transient: true, from });
+}
+
+async function runsScripts(filePath: string): Promise<boolean> {
+  if (!/\.html?$/i.test(filePath)) return false;
+  // A file the check can't read opens as a document, which says why it failed.
+  const needs = await invoke<boolean>(IPC.HtmlNeedsScripts, { filePath }).catch(() => false);
+  return needs === true;
+}
+
+type WorkspaceViewState = {
+  focus: boolean;
+  board: boolean;
+  /** The task the board showed in its side panel, shown there again on return. */
+  besideBoard: string | null;
+};
+
+function currentView(): WorkspaceViewState {
+  const besideBoard = store.boardView && store.boardPeek ? store.activeTaskId : null;
+  return { focus: store.focusMode, board: store.boardView, besideBoard };
+}
+
+/** The view a document covered, restored when it closes, as a dialog would be. */
+let viewBeforeDocument: WorkspaceViewState | null = null;
+
+/** Runs as the workspace shows `projectId`, before its content loads, so it never shows as a tile first. */
+function showFullPage(projectId: string, before: WorkspaceViewState | null): void {
+  // Focus mode shows an open new-task draft instead; the document stays a tile
+  // rather than closing a draft the user is writing.
+  if (!before || store.showNewTaskPanel) return;
+  const taskId = documentAgentTaskId(projectId);
+  if (!before.focus || before.board) viewBeforeDocument = before;
+  // toggleTaskFocusMode would leave focus mode when it is already on.
+  if (store.focusMode && !store.boardView) setActiveTask(taskId);
+  else toggleTaskFocusMode(taskId);
+}
+
+/** Back to the view the document covered, if it is still what focus mode shows. */
+function restoreViewBeforeDocument(documentShown: boolean): void {
+  const previous = viewBeforeDocument;
+  viewBeforeDocument = null;
+  if (!previous || !documentShown || workspaceView() !== 'focus') return;
+  toggleFocusMode(previous.focus);
+  if (!previous.board) return;
+  setWorkspaceView('board');
+  const besideBoard = previous.besideBoard;
+  // The board's side panel shows a task or a standalone terminal.
+  if (besideBoard && (store.tasks[besideBoard] || store.terminals[besideBoard])) {
+    openBoardSidePanel();
+    setActiveTask(besideBoard, { keepBoard: true });
+  }
+}
+
+/** Where leaving document focus goes, for the view transition that animates it. */
+export function viewAfterDocumentFocus(): 'board' | 'tiles' {
+  return viewBeforeDocument?.board ? 'board' : 'tiles';
+}
+
+/**
+ * Escape's last step in a full-page document: back to the view it covered, as
+ * closing a dialog would be, while the document stays open where it was.
+ */
+export function leaveDocumentFocus(): void {
+  // A second Escape queued behind the first's view transition finds the document gone.
+  if (!documentFocused()) return;
+  if (viewBeforeDocument) restoreViewBeforeDocument(true);
+  else toggleFocusMode(false);
+}
+
+interface WorkspaceOpen {
+  /** False keeps the document a tile, as the board's side panel needs. */
+  fullPage?: boolean;
+  /** The view the open started from, when the caller awaited before calling. */
+  from?: WorkspaceViewState;
+  /** The quick edit's copy was just brought up to date, so opening need not sync it again. */
+  synced?: boolean;
+}
+
+/**
+ * Shows the document project, full page by default because a tile beside tasks is too
+ * narrow to read in. Closing it returns to the view it covered.
+ */
+export async function openDocumentWorkspace(
+  projectId: string,
+  options: WorkspaceOpen = {},
+): Promise<void> {
+  // Read before the first await: opening closes the board.
+  const before = options.fullPage === false ? null : (options.from ?? currentView());
   const project = getProject(projectId);
   if (!project?.documentPath || !store.documentWorkspacesEnabled) return;
   // Only quick edits wait: an await here would hold back the loading state of every open.
   // An open one is already syncing, so switching back to it does not wait either.
-  if (project.quickEditSource && docStore.projectId !== projectId) await syncQuickEdit(project);
+  if (project.quickEditSource && !options.synced && docStore.projectId !== projectId)
+    await syncQuickEdit(project);
   closeProjectPages();
   if (docStore.projectId === projectId) {
     setActiveTask(documentAgentTaskId(projectId));
+    showFullPage(projectId, before);
     return;
   }
   // Replacing an open project leaves its document like closing it does.
@@ -314,6 +457,7 @@ export async function openDocumentWorkspace(projectId: string): Promise<void> {
     composerDraft: recoveredNoteDraft(project.path, documentPath),
   });
   setStore('activeDocumentProjectId', projectId);
+  showFullPage(projectId, before);
   // Start watching before the first await so a quick close can stop it.
   startWatcher(projectId, project.path, documentPath);
   await Promise.all([refreshDocumentSnapshot(), loadDocumentRuns(), loadDocumentAnnotations()]);
@@ -375,9 +519,13 @@ function commitEditsOnLeave(): void {
   const projectRoot = activeProject()?.path ?? openProjectRoot;
   if (!projectId || !projectRoot || !docStore.documentPath) return;
   const flushed = flushMarkdownEditor();
-  void (async () => {
+  const previous = leaving;
+  leaving = (async () => {
+    await previous;
     try {
       if (!(await flushed)) {
+        // Listed in the sidebar, so the file holding the kept draft can be found again.
+        if (getProject(projectId)?.quickEditTransient) keepQuickEdit(projectId);
         showNotification('Could not save your edits; your draft is kept.');
         return;
       }
@@ -385,13 +533,40 @@ function commitEditsOnLeave(): void {
       // stale while the next document loads.
       await invoke(IPC.CommitDocumentEdits, { projectRoot });
       if (stillOpen(projectId)) void refreshDocumentSnapshot();
+      // Only once the edits are saved: cleanup may delete the copy they were saved in.
+      await documentLeftHandler?.(projectId);
     } catch (err) {
       showNotification(errMessage(err));
     }
   })();
 }
 
+/** The latest leave's save and cleanup; never rejects. */
+let leaving: Promise<void> = Promise.resolve();
+let documentLeftHandler: ((projectId: string) => Promise<void>) | null = null;
+
+/**
+ * Queues `task` behind any leave in progress; opening a quick edit waits for
+ * it, so a copy being deleted cannot be reopened halfway.
+ */
+export function afterLeaving(task: () => Promise<void>): void {
+  const previous = leaving;
+  leaving = previous.then(task).catch((err: unknown) => showNotification(errMessage(err)));
+}
+
+/**
+ * Runs after leaving a document has saved its edits. A setter, not an import,
+ * because the cleanup needs the agent module, which imports this one.
+ */
+export function setDocumentLeftHandler(
+  handler: ((projectId: string) => Promise<void>) | null,
+): void {
+  documentLeftHandler = handler;
+}
+
 export function closeDocumentWorkspace(): void {
+  const shownId = docStore.projectId;
+  const documentShown = !!shownId && store.activeTaskId === documentAgentTaskId(shownId);
   commitEditsOnLeave();
   stopCurrentWatcher();
   setDocStore({
@@ -406,6 +581,7 @@ export function closeDocumentWorkspace(): void {
     composerDraft: null,
   });
   setStore('activeDocumentProjectId', null);
+  restoreViewBeforeDocument(documentShown);
 }
 
 // Like Markdown drafts, notes survive navigation and failed writes. The memory
@@ -1105,6 +1281,12 @@ export async function commitDocumentEdits(): Promise<boolean> {
   const { project } = requireProject();
   if (!(await flushMarkdownEditor()) || !stillOpen(project.id)) return false;
   try {
+    // A version saved on purpose is work worth keeping. On disk before the
+    // version exists, so a crash cannot leave it in a copy marked disposable.
+    if (project.quickEditTransient) {
+      keepQuickEdit(project.id);
+      await saveState();
+    }
     await invoke(IPC.CommitDocumentEdits, { projectRoot: project.path });
     showNotification('Version saved');
     void refreshDocumentSnapshot();

@@ -3,6 +3,9 @@ import { createStore } from 'solid-js/store';
 import {
   store,
   getProject,
+  dockerImageOf,
+  dockerMountsWorktreeParent,
+  runsInDocker,
   spawnShellForTask,
   runBookmarkInTask,
   closeShell,
@@ -27,6 +30,7 @@ import { fileLinkMenu, type ChangesLink } from './file-link-menu';
 import { findBareFile } from '../lib/find-bare-file';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { createImageViewer } from './ImageViewer';
+import { imageDestinationForTask } from './send-image-to-agent';
 import { editAsDocument } from '../documents/store';
 import { CloseIcon, SendIcon, TerminalSmallIcon } from './icons';
 import { SectionCollapseToggle } from './SectionCollapseToggle';
@@ -464,12 +468,15 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                         openDialog: markdownViewer.show,
                         openInSidePanel: props.onOpenInSidePanel,
                         changes: props.changes,
-                        openImage: imageViewer.show,
+                        openImage: (path) =>
+                          imageViewer.show(path, imageDestinationForTask(props.task.id)),
                       })
                     }
                     findBareFile={(name) => findBareFile(name, props.task)}
-                    dockerMode={props.task.dockerMode}
-                    dockerImage={props.task.dockerImage}
+                    // As the task's agent runs: a sub-task's in its coordinator's container.
+                    dockerMode={runsInDocker(props.task)}
+                    dockerImage={dockerImageOf(props.task)}
+                    dockerMountWorktreeParent={dockerMountsWorktreeParent(props.task)}
                     initialCommand={initialCommand}
                     shellScript={setupScript ?? runScript}
                     env={setupScript || runScript ? setupEnv() : undefined}

@@ -36,11 +36,11 @@ internal class DemoSession : PhoneClient {
         chats["demo-review"] = MutableStateFlow(chat("Review the sample welcome screen and answer the requests below.").copy(
             requests = listOf(
                 ChatRequest("demo-approval", "approval", "Run the sample tests?", "Run tests",
-                    "Offline simulation: no commands will run.", emptyList(), false, true, "apply only to this demo session"),
+                    "Offline simulation: no commands will run.", emptyList(), false, true, "apply only to this demo session", emptyList()),
                 ChatRequest("demo-question", "question", "Choose a welcome message", null, null,
                     listOf(ChatQuestion("greeting", "Which greeting should the sample use?", false, false,
                         listOf(ChatOption("Welcome", "A short greeting"), ChatOption("Hello", "A friendly greeting")))),
-                    false, false, null),
+                    false, false, null, emptyList()),
             ),
         ))
         chats["demo-working"] = MutableStateFlow(chat("Simulated agent is working. Tap Stop to interrupt, then send another message.").copy(status = "working"))

@@ -1,10 +1,15 @@
 import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktree-includes';
 import { sanitizeRunCommands } from '../lib/run-commands';
+import { restoreSchedules } from '../lib/schedules';
+import { restoreProjectChatSettings } from '../lib/project-chat';
+import { restoreProjectChatModels } from '../lib/project-chat-models';
+import { restoreProjectChatOutbox, restoreStagedReports } from '../lib/project-chat-outbox';
 import { isPortBase } from '../lib/task-ports';
+import { isClaudeSessionId } from '../lib/claude-session-url';
 import { parseCompletionRecord } from '../../electron/shared/completion-report';
 import { parseCloseSuggestion } from '../../electron/shared/close-suggestion';
 import { persistedCheckSuite, restoredCheckSuite } from '../lib/check-suite-storage';
-import { appFactCard, defaultCards } from '../lib/app-facts';
+import { appFactCard, defaultCards, linksCard } from '../lib/app-facts';
 import { CARD_LIMITS, persistCardDefinitions, restoreCardDefinitions } from '../lib/cards';
 import { restoreTaskAgentPlan } from '../lib/task-plan';
 import { restoredQueuedPrompt, restorePlanHandoff } from '../lib/plan-handoff';
@@ -38,6 +43,7 @@ import { store, setStore } from './core';
 import { startRemoteAccess } from './remote';
 import { effectiveAgentId } from './agent-select';
 import {
+  delegationPolicy,
   randomPastelColor,
   sortProjects,
   syncProjectAgentEnv,
@@ -56,7 +62,11 @@ import { isFeatureHintId } from '../lib/feature-hints';
 import { isShellLayoutMode } from '../lib/shellLayout';
 import { normalizeReasoningProfile } from '../investigation/profiles';
 import { restoreReasoningWorkspaces } from '../investigation/editing';
-import { isValidSpId } from '../../electron/shared/super-productivity';
+import {
+  isValidSpId,
+  SP_FOCUS_SETTLE_MS,
+  SP_MIN_FOCUS_CHOICES_MS,
+} from '../../electron/shared/super-productivity';
 import { parseAgentTourPayload } from '../../electron/shared/agent-tour';
 import {
   DEFAULT_BRIEF_MODEL,
@@ -108,6 +118,7 @@ import type {
 } from './types';
 import type { AgentDef } from '../ipc/types';
 import { inferDockerSource } from '../lib/docker';
+import { dockerSubTaskFields } from './docker-task';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
 import { defaultPresetForTone, isLookPreset } from '../lib/look';
 import { validateCustomTheme, parseThemeCss, themeToCss } from '../lib/custom-theme';
@@ -475,8 +486,10 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     dockerMode: task.dockerMode,
     dockerSource: task.dockerSource,
     dockerImage: task.dockerImage,
+    dockerSubTask: task.dockerSubTask,
     githubUrl: task.githubUrl,
     prUrl: task.prUrl,
+    cloudSessionId: task.cloudSessionId,
     superProductivity: task.superProductivity,
     savedInitialPrompt: task.savedInitialPrompt,
     savedSelectedAgentIndex: task.savedSelectedAgentIndex,
@@ -502,6 +515,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     ...(collapsed ? { collapsed: true } : {}),
     delegationParent: task.delegationParent,
     delegationPaused: task.delegationPaused,
+    coordinatorMessagesHeld: task.coordinatorMessagesHeld,
     integrationPolicy: task.integrationPolicy,
     coordinatorMode: task.coordinatorMode,
     autoMergeChildren: task.autoMergeChildren,
@@ -509,8 +523,12 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     propagateSkipPermissions: task.propagateSkipPermissions,
     maxConcurrentTasks: task.maxConcurrentTasks,
     coordinatedBy: task.coordinatedBy,
+    createdByTaskId: task.createdByTaskId,
+    handedToTaskId: task.handedToTaskId,
+    scheduleId: task.scheduleId,
     controlledBy: task.controlledBy,
     mcpConfigPath: task.mcpConfigPath,
+    preambleFileExistedBefore: task.preambleFileExistedBefore,
     completion: task.completion,
     reviewRevision: task.reviewRevision,
     signalDoneReceived: task.signalDoneReceived,
@@ -604,6 +622,8 @@ export async function saveState(): Promise<void> {
     showCards: store.showCards ? undefined : false,
     cards: persistCardDefinitions(store.cardDefinitions),
     cardsOfferPending: store.cardsOfferPending || undefined,
+    // Restore adds the Links card when this is missing, so every save after it says it was.
+    linksCardAdded: true,
     reviewGuidance: store.reviewGuidance.trim() || undefined,
     showSidebarTips: store.showSidebarTips,
     showSidebarProgress: store.showSidebarProgress,
@@ -615,6 +635,7 @@ export async function saveState(): Promise<void> {
     dockerImage: store.dockerImage !== 'parallel-code-agent:latest' ? store.dockerImage : undefined,
     askCodeProvider: store.askCodeProvider !== 'claude' ? store.askCodeProvider : undefined,
     askCodeModel:
+      store.askCodeProvider === 'minimax' ||
       store.askCodeModel !== defaultAskCodeModel(store.askCodeProvider)
         ? store.askCodeModel
         : undefined,
@@ -628,6 +649,10 @@ export async function saveState(): Promise<void> {
     featureHintsEnabled: store.featureHintsEnabled,
     seenFeatureHints: store.seenFeatureHints.length > 0 ? [...store.seenFeatureHints] : undefined,
     superProductivityGroupTasks: store.superProductivityGroupTasks || undefined,
+    superProductivityMinFocusMs:
+      store.superProductivityMinFocusMs !== SP_FOCUS_SETTLE_MS
+        ? store.superProductivityMinFocusMs
+        : undefined,
     taskIdeas:
       store.taskIdeas.length > 0 ? store.taskIdeas.map((idea) => ({ ...idea })) : undefined,
     lastIdeaProjectId: store.lastIdeaProjectId ?? undefined,
@@ -649,6 +674,7 @@ export async function saveState(): Promise<void> {
         ? store.maxIndependentTasksPerCreator
         : undefined,
     shareDockerAgentAuth: store.shareDockerAgentAuth || undefined,
+    consultEnabled: store.consultEnabled || undefined,
     activeCustomThemeId: store.activeCustomThemeId ?? undefined,
     appearanceMode: store.appearanceMode !== 'dark' ? store.appearanceMode : undefined,
     lightThemePreset: store.lightThemePreset,
@@ -664,6 +690,7 @@ export async function saveState(): Promise<void> {
     coordinatorControlHintDismissed: store.coordinatorControlHintDismissed || undefined,
     preferUiMode: store.preferUiMode || undefined,
     disableClaudeUiMode: store.disableClaudeUiMode || undefined,
+    showChatToolCalls: store.showChatToolCalls || undefined,
     defaultSkipPermissions: store.defaultSkipPermissions || undefined,
     defaultPropagateSkipPermissions: store.defaultPropagateSkipPermissions || undefined,
     // Default on: only an explicit opt-out is stored.
@@ -841,6 +868,7 @@ interface LegacyPersistedState {
   showCards?: unknown;
   cards?: unknown;
   cardsOfferPending?: unknown;
+  linksCardAdded?: unknown;
   reviewGuidance?: unknown;
   showSidebarTips?: unknown;
   showSidebarProgress?: unknown;
@@ -860,6 +888,7 @@ interface LegacyPersistedState {
   keybindingMigrationDismissed?: unknown;
   featureHintsEnabled?: unknown;
   superProductivityGroupTasks?: unknown;
+  superProductivityMinFocusMs?: unknown;
   seenFeatureHints?: unknown;
   taskIdeas?: unknown;
   lastIdeaProjectId?: unknown;
@@ -872,6 +901,7 @@ interface LegacyPersistedState {
   coordinatorNotificationDelayMs?: unknown;
   maxIndependentTasksPerCreator?: unknown;
   shareDockerAgentAuth?: unknown;
+  consultEnabled?: unknown;
   customThemes?: unknown;
   activeCustomThemeId?: unknown;
   appearanceMode?: unknown;
@@ -889,6 +919,7 @@ interface LegacyPersistedState {
   coordinatorControlHintDismissed?: unknown;
   preferUiMode?: unknown;
   disableClaudeUiMode?: unknown;
+  showChatToolCalls?: unknown;
   defaultSkipPermissions?: unknown;
   defaultPropagateSkipPermissions?: unknown;
   canvasOwnershipBadges?: unknown;
@@ -903,6 +934,11 @@ function revealingDraft<T extends { promptDraft?: string }>(
   restored: T,
 ): T & { promptInputRevealed?: true } {
   return restored.promptDraft?.trim() ? { ...restored, promptInputRevealed: true } : restored;
+}
+
+/** An id saved with a task that the main process checks again: kept only when well formed. */
+function restoredTaskRef(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : undefined;
 }
 
 export async function loadState(): Promise<void> {
@@ -956,7 +992,16 @@ export async function loadState(): Promise<void> {
     }
     p.tasksCollapsed = typeof p.tasksCollapsed === 'boolean' ? p.tasksCollapsed : undefined;
     p.quickEditSource = typeof p.quickEditSource === 'string' ? p.quickEditSource : undefined;
+    p.quickEditTransient = p.quickEditTransient === true ? true : undefined;
     p.evidenceChecks = parseProjectChecks(p.evidenceChecks);
+    p.schedules = restoreSchedules(p.schedules);
+    p.projectChat = restoreProjectChatSettings(p.projectChat);
+    p.projectChatModels = restoreProjectChatModels(p.projectChatModels);
+    p.projectChatOutbox = restoreProjectChatOutbox(p.projectChatOutbox);
+    p.projectChatReports = restoreStagedReports(p.projectChatReports);
+    // A task closed since is skipped when shown; see projectThreadId.
+    p.projectChatThreadTaskId =
+      typeof p.projectChatThreadTaskId === 'string' ? p.projectChatThreadTaskId : undefined;
     p.agentEnv = sanitizeEnvVars(p.agentEnv);
     p.worktreeSetupScript = sanitizeWorktreeScript(p.worktreeSetupScript);
     p.worktreeTeardownScript = sanitizeWorktreeScript(p.worktreeTeardownScript);
@@ -1030,11 +1075,7 @@ export async function loadState(): Promise<void> {
   for (const project of projects) {
     await delegationRequest({
       action: 'projectPolicy',
-      policy: {
-        projectId: project.id,
-        projectName: project.name,
-        allowPeerAccess: project.allowPeerAccess === true,
-      },
+      policy: delegationPolicy(project),
     }).catch((error: unknown) => console.warn('Could not restore project permissions:', error));
     // Before store insertion too: terminals spawn as soon as their tasks mount.
     await syncProjectAgentEnv(project.id, project.agentEnv);
@@ -1044,13 +1085,26 @@ export async function loadState(): Promise<void> {
   for (const task of Object.values(raw.tasks)) {
     const legacy = task as PersistedTask & { directMode?: boolean };
     task.gitIsolation = legacy.gitIsolation ?? (legacy.directMode ? 'direct' : 'worktree');
-    if (!task.coordinatedBy || raw.tasks[task.coordinatedBy]) continue;
+    if (!task.coordinatedBy) continue;
+    const coordinator = raw.tasks[task.coordinatedBy];
+    if (coordinator) {
+      // Saved before sub-tasks carried their coordinator's container settings.
+      if (task.dockerMode !== true) Object.assign(task, dockerSubTaskFields(coordinator));
+      continue;
+    }
     detachedRestores.push(task.name);
     task.coordinatedBy = undefined;
     task.controlledBy = undefined;
     task.mcpConfigPath = undefined;
     task.integrationPolicy = undefined;
     task.delegationPaused = true;
+  }
+  // Cleaned before registering, as the store restore does: the main process
+  // refuses a malformed creator outright, which would cost the task its tools.
+  for (const task of Object.values(raw.tasks)) {
+    task.createdByTaskId = restoredTaskRef(task.createdByTaskId);
+    task.handedToTaskId = restoredTaskRef(task.handedToTaskId);
+    task.scheduleId = restoredTaskRef(task.scheduleId);
   }
   const authorityErrors = new Map<string, string>();
   const authorityTasks = Object.values(raw.tasks).sort(
@@ -1178,6 +1232,17 @@ export async function loadState(): Promise<void> {
         s.cardDefinitions.length < CARD_LIMITS.cards
       )
         s.cardDefinitions.push(appFactCard('plan', true));
+      // The Links card came later: every install gets it once, on, hidden until it has links.
+      if (
+        raw.linksCardAdded !== true &&
+        // A user's own card named Links holds the id; adding a second would overwrite its values.
+        !s.cardDefinitions.some(
+          (card) =>
+            card.id === 'links' || (card.source.kind === 'app' && card.source.fact === 'links'),
+        ) &&
+        s.cardDefinitions.length < CARD_LIMITS.cards
+      )
+        s.cardDefinitions.push(linksCard());
       // Its predecessor confidencePrompt was an instruction to the task's agent, so it is not carried over.
       s.reviewGuidance =
         typeof raw.reviewGuidance === 'string' ? raw.reviewGuidance.slice(0, 4_000) : '';
@@ -1225,6 +1290,7 @@ export async function loadState(): Promise<void> {
       );
 
       s.shareDockerAgentAuth = raw.shareDockerAgentAuth === true;
+      s.consultEnabled = raw.consultEnabled === true;
 
       if (typeof raw.activeCustomThemeId === 'string') {
         s.activeCustomThemeId = raw.activeCustomThemeId;
@@ -1281,6 +1347,7 @@ export async function loadState(): Promise<void> {
 
       s.preferUiMode = raw.preferUiMode === true;
       s.disableClaudeUiMode = raw.disableClaudeUiMode === true;
+      s.showChatToolCalls = raw.showChatToolCalls === true;
       s.defaultSkipPermissions = raw.defaultSkipPermissions === true;
       s.defaultPropagateSkipPermissions = raw.defaultPropagateSkipPermissions === true;
       s.canvasOwnershipBadges = raw.canvasOwnershipBadges !== false;
@@ -1301,9 +1368,12 @@ export async function loadState(): Promise<void> {
           ? raw.askCodeProvider
           : 'claude';
       s.askCodeProvider = provider;
-      s.askCodeModel = isAskCodeModel(provider, raw.askCodeModel)
-        ? raw.askCodeModel
-        : defaultAskCodeModel(provider);
+      const savedModel = raw.askCodeModel;
+      s.askCodeModel = isAskCodeModel(provider, savedModel)
+        ? savedModel
+        : provider === 'minimax'
+          ? 'MiniMax-M2.7' // Older saves omitted the previous default; do not switch it silently.
+          : defaultAskCodeModel(provider);
       s.askCodeEffort = loadAskCodeEffort(raw.askCodeEffort);
 
       // Restore custom agents
@@ -1337,6 +1407,11 @@ export async function loadState(): Promise<void> {
         ? raw.seenFeatureHints.filter(isFeatureHintId)
         : [];
       s.superProductivityGroupTasks = raw.superProductivityGroupTasks === true;
+      const rawMinFocus = raw.superProductivityMinFocusMs;
+      s.superProductivityMinFocusMs =
+        typeof rawMinFocus === 'number' && SP_MIN_FOCUS_CHOICES_MS.includes(rawMinFocus)
+          ? rawMinFocus
+          : SP_FOCUS_SETTLE_MS;
       s.taskIdeas = restoreTaskIdeas(raw.taskIdeas);
       s.lastIdeaProjectId =
         typeof raw.lastIdeaProjectId === 'string' ? raw.lastIdeaProjectId : null;
@@ -1423,8 +1498,10 @@ export async function loadState(): Promise<void> {
                 inferDockerSource(typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined))
               : undefined,
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
+          dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
           prUrl: pt.prUrl,
+          cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
           savedInitialPrompt: pt.savedInitialPrompt,
           savedSelectedAgentIndex: validAgentIndex(pt.savedSelectedAgentIndex),
@@ -1440,6 +1517,7 @@ export async function loadState(): Promise<void> {
           branchOfferDismissed: validBranch(pt.branchOfferDismissed),
           delegationParent: pt.delegationParent === true,
           delegationPaused: pt.delegationPaused === true,
+          coordinatorMessagesHeld: pt.coordinatorMessagesHeld === true,
           integrationPolicy:
             pt.integrationPolicy === 'review'
               ? 'review'
@@ -1452,6 +1530,9 @@ export async function loadState(): Promise<void> {
           propagateSkipPermissions: pt.propagateSkipPermissions,
           maxConcurrentTasks: restoredMaxConcurrentTasks(pt.maxConcurrentTasks),
           coordinatedBy: pt.coordinatedBy,
+          createdByTaskId: restoredTaskRef(pt.createdByTaskId),
+          handedToTaskId: restoredTaskRef(pt.handedToTaskId),
+          scheduleId: restoredTaskRef(pt.scheduleId),
           controlledBy:
             pt.controlledBy ?? (pt.coordinatorMode || pt.coordinatedBy ? 'coordinator' : undefined),
           // Defer TerminalView spawn until StartMCPServer/hydrateTask complete —
@@ -1459,6 +1540,8 @@ export async function loadState(): Promise<void> {
           mcpStartupStatus:
             pt.coordinatorMode || pt.coordinatedBy ? ('pending' as const) : undefined,
           mcpConfigPath: pt.mcpConfigPath,
+          // Without it, cleanup deletes an instruction file that was empty before the rules went in.
+          preambleFileExistedBefore: pt.preambleFileExistedBefore === true || undefined,
           completion: parseCompletionRecord(pt.completion),
           reviewRevision:
             Number.isSafeInteger(pt.reviewRevision) && (pt.reviewRevision ?? -1) >= 0
@@ -1589,8 +1672,10 @@ export async function loadState(): Promise<void> {
                 inferDockerSource(typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined))
               : undefined,
           dockerImage: typeof pt.dockerImage === 'string' ? pt.dockerImage : undefined,
+          dockerSubTask: pt.dockerMode === true && pt.dockerSubTask === true ? true : undefined,
           githubUrl: pt.githubUrl,
           prUrl: pt.prUrl,
+          cloudSessionId: isClaudeSessionId(pt.cloudSessionId) ? pt.cloudSessionId : undefined,
           superProductivity: restoreSuperProductivityLink(pt.superProductivity),
           savedInitialPrompt: pt.savedInitialPrompt,
           savedSelectedAgentIndex: validAgentIndex(pt.savedSelectedAgentIndex),
@@ -1607,6 +1692,9 @@ export async function loadState(): Promise<void> {
           branchOfferDismissed: validBranch(pt.branchOfferDismissed),
           collapsed: true,
           snoozedUntil: restoredSnoozedUntil(pt.snoozedUntil),
+          // A collapsed task keeps its PR: babysitting picks up where it left off.
+          prBabysit: restoredPrBabysit(pt.prBabysit),
+          autoBabysatPrs: restoredStringList(pt.autoBabysatPrs),
           savedAgentSessionIds: Array.isArray(pt.savedAgentSessionIds)
             ? agentDefs.map((_, index) => {
                 const id = pt.savedAgentSessionIds?.[index];
@@ -1618,6 +1706,7 @@ export async function loadState(): Promise<void> {
           savedAgentDefs: agentDefs.length > 0 ? agentDefs : undefined,
           delegationParent: pt.delegationParent === true,
           delegationPaused: pt.delegationPaused === true,
+          coordinatorMessagesHeld: pt.coordinatorMessagesHeld === true,
           integrationPolicy:
             pt.integrationPolicy === 'review'
               ? 'review'
@@ -1630,11 +1719,16 @@ export async function loadState(): Promise<void> {
           propagateSkipPermissions: pt.propagateSkipPermissions,
           maxConcurrentTasks: restoredMaxConcurrentTasks(pt.maxConcurrentTasks),
           coordinatedBy: pt.coordinatedBy,
+          createdByTaskId: restoredTaskRef(pt.createdByTaskId),
+          handedToTaskId: restoredTaskRef(pt.handedToTaskId),
+          scheduleId: restoredTaskRef(pt.scheduleId),
           controlledBy:
             pt.controlledBy ?? (pt.coordinatorMode || pt.coordinatedBy ? 'coordinator' : undefined),
           mcpStartupStatus:
             pt.coordinatorMode || pt.coordinatedBy ? ('pending' as const) : undefined,
           mcpConfigPath: pt.mcpConfigPath,
+          // Without it, cleanup deletes an instruction file that was empty before the rules went in.
+          preambleFileExistedBefore: pt.preambleFileExistedBefore === true || undefined,
           completion: parseCompletionRecord(pt.completion),
           reviewRevision:
             Number.isSafeInteger(pt.reviewRevision) && (pt.reviewRevision ?? -1) >= 0

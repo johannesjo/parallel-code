@@ -52,12 +52,14 @@ const mocks = vi.hoisted(() => {
   const mockGetActiveAgentIds = vi.fn();
   const mockGetAgentMeta = vi.fn();
   const mockGetAgentInputBlocker = vi.fn();
+  const mockGetAgentContainerName = vi.fn();
   const mockGetChangedFiles = vi.fn();
   const mockGetAllFileDiffs = vi.fn();
   const mockGetDiffBaseSha = vi.fn();
   const mockGitMergeTask = vi.fn();
   const mockRebaseTask = vi.fn();
   const mockCreateBackendTask = vi.fn();
+  const mockMemoryForFirstPrompt = vi.fn(async (): Promise<string> => '');
   const mockDeleteBackendTask = vi.fn();
   const mockFsLstat = vi.fn();
   const mockVerifyStart = vi.fn();
@@ -93,6 +95,7 @@ const mocks = vi.hoisted(() => {
     mockGetActiveAgentIds,
     mockGetAgentMeta,
     mockGetAgentInputBlocker,
+    mockGetAgentContainerName,
     mockGetChangedFiles,
     mockGetAllFileDiffs,
     mockGetDiffBaseSha,
@@ -100,6 +103,7 @@ const mocks = vi.hoisted(() => {
     mockRebaseTask,
     mockCreateBackendTask,
     mockDeleteBackendTask,
+    mockMemoryForFirstPrompt,
     mockVerifyStart,
     mockVerifyCancel,
   };
@@ -212,6 +216,7 @@ vi.mock('../ipc/pty.js', () => ({
   getActiveAgentIds: mocks.mockGetActiveAgentIds,
   getAgentMeta: mocks.mockGetAgentMeta,
   getAgentInputBlocker: mocks.mockGetAgentInputBlocker,
+  getAgentContainerName: mocks.mockGetAgentContainerName,
   onPtyEvent: mocks.mockOnPtyEvent,
 }));
 
@@ -238,6 +243,11 @@ vi.mock('../ipc/git-start-point.js', () => ({
 vi.mock('../ipc/tasks.js', () => ({
   createTask: mocks.mockCreateBackendTask,
   deleteTask: mocks.mockDeleteBackendTask,
+}));
+
+// Reads project memory from user data and runs git; sub-tasks get none unless a test says so.
+vi.mock('../projects/memory-service.js', () => ({
+  memoryForFirstPrompt: mocks.mockMemoryForFirstPrompt,
 }));
 
 vi.mock('../ipc/verify.js', () => ({
@@ -269,6 +279,8 @@ vi.mock('../ipc/channels.js', () => ({
 }));
 
 vi.mock('../log.js', () => ({
+  // The shared git runner traces each command.
+  debug: vi.fn(),
   info: mocks.mockLogInfo,
   warn: mocks.mockLogWarn,
 }));
@@ -303,6 +315,7 @@ export const {
   mockGetActiveAgentIds,
   mockGetAgentMeta,
   mockGetAgentInputBlocker,
+  mockGetAgentContainerName,
   mockGetChangedFiles,
   mockGetAllFileDiffs,
   mockGetDiffBaseSha,
@@ -310,6 +323,7 @@ export const {
   mockRebaseTask,
   mockCreateBackendTask,
   mockDeleteBackendTask,
+  mockMemoryForFirstPrompt,
   mockVerifyStart,
   mockVerifyCancel,
 } = mocks;
@@ -384,6 +398,7 @@ export function resetCoordinatorMocks(): void {
   mockGetActiveAgentIds.mockReset().mockReturnValue([]);
   mockGetAgentMeta.mockReset().mockReturnValue(null);
   mockGetAgentInputBlocker.mockReset().mockReturnValue(null);
+  mockGetAgentContainerName.mockReset().mockReturnValue(null);
   mockGetAgentScrollback.mockReset();
   mockGetAgentScrollback.mockReturnValue(null);
   mockGetAgentPromptSnapshot.mockReset().mockReturnValue(null);
@@ -403,6 +418,7 @@ export function resetCoordinatorMocks(): void {
   mockCreateBackendTask.mockResolvedValue(defaultBackendTask());
   mockDeleteBackendTask.mockReset();
   mockDeleteBackendTask.mockResolvedValue(undefined);
+  mockMemoryForFirstPrompt.mockReset();
 }
 
 export async function setupCoordinatorHarness(options: CoordinatorHarnessOptions = {}) {

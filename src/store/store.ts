@@ -19,6 +19,7 @@ export {
   PROJECT_COLORS,
 } from './projects';
 export { removeProjectWithTasks } from './project-cleanup';
+export { dockerImageOf, dockerMountsWorktreeParent, runsInDocker } from './docker-task';
 export { setAutoBabysit } from './pr-auto-babysit';
 export {
   loadAgents,
@@ -201,6 +202,7 @@ export {
   setDockerImage,
   setDockerAvailable,
   setShareDockerAgentAuth,
+  setConsultEnabled,
   setAskCodeProvider,
   setAskCodeModel,
   setAskCodeEffort,
@@ -208,6 +210,7 @@ export {
   setWindowState,
   setPreferUiMode,
   setDisableClaudeUiMode,
+  setShowChatToolCalls,
   setDefaultSkipPermissions,
   setCanvasOwnershipBadges,
   setFinishReview,
@@ -323,6 +326,7 @@ export {
   listSpProjects,
   setProjectSpMapping,
   setSpGroupTasks,
+  setSpMinFocusMs,
   trackTaskInSp,
   dismissSpBanner,
   armSpCompletion,
@@ -334,7 +338,16 @@ export {
   remoteControlBlocker,
   remoteControlStarted,
   runRemoteControl,
+  bringBackCloudSession,
+  bringBackCloudSessionId,
   cloudHandoffCommand,
+  type CloudHandoffFacts,
+  cloudHandoffPrompt,
+  cloudHandoffPromptFor,
+  commitForCloudHandoff,
+  commitsByDefault,
+  loadCloudHandoffFacts,
+  NewFilesSinceShownError,
   startCloudSession,
 } from './claude-cloud';
 export { answerCardChange, waitingCardChanges } from './card-config';
@@ -355,3 +368,4 @@ export { allProjectChecks, draftCard } from './card-layout';
 export { cardTaskState, refreshBranchFacts } from './app-facts';
 export { cardCheck, getCheckCardRun, runCheckCard, runFinishCheckCards } from './card-checks';
 export { getModelCardRun, runFinishCards, runModelCard, updateModelCards } from './card-models';
+export { removeCardItem } from './card-values';

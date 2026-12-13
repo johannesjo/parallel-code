@@ -13,6 +13,8 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import { ClaudeChat } from './claude.js';
 import type { ChatStartOptions } from './types.js';
+import type { ChatItem } from '../shared/agent-chat-types.js';
+import { claudeProjectSlug } from '../sessions/transcripts.js';
 
 /** The ask the CLI sends, typed, so a fixture cannot drift from what it really sends. */
 type AskOptions = Parameters<NonNullable<Options['canUseTool']>>[2];
@@ -87,6 +89,9 @@ function harness(
     ]),
     applyFlagSettings: vi.fn(async () => {}),
     setPermissionMode: vi.fn(async () => {}),
+    askSideQuestion: vi.fn(
+      async (): Promise<{ response: string; synthetic: boolean } | null> => null,
+    ),
     interrupt: vi.fn(async () => {}),
     close: vi.fn(() => output.end()),
   };
@@ -257,6 +262,20 @@ describe('Claude chat adapter', () => {
     });
   });
 
+  it('passes the pane flags such as --chrome and notes the ones it left out', async () => {
+    const h = harness([], undefined, {
+      mcpArgs: ['--mcp-config', '/tmp/canvas.json'],
+      extraArgs: ['--chrome', '--mcp-config', '/tmp/other.json', '-c'],
+    });
+    await h.chat.start();
+    expect(h.options().extraArgs).toEqual({
+      chrome: null,
+      'replay-user-messages': null,
+      'mcp-config': '/tmp/canvas.json',
+    });
+    expect(h.chat.state.flagsNote).toContain('--mcp-config /tmp/other.json, -c');
+  });
+
   it('preserves edit arguments after the result arrives', async () => {
     const h = harness();
     await h.chat.start();
@@ -358,6 +377,77 @@ describe('Claude chat adapter', () => {
     expect(edit).toMatchObject({ text: 'String not found', activity: { status: 'failed' } });
   });
 
+  it('notes the last PR link a finished reply or command printed, not a call, a read or a stream', async () => {
+    const created = 'https://github.com/acme/app/pull/42';
+    const cited = 'https://github.com/acme/app/pull/7';
+    const h = harness();
+    await h.chat.start();
+    await h.emit({
+      type: 'assistant',
+      message: {
+        id: 'call',
+        content: [
+          { type: 'tool_use', id: 'run', name: 'Bash', input: { command: `gh pr view ${cited}` } },
+        ],
+      },
+    });
+    expect(h.chat.state.printedPrUrl).toBeUndefined();
+    await h.emit({
+      type: 'user',
+      uuid: 'result',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'run', content: `${created}\n` }] },
+    });
+    expect(h.chat.state.printedPrUrl).toBe(created);
+    await h.emit({
+      type: 'assistant',
+      message: {
+        id: 'read',
+        content: [
+          { type: 'tool_use', id: 'log', name: 'Read', input: { file_path: 'CHANGELOG.md' } },
+        ],
+      },
+    });
+    await h.emit({
+      type: 'user',
+      uuid: 'read-result',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'log', content: `- ${cited}` }] },
+    });
+    expect(h.chat.state.printedPrUrl).toBe(created);
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'reply' } },
+    });
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: cited } },
+    });
+    expect(h.chat.state.printedPrUrl).toBe(created);
+    await h.emit({
+      type: 'assistant',
+      uuid: 'reply-uuid',
+      message: { id: 'reply', content: [{ type: 'text', text: `Opened [PR 7](${cited}).` }] },
+    });
+    expect(h.chat.state.printedPrUrl).toBe(cited);
+  });
+
+  it("starts with the model and level the launch names, such as Project chat's front desk", async () => {
+    const h = harness([], undefined, { model: 'sonnet', effort: 'low' });
+    await h.chat.start();
+    expect(h.options()).toMatchObject({ model: 'sonnet', effort: 'low' });
+  });
+
+  it('adds the short, decision-first writing style for Project chat only', async () => {
+    const project = harness([], undefined, { taskId: 'kanban-agent-p1' });
+    await project.chat.start();
+    expect(project.options().systemPrompt).toMatchObject({
+      preset: 'claude_code',
+      append: expect.stringContaining('one to three short sentences'),
+    });
+    const task = harness([], undefined, { taskId: 'task-1' });
+    await task.chat.start();
+    expect(task.options().systemPrompt).not.toHaveProperty('append');
+  });
+
   it('starts an explicit local session, preserves normal settings, and loads model capabilities', async () => {
     const h = harness();
     await h.chat.start();
@@ -372,6 +462,9 @@ describe('Claude chat adapter', () => {
     expect(h.options().permissionMode).toBe('auto');
     expect(h.options().allowDangerouslySkipPermissions).toBeUndefined();
     expect(h.options().sessionId).toBe(h.chat.state.threadId);
+    // Without a launch choice the CLI's own model and level apply.
+    expect(h.options()).not.toHaveProperty('model');
+    expect(h.options()).not.toHaveProperty('effort');
     expect(h.chat.state.models?.[0]).toMatchObject({
       model: 'claude-fixture',
       supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
@@ -493,11 +586,186 @@ describe('Claude chat adapter', () => {
     });
     await h.emit(input);
     await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    // Items now carry their times; the timing itself has a test of its own.
     expect(h.chat.state.items).toEqual([
-      { id: input.uuid, kind: 'user', text: 'Fix tests' },
-      { id: 'reply:0', kind: 'assistant', text: 'Hello world' },
+      { id: input.uuid, kind: 'user', text: 'Fix tests', at: expect.any(Number) },
+      {
+        id: 'reply:0',
+        kind: 'assistant',
+        text: 'Hello world',
+        at: expect.any(Number),
+        tookMs: expect.any(Number),
+      },
     ]);
     expect(h.chat.state.status).toBe('ready');
+  });
+
+  it('keeps a reply cut off mid-stream once, without reporting an error', async () => {
+    const h = harness();
+    await h.chat.start();
+    const input = await h.send();
+    await h.emit(input);
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'cut' } },
+    });
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hel' } },
+    });
+    // Once its retries run out, the CLI (2.1.341) keeps the streamed text as an assistant
+    // message marked aborted, under the streamed id with a `msg_cut_` prefix; it
+    // completes the streamed item rather than adding one.
+    await h.emit({
+      type: 'assistant',
+      uuid: 'cut-uuid',
+      aborted: true,
+      message: { id: 'msg_cut_cut', stop_reason: null, content: [{ type: 'text', text: 'Hel' }] },
+    });
+    await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    expect(h.chat.state.items).toEqual([
+      { id: input.uuid, kind: 'user', text: 'Fix tests', at: expect.any(Number) },
+      {
+        id: 'cut:0',
+        kind: 'assistant',
+        text: 'Hel',
+        at: expect.any(Number),
+        tookMs: expect.any(Number),
+      },
+    ]);
+    expect(h.chat.state.error).toBeUndefined();
+    expect(h.chat.state.status).toBe('ready');
+  });
+
+  it('removes the messages a reply supersedes, including streamed text and tool results', async () => {
+    const h = harness();
+    await h.chat.start();
+    const input = await h.send();
+    await h.emit(input);
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'dropped' } },
+    });
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Let' } },
+    });
+    await h.emit({
+      type: 'assistant',
+      uuid: 'dropped-text',
+      message: { id: 'dropped', content: [{ type: 'text', text: 'Let me look' }] },
+    });
+    await h.emit({
+      type: 'assistant',
+      uuid: 'dropped-tool',
+      message: {
+        id: 'dropped',
+        content: [{ type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'ls' } }],
+      },
+    });
+    await h.emit({
+      type: 'user',
+      uuid: 'dropped-result',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'tool', content: 'README.md' }] },
+    });
+    await h.emit({
+      type: 'assistant',
+      uuid: 'replacement',
+      // An unknown uuid is a no-op.
+      supersedes: ['dropped-text', 'dropped-tool', 'dropped-result', 'never-seen'],
+      message: { id: 'retry', content: [{ type: 'text', text: 'Here is the fix' }] },
+    });
+    expect(h.chat.state.items.map(({ kind, text }) => ({ kind, text }))).toEqual([
+      { kind: 'user', text: 'Fix tests' },
+      { kind: 'assistant', text: 'Here is the fix' },
+    ]);
+    // The whole state, not a patch of changed items, so the view drops the removed ones.
+    expect(h.publish.mock.lastCall?.[0]).toBe(h.chat.state);
+  });
+
+  it('removes the thinking of a reply it supersedes', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.emit(await h.send());
+    await h.emit({
+      type: 'assistant',
+      uuid: 'dropped-thinking',
+      message: { id: 'dropped', content: [{ type: 'thinking', thinking: 'Refuse this' }] },
+    });
+    await h.emit({
+      type: 'assistant',
+      uuid: 'replacement',
+      supersedes: ['dropped-thinking'],
+      message: { id: 'retry', content: [{ type: 'text', text: 'Here is the fix' }] },
+    });
+    expect(h.chat.state.items.map(({ kind }) => kind)).toEqual(['user', 'assistant']);
+  });
+
+  it('removes superseded messages from a restored history', async () => {
+    // getSessionMessages (SDK 0.3.341) does not pass `supersedes` on yet; this covers
+    // replay for when it does.
+    const h = harness(
+      [
+        { type: 'user', uuid: 'prompt', message: { role: 'user', content: 'Fix tests' } },
+        {
+          type: 'assistant',
+          uuid: 'refused',
+          message: { id: 'first', content: [{ type: 'text', text: 'I will not' }] },
+        },
+        {
+          type: 'assistant',
+          uuid: 'refused-tool',
+          message: {
+            id: 'first',
+            content: [{ type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'ls' } }],
+          },
+        },
+        { type: 'user', uuid: 'refused-turn', message: { role: 'user', content: 'Go on' } },
+        {
+          type: 'assistant',
+          uuid: 'fallback',
+          supersedes: ['refused', 'refused-tool', 'refused-turn'],
+          message: { id: 'second', content: [{ type: 'text', text: 'Here is the fix' }] },
+        },
+      ].map((message) => ({
+        ...message,
+        session_id: 'saved',
+        parent_tool_use_id: null,
+        parent_agent_id: null,
+      })) as SessionMessage[],
+      'saved',
+    );
+    await h.chat.start();
+    expect(h.chat.state.items.map(({ kind, text }) => ({ kind, text }))).toEqual([
+      { kind: 'user', text: 'Fix tests' },
+      { kind: 'assistant', text: 'Here is the fix' },
+    ]);
+  });
+
+  it('sends only the streamed message while a reply streams, then the full state', async () => {
+    const h = harness();
+    const observed: unknown[] = [];
+    h.chat.observe((state) => observed.push(state));
+    await h.chat.start();
+    const input = await h.send();
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'reply' } },
+    });
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'Hi' } },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(h.publish.mock.lastCall?.[0]).toMatchObject({
+      patch: true,
+      items: [{ id: 'reply:0', kind: 'assistant', text: 'Hi' }],
+      itemIds: [input.uuid, 'reply:0'],
+    });
+    // The phone keeps receiving whole states.
+    expect(observed[observed.length - 1]).toBe(h.chat.state);
+    await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    expect(h.publish.mock.lastCall?.[0]).toBe(h.chat.state);
   });
 
   it('matches streamed text to a reply the CLI splits into one message per block', async () => {
@@ -536,7 +804,30 @@ describe('Claude chat adapter', () => {
       h.chat.state.items
         .filter((item) => item.kind !== 'assistant' || item.text.trim())
         .map((item) => (item.kind === 'assistant' ? item.text : item.kind)),
-    ).toEqual(['user', 'All tests pass.', 'tool', 'All done.', 'Earlier.', 'Later.']);
+    ).toEqual(['user', 'thinking', 'All tests pass.', 'tool', 'All done.', 'Earlier.', 'Later.']);
+  });
+
+  it('shows the thinking Claude shares, and none it keeps to itself', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.emit({
+      type: 'assistant',
+      uuid: 'm1',
+      message: {
+        id: 'reply',
+        content: [
+          { type: 'thinking', thinking: 'The offset is applied twice.', signature: 's' },
+          // Claude Code omits thinking text unless summaries are on; the block stays.
+          { type: 'thinking', thinking: '', signature: 's' },
+          { type: 'redacted_thinking', data: 'opaque' },
+          { type: 'text', text: 'Found it.' },
+        ],
+      },
+    });
+    expect(h.chat.state.items.map(({ kind, text }) => ({ kind, text }))).toEqual([
+      { kind: 'thinking', text: 'The offset is applied twice.' },
+      { kind: 'assistant', text: 'Found it.' },
+    ]);
   });
 
   it('keeps the words the user sent and cleans up only the turns it did not send', async () => {
@@ -555,12 +846,25 @@ describe('Claude chat adapter', () => {
           { type: 'text', text: '<system-reminder>Be careful.</system-reminder>' },
           {
             type: 'text',
-            text: '<task-notification><status>completed</status><summary>Build finished</summary></task-notification>',
+            text: '<task-notification><status>completed</status><summary>Agent "Review diagram tour diff" finished</summary></task-notification>',
           },
         ],
       },
     });
-    expect(h.chat.state.items[1].text).toBe('Build finished');
+    // Nobody typed the notification: it reads as background activity, not as the user.
+    expect(h.chat.state.items.slice(1)).toEqual([
+      {
+        id: 'injected:notification:0',
+        kind: 'tool',
+        text: 'Agent "Review diagram tour diff" finished',
+        at: expect.any(Number),
+        activity: {
+          type: 'tool',
+          label: 'Agent "Review diagram tour diff" finished',
+          status: 'completed',
+        },
+      },
+    ]);
   });
 
   it('shows a slash command and its output instead of the CLI envelope', async () => {
@@ -666,6 +970,43 @@ describe('Claude chat adapter', () => {
     await h.chat.start();
     await h.send();
     await expect(h.chat.runShell('ls')).rejects.toThrow('Wait for Claude to finish');
+  });
+
+  describe('side questions', () => {
+    it('answers beside the conversation while Claude is still working', async () => {
+      const h = harness();
+      h.controls.askSideQuestion.mockResolvedValue({ response: 'It is 42.', synthetic: false });
+      await h.chat.start();
+      await h.send();
+      const items = h.chat.state.items.length;
+      const earlier = [{ question: 'Which file?', response: 'app.ts' }];
+
+      await expect(h.chat.sideQuestion('What is x?', earlier)).resolves.toBe('It is 42.');
+
+      expect(h.controls.askSideQuestion).toHaveBeenCalledWith('What is x?', { history: earlier });
+      expect(h.chat.state.items).toHaveLength(items);
+      expect(h.chat.state.status).toBe('working');
+    });
+
+    it('reports a question Claude did not answer', async () => {
+      const h = harness();
+      await h.chat.start();
+      await expect(h.chat.sideQuestion('What is x?', [])).rejects.toThrow('no answer');
+    });
+
+    it('asks for an update when Claude Code predates side questions', async () => {
+      const h = harness();
+      h.controls.askSideQuestion.mockRejectedValue(
+        new Error('Unsupported control request subtype: side_question'),
+      );
+      await h.chat.start();
+      await expect(h.chat.sideQuestion('What is x?', [])).rejects.toThrow('Update Claude Code');
+    });
+
+    it('refuses before Claude is connected', async () => {
+      const h = harness();
+      await expect(h.chat.sideQuestion('What is x?', [])).rejects.toThrow('Reconnect Chat');
+    });
   });
 
   it("shows ! commands from the transcript, including the terminal's two-turn form", async () => {
@@ -795,6 +1136,205 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.items[1].text.match(/Test failed/g)).toHaveLength(1);
   });
 
+  it('shows what a running sub-agent is doing on the call that started it', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.emit({
+      type: 'assistant',
+      uuid: 'a',
+      message: {
+        content: [
+          {
+            type: 'tool_use',
+            id: 'task',
+            name: 'Agent',
+            input: { description: 'Find the auth flow', prompt: 'Look for login code' },
+          },
+        ],
+      },
+    });
+    const step = (uuid: string, call: { name: string; input: object }, parent = 'task') =>
+      h.emit({
+        type: 'assistant',
+        parent_tool_use_id: parent,
+        uuid,
+        message: {
+          id: uuid,
+          content: [
+            { type: 'text', text: 'Looking around' },
+            { type: 'tool_use', id: `${uuid}-call`, ...call },
+          ],
+        },
+      });
+    await step('s1', { name: 'Grep', input: { pattern: 'useAuth' } });
+    await step('s2', { name: 'Read', input: { file_path: 'src/auth.ts' } });
+    expect(h.chat.state.items.map((item) => item.kind)).toEqual(['user', 'tool']);
+    expect(h.chat.state.items[1].activity).toMatchObject({
+      label: 'Agent: Find the auth flow',
+      status: 'running',
+      progress: 'Read: src/auth.ts',
+    });
+    // A sub-agent's ask holds up the call that started it, which the transcript shows.
+    const ask = (toolUseID: string) =>
+      h
+        .options()
+        .canUseTool?.(
+          'Read',
+          { file_path: 'src/auth.ts' },
+          { signal: new AbortController().signal, requestId: toolUseID, toolUseID },
+        );
+    void ask('s2-call');
+    void ask('own-call');
+    expect(h.chat.state.requests.map((request) => request.callId)).toEqual(['task', 'own-call']);
+    h.chat.state.requests.forEach((request) => h.chat.respond(request.id, { decision: 'accept' }));
+    // A sub-agent the sub-agent started is hidden too, so its steps count toward the outer one.
+    await step('s3', { name: 'Agent', input: { description: 'Read the tests' } });
+    await step('n1', { name: 'Read', input: { file_path: 'test/auth.test.ts' } }, 's3-call');
+    void ask('n1-call');
+    expect(h.chat.state.items[1].activity?.progress).toBe('Read: test/auth.test.ts');
+    expect(h.chat.state.requests.map((request) => request.callId)).toEqual(['task']);
+    h.chat.state.requests.forEach((request) => h.chat.respond(request.id, { decision: 'accept' }));
+    await h.emit({
+      type: 'user',
+      uuid: 'result',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'task', content: 'Found it' }] },
+    });
+    // A late step from a finished sub-agent cannot set its call running again.
+    await step('s4', { name: 'Read', input: { file_path: 'src/late.ts' } });
+    expect(h.chat.state.items[1].activity).toMatchObject({
+      status: 'completed',
+      progress: 'Read: test/auth.test.ts',
+    });
+  });
+
+  it("shows the note a sub-agent's call was declined with, though the call stays hidden", async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.emit({
+      type: 'assistant',
+      uuid: 'a',
+      message: {
+        content: [{ type: 'tool_use', id: 'task', name: 'Agent', input: { description: 'Setup' } }],
+      },
+    });
+    const pending = h
+      .options()
+      .canUseTool?.(
+        'Bash',
+        { command: 'npm i' },
+        { signal: new AbortController().signal, requestId: 'request', toolUseID: 'sub-call' },
+      );
+    h.chat.respond(h.chat.state.requests[0].id, { decision: 'decline', note: 'Use pnpm' });
+    const denial = await pending;
+    await h.emit({
+      type: 'user',
+      parent_tool_use_id: 'task',
+      uuid: 'sub-result',
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'sub-call',
+            content: denial?.behavior === 'deny' ? denial.message : '',
+            is_error: true,
+          },
+        ],
+      },
+    });
+    expect(h.chat.state.items.map((item) => item.kind)).toEqual(['user', 'tool', 'user']);
+    expect(h.chat.state.items[2].text).toBe('Use pnpm');
+  });
+
+  it("declines with the user's note and shows it as their words, live and on resume", async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.emit({
+      type: 'assistant',
+      uuid: 'a',
+      message: {
+        content: [{ type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'npm i' } }],
+      },
+    });
+    const pending = h
+      .options()
+      .canUseTool?.(
+        'Bash',
+        { command: 'npm i' },
+        { signal: new AbortController().signal, requestId: 'request', toolUseID: 'tool' },
+      );
+    h.chat.respond(h.chat.state.requests[0].id, { decision: 'decline', note: 'Use pnpm' });
+    const denial = await pending;
+    // Claude Code's own wording, so Claude answers as it would in the terminal.
+    expect(denial).toEqual({
+      behavior: 'deny',
+      message: expect.stringMatching(/To tell you how to proceed, the user said:\nUse pnpm$/),
+      decisionClassification: 'user_reject',
+    });
+    const result = {
+      type: 'user',
+      uuid: 'result',
+      message: {
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'tool',
+            content: denial?.behavior === 'deny' ? denial.message : '',
+            is_error: true,
+          },
+        ],
+      },
+    };
+    await h.emit(result);
+    const shown = (items: ChatItem[]) =>
+      items.slice(-2).map((item) => [item.kind, item.text, item.activity?.status]);
+    expect(shown(h.chat.state.items)).toEqual([
+      ['tool', '', 'declined'],
+      ['user', 'Use pnpm', undefined],
+    ]);
+    const resumed = harness(
+      [
+        {
+          type: 'assistant',
+          uuid: 'a',
+          message: {
+            content: [{ type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'npm i' } }],
+          },
+        },
+        result,
+      ] as unknown as SessionMessage[],
+      'saved-session',
+    );
+    await resumed.chat.start();
+    expect(shown(resumed.chat.state.items)).toEqual(shown(h.chat.state.items));
+  });
+
+  it("refuses Project chat's code edits even when its permission mode allows them", async () => {
+    const run = async (taskId: string, file: string) => {
+      const h = harness([], undefined, { taskId });
+      await h.chat.start();
+      const [group] = h.options().hooks?.PreToolUse ?? [];
+      expect(group.matcher).toBe('Edit|Write|MultiEdit|NotebookEdit');
+      const input = {
+        hook_event_name: 'PreToolUse',
+        tool_name: 'Edit',
+        tool_input: { file_path: file },
+        tool_use_id: 'tool',
+        session_id: 's',
+        transcript_path: '/t',
+        cwd: '/worktree',
+      } as const;
+      return group.hooks[0](input, 'tool', { signal: new AbortController().signal });
+    };
+    expect(await run('kanban-agent-p1', '/worktree/src/a.ts')).toMatchObject({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny' },
+    });
+    expect(await run('kanban-agent-p1', '/worktree/KANBAN.md')).toEqual({});
+    expect(await run('task-1', '/worktree/src/a.ts')).toEqual({});
+  });
+
   it('waits for explicit approval, returns the exact input, and clears aborted requests', async () => {
     const h = harness();
     await h.chat.start();
@@ -809,13 +1349,13 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.requests).toHaveLength(1);
     expect(h.chat.state.requests[0].defaultToNo).toBe(false);
     const id = h.chat.state.requests[0].id;
-    h.chat.respond(id, 'accept');
+    h.chat.respond(id, { decision: 'accept' });
     await expect(pending).resolves.toEqual({
       behavior: 'allow',
       updatedInput: input,
       decisionClassification: 'user_temporary',
     });
-    expect(() => h.chat.respond(id, 'accept')).toThrow('no longer pending');
+    expect(() => h.chat.respond(id, { decision: 'accept' })).toThrow('no longer pending');
     const cancelled = h.options().canUseTool?.('Bash', input, {
       signal: signal.signal,
       requestId: 'request',
@@ -857,7 +1397,7 @@ describe('Claude chat adapter', () => {
     expect(request.alwaysAllowNote).toBe(
       'always allow Bash(npm test:*) in this checkout’s local settings',
     );
-    h.chat.respond(request.id, 'accept-always');
+    h.chat.respond(request.id, { decision: 'accept-always' });
     await expect(pending).resolves.toEqual({
       behavior: 'allow',
       updatedInput: { command: 'npm test' },
@@ -890,7 +1430,7 @@ describe('Claude chat adapter', () => {
     expect(request.text).toBe('Bash: npm test');
     expect(request).toMatchObject({ canAlwaysAllow: false, alwaysAllowNote: undefined });
     // Even an "always" from a stale card writes no rule the agent withheld.
-    h.chat.respond(request.id, 'accept-always');
+    h.chat.respond(request.id, { decision: 'accept-always' });
     await expect(pending).resolves.toEqual({
       behavior: 'allow',
       updatedInput: { command: 'npm test' },
@@ -912,6 +1452,29 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.requests[0].text).toBe('Claude wants to read /etc/hosts');
   });
 
+  it('shows the change an edit asks to make on its approval card', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    void h.options().canUseTool?.(
+      'Edit',
+      {
+        file_path: 'src/dates.ts',
+        old_string: 'toISOString()',
+        new_string: 'toLocaleDateString()',
+      },
+      askOptions({ displayName: 'Edit' }),
+    );
+    expect(h.chat.state.requests[0].diffs).toEqual([
+      {
+        path: 'src/dates.ts',
+        diff: '-toISOString()\n+toLocaleDateString()',
+        added: 1,
+        removed: 1,
+      },
+    ]);
+  });
+
   it('never treats an unanswered question as approvable, however it is accepted', async () => {
     const h = harness();
     await h.chat.start();
@@ -926,8 +1489,10 @@ describe('Claude chat adapter', () => {
     const request = h.chat.state.requests[0];
     // An answer is not a permission: remembering it must not even be offered.
     expect(request.canAlwaysAllow).toBe(false);
-    expect(() => h.chat.respond(request.id, 'accept-always', {})).toThrow('Answer every question');
-    h.chat.respond(request.id, 'decline');
+    expect(() => h.chat.respond(request.id, { decision: 'accept-always', answers: {} })).toThrow(
+      'Answer every question',
+    );
+    h.chat.respond(request.id, { decision: 'decline' });
     await expect(pending).resolves.toMatchObject({ behavior: 'deny' });
   });
 
@@ -954,8 +1519,10 @@ describe('Claude chat adapter', () => {
       );
     const request = h.chat.state.requests[0];
     expect(request.questions?.[0]).toMatchObject({ id: 'Which features?', multiSelect: true });
-    expect(() => h.chat.respond(request.id, 'accept', {})).toThrow('Answer every question');
-    h.chat.respond(request.id, 'accept', { 'Which features?': 'A, B' });
+    expect(() => h.chat.respond(request.id, { decision: 'accept', answers: {} })).toThrow(
+      'Answer every question',
+    );
+    h.chat.respond(request.id, { decision: 'accept', answers: { 'Which features?': 'A, B' } });
     await expect(pending).resolves.toEqual({
       behavior: 'allow',
       updatedInput: { questions, answers: { 'Which features?': 'A, B' } },
@@ -1023,6 +1590,24 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.reasoningEffort).toBeUndefined();
   });
 
+  it('picks up a model or effort the user changed with a slash command', async () => {
+    const h = harness();
+    const getSettings = vi.fn(
+      async (): Promise<{ applied: { model: string; effort: string } }> => ({
+        applied: { model: 'claude-fixture', effort: 'medium' },
+      }),
+    );
+    Object.assign(h.controls, { getSettings });
+    await h.chat.start();
+    expect(h.chat.state.reasoningEffort).toBe('medium');
+    getSettings.mockResolvedValue({ applied: { model: 'claude-other', effort: 'xhigh' } });
+    await h.emit({ type: 'result', is_error: false, result: 'Set effort level to xhigh' });
+    await vi.waitFor(() =>
+      expect(h.chat.state).toMatchObject({ model: 'claude-other', reasoningEffort: 'xhigh' }),
+    );
+    expect(h.publish.mock.lastCall?.[0]).toMatchObject({ reasoningEffort: 'xhigh' });
+  });
+
   it('explains a launch failure with the CLI output', async () => {
     const h = harness();
     h.controls.initializationResult.mockImplementationOnce(async () => {
@@ -1074,6 +1659,62 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.items[0].text).toBe('Earlier answer');
   });
 
+  it('shows when the user wrote and how long each turn took, live and on resume', async () => {
+    const session = '0f6c3a1e-5b7d-4c2a-9e8f-1a2b3c4d5e6f';
+    const dir = join(settingsDir, 'config', 'projects', claudeProjectSlug('/worktree'));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, `${session}.jsonl`),
+      [
+        { uuid: 'ask', timestamp: '2026-12-11T09:00:00.000Z' },
+        { uuid: 'answer', timestamp: '2026-12-11T09:01:30.000Z' },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join('\n'),
+    );
+    const replayed = (type: 'user' | 'assistant', uuid: string, message: unknown) => ({
+      type,
+      uuid,
+      session_id: session,
+      parent_tool_use_id: null,
+      parent_agent_id: null,
+      message,
+    });
+    const h = harness(
+      [
+        replayed('user', 'ask', { role: 'user', content: 'Earlier question' }),
+        replayed('assistant', 'answer', { id: 'm1', content: [{ type: 'text', text: 'Done' }] }),
+      ],
+      session,
+    );
+    await h.chat.start();
+    expect(h.chat.state.items.map(({ at, tookMs }) => ({ at, tookMs }))).toEqual([
+      { at: Date.UTC(2026, 11, 11, 9), tookMs: undefined },
+      { at: Date.UTC(2026, 11, 11, 9, 1, 30), tookMs: 90_000 },
+    ]);
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 10));
+      await h.send('Now this');
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 10, 2, 5));
+      await h.emit({
+        type: 'assistant',
+        uuid: 'reply-uuid',
+        message: { id: 'reply', content: [{ type: 'text', text: 'All set' }] },
+      });
+      await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(
+      h.chat.state.items.slice(2).map(({ text, at, tookMs }) => ({ text, at, tookMs })),
+    ).toEqual([
+      { text: 'Now this', at: Date.UTC(2026, 11, 11, 10), tookMs: undefined },
+      { text: 'All set', at: Date.UTC(2026, 11, 11, 10, 2, 5), tookMs: 125_000 },
+    ]);
+  });
+
   it('publishes a restored history once rather than once per message', async () => {
     const history = Array.from({ length: 50 }, (_, i) => ({
       type: 'assistant' as const,
@@ -1099,6 +1740,179 @@ describe('Claude chat adapter', () => {
     await expect(h.chat.send('Another')).rejects.toThrow('Wait for Claude');
     await h.emit({ type: 'result', subtype: 'success', is_error: false });
     expect(h.chat.state.status).toBe('ready');
+  });
+
+  it('counts background sub-agents and commands that outlive the turn, but not servers or watchers', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.emit({
+      type: 'assistant',
+      uuid: 'a',
+      message: {
+        id: 'm',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'server-call',
+            name: 'Bash',
+            input: { command: 'npm run dev', run_in_background: true },
+          },
+          // Claude lists a Monitor as a plain shell task and marks it ambient only
+          // for websocket watchers, so the call is what tells it apart.
+          {
+            type: 'tool_use',
+            id: 'monitor-call',
+            name: 'Monitor',
+            input: { command: './scripts/poll-ci.sh', description: 'Watch CI' },
+          },
+        ],
+      },
+    });
+    for (const [task_id, tool_use_id] of [
+      ['server', 'server-call'],
+      ['watcher', 'monitor-call'],
+    ])
+      await h.emit({
+        type: 'system',
+        subtype: 'task_started',
+        task_id,
+        tool_use_id,
+        task_type: 'local_bash',
+        description: task_id,
+      });
+    const task = (task_id: string, task_type: string, extra = {}) => ({
+      task_id,
+      task_type,
+      description: task_id,
+      ...extra,
+    });
+    await h.emit({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [
+        task('reviewer', 'local_agent'),
+        task('tests', 'local_bash'),
+        task('server', 'local_bash'),
+        task('watcher', 'local_bash'),
+        task('housekeeping', 'local_agent', { ambient: true }),
+      ],
+    });
+    await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    expect(h.chat.state).toMatchObject({ status: 'ready', backgroundTasks: 2 });
+    await h.emit({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [task('server', 'local_bash'), task('watcher', 'local_bash')],
+    });
+    expect(h.chat.state.backgroundTasks).toBeUndefined();
+  });
+
+  it('leaves out a server a sub-agent started, even when Claude lists it before its start', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.emit({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [{ task_id: 'server', task_type: 'local_bash', description: 'Dev server' }],
+    });
+    expect(h.chat.state.backgroundTasks).toBe(1);
+    await h.emit({
+      type: 'assistant',
+      parent_tool_use_id: 'agent-call',
+      uuid: 'child',
+      message: {
+        id: 'child-message',
+        content: [
+          {
+            type: 'tool_use',
+            id: 'child-server-call',
+            name: 'Bash',
+            input: { command: 'npm run dev', run_in_background: true },
+          },
+        ],
+      },
+    });
+    await h.emit({
+      type: 'system',
+      subtype: 'task_started',
+      task_id: 'server',
+      tool_use_id: 'child-server-call',
+      task_type: 'local_bash',
+      description: 'Dev server',
+    });
+    expect(h.chat.state.backgroundTasks).toBeUndefined();
+  });
+
+  it('shows a turn Claude starts on its own, such as after a background task ends, as working', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.chat.interrupt();
+    await h.emit({ type: 'result', subtype: 'error_during_execution', is_error: true });
+    expect(h.chat.state).toMatchObject({ status: 'ready', interrupted: true });
+    const sentAt = h.chat.state.startedAt ?? 0;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await h.emit({
+      type: 'stream_event',
+      event: { type: 'message_start', message: { id: 'follow-up' } },
+    });
+    // The new turn times from its own start, and its failure is not taken for the old stop.
+    expect(h.chat.state).toMatchObject({ status: 'working', interrupted: false });
+    expect(h.chat.state.startedAt).toBeGreaterThan(sentAt);
+    await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    expect(h.chat.state.status).toBe('ready');
+  });
+
+  it('times a turn Claude starts on its own from that start, not from the last message', async () => {
+    const h = harness();
+    await h.chat.start();
+    const reply = (uuid: string, text: string) =>
+      h.emit({ type: 'assistant', uuid, message: { id: uuid, content: [{ type: 'text', text }] } });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 9));
+      await h.send('Start the build');
+      await reply('first', 'Building in the background');
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 9, 0, 30));
+      await h.emit({ type: 'result', subtype: 'success', is_error: false });
+      // Ten minutes later the build ends, and Claude starts a turn about it.
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 9, 10));
+      await h.emit({
+        type: 'stream_event',
+        event: { type: 'message_start', message: { id: 'follow-up' } },
+      });
+      await reply('follow-up', 'The build passed');
+      vi.setSystemTime(Date.UTC(2026, 11, 11, 9, 10, 20));
+      await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(h.chat.state.items.map(({ text, tookMs }) => ({ text, tookMs }))).toEqual([
+      { text: 'Start the build', tookMs: undefined },
+      { text: 'Building in the background', tookMs: 30_000 },
+      { text: 'The build passed', tookMs: 20_000 },
+    ]);
+  });
+
+  it('shows no error when the interrupted turn ends with the CLI diagnostic', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    // The real CLI ends an interrupted turn this way, and the result can arrive before
+    // the interrupt request resolves; the text is internal, not a failure.
+    h.controls.interrupt.mockImplementationOnce(() =>
+      h.emit({
+        type: 'result',
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use'],
+      }),
+    );
+    await h.chat.interrupt();
+    expect(h.chat.state.status).toBe('ready');
+    expect(h.chat.state.error).toBeFalsy();
   });
 
   it('rejects unacknowledged sends and pending approvals on close, without reviving the session', async () => {

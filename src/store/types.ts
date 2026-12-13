@@ -1,5 +1,9 @@
 import type { PrBabysit } from '../lib/pr-babysit';
 import type { ProjectIconId } from '../lib/project-icon';
+import type { ProjectChatSettings } from '../lib/project-chat';
+import type { ProjectChatModels } from '../lib/project-chat-models';
+import type { ProjectChatOutboxItem, StagedTaskReports } from '../lib/project-chat-outbox';
+import type { ProjectSchedule } from '../lib/schedules';
 import type { TeleportTarget } from '../lib/claude-session-url';
 import type {
   CompletionRecord,
@@ -188,6 +192,9 @@ export interface Project {
   /** Quick edit: the original file this document project's private copy syncs
    *  to. The project path is then the copy's folder under the app's data. */
   quickEditSource?: string;
+  /** A quick edit opened just to read or tweak a file: left out of the sidebar
+   *  and, once closed, deleted unless it holds work of its own. */
+  quickEditTransient?: boolean;
   /** Last file read in the document workspace, relative to the project. */
   documentOpenPath?: string;
   /** Files opened most recently in the document workspace, newest first. */
@@ -205,6 +212,20 @@ export interface Project {
   documentModels?: Record<string, DocumentModelChoice[]>;
   /** Agent running in the workspace's interactive terminal. */
   documentTerminalAgentId?: string;
+  /** False: new tasks' first prompts leave out the project memory. Unset means on. */
+  memoryInPrompts?: boolean;
+  /** Project chat (the Plan page's coordinator); unset when every choice is the default. */
+  projectChat?: ProjectChatSettings;
+  /** Project chat's front desk and strategist models; unset uses the defaults. */
+  projectChatModels?: ProjectChatModels;
+  /** What waits until Project chat can take it, oldest first. */
+  projectChatOutbox?: ProjectChatOutboxItem[];
+  /** A task report batch waiting for the user above Project chat's prompt box. */
+  projectChatReports?: StagedTaskReports;
+  /** The task open to the right of Project chat on Plan and the project page. */
+  projectChatThreadTaskId?: string;
+  /** Recurring prompts that start a task. App state, for the same reason as `verifyCommand`. */
+  schedules?: ProjectSchedule[];
   /** Super Productivity project that tasks of this project are tracked in. */
   superProductivityProjectId?: string;
   /** Super Productivity task this project's tasks are created under while
@@ -216,8 +237,9 @@ export interface Project {
 export interface KanbanNewTaskSource {
   projectId: string;
   title: string;
-  column: string;
-  ref: { column: number; card: number };
+  /** Where the card was when the task was started there; an agent names a card by title only. */
+  column?: string;
+  ref?: { column: number; card: number };
 }
 
 /** A Super Productivity task the New Task form was opened from. */
@@ -364,8 +386,15 @@ export interface Task {
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;
+  /** Made as a Docker coordinator's sub-task: its container also mounts the
+   *  folder its worktree is in and its git dir, as the coordinator's does, so
+   *  its agent can commit. Kept once it is detached from the coordinator. */
+  dockerSubTask?: boolean;
   githubUrl?: string;
   prUrl?: string;
+  /** claude.ai session the latest cloud handoff started, read from its terminal.
+   *  Persisted: it is the only way back to that session after a restart. */
+  cloudSessionId?: string;
   superProductivity?: SuperProductivityLink;
   /** Absolute return time for a timed snooze, retained across app restarts. */
   snoozedUntil?: number;
@@ -441,6 +470,8 @@ export interface Task {
   interruptedPromptPaste?: { agentId: string; generation: number };
   delegationParent?: boolean;
   delegationPaused?: boolean;
+  /** Messages from the project coordinator wait; the task and its sub-tasks carry on. */
+  coordinatorMessagesHeld?: boolean;
   integrationPolicy?: IntegrationPolicy;
   autoMergeChildren?: boolean;
   autoSendChildUpdates?: boolean;
@@ -449,6 +480,15 @@ export interface Task {
   propagateSkipPermissions?: boolean;
   maxConcurrentTasks?: number;
   coordinatedBy?: string;
+  /** The task whose agent created this independent task: it counts against that
+   *  creator's cap, and the project coordinator (the Plan page's agent) follows up
+   *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
+  createdByTaskId?: string;
+  /** The project's Project chat (the Plan page's agent), which the user handed this
+   *  task to: it follows up on it as on the tasks it created, outside their cap. */
+  handedToTaskId?: string;
+  /** The project schedule that started this task; see src/store/schedules.ts. */
+  scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';
   automationWriteInFlight?: boolean;
   mcpConfigPath?: string;
@@ -545,8 +585,11 @@ export interface PersistedTask {
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;
+  dockerSubTask?: boolean;
   githubUrl?: string;
   prUrl?: string;
+  /** Validated on load. */
+  cloudSessionId?: unknown;
   /** Validated on load. */
   superProductivity?: unknown;
   savedInitialPrompt?: string;
@@ -581,6 +624,8 @@ export interface PersistedTask {
   branchOfferDismissed?: string;
   delegationParent?: boolean;
   delegationPaused?: boolean;
+  /** Messages from the project coordinator wait; the task and its sub-tasks carry on. */
+  coordinatorMessagesHeld?: boolean;
   integrationPolicy?: IntegrationPolicy;
   autoMergeChildren?: boolean;
   autoSendChildUpdates?: boolean;
@@ -589,6 +634,15 @@ export interface PersistedTask {
   propagateSkipPermissions?: boolean;
   maxConcurrentTasks?: number;
   coordinatedBy?: string;
+  /** The task whose agent created this independent task: it counts against that
+   *  creator's cap, and the project coordinator (the Plan page's agent) follows up
+   *  on the ones it created; see coordinatorFollows. Unlike coordinatedBy, not a parent. */
+  createdByTaskId?: string;
+  /** The project's Project chat (the Plan page's agent), which the user handed this
+   *  task to: it follows up on it as on the tasks it created, outside their cap. */
+  handedToTaskId?: string;
+  /** The project schedule that started this task; see src/store/schedules.ts. */
+  scheduleId?: string;
   controlledBy?: 'coordinator' | 'human';
   mcpConfigPath?: string;
   preambleFileExistedBefore?: boolean;
@@ -695,6 +749,8 @@ export interface PersistedState {
   showCards?: boolean;
   cards?: unknown;
   cardsOfferPending?: boolean;
+  /** Set once the Links card was added; a user who removes it keeps it removed. */
+  linksCardAdded?: boolean;
   reviewGuidance?: string;
   showSidebarTips?: boolean;
   showSidebarProgress?: boolean;
@@ -705,6 +761,7 @@ export interface PersistedState {
   editorCommand?: string;
   dockerImage?: string;
   shareDockerAgentAuth?: boolean;
+  consultEnabled?: boolean;
   askCodeProvider?: AskCodeProvider;
   askCodeModel?: string;
   askCodeEffort?: Partial<Record<AskCodeProvider, string>>;
@@ -714,6 +771,7 @@ export interface PersistedState {
   featureHintsEnabled?: boolean;
   seenFeatureHints?: FeatureHintId[];
   superProductivityGroupTasks?: boolean;
+  superProductivityMinFocusMs?: number;
   taskIdeas?: TaskIdea[];
   lastIdeaProjectId?: string | null;
   visualizations?: VizPage[];
@@ -739,6 +797,7 @@ export interface PersistedState {
   coordinatorControlHintDismissed?: boolean;
   preferUiMode?: boolean;
   disableClaudeUiMode?: boolean;
+  showChatToolCalls?: boolean;
   defaultSkipPermissions?: boolean;
   defaultPropagateSkipPermissions?: boolean;
   /** Show which canvas nodes the user owns (agents cannot edit them without override). */
@@ -889,6 +948,8 @@ export interface AppStore {
   dockerImage: string;
   dockerAvailable: boolean;
   shareDockerAgentAuth: boolean;
+  /** Agents may consult Claude Code or Codex through Parallel Code; off by default. */
+  consultEnabled: boolean;
   askCodeProvider: AskCodeProvider;
   /** CLI model alias or slug used for code Q&A and tours; empty lets the CLI choose. */
   askCodeModel: string;
@@ -925,6 +986,8 @@ export interface AppStore {
   /** Persisted: start the remote (Connect Phone) server automatically on launch. */
   autoStartRemoteAccess: boolean;
   githubIssuesProjectId: string | null;
+  /** Project whose page (overview, Library, memory, schedules) covers the task area. */
+  libraryProjectId: string | null;
   /** Label the next issue browser session starts filtered by; consumed when the page opens. */
   githubIssuesLabel: string | null;
   /** Project whose Kanban board occupies the task area. */
@@ -950,6 +1013,9 @@ export interface AppStore {
   /** Create Super Productivity tasks under one task per project, so its Today
    *  shows one row per project. Off by default. */
   superProductivityGroupTasks: boolean;
+  /** How long a task must have had focus, added up across visits, before it is
+   *  added to Super Productivity (one of SP_MIN_FOCUS_CHOICES_MS). */
+  superProductivityMinFocusMs: number;
   /** Ideas waiting in the board's Ideas lane, newest first. */
   taskIdeas: TaskIdea[];
   /** The project the last idea went to; the add-idea dialog starts there. */
@@ -992,6 +1058,8 @@ export interface AppStore {
   preferUiMode: boolean;
   /** Keep Claude Code out of the chat view; its tasks run in the terminal only. */
   disableClaudeUiMode: boolean;
+  /** Chats list every tool call, not just what the calls produced. */
+  showChatToolCalls: boolean;
   defaultSkipPermissions: boolean;
   defaultPropagateSkipPermissions: boolean;
   canvasOwnershipBadges: boolean;

@@ -8,7 +8,13 @@ import {
 } from '../../lib/card-display';
 import type { CardDefinition } from '../../lib/cards';
 import { formatRelativeAge } from '../../lib/relativeAge';
-import { cardTaskState, getCheckCardRun, getModelCardRun, store } from '../../store/store';
+import {
+  cardTaskState,
+  getCheckCardRun,
+  getModelCardRun,
+  removeCardItem,
+  store,
+} from '../../store/store';
 import type { Task } from '../../store/types';
 import { CardSlot } from './CardSlot';
 import { CheckCardActions } from './CheckCardActions';
@@ -171,6 +177,11 @@ export function CardView(props: CardViewProps) {
                 slot={slot}
                 value={valueFor(slot, state().cards?.[props.card.id])}
                 showLabel={showsSlotLabel(props.card, slot)}
+                onRemoveItem={
+                  slot.addUp && slot.type === 'items'
+                    ? (item) => removeCardItem(props.task.id, props.card.id, slot.id, item)
+                    : undefined
+                }
               />
             )}
           </For>

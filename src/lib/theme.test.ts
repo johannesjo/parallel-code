@@ -140,7 +140,7 @@ describe('getTerminalTheme', () => {
     expect(islands).toMatchObject({
       background: '#181a1d',
       foreground: '#bcbec4',
-      cursor: '#6d9df8',
+      cursor: '#67d9ed',
       cursorAccent: '#181a1d',
       red: '#f75464',
       green: '#6aab73',

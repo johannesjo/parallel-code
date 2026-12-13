@@ -1,9 +1,7 @@
 /** The `git` invocation every document-workspace module shares. */
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { debug as logDebug } from '../log.js';
+import { exec } from '../ipc/git-exec.js';
 
-const execFileAsync = promisify(execFile);
 /** A document's history can be large; `git log -p` on it must not be truncated. */
 const MAX_BUFFER = 20 * 1024 * 1024;
 /**
@@ -15,12 +13,23 @@ const TIMEOUT_MS = 5 * 60_000;
 
 export async function git(cwd: string, args: string[]): Promise<string> {
   logDebug('git', args.join(' '));
-  const { stdout } = await execFileAsync('git', args, {
+  const { stdout } = await exec('git', args, {
     cwd,
     maxBuffer: MAX_BUFFER,
     timeout: TIMEOUT_MS,
   });
   return stdout;
+}
+
+/**
+ * A pathspec that matches `file` and nothing else. Git reads a plain path
+ * after `--` as a pattern: `notes [2024].md` also matches `notes 2.md`, and a
+ * name that starts with `:!` selects every file but itself. Not
+ * `--literal-pathspecs`: git hands that to the hooks a commit or checkout runs,
+ * and it would turn off the patterns in the user's own hooks.
+ */
+export function literalPathspec(file: string): string {
+  return `:(literal)${file}`;
 }
 
 /** `git` for commands whose failure is an answer rather than an error. */

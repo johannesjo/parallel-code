@@ -70,6 +70,6 @@ export interface ArenaStore {
   history: ArenaMatch[];
   battle: BattleCompetitor[];
   selectedHistoryMatch: ArenaMatch | null;
-  /** Whether the current battle results have been saved to history */
-  battleSaved: boolean;
+  /** The history entry the current battle was saved as, once it has been */
+  savedMatchId: string | null;
 }

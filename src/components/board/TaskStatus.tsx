@@ -12,6 +12,7 @@ import {
   toggleBoardSidePanelSide,
 } from '../../store/project-pages';
 import { setOpenDraftAside } from '../../store/task-creation';
+import { closeProjectThread } from '../../store/project-thread';
 import { getTaskAttentionState, getTaskDotStatus, taskPrBoardStatus } from '../../store/taskStatus';
 import type { Task } from '../../store/types';
 import { hasOpenTaskPr, isPrBabysitStuck } from '../../store/pr-babysit';
@@ -48,6 +49,8 @@ export function openBesideBoard(id: string | null, open: () => void, otherSide =
           toggleNewTaskPanel(false);
         }
         if (otherSide) toggleBoardSidePanelSide();
+        // A card opened beside Plan takes the place of the task Project chat opened.
+        closeProjectThread();
         openBoardSidePanel();
         open();
       }),

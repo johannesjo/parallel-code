@@ -1,4 +1,8 @@
 #!/bin/sh
+# git runs this script directly (core.hooksPath is .husky, not husky's
+# `sh -e` wrapper in .husky/_), so stop at the first failing check ourselves.
+set -e
+
 npx lint-staged
 npm run check
 

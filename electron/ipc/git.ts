@@ -1,7 +1,10 @@
 import fs from 'fs';
 import path from 'path';
-import { debug as logDebug } from '../log.js';
-import { exec, MAX_BUFFER } from './git-exec.js';
+import { debug as logDebug, warn as logWarn } from '../log.js';
+import { exec, MAX_BUFFER, plainPatchArgs } from './git-exec.js';
+import { stageAll } from './sandboxed-git-ops.js';
+import { UNSEEN_FILES_ERROR } from '../shared/commit-errors.js';
+import { originBranchState } from './git-origin-branch.js';
 import {
   detectDiffBase,
   detectMainBranch,
@@ -35,6 +38,7 @@ export {
   rebaseTask,
   resetBaseToUpstream,
   setAsideKanbanEdits,
+  worktreeCleanupWarning,
 } from './git-merge.js';
 export {
   createWorktree,
@@ -61,6 +65,8 @@ const NO_INDEX_REFRESH = ['-c', 'diff.autoRefreshIndex=false'];
 /** Git's well-known empty tree SHA — used to diff the initial commit against nothing. */
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
+const BINARY_SNIFF_BYTES = 8000;
+
 /** Check if a file is binary by looking for null bytes in the first 8KB (same heuristic as git). */
 async function isBinaryFile(filePath: string): Promise<boolean> {
   let fd: fs.promises.FileHandle;
@@ -70,8 +76,8 @@ async function isBinaryFile(filePath: string): Promise<boolean> {
     return true; // unreadable files are safer treated as binary
   }
   try {
-    const buf = Buffer.alloc(8000);
-    const { bytesRead } = await fd.read(buf, 0, 8000, 0);
+    const buf = Buffer.alloc(BINARY_SNIFF_BYTES);
+    const { bytesRead } = await fd.read(buf, 0, BINARY_SNIFF_BYTES, 0);
     return buf.subarray(0, bytesRead).includes(0);
   } finally {
     await fd.close();
@@ -212,7 +218,8 @@ const NEWLINE = 0x0a;
 
 export async function countReadableTextLines(filePath: string): Promise<number> {
   try {
-    const stat = await fs.promises.stat(filePath);
+    // lstat: an untracked link would otherwise count, and read, the file it points at.
+    const stat = await fs.promises.lstat(filePath);
     if (!stat.isFile() || stat.size >= MAX_BUFFER) return 0;
     const cached = lineCountCache.get(filePath);
     if (
@@ -227,8 +234,12 @@ export async function countReadableTextLines(filePath: string): Promise<number> 
     // character with a 0x0a byte, so counting raw newlines skips the decode.
     const buf = await fs.promises.readFile(filePath);
     let lines = 0;
-    for (let i = buf.indexOf(NEWLINE); i !== -1; i = buf.indexOf(NEWLINE, i + 1)) lines++;
-    if (buf.length > 0 && buf[buf.length - 1] !== NEWLINE) lines++;
+    // Binary files count as zero, matching git numstat's `-` for tracked binaries
+    // and the "Binary files differ" body the diff view shows for them.
+    if (!buf.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+      for (let i = buf.indexOf(NEWLINE); i !== -1; i = buf.indexOf(NEWLINE, i + 1)) lines++;
+      if (buf.length > 0 && buf[buf.length - 1] !== NEWLINE) lines++;
+    }
     if (lineCountCache.size >= LINE_COUNT_CACHE_MAX) lineCountCache.clear();
     lineCountCache.set(filePath, {
       size: stat.size,
@@ -369,7 +380,24 @@ async function buildUntrackedPseudoDiffs(worktreePath: string, pathPrefix = ''):
     const oldPath = diffHeaderPath('a/' + pathPrefix + filePath);
     const newPath = diffHeaderPath('b/' + pathPrefix + filePath);
     try {
-      const stat = await fs.promises.stat(fullPath);
+      const stat = await fs.promises.lstat(fullPath);
+      if (stat.isSymbolicLink()) {
+        // Shown as Git stores a link, by its target: reading through it would put
+        // whatever file it points at, outside the worktree too, into the diff.
+        const target = await fs.promises.readlink(fullPath);
+        parts.push(
+          [
+            `diff --git ${oldPath} ${newPath}`,
+            'new file mode 120000',
+            '--- /dev/null',
+            `+++ ${newPath}`,
+            '@@ -0,0 +1 @@',
+            `+${target}`,
+            '\\ No newline at end of file',
+          ].join('\n') + '\n',
+        );
+        continue;
+      }
       if (!stat.isFile() || stat.size >= MAX_BUFFER) continue;
       if (await isBinaryFile(fullPath)) {
         parts.push(
@@ -431,11 +459,6 @@ export async function getDiffBaseSha(worktreePath: string, baseBranch?: string):
   return diffBase.sha;
 }
 
-/** `git diff` options that show paths under `pathPrefix`, for a repo nested in a task's worktree. */
-function diffPathPrefixArgs(pathPrefix: string): string[] {
-  return pathPrefix ? [`--src-prefix=a/${pathPrefix}`, `--dst-prefix=b/${pathPrefix}`] : [];
-}
-
 export async function getAllFileDiffs(
   worktreePath: string,
   baseBranch?: string,
@@ -454,7 +477,7 @@ export async function getAllFileDiffs(
   try {
     const { stdout } = await exec(
       'git',
-      [...NO_INDEX_REFRESH, 'diff', '-U3', ...diffPathPrefixArgs(pathPrefix), diffBase.sha],
+      [...NO_INDEX_REFRESH, 'diff', '-U3', ...plainPatchArgs(pathPrefix), diffBase.sha],
       { cwd: worktreePath, maxBuffer: MAX_BUFFER },
     );
     combinedDiff = stdout;
@@ -480,7 +503,7 @@ export async function getUncommittedFileDiffs(
   try {
     const { stdout } = await exec(
       'git',
-      [...NO_INDEX_REFRESH, 'diff', '-U3', ...diffPathPrefixArgs(pathPrefix), headHash],
+      [...NO_INDEX_REFRESH, 'diff', '-U3', ...plainPatchArgs(pathPrefix), headHash],
       { cwd: worktreePath, maxBuffer: MAX_BUFFER },
     );
     combinedDiff = stdout;
@@ -532,7 +555,7 @@ export async function getAllFileDiffsFromBranch(
 ): Promise<string> {
   const diffRange = await detectOneWayDiffRange(projectRoot, branchName, baseBranch);
   try {
-    const { stdout } = await exec('git', ['diff', '-U3', diffRange], {
+    const { stdout } = await exec('git', ['diff', '-U3', ...plainPatchArgs(), diffRange], {
       cwd: projectRoot,
       maxBuffer: MAX_BUFFER,
     });
@@ -560,6 +583,17 @@ export async function readDiffSource(worktreePath: string, filePath: string): Pr
   const stat = await fs.promises.stat(target);
   if (!stat.isFile() || stat.size > MAX_BUFFER) return '';
   return fs.promises.readFile(target, 'utf8');
+}
+
+/** Whether a directory between the worktree and `filePath` is a link. */
+async function hasLinkedParent(worktreePath: string, filePath: string): Promise<boolean> {
+  for (let dir = path.dirname(filePath); dir !== '.'; dir = path.dirname(dir)) {
+    if (path.dirname(dir) === dir) return true;
+    // A directory that can't be read leaves nothing to read below it either.
+    const stat = await fs.promises.lstat(path.join(worktreePath, dir)).catch(() => null);
+    if (stat?.isSymbolicLink()) return true;
+  }
+  return false;
 }
 
 export async function getFileDiff(
@@ -606,9 +640,19 @@ export async function getFileDiff(
   // Read disk content
   const fullPath = path.join(worktreePath, filePath);
   let diskContent = '';
+  let diskIsLink = false;
   try {
-    const stat = await fs.promises.stat(fullPath);
-    if (stat.isFile()) {
+    const stat = await fs.promises.lstat(fullPath);
+    if (await hasLinkedParent(worktreePath, filePath)) {
+      // A directory swapped for a link: Git counts the file as deleted, and reading
+      // through the link would show whatever it points at, outside the worktree too.
+    } else if (stat.isSymbolicLink()) {
+      // Git's content for a link is its target; `git show` gives the same for HEAD.
+      fileExistsOnDisk = true;
+      diskIsLink = true;
+      diskContent = await fs.promises.readlink(fullPath);
+      fileContentReadable = true;
+    } else if (stat.isFile()) {
       fileExistsOnDisk = true;
       if (stat.size < MAX_BUFFER) {
         diskContent = await fs.promises.readFile(fullPath, 'utf8');
@@ -643,7 +687,7 @@ export async function getFileDiff(
   let diff = '';
   try {
     const diffRange = oneWayDiffRange(diffBase, headHash);
-    const { stdout } = await exec('git', ['diff', diffRange, '--', filePath], {
+    const { stdout } = await exec('git', ['diff', ...plainPatchArgs(), diffRange, '--', filePath], {
       cwd: worktreePath,
       maxBuffer: MAX_BUFFER,
     });
@@ -655,7 +699,8 @@ export async function getFileDiff(
   // Untracked/uncommitted file with no committed diff — build pseudo-diff from disk content
   // Only when content was actually readable (skip for files exceeding MAX_BUFFER)
   if (!diff && fileExistsOnDisk && !oldContent && fileContentReadable) {
-    if (await isBinaryFile(fullPath)) {
+    // Opening a link would read, or wait on, whatever it points at.
+    if (!diskIsLink && (await isBinaryFile(fullPath))) {
       diff = `Binary files /dev/null and b/${filePath} differ`;
     } else {
       const lines = splitContentLines(newContent);
@@ -749,6 +794,11 @@ export async function getWorktreeStatus(
     return UNREADABLE_WORKTREE_STATUS;
   }
   const { currentBranch, headSha, hasUncommittedChanges } = parseStatusV2(statusOut);
+  // Started now so it overlaps the reads below instead of adding to the poll.
+  const origin =
+    currentBranch && headSha
+      ? originBranchState(worktreePath, currentBranch, headSha)
+      : Promise.resolve(undefined);
 
   // Resolved base branch name, so the frontend can tell "agent switched to a
   // feature branch" (adoptable) apart from "agent is sitting on main" (not).
@@ -794,8 +844,11 @@ export async function getWorktreeStatus(
     }
   }
 
+  const remote = await origin;
   return {
     ...(hasCommitsAhead !== undefined && { has_commits_ahead: hasCommitsAhead }),
+    ...(remote && { remote: remote.state }),
+    ...(remote?.divergence && { remote_divergence: remote.divergence }),
     has_committed_changes: hasCommittedChanges,
     has_uncommitted_changes: hasUncommittedChanges,
     current_branch: currentBranch,
@@ -879,10 +932,90 @@ export async function listImportableWorktrees(projectRoot: string): Promise<Impo
   return filtered;
 }
 
-/** Stage all changes and commit in a worktree. */
-export async function commitAll(worktreePath: string, message: string): Promise<void> {
-  await exec('git', ['add', '-A'], { cwd: worktreePath });
-  await exec('git', ['commit', '-m', message], { cwd: worktreePath });
+/**
+ * Stage all changes and commit in a worktree. With `shownPaths`, the files a
+ * person saw before a push publishes the commit, it adds no new file beyond
+ * them, untracked or staged: it refuses before staging if one is there,
+ * failing closed when git cannot list them, and unstages and refuses one that
+ * appears while it stages.
+ */
+export async function commitAll(
+  worktreePath: string,
+  message: string,
+  shownPaths?: readonly string[],
+): Promise<void> {
+  if (shownPaths) {
+    // An untracked repository is listed as `dir/` but staged as `dir`.
+    const shown = new Set(shownPaths.map((p) => p.replace(/\/$/, '')));
+    const refuse = (paths: string[]) =>
+      new Error(`${UNSEEN_FILES_ERROR}: ${paths.slice(0, 5).join(', ')}`);
+    const untracked = (
+      await gitPaths(worktreePath, ['ls-files', '-z', '--others', '--exclude-standard'])
+    ).map((p) => p.replace(/\/$/, ''));
+    const nested = untracked.filter((p) => isNestedRepoRoot(worktreePath, p));
+    const stagedBefore = await stagedAdditions(worktreePath);
+    // A file staged already is checked too: an agent can `git add` one after the read.
+    const unseen = [...untracked, ...stagedBefore].filter(
+      (p) => !shown.has(p) && !isNestedRepoRoot(worktreePath, p),
+    );
+    if (unseen.length > 0) throw refuse(unseen);
+    await stageAll(worktreePath, ['.', ...nested.map((p) => `:(exclude,literal)${p}`)]);
+    const before = new Set(stagedBefore);
+    const late = (await stagedAdditions(worktreePath)).filter(
+      (p) => !before.has(p) && !shown.has(p),
+    );
+    if (late.length > 0) {
+      try {
+        for (let i = 0; i < late.length; i += 100) {
+          await exec(
+            'git',
+            ['--literal-pathspecs', 'reset', '-q', '--', ...late.slice(i, i + 100)],
+            {
+              cwd: worktreePath,
+            },
+          );
+        }
+      } catch (err) {
+        // Left staged, a file is refused at the next try all the same.
+        logWarn('git', 'Could not unstage files that appeared during a commit', {
+          err: String(err),
+        });
+      }
+      throw refuse(late);
+    }
+  } else {
+    await stageAll(worktreePath);
+  }
+  // Attached, a message such as `--sub` is not taken for an option by the rules
+  // for folders a Docker agent writes.
+  await exec('git', ['commit', `--message=${message}`], { cwd: worktreePath });
+}
+
+/**
+ * A repository in a top-level folder of the worktree, or linked there. The
+ * task's changes list its files as its own, never the folder, and it has no
+ * place in the task's commit.
+ */
+function isNestedRepoRoot(worktreePath: string, gitPath: string): boolean {
+  return !gitPath.includes('/') && fs.existsSync(path.join(worktreePath, gitPath, '.git'));
+}
+
+async function gitPaths(worktreePath: string, args: string[]): Promise<string[]> {
+  const { stdout } = await exec('git', args, { cwd: worktreePath, maxBuffer: MAX_BUFFER });
+  return stdout.split('\0').filter(Boolean);
+}
+
+/** Files the index adds to HEAD; without rename detection, which would hide one. */
+function stagedAdditions(worktreePath: string): Promise<string[]> {
+  return gitPaths(worktreePath, [
+    'diff',
+    '--cached',
+    '--no-renames',
+    '--name-only',
+    '--diff-filter=A',
+    '-z',
+    'HEAD',
+  ]);
 }
 
 /** Discard all uncommitted changes in a worktree (keeps committed work). */
@@ -939,7 +1072,7 @@ export async function getFileDiffFromBranch(
 
   let diff = '';
   try {
-    const { stdout } = await exec('git', ['diff', diffRange, '--', filePath], {
+    const { stdout } = await exec('git', ['diff', ...plainPatchArgs(), diffRange, '--', filePath], {
       cwd: projectRoot,
       maxBuffer: MAX_BUFFER,
     });
@@ -1111,18 +1244,26 @@ export async function getCommitChangedFiles(
 
 export async function getCommitDiffs(worktreePath: string, commitHash: string): Promise<string> {
   try {
-    const { stdout } = await exec('git', ['diff', '-U3', `${commitHash}^..${commitHash}`], {
-      cwd: worktreePath,
-      maxBuffer: MAX_BUFFER,
-    });
+    const { stdout } = await exec(
+      'git',
+      ['diff', '-U3', ...plainPatchArgs(), `${commitHash}^..${commitHash}`],
+      {
+        cwd: worktreePath,
+        maxBuffer: MAX_BUFFER,
+      },
+    );
     return stdout;
   } catch {
     // Likely the initial commit (no parent). Diff against the empty tree.
     try {
-      const { stdout } = await exec('git', ['diff', '-U3', `${EMPTY_TREE}..${commitHash}`], {
-        cwd: worktreePath,
-        maxBuffer: MAX_BUFFER,
-      });
+      const { stdout } = await exec(
+        'git',
+        ['diff', '-U3', ...plainPatchArgs(), `${EMPTY_TREE}..${commitHash}`],
+        {
+          cwd: worktreePath,
+          maxBuffer: MAX_BUFFER,
+        },
+      );
       return stdout;
     } catch (err) {
       logDebug('git', `getCommitDiffs failed for ${commitHash} in ${worktreePath}: ${err}`);

@@ -1,4 +1,6 @@
 import { createSignal } from 'solid-js';
+import type { AgentChatState, ChatItem } from '../../../electron/shared/agent-chat-types';
+import { chatWorkingSince, leadChatState } from '../../store/agent-chat';
 import { store } from '../../store/core';
 import { getAgentHookStatus } from '../../store/agentHookStatus';
 import { isCheckSuiteBusy } from '../../store/check-suite-state';
@@ -6,6 +8,7 @@ import { computeAttentionEntries, jumpToWaitingTask } from '../../store/sidebar-
 import { getReadyLabel, getTaskAttentionState, isAgentHookWorking } from '../../store/taskStatus';
 import type { Task } from '../../store/types';
 import { isUserVerifyRunning } from '../../store/verification';
+import { plainMarkdownLine } from '../../lib/plain-markdown';
 
 /** How a linked task is doing, from the card's point of view. */
 export type CardTaskState = 'needs_input' | 'error' | 'review' | 'active' | 'ready' | 'idle';
@@ -67,7 +70,8 @@ export function stateLabel(task: Task, state: CardTaskState): string {
   }
 }
 
-function firstLine(text: string | undefined): string {
+/** The first line of `text` with any text, trimmed; '' when there is none. */
+export function firstLine(text: string | undefined): string {
   return (
     (text ?? '')
       .split('\n')
@@ -87,12 +91,28 @@ export function activityLine(task: Task): { text: string; since?: number } {
       since: hook.since,
     };
   }
-  const said = firstLine(hook?.lastAssistantMessage);
+  // A chat lead sends no hook reports, so a hook above is another agent's.
+  const chat = leadChatState(task);
+  if (chat) return chatActivityLine(task, chat);
+  // A preview shows no Markdown, so its markup would read as stray symbols.
+  const said = plainMarkdownLine(firstLine(hook?.lastAssistantMessage));
   if (said) return { text: said, since: hook?.since };
   // Nothing reported yet: name the agent rather than echo the prompt, which
   // starts with the card's own title.
   return { text: agentName(task), since: hook?.since };
 }
+
+/** `activityLine` from the chat's own record, since a chat sends no hook reports. */
+function chatActivityLine(task: Task, chat: AgentChatState): { text: string; since?: number } {
+  const since = chatWorkingSince(chat);
+  const running = since === undefined ? undefined : chat.items.findLast(isRunning);
+  const doing = firstLine(running?.activity?.label);
+  if (doing) return { text: doing, since };
+  const reply = chat.items.findLast((item) => item.kind === 'assistant' && item.text.trim());
+  return { text: plainMarkdownLine(firstLine(reply?.text)) || agentName(task), since };
+}
+
+const isRunning = (item: ChatItem): boolean => item.activity?.status === 'running';
 
 /** The name of the task's agent, or '' before one is known. */
 export function agentName(task: Task): string {

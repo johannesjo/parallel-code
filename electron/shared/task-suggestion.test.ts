@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  parseTaskProposalInput,
+  parseTaskProposalResult,
   parseTaskSuggestionRequest,
+  parseWaitingTaskProposals,
   pruneTaskSuggestions,
   restoreTaskSuggestions,
   TASK_SUGGESTION_LIMITS,
@@ -50,10 +53,10 @@ describe('parseTaskSuggestionRequest', () => {
     for (const bad of ['a\u202eb', 'a\u200bb', 'a\x1b[201~b'])
       expect(() =>
         parseTaskSuggestionRequest({ action: 'suggest', ...input, prompt: bad }),
-      ).toThrow('control, bidi or zero-width');
+      ).toThrow('control, bidi or other hidden');
     expect(() =>
       parseTaskSuggestionRequest({ action: 'suggest', ...input, title: 'Fix\u2066 it' }),
-    ).toThrow('control, bidi or zero-width');
+    ).toThrow('control, bidi or other hidden');
   });
 
   it('accepts only suggestion ids for a withdraw', () => {
@@ -108,5 +111,83 @@ describe('pruneTaskSuggestions', () => {
     expect(kept.map((s) => s.answeredAt)).not.toContain(0);
     expect(kept[1]).toMatchObject({ status: 'dismissed', tldr: '', prompt: '' });
     expect(kept[0].prompt).toBe(input.prompt);
+  });
+});
+
+describe('Project chat proposals', () => {
+  it('makes a card from create_task fields, its summary the prompt’s opening', () => {
+    const long = `Fix the login flow. ${'Then check every redirect again. '.repeat(20)}`;
+    const card = parseTaskProposalInput({ name: ' Fix\n auth ', prompt: `  ${long}  ` });
+    expect(card.title).toBe('Fix auth');
+    expect(card.prompt).toBe(long.trim());
+    expect(card.tldr.startsWith('Fix the login flow. Then check')).toBe(true);
+    expect(card.tldr.endsWith('…')).toBe(true);
+    expect(card.tldr.length).toBeLessThanOrEqual(240);
+    expect(parseTaskProposalInput({ name: 'Fix auth', prompt: 'Short\n\nprompt' }).tldr).toBe(
+      'Short prompt',
+    );
+  });
+
+  it('names create_task’s own fields when it refuses one', () => {
+    expect(() => parseTaskProposalInput({ name: 'x'.repeat(81), prompt: 'Do it' })).toThrow(
+      'name must be at most 80 characters',
+    );
+    expect(() => parseTaskProposalInput({ name: 'Fix', prompt: 'Do‮it' })).toThrow(
+      'prompt must not contain control',
+    );
+    expect(() => parseTaskProposalInput({ name: 'Fix', prompt: 'Do it', card: ' ' })).toThrow(
+      'card must not be empty',
+    );
+  });
+
+  it('keeps the plan card a proposal starts from, through saving too', () => {
+    expect(parseTaskProposalInput({ name: 'Fix', prompt: 'Do it', card: ' Login  flow ' })).toEqual(
+      { title: 'Fix', tldr: 'Do it', prompt: 'Do it', card: 'Login flow' },
+    );
+    expect(parseTaskProposalInput({ name: 'Fix', prompt: 'Do it' })).not.toHaveProperty('card');
+    const proposal = suggestion({ requestId: 'plan-1', card: 'Login flow' });
+    expect(restoreTaskSuggestions([proposal])).toEqual([proposal]);
+    expect(
+      restoreTaskSuggestions([{ ...proposal, card: 'x'.repeat(201) }])?.[0],
+    ).not.toHaveProperty('card');
+  });
+
+  it('keeps a proposal’s request id through saving, and drops one that is not an id', () => {
+    const proposal = suggestion({ requestId: 'plan-1' });
+    expect(restoreTaskSuggestions([proposal])).toEqual([proposal]);
+    expect(restoreTaskSuggestions([{ ...proposal, requestId: '../x' }])).toEqual([suggestion()]);
+    const answered = pruneTaskSuggestions([
+      { ...proposal, status: 'started', answeredAt: 2, startedTaskId: 't1' },
+    ]);
+    expect(answered[0]).toMatchObject({ requestId: 'plan-1', prompt: '' });
+    expect(restoreTaskSuggestions(answered)?.[0].requestId).toBe('plan-1');
+  });
+
+  it('checks the app’s answers before the main process passes them on', () => {
+    const proposalId = 'suggestion_ab12cd34';
+    expect(parseTaskProposalResult({ status: 'awaiting_approval', proposalId })).toEqual({
+      status: 'awaiting_approval',
+      proposalId,
+    });
+    expect(parseTaskProposalResult({ status: 'started', proposalId, taskId: 'task-1' })).toEqual({
+      status: 'started',
+      proposalId,
+      taskId: 'task-1',
+    });
+    expect(parseTaskProposalResult({ status: 'started', proposalId, taskId: '../x' })).toEqual({
+      status: 'started',
+      proposalId,
+    });
+    expect(() => parseTaskProposalResult({ status: 'pending', proposalId })).toThrow();
+    expect(() => parseTaskProposalResult({ status: 'dismissed', proposalId: 'x' })).toThrow();
+    expect(
+      parseWaitingTaskProposals([
+        { proposalId, name: 'Fix auth' },
+        { proposalId: 'junk', name: 'Dropped' },
+        { proposalId, name: '' },
+        null,
+      ]),
+    ).toEqual([{ proposalId, name: 'Fix auth' }]);
+    expect(parseWaitingTaskProposals('junk')).toEqual([]);
   });
 });

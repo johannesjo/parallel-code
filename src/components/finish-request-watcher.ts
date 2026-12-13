@@ -88,7 +88,7 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
     if (notifiedFor.get(taskId) === request.requestedAt) return;
     notifiedFor.set(taskId, request.requestedAt);
     const body = `${taskName(taskId)} can be merged now`;
-    notify(taskId, { title: 'Ready to finish', body }, windowFocused());
+    notify(taskId, { title: 'Ready to merge', body }, windowFocused());
   }
 
   /** The user may have walked away after approving: say how the merge ended. */

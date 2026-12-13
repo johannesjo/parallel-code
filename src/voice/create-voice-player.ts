@@ -38,6 +38,12 @@ export type VoiceLine =
   | { kind: 'failed'; totalBytes: number }
   | { kind: 'message'; text: string };
 
+/** The sentence the voice says, and the card it belongs to. */
+export interface SpokenSentence {
+  id: string;
+  text: string;
+}
+
 /** Where narration is: which card, and which of its sentences. */
 interface Place {
   id: string;
@@ -52,6 +58,8 @@ interface Place {
 export function createVoicePlayer(options: VoicePlayerOptions) {
   const [playing, setPlaying] = createSignal(false);
   const [line, setLine] = createSignal<VoiceLine | null>(null);
+  // Kept through a pause, so what the reader last heard stays marked on the page.
+  const [spoken, setSpoken] = createSignal<SpokenSentence | null>(null);
   // Bumped by every change; narration that finds it moved on stops where it is.
   let run = 0;
   let disposed = false;
@@ -100,6 +108,7 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
       if (token !== run) return;
       next = voiced(sentences[i + 1]);
       position = { id: node.id, sentence: i };
+      setSpoken({ id: node.id, text: sentences[i] });
       await options.out.play(speech);
       if (token !== run) return;
     }
@@ -202,6 +211,7 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
     on(
       () => options.shown()?.id,
       (id) => {
+        setSpoken(null);
         if (id !== holdAfter) holdAfter = null;
         resumeAt = null;
         if (playing()) narrateShown();
@@ -227,8 +237,11 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
   return {
     playing,
     line,
+    /** The sentence playing or last played; check its card id against the card on screen. */
+    spoken,
     /** Whether Play can start now: a card is on screen and nothing else has the reader. */
     canPlay: options.isOnStop,
+    play: () => void play(),
     toggle: () => {
       if (playing()) pause();
       else void play();

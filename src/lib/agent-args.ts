@@ -256,6 +256,12 @@ export function isEffortArg(args: readonly string[], index: number): boolean {
   );
 }
 
+/** Claude Code and Codex take a model and reasoning level; other agents keep their own args. */
+export function modelProvider(agent: AgentDef): 'claude' | 'codex' | undefined {
+  const name = agent.command.split('/').pop();
+  return name === 'claude' || name === 'codex' ? name : undefined;
+}
+
 /** The model a launch's own args set, if any; the last flag wins, as in the CLIs. */
 export function modelInArgs(args: readonly string[]): string {
   let model = '';

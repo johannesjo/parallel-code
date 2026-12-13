@@ -9,7 +9,7 @@ const { mockGetPrChecks } = vi.hoisted(() => ({
 }));
 
 vi.mock('../store/store', () => ({
-  store: { editorCommand: null },
+  store: { editorCommand: null, taskGitStatus: {} },
   getProject: vi.fn(() => undefined),
   showNotification: vi.fn(),
   getPrChecks: mockGetPrChecks,

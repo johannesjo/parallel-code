@@ -181,6 +181,7 @@ export function CustomThemeDialog(props: CustomThemeDialogProps) {
           <span style={sectionLabelStyle}>AI Prompt</span>
           <div style={{ display: 'flex', gap: '8px' }}>
             <button
+              class="btn-secondary"
               type="button"
               onClick={() => setShowPrompt((v) => !v)}
               style={{

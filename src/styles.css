@@ -241,6 +241,33 @@ body.font-smoothing {
   );
 }
 
+/* With cards on, Finish and Later end the card line instead, so the title keeps
+   its width. Same reveal as the title actions; transparent rather than hidden,
+   so the card line never changes width. Named like the title bar, so Create PR
+   drops its label in narrow columns here too. */
+.task-card-row {
+  container-name: task-title;
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+}
+.task-card-row > .card-line {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+.task-card-row-actions {
+  flex-shrink: 0;
+  padding-right: 10px;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.task-column:not(:hover)
+  .task-card-row:not([data-active='true']):not([data-actions-pinned='true'])
+  .task-card-row-actions:not(:focus-within):not(:has([aria-expanded='true'])) {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .task-action-group {
   display: flex;
   align-items: center;
@@ -280,6 +307,21 @@ body.font-smoothing {
   background: var(--bg-hover);
   border-color: var(--border);
   color: var(--fg);
+}
+
+/* See StableLabel: the hidden widest alternative takes a zero-height first row
+   and the text the row below, so the label is as wide as the wider of the two.
+   The grid's baseline is its top, so hosts should be flex, as all current ones are. */
+.stable-label {
+  display: inline-grid;
+}
+
+.stable-label::after {
+  grid-area: 1 / 1;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  content: attr(data-reserve) / '';
 }
 
 .task-finish-reports {
@@ -358,6 +400,12 @@ body.font-smoothing {
 
 .task-header-badges--routine:not(:empty) {
   margin: 0 0 0 8px;
+}
+
+/* At the row's end, where the panel's right-hand controls line up. */
+.task-branch-terminal {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 /* Reads as the status text it extends; the pointer cursor shows it opens Finish. */
@@ -537,6 +585,8 @@ body.font-smoothing {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* Here, not inline, so the hover rule below can win. */
+  color: inherit;
 }
 
 .task-pr-link {
@@ -642,8 +692,8 @@ body.font-smoothing {
   max-width: min(32ch, 30%);
 }
 
-/* Routine link: neutral like the rest of the bar, emphasis on hover only. */
-.task-branch-source:hover {
+/* Routine links: neutral like the rest of the bar, emphasis on hover only. */
+.task-branch-info-button:hover {
   color: var(--fg);
 }
 
@@ -885,7 +935,7 @@ html[data-look='parallel-code'] .task-branch-info-bar {
 }
 
 html[data-look='parallel-code'] .task-notes-body textarea {
-  padding: 10px 14px 32px !important;
+  padding: 10px 36px 32px 14px !important;
 }
 
 html[data-look='parallel-code'] .task-notes-body textarea::placeholder {
@@ -1062,7 +1112,7 @@ html[data-look='noir'] :is(.input-field, .project-select):focus {
 }
 
 html[data-look='noir'] .task-notes-body textarea {
-  padding: 12px 14px 32px !important;
+  padding: 12px 36px 32px 14px !important;
   font-size: 13px !important;
   line-height: 1.65;
 }
@@ -1279,7 +1329,7 @@ html[data-look^='obsidian'] :is(.info-bar, .changed-files-list-panel, .task-note
 }
 
 html[data-look^='obsidian'] .task-notes-body textarea {
-  padding: 12px 14px 32px !important;
+  padding: 12px 36px 32px 14px !important;
   font-size: 13px !important;
   line-height: 1.65;
 }
@@ -1584,28 +1634,28 @@ html[data-look='catppuccin-mocha'] .task-column.active {
 }
 
 /* Islands Dark — JetBrains 2025.3 inspired: lighter tinted frame, darker uniform island panels.
-   Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient". */
+   Frame uses a color→gray radial reminiscent of JetBrains' "Project Gradient".
+   Accent and frame tint use Parallel Code's cyan instead of JetBrains blue. */
 html[data-look='islands-dark'] {
   color-scheme: dark;
   --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-display: var(--font-ui);
-  --bg: radial-gradient(circle at 0% 0%, #30445e 0%, #2b323d 8%, #26282c 18%);
+  --bg: radial-gradient(circle at 0% 0%, #1f4652 0%, #29343a 8%, #26282c 18%);
   --bg-elevated: #181a1d;
   --bg-input: #1e2126;
   --bg-hover: #23262c;
-  --bg-selected: #25324d;
-  --bg-selected-subtle: #25324d40;
+  --bg-selected: #18343e;
+  --bg-selected-subtle: #18343e80;
   --border: #2c2f34;
   --border-subtle: #232529;
-  --border-focus: #286cf5;
+  --border-focus: #67d9ed;
   --fg: #bcbec4;
   --fg-muted: #9a9da4;
   --fg-subtle: #81848b;
-  --accent: #286cf5;
-  --accent-hover: #6d9df8;
-  --accent-hover-bg: #2468f2;
-  --accent-text: #ffffff;
-  --link: #6d9df8;
+  --accent: #67d9ed;
+  --accent-hover: #91e5f3;
+  --accent-text: #080c10;
+  --link: #67d9ed;
   --success: #6aab73;
   --error: #f75464;
   --warning: #e8a33e;
@@ -1683,6 +1733,13 @@ html[data-look^='islands-'] .task-column.active {
 html[data-look='islands-dark'] .task-title-bar[data-active='true'],
 html[data-look='islands-dark'] .island-header-active {
   box-shadow: inset 0 2px 0 var(--accent);
+}
+
+/* Focus mode shows a single task, so there is nothing for the marker to pick out. */
+html:is([data-look='islands-dark'], [data-look='noir'])
+  .task-column.focus-mode
+  .task-title-bar[data-active='true'] {
+  box-shadow: none;
 }
 
 html[data-look^='islands-'] .tiling-layout-strip > .resize-handle-h {
@@ -2643,13 +2700,6 @@ button {
   user-select: none;
 }
 
-/* The image viewer's stage while the file loads or after it failed. */
-.image-viewer-message {
-  margin: 0;
-  color: var(--fg-muted);
-  cursor: default;
-}
-
 .screen-viewer-hint {
   margin: 0;
   color: var(--fg-subtle);
@@ -2948,7 +2998,7 @@ textarea::placeholder {
 }
 
 .task-item:hover:not([aria-current='true']) {
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg-hover)) !important;
+  background: var(--bg-hover) !important;
   color: var(--fg) !important;
 }
 
@@ -3096,6 +3146,32 @@ textarea::placeholder {
   transform: translateY(1px);
 }
 
+/* Borderless text buttons (links, disclosures, tabs) have no fill or border to
+   change, so hover brings the label to full strength instead. */
+.text-btn:hover:not(:disabled) {
+  color: var(--fg) !important;
+}
+
+/* The shell of PopupMenu: a layer over the window that takes the press closing
+   the menu, and the menu floating on it. Padding, corners and shadow stay each
+   menu's own. */
+.popup-menu-layer {
+  position: fixed;
+  inset: 0;
+}
+.popup-menu {
+  position: fixed;
+  overflow-y: auto;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+/* Rows in small pop-up menus light up under the pointer; keyboard focus gets
+   the shared focus ring. */
+.menu-row:hover:not(:disabled) {
+  background: var(--bg-hover) !important;
+}
+
 /* Projects-section header toggle (collapsed/expanded). Subtle hover so the
    whole row reads as clickable, plus a focus ring matching other sidebar
    controls. */
@@ -3138,10 +3214,27 @@ textarea::placeholder {
   font-weight: 500;
 }
 
+/* The file count never truncates. When the line totals don't fit beside it
+   they wrap onto a second line, which is clipped, so they drop out whole. */
+.changed-files-summary {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  height: 1lh;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 /* The editor geometry must stay the same when the first character is entered. */
 .task-notes-body textarea {
   box-sizing: border-box;
   min-height: 0;
+  /* A line cut by the pane's bottom edge fades out, so it reads as more text
+     below rather than as clipped. Scrolled to the end, the 32px bottom padding
+     keeps the last line clear of the fade. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 16px), transparent);
 }
 
 .task-notes-body .send-notes-btn:disabled {
@@ -3156,10 +3249,14 @@ textarea::placeholder {
 /* CSS-only collapse animation. The grid-rows trick lets the row collapse from
    1fr → 0fr without measuring the children. The intermediate `.projects-clip`
    provides the `overflow: hidden` clip without stealing scroll from the inner
-   list (which needs its own overflow-y: auto). */
+   list (which needs its own overflow-y: auto). On a short window the sidebar
+   section shrinks below the list's max-height; `min-height: 0` here and the
+   flex column on the clip pass that squeeze down so the list scrolls instead
+   of spilling over the controls below it. */
 .projects-collapser {
   display: grid;
   grid-template-rows: 1fr;
+  min-height: 0;
   opacity: 1;
   transition:
     grid-template-rows var(--motion-enter) var(--ease-out),
@@ -3172,6 +3269,8 @@ textarea::placeholder {
 }
 
 .projects-clip {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   overflow: hidden;
 }
@@ -3524,9 +3623,10 @@ html:is(
   background: color-mix(in srgb, var(--accent) 8%, var(--bg-input)) !important;
 }
 
-.dialog-overlay .btn-secondary:focus,
-.dialog-overlay .btn-primary:focus,
-.dialog-overlay .btn-danger:focus {
+/* :focus-visible, not :focus: a mouse click is not a reason for a focus ring. */
+.dialog-overlay .btn-secondary:focus-visible,
+.dialog-overlay .btn-primary:focus-visible,
+.dialog-overlay .btn-danger:focus-visible {
   outline: 2.5px solid var(--border-focus);
   outline-offset: 1.5px;
 }
@@ -3665,7 +3765,7 @@ html:is(
 }
 
 .new-task-appearing {
-  animation: taskAppear 0.16s var(--ease-out);
+  animation: taskAppear var(--motion-enter) var(--ease-out);
 }
 
 /* No max-height here: rows whose name wraps to two lines are taller than any
@@ -3730,6 +3830,8 @@ html:is(
   }
 }
 
+/* Exit durations stay explicit: REMOVE_ANIMATION_MS in src/store/tasks.ts and
+   src/store/terminals.ts waits on them, so change both together. */
 .task-removing {
   animation: taskRemove 0.16s var(--ease-out) forwards;
   pointer-events: none;
@@ -4133,7 +4235,7 @@ html:is(
 
 .dialog-overlay > form,
 .dialog-overlay > .dialog-content {
-  animation: slideUp 0.16s var(--ease-out);
+  animation: slideUp var(--motion-enter) var(--ease-out);
 }
 
 .new-task-panel-form {
@@ -4601,7 +4703,10 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   width: 100%;
 }
 
-.settings-theme-grid > div:hover .preset-clone-btn {
+/* Keyboard focus on the card or its action shows the action, as hovering does:
+   a focused button nobody can see is no use. */
+.settings-theme-grid > div:hover .preset-clone-btn,
+.settings-theme-grid > div:has(:focus-visible) .preset-clone-btn {
   opacity: 1 !important;
 }
 
@@ -4732,7 +4837,7 @@ html:not([data-look^='islands-']) .task-column .shell-terminals-row {
   pointer-events: none;
 }
 
-/* The Islands frame is blue, so its logo needs a contrasting neutral. */
+/* The Islands frame is tinted, so its logo needs a contrasting neutral. */
 html[data-look='islands-dark'] .window-title-icon {
   color: #f4f5f7;
 }
@@ -4959,7 +5064,7 @@ html[data-look='islands-light'] .window-title-icon {
 }
 
 /* macOS native titlebar spacer (overlay style). Its height is mirrored by
-   trafficLightPosition in electron/main.ts, which centres the traffic lights
+   trafficLightPosition in electron/window-chrome.ts, which centres the traffic lights
    on this row. */
 .mac-titlebar-spacer {
   padding-left: 90px;
@@ -5464,9 +5569,6 @@ html[data-look='islands-light'] .window-title-icon {
 
 .canvas-tab-strip {
   scrollbar-width: none;
-}
-.canvas-kind-menu button:hover {
-  background: var(--bg-hover);
 }
 
 .task-canvas-editor {
@@ -6143,7 +6245,7 @@ span.tour-outline-twisty[data-open] {
   background: color-mix(in srgb, var(--fg) 3%, transparent);
   color: var(--fg-muted);
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 1.7;
   white-space: pre;
 }
@@ -6292,7 +6394,7 @@ span.tour-outline-twisty[data-open] {
 .understanding-notes-body {
   margin-top: 8px;
   color: var(--fg-muted);
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 1.6;
 }
 
@@ -6326,7 +6428,7 @@ span.tour-outline-twisty[data-open] {
   padding: 20px 22px;
   border: 1px solid var(--border-subtle);
   color: var(--fg);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .understanding-card[data-form='flow'] .mermaid-rendered {
@@ -6814,6 +6916,12 @@ button.tour-save-state:not(:disabled):hover {
   .task-item-removing,
   .status-dot-pulse {
     animation: none;
+  }
+
+  /* Appears at once, still after its delay so a slipped finger does not flash it.
+     The fill keeps animating: it is the countdown, not decoration. */
+  .hold-to-quit {
+    animation-duration: 0s;
   }
 
   /* The hollow ring alone still says "working"; only the rotation goes. */

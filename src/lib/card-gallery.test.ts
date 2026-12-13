@@ -100,6 +100,7 @@ describe('gallery', () => {
       'branch-health',
       'activity',
       'remote-branch',
+      'links',
     ]);
   });
 

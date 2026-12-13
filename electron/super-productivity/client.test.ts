@@ -128,15 +128,12 @@ describe('createSpClient', () => {
     });
   });
 
-  it('treats a missing, malformed or failed /status as no other device', async () => {
+  it('treats a missing or malformed device field as no other device', async () => {
     const statuses: { status: number; json: unknown }[] = [
       ok({ currentTask: null, currentTaskId: null, taskCount: 0 }),
       ok({ trackingOnOtherDevice: null }),
-      ok({ trackingOnOtherDevice: { taskId: 't9', deviceLabel: '', sinceTs: 1 } }),
-      ok({ trackingOnOtherDevice: { taskId: 't9', deviceLabel: 42, sinceTs: 1 } }),
       ok({ trackingOnOtherDevice: 'Android' }),
       ok('nonsense'),
-      { status: 500, json: { ok: false, error: { code: 'INTERNAL', message: 'x' } } },
     ];
     for (const status of statuses) {
       const client = createSpClient({
@@ -151,6 +148,36 @@ describe('createSpClient', () => {
         value: { current: null, isBreak: false, otherDevice: null },
       });
     }
+  });
+
+  it('counts a device without a usable name as another device', async () => {
+    for (const deviceLabel of ['', '  ', 42, undefined]) {
+      const client = createSpClient({
+        getToken: () => 'tok',
+        fetchImpl: fakeFetch((_m, path) => {
+          if (path === '/status')
+            return ok({ trackingOnOtherDevice: { taskId: 't9', deviceLabel } });
+          return path === '/focus' ? ok({ timer: null }) : ok(null);
+        }),
+      });
+      expect(await client.getTracking()).toEqual({
+        ok: true,
+        value: { current: null, isBreak: false, otherDevice: 'another device' },
+      });
+    }
+  });
+
+  it('fails when /status fails: an unknown device must not count as none', async () => {
+    const client = createSpClient({
+      getToken: () => 'tok',
+      fetchImpl: fakeFetch((_m, path) => {
+        if (path === '/status') {
+          return { status: 500, json: { ok: false, error: { code: 'INTERNAL', message: 'x' } } };
+        }
+        return path === '/focus' ? ok({ timer: null }) : ok(null);
+      }),
+    });
+    expect(await client.getTracking()).toMatchObject({ ok: false });
   });
 
   it('asks for literal titles on create and rename', async () => {

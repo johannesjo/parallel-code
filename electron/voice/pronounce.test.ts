@@ -71,6 +71,12 @@ describe('createPronouncer', () => {
     expect(pronounce('Tea (two). Coffee & tea!')).toEqual(['tˈiː tˈuː.', 'kˈɔfi ænd tˈiː!']);
   });
 
+  it('reads words that name Object.prototype members like any other', () => {
+    const [sentence] = pronounce('the constructor');
+    expect(sentence.startsWith('ðə ')).toBe(true);
+    expect(sentence.length).toBeGreaterThan('ðə '.length + 3);
+  });
+
   it('returns nothing for text without words', () => {
     expect(pronounce('  ')).toEqual([]);
   });

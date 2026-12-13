@@ -151,6 +151,34 @@ describe('refreshTaskStatus snapshot flag lifecycle', () => {
     expect(snapshot.refreshedAt).toBeGreaterThan(1_000);
   });
 
+  it('drops the commit and line counts a later refresh no longer reports', async () => {
+    seedTask('t-unreadable');
+    setStore('taskGitStatus', 't-unreadable', {
+      ...worktreeStatus('task/t-unreadable'),
+      has_commits_ahead: true,
+      head_sha: 'abc123',
+      lines_added: 12,
+      lines_removed: 3,
+      refreshedAt: 1_000,
+    });
+    // An unreadable worktree reports none of the optional fields.
+    invokeMock.mockResolvedValue({
+      has_committed_changes: false,
+      has_uncommitted_changes: false,
+      current_branch: null,
+      base_branch: null,
+    } satisfies WorktreeStatus);
+
+    refreshTaskStatus('t-unreadable');
+    await flush();
+
+    const snapshot = store.taskGitStatus['t-unreadable'];
+    expect(snapshot.has_commits_ahead).toBeUndefined();
+    expect(snapshot.head_sha).toBeUndefined();
+    expect(snapshot.lines_added).toBeUndefined();
+    expect(snapshot.lines_removed).toBeUndefined();
+  });
+
   it('adopts the switched branch again after the snapshot went stale', async () => {
     seedTask('t-stale');
     // A background task not polled for 5 minutes gets stale merged into its

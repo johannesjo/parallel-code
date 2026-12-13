@@ -90,6 +90,11 @@ export interface WorktreeStatus {
    *  Absent from older senders and when unreadable. */
   lines_added?: number;
   lines_removed?: number;
+  /** The checked-out branch on origin as of the last fetch or push. Absent
+   *  without an origin, on a detached HEAD, and from older senders. */
+  remote?: RemoteBranchState;
+  /** With `remote: 'differs'`: commits only the branch has, and only origin has. */
+  remote_divergence?: RemoteDivergence;
 }
 
 export type VerificationRunStatus =
@@ -144,6 +149,10 @@ export interface MergeStatus {
   /** 0 when `already_landed`: nothing the base gained needs bringing in. */
   main_ahead_count: number;
   conflicting_files: string[];
+  /** Why conflicts with the base could not be checked, such as git older than
+   *  2.38; `conflicting_files` is then empty and proves nothing. Absent when
+   *  the check ran and from older senders. */
+  conflicts_unknown?: string;
   base_branch: string;
   /** Every commit of the branch is on the base already, e.g. cherry-picked
    *  there, so there is nothing left to merge. Absent otherwise and from
@@ -175,6 +184,25 @@ export interface MergeStatus {
   /** The base has commits on neither its upstream nor this branch, and is
    *  behind its upstream. Absent otherwise and from older senders. */
   base_upstream?: BaseUpstreamDivergence;
+}
+
+/** What merging a task does to another open task on the same base. */
+export interface MergeImpact {
+  taskId: string;
+  /** Files that would conflict only once this task merged; existing conflicts are left out. */
+  newConflicts: string[];
+  /** The other task's uncommitted files this task changes; merge-tree cannot see them. */
+  uncommittedOverlap: string[];
+  /** Why this task's conflicts could not be checked. */
+  unknown?: string;
+}
+
+export interface MergeImpactResult {
+  /** `unknown` when the check could not run at all, e.g. this task conflicts with its base. */
+  status: 'ok' | 'unknown';
+  reason?: string;
+  /** Only tasks something happens to; the rest are left out. */
+  impacts: MergeImpact[];
 }
 
 export interface BaseUpstreamDivergence {
@@ -509,6 +537,12 @@ export interface ResourceSnapshot {
   cpuCount: number;
   totalMemoryBytes: number;
   sampledAt: number;
+}
+
+export interface TaskCpuLimitStatus {
+  enabled: boolean;
+  percent: number;
+  error?: string;
 }
 
 export type UpdatePhase =

@@ -43,6 +43,7 @@ const NEVER_SAFE: ReadonlySet<string> = new Set<string>([
   IPC.OpenPath,
   IPC.ReadFileText,
   IPC.ReadImageFile,
+  IPC.ListSiblingImages,
   IPC.ResolveClipboardPaste,
   IPC.SaveDroppedImage,
   IPC.CreateArenaWorktree,

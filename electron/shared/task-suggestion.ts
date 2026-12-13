@@ -3,8 +3,11 @@
  * starts on its own: the creating task shows a preview card with the title, a
  * short summary and the full prompt, and the user starts, edits or dismisses it.
  * Shared by the MCP server, the remote route and the renderer, which each check
- * requests again.
+ * requests again. Project chat's proposals, its create_task calls held while the
+ * user confirms tasks first, are suggestions too, marked by their request id.
  */
+
+import type { TaskProposalResult, WaitingTaskProposal } from './delegation-types.js';
 
 export const TASK_SUGGESTION_LIMITS = {
   title: 80,
@@ -21,14 +24,23 @@ export const TASK_SUGGESTION_LIMITS = {
 } as const;
 
 const ID = /^suggestion_[a-z0-9]{8}$/;
+/** IDs as the main process checks them, such as create_task's requestId. */
+const SAFE_ID = /^[a-zA-Z0-9_-]{1,128}$/;
+/** A proposal's summary on its card: the opening of its prompt. */
+const PROPOSAL_SUMMARY = 240;
+/** As the main process checks create_task's card. */
+const CARD_TITLE_MAX = 200;
 /**
- * Control, bidi and zero-width characters, as delegation rejects in peer prompts.
- * The card is the user's only look at the prompt before it runs, so nothing may
- * hide or reorder text in it, or break out of the bracketed paste that sends it.
+ * Control, bidi, zero-width and other invisible characters, including the tag
+ * characters a model reads but a screen does not show (as `task-screens-answer.ts`
+ * refuses in commands). The card, and the Memory page for an entry, is the user's
+ * only look at text before an agent reads it, so nothing may hide or reorder text
+ * in it, or break out of the bracketed paste that sends it. Tabs and line breaks
+ * stay allowed; so do variation selectors, which emoji need.
  */
 export const UNSAFE_TEXT =
-  // eslint-disable-next-line no-control-regex
-  /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/;
+  // eslint-disable-next-line no-control-regex -- matching controls is the point
+  /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u2069\u3164\ufeff\uffa0\u{e0000}-\u{e007f}]/u;
 
 export interface TaskSuggestionInput {
   title: string;
@@ -50,6 +62,10 @@ export interface TaskSuggestion extends TaskSuggestionInput {
   answeredAt?: number;
   /** The task the user started from it. */
   startedTaskId?: string;
+  /** A proposal's create_task request id, so a repeated request finds this card. */
+  requestId?: string;
+  /** The KANBAN.md card a proposal's task starts from, by title. */
+  card?: string;
 }
 
 export type TaskSuggestionRequest =
@@ -73,7 +89,7 @@ export function isTaskSuggestionId(value: unknown): value is string {
 function line(value: unknown, name: string, max: number): string {
   if (typeof value !== 'string') throw new Error(`${name} must be a string.`);
   if (UNSAFE_TEXT.test(value))
-    throw new Error(`${name} must not contain control, bidi or zero-width characters.`);
+    throw new Error(`${name} must not contain control, bidi or other hidden characters.`);
   const result = value.replace(/\s+/g, ' ').trim();
   if (!result) throw new Error(`${name} must not be empty.`);
   if (result.length > max) throw new Error(`${name} must be at most ${max} characters.`);
@@ -83,7 +99,7 @@ function line(value: unknown, name: string, max: number): string {
 function prompt(value: unknown): string {
   if (typeof value !== 'string') throw new Error('prompt must be a string.');
   if (UNSAFE_TEXT.test(value))
-    throw new Error('prompt must not contain control, bidi or zero-width characters.');
+    throw new Error('prompt must not contain control, bidi or other hidden characters.');
   const result = value.trim();
   if (!result) throw new Error('prompt must not be empty.');
   if (new TextEncoder().encode(result).length > TASK_SUGGESTION_LIMITS.promptBytes)
@@ -101,6 +117,78 @@ export function parseTaskSuggestionInput(value: unknown): TaskSuggestionInput {
     tldr: line(record.tldr, 'tldr', TASK_SUGGESTION_LIMITS.tldr),
     prompt: prompt(record.prompt),
   };
+}
+
+function proposalSummary(text: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (flat.length <= PROPOSAL_SUMMARY) return flat;
+  const cut = flat.slice(0, PROPOSAL_SUMMARY - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > PROPOSAL_SUMMARY / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/**
+ * A proposal's card from create_task's name and prompt, with the prompt's opening
+ * as its summary; throws with a message that names create_task's own fields.
+ */
+export function parseTaskProposalInput(value: {
+  name: unknown;
+  prompt: unknown;
+  card?: unknown;
+}): TaskSuggestionInput & { card?: string } {
+  const body = prompt(value.prompt);
+  return {
+    title: line(value.name, 'name', TASK_SUGGESTION_LIMITS.title),
+    tldr: proposalSummary(body),
+    prompt: body,
+    ...(value.card !== undefined && { card: line(value.card, 'card', CARD_TITLE_MAX) }),
+  };
+}
+
+/** A saved proposal's card title, or undefined when it is not one. */
+function restoredCard(value: unknown): string | undefined {
+  try {
+    return value === undefined ? undefined : line(value, 'card', CARD_TITLE_MAX);
+  } catch {
+    return undefined;
+  }
+}
+
+export function isTaskProposalRequestId(value: unknown): value is string {
+  return typeof value === 'string' && SAFE_ID.test(value);
+}
+
+/** The renderer's answer to a proposal, checked again by the main process. */
+export function parseTaskProposalResult(value: unknown): TaskProposalResult {
+  const raw =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  const { status, proposalId, taskId } = raw;
+  if (!isTaskSuggestionId(proposalId)) throw new Error('The app returned no proposal.');
+  if (status === 'awaiting_approval' || status === 'dismissed') return { status, proposalId };
+  if (status === 'started')
+    return {
+      status,
+      proposalId,
+      ...(typeof taskId === 'string' && SAFE_ID.test(taskId) && { taskId }),
+    };
+  throw new Error('The app returned no proposal.');
+}
+
+/** The renderer's list of waiting proposals; malformed entries are dropped. */
+export function parseWaitingTaskProposals(value: unknown): WaitingTaskProposal[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw: unknown) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+    const { proposalId, name } = raw as Record<string, unknown>;
+    return isTaskSuggestionId(proposalId) &&
+      typeof name === 'string' &&
+      name.length > 0 &&
+      name.length <= TASK_SUGGESTION_LIMITS.title
+      ? [{ proposalId, name }]
+      : [];
+  });
 }
 
 export function parseTaskSuggestionRequest(value: unknown): TaskSuggestionRequest {
@@ -134,7 +222,8 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
   for (const raw of value) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const record = raw as Record<string, unknown>;
-    const { id, createdAt, status, answeredAt, startedTaskId } = record;
+    const { id, createdAt, status, answeredAt, startedTaskId, requestId } = record;
+    const card = restoredCard(record.card);
     if (!isTaskSuggestionId(id) || typeof createdAt !== 'number' || !Number.isFinite(createdAt))
       continue;
     if (!STATUSES.includes(status as TaskSuggestionStatus)) continue;
@@ -153,6 +242,8 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
             }),
         ...(typeof answeredAt === 'number' && Number.isFinite(answeredAt) && { answeredAt }),
         ...(typeof startedTaskId === 'string' && startedTaskId && { startedTaskId }),
+        ...(isTaskProposalRequestId(requestId) && { requestId }),
+        ...(card && { card }),
       });
     } catch {
       // Not worth keeping: the agent can suggest it again.

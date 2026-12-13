@@ -19,7 +19,10 @@ const { terminalProps, invoke, runBookmarkInTask, spawnShellForTask } = vi.hoist
 // panelUserSize reactively and one owner holds the key format).
 vi.mock('../store/store', async () => {
   const { collapseStoreMock } = await import('./test-helpers/collapse-store-mock');
+  const dockerTask =
+    await vi.importActual<typeof import('../store/docker-task')>('../store/docker-task');
   return {
+    ...dockerTask,
     store: {
       focusMode: false,
       taskSplitMode: {},

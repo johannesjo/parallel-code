@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { checkMergeStatus } from './git.js';
+import { checkMergeStatus, getWorktreeStatus } from './git.js';
 
 const directories: string[] = [];
 function git(cwd: string, ...args: string[]): string {
@@ -114,5 +114,29 @@ describe('checkMergeStatus remote state', () => {
   it('reports nothing for a repository without an origin', async () => {
     const child = fixture(false);
     expect((await checkMergeStatus(child, 'main')).remote).toBeUndefined();
+  });
+});
+
+describe('getWorktreeStatus remote state', () => {
+  it('follows a branch from never pushed to pushed to ahead of origin', async () => {
+    const child = fixture(true);
+    expect(await getWorktreeStatus(child, 'main')).toMatchObject({ remote: 'unpushed' });
+    git(child, 'push', '-u', 'origin', 'child');
+    const pushed = await getWorktreeStatus(child, 'main');
+    expect(pushed.remote).toBe('pushed');
+    expect(pushed.remote_divergence).toBeUndefined();
+    commit(child, 'more.txt');
+    expect(await getWorktreeStatus(child, 'main')).toMatchObject({
+      remote: 'differs',
+      remote_divergence: { ahead: 1, behind: 0 },
+    });
+  });
+
+  it('reports nothing without an origin or on a detached HEAD', async () => {
+    expect((await getWorktreeStatus(fixture(false), 'main')).remote).toBeUndefined();
+    const child = fixture(true);
+    git(child, 'push', '-u', 'origin', 'child');
+    git(child, 'checkout', '--detach');
+    expect((await getWorktreeStatus(child, 'main')).remote).toBeUndefined();
   });
 });

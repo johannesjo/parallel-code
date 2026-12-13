@@ -8,7 +8,6 @@ import {
   onMount,
   type JSX,
 } from 'solid-js';
-import { Portal } from 'solid-js/web';
 import {
   setTaskFocusedPanel,
   isPanelFocused,
@@ -43,7 +42,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { CanvasFilePicker } from './CanvasFilePicker';
 import { CanvasTabStrip } from './CanvasTabStrip';
 import { TaskBrowserPanel } from './TaskBrowserPanel';
-import { handleMenuKeyDown } from '../lib/menu-keys';
+import { PopupMenu } from './PopupMenu';
 
 // Lazy: CodeMirror only loads once a document tab is opened.
 const TaskCanvasDocument = lazy(() =>
@@ -70,7 +69,6 @@ interface TaskCanvasPanelProps {
  */
 export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
   let panelRef: HTMLDivElement | undefined;
-  let contextMenuRef: HTMLDivElement | undefined;
   onMount(() => {
     useFocusRegistration(`${props.task.id}:canvas`, () => {
       if (!panelRef || panelRef.contains(document.activeElement)) return;
@@ -124,13 +122,6 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
     return tab && isDocumentTab(tab) ? tab : null;
   };
 
-  createEffect(() => {
-    if (!contextMenu()) return;
-    requestAnimationFrame(() =>
-      contextMenuRef?.querySelector<HTMLButtonElement>('button')?.focus(),
-    );
-  });
-
   // Ask for a file only while empty; a concrete tab opened by an agent or user
   // dismisses a picker left open from the panel's initially empty state.
   createEffect(() => {
@@ -172,11 +163,22 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
     onCleanup(() => unregisterAction(actionKey));
   });
 
+  // What the user chose to discard while it closes. Anything else that closes a
+  // document (the task collapsing, snoozing or closing) saves its edits.
+  let discarding: string | null | undefined;
+  const discards = (key: string) => discarding === null || discarding === key;
+
   function confirmedClose(): void {
     const target = confirmClose();
     setConfirmClose(false);
-    if (typeof target === 'string') closeCanvasTab(props.task.id, target);
-    else closeTaskCanvas(props.task.id);
+    if (target === false) return;
+    discarding = target;
+    try {
+      if (typeof target === 'string') closeCanvasTab(props.task.id, target);
+      else closeTaskCanvas(props.task.id);
+    } finally {
+      discarding = undefined;
+    }
   }
 
   function handleEditorFocusKey(e: KeyboardEvent): void {
@@ -221,8 +223,8 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
     e.preventDefault();
     setContextMenu({
       path,
-      x: Math.max(4, Math.min(e.clientX, window.innerWidth - 204)),
-      y: Math.max(4, Math.min(e.clientY, window.innerHeight - 76)),
+      x: e.clientX,
+      y: e.clientY,
     });
   }
 
@@ -344,6 +346,7 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
                     active={active() === key}
                     onDirty={(dirty) => setDirty(key, dirty)}
                     onLength={(chars) => setChars(key, chars)}
+                    saveOnClose={() => !discards(key)}
                   />
                 }
               >
@@ -373,53 +376,38 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
       />
       <Show when={contextMenu()}>
         {(menu) => (
-          <Portal>
-            <div
-              onPointerDown={() => setContextMenu(null)}
-              style={{ position: 'fixed', inset: '0', 'z-index': 'var(--z-floating)' }}
-            />
-            <div
-              ref={contextMenuRef}
-              role="menu"
-              class="canvas-kind-menu"
-              aria-label={`Actions for ${menu().path}`}
-              onKeyDown={(e) =>
-                handleMenuKeyDown(e, () => {
-                  setContextMenu(null);
-                  panelRef?.focus();
-                })
-              }
-              style={{
-                position: 'fixed',
-                left: `${menu().x}px`,
-                top: `${menu().y}px`,
-                'z-index': 'calc(var(--z-floating) + 1)',
-                width: '200px',
-                padding: '4px',
-                background: theme.bgElevated,
-                border: `1px solid ${theme.border}`,
-                'border-radius': 'var(--radius-md)',
-                'box-shadow': 'var(--shadow-soft)',
-              }}
+          <PopupMenu
+            label={`Actions for ${menu().path}`}
+            anchor={panelRef}
+            at={menu()}
+            width={200}
+            layer="var(--z-floating)"
+            onClose={() => setContextMenu(null)}
+            style={{
+              padding: '4px',
+              'border-radius': 'var(--radius-md)',
+              'box-shadow': 'var(--shadow-soft)',
+            }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-row"
+              onClick={() => openDefaultEditor(menu().path)}
+              style={contextMenuItemStyle}
             >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => openDefaultEditor(menu().path)}
-                style={contextMenuItemStyle}
-              >
-                Open in default editor
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => openFullscreenEditor(menu().path)}
-                style={contextMenuItemStyle}
-              >
-                Open in fullscreen editor
-              </button>
-            </div>
-          </Portal>
+              Open in default editor
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              class="menu-row"
+              onClick={() => openFullscreenEditor(menu().path)}
+              style={contextMenuItemStyle}
+            >
+              Open in fullscreen editor
+            </button>
+          </PopupMenu>
         )}
       </Show>
     </div>

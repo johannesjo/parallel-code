@@ -23,7 +23,11 @@ import type { DocumentCandidateRecord, DocumentRunRecord } from './types';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 // happy-dom strips the outer paragraph in DOMPurify. Use the renderer's markup for this UI test.
-vi.mock('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
+// Callable too: the Markdown sanitizer makes an instance of its own.
+vi.mock('dompurify', () => {
+  const purify = { sanitize: (html: string) => html, addHook: () => {} };
+  return { default: Object.assign(() => purify, purify) };
+});
 vi.mock('../store/notification', () => ({ showNotification: vi.fn() }));
 vi.mock('../lib/ipc', () => ({
   invoke,
@@ -119,7 +123,9 @@ async function openWith(
   dispose = render(
     () => (
       <Show when={inlineReview()}>
-        {(review) => <InlineReview run={review().run} candidate={review().candidate} />}
+        {(review) => (
+          <InlineReview run={review().run} candidate={review().candidate} projectRoot="/proj" />
+        )}
       </Show>
     ),
     host,
@@ -290,7 +296,7 @@ it('says in the bar why Accept is off once the run is stale', async () => {
   document.body.append(host);
   const stale = { ...run([candidate('a')]), status: 'stale' as const };
   const disposeStale = render(
-    () => <InlineReview run={stale} candidate={stale.candidates[0]} />,
+    () => <InlineReview run={stale} candidate={stale.candidates[0]} projectRoot="/proj" />,
     host,
   );
 

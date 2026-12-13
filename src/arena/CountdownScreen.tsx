@@ -1,5 +1,5 @@
 import { createSignal, onMount, onCleanup, createEffect } from 'solid-js';
-import { setPhase } from './store';
+import { beginBattle } from './store';
 
 export function CountdownScreen() {
   const [count, setCount] = createSignal(3);
@@ -13,7 +13,7 @@ export function CountdownScreen() {
         setCount(current);
       } else {
         clearInterval(interval);
-        setPhase('battle');
+        beginBattle();
       }
     }, 800);
     onCleanup(() => clearInterval(interval));

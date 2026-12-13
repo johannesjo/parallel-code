@@ -121,6 +121,22 @@ describe.skipIf(process.platform === 'win32')('runWorktreeScript', () => {
     expect(describeWorktreeScriptFailure('Teardown', result)).toBeUndefined();
   });
 
+  it('keeps a character whole when its bytes arrive in two chunks', async () => {
+    const root = tempDir();
+    const worktree = worktreeDir();
+    const result = await runWorktreeScript(
+      {
+        worktreePath: worktree,
+        projectRoot: root,
+        // é is C3 A9; the pause sends its bytes as separate chunks.
+        script: "printf 'caf\\303'; sleep 0.2; printf '\\251\\n'",
+      },
+      shellDeps,
+    );
+    expect(result.outputTail).toContain('café');
+    expect(result.outputTail).not.toContain('\uFFFD');
+  });
+
   it('stops at the first failing line and reports the exit code with the output', async () => {
     const root = tempDir();
     const worktree = worktreeDir();

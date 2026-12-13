@@ -1,8 +1,8 @@
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import type { BaseUpstreamDivergence } from './shared-types.js';
+import { exec } from './git-exec.js';
+import { mergeWithoutStash } from './sandboxed-git-ops.js';
+import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
-const exec = promisify(execFile);
 const MAX_BUFFER = 8 * 1024 * 1024;
 const MAX_COMMITS = 10;
 
@@ -12,6 +12,8 @@ async function git(cwd: string, args: string[]): Promise<string> {
 }
 
 const lines = (text: string) => text.split('\n').filter(Boolean);
+/** `-z` output: names unquoted, as merge-tree's conflicting files are. */
+const paths = (text: string) => text.split('\0').filter(Boolean);
 
 function parseCommits(text: string): { hash: string; subject: string }[] {
   return lines(text).map((line) => {
@@ -65,21 +67,22 @@ export async function baseUpstreamDivergence(
       'log',
       '--format=',
       '--name-only',
+      '-z',
       '--no-renames',
       '--diff-merges=first-parent',
       ...localRange,
     ]),
-    git(worktreePath, ['diff', '--name-only', '--no-renames', upstream, mainBranch]),
+    git(worktreePath, ['diff', '--name-only', '-z', '--no-renames', upstream, mainBranch]),
     git(worktreePath, ['rev-parse', mainBranch]),
   ]);
-  const touchedSet = new Set(lines(touched));
+  const touchedSet = new Set(paths(touched));
   return {
     upstream,
     head,
     behind: behindCount,
     local_count: localCount,
     local_commits: parseCommits(log),
-    differing_files: lines(differing).filter((file) => touchedSet.has(file)),
+    differing_files: paths(differing).filter((file) => touchedSet.has(file)),
   };
 }
 
@@ -142,5 +145,8 @@ export async function fastForwardBaseToTaskStart(
     () => true,
     () => false,
   );
-  if (behind) await git(mergeRoot, ['merge', '--ff-only', start]);
+  if (!behind) return;
+  // git's merge stashes first where a Docker agent can write (see sandboxed-git-ops.ts).
+  if (sandboxedWorktreeOf(mergeRoot)) await mergeWithoutStash(mergeRoot, start, 'ff-only');
+  else await git(mergeRoot, ['merge', '--ff-only', start]);
 }

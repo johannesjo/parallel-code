@@ -151,7 +151,14 @@ export function TourBalloon(props: BalloonProps): JSX.Element {
           <PickCard tour={props.tour} voice={props.voice} />
         </Match>
         <Match when={props.tour.controller.currentNode()}>
-          {(node) => <TourStop tour={props.tour} node={node()} talk={props.voice?.talk} />}
+          {(node) => (
+            <TourStop
+              tour={props.tour}
+              node={node()}
+              talk={props.voice?.talk}
+              walk={props.voice?.walk}
+            />
+          )}
         </Match>
       </Switch>
     </>

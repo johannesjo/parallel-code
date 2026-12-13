@@ -188,3 +188,67 @@ describe('ScrollingDiffView large-diff collapsing', () => {
     expect(other.style.transition).toContain('opacity');
   });
 });
+
+describe('ScrollingDiffView images', () => {
+  const PNG = 'data:image/png;base64,AAAA';
+  const image = (path: string, status: FileDiff['status']): FileDiff => ({
+    path,
+    status,
+    binary: true,
+    hunks: [],
+  });
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('shows a changed image inline and opens it full screen on click', async () => {
+    vi.mocked(invoke).mockResolvedValue(PNG);
+    const host = mount([image('assets/logo.png', 'A')], null);
+    await flush();
+
+    expect(invoke).toHaveBeenCalledWith('read_image_file', { filePath: '/wt/assets/logo.png' });
+    const img = host.querySelector('img');
+    expect(img?.getAttribute('src')).toBe(PNG);
+    expect(host.textContent).not.toContain('cannot display diff');
+
+    img?.closest('button')?.click();
+    await flush();
+    expect(document.querySelector('[aria-label="Image viewer"]')).not.toBeNull();
+  });
+
+  it('says why an image cannot be shown', async () => {
+    vi.mocked(invoke).mockRejectedValue(
+      new Error("Error invoking remote method 'read_image_file': Error: Image too large to view"),
+    );
+    const host = mount([image('big.png', 'M')], null);
+    await flush();
+    expect(host.textContent).toContain('Could not show image: Image too large to view');
+  });
+
+  it('does not read deleted images or other binary files from the worktree', () => {
+    const host = mount([image('gone.png', 'D'), image('lib.so', 'A')], null);
+    expect(invoke).not.toHaveBeenCalledWith('read_image_file', expect.anything());
+    expect(host.textContent).toContain('Image deleted');
+    expect(host.textContent).toContain('Binary file — cannot display diff');
+  });
+
+  it('does not read images from the live worktree for captured diffs', () => {
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(
+        () => (
+          <ReviewProvider open compilePrompt={() => ''}>
+            <ScrollingDiffView
+              files={[image('logo.png', 'A')]}
+              scrollToPath={null}
+              worktreePath="/wt"
+              allowContextExpansion={false}
+            />
+          </ReviewProvider>
+        ),
+        host,
+      ),
+    );
+    expect(invoke).not.toHaveBeenCalledWith('read_image_file', expect.anything());
+    expect(host.textContent).toContain('Binary file — cannot display diff');
+  });
+});

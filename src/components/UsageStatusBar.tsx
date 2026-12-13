@@ -7,6 +7,7 @@ import { sf } from '../lib/fontScale';
 import type { CreditUsage, UsageProvider, UsageWindow } from '../ipc/types';
 import type { UsageState } from '../store/types';
 import { ResourcesPanel } from './ResourcesPanel';
+import { CardsOffer } from './cards/CardsOffer';
 import {
   USAGE_WARN_PERCENT,
   formatCurrency,
@@ -333,6 +334,7 @@ export function UsageStatusBar() {
       }}
     >
       <For each={USAGE_PROVIDERS}>{(provider) => <ProviderUsage provider={provider} />}</For>
+      <CardsOffer />
       <ResourcesPanel />
     </div>
   );

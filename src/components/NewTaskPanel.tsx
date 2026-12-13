@@ -4,7 +4,8 @@ import type { AppStore, KanbanNewTaskSource, SpNewTaskSource } from '../store/ty
 import { linkNewTaskToSp } from '../store/superProductivityOpen';
 import { linkNewTaskToKanbanCard } from '../store/kanban';
 import { removeTaskIdea } from '../store/ideas';
-import { holdTaskSuggestion, markTaskSuggestionStarted } from '../store/task-suggestions';
+import { holdTaskSuggestion } from '../store/task-suggestions';
+import { markSuggestionStarted, proposalCreatorFor } from '../store/task-proposals';
 import { nameTaskWithModel } from '../store/model-task-name';
 import { activeFeatureHint, markFeatureHintSeen } from '../store/onboarding';
 import { createTaskInBackground, registerOpenDraft } from '../store/task-creation';
@@ -88,7 +89,8 @@ import { splitIncludeSelection } from '../lib/worktree-includes';
 import { theme, sectionLabelStyle, bannerStyle } from '../lib/theme';
 import { isMac } from '../lib/platform';
 import { AgentSelector } from './AgentSelector';
-import { NewTaskModelPicker, modelProvider } from './NewTaskModelPicker';
+import { NewTaskModelPicker } from './NewTaskModelPicker';
+import { modelProvider } from '../lib/agent-args';
 import { reviewerWithModel } from '../lib/agent-handoff';
 import { FeatureHint } from './FeatureHint';
 import { BranchPrefixField } from './BranchPrefixField';
@@ -1113,6 +1115,8 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         maxConcurrentTasks: orchestrationEnabled()
           ? clampCoordinatorConcurrentTasks(maxConcurrentTasks())
           : undefined,
+        // A Project chat proposal, edited first: Project chat follows the task as if it started it.
+        createdByTaskId: proposalCreatorFor(suggestionSource(), projectId),
       };
       const source = spSource();
       const card = kanbanSource();
@@ -1137,8 +1141,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
           if (source) linkNewTaskToSp(taskId, source, projectId);
           if (card) void linkNewTaskToKanbanCard(taskId, card, projectId);
           if (idea) removeTaskIdea(idea);
-          if (suggestion)
-            markTaskSuggestionStarted(suggestion.taskId, suggestion.suggestionId, taskId);
+          if (suggestion) markSuggestionStarted(suggestion.taskId, suggestion.suggestionId, taskId);
           if (!manualName && p) void nameTaskWithModel(taskId, p);
           // A prefill decided the link itself (null = deliberately none).
           const root = getProjectPath(projectId);
@@ -1236,7 +1239,8 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   createEffect(() => {
     if (!props.open) return;
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || topDialog() || !panelRef?.contains(e.target as Node)) return;
+      if (e.key !== 'Escape' || e.isComposing) return;
+      if (topDialog() || !panelRef?.contains(e.target as Node)) return;
       e.stopImmediatePropagation();
       requestClose();
     };
@@ -1259,9 +1263,11 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
           setStore('newTaskPanelFocused', false);
         }
       }}
+      // Sized to its fields, so the footer sits right below them instead of at
+      // the column's foot; capped at the column, where the fields scroll.
       style={{
         position: 'relative',
-        height: '100%',
+        'max-height': '100%',
         display: 'flex',
         'flex-direction': 'column',
         background: theme.islandBg,
@@ -1455,7 +1461,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                 padding: '10px 14px',
                 color: theme.fg,
                 'font-size': '14px',
-                'font-family': 'var(--font-mono)',
+                'font-family': 'var(--font-ui)',
                 outline: 'none',
                 resize: 'vertical',
               }}
@@ -1539,6 +1545,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
           >
             <button
               type="button"
+              class="text-btn"
               aria-expanded={advancedOpen()}
               aria-controls={advancedOptionsId}
               onClick={() => setAdvancedOpen((open) => !open)}
@@ -1665,11 +1672,16 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                     value={gitIsolation()}
                     onChange={setGitIsolation}
                   />
-                  <Show when={directDisabled()}>
-                    <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
-                      This project already has a task on the current branch
-                    </span>
-                  </Show>
+                  {/* Its line is kept, so switching projects never shifts the options below. */}
+                  <span
+                    style={{
+                      'font-size': '12px',
+                      color: theme.fgSubtle,
+                      visibility: directDisabled() ? 'visible' : 'hidden',
+                    }}
+                  >
+                    This project already has a task on the current branch
+                  </span>
                 </div>
               </Show>
 
@@ -1755,20 +1767,21 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                       checked={skipPermissions()}
                       onChange={setSkipPermissions}
                     />
-                    <Show when={skipPermissions()}>
-                      <Show when={!dockerMode() && store.dockerAvailable}>
-                        <div style={{ 'font-size': '12px', color: theme.fgMuted }}>
-                          Tip: Enable Docker isolation to limit the blast radius of skip-permissions
-                          mode.
-                        </div>
-                      </Show>
-                      <Show when={!store.dockerAvailable}>
-                        <div style={{ 'font-size': '12px', color: theme.fgMuted }}>
-                          Install Docker to enable container isolation for safer skip-permissions
-                          mode.
-                        </div>
-                      </Show>
-                    </Show>
+                    {/* Its line is kept, so ticking the box never shifts the options below. */}
+                    <div
+                      style={{
+                        'font-size': '12px',
+                        color: theme.fgMuted,
+                        visibility:
+                          skipPermissions() && !(dockerMode() && store.dockerAvailable)
+                            ? 'visible'
+                            : 'hidden',
+                      }}
+                    >
+                      {store.dockerAvailable
+                        ? 'Tip: Enable Docker isolation to limit the blast radius of skip-permissions mode.'
+                        : 'Install Docker to enable container isolation for safer skip-permissions mode.'}
+                    </div>
                   </div>
                 </Show>
 

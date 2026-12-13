@@ -33,13 +33,18 @@ import {
 } from './CommitNavBar';
 import type { UnderstandingTourState } from '../lib/create-understanding-tour';
 import { TourHint } from './understanding/TourHint';
-import { isBinaryPath } from './file-link-menu';
+import { isBinaryPath } from '../lib/file-kind';
 import { changedFileMenuItems } from './changed-file-menu';
 import { createCardMenu } from './board/card-menu';
+import { createMarkdownViewer } from './MarkdownViewerDialog';
+import { createImageViewer } from './ImageViewer';
+import { imageDestinationForTask } from './send-image-to-agent';
 import type { ChangedFile, CoverageFileSummary, CoverageSummary, NestedRepo } from '../ipc/types';
 
 interface ChangedFilesListProps {
   worktreePath: string;
+  /** The task whose agent an image opened from a row's menu can be sent to. */
+  taskId?: string;
   /** Fixed inventory when viewing a tour's captured diff. */
   filesOverride?: ChangedFile[];
   isActive?: boolean;
@@ -63,6 +68,11 @@ interface ChangedFilesListProps {
   branchName?: string | null;
   /** Base branch for diff comparison (e.g. 'main', 'develop'). Undefined = auto-detect. */
   baseBranch?: string;
+  /**
+   * Newest commit of the task. A change refetches the list, because only the
+   * active task polls and work committed in another visible task would stay unseen.
+   */
+  headCommit?: string;
   /** Reports coverage changes when task or base coverage data refreshes. */
   onCoverageComparisonChange?: (comparison: CoverageComparison | null) => void;
   /** Reports the listed files whenever the list refreshes. */
@@ -773,6 +783,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
     const branchName = props.branchName;
     const baseBranch = props.baseBranch;
     const selection = props.selectedCommit;
+    void props.headCommit;
     const singleCommitHash = isCommitHashSelection(selection) ? selection : null;
     const uncommittedOnly = isUncommittedSelection(selection);
     const comparisonEnabled = hasCoverageArtifact() || hasBaseCoverageArtifact();
@@ -1027,6 +1038,8 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
   createEffect(() => props.onTotalsChange?.({ added: totalAdded(), removed: totalRemoved() }));
 
   const [menuRow, setMenuRow] = createSignal<FlatTreeRow>();
+  const markdownViewer = createMarkdownViewer();
+  const imageViewer = createImageViewer();
   const rowMenu = createCardMenu({
     label: () => menuRow()?.node.path ?? '',
     items: () => {
@@ -1034,6 +1047,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
       if (!row) return [];
       const file = row.node.file;
       const onFileClick = props.onFileClick;
+      const onMarkdown = props.onOpenMarkdownClick;
       return changedFileMenuItems({
         worktreePath: props.worktreePath,
         path: row.node.path,
@@ -1041,6 +1055,12 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
         status: file?.status,
         onDisk: canOpenFilesInEditor() && !!props.worktreePath,
         openDiff: file && onFileClick ? () => onFileClick(file) : undefined,
+        openDialog: markdownViewer.show,
+        openInSidePanel: file && onMarkdown ? () => onMarkdown(file) : undefined,
+        openImage: (path) => {
+          const taskId = props.taskId;
+          imageViewer.show(path, taskId ? imageDestinationForTask(taskId) : undefined);
+        },
       });
     },
   });
@@ -1268,6 +1288,8 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
           )}
         </Index>
         <rowMenu.Menu />
+        {markdownViewer.view()}
+        {imageViewer.view()}
       </div>
       {/* Without totals, a bare "no report" glyph would fill a whole row. */}
       <Show

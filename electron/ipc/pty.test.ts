@@ -16,6 +16,11 @@ const { mockExecFileSync, mockExecFile, mockChildProcessSpawn, mockPtySpawn, moc
     });
 
     const mockExecFile = vi.fn();
+    // Answers like a command that printed nothing; tests script other replies.
+    mockExecFile.mockImplementation((...args: unknown[]) => {
+      const callback = args[args.length - 1];
+      if (typeof callback === 'function') callback(null, '', '');
+    });
     const mockChildProcessSpawn = vi.fn(() => ({
       stdout: { on: vi.fn() },
       stderr: { on: vi.fn() },
@@ -127,6 +132,8 @@ import {
 } from './pty.js';
 import { startAgentHookServer } from '../agent-hooks/server.js';
 import { setProjectAgentEnv } from './project-env.js';
+import { taskCpuLimit } from '../task-cpu/controller.js';
+import { forgetSandboxedWorktree, sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 
 let tempPaths: string[] = [];
 let agentCounter = 0;
@@ -368,6 +375,29 @@ describe('spawnAgent project env', () => {
   });
 });
 
+describe('spawnAgent task CPU limit', () => {
+  it('uses the native launcher and releases the PTY process on exit', async () => {
+    const release = vi.fn();
+    const track = vi.spyOn(taskCpuLimit, 'track').mockReturnValue(release);
+    const launch = { command: '/cpu-wrapper', args: ['claude', '--print', 'hello'] };
+    vi.spyOn(taskCpuLimit, 'command').mockReturnValue(launch);
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ dockerMode: false }));
+    expect(getLastSpawnCall()).toMatchObject(launch);
+    const proc = mockPtySpawn.mock.results[0].value as ReturnType<typeof mockPtySpawn>;
+    expect(track).toHaveBeenCalledExactlyOnceWith(proc.pid);
+    proc.emitExit({ exitCode: 0, signal: undefined });
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the Docker CLI outside the native task budget', async () => {
+    const wrap = vi.spyOn(taskCpuLimit, 'command');
+    const track = vi.spyOn(taskCpuLimit, 'track');
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ dockerMode: true }));
+    expect(wrap).not.toHaveBeenCalled();
+    expect(track).not.toHaveBeenCalled();
+  });
+});
+
 describe('spawnAgent docker mode', () => {
   it('uses --network host (not --add-host, which is incompatible with host networking on Linux)', async () => {
     await spawnAgent(createMockNotify(), buildSpawnArgs({ cwd: '/workspace/project' }));
@@ -489,21 +519,30 @@ describe('spawnAgent docker mode', () => {
     expect(logged).not.toContain('split-secret');
   });
 
-  it('redacts shell command strings in spawn debug logs', async () => {
-    await spawnAgent(
-      createMockNotify(),
-      buildSpawnArgs({
-        command: '/bin/sh',
-        args: ['-c', 'codex exec "prompt containing private context"'],
-        dockerMode: false,
-      }),
-    );
+  it.each([false, true])(
+    'redacts shell commands in spawn logs with a CPU wrapper: %s',
+    async (wrapped) => {
+      if (wrapped) {
+        vi.spyOn(taskCpuLimit, 'command').mockImplementation((command, args) => ({
+          command: '/app/mac-helper',
+          args: ['exec', '/temporary-gate', command, ...args],
+        }));
+      }
+      await spawnAgent(
+        createMockNotify(),
+        buildSpawnArgs({
+          command: '/bin/sh',
+          args: ['-c', 'codex exec "prompt containing private context"'],
+          dockerMode: false,
+        }),
+      );
 
-    const ctx = getSpawnCommandLogCtx();
+      const ctx = getSpawnCommandLogCtx();
 
-    expect(ctx.command).toBe('/bin/sh');
-    expect(ctx.args).toEqual(['-c', '<redacted>']);
-  });
+      expect(ctx.command).toBe('/bin/sh');
+      expect(ctx.args).toEqual(['-c', '<redacted>']);
+    },
+  );
 
   it('redacts a setup script run inside Docker, whose -e is not a docker flag', async () => {
     await spawnAgent(
@@ -844,24 +883,74 @@ describe('spawnAgent docker mode', () => {
   });
 
   describe('dockerMountWorktreeParent', () => {
-    it('mounts parent directory when dockerMountWorktreeParent is true', async () => {
-      await spawnAgent(
-        createMockNotify(),
-        buildSpawnArgs({
-          cwd: '/Users/alice/git/my-repo/.worktrees/task/coordinator-abc',
-          dockerMountWorktreeParent: true,
-        }),
+    /** A repository with a linked worktree at `.worktrees/task/<name>`, as git makes one. */
+    function linkedWorktree(name: string): { repo: string; worktree: string; gitDir: string } {
+      const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pty-gitdir-')));
+      const worktree = path.join(repo, '.worktrees', 'task', name);
+      const gitDir = path.join(repo, '.git', 'worktrees', name);
+      fs.mkdirSync(path.join(repo, '.git', 'objects'), { recursive: true });
+      fs.mkdirSync(path.join(repo, '.git', 'refs'), { recursive: true });
+      // Every repository has one; without it the mounts can't tell whether the disk ignores case.
+      fs.writeFileSync(
+        path.join(repo, '.git', 'config'),
+        '[core]\n\trepositoryformatversion = 0\n',
       );
+      fs.mkdirSync(gitDir, { recursive: true });
+      fs.mkdirSync(worktree, { recursive: true });
+      fs.writeFileSync(path.join(gitDir, 'commondir'), '../..\n');
+      fs.writeFileSync(path.join(gitDir, 'gitdir'), `${path.join(worktree, '.git')}\n`);
+      // What `git worktree add --relative-paths` writes.
+      fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ../../../.git/worktrees/${name}\n`);
+      return { repo, worktree, gitDir };
+    }
 
-      const volumeFlags = getFlagValues(getLastSpawnCall().args, '-v');
-      // Parent directory should be mounted
-      expect(volumeFlags).toContain(
-        '/Users/alice/git/my-repo/.worktrees/task:/Users/alice/git/my-repo/.worktrees/task',
-      );
-      // Coordinator worktree itself still mounted
-      expect(volumeFlags).toContain(
-        '/Users/alice/git/my-repo/.worktrees/task/coordinator-abc:/Users/alice/git/my-repo/.worktrees/task/coordinator-abc',
-      );
+    it('shows sibling worktrees read-only and keeps the .git file read-only', async () => {
+      const { repo, worktree } = linkedWorktree('coordinator-abc');
+      try {
+        await spawnAgent(
+          createMockNotify(),
+          buildSpawnArgs({ cwd: worktree, dockerMountWorktreeParent: true }),
+        );
+
+        const volumeFlags = getFlagValues(getLastSpawnCall().args, '-v');
+        const parent = path.dirname(worktree);
+        expect(volumeFlags).toContain(`${parent}:${parent}:ro`);
+        // The worktree itself is still writable, all but its .git file.
+        expect(volumeFlags).toContain(`${worktree}:${worktree}`);
+        const pointer = path.join(worktree, '.git');
+        expect(volumeFlags).toContain(`${pointer}:${pointer}:ro`);
+        expect(sandboxedWorktreeOf(worktree)).toBe(worktree);
+      } finally {
+        forgetSandboxedWorktree(worktree);
+        fs.rmSync(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('lets git in the container commit without making the repository config writable', async () => {
+      const { repo, worktree, gitDir } = linkedWorktree('child');
+      try {
+        await spawnAgent(
+          createMockNotify(),
+          buildSpawnArgs({ cwd: worktree, dockerMountWorktreeParent: true }),
+        );
+
+        const volumeFlags = getFlagValues(getLastSpawnCall().args, '-v');
+        const mainGitDir = path.join(repo, '.git');
+        expect(volumeFlags).toContain(`${mainGitDir}:${mainGitDir}:ro`);
+        for (const dir of ['objects', 'refs', 'logs']) {
+          const p = path.join(mainGitDir, dir);
+          expect(volumeFlags).toContain(`${p}:${p}`);
+        }
+        expect(volumeFlags).toContain(`${gitDir}:${gitDir}`);
+        for (const file of ['commondir', 'gitdir', 'config.worktree']) {
+          const p = path.join(gitDir, file);
+          expect(volumeFlags).toContain(`${p}:${p}:ro`);
+        }
+        expect(fs.readFileSync(path.join(gitDir, 'config.worktree'), 'utf8')).toBe('');
+      } finally {
+        forgetSandboxedWorktree(worktree);
+        fs.rmSync(repo, { recursive: true, force: true });
+      }
     });
 
     it('mounts dockerReadOnlyMounts read-only', async () => {
@@ -2121,6 +2210,38 @@ describe('buildDockerImage', () => {
   });
 });
 
+describe('buildDockerImage default image', () => {
+  it('tries again after a build that found no Dockerfile', async () => {
+    const exists = vi.spyOn(fs, 'existsSync').mockReturnValue(false);
+    try {
+      await expect(buildDockerImage(createMockNotify(), 'channel:build')).resolves.toEqual({
+        ok: false,
+        error: 'Dockerfile not found',
+      });
+    } finally {
+      exists.mockRestore();
+    }
+    mockChildProcessSpawn.mockClear();
+
+    const retry = buildDockerImage(createMockNotify(), 'channel:build');
+
+    expect(mockChildProcessSpawn).toHaveBeenCalledWith(
+      'docker',
+      expect.arrayContaining(['build']),
+      expect.anything(),
+    );
+    // End the build so later tests start their own.
+    const proc = mockChildProcessSpawn.mock.results[0]?.value as {
+      on: ReturnType<typeof vi.fn>;
+    };
+    const close = proc.on.mock.calls.find(([event]) => event === 'close')?.[1] as (
+      code: number,
+    ) => void;
+    close(0);
+    await expect(retry).resolves.toEqual({ ok: true });
+  });
+});
+
 describe('killAgent — Docker container lifecycle', () => {
   it('calls docker stop with the predictable container name when agent is killed', async () => {
     const agentId = nextAgentId();
@@ -2144,6 +2265,52 @@ describe('killAgent — Docker container lifecycle', () => {
     // (no random suffix) so we can always `docker stop` it by name.
     expect(expected.startsWith('parallel-code-')).toBe(true);
     expect(expected.length).toBe(14 + 12); // 'parallel-code-' + 12 chars
+  });
+
+  it('removes a container holding its name before each launch', async () => {
+    const agentId = nextAgentId();
+    const rmCalls = () =>
+      mockExecFile.mock.calls.flatMap((call, index) =>
+        call[0] === 'docker' && (call[1] as string[])[0] === 'rm'
+          ? [{ args: call[1], order: mockExecFile.mock.invocationCallOrder[index] ?? 0 }]
+          : [],
+      );
+
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+    // A relaunch kills only the old `docker run` client, which leaves its container running.
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+
+    const removals = rmCalls();
+    const launches = mockPtySpawn.mock.invocationCallOrder;
+    expect(removals.map((call) => call.args)).toEqual([
+      ['rm', '-f', `parallel-code-${agentId.slice(0, 12)}`],
+      ['rm', '-f', `parallel-code-${agentId.slice(0, 12)}`],
+    ]);
+    expect(removals[0].order).toBeLessThan(launches[0] ?? 0);
+    expect(removals[1].order).toBeGreaterThan(launches[0] ?? 0);
+    expect(removals[1].order).toBeLessThan(launches[1] ?? 0);
+  });
+
+  it('removes the old container before a same-id relaunch reuses its name', async () => {
+    const agentId = nextAgentId();
+    const containerName = `parallel-code-${agentId.slice(0, 12)}`;
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+    // Clear the first launch's calls so the relaunch's line up with their order.
+    mockExecFile.mockClear();
+    mockPtySpawn.mockClear();
+    await spawnAgent(createMockNotify(), buildSpawnArgs({ agentId }));
+
+    const order = mockExecFile.mock.calls.map(
+      (call: unknown[]) => `${String(call[0])} ${(call[1] as string[]).join(' ')}`,
+    );
+    const removal = order.indexOf(`docker rm -f ${containerName}`);
+    expect(removal).toBeGreaterThanOrEqual(0);
+    expect(mockPtySpawn).toHaveBeenCalledOnce();
+    // Removed before the new `docker run --name` starts, which would clash with it.
+    expect(mockExecFile.mock.invocationCallOrder[removal]).toBeLessThan(
+      mockPtySpawn.mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(getFlagValues(getLastSpawnCall().args, '--name')).toEqual([containerName]);
   });
 
   it('does not call docker stop for a non-Docker agent', async () => {

@@ -1,9 +1,11 @@
-import { execFile, spawn } from 'child_process';
-import { promisify } from 'util';
+import { spawn } from 'child_process';
+import { spawnTask } from '../task-cpu/controller.js';
 import fs from 'fs';
 import path from 'path';
 import { resolveUserShell } from '../user-shell.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
+import { utf8Text } from './utf8-text.js';
+import { exec } from './git-exec.js';
 
 /**
  * Per-project worktree scripts: setup, teardown, suspend and resume.
@@ -25,7 +27,6 @@ const KILL_GRACE_MS = 3_000;
 const EXIT_DRAIN_MS = 500;
 
 /** Shells that understand `-e -c <script>` with POSIX semantics. */
-const execFileAsync = promisify(execFile);
 
 const POSIX_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'ash']);
 
@@ -136,7 +137,7 @@ export function buildWorktreeScriptEnv(args: {
 
 /** Linked worktrees of a repository (the main checkout excluded), as real paths. */
 export async function listLinkedWorktrees(projectRoot: string): Promise<string[]> {
-  const { stdout } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], {
+  const { stdout } = await exec('git', ['worktree', 'list', '--porcelain'], {
     cwd: projectRoot,
     maxBuffer: 8 * 1024 * 1024,
   });
@@ -181,7 +182,7 @@ export interface WorktreeScriptDeps {
  * 8.3 short names (`RUNNER~1`), which git never prints and the JS realpath
  * keeps; Windows paths also compare without regard to case.
  */
-function realpathOrResolve(p: string): string {
+export function realpathOrResolve(p: string): string {
   let resolved: string;
   try {
     resolved = fs.realpathSync.native(p);
@@ -287,14 +288,19 @@ function spawnWorktreeScript(
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawnImpl(invocation.file, invocation.args, {
-        cwd: request.worktreePath,
-        env: { ...process.env, ...request.env, NO_COLOR: '1', FORCE_COLOR: '0' },
-        stdio: ['ignore', 'pipe', 'pipe'],
-        detached: platform !== 'win32',
-        windowsHide: true,
-        windowsVerbatimArguments: invocation.windowsVerbatimArguments,
-      });
+      child = spawnTask(
+        invocation.file,
+        invocation.args,
+        {
+          cwd: request.worktreePath,
+          env: { ...process.env, ...request.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+          stdio: ['ignore', 'pipe', 'pipe'],
+          detached: platform !== 'win32',
+          windowsHide: true,
+          windowsVerbatimArguments: invocation.windowsVerbatimArguments,
+        },
+        spawnImpl,
+      );
     } catch (err) {
       resolve({
         status: 'error',
@@ -360,11 +366,12 @@ function spawnWorktreeScript(
       // Even if nothing ever reports an exit, the close or merge goes on.
       later(KILL_GRACE_MS * 2, () => finish(outcome(null, null)));
     });
-    const onChunk = (buf: Buffer) => {
-      outputTail = appendTail(outputTail, stripAnsi(buf.toString('utf8')));
+    const onText = (text: string) => {
+      outputTail = appendTail(outputTail, stripAnsi(text));
     };
-    child.stdout?.on('data', onChunk);
-    child.stderr?.on('data', onChunk);
+    // A decoder each: a character split between chunks stays whole.
+    child.stdout?.on('data', utf8Text(onText));
+    child.stderr?.on('data', utf8Text(onText));
     child.on('error', (err) =>
       finish({ status: 'error', exitCode: null, outputTail, message: err.message }),
     );

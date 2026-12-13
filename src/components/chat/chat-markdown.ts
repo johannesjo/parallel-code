@@ -1,13 +1,33 @@
-import DOMPurify from 'dompurify';
-import { Marked, type RendererObject, type Tokens } from 'marked';
+import {
+  Marked,
+  type MarkedExtension,
+  type RendererObject,
+  type TokenizerExtension,
+  type Tokens,
+} from 'marked';
 import { createEffect, createSignal, onCleanup, untrack } from 'solid-js';
 import { renderMarkdownWithHighlighting } from '../../lib/marked-shiki';
 import { tableScrollRenderer } from '../../lib/marked-table';
-import { SANITIZE_UNTRUSTED } from '../../lib/sanitize';
+import { sanitizeUntrustedMarkdown } from '../../lib/sanitize';
 import { warn, errMessage } from '../../lib/log';
 
 /** Where a link to a worktree file points; the chat view routes these to the editor. */
 export const FILE_LINK_PREFIX = '#parallel-code-file=';
+
+/** The file an agent-written link names, or undefined for web and in-page links,
+ *  which keep their default behaviour. */
+export function linkedFile(href: string): string | undefined {
+  const fileLink = href.startsWith(FILE_LINK_PREFIX);
+  if (
+    !fileLink &&
+    (href.startsWith('#') || href.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(href))
+  )
+    return undefined;
+  const target = fileLink ? decodeURIComponent(href.slice(FILE_LINK_PREFIX.length)) : href;
+  const [path, fragment] = target.split('#');
+  const line = fragment && /^L(\d+)(?:-L\d+)?$/.exec(fragment)?.[1];
+  return decodeURIComponent(path) + (line ? `:${line}` : '');
+}
 
 /** A path the agent cited, not a web address. `README.md:12` looks like a URL
  *  scheme, so a bare file-and-location is accepted before the scheme test. */
@@ -24,12 +44,88 @@ function isLocalPath(url: string): boolean {
 
 const SAFE_LINK = /^(?:https?:|mailto:|#)/i;
 
+function fileLinkHtml(path: string, label: string): string {
+  const href = `${FILE_LINK_PREFIX}${encodeURIComponent(path)}`;
+  return `<a href="${escapeAttr(href)}" title="${escapeAttr(path)}">${label}</a>`;
+}
+
+// An absolute or home path an agent printed, as the terminal links one. `//`
+// stays text: Windows reads it as a network path and would send credentials there.
+const PATH = String.raw`~?\/(?![\/\s])[\w@.+-]+(?:\/[\w@.+-]*)*(?::\d+(?::\d+)?)?`;
+// A local `file://` address, as agents print for files to open in a browser. Only
+// an empty or `localhost` host: another host is a network share.
+const FILE_URL = String.raw`file:\/\/(?:localhost)?\/(?:[a-z]:\/)?(?![\/\s])[\w@.+%-]+(?:\/[\w@.+%-]*)*`;
+// A prose path ends at a space, a tag or the end, after any closing punctuation: one
+// that runs into other characters (`/home/josé`, `file(1).txt`) is left as text
+// rather than linking the shorter path in front of them.
+const PROSE_PATH = new RegExp(`^(?:${FILE_URL}|${PATH})(?=[.,;:!?)\\]"'*~\`>]*(?:\\s|$|<))`, 'i');
+const CODE_PATH = new RegExp(`^\`(${FILE_URL}|${PATH})\`(?!\`)`, 'i');
+/** Where a prose path may begin: not inside a word, a URL or another path. */
+const PATH_BOUNDARY = /[\p{L}\p{N}_@.:/~\\-]/u;
+const PATH_START = new RegExp(`(?<!${PATH_BOUNDARY.source})(?:${FILE_URL}|${PATH})|\``, 'iu');
+
+/** The local path a `file://` address names, still percent-encoded because
+ *  `linkedFile` decodes it on click; undefined for any other text, a remote host,
+ *  a network path or a malformed escape. A query is not part of the file. */
+function fileUrlPath(url: string): string | undefined {
+  const match = /^file:\/\/(?:localhost)?(\/[^?]*)/i.exec(url);
+  if (!match) return undefined;
+  // `file:///C:/x` names `C:/x` on Windows.
+  const path = /^\/[a-z]:\//i.test(match[1]) ? match[1].slice(1) : match[1];
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(path);
+  } catch (error) {
+    if (error instanceof URIError) return undefined;
+    throw error;
+  }
+  // `//host` is a network path, which Windows would send credentials to.
+  return /^[\\/]{2}/.test(decoded) || decoded.includes('\0') ? undefined : path;
+}
+
+/** The file a printed path or `file://` address opens, or undefined to leave it as text. */
+function printedPathTarget(text: string): string | undefined {
+  if (/^file:/i.test(text)) return fileUrlPath(text);
+  return isLinkablePath(text) ? text : undefined;
+}
+
+/** A lone root such as `/usr`, `/usr/` or `/s` is prose more often than a file. */
+function isLinkablePath(path: string): boolean {
+  const file = path.replace(/:\d+(?::\d+)?$/, '').replace(/\/$/, '');
+  return file.startsWith('~/') || file.indexOf('/', 1) > 0 || file.includes('.');
+}
+
+/** Bare paths in text and inline code open like a cited file, outside link labels. */
+const barePaths: TokenizerExtension & { renderer: (token: Tokens.Generic) => string } = {
+  name: 'barePath',
+  level: 'inline',
+  start: (src) => src.match(PATH_START)?.index,
+  tokenizer(src, tokens) {
+    if (this.lexer.state.inLink) return undefined;
+    const code = CODE_PATH.exec(src);
+    if (code) {
+      const path = printedPathTarget(code[1]);
+      return path ? { type: 'barePath', raw: code[0], text: code[1], path, code: true } : undefined;
+    }
+    if (PATH_BOUNDARY.test(tokens.at(-1)?.raw.slice(-1) ?? '')) return undefined;
+    const match = PROSE_PATH.exec(src);
+    // Trailing punctuation ends the sentence, not the path.
+    const text = match?.[0].replace(/[.,;:!?]+$/, '');
+    const path = text && printedPathTarget(text);
+    return path ? { type: 'barePath', raw: text, text, path } : undefined;
+  },
+  renderer(token) {
+    const label = escapeHtml(String(token.text));
+    return fileLinkHtml(String(token.path), token.code ? `<code>${label}</code>` : label);
+  },
+};
+
 const BREAK = /^<br\s*\/?>$/i;
 
 const chatRenderer: RendererObject = {
-  // Agent text is untrusted, and the sanitizer keeps `style`, `id` and `data-*`,
-  // enough to lay a fake control over the app. Raw HTML shows as the text it is;
-  // only a line break, common in tables, still breaks the line.
+  // Agent text is untrusted: even sanitized, its markup could pass for the app's
+  // own text or controls. Raw HTML shows as the text it is; only a line break,
+  // common in tables, still breaks the line.
   html(token: Tokens.HTML | Tokens.Tag) {
     const text = token.text.trim();
     if (BREAK.test(text)) return '<br>';
@@ -38,6 +134,9 @@ const chatRenderer: RendererObject = {
       : escapeHtml(token.text);
   },
   link(token: Tokens.Link) {
+    const filePath = fileUrlPath(token.href);
+    if (filePath !== undefined)
+      return fileLinkHtml(filePath, this.parser.parseInline(token.tokens));
     // Web, mail and in-page links keep marked's own rendering. Any other scheme
     // is shown as its text: no link beats trusting the sanitizer with `javascript:`.
     if (!isLocalPath(token.href))
@@ -82,11 +181,13 @@ function escapeAttr(value: string): string {
 
 const CODE_FENCE = /^ {0,3}(```|~~~)/m;
 
-const plain = new Marked({ renderer: { ...chatRenderer, ...tableScrollRenderer } });
+const chatMarkdown: MarkedExtension = { renderer: chatRenderer, extensions: [barePaths] };
+
+const plain = new Marked(chatMarkdown, { renderer: tableScrollRenderer });
 
 /** Synchronous and unhighlighted: cheap enough to run on every streamed frame. */
 export function renderChatMarkdown(markdown: string): string {
-  return DOMPurify.sanitize(plain.parse(markdown, { async: false }), SANITIZE_UNTRUSTED);
+  return sanitizeUntrustedMarkdown(plain.parse(markdown, { async: false }));
 }
 
 /** Streamed text changes every animation frame; re-parsing a long message that
@@ -125,7 +226,7 @@ export function createChatMarkdown(text: () => string, streaming: () => boolean)
     }
     if (fresh) renderPlain(source);
     if (!CODE_FENCE.test(source)) return;
-    renderMarkdownWithHighlighting(source, chatRenderer)
+    renderMarkdownWithHighlighting(source, chatMarkdown)
       .then((result) => {
         if (thisGeneration === generation) setHtml(result);
       })

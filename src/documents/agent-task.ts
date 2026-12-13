@@ -86,6 +86,10 @@ export function ensureHiddenAgentTask(
   return store.tasks[id] ?? null;
 }
 
+/** Agent records whose terminal has mounted, i.e. whose process has been started.
+ *  Keyed by record, so a task forgotten and created again starts afresh. */
+const mountedAgents = new WeakSet<object>();
+
 /**
  * Readies the task's agents for a terminal about to mount. A live session is
  * attached to again: restart and switch clear the flag for the one spawn that
@@ -99,6 +103,11 @@ export function rearmDocumentAgents(task: Task): void {
     if (!agent) continue;
     if (agent.status === 'exited') restartAgent(id, true);
     else setStore('agents', id, 'attachExisting', true);
+    // The process starts with its terminal's first mount, which can come long
+    // after the task was created: until it has booted it is not idle, so a
+    // prompt sent meanwhile waits instead of being typed into a starting CLI.
+    if (!mountedAgents.has(agent)) markAgentSpawned(id);
+    mountedAgents.add(agent);
   }
 }
 

@@ -47,6 +47,9 @@ function measureCards(container: HTMLElement): Map<string, Card> {
   return cards;
 }
 
+const resized = (was: DOMRect, now: DOMRect): boolean =>
+  Math.abs(was.width - now.width) >= 1 || Math.abs(was.height - now.height) >= 1;
+
 const toPoints = (cards: Map<string, Card>): Map<string, Point> =>
   new Map([...cards].map(([id, { rect }]) => [id, { left: rect.left, top: rect.top }]));
 
@@ -89,14 +92,17 @@ function fadeOutGhost(container: HTMLElement, card: Card): void {
  * cards are measured before Solid applies a change to it and animated after.
  */
 export function useCardMotion(container: () => HTMLElement | undefined, layout: () => unknown) {
-  let before: Map<string, Card> | undefined;
+  let before: { box: DOMRect; cards: Map<string, Card> } | undefined;
   const moving = new WeakMap<HTMLElement, Animation>();
 
   // Pure computations run before the render effects that update the DOM.
   createComputed(
     on(layout, () => {
       const root = container();
-      before = root && prefersMotion() ? measureCards(root) : undefined;
+      before =
+        root && prefersMotion()
+          ? { box: root.getBoundingClientRect(), cards: measureCards(root) }
+          : undefined;
     }),
   );
 
@@ -105,13 +111,18 @@ export function useCardMotion(container: () => HTMLElement | undefined, layout: 
       layout,
       () => {
         const root = container();
-        const was = before;
+        const measured = before;
         before = undefined;
-        if (!root || !was || typeof root.animate !== 'function') return;
+        if (!root || !measured || typeof root.animate !== 'function') return;
         // A card still gliding from the last change is measured where it will end.
         for (const el of root.querySelectorAll<HTMLElement>(ANIMATED)) {
           moving.get(el)?.cancel();
         }
+        // The board resized in the same change, e.g. its side panel closed as a
+        // task left: every card moved with it, and lanes may have unstacked, so
+        // gliding them all would only throw the whole board around.
+        if (resized(measured.box, root.getBoundingClientRect())) return;
+        const was = measured.cards;
         const after = measureCards(root);
         const plan = planCardMotion(toPoints(was), toPoints(after));
         for (const { id, dx, dy } of plan.moved) {

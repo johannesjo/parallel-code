@@ -4,8 +4,9 @@ import { TERMINAL_SCROLL_OPTIONS, base64ToUint8Array } from '../lib/terminalCons
 import { createFling } from './fling';
 import { createTerminalHttpLinkHandler } from '../lib/terminalLinks';
 import { PARALLEL_CODE_TERMINAL_THEME } from '../lib/parallelCodeTerminalTheme';
-import { fetchNotes, saveNotes, ApiError } from './api';
+import { fetchNotes, saveNotes, sendProjectChatMessage, ApiError } from './api';
 import { TaskDiffView } from './TaskDiffView';
+import { TaskImagesView } from './TaskImagesView';
 import { CloudHandoffDialog } from './CloudHandoffDialog';
 import { TaskActionsDialog, type FinishStep } from './TaskActionsDialog';
 import { clearPairedToken } from './auth';
@@ -30,6 +31,12 @@ import {
 interface AgentDetailProps {
   agentId: string;
   taskName: string;
+  /**
+   * Set for a project's Project chat, to its project id: messages go to it by
+   * the desktop's rules for Project chat instead of being typed into its
+   * terminal, and the task's own views (Finish, notes, diff) are left out.
+   */
+  projectChat?: string;
   onBack: () => void;
   onNeedsPairing: () => void;
   onNextTask: (taskId: string) => void;
@@ -42,6 +49,7 @@ interface AgentDetailProps {
 
 // Rows of swipe per wheel notch in a full-screen agent UI. Agents scroll about
 // three lines per notch, so this keeps the transcript roughly under the finger.
+type TaskView = 'terminal' | 'notes' | 'diff' | 'images';
 const ROWS_PER_WHEEL_NOTCH = 3;
 
 const openRemoteHttpLink = createTerminalHttpLinkHandler({
@@ -50,6 +58,11 @@ const openRemoteHttpLink = createTerminalHttpLinkHandler({
     window.open(url, '_blank', 'noopener,noreferrer');
   },
 });
+
+/** Where the composer keeps its draft: per agent, or per project for Project chat. */
+function replyDraftKey(agentId: string, projectChat: string | undefined): string {
+  return projectChat ? `reply:project-chat:${projectChat}` : `reply:${agentId}`;
+}
 
 export function AgentDetail(props: AgentDetailProps) {
   let termContainer: HTMLDivElement | undefined;
@@ -60,9 +73,9 @@ export function AgentDetail(props: AgentDetailProps) {
   let term: Terminal | undefined;
   let disposed = false;
   let renderFrame = 0;
-  // The parent keys this component by agent ID.
+  // The parent keys this component by agent ID; Project chat's draft outlives its process.
   // eslint-disable-next-line solid/reactivity
-  const draftKey = `reply:${props.agentId}`;
+  const draftKey = replyDraftKey(props.agentId, props.projectChat);
   // eslint-disable-next-line solid/reactivity
   const notesKey = `notes:${props.agentId}`;
   // eslint-disable-next-line solid/reactivity
@@ -72,9 +85,11 @@ export function AgentDetail(props: AgentDetailProps) {
   const [sending, setSending] = createSignal(false);
   const [sendError, setSendError] = createSignal('');
   const [sent, setSent] = createSignal(false);
-  const [view, setView] = createSignal<'terminal' | 'notes' | 'diff'>('terminal');
+  // Why a message handed to Project chat waits, when it does.
+  const [queued, setQueued] = createSignal('');
+  const [view, setView] = createSignal<TaskView>('terminal');
   // Bumped to force the diff tab to refetch; the resource keys on it.
-  const [diffToken, setDiffToken] = createSignal(0);
+  const [reloadToken, setReloadToken] = createSignal(0);
   // Which step the Finish dialog shows, or undefined while it is closed.
   // eslint-disable-next-line solid/reactivity -- taken once on mount, by design
   const [finishStep, setFinishStep] = createSignal(props.takeStartOnFinish());
@@ -117,9 +132,11 @@ export function AgentDetail(props: AgentDetailProps) {
   const [notesSaved, setNotesSaved] = createSignal(false);
   const agent = () => agents().find((a) => a.agentId === props.agentId);
   const taskId = () => agent()?.taskId;
-  const nextAttentionTask = () => agents().find((a) => a.agentId !== props.agentId && needsYou(a));
+  // Project chat is pinned apart from the tasks, so moving between tasks skips it.
+  const nextAttentionTask = () =>
+    agents().find((a) => a.agentId !== props.agentId && !a.projectChat && needsYou(a));
   const nextTask = () => {
-    const list = agents();
+    const list = agents().filter((a) => !a.projectChat);
     if (list.length < 2) return undefined;
     return list[(list.findIndex((a) => a.agentId === props.agentId) + 1) % list.length];
   };
@@ -507,12 +524,45 @@ export function AgentDetail(props: AgentDetailProps) {
     }
   }
 
+  /** Project chat without a process: nothing to show, and messages wait on the desktop. */
+  const offline = () => props.projectChat !== undefined && agent()?.status !== 'running';
+
+  async function sendProjectChat(projectId: string) {
+    const text = inputText();
+    setSending(true);
+    setSendError('');
+    setSent(false);
+    setQueued('');
+    try {
+      const result = await sendProjectChatMessage(projectId, text.trim());
+      // Clear only the accepted draft, including when the user navigated away.
+      if (readLocal(draftKey) === text) writeLocal(draftKey, '');
+      if (!disposed) {
+        if (inputText() === text) setInputText('');
+        setSent(true);
+        if (result.status === 'waiting')
+          setQueued(result.reason ?? 'Project chat gets it as soon as it can take it.');
+        jumpToLatest();
+      }
+    } catch (err) {
+      if (disposed) return;
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        clearPairedToken();
+        props.onNeedsPairing();
+      } else
+        setSendError(err instanceof Error ? err.message : 'Could not send. Your draft is saved.');
+    } finally {
+      if (!disposed) setSending(false);
+    }
+  }
+
   async function handleSend() {
     if (sending() || !inputText().trim()) return;
     if (!canControl()) {
       props.onNeedsPairing();
       return;
     }
+    if (props.projectChat) return sendProjectChat(props.projectChat);
     const text = inputText();
     const data = messageForTerminal(text, term?.modes.bracketedPasteMode ?? false);
     if (!data) return;
@@ -561,6 +611,7 @@ export function AgentDetail(props: AgentDetailProps) {
   }
 
   const composerPlaceholder = () => {
+    if (props.projectChat) return 'Message Project chat…';
     if (bashMode()) return 'Shell command…';
     return agent()?.attention === 'needs_input' ? 'Reply to agent…' : 'Message agent…';
   };
@@ -569,12 +620,14 @@ export function AgentDetail(props: AgentDetailProps) {
     // Mirror the desktop TUI: `!` opening an empty prompt switches to the shell
     // rather than being typed. Only a typed bang counts, so a restored or pasted
     // draft that happens to start with one still goes to the agent as text.
-    if (field.value === '!' && !inputText() && !bashMode()) {
+    // Project chat gets messages, not shell commands.
+    if (!props.projectChat && field.value === '!' && !inputText() && !bashMode()) {
       setBashMode(true);
       // The signal never left '', so no reactive update would clear the field.
       field.value = '';
     } else setInputText(field.value);
     setSent(false);
+    setQueued('');
   }
 
   function toggleTextSelection() {
@@ -590,13 +643,13 @@ export function AgentDetail(props: AgentDetailProps) {
     if (textView) textView.scrollTop = position * textView.scrollHeight;
   }
 
-  function selectView(next: 'terminal' | 'notes' | 'diff') {
-    const wasDiff = view() === 'diff';
+  function selectView(next: TaskView) {
+    const again = view() === next;
     setSelectableText(undefined);
     setView(next);
-    // Re-entering the diff tab refetches, so returning to it always shows the
-    // agent's newest work rather than a snapshot from the first visit.
-    if (next === 'diff' && wasDiff) setDiffToken((n) => n + 1);
+    // Pressing the diff or images tab again refetches, so it shows the agent's
+    // newest work rather than a snapshot from the first visit.
+    if (again && (next === 'diff' || next === 'images')) setReloadToken((n) => n + 1);
     requestAnimationFrame(() => {
       if (!disposed) {
         fitTerminal();
@@ -613,12 +666,12 @@ export function AgentDetail(props: AgentDetailProps) {
         onBack={props.onBack}
         onNeedsPairing={props.onNeedsPairing}
       >
-        <Show when={taskId()}>
+        <Show when={taskId() && !props.projectChat}>
           <button class="mobile-button" onClick={() => setFinishStep('finish')}>
             Finish
           </button>
         </Show>
-        <Show when={!nextAttentionTask() && nextTask()}>
+        <Show when={!props.projectChat && !nextAttentionTask() && nextTask()}>
           {(next) => (
             <button
               class="mobile-button quiet mobile-next-task"
@@ -632,21 +685,28 @@ export function AgentDetail(props: AgentDetailProps) {
         </Show>
       </TaskHeader>
       <div class="mobile-tabs">
-        <nav class="mobile-view-tabs" aria-label="Task views">
-          <For
-            each={[
-              { id: 'terminal' as const, label: 'Terminal' },
-              { id: 'notes' as const, label: 'Notes' },
-              { id: 'diff' as const, label: 'Diff' },
-            ]}
-          >
-            {(tab) => (
-              <button aria-pressed={view() === tab.id} onClick={() => selectView(tab.id)}>
-                {tab.label}
-              </button>
-            )}
-          </For>
-        </nav>
+        <Show
+          when={!props.projectChat}
+          // Terminal only: the spacer keeps the text size controls where tasks have them.
+          fallback={<span class="mobile-view-tabs" aria-hidden="true" />}
+        >
+          <nav class="mobile-view-tabs" aria-label="Task views">
+            <For
+              each={[
+                { id: 'terminal' as const, label: 'Terminal' },
+                { id: 'notes' as const, label: 'Notes' },
+                { id: 'diff' as const, label: 'Diff' },
+                { id: 'images' as const, label: 'Images' },
+              ]}
+            >
+              {(tab) => (
+                <button aria-pressed={view() === tab.id} onClick={() => selectView(tab.id)}>
+                  {tab.label}
+                </button>
+              )}
+            </For>
+          </nav>
+        </Show>
         <Show when={view() === 'terminal'}>
           <div class="mobile-text-size" role="group" aria-label="Terminal text size">
             <button
@@ -729,9 +789,16 @@ export function AgentDetail(props: AgentDetailProps) {
             />
           </div>
         </Show>
+        <Show when={view() === 'images' && taskId()}>
+          {(id) => (
+            <div class="mobile-scroll">
+              <TaskImagesView taskId={id()} reloadToken={reloadToken()} />
+            </div>
+          )}
+        </Show>
         <Show when={view() === 'diff'}>
           <div class="mobile-scroll">
-            <TaskDiffView taskId={taskId()} reloadToken={diffToken()} />
+            <TaskDiffView taskId={taskId()} reloadToken={reloadToken()} />
             <Show when={taskId()}>
               <button
                 class="mobile-button mobile-diff-actions"
@@ -740,6 +807,15 @@ export function AgentDetail(props: AgentDetailProps) {
                 Finish
               </button>
             </Show>
+          </div>
+        </Show>
+        <Show when={offline()}>
+          <div class="mobile-empty mobile-project-chat-offline" role="status">
+            <h2>Project chat is not running</h2>
+            <p>
+              Messages you send wait on your computer and go to Project chat once it runs. With Keep
+              Project chat running on there, it runs whenever Parallel Code is open.
+            </p>
           </div>
         </Show>
         <Show when={view() === 'terminal' && selectableText() === undefined}>
@@ -774,8 +850,13 @@ export function AgentDetail(props: AgentDetailProps) {
               {/* Notices float above the composer instead of growing it, so the
                   terminal keeps its rows and nothing jumps while typing. */}
               <div class="mobile-composer-notices">
-                <Show when={inputText().includes('\n') && !multilinePaste()}>
+                <Show when={!props.projectChat && inputText().includes('\n') && !multilinePaste()}>
                   <p class="muted">This terminal sends line breaks as spaces.</p>
+                </Show>
+                <Show when={queued()}>
+                  <p class="muted" role="status">
+                    Your message waits. {queued()}
+                  </p>
                 </Show>
                 <Show when={sendError()}>
                   <p class="mobile-error" role="alert">
@@ -840,13 +921,15 @@ export function AgentDetail(props: AgentDetailProps) {
                       : !canControl()
                         ? 'Authorize'
                         : sent()
-                          ? 'Sent'
+                          ? queued()
+                            ? 'Queued'
+                            : 'Sent'
                           : 'Send'}
                   </button>
                 </div>
-                <Show when={sent()}>
+                <Show when={sent() && !queued()}>
                   <span class="mobile-sr-only" role="status">
-                    Accepted by terminal
+                    {props.projectChat ? 'Sent to Project chat' : 'Accepted by terminal'}
                   </span>
                 </Show>
                 <div id="terminal-keys" class="mobile-keys" role="group" aria-label="Terminal keys">
@@ -870,7 +953,7 @@ export function AgentDetail(props: AgentDetailProps) {
                       <button
                         class="mobile-button"
                         aria-label={key.name}
-                        disabled={!canControl() || sending()}
+                        disabled={!canControl() || sending() || offline()}
                         onClick={() => void quickKey(key.data)}
                       >
                         {key.label}

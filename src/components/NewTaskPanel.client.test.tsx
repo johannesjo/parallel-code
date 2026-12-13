@@ -955,6 +955,56 @@ it('adds risk warnings below the options that cause them', async () => {
   expect(skip.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
+it('keeps room for the skip-permissions tip, so ticking the box moves nothing below', async () => {
+  setStore('defaultSkipPermissions', false);
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
+  );
+  openAdvanced();
+  const tip = () =>
+    [...host.querySelectorAll<HTMLElement>('[data-nav-field="skip-permissions"] div')].find((div) =>
+      div.textContent?.includes('Docker'),
+    );
+  const before = tip();
+  expect(before?.style.visibility).toBe('hidden');
+  checkbox('Dangerously skip all confirms').click();
+  expect(tip()).toBe(before);
+  expect(before?.style.visibility).toBe('visible');
+});
+
+it('keeps room for why Current Branch is unavailable, so the options below stay put', async () => {
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
+  );
+  openAdvanced();
+  const hint = () =>
+    [...host.querySelectorAll<HTMLElement>('[data-nav-field="git-isolation"] span')].find((span) =>
+      span.textContent?.includes('already has a task on the current branch'),
+    );
+  const before = hint();
+  expect(before?.style.visibility).toBe('hidden');
+  const order = [...store.taskOrder];
+  setStore('tasks', 'direct', {
+    id: 'direct',
+    name: 'Direct',
+    projectId: store.projects[0]?.id ?? '',
+    branchName: 'main',
+    worktreePath: '/project',
+    gitIsolation: 'direct',
+    agentIds: [],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+  });
+  setStore('taskOrder', [...order, 'direct']);
+  try {
+    expect(hint()).toBe(before);
+    expect(before?.style.visibility).toBe('visible');
+  } finally {
+    setStore('taskOrder', order);
+  }
+});
+
 it('names the branch a direct task will work on', async () => {
   dispose();
   host.replaceChildren();

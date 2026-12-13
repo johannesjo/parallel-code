@@ -25,6 +25,8 @@ import {
   addDocumentProject,
   addProject,
   addQuickEditProject,
+  delegationPolicy,
+  isProjectMissing,
   relinkProject,
   removeProject,
   pickAndAddProject,
@@ -61,6 +63,24 @@ describe('pickAndAddProject', () => {
     vi.mocked(invoke).mockResolvedValue(true);
     const id = await pickAndAddProject();
     expect(store.projects.find((p) => p.id === id)?.name).toBe('weather-app');
+  });
+});
+
+describe('relinkProject', () => {
+  afterEach(() => {
+    setStore({ projects: [], missingProjectIds: {} });
+    vi.clearAllMocks();
+  });
+
+  it('clears the missing mark once the project points at a folder that exists', async () => {
+    setStore('projects', [{ id: 'app', name: 'App', path: '/moved', color: '' }]);
+    setStore('missingProjectIds', { app: true, other: true });
+    vi.mocked(openDialog).mockResolvedValue('/found');
+    vi.mocked(invoke).mockResolvedValue(true);
+
+    expect(await relinkProject('app')).toBe(true);
+    expect(isProjectMissing('app')).toBe(false);
+    expect(isProjectMissing('other')).toBe(true);
   });
 });
 
@@ -332,6 +352,19 @@ describe('updateProject', () => {
       includes: [{ name: 'node_modules', mode: 'copy' }],
     });
   });
+
+  it('hands a changed branch pattern to the main process, which names sub-tasks', () => {
+    setStore('projects', [{ id: 'p1', name: 'Project', path: '/repo', color: 'hsl(0, 70%, 75%)' }]);
+    vi.mocked(invoke).mockClear().mockResolvedValue(undefined);
+
+    updateProject('p1', { branchPrefix: 'Feature/{name}' });
+    expect(invoke).toHaveBeenLastCalledWith(IPC.SetProjectWorktreeSettings, {
+      projectId: 'p1',
+      teardownScript: undefined,
+      includes: undefined,
+      branchPrefix: 'feature/{name}',
+    });
+  });
 });
 
 describe('updateProject suspend and resume scripts', () => {
@@ -430,6 +463,7 @@ it('changes project peer permission only after backend acknowledgment', async ()
       path: '/repo',
       color: '',
       allowPeerAccess: false,
+      projectChat: { confirmTasks: false },
     },
   ]);
   vi.mocked(invoke).mockRejectedValueOnce(new Error('Permission update failed'));
@@ -439,11 +473,28 @@ it('changes project peer permission only after backend acknowledgment', async ()
   expect(store.projects[0].allowPeerAccess).toBe(false);
   vi.mocked(invoke).mockResolvedValueOnce({});
   await updateProjectCoordination('consent', true);
+  // The whole policy: a peer change must not undo the user turning confirming Project chat's tasks off.
   expect(invoke).toHaveBeenLastCalledWith(IPC.DelegationRequest, {
     action: 'projectPolicy',
-    policy: { projectId: 'consent', projectName: 'Consent', allowPeerAccess: true },
+    policy: {
+      projectId: 'consent',
+      projectName: 'Consent',
+      allowPeerAccess: true,
+      confirmTasks: false,
+    },
   });
   expect(store.projects[0].allowPeerAccess).toBe(true);
+});
+
+it("confirms Project chat's tasks unless the user turned that off", () => {
+  const project = { id: 'p', name: 'P', path: '/repo', color: '' };
+  expect(delegationPolicy(project)).toMatchObject({ confirmTasks: true });
+  expect(delegationPolicy({ ...project, projectChat: { closed: true } })).toMatchObject({
+    confirmTasks: true,
+  });
+  expect(delegationPolicy({ ...project, projectChat: { confirmTasks: false } })).toMatchObject({
+    confirmTasks: false,
+  });
 });
 
 it("tells the main process a new project's name, with peer access off", () => {
@@ -463,21 +514,27 @@ describe('quick edit projects', () => {
 
   it('names a quick edit after its file and folder, and stops its sync on removal', () => {
     vi.mocked(invoke).mockResolvedValue(undefined);
-    const id = addQuickEditProject({
-      projectRoot: '/data/quick-edits/abc',
-      documentPath: 'spec.md',
-      sourcePath: '/work/app/docs/spec.md',
-    });
+    const id = addQuickEditProject(
+      {
+        projectRoot: '/data/quick-edits/abc',
+        documentPath: 'spec.md',
+        sourcePath: '/work/app/docs/spec.md',
+      },
+      false,
+    );
     expect(store.projects.find((p) => p.id === id)).toMatchObject({
       name: 'spec.md · docs',
       quickEditSource: '/work/app/docs/spec.md',
     });
 
-    const windows = addQuickEditProject({
-      projectRoot: 'C:\\data\\quick-edits\\def',
-      documentPath: 'plan.md',
-      sourcePath: 'C:\\work\\app\\notes\\plan.md',
-    });
+    const windows = addQuickEditProject(
+      {
+        projectRoot: 'C:\\data\\quick-edits\\def',
+        documentPath: 'plan.md',
+        sourcePath: 'C:\\work\\app\\notes\\plan.md',
+      },
+      false,
+    );
     expect(store.projects.find((p) => p.id === windows)?.name).toBe('plan.md · notes');
 
     removeProject(id);
@@ -485,6 +542,29 @@ describe('quick edit projects', () => {
       projectRoot: '/data/quick-edits/abc',
     });
     expect(store.projects.some((p) => p.id === id)).toBe(false);
+  });
+
+  it('removes a project whose last task only waits for its exit animation', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    setStore('projects', [{ id: 'gone', name: 'Gone', path: '/gone', color: '#000' }]);
+    setStore('tasks', {
+      t: { id: 't', projectId: 'gone', closingStatus: 'removing' } as Task,
+      u: { id: 'u', projectId: 'kept' } as Task,
+    });
+    setStore('taskOrder', ['t', 'u']);
+
+    removeProject('gone');
+    expect(store.projects.some((p) => p.id === 'gone')).toBe(false);
+
+    setStore('projects', [{ id: 'kept', name: 'Kept', path: '/kept', color: '#000' }]);
+    removeProject('kept');
+    expect(store.projects.some((p) => p.id === 'kept')).toBe(true);
+    setStore(
+      produce((st) => {
+        st.tasks = {};
+        st.taskOrder = [];
+      }),
+    );
   });
 
   it("keeps a removed project's ideas, no longer tied to it", () => {
@@ -501,11 +581,14 @@ describe('quick edit projects', () => {
 
   it("forgets a removed project's block edits, so a re-added one starts clean", () => {
     vi.mocked(invoke).mockResolvedValue(undefined);
-    const id = addQuickEditProject({
-      projectRoot: '/data/quick-edits/def',
-      documentPath: 'spec.md',
-      sourcePath: '/work/app/docs/spec.md',
-    });
+    const id = addQuickEditProject(
+      {
+        projectRoot: '/data/quick-edits/def',
+        documentPath: 'spec.md',
+        sourcePath: '/work/app/docs/spec.md',
+      },
+      false,
+    );
     startBlockEdit({
       projectRoot: '/data/quick-edits/def',
       documentPath: 'spec.md',

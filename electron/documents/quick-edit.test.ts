@@ -72,6 +72,7 @@ describe('openQuickEdit', () => {
 
     const second = await openQuickEdit(data, spec);
     expect(second.projectRoot).toBe(first.projectRoot);
+    expect([first.created, second.created]).toEqual([true, false]);
     expect(fs.readFileSync(path.join(second.projectRoot, 'spec.md'), 'utf8')).toBe(
       '# Spec\n\nEdited elsewhere.\n',
     );
@@ -232,8 +233,9 @@ describe('openQuickEdit', () => {
     onQuickEditWarning(() => {});
   });
 
-  // Windows chmod only toggles read-only, so the spec cannot be made unreadable.
-  it.skipIf(process.platform === 'win32')(
+  // Root reads any file, and Windows chmod only toggles read-only, so the spec
+  // cannot be made unreadable there.
+  it.skipIf(process.getuid?.() === 0 || process.platform === 'win32')(
     'reports a failing sync once until it works again, even as the error changes',
     async () => {
       vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });

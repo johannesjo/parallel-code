@@ -2,7 +2,13 @@ import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
 import type { ChatItem } from '../../../electron/shared/agent-chat-types';
 import { SearchIcon } from '../icons';
 
-const speakers = { user: 'You', shell: 'Shell', tool: 'Activity', assistant: 'Assistant' };
+const speakers = {
+  user: 'You',
+  shell: 'Shell',
+  tool: 'Activity',
+  assistant: 'Assistant',
+  thinking: 'Thinking',
+};
 
 /** Everything an entry shows, including what a collapsed row hides: a command
  *  and its output, the files it touched and the lines an edit changed. */
@@ -89,7 +95,7 @@ export function TranscriptSearch(props: {
             value={query()}
             onInput={(event) => setQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') close();
+              if (event.key === 'Escape' && !event.isComposing) close();
             }}
           />
           <Show when={needle()}>

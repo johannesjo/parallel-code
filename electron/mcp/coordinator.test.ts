@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+// First: its module mocks must be in place before the imports below load what
+// they replace (project-worktree.js loads the git runner, which uses child_process).
+import './coordinator-test-harness.js';
 import os from 'os';
 import { join, dirname } from 'path';
 import {
@@ -39,7 +42,9 @@ import {
   mockGitMergeTask,
   mockRebaseTask,
   mockCreateBackendTask,
+  mockMemoryForFirstPrompt,
   mockVerifyStart,
+  mockGetAgentContainerName,
   mockVerifyCancel,
   mockOnAgentHookEvent,
   mockNotify,
@@ -103,6 +108,42 @@ describe('Coordinator registerCoordinator — idempotency', () => {
       coordinator.createTask({ name: 'restore-task', prompt: 'do', coordinatorTaskId: 'coord-1' }),
     ).resolves.toBeDefined();
     expect(mockNotifyRenderer).toHaveBeenCalledWith('mcp_task_created', expect.anything());
+  });
+
+  it("adds the project's accepted memory to a sub-task's first prompt unless it is turned off", async () => {
+    coordinator.registerCoordinator('coord-1', 'proj-1');
+    mockMemoryForFirstPrompt.mockResolvedValue('Project notes\n- (fact) Tokens last 5 minutes.');
+    await coordinator.createTask({ name: 'child', prompt: 'do one', coordinatorTaskId: 'coord-1' });
+    expect(mockMemoryForFirstPrompt).toHaveBeenCalledWith({
+      projectId: 'proj-1',
+      projectPath: '/tmp/project',
+      baseBranch: 'main',
+    });
+    const prompt = coordinator.getTask('task-1')?.initialPrompt ?? '';
+    expect(prompt.indexOf('do one')).toBeGreaterThan(-1);
+    expect(prompt.indexOf('do one')).toBeLessThan(prompt.indexOf('Tokens last 5 minutes.'));
+    // The renderer's copy, used for display, the Library and issue linking, has no memory.
+    const created = mockNotifyRenderer.mock.calls.find(
+      ([channel]) => channel === 'mcp_task_created',
+    );
+    const payload = (created?.[1] ?? {}) as { prompt?: string };
+    expect(payload.prompt).toContain('do one');
+    expect(payload.prompt).not.toContain('Tokens last');
+
+    setProjectWorktreeSettings('proj-1', { memoryInPrompts: false });
+    try {
+      mockMemoryForFirstPrompt.mockClear();
+      mockCreateBackendTask.mockResolvedValue({
+        id: 'task-2',
+        branch_name: 'task/two',
+        worktree_path: '/tmp/two',
+      });
+      await coordinator.createTask({ name: 'two', prompt: 'do two', coordinatorTaskId: 'coord-1' });
+      expect(mockMemoryForFirstPrompt).not.toHaveBeenCalled();
+      expect(coordinator.getTask('task-2')?.initialPrompt).not.toContain('Tokens last');
+    } finally {
+      setProjectWorktreeSettings('proj-1', {});
+    }
   });
 
   it('delivers prompts created through the MCP create_task handler', async () => {
@@ -1113,6 +1154,25 @@ describe('Coordinator registerCoordinator — idempotency', () => {
     }
   });
 
+  it("names the sub-task branch with the project's branch pattern", async () => {
+    setProjectWorktreeSettings('proj-1', { branchPrefix: 'feature/{name}' });
+    try {
+      coordinator.registerCoordinator('coord-1', 'proj-1');
+      await coordinator.createTask({ name: 'child', prompt: 'do', coordinatorTaskId: 'coord-1' });
+      expect(mockCreateBackendTask).toHaveBeenCalledWith(
+        'child',
+        '/tmp/project',
+        ['node_modules'],
+        'feature/{name}',
+        'main',
+        FRESH_UPSTREAM_SHA,
+        [],
+      );
+    } finally {
+      setProjectWorktreeSettings('proj-1', {});
+    }
+  });
+
   it('defaults sub-task baseBranch to the main branch, not the coordinator branch', async () => {
     coordinator.registerCoordinator('coord-1', 'proj-1', {
       branchName: 'task/coordinator-work',
@@ -1750,7 +1810,7 @@ describe('Coordinator land_self', () => {
 
       await coordinator.landSelf('task-1', { verification, summary: 'done' });
 
-      expect(mockRebaseTask).toHaveBeenCalledWith('/tmp/test', 'main');
+      expect(mockRebaseTask).toHaveBeenCalledWith('/tmp/test', 'main', { mergeIfMerged: true });
       expect(mockRebaseTask.mock.invocationCallOrder[0]).toBeLessThan(
         mockVerifyStart.mock.invocationCallOrder[0] ?? 0,
       );
@@ -1834,6 +1894,35 @@ describe('Coordinator land_self', () => {
         landingReason: expect.stringContaining('1 failed: adds numbers'),
         verificationRun: expect.objectContaining({ status: 'failed', exitCode: 1 }),
       });
+    });
+
+    it("runs a Docker child's check in its own container", async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      coordinator.setDockerContainerName('coord-1', 'coordinator-container');
+      mockGetAgentContainerName.mockReturnValueOnce('parallel-code-child');
+      mockVerifyStart.mockResolvedValueOnce(passedRun);
+      const agentId = coordinator.getTask('task-1')?.agentId;
+
+      await coordinator.landSelf('task-1', { verification, summary: 'done' });
+
+      expect(mockGetAgentContainerName).toHaveBeenCalledWith(agentId);
+      expect(mockVerifyStart).toHaveBeenCalledWith(
+        expect.objectContaining({ command: 'npm test', container: 'parallel-code-child' }),
+      );
+      expect(vi.mocked(mergeTask)).toHaveBeenCalled();
+    });
+
+    it("never runs a Docker child's check on the host", async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      coordinator.setDockerContainerName('coord-1', 'coordinator-container');
+
+      await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+        "runs in this task's Docker container, which is not running",
+      );
+
+      expect(mockVerifyStart).not.toHaveBeenCalled();
+      expect(vi.mocked(mergeTask)).not.toHaveBeenCalled();
+      expect(coordinator.getTask('task-1')?.landingState).toBe('landing_escalated');
     });
 
     it('skips the check when the coordinator has no verify command', async () => {
@@ -6633,6 +6722,24 @@ describe('Coordinator createTask — concurrency enforcement', () => {
     const release = coordinator.reserveChildRestart(child.id);
     expect(() => coordinator.reserveChildRestart(child.id)).toThrow(/concurrency limit/);
     release();
+  });
+
+  it('keeps counting a running child the coordinator suggested closing', async () => {
+    coordinator.setMaxConcurrentSubTasks('coord-1', 1);
+    const child = await coordinator.createTask({ name: 'a', coordinatorTaskId: 'coord-1' });
+    coordinator.suggestClose(child.id, 'Superseded');
+    await expect(
+      coordinator.createTask({ name: 'b', coordinatorTaskId: 'coord-1' }),
+    ).rejects.toThrow(/concurrency limit/);
+  });
+
+  it('restarts a child marked to close even when every slot is taken', async () => {
+    coordinator.setMaxConcurrentSubTasks('coord-1', 1);
+    const child = await coordinator.createTask({ name: 'a', coordinatorTaskId: 'coord-1' });
+    coordinator.suggestClose(child.id, 'Superseded');
+    getExitHandler()(child.agentId, { exitCode: 0 });
+    await coordinator.createTask({ name: 'b', coordinatorTaskId: 'coord-1' });
+    expect(() => coordinator.reserveChildRestart(child.id)).not.toThrow();
   });
 });
 

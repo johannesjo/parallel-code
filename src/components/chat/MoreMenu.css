@@ -1,10 +1,5 @@
 /* The menu lives in document.body, outside the chat's variables, so it uses the
    app's own theme colors. */
-.chat-menu-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-popover);
-}
 .chat-menu {
   position: fixed;
   display: flex;

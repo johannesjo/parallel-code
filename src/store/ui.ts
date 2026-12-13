@@ -330,6 +330,10 @@ export function setDisableClaudeUiMode(disabled: boolean): void {
   setStore('disableClaudeUiMode', disabled);
 }
 
+export function setShowChatToolCalls(show: boolean): void {
+  setStore('showChatToolCalls', show);
+}
+
 export function setDefaultSkipPermissions(enabled: boolean): void {
   setStore('defaultSkipPermissions', enabled);
 }
@@ -406,6 +410,10 @@ export function setDockerAvailable(available: boolean): void {
 
 export function setShareDockerAgentAuth(enabled: boolean): void {
   setStore('shareDockerAgentAuth', enabled);
+}
+
+export function setConsultEnabled(enabled: boolean): void {
+  setStore('consultEnabled', enabled);
 }
 
 export function setVoiceToursEnabled(enabled: boolean): void {

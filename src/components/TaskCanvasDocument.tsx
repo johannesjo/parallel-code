@@ -25,11 +25,13 @@ interface TaskCanvasDocumentProps {
   onDirty: (dirty: boolean) => void;
   /** Length of the text on screen; the strip decides whether it is worth a tour. */
   onLength?: (chars: number) => void;
+  /** Asked as the tab closes: false when the user chose to discard its edits. */
+  saveOnClose?: () => boolean;
 }
 
 const textBtnStyle = (primary = false): JSX.CSSProperties => ({
-  background: primary ? `color-mix(in srgb, ${theme.accent} 14%, ${theme.bgInput})` : 'transparent',
-  border: `1px solid ${primary ? `color-mix(in srgb, ${theme.accent} 30%, ${theme.border})` : theme.border}`,
+  background: primary ? theme.bgInput : 'transparent',
+  border: `1px solid ${theme.border}`,
   color: theme.fg,
   cursor: 'pointer',
   'border-radius': 'var(--radius-sm)',
@@ -209,6 +211,7 @@ export function TaskCanvasDocument(props: TaskCanvasDocumentProps) {
           onDirty={setDirty}
           onSave={save}
           editorRef={(api) => (editorApi = api)}
+          saveOnClose={props.saveOnClose}
           canSend={canSend()}
           onSend={sendPassage}
         />

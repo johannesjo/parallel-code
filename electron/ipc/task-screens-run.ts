@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'child_process';
+import type { ChildProcess, ChildProcessWithoutNullStreams } from 'child_process';
+import { spawnTask } from '../task-cpu/controller.js';
 import { randomUUID } from 'crypto';
 import { askCodeEnv } from './ask-code.js';
 import { RUN_TAG_ENV, signalTagged } from './process-tag.js';
@@ -79,7 +80,7 @@ function spawnClaude(opts: {
     ...['--no-session-persistence', '--append-system-prompt', opts.systemPrompt],
   ];
   // Its own process group, so a stop reaches what it runs in the foreground.
-  return spawn('claude', args, {
+  return spawnTask('claude', args, {
     cwd: opts.cwd,
     env: opts.env,
     detached: true,

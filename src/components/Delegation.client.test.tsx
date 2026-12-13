@@ -703,3 +703,70 @@ it('confirms a delivered handoff briefly instead of keeping it', async () => {
   expect(host.querySelector('[aria-label="Task collaboration"]')).toBeNull();
   vi.useRealTimers();
 });
+
+it('lets the user take back a task they handed to Project chat', async () => {
+  setStore('tasks', 'parent', 'handedToTaskId', 'kanban-agent-project');
+  vi.mocked(invoke).mockImplementation(async (_channel, args) => {
+    if (args?.action === 'state') return state;
+    return {};
+  });
+  const section = () => document.querySelector('.delegation-coordinator');
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await Promise.resolve();
+  expect(section()?.textContent).toContain(
+    'You handed this task to Project chat and may send it follow-up messages.',
+  );
+  expect(button('Stop Project chat messages')).toBeTruthy();
+  button('Take back')?.click();
+  await vi.waitFor(() => expect(store.tasks.parent?.handedToTaskId).toBeUndefined());
+  expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+    action: 'handOver',
+    taskId: 'parent',
+    to: null,
+  });
+  // Followed no more, so the section goes with it.
+  expect(section()).toBeNull();
+});
+
+it('offers no Take back for a task Project chat started itself', async () => {
+  setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  vi.mocked(invoke).mockImplementation(async (_channel, args) =>
+    args?.action === 'state' ? state : {},
+  );
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await Promise.resolve();
+  expect(button('Stop Project chat messages')).toBeTruthy();
+  expect(button('Take back')).toBeFalsy();
+});
+
+it('lets the user stop and allow Project chat messages to a task it started', async () => {
+  setStore('tasks', 'parent', 'createdByTaskId', 'kanban-agent-project');
+  vi.mocked(invoke).mockImplementation(async (_channel, args) => {
+    if (args?.action === 'holdCoordinatorMessages')
+      state = { ...state, coordinatorMessagesHeld: args.held === true };
+    if (args?.action === 'state') return state;
+    return {};
+  });
+  const summary = () => document.querySelector('.delegation-coordinator summary')?.textContent;
+  dispose = render(() => <DelegationPanel task={store.tasks.parent} />, host);
+  await Promise.resolve();
+  expect(summary()).toBe('Project chat');
+  // Following is not coordinating: no subtask controls for a task without children.
+  expect(document.body.textContent).not.toContain('Subtask controls');
+  button('Stop Project chat messages')?.click();
+  await vi.waitFor(() => expect(summary()).toBe('Project chat · Messages stopped'));
+  // Only the coordinator's messages: a general pause would also stop the task's sub-tasks.
+  expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+    action: 'holdCoordinatorMessages',
+    taskId: 'parent',
+    held: true,
+  });
+  expect(invoke).not.toHaveBeenCalledWith(
+    IPC.DelegationRequest,
+    expect.objectContaining({ action: 'pause' }),
+  );
+  expect(document.body.textContent).not.toContain('Subtask controls');
+  await vi.waitFor(() => expect(button('Allow Project chat messages')?.disabled).toBe(false));
+  button('Allow Project chat messages')?.click();
+  await vi.waitFor(() => expect(summary()).toBe('Project chat'));
+});

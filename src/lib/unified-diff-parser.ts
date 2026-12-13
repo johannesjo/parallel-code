@@ -96,6 +96,9 @@ function parseHunks(lines: string[]): Hunk[] {
   let currentHunk: Hunk | null = null;
   let oldLine = 0;
   let newLine = 0;
+  // Lines each side of the current hunk has still to come.
+  let oldLeft = 0;
+  let newLeft = 0;
 
   for (const line of lines) {
     const hunkMatch = line.match(HUNK_HEADER_RE);
@@ -110,6 +113,8 @@ function parseHunks(lines: string[]): Hunk[] {
       hunks.push(currentHunk);
       oldLine = currentHunk.oldStart;
       newLine = currentHunk.newStart;
+      oldLeft = currentHunk.oldCount;
+      newLeft = currentHunk.newCount;
       continue;
     }
 
@@ -120,6 +125,7 @@ function parseHunks(lines: string[]): Hunk[] {
 
     const prefix = line[0];
     if (prefix === '+') {
+      newLeft--;
       currentHunk.lines.push({
         type: 'add',
         content: line.slice(1),
@@ -127,13 +133,18 @@ function parseHunks(lines: string[]): Hunk[] {
         newLine: newLine++,
       });
     } else if (prefix === '-') {
+      oldLeft--;
       currentHunk.lines.push({
         type: 'remove',
         content: line.slice(1),
         oldLine: oldLine++,
         newLine: null,
       });
-    } else if (prefix === ' ') {
+    } else if (prefix === ' ' || (line === '' && oldLeft > 0 && newLeft > 0)) {
+      // An empty line inside a hunk is an empty context line that lost its
+      // space: git's diff.suppressBlankEmpty writes them so, as GNU diff can.
+      oldLeft--;
+      newLeft--;
       currentHunk.lines.push({
         type: 'context',
         content: line.slice(1),

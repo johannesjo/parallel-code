@@ -44,11 +44,15 @@ export function ScreenViewer(props: {
     const count = props.images.length;
     if (props.index !== undefined && count) props.onIndex((props.index + delta + count) % count);
   };
-  createViewerKeys(() => props.index !== undefined, {
-    ArrowLeft: () => step(-1),
-    ArrowRight: () => step(1),
-    ...zoomKeys(zoom),
-  });
+  createViewerKeys(
+    () => props.index !== undefined,
+    {
+      ArrowLeft: () => step(-1),
+      ArrowRight: () => step(1),
+      ...zoomKeys(zoom),
+    },
+    zoom.element,
+  );
   return (
     <Dialog
       open={props.index !== undefined}

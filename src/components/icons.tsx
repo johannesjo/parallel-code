@@ -377,6 +377,27 @@ export function ExternalLinkIcon(props: IconProps): JSX.Element {
   );
 }
 
+/** An open hand: look around an image without marking it. */
+export function HandIcon(props: IconProps): JSX.Element {
+  return (
+    <SvgIcon {...props}>
+      <g
+        transform="scale(0.6667)"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.25"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M18 11V6a2 2 0 0 0-4 0" />
+        <path d="M14 10V4a2 2 0 0 0-4 0v2" />
+        <path d="M10 10.5V6a2 2 0 0 0-4 0v8" />
+        <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+      </g>
+    </SvgIcon>
+  );
+}
+
 /** Four corner brackets: take the whole window. */
 export function ExpandIcon(props: IconProps): JSX.Element {
   return (

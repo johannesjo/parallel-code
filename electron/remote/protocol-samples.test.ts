@@ -43,6 +43,8 @@ const agent: Required<RemoteAgent> = {
   ci: 'failure',
   lane: 'needs',
   pr,
+  projectChat: 'project-1',
+  waiting: 2,
 };
 
 const approval: Required<ChatRequest> = {
@@ -52,6 +54,7 @@ const approval: Required<ChatRequest> = {
   text: 'Run npm test',
   action: 'Run command',
   details: 'Bash {"command":"npm test"}',
+  diffs: [{ path: 'src/app.ts', diff: '-a\n+b', added: 1, removed: 1 }],
   questions: [
     {
       id: 'q1',
@@ -64,6 +67,7 @@ const approval: Required<ChatRequest> = {
   defaultToNo: true,
   canAlwaysAllow: true,
   alwaysAllowNote: 'Writes .claude/settings.json',
+  callId: 'i2',
 };
 
 // Keyed by message type, so a new server message fails typechecking until it has a sample.

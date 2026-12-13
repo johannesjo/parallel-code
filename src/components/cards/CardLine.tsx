@@ -4,6 +4,7 @@ import { cardTaskState, enabledCards, store } from '../../store/store';
 import type { Task } from '../../store/types';
 import { createPopover } from '../create-popover';
 import { DisclosureChevronIcon } from '../icons';
+import { CardLinkHost, type CardLinkPlaces } from './CardLinks';
 import { CardsPopover } from './CardsPopover';
 import { revealCard } from './flash';
 import './cards.css';
@@ -14,6 +15,8 @@ export interface CardLineHandle {
 }
 
 interface CardLineProps {
+  /** Where card links open besides their viewers: the task's changes and side panel. */
+  linkPlaces?: CardLinkPlaces;
   task: Task;
   onHandle?: (handle: CardLineHandle) => void;
   onWalkThrough?: () => void;
@@ -78,7 +81,8 @@ export function CardLine(props: CardLineProps) {
       >
         <Show
           when={line()}
-          fallback={<span class="card-line-text card-line-empty">Cards fill in as you work</span>}
+          // Just the name: the same hint on every empty task is noise; the popover explains.
+          fallback={<span class="card-line-text card-line-empty">Cards</span>}
         >
           {(l) => (
             <>
@@ -91,15 +95,22 @@ export function CardLine(props: CardLineProps) {
         </Show>
         <DisclosureChevronIcon size={14} class="card-line-chevron" />
       </button>
-      <CardsPopover
-        task={props.task}
-        open={popover.open()}
-        anchor={anchor}
-        panelRef={setPanel}
-        onClose={() => popover.setShown(false)}
-        onWalkThrough={props.onWalkThrough}
-        walkThroughDisabled={props.walkThroughDisabled}
-      />
+      <CardLinkHost
+        root={props.task.worktreePath}
+        taskId={props.task.id}
+        places={props.linkPlaces}
+        onOpen={() => popover.setShown(false)}
+      >
+        <CardsPopover
+          task={props.task}
+          open={popover.open()}
+          anchor={anchor}
+          panelRef={setPanel}
+          onClose={() => popover.setShown(false)}
+          onWalkThrough={props.onWalkThrough}
+          walkThroughDisabled={props.walkThroughDisabled}
+        />
+      </CardLinkHost>
     </>
   );
 }

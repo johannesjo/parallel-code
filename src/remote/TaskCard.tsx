@@ -21,7 +21,8 @@ interface TaskCardProps {
   agent: RemoteAgent;
   /** Filed under Needs you: the card says what it waits for and offers the way there. */
   asking: boolean;
-  lane: RemoteBoardLane;
+  /** The board lane it is listed under; none for Project chat, which is not on the board. */
+  lane?: RemoteBoardLane;
   onOpen: () => void;
   /** Opens the task with Finish showing, or its close confirmation. */
   onFinish: (step: FinishStep) => void;
@@ -76,7 +77,12 @@ export function TaskCard(props: TaskCardProps) {
         </span>
         {/* The ask row names the state of a waiting task instead. */}
         <Show when={!action()}>
-          <span class="agent-status">{display().label}</span>
+          <span class="agent-status">
+            {display().label}
+            {props.agent.waiting
+              ? ` · ${props.agent.waiting} ${props.agent.waiting === 1 ? 'message waits' : 'messages wait'}`
+              : ''}
+          </span>
         </Show>
       </div>
       {/* Always rendered so output starting or stopping never changes the card's height. */}

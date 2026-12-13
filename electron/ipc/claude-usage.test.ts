@@ -107,4 +107,102 @@ describe('fetchClaudeUsage', () => {
     expect(recordClaudeStatusLine({ session_id: 's' }, NOW + 900)).toBe(false);
     expect(fetchClaudeUsage(NOW + 1000)).toMatchObject({ fiveHour: { usedPercent: 11 } });
   });
+
+  it('keeps the newer numbers when an idle session repeats its older ones', () => {
+    // An idle session's status line re-runs (cache expiry, mode change) with the
+    // numbers from its last answer, after a busier session has reported higher ones.
+    recordClaudeStatusLine(
+      payload({
+        five_hour: { used_percentage: 60, resets_at: IN_AN_HOUR },
+        seven_day: { used_percentage: 30, resets_at: IN_AN_HOUR + 86_400 },
+      }),
+      NOW,
+    );
+    expect(
+      recordClaudeStatusLine(
+        payload({
+          five_hour: { used_percentage: 20, resets_at: IN_AN_HOUR },
+          seven_day: { used_percentage: 25, resets_at: IN_AN_HOUR + 86_400 },
+        }),
+        NOW + 1000,
+      ),
+    ).toBe(false);
+    expect(fetchClaudeUsage(NOW + 2000)).toMatchObject({
+      fiveHour: { usedPercent: 60 },
+      sevenDay: { usedPercent: 30 },
+      fetchedAt: NOW,
+    });
+    recordClaudeStatusLine(
+      payload({
+        five_hour: { used_percentage: 60, resets_at: IN_AN_HOUR },
+        seven_day: { used_percentage: 30, resets_at: IN_AN_HOUR + 86_400 },
+      }),
+      NOW + 3000,
+    );
+    expect(fetchClaudeUsage(NOW + 4000)).toMatchObject({ fetchedAt: NOW + 3000 });
+  });
+
+  it('takes a lower number from a newer window', () => {
+    recordClaudeStatusLine(
+      payload({ five_hour: { used_percentage: 90, resets_at: IN_AN_HOUR } }),
+      NOW,
+    );
+    recordClaudeStatusLine(
+      payload({ five_hour: { used_percentage: 5, resets_at: IN_AN_HOUR + 18_000 } }),
+      NOW + 1000,
+    );
+    // The idle session's report from the window before must not bring 90% back.
+    recordClaudeStatusLine(
+      payload({ five_hour: { used_percentage: 90, resets_at: IN_AN_HOUR } }),
+      NOW + 2000,
+    );
+    expect(fetchClaudeUsage(NOW + 3000)).toMatchObject({
+      fiveHour: { usedPercent: 5, resetsAt: (IN_AN_HOUR + 18_000) * 1000 },
+    });
+  });
+
+  it('treats a reset time that drifts a little as the same window', () => {
+    recordClaudeStatusLine(
+      payload({ five_hour: { used_percentage: 60, resets_at: IN_AN_HOUR } }),
+      NOW,
+    );
+    recordClaudeStatusLine(
+      payload({ five_hour: { used_percentage: 65, resets_at: IN_AN_HOUR - 1 } }),
+      NOW + 1000,
+    );
+    recordClaudeStatusLine(
+      payload({ five_hour: { used_percentage: 40, resets_at: IN_AN_HOUR + 1 } }),
+      NOW + 2000,
+    );
+    expect(fetchClaudeUsage(NOW + 3000)).toMatchObject({ fiveHour: { usedPercent: 65 } });
+  });
+
+  it('takes the newest arrival when a report has no reset time', () => {
+    recordClaudeStatusLine(
+      payload({ five_hour: { used_percentage: 60, resets_at: IN_AN_HOUR } }),
+      NOW,
+    );
+    recordClaudeStatusLine(payload({ five_hour: { used_percentage: 10 } }), NOW + 1000);
+    expect(fetchClaudeUsage(NOW + 2000)).toMatchObject({
+      fiveHour: { usedPercent: 10, resetsAt: null },
+    });
+  });
+
+  it('keeps a window a later report leaves out', () => {
+    recordClaudeStatusLine(
+      payload({
+        five_hour: { used_percentage: 10, resets_at: IN_AN_HOUR },
+        seven_day: { used_percentage: 30, resets_at: IN_AN_HOUR + 86_400 },
+      }),
+      NOW,
+    );
+    recordClaudeStatusLine(
+      payload({ five_hour: { used_percentage: 10, resets_at: IN_AN_HOUR } }),
+      NOW + 1000,
+    );
+    expect(fetchClaudeUsage(NOW + 2000)).toMatchObject({
+      sevenDay: { usedPercent: 30 },
+      fetchedAt: NOW + 1000,
+    });
+  });
 });

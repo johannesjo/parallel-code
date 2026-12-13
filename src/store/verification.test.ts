@@ -339,6 +339,15 @@ describe('runBackgroundVerify', () => {
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 
+  it('is off for the sub-tasks of a Docker coordinator', async () => {
+    mockBackground(scan());
+    // A sub-task's record carries no dockerMode; its coordinator's does.
+    setStore('tasks', 't2', 'dockerMode', true);
+    setStore('tasks', 't1', 'coordinatedBy', 't2');
+    expect(await runBackgroundVerify('t1')).toBeUndefined();
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
   it('asks again whether the agent is idle once the scan is back', async () => {
     let idle = true;
     mockInvoke.mockImplementation((channel: string) => {

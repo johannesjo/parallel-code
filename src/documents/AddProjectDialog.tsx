@@ -220,11 +220,10 @@ export function AddProjectDialog(props: AddProjectDialogProps) {
     try {
       if (kind() === 'code') return await addCodeProject(mine);
       if (quickRepo()) {
-        await openQuickEdit(
-          joinFolderPath(folder().trim(), documentPath()),
-          isNewDocument(),
-          () => !cancelled(mine),
-        );
+        await openQuickEdit(joinFolderPath(folder().trim(), documentPath()), {
+          create: isNewDocument(),
+          stillWanted: () => !cancelled(mine),
+        });
         if (!cancelled(mine)) close();
         return;
       }

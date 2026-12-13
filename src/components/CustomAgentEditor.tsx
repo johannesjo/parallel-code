@@ -82,7 +82,7 @@ function AgentForm(props: {
         value={value()}
         onInput={(e) => setValue(e.currentTarget.value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') submit();
+          if (e.key === 'Enter' && !e.isComposing) submit();
         }}
         style={inputStyle()}
       />

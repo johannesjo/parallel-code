@@ -6,6 +6,7 @@
 import fs from 'fs';
 import path from 'path';
 import { exec, execFileSync, MAX_BUFFER } from './git-exec.js';
+import { WORKTREES_FOLDER, forgetSandboxedWorktree } from './sandboxed-worktrees.js';
 import { detectRepoLockKey, findLocalBranchPrefixConflict } from './git-diff-base.js';
 import {
   appendGitInfoExcludeBlockAtPath,
@@ -181,6 +182,34 @@ export function splitContentLines(content: string): string[] {
   return content.endsWith('\n') ? lines.slice(0, -1) : lines;
 }
 
+/** True when something, even a dangling link, occupies `p`. */
+function lexists(p: string): boolean {
+  try {
+    fs.lstatSync(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isLink(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the link at `link` resolves to `target`, the way the old seeding wrote them. */
+function linksTo(link: string, target: string): boolean {
+  try {
+    const resolved = path.resolve(path.dirname(link), fs.readlinkSync(link));
+    return resolved === target || safeRealpath(resolved) === safeRealpath(target);
+  } catch {
+    return false;
+  }
+}
+
 export function safeRealpath(p: string): string {
   try {
     return fs.realpathSync(p);
@@ -264,7 +293,7 @@ async function removeDirWithRetries(dirPath: string): Promise<unknown> {
 
 /** Where `createWorktree` puts the worktree for a branch. */
 export function worktreePathFor(repoRoot: string, branchName: string): string {
-  return `${repoRoot}/.worktrees/${branchName}`;
+  return `${repoRoot}/${WORKTREES_FOLDER}/${branchName}`;
 }
 
 export async function createWorktree(
@@ -455,16 +484,23 @@ async function seedClaudeSandboxFiles(
   repoRoot?: string | null,
 ): Promise<void> {
   const claudeDir = path.join(worktreePath, '.claude');
+  // A linked .claude would carry every write below out of the checkout.
+  if (isLink(claudeDir)) {
+    console.warn(`${claudeDir} is a symbolic link; leaving it as it is`);
+    return;
+  }
   try {
     fs.mkdirSync(claudeDir, { recursive: true });
   } catch (err) {
     console.warn(`Failed to create ${claudeDir}:`, err);
     return;
   }
+  const root = repoRoot === undefined ? detectRepoRoot(worktreePath) : repoRoot;
 
-  // Remove any symlinks under .claude/ — they're leftover from the old
-  // shallow-symlink behavior and bwrap cannot bind to them. Real files/dirs
-  // are preserved (may contain worktree-local edits).
+  // Remove the links the old shallow-symlink behavior left here, which point at
+  // the same entry in the main checkout's .claude/: bwrap cannot bind to them.
+  // Links the repository holds stay, as do real files and directories (which
+  // may contain worktree-local edits).
   let existing: fs.Dirent[] = [];
   try {
     existing = fs.readdirSync(claudeDir, { withFileTypes: true });
@@ -472,17 +508,18 @@ async function seedClaudeSandboxFiles(
     console.warn(`Failed to readdir ${claudeDir}:`, err);
   }
   for (const entry of existing) {
-    if (!entry.isSymbolicLink()) continue;
+    if (!entry.isSymbolicLink() || !root || root === worktreePath) continue;
+    const link = path.join(claudeDir, entry.name);
+    if (!linksTo(link, path.join(root, '.claude', entry.name))) continue;
     try {
-      fs.unlinkSync(path.join(claudeDir, entry.name));
+      fs.unlinkSync(link);
     } catch (err) {
-      console.warn(`Failed to unlink ${path.join(claudeDir, entry.name)}:`, err);
+      console.warn(`Failed to unlink ${link}:`, err);
     }
   }
 
   // Seed missing entries from the main repo's .claude/. Dereferences any
   // symlinks in the source so the copy is pure real files (bwrap-safe).
-  const root = repoRoot === undefined ? detectRepoRoot(worktreePath) : repoRoot;
   if (root && root !== worktreePath) {
     const source = path.join(root, '.claude');
     if (fs.existsSync(source)) {
@@ -495,7 +532,8 @@ async function seedClaudeSandboxFiles(
       for (const entry of srcEntries) {
         if (CLAUDE_DIR_EXCLUDE.has(entry.name)) continue;
         const dst = path.join(claudeDir, entry.name);
-        if (fs.existsSync(dst)) continue;
+        // A dangling link counts as present: copying onto it would write where it points.
+        if (lexists(dst)) continue;
         try {
           // Recursive copies can be large; never block Electron's main thread.
           await fs.promises.cp(path.join(source, entry.name), dst, {
@@ -513,9 +551,10 @@ async function seedClaudeSandboxFiles(
   // absent from both worktree and source.
   for (const file of CLAUDE_REQUIRED_FILES) {
     const p = path.join(claudeDir, file);
-    if (fs.existsSync(p)) continue;
+    if (lexists(p)) continue;
     try {
-      fs.writeFileSync(p, CLAUDE_SETTINGS_PLACEHOLDER);
+      // Exclusive creation never follows a link put there in the meantime.
+      fs.writeFileSync(p, CLAUDE_SETTINGS_PLACEHOLDER, { flag: 'wx' });
     } catch (err) {
       console.warn(`Failed to create placeholder ${p}:`, err);
     }
@@ -648,7 +687,7 @@ export function ensureWorktreeContainerExcludeAt(excludePath: string): void {
  * process lifetime.
  */
 export function ensureSandboxExcludes(worktreePath: string): void {
-  const excludePath = resolveGitInfoExcludePath(worktreePath, execFileSync);
+  const excludePath = resolveGitInfoExcludePath(worktreePath);
   if (excludePath) ensureSandboxExcludesAt(excludePath);
 }
 
@@ -759,10 +798,12 @@ export function detectRepoGitPaths(
  * installed in the main checkout since the worktree was created, including
  * workspace packages' own installs. Only acts on
  * a `node_modules` this app manages (`isManagedNodeModules`) — the main
- * checkout's real install, a worktree-local `npm ci`, and a foreign symlink
- * are all left untouched. The ownership check also backstops the main-repo
- * path guard: a real install has no entry links into itself, so it can never
- * be classified as managed.
+ * checkout's real install, a worktree's own install (`npm ci`, or even a
+ * `pnpm add` that leaves other links in place), and a foreign symlink are all
+ * left untouched. The ownership check also backstops the main-repo
+ * path guard: a real install has no entry links into itself, and one without
+ * them only counts as managed when it holds no packages, so a refresh has
+ * nothing to change in it.
  *
  * Pass `repoRoot` when the caller already resolved it (null meaning "not a
  * repo") to avoid a redundant `git rev-parse` subprocess.
@@ -798,6 +839,7 @@ export async function removeWorktree(
   if (fs.existsSync(worktreePath)) {
     await forceRemoveWorktreeDir(repoRoot, worktreePath);
   }
+  forgetSandboxedWorktree(worktreePath);
 
   // Prune stale worktree entries
   try {

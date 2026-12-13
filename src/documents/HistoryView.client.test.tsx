@@ -10,10 +10,21 @@ const { invoke } = vi.hoisted(() => ({
   invoke: vi.fn<(channel: string, args?: unknown) => Promise<unknown>>(),
 }));
 vi.mock('../lib/ipc', () => ({ invoke }));
+// Under happy-dom the real sanitizer leaves Markdown as plain text, so it passes HTML through.
+vi.mock('dompurify', () => {
+  const purify = { sanitize: (html: string) => html, addHook: () => {} };
+  return { default: Object.assign(() => purify, purify) };
+});
 vi.mock('../lib/dialog', () => ({ confirm: vi.fn(async () => false) }));
-vi.mock('../store/projects', () => ({
-  getProject: () => ({ id: 'p1', path: '/notes', documentPath: 'brief.md' }),
+const { project } = vi.hoisted(() => ({
+  project: {
+    id: 'p1',
+    path: '/notes',
+    documentPath: 'brief.md',
+    quickEditSource: undefined as string | undefined,
+  },
 }));
+vi.mock('../store/projects', () => ({ getProject: () => project }));
 vi.mock('./store', () => ({
   documentStore: { projectId: 'p1', snapshot: null },
   activeDocumentPath: () => 'brief.md',
@@ -39,11 +50,15 @@ afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
   vi.clearAllMocks();
+  project.quickEditSource = undefined;
 });
 
 function mount(commitFiles: () => Promise<string[]> = async () => ['brief.md', 'timeline.md']) {
   invoke.mockImplementation(async (channel, args) => {
     if (channel === IPC.GetDocumentHistory) return [ENTRY];
+    if (channel === IPC.GetDocumentAtCommit)
+      return '# Brief\n\n<img src="before.png" alt="Before">\n';
+    if (channel === IPC.ReadImageFile) return 'data:image/png;base64,AAAA';
     if (channel === IPC.GetDocumentCommitFiles) return commitFiles();
     if (channel === IPC.GetDocumentDiff) {
       const file = (args as { documentPath: string }).documentPath;
@@ -98,4 +113,21 @@ it('still offers Revert when the changed files cannot be listed', async () => {
   button(host, 'Revert this commit').click();
   await vi.waitFor(() => expect(confirm).toHaveBeenCalled());
   expect(vi.mocked(confirm).mock.calls[0][0]).toContain('Tighten the plan');
+});
+
+it.each([
+  ['a document project', undefined, '/notes/before.png'],
+  ['a quick edit', '/home/me/repo/docs/brief.md', '/home/me/repo/docs/before.png'],
+])("shows an older version's own images in %s", async (_, source, imagePath) => {
+  project.quickEditSource = source;
+  const host = mount();
+  await vi.waitFor(() => button(host, 'Version'));
+  button(host, 'Version').click();
+
+  await vi.waitFor(() =>
+    expect(host.querySelector('img[alt="Before"]')?.getAttribute('src')).toBe(
+      'data:image/png;base64,AAAA',
+    ),
+  );
+  expect(invoke).toHaveBeenCalledWith(IPC.ReadImageFile, { filePath: imagePath });
 });

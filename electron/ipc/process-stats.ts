@@ -12,6 +12,8 @@ const PAGE_SIZE_BYTES = 4096;
 export interface ProcRow {
   pid: number;
   ppid: number;
+  /** POSIX session leader PID from Linux procfs. */
+  sessionId?: number;
   name: string;
   memoryBytes: number;
   /** Cumulative CPU seconds (Linux), turned into a percentage by the sampler. */
@@ -35,20 +37,23 @@ export function parseProcStat(text: string): ProcRow | null {
   if (open < 0 || close < open) return null;
   const pid = Number(text.slice(0, open).trim());
   // Fields after the name, starting with field 3 (state):
-  // ppid=1, utime=11, stime=12, cutime=13, cstime=14, starttime=19, rss=21.
+  // ppid=1, session=3, utime=11, stime=12, cutime=13, cstime=14, starttime=19, rss=21.
   const rest = text
     .slice(close + 2)
     .trim()
     .split(/\s+/);
   const ppid = Number(rest[1]);
+  const sessionId = Number(rest[3]);
   const ticks = Number(rest[11]) + Number(rest[12]);
   const childTicks = Number(rest[13]) + Number(rest[14]);
   const startTicks = Number(rest[19]);
   const rssPages = Number(rest[21]);
-  if (![pid, ppid, ticks, childTicks, startTicks, rssPages].every(Number.isFinite)) return null;
+  if (![pid, ppid, sessionId, ticks, childTicks, startTicks, rssPages].every(Number.isFinite))
+    return null;
   return {
     pid,
     ppid,
+    sessionId,
     name: text.slice(open + 1, close),
     cpuSeconds: ticks / CLOCK_TICKS_PER_SECOND,
     childCpuSeconds: childTicks / CLOCK_TICKS_PER_SECOND,

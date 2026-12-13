@@ -7,6 +7,7 @@ import { showNotification } from '../../store/notification';
 import { agentDraftBlocker } from '../../store/pr-draft';
 import { enabledCards, runFinishCards, runFinishCheckCards } from '../../store/store';
 import type { Task } from '../../store/types';
+import { CardLinkHost } from './CardLinks';
 import { CardView } from './CardView';
 import { createNow } from './CardsPopover';
 
@@ -24,9 +25,13 @@ export function FinishCards(props: { task: Task }) {
   });
   return (
     <Show when={cards().length > 0}>
-      <div class="finish-cards">
-        <For each={cards()}>{(card) => <CardView card={card} task={props.task} now={now()} />}</For>
-      </div>
+      <CardLinkHost root={props.task.worktreePath} taskId={props.task.id}>
+        <div class="finish-cards">
+          <For each={cards()}>
+            {(card) => <CardView card={card} task={props.task} now={now()} />}
+          </For>
+        </div>
+      </CardLinkHost>
     </Show>
   );
 }
@@ -58,9 +63,11 @@ export function FinishLeadCards(props: { task: Task }) {
           // Only the agent can fill an agent card; a user-edited model or check card fills itself.
           fallback={card.source.kind === 'agent' && <AskAgentCard task={props.task} card={card} />}
         >
-          <div class="finish-cards finish-bottom-line">
-            <CardView card={card} task={props.task} now={now()} />
-          </div>
+          <CardLinkHost root={props.task.worktreePath} taskId={props.task.id}>
+            <div class="finish-cards finish-bottom-line">
+              <CardView card={card} task={props.task} now={now()} />
+            </div>
+          </CardLinkHost>
         </Show>
       )}
     </For>

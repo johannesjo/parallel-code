@@ -8,6 +8,7 @@ import {
   createSignal,
   onCleanup,
   type ComponentProps,
+  type JSX,
 } from 'solid-js';
 import { render } from 'solid-js/web';
 import { createStore } from 'solid-js/store';
@@ -303,19 +304,24 @@ vi.mock('./PlanViewerDialog', () => ({
   ),
 }));
 vi.mock('./EditProjectDialog', () => ({ EditProjectDialog: () => null }));
+vi.mock('./TaskActions', () => ({
+  TaskActions: (props: { onFinish: () => void }) => (
+    // Like the real button, which keeps the click from activating the column.
+    <button
+      class="test-finish-open"
+      onClick={(e) => {
+        e.stopPropagation();
+        props.onFinish();
+      }}
+    >
+      Finish
+    </button>
+  ),
+}));
 vi.mock('./TaskTitleBar', () => ({
-  TaskTitleBar: (props: { onFinish: () => void; onClose: () => void }) => (
-    // Like the real buttons, which keep the click from activating the column.
-    <>
-      <button
-        class="test-finish-open"
-        onClick={(e) => {
-          e.stopPropagation();
-          props.onFinish();
-        }}
-      >
-        Finish
-      </button>
+  TaskTitleBar: (props: { taskActions?: JSX.Element; onClose: () => void }) => (
+    <div class="test-title-bar">
+      {props.taskActions}
       <button
         class="test-close-open"
         onClick={(e) => {
@@ -325,7 +331,7 @@ vi.mock('./TaskTitleBar', () => ({
       >
         Close task
       </button>
-    </>
+    </div>
   ),
 }));
 vi.mock('./TaskBranchInfoBar', () => ({ TaskBranchInfoBar: () => null }));
@@ -554,6 +560,23 @@ it('hides the card line while cards are off', () => {
   }
 });
 
+it('puts Finish at the end of the card line, and back in the title row without one', () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  dispose = render(() => <TaskPanel task={agentTask()} isActive />, container);
+  const finishRow = () => container.querySelector('.test-finish-open')?.parentElement?.className;
+  // The card row leaves the whole title row to the title.
+  expect(finishRow()).toBe('task-card-row-actions');
+  expect(container.querySelectorAll('.test-finish-open')).toHaveLength(1);
+  setShowCards(false);
+  try {
+    expect(finishRow()).toBe('test-title-bar');
+    expect(container.querySelectorAll('.test-finish-open')).toHaveLength(1);
+  } finally {
+    setShowCards(true);
+  }
+});
+
 function agentTask(): Task {
   return {
     id: 'task',
@@ -763,8 +786,9 @@ it.each(['reasoning', 'mindmap'] as const)(
     expectDefined(
       container.querySelector<HTMLButtonElement>('[title="Open another canvas"]'),
     ).click();
+    // The menu floats over the window, outside the panel.
     expectDefined(
-      [...container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
         (button) => button.textContent === (kind === 'reasoning' ? 'Reasoning' : 'Mind map'),
       ),
     ).click();
@@ -1438,7 +1462,8 @@ it('never sizes the shell row below its open terminals, so their bottom edge sta
   const { container, setTask } = mountEmptyTask();
   const shellRow = () =>
     container.querySelector<HTMLElement>('.test-shells')?.closest<HTMLElement>('.rp-cell');
-  expect(shellRow()?.style.minHeight).toBe('35px');
+  // With nothing in it the row is left out; the branch bar opens a terminal.
+  expect(shellRow()).toBeUndefined();
   setTask('shellAgentIds', ['shell-1']);
   expect(shellRow()?.style.minHeight).toBe('140px');
 });

@@ -179,6 +179,194 @@ describe('document workspace lifecycle', () => {
     }
   });
 
+  it('accepts a proposal over a moved base while the user has a new file staged', async () => {
+    const stagedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-staged-'));
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-staged-bin-'));
+    try {
+      git(stagedRoot, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(stagedRoot, 'spec.md'), DOC);
+      git(stagedRoot, 'add', '.');
+      git(stagedRoot, 'commit', '-q', '-m', 'initial');
+      const command = path.join(binDir, 'agent.sh');
+      fs.writeFileSync(
+        command,
+        [
+          '#!/bin/sh',
+          "sed -i.bak 's/Old goals text./Clearer goals./' spec.md",
+          'rm spec.md.bak',
+          `printf '%s\\n' '{"type":"result","subtype":"success","result":"Revised the goals."}'`,
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const run = await dispatchDocumentRun(win, {
+        projectRoot: stagedRoot,
+        documentPath: 'spec.md',
+        instruction: 'Sharpen the goals.',
+        scope: { wholeDocument: true },
+        candidates: [
+          {
+            id: 'c1',
+            label: 'A',
+            agentId: 'claude-code',
+            agentName: 'Test agent',
+            command,
+            isMain: false,
+          },
+        ],
+      });
+      await waitForRunFinish(run.id);
+      // Meanwhile the base moves on, and the user stages a new file of their
+      // own, which the app's commits leave out.
+      fs.writeFileSync(path.join(stagedRoot, 'other.md'), 'other\n');
+      git(stagedRoot, 'add', 'other.md');
+      git(stagedRoot, 'commit', '-q', '-m', 'unrelated');
+      fs.writeFileSync(path.join(stagedRoot, 'draft.md'), 'draft\n');
+      git(stagedRoot, 'add', 'draft.md');
+
+      await acceptDocumentCandidate(stagedRoot, run.id, 'c1');
+
+      expect(fs.readFileSync(path.join(stagedRoot, 'spec.md'), 'utf8')).toBe(
+        DOC.replace('Old goals text.', 'Clearer goals.'),
+      );
+      expect(git(stagedRoot, 'show', '--name-only', '--format=', 'HEAD')).not.toContain('draft.md');
+      expect(git(stagedRoot, 'status', '--porcelain').trim()).toBe('A  draft.md');
+      expect(listDocumentRuns(stagedRoot).find((r) => r.id === run.id)?.status).toBe('accepted');
+    } finally {
+      fs.rmSync(stagedRoot, { recursive: true, force: true });
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+  });
+
+  it('commits a proposal for a document whose name has accents', async () => {
+    const accentRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-accent-'));
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-accent-bin-'));
+    try {
+      git(accentRoot, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(accentRoot, 'Größe.md'), DOC);
+      git(accentRoot, 'add', '.');
+      git(accentRoot, 'commit', '-q', '-m', 'initial');
+      const command = path.join(binDir, 'agent.sh');
+      fs.writeFileSync(
+        command,
+        [
+          '#!/bin/sh',
+          "sed -i.bak 's/Old goals text./Clearer goals./' Größe.md",
+          'rm Größe.md.bak',
+          `printf '%s\\n' '{"type":"result","subtype":"success","result":"Revised the passage."}'`,
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const run = await dispatchDocumentRun(win, {
+        projectRoot: accentRoot,
+        documentPath: 'Größe.md',
+        instruction: 'Revise the passage.',
+        scope: { wholeDocument: true },
+        candidates: [
+          {
+            id: 'candidate',
+            label: 'A',
+            agentId: 'claude-code',
+            agentName: 'Test agent',
+            command,
+            isMain: false,
+          },
+        ],
+      });
+
+      const candidate = (await waitForRunFinish(run.id)).candidates[0];
+
+      expect(candidate.error).toBeUndefined();
+      expect(candidate.status).toBe('done');
+      expect(candidate.commitSha).toMatch(/^[0-9a-f]{40}$/);
+    } finally {
+      fs.rmSync(accentRoot, { recursive: true, force: true });
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the edit of an agent that crashed, but not as a finished proposal', async () => {
+    const crashRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-crash-'));
+    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-crash-bin-'));
+    try {
+      git(crashRoot, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(crashRoot, 'spec.md'), DOC);
+      git(crashRoot, 'add', '.');
+      git(crashRoot, 'commit', '-q', '-m', 'initial');
+      const command = path.join(binDir, 'agent.sh');
+      // Half an edit, then a crash: no result line, and a failing exit code.
+      fs.writeFileSync(
+        command,
+        [
+          '#!/bin/sh',
+          "sed -i.bak 's/Old goals text./Clearer go/' spec.md",
+          'rm spec.md.bak',
+          'exit 3',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const run = await dispatchDocumentRun(win, {
+        projectRoot: crashRoot,
+        documentPath: 'spec.md',
+        instruction: 'Sharpen the goals.',
+        scope: { wholeDocument: true },
+        candidates: [
+          {
+            id: 'c1',
+            label: 'A',
+            agentId: 'claude-code',
+            agentName: 'Test agent',
+            command,
+            isMain: false,
+          },
+        ],
+      });
+      const candidate = (await waitForRunFinish(run.id)).candidates[0];
+
+      expect(candidate.status).toBe('done');
+      expect(candidate.commitSha).toMatch(/^[0-9a-f]{40}$/);
+      expect(candidate.error).toMatch(/exited with code 3.*may be incomplete/);
+    } finally {
+      fs.rmSync(crashRoot, { recursive: true, force: true });
+      fs.rmSync(binDir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a document worktree path that links back into the checkout', async () => {
+    const linkedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-link-'));
+    try {
+      git(linkedRoot, 'init', '-q', '-b', 'main');
+      fs.writeFileSync(path.join(linkedRoot, 'spec.md'), DOC);
+      // Committed in the document worktree's place, aimed at the checkout itself.
+      fs.mkdirSync(path.join(linkedRoot, '.worktrees'));
+      fs.symlinkSync('..', path.join(linkedRoot, '.worktrees', 'parallel-doc-main'));
+      git(linkedRoot, 'add', '-f', '.');
+      git(linkedRoot, 'commit', '-q', '-m', 'initial');
+      fs.writeFileSync(path.join(linkedRoot, 'unsaved.txt'), 'precious\n');
+
+      await expect(
+        dispatchDocumentRun(win, {
+          projectRoot: linkedRoot,
+          documentPath: 'spec.md',
+          instruction: 'Revise the passage.',
+          scope: { wholeDocument: true },
+          candidates: [
+            {
+              id: 'main',
+              label: 'A',
+              agentId: 'claude-code',
+              agentName: 'Fake Claude',
+              command: fakeAgent,
+              isMain: true,
+            },
+          ],
+        }),
+      ).rejects.toThrow("is not this repository's document worktree");
+      expect(fs.readFileSync(path.join(linkedRoot, 'unsaved.txt'), 'utf8')).toBe('precious\n');
+    } finally {
+      fs.rmSync(linkedRoot, { recursive: true, force: true });
+    }
+  });
+
   it('lists the markdown a ready repository offers', async () => {
     expect(await inspectDocumentFolder(root)).toMatchObject({
       isRepo: true,
@@ -824,6 +1012,119 @@ describe('accepting and reverting leave the rest of the checkout alone', () => {
     expect(fs.readFileSync(path.join(repo, 'README.md'), 'utf8')).toBe('# Readme\n');
     expect(fs.existsSync(path.join(repo, 'docs', 'readme.md'))).toBe(false);
     expect(trackedStatus()).toBe(`A  ${STAGED}`);
+  });
+});
+
+describe('a document whose name git could read as a pattern', () => {
+  let repo: string;
+  let binDir: string;
+
+  beforeEach(() => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-pathspec-'));
+    binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-pathspec-bin-'));
+    git(repo, 'init', '-q', '-b', 'main');
+  });
+
+  afterEach(() => {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(binDir, { recursive: true, force: true });
+  });
+
+  /** Commits `documentPath` and returns a finished run whose proposal sharpens its goals. */
+  async function finishedProposal(documentPath: string): Promise<string> {
+    fs.writeFileSync(path.join(repo, documentPath), DOC);
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'initial');
+    const command = path.join(binDir, 'agent.sh');
+    fs.writeFileSync(
+      command,
+      [
+        '#!/bin/sh',
+        `sed -i.bak 's/Old goals text./Clearer goals./' '${documentPath}'`,
+        `rm '${documentPath}.bak'`,
+        `printf '%s\\n' '{"type":"result","subtype":"success","result":"Revised the goals."}'`,
+      ].join('\n'),
+      { mode: 0o755 },
+    );
+    const run = await dispatchDocumentRun(win, {
+      projectRoot: repo,
+      documentPath,
+      instruction: 'Sharpen the goals.',
+      scope: { wholeDocument: true },
+      candidates: [
+        {
+          id: 'c1',
+          label: 'A',
+          agentId: 'claude-code',
+          agentName: 'Test agent',
+          command,
+          isMain: false,
+        },
+      ],
+    });
+    expect((await waitForRunFinish(run.id)).candidates[0]?.status).toBe('done');
+    return run.id;
+  }
+
+  const filesOf = (sha: string) =>
+    git(repo, 'show', '--format=', '--name-only', '-z', sha).split('\0').filter(Boolean).sort();
+  const trackedStatus = () => git(repo, 'status', '--porcelain', '-z', '--untracked-files=no');
+
+  it('accepts and reverts it without sweeping in a file the pattern matches', async () => {
+    // As a pattern, `[2024]` matches the single character `2`.
+    const runId = await finishedProposal('notes [2024].md');
+    // The base moves on, and the user stages a new file of their own.
+    fs.writeFileSync(path.join(repo, 'other.md'), 'other\n');
+    git(repo, 'add', 'other.md');
+    git(repo, 'commit', '-q', '-m', 'unrelated');
+    fs.writeFileSync(path.join(repo, 'notes 2.md'), 'mine\n');
+    git(repo, 'add', 'notes 2.md');
+
+    const { sha } = await acceptDocumentCandidate(repo, runId, 'c1');
+    expect(filesOf(sha)).toEqual([`.parallel/runs/${runId}.json`, 'notes [2024].md']);
+    expect(fs.readFileSync(path.join(repo, 'notes [2024].md'), 'utf8')).toBe(
+      DOC.replace('Old goals text.', 'Clearer goals.'),
+    );
+    expect(trackedStatus()).toBe('A  notes 2.md\0');
+
+    const reverted = await revertDocumentCommit(repo, sha);
+    expect(filesOf(reverted)).toEqual(['notes [2024].md']);
+    expect(fs.readFileSync(path.join(repo, 'notes [2024].md'), 'utf8')).toBe(DOC);
+    expect(trackedStatus()).toBe('A  notes 2.md\0');
+  });
+
+  // Windows file names cannot contain `:`.
+  it.skipIf(process.platform === 'win32')(
+    'accepts it when the name reads as pathspec magic',
+    async () => {
+      // As magic, `:!x.md` means every file except `x.md`.
+      const runId = await finishedProposal(':!x.md');
+
+      const { sha } = await acceptDocumentCandidate(repo, runId, 'c1');
+      expect(filesOf(sha)).toEqual([`.parallel/runs/${runId}.json`, ':!x.md']);
+      expect(trackedStatus()).toBe('');
+    },
+  );
+
+  it('shows the history and changes of that document alone', async () => {
+    const doc = 'notes [2024].md';
+    const write = (file: string, text: string) => fs.writeFileSync(path.join(repo, file), text);
+    write(doc, '# 2024\n');
+    write('notes 2.md', '# Two\n');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'initial');
+    write('notes 2.md', '# Two, edited\n');
+    git(repo, 'commit', '-q', '-am', 'edit two');
+    write(doc, '# 2024, edited\n');
+    write('notes 2.md', '# Two, edited again\n');
+    git(repo, 'commit', '-q', '-am', 'edit both');
+    const both = git(repo, 'rev-parse', 'HEAD').trim();
+
+    const history = await getDocumentHistory(repo, doc, false);
+    expect(history.map((entry) => entry.subject)).toEqual(['edit both', 'initial']);
+    const diff = await getDocumentDiff(repo, `${both}^`, both, doc);
+    expect(diff).toContain('+# 2024, edited');
+    expect(diff).not.toContain('notes 2.md');
   });
 });
 

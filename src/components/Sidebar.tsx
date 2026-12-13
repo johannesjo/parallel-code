@@ -51,7 +51,8 @@ import { menuPointFor, ProjectMenu } from './project-menu';
 import { EditProjectDialog } from './EditProjectDialog';
 import { AddProjectDialog } from '../documents/AddProjectDialog';
 import { openDocumentWorkspace } from '../documents/store';
-import { codeProjects, isDocumentProject } from '../store/projects';
+import { codeProjects, isDocumentProject, sidebarProjects } from '../store/projects';
+import { openLibrary } from '../store/library-page';
 import { ImportWorktreesDialog } from './ImportWorktreesDialog';
 import { SidebarFooter } from './SidebarFooter';
 import { ArchivedChildrenGroup } from './ArchivedChildrenGroup';
@@ -85,7 +86,6 @@ const PROJECTS_LIST_DENSE_MAX_HEIGHT = 'min(24vh, 180px)';
 const DENSE_SIDEBAR_LIST_THRESHOLD = 4;
 
 function getAttentionColor(attention: TaskAttentionState): string | null {
-  if (attention === 'active') return theme.accent;
   if (attention === 'needs_input') return theme.warning;
   if (attention === 'error') return theme.error;
   if (attention === 'review') return theme.review;
@@ -105,9 +105,16 @@ function getOffscreenAttentionInfo(taskId: string): OffscreenAttentionInfo | nul
   const visibility = getTaskViewportVisibility(taskId);
   if (!visibility || visibility === 'visible') return null;
   const attention = getTaskAttentionState(taskId);
-  // `shell_busy` joins the quiet states: a terminal running off-screen is not a
-  // reason to pull the eye back to it.
-  if (attention === 'idle' || attention === 'ready' || attention === 'shell_busy') return null;
+  // `active` and `shell_busy` join the quiet states: an agent or terminal working
+  // off-screen is normal progress, not a reason to pull the eye back to it.
+  if (
+    attention === 'idle' ||
+    attention === 'ready' ||
+    attention === 'active' ||
+    attention === 'shell_busy'
+  ) {
+    return null;
+  }
   const color = getAttentionColor(attention) ?? theme.accent;
   const side = visibility === 'offscreen-left' ? 'left' : 'right';
   const prefix = visibility === 'offscreen-left' ? '←' : '→';
@@ -286,8 +293,7 @@ function isTaskQuiet(taskId: string): boolean {
   const ci = getCiGlyphState(taskLeadWatchId(taskId));
   if (ci && (ci.state === 'failed' || ci.failing > 0)) return false;
   if (hasTrayEntry(taskId) || isTaskUnread(taskId)) return false;
-  // A working agent scrolled off-screen gets an accent tint; a dimmed name would contradict it.
-  return getOffscreenAttentionInfo(taskId) === null;
+  return true;
 }
 
 export function TaskRowShell(props: {
@@ -405,7 +411,7 @@ export function Sidebar() {
     () => store.taskOrder.length + store.collapsedTaskOrder.length,
   );
   const projectListMaxHeight = () =>
-    store.projects.length >= DENSE_SIDEBAR_LIST_THRESHOLD &&
+    sidebarProjects().length >= DENSE_SIDEBAR_LIST_THRESHOLD &&
     sidebarTaskCount() >= DENSE_SIDEBAR_LIST_THRESHOLD
       ? PROJECTS_LIST_DENSE_MAX_HEIGHT
       : PROJECTS_LIST_DEFAULT_MAX_HEIGHT;
@@ -509,11 +515,11 @@ export function Sidebar() {
     else void addCodeProject();
   }
 
-  /** A document project navigates; a code project offers its menu. */
+  /** A project navigates to its page; one whose folder is missing offers its menu. */
   function openProjectRow(project: Project, event?: MouseEvent): void {
-    if (isDocumentProject(project) && !isProjectMissing(project.id))
-      void openDocumentWorkspace(project.id);
-    else openProjectMenu(project, event);
+    if (isProjectMissing(project.id)) openProjectMenu(project, event);
+    else if (isDocumentProject(project)) void openDocumentWorkspace(project.id);
+    else openLibrary(project.id, 'threads');
   }
 
   /** Opens at the pointer, or below the row when the keyboard opened it. */
@@ -721,18 +727,14 @@ export function Sidebar() {
                   'overflow-y': 'auto',
                 }}
               >
-                <For each={store.projects}>
+                <For each={sidebarProjects()}>
                   {(project) => (
                     <div
                       role="button"
                       tabIndex={0}
                       class="project-row"
                       data-project-id={project.id}
-                      aria-haspopup={
-                        isDocumentProject(project) && !isProjectMissing(project.id)
-                          ? undefined
-                          : 'menu'
-                      }
+                      aria-haspopup={isProjectMissing(project.id) ? 'menu' : undefined}
                       onClick={(e) => openProjectRow(project, e)}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -806,7 +808,7 @@ export function Sidebar() {
                   )}
                 </For>
 
-                <Show when={store.projects.length === 0}>
+                <Show when={sidebarProjects().length === 0}>
                   <span style={{ 'font-size': sf(11), color: theme.fgSubtle, padding: '0 2px' }}>
                     No projects yet.
                   </span>

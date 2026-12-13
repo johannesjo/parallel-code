@@ -23,6 +23,7 @@ import { getPrChecks } from './pr-checks-state';
 import { hasOpenTaskPr } from './pr-babysit';
 import { taskLeadPr, taskLinkedPrUrl } from './task-prs';
 import { fireAndForget } from '../lib/ipc';
+import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
 import { boardLaneOf } from '../components/task-board-lanes';
 import { IPC } from '../../electron/ipc/channels';
 import type {
@@ -60,6 +61,15 @@ export function remoteOutputPreview(rawTail: string): string {
       !/^gpt-\S+[ \t]+[^\r\n]*[·•][ \t]+(?:\/|~\/)[^\r\n]*$/.test(line),
   );
   return (content.at(-1) ?? '').slice(0, 300);
+}
+
+/** How long after its last message a Project chat stays listed on the phone. */
+const PROJECT_CHAT_PHONE_RECENT_MS = 24 * 60 * 60 * 1000;
+
+/** Whether a message went to this Project chat within the last day, typed or sent by the app. */
+function projectChatUsedRecently(chat: Task, now = Date.now()): boolean {
+  const sentAt = chat.promptHistory?.at(-1)?.sentAt ?? 0;
+  return now - sentAt < PROJECT_CHAT_PHONE_RECENT_MS;
 }
 
 /** The last line the agent wrote in a chat, as the phone's task card preview. */
@@ -128,6 +138,7 @@ export function startRemoteStatusSync(): () => void {
           | 'ci'
           | 'lane'
           | 'pr'
+          | 'waiting'
         >
       > = {};
       for (const taskId of [...store.taskOrder, ...store.collapsedTaskOrder]) {
@@ -163,6 +174,33 @@ export function startRemoteStatusSync(): () => void {
             : agentId
               ? remoteOutputPreview(getAgentOutputTail(agentId))
               : '',
+        };
+      }
+
+      // Each project's Project chat, which phones pin above the tasks. It is not
+      // on the board, so it has no lane. Listed only while it is in use: it
+      // keeps running in every project it was ever opened in, which would pin
+      // one per project.
+      for (const project of store.projects) {
+        if (project.kind === 'document') continue;
+        const chatId = kanbanAgentTaskId(project.id);
+        const chat = store.tasks[chatId];
+        if (!chat) continue;
+        const agentId = chat.agentIds[0];
+        const agent = agentId ? store.agents[agentId] : undefined;
+        const waiting = project.projectChatOutbox?.length ?? 0;
+        const status = getTaskOpenQuestion(chatId) ? 'needs_input' : getTaskAttentionState(chatId);
+        if (waiting === 0 && status !== 'needs_input' && !projectChatUsedRecently(chat)) continue;
+        statuses[chatId] = status;
+        contexts[chatId] = {
+          taskName: 'Project chat',
+          projectName: project.name,
+          projectColor: project.color ?? '',
+          projectIcon: project.icon ?? '',
+          agentName: agent?.def.name ?? '',
+          suspended: isAgentSuspended(agent),
+          lastLine: agentId ? remoteOutputPreview(getAgentOutputTail(agentId)) : '',
+          ...(waiting > 0 && { waiting }),
         };
       }
 

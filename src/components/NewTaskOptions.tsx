@@ -172,12 +172,12 @@ export function DockerTaskOptions(props: {
               >
                 <button
                   type="button"
-                  class="btn-with-icon"
+                  class="btn-secondary btn-with-icon"
                   onClick={() => props.onBuildImage()}
                   style={{
-                    background: theme.accent,
-                    color: theme.accentText,
-                    border: 'none',
+                    background: theme.bgInput,
+                    color: theme.fg,
+                    border: `1px solid ${theme.border}`,
                     'border-radius': 'var(--radius-xs)',
                     padding: '3px 10px',
                     'font-size': '12px',

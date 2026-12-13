@@ -4,7 +4,11 @@ vi.mock('../lib/shiki-highlighter', () => ({
   highlightLines: async (code: string) => code.split('\n').map((l) => `<span>${l}</span>`),
 }));
 // DOMPurify needs a DOM; sanitization is markdown-blocks' concern, not this module's.
-vi.mock('dompurify', () => ({ default: { sanitize: (html: string) => html } }));
+// Callable too: the Markdown sanitizer makes an instance of its own.
+vi.mock('dompurify', () => {
+  const purify = { sanitize: (html: string) => html, addHook: () => {} };
+  return { default: Object.assign(() => purify, purify) };
+});
 
 import { diffBlocks, renderDocumentBlocks, type DocumentBlock } from './markdown-blocks';
 import {

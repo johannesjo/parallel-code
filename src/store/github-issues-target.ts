@@ -30,7 +30,7 @@ function githubIssuesTargetProjectId(): string | null {
 
 /** Closes the GitHub issues page, or opens it for the project in context. */
 export function toggleGitHubIssues(): void {
-  if (projectPageOpen()) {
+  if (store.githubIssuesProjectId !== null && projectPageOpen()) {
     openGitHubIssues(null);
     return;
   }

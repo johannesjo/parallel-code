@@ -1,7 +1,7 @@
 import { createEffect, createRoot, createSignal, untrack } from 'solid-js';
 import { isClaudeCommand } from '../lib/claude-cloud';
 import { createStore, reconcile } from 'solid-js/store';
-import { isAgentChat } from './agent-chat';
+import { isAgentChat, isChatWorking } from './agent-chat';
 import { isAgentSuspended } from './agent-suspend';
 import { invoke } from '../lib/ipc';
 import { isWindowVisible } from '../lib/windowVisibility';
@@ -18,6 +18,7 @@ import {
 } from '../lib/branch-divergence';
 import { warn as logWarn, info as logInfo, errMessage } from '../lib/log';
 import { adoptTaskBranch } from './task-branch';
+import { forgetCloudTerminal, noteCloudTerminalOutput } from './cloud-session-links';
 import { forgetPrintedPrLink, notePrintedPrLink } from './printed-pr-links';
 import {
   clearAgentHookStatus,
@@ -1018,6 +1019,7 @@ export function markAgentOutput(agentId: string, data: Uint8Array, taskId?: stri
   if (state.taskId) {
     notePrintedPrLink(agentId, state.taskId, { tail: state.outputTailBuffer, chunk: text });
   }
+  noteCloudTerminalOutput(agentId, { tail: state.outputTailBuffer, chunk: text });
 
   // Expensive analysis (regex, ANSI strip) now runs for all task agents, with a
   // slower cadence for background tasks so off-screen attention still updates.
@@ -1149,8 +1151,10 @@ export function getAgentOutputTail(agentId: string): string {
  *  wins over output heuristics, as in the task status. */
 export function isAgentIdle(agentId: string): boolean {
   const agent = store.agents[agentId];
+  // Background work holds the agent busy, as the hook gate does for a terminal. The
+  // chat composer reads the chat status itself, so the user can still send meanwhile.
   if (agent && isAgentChat(store.tasks[agent.taskId], agentId))
-    return agent.chatState?.status === 'ready';
+    return agent.chatState?.status === 'ready' && !agent.chatState.backgroundTasks;
   return !busyShells[agentId] && !isAgentWorking(agentId, activeAgents());
 }
 
@@ -1176,6 +1180,7 @@ export function clearAgentActivity(agentId: string): void {
   setBusyShells(agentId, undefined);
   forgetAgentOutput(agentId);
   forgetPrintedPrLink(agentId);
+  forgetCloudTerminal(agentId);
   const state = agentStates.get(agentId);
   if (state) {
     clearAutoTrustState(agentId);
@@ -1300,7 +1305,7 @@ export function isAgentHookWorking(agentId: string): boolean {
 function isAgentWorking(agentId: string, active: ReadonlySet<string>): boolean {
   const agent = store.agents[agentId];
   if (agent && isAgentChat(store.tasks[agent.taskId], agentId))
-    return agent.chatState?.status === 'working' || agent.chatState?.status === 'starting';
+    return isChatWorking(agent.chatState);
   const hook = getAgentHookStatus(agentId);
   return hook ? isHookWorking(agentId, hook, active) : active.has(agentId);
 }
@@ -1400,6 +1405,15 @@ export function getTaskActivityTooltip(taskId: string): string {
     ids.find((id) => getAgentHookStatus(id)) ??
     ids[0];
   if (!agentId) return 'Activity evidence unavailable';
+  // A chat sends no hook reports and has no terminal output; its own state is the evidence.
+  if (isAgentChat(task, agentId)) {
+    const activity = isAgentBlockedOnInput(agentId)
+      ? 'Waiting for input'
+      : isAgentWorking(agentId, active)
+        ? 'Working'
+        : 'Idle';
+    return `${getAgentActivitySubject(agentId)} · ${activity} · Activity from the chat`;
+  }
   const hook = getAgentHookStatus(agentId);
   // A terminal question after a finished hook turn belongs to terminal evidence,
   // and so does a working claim the terminal shows has gone quiet.
@@ -1594,6 +1608,14 @@ async function refreshTaskGitStatus(
     if (!store.tasks[taskId] || !isCurrentGitRefresh(taskId, version)) return;
     const refreshedAt = Date.now();
     const next: TaskGitStatusSnapshot = {
+      // Optional keys the merge below would otherwise keep from an older snapshot.
+      // An unreadable worktree or a failed line count leaves them out.
+      has_commits_ahead: undefined,
+      head_sha: undefined,
+      lines_added: undefined,
+      lines_removed: undefined,
+      remote: undefined,
+      remote_divergence: undefined,
       ...status,
       refreshedAt,
       // Solid's setStore MERGES objects at a path instead of replacing them,

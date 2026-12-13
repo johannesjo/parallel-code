@@ -1,4 +1,14 @@
-import { For, Index, Show, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js';
+import {
+  For,
+  Index,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  type JSX,
+} from 'solid-js';
 import { scopePageCss } from './html-blocks';
 import type { BlockChange, BlockRange, DocumentBlock } from './markdown-blocks';
 import { blockRangeText, nearestHeading, sectionRange } from './markdown-blocks';
@@ -6,9 +16,11 @@ import { PageBlocks, type PageRender } from './PageBlocks';
 import type { DocumentSelection } from './store';
 import { renderMermaidIn } from '../lib/mermaid';
 import { findAnchorTarget, resolveDocumentLink } from './links';
+import { watchLocalImages } from './local-images';
 import { BlockActions, type BlockActionKind } from './BlockActions';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
+import { errMessage, warn } from '../lib/log';
 import { createHeldSignal } from '../lib/floating';
 
 /** How long the hover toolbar waits for the pointer to reach it from the block. */
@@ -54,6 +66,8 @@ interface DocumentViewerProps {
   page?: PageRender | null;
   /** Repo-relative path of the rendered document; relative links resolve against it. */
   documentPath?: string;
+  /** Project folder; with `documentPath`, the document's own images load from it. */
+  projectRoot?: string;
   /** A link to another file of the project was clicked. */
   onNavigate?: (path: string, anchor?: string) => void;
   /** A block's hover toolbar was used: pick the block and open the composer on `action`. */
@@ -196,6 +210,14 @@ export function DocumentViewer(props: DocumentViewerProps) {
     ),
   );
 
+  createEffect(() => {
+    const projectRoot = props.projectRoot;
+    const documentPath = props.documentPath;
+    if (!containerRef || !projectRoot || !documentPath) return;
+    const read = (filePath: string) => invoke<string>(IPC.ReadImageFile, { filePath });
+    onCleanup(watchLocalImages(containerRef, { projectRoot, documentPath, read }));
+  });
+
   function emitRange(range: BlockRange | null) {
     if (!props.onSelect) return;
     if (!range || props.blocks.length === 0) {
@@ -250,7 +272,10 @@ export function DocumentViewer(props: DocumentViewerProps) {
     const link = resolveDocumentLink(anchorEl.getAttribute('href') ?? '', props.documentPath ?? '');
     if (!link) return;
     if (link.kind === 'external') {
-      void invoke(IPC.ShellOpenExternal, { url: link.url });
+      const { url } = link;
+      invoke(IPC.ShellOpenExternal, { url }).catch((err: unknown) => {
+        warn('documents', `Could not open ${url}: ${errMessage(err)}`);
+      });
     } else if (link.kind === 'anchor') {
       findAnchorTarget(containerRef, link.id)?.scrollIntoView({ block: 'start' });
     } else {

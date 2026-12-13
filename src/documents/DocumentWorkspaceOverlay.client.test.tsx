@@ -282,6 +282,8 @@ describe('DocumentWorkspacePanel', () => {
 
   it('zooms the preview independently and remembers the scale when reopened', () => {
     const host = openWorkspace();
+    // The agent pane is there once its panel is open.
+    setStore('projects', 0, 'documentPanelCollapsed', false);
     openMore(host);
     const zoomIn = host.querySelector<HTMLButtonElement>('[aria-label="Zoom in document"]');
     const reset = host.querySelector<HTMLButtonElement>('[aria-label="Reset document zoom"]');
@@ -322,6 +324,20 @@ describe('DocumentWorkspacePanel', () => {
     expect(host.querySelector('[aria-label="Full width"]')).toBeNull();
     // Double-click or E edits a block; the bar keeps no button for it.
     expect(button(host, 'Edit block')).toBeNull();
+  });
+
+  it("contains an HTML page on a frame outside the reach of the page's CSS", async () => {
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
+      channel === IPC.ReadDocument
+        ? { content: '<!doctype html><html><body><h1>Guide</h1></body></html>', missing: false }
+        : [],
+    );
+    const host = openWorkspace();
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    await vi.waitFor(() => expect(host.querySelector('[data-page]')).not.toBeNull());
+    // The page's CSS is scoped to [data-page]; the stylesheet contains its parent.
+    expect(host.querySelector('[data-page]')?.parentElement?.className).toBe('docws-page-frame');
   });
 
   it("edits an HTML page's block in a dialog, on a double-click or E", async () => {

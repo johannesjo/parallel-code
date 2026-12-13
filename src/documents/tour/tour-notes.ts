@@ -1,4 +1,4 @@
-import { GO_DEEPER_QUESTION } from '../../lib/understanding-prompt';
+import { GO_DEEPER_QUESTION, WALK_DIAGRAM_QUESTION } from '../../lib/understanding-prompt';
 import { questionPoint, type TourNode } from '../../lib/tour-tree';
 import type { TourCard, TourCited, TourOutdated } from '../../lib/understanding-tour';
 import type { SavedTourNote } from '../types';
@@ -81,9 +81,14 @@ export function partsOfQuestion(asked: string): {
   return { question: asked.slice(0, match.index), heading: match[1], passage: match[2] };
 }
 
-/** "Go deeper" asks for more of the same; only a question of the reader's own says the document left something open. */
+/** "Go deeper" and a diagram walk ask for more of the same; only a question of the reader's own says the document left something open. */
 function isOwnQuestion(question: string | undefined): question is string {
-  return !!question && question !== GO_DEEPER_QUESTION && questionPoint(question) === undefined;
+  return (
+    !!question &&
+    question !== GO_DEEPER_QUESTION &&
+    question !== WALK_DIAGRAM_QUESTION &&
+    questionPoint(question) === undefined
+  );
 }
 
 /** The answers given under a card, the cards of one question together. */

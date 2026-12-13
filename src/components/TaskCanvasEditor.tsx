@@ -39,6 +39,8 @@ export interface TaskCanvasEditorProps {
   onSelect: (selection: CanvasSelection | null) => void;
   ref: (api: CanvasEditorApi) => void;
   onDraft?: (draft: CanvasDraft | null) => void;
+  /** Asked as the editor closes: true writes the edits autosave had yet to write. */
+  saveOnClose?: () => boolean;
 }
 
 /** The live Markdown surface of the canvas, guarded against stale disk writes. */
@@ -155,8 +157,20 @@ export function TaskCanvasEditor(props: TaskCanvasEditorProps) {
     props.ref({ save, reload, goToLine: (line) => editor?.goToLine(line) });
     onCleanup(() => {
       clearTimeout(idle);
-      editor?.destroy();
-      editor = undefined;
+      const closing = editor;
+      const destroy = () => {
+        clearTimeout(idle);
+        closing?.destroy();
+        if (editor === closing) editor = undefined;
+      };
+      // The editor stays readable until the write, and any it waits for, is done.
+      if (closing && (dirty || inFlight) && props.saveOnClose?.()) {
+        void save()
+          .catch(() => false)
+          .finally(destroy);
+      } else {
+        destroy();
+      }
     });
   });
 

@@ -4,12 +4,13 @@ import { ChatContext } from './ChatContext';
 import { ContextMeter } from './ContextMeter';
 import { MoreMenu, type MoreMenuItem } from './MoreMenu';
 import { mod } from '../../lib/platform';
-import { createFileMention } from './file-mention';
+import { MentionList, createFileMention } from './file-mention';
 import { createInputHistory } from './input-history';
 import { CommandList, createCommandComplete } from './command-complete';
 import { shellCommand, type Composer as ComposerState } from './composer-state';
 import { ModelPicker, PermissionPicker } from './ModelPicker';
 import { Progress } from './Progress';
+import { BTW_COMMAND } from './SideQuestions';
 import { RequestCard, type RespondToRequest } from './RequestCard';
 import { ArrowUpAltIcon, PencilIcon, SendIcon, StopSmallIcon, SyncIcon } from '../icons';
 
@@ -34,6 +35,8 @@ export interface ComposerProps {
   permissionsDisabled?: boolean;
   onPermissionMode?: (mode: ChatPermissionMode) => Promise<void>;
   onNewChat?: () => void;
+  quiet?: boolean;
+  onQuiet?: (quiet: boolean) => void;
   /** Earlier conversations the host can reopen, newest first. */
   history?: ChatHistoryEntry[];
   /** Set when search has no button of its own, so the menu offers it. */
@@ -103,6 +106,16 @@ export function Composer(props: ComposerProps) {
     ...(props.onSearch
       ? [{ label: 'Search conversation', hint: `${mod}+F`, run: () => props.onSearch?.() }]
       : []),
+    ...(props.onQuiet
+      ? [
+          {
+            label: 'Show tool calls',
+            checked: !props.quiet,
+            toggle: true,
+            run: () => props.onQuiet?.(!props.quiet),
+          },
+        ]
+      : []),
     ...(props.history ?? []).map((entry) => ({
       label: entry.title,
       group: 'Switch conversation',
@@ -133,13 +146,15 @@ export function Composer(props: ComposerProps) {
     return hints.length ? `${lead}… ${hints.join(' · ')}` : `${lead}…`;
   };
   const sendLabel = () =>
-    c.shellMode()
-      ? c.willQueue()
-        ? 'Queue command'
-        : 'Run command'
-      : c.willQueue()
-        ? 'Queue message'
-        : 'Send message';
+    c.sideMode()
+      ? 'Ask side question'
+      : c.shellMode()
+        ? c.willQueue()
+          ? 'Queue command'
+          : 'Run command'
+        : c.willQueue()
+          ? 'Queue message'
+          : 'Send message';
   const sendTitle = () => {
     if (!c.shellMode()) return `${sendLabel()} (Enter)`;
     const hint =
@@ -164,9 +179,14 @@ export function Composer(props: ComposerProps) {
     draft: () => props.draft,
     onDraft: (text) => props.onDraft(text),
     files: () => c.files(),
+    onFiles: (files) => c.setFiles(files),
+    listFiles: () => props.onListFiles?.() ?? Promise.resolve([]),
   });
   const commands = createCommandComplete({
-    commands: () => props.state.commands,
+    commands: () =>
+      c.canAsk()
+        ? [BTW_COMMAND, ...(props.state.commands ?? []).filter((command) => command.name !== 'btw')]
+        : props.state.commands,
     draft: () => props.draft,
     onDraft: (text) => props.onDraft(text),
   });
@@ -227,7 +247,22 @@ export function Composer(props: ComposerProps) {
         </div>
       </Show>
       <CommandList complete={commands} />
+      <MentionList mention={mention} />
       <div class="chat-composer" classList={{ 'chat-composer-shell': c.shellMode() }}>
+        {/* Laid out for the whole turn and shown once there is a draft, so typing moves nothing.
+            Above the box: the composer is docked at the bottom, so a turn starting or ending
+            moves neither the box nor its controls. */}
+        <Show when={working()}>
+          <button
+            class="chat-interrupt btn-with-icon"
+            style={{ visibility: hasContent() ? 'visible' : 'hidden' }}
+            disabled={busy() || props.disabled}
+            onClick={() => void c.stop(true)}
+          >
+            <SendIcon size={12} />
+            Interrupt and send now
+          </button>
+        </Show>
         <div class="chat-composer-row">
           <Show when={c.shellMode()}>
             <span class="chat-shell-prompt" aria-hidden="true">
@@ -241,17 +276,27 @@ export function Composer(props: ComposerProps) {
             }}
             aria-label={c.shellMode() ? 'Shell command' : `Message ${props.agentName}`}
             placeholder={placeholder()}
+            spellcheck={!c.shellMode() && !mention.open()}
             role="combobox"
             aria-autocomplete="list"
             aria-haspopup="listbox"
-            aria-expanded={commands.matches().length > 0}
-            aria-controls={commands.matches().length ? commands.listId : undefined}
-            aria-activedescendant={commands.activeId()}
+            aria-expanded={commands.matches().length > 0 || mention.listed()}
+            aria-controls={
+              commands.matches().length
+                ? commands.listId
+                : mention.listed()
+                  ? mention.listId
+                  : undefined
+            }
+            aria-activedescendant={commands.activeId() ?? mention.activeId()}
             disabled={props.disabled}
             value={shown()}
             onInput={onInput}
+            onKeyUp={(event) => mention.onCaret(event.currentTarget)}
+            onClick={(event) => mention.onCaret(event.currentTarget)}
             onKeyDown={(event) => {
-              if (commands.onKeyDown(event) || history.onKeyDown(event)) return;
+              if (commands.onKeyDown(event) || mention.onKeyDown(event) || history.onKeyDown(event))
+                return;
               const interrupt =
                 !event.shiftKey &&
                 !event.altKey &&
@@ -304,26 +349,14 @@ export function Composer(props: ComposerProps) {
           files={c.files()}
           images={c.images()}
           disabled={props.disabled || c.readingImages() || c.stopping()}
-          open={mention.open()}
           onFiles={c.setFiles}
           onRemoveImage={c.removeImage}
-          onClose={mention.close}
-          onListFiles={props.onListFiles}
+          onCommentImage={c.commentImage}
         />
         <Show when={c.readingImages()}>
           <div role="status" class="chat-composer-status">
             Reading images…
           </div>
-        </Show>
-        <Show when={working() && hasContent()}>
-          <button
-            class="chat-interrupt btn-with-icon"
-            disabled={busy() || props.disabled}
-            onClick={() => void c.stop(true)}
-          >
-            <SendIcon size={12} />
-            Interrupt and send now
-          </button>
         </Show>
         <div class="chat-composer-settings">
           <ModelPicker
@@ -349,30 +382,28 @@ export function Composer(props: ComposerProps) {
             <Show when={moreItems().length}>
               <MoreMenu items={moreItems()} />
             </Show>
-            {/* Keep Stop available when a follow-up is ready to queue. */}
-            <Show when={!working() || hasContent()}>
-              <button
-                class="chat-send"
-                disabled={!c.canSubmit() || !hasContent()}
-                aria-label={sendLabel()}
-                // In the tooltip, not a status row: entering shell mode must not move the layout.
-                title={sendTitle()}
-                onClick={() => void c.send()}
-              >
-                <ArrowUpAltIcon size={16} />
-              </button>
-            </Show>
-            <Show when={working()}>
-              <button
-                class="chat-stop"
-                disabled={c.stopping()}
-                aria-label={stopLabel()}
-                title={stopLabel()}
-                onClick={() => void c.stop()}
-              >
-                <StopSmallIcon size={16} />
-              </button>
-            </Show>
+            {/* Stop's slot is kept while idle and Send stays at the edge, so neither a
+                turn starting nor the first keystroke moves the controls. */}
+            <button
+              class="chat-stop"
+              style={{ visibility: working() ? 'visible' : 'hidden' }}
+              disabled={c.stopping()}
+              aria-label={stopLabel()}
+              title={stopLabel()}
+              onClick={() => void c.stop()}
+            >
+              <StopSmallIcon size={16} />
+            </button>
+            <button
+              class="chat-send"
+              disabled={!c.canSubmit() || !hasContent()}
+              aria-label={sendLabel()}
+              // In the tooltip, not a status row: entering shell mode must not move the layout.
+              title={sendTitle()}
+              onClick={() => void c.send()}
+            >
+              <ArrowUpAltIcon size={16} />
+            </button>
           </span>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import { Lexer } from 'marked';
 import type { AgentTourPayload } from '../../electron/shared/agent-tour';
 import {
   TOUR_CARD_LIMITS,
@@ -403,9 +404,21 @@ function withoutSource(card: TourCard): TourCard {
 }
 
 /** Keeps each card's quote only when it appears in the normalised source text. */
-function groundCards(cards: TourCard[], normalizedSource: string): TourCard[] {
+function groundCards(cards: TourCard[], text: string): TourCard[] {
+  const normalizedSource = normalizeForMatch(text);
+  // A complete Mermaid line such as "A --> B" is meaningful even below the prose quote minimum.
+  const diagramLines = new Set<string>();
+  if (text.includes('mermaid')) {
+    for (const token of Lexer.lex(text)) {
+      if (token.type === 'code' && token.lang === 'mermaid') {
+        for (const line of token.text.split('\n')) diagramLines.add(line.trim());
+      }
+    }
+  }
   return cards.map((card) =>
-    card.source === undefined || quoteAppearsIn(card.source, normalizedSource)
+    card.source === undefined ||
+    diagramLines.has(card.source.trim()) ||
+    quoteAppearsIn(card.source, normalizedSource)
       ? card
       : withoutSource(card),
   );
@@ -422,7 +435,7 @@ export function groundTour(tour: UnderstandingTour, text: string): Understanding
     const { omitted: _omitted, ...rest } = tour;
     return { ...rest, cards: tour.cards.map(withoutSource) };
   }
-  const cards = groundCards(tour.cards, normalizeForMatch(text));
+  const cards = groundCards(tour.cards, text);
   const headings = new Set(markdownOutline(text).map((heading) => normalizeForMatch(heading.text)));
   const omitted = tour.omitted?.filter((entry) => headings.has(normalizeForMatch(entry)));
   const { omitted: _omitted, ...rest } = tour;
@@ -464,7 +477,7 @@ export function parseTourBranch(response: string, fromIndex: number, question: s
  */
 export function groundBranch(branch: TourBranch, kind: string, text: string): TourBranch {
   const cards = isTextTourKind(kind)
-    ? groundCards(branch.cards, normalizeForMatch(text))
+    ? groundCards(branch.cards, text)
     : branch.cards.map(withoutSource);
   return { ...branch, cards };
 }

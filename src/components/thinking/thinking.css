@@ -57,6 +57,11 @@
   font-family: var(--font-ui);
 }
 
+/* The fields are borderless, so the card carries their focus ring. */
+.thinking-card-edit:focus-within {
+  border-color: var(--border-focus);
+}
+
 .thinking-card-title {
   font-size: 17px;
   font-weight: 600;

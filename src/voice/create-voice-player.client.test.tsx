@@ -108,6 +108,21 @@ describe('createVoicePlayer', () => {
     t.dispose();
   });
 
+  it('tells which sentence of which card it is saying', async () => {
+    const t = setup();
+    expect(t.player.spoken()).toBeNull();
+    t.player.toggle();
+    await vi.waitFor(() => expect(t.player.spoken()).toEqual({ id: 's0', text: 'Stop 0 one.' }));
+    t.finishClip();
+    await vi.waitFor(() => expect(t.player.spoken()).toEqual({ id: 's0', text: 'Stop 0 two.' }));
+    t.player.toggle();
+    expect(t.player.spoken()).toEqual({ id: 's0', text: 'Stop 0 two.' });
+    t.setIndex(1);
+    t.setIndex(0);
+    expect(t.player.spoken()).toBeNull();
+    t.dispose();
+  });
+
   it('voices the next sentence while the current one still plays', async () => {
     const t = setup();
     t.player.toggle();

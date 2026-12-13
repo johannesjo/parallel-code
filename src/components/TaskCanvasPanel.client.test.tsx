@@ -514,8 +514,9 @@ describe('TaskCanvasPanel', () => {
 
       // Explicitly choosing Markdown must still reopen the picker.
       container.querySelector<HTMLButtonElement>('[title="Open another canvas"]')?.click();
+      // The menu floats over the window, outside the panel.
       const item = await waitFor(() =>
-        container.querySelector<HTMLButtonElement>('[role="menuitem"]'),
+        document.querySelector<HTMLButtonElement>('[role="menuitem"]'),
       );
       item.click();
       await waitFor(() => options(container).length === 3);
@@ -531,8 +532,9 @@ describe('TaskCanvasPanel', () => {
       canvasActiveTab: 'mindmap',
     });
     container.querySelector<HTMLButtonElement>('[title="Open another canvas"]')?.click();
+    // The menu floats over the window, outside the panel.
     const item = await waitFor(() =>
-      container.querySelector<HTMLButtonElement>('[role="menuitem"]'),
+      document.querySelector<HTMLButtonElement>('[role="menuitem"]'),
     );
     item.click();
     await waitFor(() => options(container).length === 3);
@@ -725,6 +727,37 @@ describe('TaskCanvasPanel', () => {
     expect(writtenContent(calls(IPC.WriteDocumentBlock)[0][1])).toBe(
       '# Design\n\nKeep state in one place, one **store**.\n',
     );
+  });
+
+  it('saves edits autosave had yet to write when the task closes the canvas', async () => {
+    mockIpc();
+    const { container } = mount('docs/design.md');
+    const paragraph = await editorLine(container, 'Keep state in one store.');
+    typeInto(paragraph, 'Keep state in one place, one ');
+    await waitFor(() => saveButton(container));
+    // The task collapsed, snoozed or closed before the pause ran out.
+    disposers.pop()?.();
+    await waitFor(() => calls(IPC.WriteDocumentBlock).length === 1);
+    expect(writtenContent(calls(IPC.WriteDocumentBlock)[0][1])).toBe(
+      '# Design\n\nKeep state in one place, one **store**.\n',
+    );
+  });
+
+  it('writes nothing of edits the user chose to discard', async () => {
+    mockIpc();
+    const { container, setTask } = mount('docs/design.md');
+    vi.mocked(closeCanvasTab).mockImplementationOnce(() => setTask('canvasTabs', []));
+    const paragraph = await editorLine(container, 'Keep state in one store.');
+    typeInto(paragraph, 'Keep state in one place, one ');
+    await waitFor(() => saveButton(container));
+    container.querySelector<HTMLButtonElement>('[aria-label="Close design.md"]')?.click();
+    const dialog = await waitFor(() => document.querySelector<HTMLElement>('[role="dialog"]'));
+    [...dialog.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Discard')
+      ?.click();
+    await waitFor(() => !container.querySelector('[data-testid="canvas-editor"]'));
+    await new Promise((resolve) => setTimeout(resolve, CANVAS_AUTOSAVE_IDLE_MS + 100));
+    expect(calls(IPC.WriteDocumentBlock)).toHaveLength(0);
   });
 
   it('returns to clean without saving when undo restores the loaded source', async () => {
@@ -1054,8 +1087,9 @@ describe('TaskCanvasPanel', () => {
     await editorLine(container, 'Keep state in one store.');
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     container.querySelector<HTMLButtonElement>('[title="Open another canvas"]')?.click();
+    // The menu floats over the window, outside the panel.
     const item = await waitFor(() =>
-      container.querySelector<HTMLButtonElement>('[role="menuitem"]'),
+      document.querySelector<HTMLButtonElement>('[role="menuitem"]'),
     );
     expect(item.textContent).toBe('Markdown file…');
     item.click();

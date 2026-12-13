@@ -3,15 +3,20 @@ import { app, autoUpdater, BrowserWindow, Menu, ipcMain, screen, session, shell 
 import { buildMenuTemplate } from './menu-template.js';
 import { restoreWindow } from './window-restore.js';
 import { initialWindowBounds } from './window-bounds.js';
+import { windowChromeOptions } from './window-chrome.js';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { registerAllHandlers } from './ipc/register.js';
 import { registerLogHandler, warn as logWarn } from './log.js';
 import { loadAppState } from './ipc/persistence.js';
+import { cancelAllConsults } from './ipc/ask-code.js';
 import { reconcileWorktreeIntents } from './ipc/worktree-intents.js';
+import { loadSandboxedWorktrees } from './ipc/sandboxed-worktrees.js';
 import { getUserDataDir } from './user-data-dir.js';
+import { taskCpuLimit } from './task-cpu/controller.js';
 import { installIpcTracing } from './ipc/trace.js';
+import { acceptIpcOnlyFrom } from './ipc/sender-guard.js';
 import { startAgentHookRuntime, stopAgentHookRuntime } from './agent-hooks/runtime.js';
 import { killAllAgents } from './ipc/pty.js';
 import { stopAllTaskScreens } from './ipc/task-screens.js';
@@ -28,6 +33,7 @@ import {
   registerParallelCodeProtocol,
 } from './super-productivity/protocol.js';
 import { guardFrameNavigation, registerVizFrameProtocol } from './viz-frame.js';
+import { registerHtmlPageProtocol, registerHtmlPageScheme } from './html-page/register.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -126,9 +132,9 @@ function setupApplicationMenu(): void {
 
 /** Report task worktrees an interrupted creation left behind. Runs before the
  *  window exists, so no task can be created before the journal is open. */
-function reportOrphanedWorktrees(): void {
+function reportOrphanedWorktrees(savedState: string | null): void {
   const journal = path.join(getUserDataDir(), 'worktree-intents.json');
-  for (const orphan of reconcileWorktreeIntents(journal, loadAppState())) {
+  for (const orphan of reconcileWorktreeIntents(journal, savedState)) {
     logWarn('worktrees', 'orphaned worktree: task creation was interrupted before save', {
       ...orphan,
     });
@@ -143,20 +149,7 @@ function createWindow() {
   mainWindow = new BrowserWindow({
     ...initial.bounds,
     icon: getIconPath(),
-    frame: process.platform === 'darwin',
-    // Electron 43+ rounds a frameless window's corners on Linux, which would
-    // clip the square border the renderer draws (`data-window-border`). Linux
-    // only, the one platform where 43 changed the look: Windows 11 already
-    // rounded them, and the macOS window keeps its native frame.
-    roundedCorners: process.platform === 'linux' ? false : undefined,
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : undefined,
-    // Centre the 16px-tall traffic-light buttons on the renderer's 32px
-    // `.mac-titlebar-spacer` row (y + 8 = 16), so they line up with the
-    // workspace controls beside them; x keeps hiddenInset's default inset.
-    // Keep in sync with that row's height (windowChromeTopInset).
-    // shortcut: holds at 100% UI scale only, since webFrame zoom scales the
-    // row but not the native buttons — move them on zoom change if that matters.
-    trafficLightPosition: process.platform === 'darwin' ? { x: 12, y: 8 } : undefined,
+    ...windowChromeOptions(process.platform),
     resizable: true,
     // Paints until the renderer loads, avoiding a white flash. Matches the
     // default Parallel Code background. shortcut: fixed colour, so light-theme users
@@ -178,6 +171,8 @@ function createWindow() {
   // Order matters: register the LogFromRenderer handler BEFORE installing
   // the IPC tracing wrapper so log forwards don't themselves emit ipc/git
   // debug traces (which would triple log volume in dev/verbose).
+  // Before any handler: previews render sites in renderers of their own.
+  acceptIpcOnlyFrom(ipcMain, mainWindow.webContents);
   registerLogHandler(ipcMain);
   installIpcTracing(ipcMain);
   gateIpcHandlersOn(ipcMain, loginEnvReady);
@@ -221,8 +216,9 @@ function createWindow() {
   });
   guardFrameNavigation(mainWindow.webContents);
 
-  // Inject CSS to make data-tauri-drag-region work in Electron
   mainWindow.webContents.on('did-finish-load', () => {
+    taskCpuLimit.notifyCurrentFailure();
+    // Inject CSS to make data-tauri-drag-region work in Electron.
     mainWindow?.webContents.insertCSS(`
       [data-tauri-drag-region] { -webkit-app-region: drag; }
       [data-tauri-drag-region] button,
@@ -276,8 +272,10 @@ if (shouldStartApp) {
     handleProtocolUrl(url, mainWindow);
   });
 
+  registerHtmlPageScheme();
   app.whenReady().then(async () => {
     registerVizFrameProtocol();
+    registerHtmlPageProtocol();
 
     // Grant microphone and clipboard access (deny camera/video)
     session.defaultSession.setPermissionRequestHandler(
@@ -311,7 +309,15 @@ if (shouldStartApp) {
     // agent that misses its hooks. Failure falls back to PTY heuristics.
     await startAgentHookRuntime(() => mainWindow);
     setupApplicationMenu();
-    reportOrphanedWorktrees();
+    const savedState = loadAppState();
+    taskCpuLimit.onFailure = (status) => {
+      if (mainWindow && !mainWindow.isDestroyed())
+        mainWindow.webContents.send(IPC.TaskCpuLimitFailed, status);
+    };
+    await taskCpuLimit.restore(getUserDataDir());
+    // Before the window exists: the app runs git in task worktrees from then on.
+    loadSandboxedWorktrees(path.join(getUserDataDir(), 'sandboxed-worktrees.json'), savedState);
+    reportOrphanedWorktrees(savedState);
     createWindow();
     registerParallelCodeProtocol();
     // Linux/Windows cold start: the link is a launch argument.
@@ -341,6 +347,7 @@ app.on('before-quit', (event) => {
 // Runs only on a quit that got through the check above, so it cannot destroy
 // anything the user still had a chance to cancel.
 app.on('will-quit', () => {
+  taskCpuLimit.dispose();
   // Hand the lock over before the blocking teardown below, not at process exit.
   // electron-updater's AppImage path spawns the replacement *before* quitting
   // (`doInstall` → `spawnLog(destination)`, then `setImmediate(() =>
@@ -359,6 +366,7 @@ app.on('will-quit', () => {
   removeAllCanvasConfigs();
   // Detached process groups would outlive Electron otherwise.
   verificationRunner.cancelAll();
+  cancelAllConsults();
   stopAllTaskScreens();
   stopAgentHookRuntime();
   stopAllPlanWatchers();

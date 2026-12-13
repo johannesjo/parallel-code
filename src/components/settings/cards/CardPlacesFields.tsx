@@ -1,7 +1,7 @@
 import { For, Show } from 'solid-js';
 import { produce } from 'solid-js/store';
 import { fillsOnItsOwn, withProjectSetting } from '../../../lib/cards';
-import { store } from '../../../store/store';
+import { sidebarProjects } from '../../../store/projects';
 import { CardBarPins } from './CardBarPins';
 import type { DraftProps } from './CardSourceFields';
 
@@ -26,7 +26,8 @@ export function CardPlacesFields(props: DraftProps) {
       <div class="card-editor-field" role="group" aria-label="Projects">
         <span class="card-editor-label">Projects</span>
         <span class="card-editor-inputs">
-          <For each={store.projects}>
+          {/* Files opened just to read are not projects the user set up. */}
+          <For each={sidebarProjects()}>
             {(project) => (
               <label>
                 <input

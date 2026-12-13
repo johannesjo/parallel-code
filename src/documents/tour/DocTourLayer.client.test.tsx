@@ -837,3 +837,231 @@ describe('a tour on the document', () => {
     expect(button('Copy as context').isConnected).toBe(true);
   });
 });
+
+const DIAGRAM_LINE = 'A[Client] --> B[Auth server]';
+const DIAGRAM_SOURCE = `graph LR\n  ${DIAGRAM_LINE}`;
+const DIAGRAM_DOC = blocksOf([
+  ['heading', '<h1>Login</h1>', '# Login'],
+  ['paragraph', '<p>Logging in takes two hops.</p>', 'Logging in takes two hops.'],
+  [
+    'code',
+    `<div class="mermaid-block">${DIAGRAM_SOURCE.replace('>', '&gt;')}</div>`,
+    `\`\`\`mermaid\n${DIAGRAM_SOURCE}\n\`\`\``,
+  ],
+  ['paragraph', `<p>${FILLER}</p>`, FILLER],
+]);
+const DIAGRAM_TOUR = (diagramCard: Record<string, unknown>) =>
+  JSON.stringify({
+    gist: card({ label: GIST_LABEL, title: 'Login in one line' }),
+    cards: [
+      card({ title: 'Two hops', source: 'Logging in takes two hops.' }),
+      card({ source: DIAGRAM_LINE, ...diagramCard }),
+    ],
+  });
+
+/** Draws the diagram block as Mermaid would once it has rendered. */
+function drawDiagram(host: HTMLElement): void {
+  const block = host.querySelector('[data-block-index="2"] .mermaid-block');
+  if (!block) throw new Error('No diagram block');
+  block.classList.add('mermaid-rendered');
+  block.innerHTML = `<svg>
+    <g class="node" id="client"><text>Client</text></g>
+    <g class="node" id="auth"><text>Auth server</text></g>
+  </svg>`;
+}
+const lit = () => [...document.querySelectorAll('.docws-tour-focus')].map((el) => el.id);
+
+describe('a tour that stops on a diagram', () => {
+  it('lights up the parts of the diagram its card names, and clears them on leaving', async () => {
+    const { host } = await startTour(
+      DIAGRAM_TOUR({ title: 'The client asks the auth server' }),
+      DIAGRAM_DOC,
+    );
+    drawDiagram(host);
+    button('Next').click();
+    button('Next').click();
+    await flush();
+
+    expect(title()).toBe('The client asks the auth server');
+    expect(lit()).toEqual(['client', 'auth']);
+    button('Previous').click();
+    await flush();
+    expect(lit()).toEqual([]);
+  });
+
+  it('lights up a diagram that is drawn only after its stop is on screen', async () => {
+    const { host } = await startTour(
+      DIAGRAM_TOUR({ title: 'The client asks the auth server' }),
+      DIAGRAM_DOC,
+    );
+    button('Next').click();
+    button('Next').click();
+    await flush();
+    drawDiagram(host);
+    await flush();
+    expect(lit()).toEqual(['client', 'auth']);
+  });
+
+  it('tells the tour it may stop on diagrams and name their boxes', async () => {
+    await startTour(DIAGRAM_TOUR({ title: 'Diagram' }), DIAGRAM_DOC);
+    expect(prompts()[0]).toContain(
+      'A standalone Mermaid diagram in the document can be a stop of its own',
+    );
+  });
+
+  it('offers a walk through the diagram on a diagram stop only, and asks for one', async () => {
+    const { host } = await startTour(DIAGRAM_TOUR({ title: 'Diagram' }), DIAGRAM_DOC);
+    drawDiagram(host);
+    button('Next').click();
+    expect(() => button('Walk through diagram')).toThrow();
+    button('Next').click();
+    await flush();
+
+    button('Walk through diagram').click();
+    await flush();
+    expect(prompts().at(-1)).toContain('Walk me through the diagram this card points at');
+    expect(balloon().querySelector('.doc-tour-asked')?.textContent).toBe('Walk through diagram');
+    await answer(card({ title: 'Client', source: DIAGRAM_LINE }));
+    expect(title()).toBe('Client');
+    expect(() => button('Walk through diagram')).toThrow();
+  });
+
+  it('keeps a stop on a blockquote containing multiple diagrams as a passage stop', async () => {
+    const doc = DIAGRAM_DOC.map((block) =>
+      block.type === 'code'
+        ? {
+            ...block,
+            type: 'blockquote',
+            html: `<blockquote>${block.html}${block.html}</blockquote>`,
+          }
+        : block,
+    );
+    const { host, tour } = await startTour(DIAGRAM_TOUR({ title: 'Client' }), doc);
+    drawDiagram(host);
+    button('Next').click();
+    button('Next').click();
+    expect(tour.target()?.block).toBe(2);
+    expect(() => button('Walk through diagram')).toThrow();
+    expect(lit()).toEqual([]);
+  });
+
+  it('reopens the existing walkthrough without asking for a duplicate', async () => {
+    await startTour(DIAGRAM_TOUR({ title: 'Login hops' }), DIAGRAM_DOC);
+    button('Next').click();
+    button('Next').click();
+    button('Walk through diagram').click();
+    await answer(card({ title: 'Client', source: DIAGRAM_LINE }));
+    const requests = prompts().length;
+    button('Login hops').click();
+    const actions = [...balloon().querySelectorAll('button')].filter(
+      (action) => action.textContent?.trim() === 'Walk through diagram',
+    );
+    expect(actions).toHaveLength(1);
+    actions[0].click();
+    await flush();
+    expect(title()).toBe('Client');
+    expect(prompts()).toHaveLength(requests);
+  });
+
+  it('keeps a walkthrough on its diagram when two diagrams share a source line', async () => {
+    const earlierDiagram = {
+      ...DIAGRAM_DOC[2],
+      html: DIAGRAM_DOC[2].html.replace('graph LR', 'graph TD'),
+    };
+    const doc = [earlierDiagram, ...DIAGRAM_DOC].map((block, index) => ({ ...block, index }));
+    const { tour } = await startTour(DIAGRAM_TOUR({ title: 'Login hops' }), doc);
+    button('Next').click();
+    button('Next').click();
+    expect(tour.target()?.block).toBe(3);
+    button('Walk through diagram').click();
+    await flush();
+    expect(prompts().at(-1)).toContain(JSON.stringify(DIAGRAM_SOURCE));
+    expect(prompts().at(-1)).not.toContain('graph TD');
+    await answer(card({ title: 'Client', source: DIAGRAM_LINE }));
+    expect(tour.target()?.block).toBe(3);
+  });
+
+  it('places a short diagram quote and keeps unsupported answers on that diagram', async () => {
+    const line = 'A --> B';
+    const doc = DIAGRAM_DOC.map((block) => ({
+      ...block,
+      html: block.html.replace('A[Client] --&gt; B[Auth server]', 'A --&gt; B'),
+      raw: block.raw.replace(DIAGRAM_LINE, line),
+    }));
+    const { tour } = await startTour(DIAGRAM_TOUR({ title: 'A to B', source: line }), doc);
+    button('Next').click();
+    button('Next').click();
+    expect(tour.target()?.block).toBe(2);
+    button('Walk through diagram').click();
+    await answer(card({ title: 'B', source: 'C --> D' }));
+    expect(tour.target()?.block).toBe(2);
+    expect(balloon().querySelector('.doc-tour-origin')?.textContent).toBe(
+      'No passage in the document says this.',
+    );
+  });
+
+  it('lights up what the voice is saying, and reads a walk-through card after card', async () => {
+    voiceSetting.enabled = true;
+    vi.mocked(invoke).mockImplementation((channel) =>
+      Promise.resolve(
+        {
+          [IPC.VoiceStatus]: { state: 'ready', downloadedBytes: 0, totalBytes: 115_000_000 },
+          [IPC.VoiceSpeak]: { samples: new Float32Array(), sampleRate: 22_050 },
+        }[channel as string],
+      ),
+    );
+    disposers.push(() => vi.mocked(invoke).mockImplementation(() => Promise.resolve()));
+    const spoken = () =>
+      vi
+        .mocked(invoke)
+        .mock.calls.filter(([channel]) => channel === IPC.VoiceSpeak)
+        .map(([, args]) => (args as { text: string }).text);
+    const { host } = await startTour(
+      DIAGRAM_TOUR({ title: 'Login hops', say: 'It starts at the client. Then the auth server.' }),
+      DIAGRAM_DOC,
+    );
+    drawDiagram(host);
+    button('Next').click();
+    button('Next').click();
+    button('Play narration').click();
+    await vi.waitFor(() => expect(spoken()).toContain('Then the auth server.'));
+    await vi.waitFor(() => expect(lit()).toEqual(['auth']));
+
+    button('Walk through diagram').click();
+    await answer(
+      card({ title: 'Client', source: DIAGRAM_LINE, say: 'The client sends the password.' }),
+      card({ title: 'Auth server', source: DIAGRAM_LINE, say: 'The auth server checks it.' }),
+    );
+    // The guide takes its one-second breath between the two cards.
+    await vi.waitFor(() => expect(spoken()).toContain('The auth server checks it.'), {
+      timeout: 3_000,
+    });
+    expect(spoken()).toContain('The client sends the password.');
+    expect(title()).toBe('Auth server');
+  });
+
+  it('keeps a walk-through silent when narration was not playing', async () => {
+    voiceSetting.enabled = true;
+    vi.mocked(invoke).mockImplementation((channel) =>
+      Promise.resolve(
+        {
+          [IPC.VoiceStatus]: { state: 'ready', downloadedBytes: 0, totalBytes: 115_000_000 },
+          [IPC.VoiceSpeak]: { samples: new Float32Array(), sampleRate: 22_050 },
+        }[channel as string],
+      ),
+    );
+    disposers.push(() => vi.mocked(invoke).mockImplementation(() => Promise.resolve()));
+    await startTour(DIAGRAM_TOUR({ title: 'Login hops' }), DIAGRAM_DOC);
+    button('Next').click();
+    button('Next').click();
+    await flush();
+
+    button('Walk through diagram').click();
+    await answer(card({ title: 'Client', source: DIAGRAM_LINE, say: 'The client sends it.' }));
+    await flush();
+    expect(title()).toBe('Client');
+    expect(vi.mocked(invoke).mock.calls.some(([channel]) => channel === IPC.VoiceSpeak)).toBe(
+      false,
+    );
+  });
+});

@@ -2,12 +2,16 @@ import { EditorView } from '@codemirror/view';
 import DOMPurify from 'dompurify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createCanvasEditor, type CanvasEditor } from './live-markdown';
-import { SANITIZE_UNTRUSTED } from './sanitize';
+import { SANITIZE_MARKDOWN } from './sanitize';
 
 // Under happy-dom, DOMPurify's output loses its first element's tags (the
 // table itself here); Chromium has no such quirk. A pass-through still shows
 // which policy the table is sanitized with.
-vi.mock('dompurify', () => ({ default: { sanitize: vi.fn((html: string) => html) } }));
+// Callable too: the Markdown sanitizer makes an instance of its own.
+vi.mock('dompurify', () => {
+  const purify = { sanitize: vi.fn((html: string) => html), addHook: () => {} };
+  return { default: Object.assign(() => purify, purify) };
+});
 
 const SOURCE =
   'Intro\n\n| Name | Note |\n|---|---|\n| a |  |\n| b | **bold** [x](https://e.x) |\n\nOutro';
@@ -62,7 +66,7 @@ describe('live markdown tables', () => {
     ]);
     expect(widget?.querySelector('td strong')?.textContent).toBe('bold');
     expect(root.querySelector('.cm-content')?.textContent).not.toContain('|---|');
-    expect(DOMPurify.sanitize).toHaveBeenCalledWith(expect.any(String), SANITIZE_UNTRUSTED);
+    expect(DOMPurify.sanitize).toHaveBeenCalledWith(expect.any(String), SANITIZE_MARKDOWN);
   });
 
   it('renders a table that holds the caret until the editor is in use', async () => {

@@ -42,6 +42,24 @@ export interface RemoteAgent {
   lane?: RemoteBoardLane;
   /** The task's open pull request, as the desktop board card shows it. */
   pr?: RemoteTaskPr;
+  /**
+   * Set on a project's Project chat, which the phone pins above the tasks: the
+   * project's id. Set by the main process from the task id, never by the renderer.
+   */
+  projectChat?: string;
+  /** Messages waiting in Project chat's outbox until it can take them. */
+  waiting?: number;
+}
+
+/** The longest message a phone sends to Project chat, as its message box allows. */
+export const MAX_PROJECT_CHAT_MESSAGE_CHARS = 4000;
+
+/** What became of a message a paired phone sent to Project chat. */
+export interface RemoteProjectChatSendResult {
+  /** `sending`: being written to Project chat now; `waiting`: in its outbox until it can take it. */
+  status: 'sending' | 'waiting';
+  /** Why it waits, as the desktop puts it. */
+  reason?: string;
 }
 
 /** Mirrors the board card's PR row (src/components/board/TaskStatus.tsx). */
@@ -96,6 +114,14 @@ export interface RemoteTaskDiff {
   unsupported?: boolean;
 }
 
+/** An image in a task's folder, for the phone's image list. */
+export interface RemoteTaskImage {
+  /** Relative to the task folder, with `/` separators. */
+  path: string;
+  /** Last modified, in ms since the epoch. */
+  modifiedAt: number;
+}
+
 /** One readiness row in a phone's merge dialog; mirrors the desktop's panel. */
 export interface RemoteReadinessCheck {
   label: string;
@@ -120,10 +146,22 @@ export interface RemoteMergeReadiness {
 
 /**
  * Whether a task can continue in a claude.ai cloud session, with what the phone's
- * dialog shows: the desktop's default prompt and whether its branch can be pushed first.
+ * dialog shows: the desktop's default prompt, whether its branch can be pushed first,
+ * the uncommitted changes a push would leave behind unless committed, and the link of
+ * the task's last cloud session.
  */
 export type RemoteCloudHandoff =
-  | { available: true; prompt: string; branchName: string; canPush: boolean }
+  | {
+      available: true;
+      prompt: string;
+      branchName: string;
+      canPush: boolean;
+      /** Optional: desktops from before it was added leave it out. */
+      uncommitted?: { count: number; untracked: number; paths: string[] };
+      /** The prompt for each choice about the uncommitted changes; `prompt` is the default one. */
+      prompts?: { committing: string; leavingBehind: string };
+      sessionUrl?: string;
+    }
   | { available: false; reason: string };
 
 /** Metadata attached to a task's remote agent entry. */
@@ -136,6 +174,7 @@ export type RemoteTaskContext = Pick<
   ci?: RemoteCiStatus;
   lane?: RemoteBoardLane;
   pr?: RemoteTaskPr;
+  waiting?: number;
 };
 
 /** Conversation actions a paired phone may take on a running chat. */

@@ -5,12 +5,14 @@ import { isTaskPromptInputShown } from './prompt-input-visibility';
 import { openPanelOrder, setActiveTask } from './navigation';
 import { showNotification } from './notification';
 import { computeSidebarTaskOrder } from './sidebar-order';
+import { sidebarProjects } from './projects';
 import { isTaskBackgrounded } from './background-tasks';
 import { uncollapseTask } from './tasks';
 import { isTaskCanvasVisible } from '../lib/canvas-tabs';
-import { boardShown, boardSidePanelOpen, towardBoard } from './project-pages';
+import { boardShown, boardSidePanelOpen, sidebarShown, towardBoard } from './project-pages';
 import type { PendingAction, SettingsTab } from './types';
 import { getTaskShellLayout } from './shell-layout';
+import { hasShellToolbar } from './shell-toolbar';
 import { shellColumns } from '../lib/shellLayout';
 import {
   AI_TERMINAL_PANEL,
@@ -68,7 +70,13 @@ export function triggerAction(key: string): void {
 //    left, changed-files/notes/shell anchor the right, and AI panes are
 //    repeated down the left columns so left/right crossings stay consistent.
 
-function shellToolbarPanels(task: { projectId: string }): string[] {
+/** The toolbar's buttons, none while the row is hidden. */
+function shellToolbarPanels(task: {
+  id: string;
+  projectId: string;
+  shellAgentIds: string[];
+}): string[] {
+  if (!hasShellToolbar(task)) return [];
   const bookmarkCount =
     store.projects.find((p) => p.id === task.projectId)?.terminalBookmarks?.length ?? 0;
   return Array.from({ length: 1 + bookmarkCount }, (_, i) => `${SHELL_TOOLBAR_PANEL_PREFIX}${i}`);
@@ -80,8 +88,7 @@ function edgeIndex(count: number, entryEdge: 'left' | 'right'): number {
 
 function pickTargetTerminalFamilyPanel(
   current: string,
-  targetId: string,
-  targetTask: { shellAgentIds: string[]; projectId: string },
+  targetTask: { id: string; shellAgentIds: string[]; projectId: string },
   entryEdge: 'left' | 'right',
 ): string | null {
   if (isAiTerminalPanel(current)) return AI_TERMINAL_PANEL;
@@ -92,7 +99,10 @@ function pickTargetTerminalFamilyPanel(
   // the shell family lands on the toolbar, exactly as for a target with no
   // shells.
   if (isShellPanel(current)) {
-    if (targetTask.shellAgentIds.length > 0 && !isTaskSectionCollapsed(targetId, 'shell-section')) {
+    if (
+      targetTask.shellAgentIds.length > 0 &&
+      !isTaskSectionCollapsed(targetTask.id, 'shell-section')
+    ) {
       return shellPanelId(edgeIndex(targetTask.shellAgentIds.length, entryEdge));
     }
 
@@ -189,9 +199,9 @@ export function buildMainGrid(panelId: string): string[][] {
     ];
     if (notesFilesRow.length > 0) grid.push(notesFilesRow);
     // The toolbar row is visible and interactive even while the shell section
-    // is collapsed, so it stays a keyboard target; only the shell terminal
-    // rows gate on the collapse.
-    grid.push(toolbarCols);
+    // is collapsed (when shown at all), so it stays a keyboard target; only
+    // the shell terminal rows gate on the collapse.
+    if (toolbarCols.length > 0) grid.push(toolbarCols);
     if (shellsNavigable) {
       grid.push(...shellRows(panelId, task.shellAgentIds.length));
     }
@@ -328,7 +338,9 @@ export function navigateRow(direction: 'up' | 'down'): void {
   }
 
   if (store.sidebarFocused) {
-    const { projects, sidebarFocusedProjectId, sidebarFocusedTaskId } = store;
+    // Only the rows the sidebar shows: hidden quick edits are not reachable.
+    const projects = sidebarProjects();
+    const { sidebarFocusedProjectId, sidebarFocusedTaskId } = store;
     const allTasks = computeSidebarTaskOrder();
     // When the Projects section is collapsed, hidden items aren't a navigable
     // axis — ↑/↓ stays in task mode regardless of any leftover project focus.
@@ -458,7 +470,7 @@ export function navigateColumn(direction: 'left' | 'right'): void {
       const lastTaskId = travelOrder().at(-1);
       if (lastTaskId) {
         focusTaskPanel(lastTaskId, getTaskFocusedPanel(lastTaskId));
-      } else if (store.sidebarVisible) {
+      } else if (sidebarShown()) {
         focusSidebar();
       }
     }
@@ -477,7 +489,7 @@ export function navigateColumn(direction: 'left' | 'right'): void {
       if (lastTaskId) {
         setActiveTask(lastTaskId);
         setTaskFocusedPanel(lastTaskId, getTaskFocusedPanel(lastTaskId));
-      } else if (store.sidebarVisible) {
+      } else if (sidebarShown()) {
         focusSidebar();
       }
     }
@@ -552,7 +564,6 @@ export function navigateColumn(direction: 'left' | 'right'): void {
     } else {
       const semanticTarget = pickTargetTerminalFamilyPanel(
         current,
-        targetId,
         store.tasks[targetId],
         entryEdge,
       );
@@ -573,7 +584,7 @@ export function navigateColumn(direction: 'left' | 'right'): void {
 
   if (direction === 'left') {
     if (taskIdx === 0) {
-      if (store.sidebarVisible) focusSidebar();
+      if (sidebarShown()) focusSidebar();
       return;
     }
     const prevTaskId = taskOrder[taskIdx - 1];

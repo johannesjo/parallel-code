@@ -19,7 +19,7 @@ describe('parseVisualizationOffer', () => {
       'name must be at most 60 characters.',
     );
     expect(() => parseVisualizationOffer({ name: 'Farm‮', html: page })).toThrow(
-      'name must not contain control, bidi or zero-width characters.',
+      'name must not contain control, bidi or other hidden characters.',
     );
   });
 

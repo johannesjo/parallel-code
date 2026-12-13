@@ -3,7 +3,6 @@
 // and rebasing or merging the base branch into the task.
 
 import { unquoteGitPath } from '../shared/git-quoted-path.js';
-import { spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -12,7 +11,11 @@ import { KANBAN_FILE } from './kanban.js';
 import { duplicatesCards, mergeAppBoardEdits } from './kanban-board-merge.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
 import { debug as logDebug } from '../log.js';
-import { exec, MAX_BUFFER } from './git-exec.js';
+import { exec, MAX_BUFFER, spawnGit } from './git-exec.js';
+import { mergeTrees } from './git-merge-tree.js';
+import { MergeConflictsError, mergeWithoutStash, rebaseWithoutTodo } from './sandboxed-git-ops.js';
+import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
+import { originBranchState } from './git-origin-branch.js';
 import {
   detectMainBranch,
   detectOneWayDiffRange,
@@ -21,6 +24,7 @@ import {
   invalidateDiffBaseCache,
 } from './git-diff-base.js';
 import { getBranchWorktreePath, removeWorktree, withWorktreeLock } from './git-worktree.js';
+import { utf8Text } from './utf8-text.js';
 import {
   baseUpstreamDivergence,
   conflictSourcesNote,
@@ -36,34 +40,6 @@ import type {
 } from './shared-types.js';
 
 const STDERR_CAP = 4096; // cap for stderr buffers in spawned git processes
-
-function parseConflictPath(line: string): string | null {
-  const trimmed = line.trim();
-
-  // Format: "CONFLICT (...): Merge conflict in <path>"
-  const mergeConflictIdx = trimmed.indexOf('Merge conflict in ');
-  if (mergeConflictIdx !== -1) {
-    const p = trimmed.slice(mergeConflictIdx + 'Merge conflict in '.length).trim();
-    return p || null;
-  }
-
-  if (!trimmed.startsWith('CONFLICT')) return null;
-
-  // Format: "CONFLICT (...): path <marker>"
-  const parenClose = trimmed.indexOf('): ');
-  if (parenClose === -1) return null;
-  const afterParen = trimmed.slice(parenClose + 3);
-
-  const markers = [' deleted in ', ' modified in ', ' added in ', ' renamed in ', ' changed in '];
-  let cutoff = Infinity;
-  for (const m of markers) {
-    const idx = afterParen.indexOf(m);
-    if (idx !== -1 && idx < cutoff) cutoff = idx;
-  }
-
-  const candidate = (cutoff === Infinity ? afterParen : afterParen.slice(0, cutoff)).trim();
-  return candidate || null;
-}
 
 async function computeBranchDiffStats(
   projectRoot: string,
@@ -88,16 +64,66 @@ async function computeBranchDiffStats(
 
 /**
  * Unstaged edits to the project's Kanban board, which the app makes as tasks
- * move: ` M KANBAN.md` or `?? KANBAN.md`. Staged or conflicted states are not
- * the app's doing and are left to block a merge like any other change.
+ * move: ` M KANBAN.md` or `?? KANBAN.md`. Staged or conflicted states, and a
+ * deleted board or one turned into a link, are not the app's doing and are
+ * left to block a merge like any other change. So is a board that is not a
+ * regular file, though its status line reads the same: see `boardIsFile`.
  */
 function isUnstagedKanbanLine(line: string): boolean {
-  return (line[0] === ' ' || line[0] === '?') && line.slice(3) === KANBAN_FILE;
+  return (line.startsWith(' M ') || line.startsWith('?? ')) && line.slice(3) === KANBAN_FILE;
 }
 
-/** Uncommitted changes that block a merge: all of them except unstaged board edits. */
-export function blockingStatusLines(porcelain: string): string[] {
-  return porcelain.split('\n').filter((line) => line.trim() && !isUnstagedKanbanLine(line));
+/**
+ * Uncommitted changes that block a merge: all of them except unstaged board
+ * edits, which block too when the board is not a regular file.
+ */
+export function blockingStatusLines(porcelain: string, boardIsFile = true): string[] {
+  return porcelain
+    .split('\n')
+    .filter((line) => line.trim() && !(boardIsFile && isUnstagedKanbanLine(line)));
+}
+
+/**
+ * Whether the board is a regular file, as the app only ever writes it. A link
+ * (an agent may plant one pointing anywhere on the host), a FIFO or anything
+ * else is left in place and blocks a merge like any other change, so the merge
+ * never reads through it or writes the board over it.
+ */
+async function boardIsFile(root: string): Promise<boolean> {
+  return fs.promises.lstat(path.join(root, KANBAN_FILE)).then(
+    (stat) => stat.isFile(),
+    () => false,
+  );
+}
+
+/**
+ * The board's bytes, read through one descriptor that refuses a link and does
+ * not wait on a FIFO, with the type checked on that same descriptor: a link
+ * swapped in after `boardIsFile` is never read through. Windows has no flag
+ * that refuses a link, so the descriptor must also be the very file lstat
+ * found. Null when the board is not a regular file, or is gone.
+ */
+async function readBoardIfFile(target: string): Promise<Buffer | null> {
+  const entry = await fs.promises.lstat(target).catch(() => null);
+  if (!entry?.isFile()) return null;
+  let handle: fs.promises.FileHandle;
+  try {
+    handle = await fs.promises.open(
+      target,
+      fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+    );
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ELOOP') return null;
+    throw err;
+  }
+  try {
+    const stat = await handle.stat();
+    const same = stat.isFile() && stat.dev === entry.dev && stat.ino === entry.ino;
+    return same ? await handle.readFile() : null;
+  } finally {
+    await handle.close();
+  }
 }
 
 /**
@@ -174,7 +200,9 @@ export async function setAsideKanbanEdits(
   const line = porcelain.split('\n').find(isUnstagedKanbanLine);
   if (!line) return async () => undefined;
   const target = path.join(mergeRoot, KANBAN_FILE);
-  const saved = await fs.promises.readFile(target);
+  const saved = await readBoardIfFile(target);
+  // Not a regular file: not the app's edit, so it stays where it is.
+  if (!saved) return async () => undefined;
   const base = await committedBoard(mergeRoot);
   if (line.startsWith('??')) await fs.promises.unlink(target);
   else await exec('git', ['checkout', '--', KANBAN_FILE], { cwd: mergeRoot });
@@ -229,7 +257,8 @@ async function uncommittedOverlap(
     ['--no-optional-locks', 'status', '--porcelain', '-uall'],
     { cwd },
   );
-  const files = statusPaths(blockingStatusLines(porcelain));
+  const board = porcelain.split('\n').some(isUnstagedKanbanLine);
+  const files = statusPaths(blockingStatusLines(porcelain, !board || (await boardIsFile(cwd))));
   if (!files.length) return { files, overlap: [], porcelain };
   // -z: unquoted paths, as statusPaths returns them.
   const { stdout } = await exec(
@@ -254,11 +283,32 @@ function gitErrorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/**
+ * What tells the user a landed merge left its task's worktree or branch in
+ * place: the merge stands, so this is a warning, not an error.
+ */
+export function worktreeCleanupWarning(worktreePath: string, branch: string, e: unknown): string {
+  return `The task's worktree ${worktreePath} and branch ${branch} could not be removed: ${gitErrorText(e)}`;
+}
+
+/** `git checkout` arguments that return to the current HEAD: its branch, or its commit when detached. */
+async function checkoutArgsForHead(cwd: string): Promise<string[] | null> {
+  const branch = await getCurrentBranchName(cwd).catch(() => null);
+  if (branch) return [branch];
+  const sha = await exec('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd }).then(
+    ({ stdout }) => stdout.trim(),
+    () => '',
+  );
+  return sha ? ['--detach', sha] : null;
+}
+
 /** Files left unmerged by a stopped merge or rebase; read before aborting it. */
 async function conflictedFiles(cwd: string): Promise<string[]> {
   try {
-    const { stdout } = await exec('git', ['diff', '--name-only', '--diff-filter=U'], { cwd });
-    return stdout.split('\n').filter(Boolean);
+    const { stdout } = await exec('git', ['diff', '--name-only', '-z', '--diff-filter=U'], {
+      cwd,
+    });
+    return stdout.split('\0').filter(Boolean);
   } catch {
     return [];
   }
@@ -338,24 +388,17 @@ async function remoteBranchState(
   { state: RemoteBranchState; divergence?: RemoteDivergence; seenAt?: number } | undefined
 > {
   const read = gitReader(worktreePath);
-  const [origin, branch, head] = await Promise.all([
-    read(['config', '--get', 'remote.origin.url']),
+  const [branch, head] = await Promise.all([
     read(['symbolic-ref', '--quiet', '--short', 'HEAD']),
     read(['rev-parse', 'HEAD']),
   ]);
-  if (!origin || !branch || !head) return undefined;
-  const ref = `refs/remotes/origin/${branch}`;
-  const [remote, seenAt] = await Promise.all([
-    read(['rev-parse', '--verify', '--quiet', ref]),
+  if (!branch || !head) return undefined;
+  const [origin, seenAt] = await Promise.all([
+    originBranchState(worktreePath, branch, head),
     remoteSeenAt(worktreePath, branch),
   ]);
-  const seen = seenAt === undefined ? {} : { seenAt };
-  if (!remote) return { state: 'unpushed', ...seen };
-  if (remote === head) return { state: 'pushed', ...seen };
-  const counts = await read(['rev-list', '--left-right', '--count', `${head}...${remote}`]);
-  const [ahead, behind] = (counts ?? '').split(/\s+/).map(Number);
-  const counted = Number.isInteger(ahead) && Number.isInteger(behind);
-  return { state: 'differs', ...seen, ...(counted && { divergence: { ahead, behind } }) };
+  if (!origin) return undefined;
+  return { ...origin, ...(seenAt !== undefined && { seenAt }) };
 }
 
 /**
@@ -505,26 +548,26 @@ async function checkBaseStatus(worktreePath: string, baseBranch?: string): Promi
       { cwd: worktreePath },
     );
     mainAheadCount = parseInt(stdout.trim(), 10) || 0;
-  } catch {
-    /* ignore */
+  } catch (err) {
+    // A base that cannot be counted against (deleted, never fetched) was not
+    // checked for conflicts either; it must not read as mergeable.
+    logDebug('git', `rev-list against ${mainBranch} failed in ${worktreePath}: ${err}`);
+    return {
+      main_ahead_count: 0,
+      conflicting_files: [],
+      conflicts_unknown: `could not compare with ${mainBranch}`,
+      base_branch: mainBranch,
+    };
   }
 
   if (mainAheadCount === 0) {
     return { main_ahead_count: 0, conflicting_files: [], base_branch: mainBranch };
   }
 
-  const conflictingFiles: string[] = [];
-  try {
-    await exec('git', ['merge-tree', '--write-tree', 'HEAD', mainBranch], { cwd: worktreePath });
-  } catch (e: unknown) {
-    // merge-tree prints its conflict messages to stdout, which Node keeps on
-    // the error rather than in its message.
-    const stdout = typeof e === 'object' && e !== null ? (e as { stdout?: unknown }).stdout : null;
-    const output = `${String(e)}\n${typeof stdout === 'string' ? stdout : ''}`;
-    for (const line of output.split('\n')) {
-      const p = parseConflictPath(line);
-      if (p) conflictingFiles.push(p);
-    }
+  const merged = await mergeTrees(worktreePath, 'HEAD', mainBranch);
+  const conflictingFiles = merged.kind === 'conflicts' ? merged.files : [];
+  if (merged.kind === 'unknown') {
+    logDebug('git', `merge-tree check failed in ${worktreePath}: ${merged.reason}`);
   }
 
   const uncommitted = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch)
@@ -533,6 +576,7 @@ async function checkBaseStatus(worktreePath: string, baseBranch?: string): Promi
   return {
     main_ahead_count: mainAheadCount,
     conflicting_files: conflictingFiles,
+    ...(merged.kind === 'unknown' && { conflicts_unknown: merged.reason }),
     base_branch: mainBranch,
     overlapping_files: await overlappingFiles(worktreePath, mainBranch, conflictingFiles),
     ...(uncommitted.length && { uncommitted_overlap: uncommitted }),
@@ -554,15 +598,17 @@ async function overlappingFiles(
       cwd: worktreePath,
       maxBuffer: 8 * 1024 * 1024,
     });
-    return stdout.split('\n').filter(Boolean);
+    return stdout.split('\0').filter(Boolean);
   };
   try {
+    // -z: unquoted names, which merge-tree's conflicting files are compared with.
     const [ours, theirs] = await Promise.all([
-      lines(['diff', '--name-only', '--no-renames', `${mainBranch}...HEAD`, '--']),
+      lines(['diff', '--name-only', '-z', '--no-renames', `${mainBranch}...HEAD`, '--']),
       lines([
         'log',
         '--format=',
         '--name-only',
+        '-z',
         '--no-renames',
         '--cherry-pick',
         '--right-only',
@@ -631,6 +677,9 @@ export async function mergeTask(
     const targetWorktree =
       mergeWorktreePath ?? (await getBranchWorktreePath(projectRoot, mainBranch))?.path;
     const mergeRoot = targetWorktree ?? projectRoot;
+    // A checkout a Docker agent can write is merged into without git's merge,
+    // which stashes first (see sandboxed-git-ops.ts).
+    const sandboxedRoot = sandboxedWorktreeOf(mergeRoot) !== null;
 
     // Verify clean working tree in the merge root. The project's Kanban board
     // (KANBAN.md) is edited in place by the app as tasks move, so its unstaged
@@ -646,6 +695,12 @@ export async function mergeTask(
       throw new Error(
         `Uncommitted changes in ${mergeRoot} touch files this merge changes: ` +
           `${fileList(local.overlap)}. Commit or stash them first.`,
+      );
+    // Nor are its changes stashed, so the recovery's `reset --hard` finds none.
+    if (local.files.length && sandboxedRoot)
+      throw new Error(
+        `Commit or discard the changes in ${mergeRoot} first: Parallel Code doesn't stash ` +
+          "a Docker task's changes, as stashing could run code its agent planted.",
       );
     const restoreKanban = await setAsideKanbanEdits(mergeRoot, local.porcelain);
     let restoreLocal = async (_keep?: boolean): Promise<string | undefined> => undefined;
@@ -666,10 +721,9 @@ export async function mergeTask(
     let warning: string | undefined;
     try {
       if (local.files.length) restoreLocal = await setAsideLocalChanges(mergeRoot, branchName);
-      // Capture the current branch BEFORE any checkout so we can restore it afterward.
-      const originalBranch = targetWorktree
-        ? null
-        : await getCurrentBranchName(projectRoot).catch(() => null);
+      // Capture the current branch, or commit when detached, BEFORE any
+      // checkout so we can restore it afterward.
+      const originalHead = targetWorktree ? null : await checkoutArgsForHead(projectRoot);
 
       if (!targetWorktree) {
         // Need to checkout the target branch in the main repo
@@ -677,12 +731,12 @@ export async function mergeTask(
       }
 
       const restoreBranch = async () => {
-        if (originalBranch) {
+        if (originalHead) {
           try {
-            await exec('git', ['checkout', originalBranch], { cwd: projectRoot });
+            await exec('git', ['checkout', ...originalHead], { cwd: projectRoot });
           } catch (e) {
             branchRestoreFailed = true;
-            console.warn(`Failed to restore branch '${originalBranch}':`, e);
+            console.warn(`Failed to restore '${originalHead.join(' ')}':`, e);
           }
         }
       };
@@ -693,9 +747,11 @@ export async function mergeTask(
       if (squash) {
         try {
           await fastForwardBaseToTaskStart(mergeRoot, mainBranch, branchName);
-          await exec('git', ['merge', '--squash', '--', branchName], { cwd: mergeRoot });
+          if (sandboxedRoot) await mergeWithoutStash(mergeRoot, branchName, 'squash');
+          else await exec('git', ['merge', '--squash', '--', branchName], { cwd: mergeRoot });
         } catch (e) {
-          const conflicts = await conflictedFiles(mergeRoot);
+          const conflicts =
+            e instanceof MergeConflictsError ? e.files : await conflictedFiles(mergeRoot);
           await exec('git', ['reset', '--hard', 'HEAD'], { cwd: mergeRoot }).catch((recoverErr) =>
             console.warn('git reset --hard failed during squash recovery:', recoverErr),
           );
@@ -704,7 +760,7 @@ export async function mergeTask(
         }
         const msg = message ?? 'Squash merge';
         try {
-          await exec('git', ['commit', '-m', msg], { cwd: mergeRoot });
+          await exec('git', ['commit', `--message=${msg}`], { cwd: mergeRoot });
         } catch (e) {
           await exec('git', ['reset', '--hard', 'HEAD'], { cwd: mergeRoot }).catch((recoverErr) =>
             console.warn('git reset --hard failed during commit recovery:', recoverErr),
@@ -715,8 +771,14 @@ export async function mergeTask(
       } else {
         // A base that moved on since the task branched would get a merge commit;
         // replaying the task onto it first keeps the base's history linear.
-        // Without a worktree there is nowhere to rebase, so it merges as before.
-        let rebased = fs.existsSync(checkWorktreePath);
+        // Without a worktree there is nowhere to rebase, so it merges as before,
+        // and so does a task with merge commits: a rebase drops them, and with
+        // them any fix or conflict resolution made inside one. So does a Docker
+        // task with uncommitted changes, which its rebase could not stash.
+        let rebased =
+          fs.existsSync(checkWorktreePath) &&
+          !(await hasMergeCommits(checkWorktreePath, mainBranch)) &&
+          !(sandboxedWorktreeOf(checkWorktreePath) && (await hasTrackedChanges(checkWorktreePath)));
         if (rebased) {
           let failed: Awaited<ReturnType<typeof syncWithBaseUnlocked>>;
           try {
@@ -735,13 +797,20 @@ export async function mergeTask(
           }
         }
         try {
-          const ff = rebased ? ['--ff-only'] : [];
-          await exec('git', ['merge', ...ff, '--', branchName], { cwd: mergeRoot });
+          if (sandboxedRoot) {
+            await mergeWithoutStash(mergeRoot, branchName, rebased ? 'ff-only' : 'merge');
+          } else {
+            const ff = rebased ? ['--ff-only'] : [];
+            await exec('git', ['merge', ...ff, '--', branchName], { cwd: mergeRoot });
+          }
         } catch (e) {
-          const conflicts = await conflictedFiles(mergeRoot);
-          await exec('git', ['merge', '--abort'], { cwd: mergeRoot }).catch((recoverErr) =>
-            console.warn('git merge --abort failed:', recoverErr),
-          );
+          const conflicts =
+            e instanceof MergeConflictsError ? e.files : await conflictedFiles(mergeRoot);
+          // mergeWithoutStash changes nothing when it fails.
+          if (!sandboxedRoot)
+            await exec('git', ['merge', '--abort'], { cwd: mergeRoot }).catch((recoverErr) =>
+              console.warn('git merge --abort failed:', recoverErr),
+            );
           await restoreBranch();
           throw mergeFailure('Merge', conflicts, e, await conflictSources(conflicts));
         }
@@ -749,24 +818,32 @@ export async function mergeTask(
 
       invalidateDiffBaseCache();
 
+      // The merge has landed: a failed cleanup leaves the worktree behind, it
+      // does not undo the merge, and the checkout still goes back below.
+      let cleanupWarning: string | undefined;
       if (cleanup) {
-        await removeWorktree(projectRoot, branchName, true, worktreePath);
+        try {
+          await removeWorktree(projectRoot, branchName, true, worktreePath);
+        } catch (e) {
+          console.warn('Worktree cleanup failed after merge:', e);
+          cleanupWarning = worktreeCleanupWarning(checkWorktreePath, branchName, e);
+        }
       }
 
       await restoreBranch();
 
       result = { main_branch: mainBranch, lines_added: linesAdded, lines_removed: linesRemoved };
+      warning = cleanupWarning;
     } catch (e) {
       // The merge error alone would leave the user unaware their changes sit in a stash.
-      // A merge can land and a later step (worktree cleanup) still fail.
       const kept = [await putBack(), await putBoardBack()].filter(Boolean).join(' ');
       if (kept) throw new Error(`${e instanceof Error ? e.message : String(e)} ${kept}`);
       throw e;
     } finally {
       // After restoreBranch: the changes go back onto the commit they were made on.
-      if (!restored) warning = await putBack();
+      const localWarning = restored ? undefined : await putBack();
       const boardWarning = boardRestored ? undefined : await putBoardBack();
-      if (boardWarning) warning = warning ? `${warning} ${boardWarning}` : boardWarning;
+      warning = [warning, localWarning, boardWarning].filter(Boolean).join(' ') || undefined;
     }
     return warning ? { ...result, warning } : result;
   });
@@ -788,28 +865,28 @@ export function pushTask(
   channelId: string,
 ): Promise<void> {
   return new Promise((resolve, reject) => {
-    const proc = spawn('git', ['push', '--progress', '-u', 'origin', '--', branchName], {
+    const proc = spawnGit(['push', '--progress', '-u', 'origin', '--', branchName], {
       cwd: projectRoot,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
 
     const send = (msg: string) => notify(`channel:${channelId}`, msg);
 
-    proc.stdout?.on('data', (chunk: Buffer) => {
-      send(chunk.toString('utf8'));
-    });
+    proc.stdout?.on('data', utf8Text(send));
 
     // Only the last line is used for error messages — cap the buffer to avoid
     // unbounded growth from verbose git push output (progress, LFS, etc.).
     let stderrBuf = '';
-    proc.stderr?.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
-      stderrBuf += text;
-      if (stderrBuf.length > STDERR_CAP) {
-        stderrBuf = stderrBuf.slice(-STDERR_CAP);
-      }
-      send(text);
-    });
+    proc.stderr?.on(
+      'data',
+      utf8Text((text) => {
+        stderrBuf += text;
+        if (stderrBuf.length > STDERR_CAP) {
+          stderrBuf = stderrBuf.slice(-STDERR_CAP);
+        }
+        send(text);
+      }),
+    );
 
     let settled = false;
     proc.on('close', (code, signal) => {
@@ -842,12 +919,22 @@ export function pushTask(
 async function syncWithBase(
   worktreePath: string,
   baseBranch: string | undefined,
-  operation: 'rebase' | 'merge',
+  requested: 'rebase' | 'merge',
+  /** What a rebase does about merge commits the task holds: refuse, or merge instead. */
+  ifMerged: 'refuse' | 'merge' = 'refuse',
 ): Promise<void> {
   const lockKey = await detectRepoLockKey(worktreePath).catch(() => worktreePath);
 
   return withWorktreeLock(lockKey, async () => {
     const mainBranch = baseBranch ?? (await detectMainBranch(worktreePath));
+    let operation = requested;
+    if (operation === 'rebase' && (await hasMergeCommits(worktreePath, mainBranch))) {
+      if (ifMerged === 'refuse')
+        throw new Error(
+          `This branch has merge commits, which a rebase would drop along with any change made in them. Merge ${mainBranch} in instead.`,
+        );
+      operation = 'merge';
+    }
     const failed = await syncWithBaseUnlocked(worktreePath, mainBranch, operation);
     if (!failed) return;
     const label = operation === 'merge' ? 'Merge' : 'Rebase';
@@ -864,6 +951,41 @@ async function syncWithBase(
   });
 }
 
+/** Whether tracked files in `cwd` have uncommitted changes, staged or not. */
+async function hasTrackedChanges(cwd: string): Promise<boolean> {
+  const { stdout } = await exec(
+    'git',
+    ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=no'],
+    { cwd },
+  );
+  return stdout.trim() !== '';
+}
+
+/** Whether HEAD holds merge commits `mainBranch` lacks, which a rebase would drop. */
+async function hasMergeCommits(worktreePath: string, mainBranch: string): Promise<boolean> {
+  try {
+    const { stdout } = await exec(
+      'git',
+      ['rev-list', '--merges', '-n', '1', `${mainBranch}..HEAD`, '--'],
+      { cwd: worktreePath },
+    );
+    return stdout.trim() !== '';
+  } catch {
+    // A base that is gone, not merge commits, is then the reason to stop.
+    const baseExists = await exec(
+      'git',
+      ['rev-parse', '--verify', '--quiet', `${mainBranch}^{commit}`],
+      { cwd: worktreePath },
+    ).then(
+      () => true,
+      () => false,
+    );
+    if (!baseExists) throw new Error(`The base branch ${mainBranch} was not found.`);
+    // Unknown: never risk dropping them.
+    return true;
+  }
+}
+
 /**
  * `syncWithBase` for callers that already hold the repo's worktree lock.
  * Returns an aborted operation's failure, so each caller can word it.
@@ -874,11 +996,14 @@ async function syncWithBaseUnlocked(
   operation: 'rebase' | 'merge',
 ): Promise<{ conflicts: string[]; error: unknown } | null> {
   // Otherwise the autostash would come back with conflict markers in them.
-  const { overlap } = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch);
+  const { overlap, porcelain } = await uncommittedOverlap(worktreePath, 'HEAD', mainBranch);
   if (overlap.length)
     throw new Error(
       `Commit or stash your changes to ${fileList(overlap)} first: ${mainBranch} changed them too.`,
     );
+  if (sandboxedWorktreeOf(worktreePath)) {
+    return syncWithoutStash(worktreePath, mainBranch, operation, porcelain);
+  }
   const args =
     operation === 'merge'
       ? ['merge', '--no-edit', '--autostash', mainBranch]
@@ -892,6 +1017,46 @@ async function syncWithBaseUnlocked(
       console.warn(`git ${operation} --abort failed:`, recoverErr),
     );
     return { conflicts, error: e };
+  }
+  invalidateDiffBaseCache();
+  return null;
+}
+
+/**
+ * `syncWithBaseUnlocked` in a worktree a Docker agent could write, where git
+ * must neither stash nor run `git rebase` (see sandboxed-git-ops.ts). Either
+ * way the result is made from the commits and changes nothing on failure. A
+ * merge leaves uncommitted changes in place, which the overlap check lets it;
+ * a rebase needs a clean checkout, so it asks for one.
+ */
+async function syncWithoutStash(
+  worktreePath: string,
+  mainBranch: string,
+  operation: 'rebase' | 'merge',
+  porcelain: string,
+): Promise<{ conflicts: string[]; error: unknown } | null> {
+  if (operation === 'merge') {
+    try {
+      await mergeWithoutStash(worktreePath, mainBranch, 'merge');
+    } catch (e) {
+      return { conflicts: e instanceof MergeConflictsError ? e.files : [], error: e };
+    }
+    invalidateDiffBaseCache();
+    return null;
+  }
+  const tracked = statusPaths(
+    porcelain.split('\n').filter((line) => line.trim() && !line.startsWith('??')),
+  );
+  if (tracked.length)
+    throw new Error(
+      `Commit or discard your changes to ${fileList(tracked)} before rebasing, or merge ` +
+        `${mainBranch} in instead: Parallel Code doesn't stash a Docker task's changes, as ` +
+        'stashing could run code its agent planted.',
+    );
+  try {
+    await rebaseWithoutTodo(worktreePath, mainBranch);
+  } catch (e) {
+    return { conflicts: e instanceof MergeConflictsError ? e.files : [], error: e };
   }
   invalidateDiffBaseCache();
   return null;
@@ -933,8 +1098,16 @@ export async function resetBaseToUpstream(
   });
 }
 
-export function rebaseTask(worktreePath: string, baseBranch?: string): Promise<void> {
-  return syncWithBase(worktreePath, baseBranch, 'rebase');
+/**
+ * Replays the task onto its base. A task that holds merge commits is refused,
+ * since a rebase drops them; `mergeIfMerged` merges the base in instead.
+ */
+export function rebaseTask(
+  worktreePath: string,
+  baseBranch?: string,
+  opts?: { mergeIfMerged?: boolean },
+): Promise<void> {
+  return syncWithBase(worktreePath, baseBranch, 'rebase', opts?.mergeIfMerged ? 'merge' : 'refuse');
 }
 
 /** Like `rebaseTask`, but keeps the branch history and adds a merge commit. */

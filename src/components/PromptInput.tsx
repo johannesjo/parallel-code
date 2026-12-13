@@ -51,6 +51,7 @@ import {
   setTaskTerminalInputPendingFromQuestion,
 } from '../store/tasks';
 import { taskUsesAgentChat } from '../store/agent-chat';
+import { rememberFromPrompt } from '../store/memory';
 import { isLandedTaskState } from '../store/landing';
 import { processAutoFireTick } from './autofire-tick';
 import { ArrowUpIcon } from './icons';
@@ -915,7 +916,8 @@ export function PromptInput(props: PromptInputProps) {
       cleanupAutoSend = undefined;
     }
 
-    const val = text().trim();
+    const sentText = text();
+    const val = sentText.trim();
     if (!val && mode === 'auto') return;
     if (mode === 'manual') markTaskUserActivity(props.taskId);
     const initialPromptSnapshot = props.initialPrompt?.trim();
@@ -946,6 +948,8 @@ export function PromptInput(props: PromptInputProps) {
       // Snapshot tail before send for verification comparison.
       const preSendTail = getAgentOutputTail(props.agentId);
       await sendPrompt(taskId, agentId, val, { stopOnQuestion: true });
+      // Only what the user sends by hand: "remember that…" also saves a note.
+      if (mode === 'manual') void rememberFromPrompt(taskId, val);
 
       if (mode === 'auto') {
         cleanupAttempt?.();
@@ -1025,15 +1029,25 @@ export function PromptInput(props: PromptInputProps) {
         }).catch(() => {});
       }
       props.onSend?.(val);
-      setText('');
+      // The box stays editable while the prompt goes out: whatever was typed
+      // meanwhile is the next message, so only what was sent goes.
+      const current = untrack(text);
+      const left = current.startsWith(sentText)
+        ? current.slice(sentText.length).trimStart()
+        : current;
+      setText(left);
+      setTaskPromptDraftActive(props.taskId, hasUserPromptDraft());
       // A box shown only for a staged draft or a queued plan goes once it is
-      // sent, back to the terminal-only layout the user chose in Settings. The
+      // sent, back to the terminal-only layout the user chose in Settings,
+      // unless it holds the next message, which would vanish with it. The
       // reveal ends with the send whatever the setting, so turning the setting
       // off later hides this box too.
-      const wasRevealed = store.tasks[props.taskId]?.promptInputRevealed === true;
-      concealTaskPromptInput(props.taskId);
-      if (wasRevealed && !store.showPromptInput && isPanelFocused(props.taskId, 'prompt')) {
-        setTaskFocusedPanel(props.taskId, 'ai-terminal');
+      if (!left.trim()) {
+        const wasRevealed = store.tasks[props.taskId]?.promptInputRevealed === true;
+        concealTaskPromptInput(props.taskId);
+        if (wasRevealed && !store.showPromptInput && isPanelFocused(props.taskId, 'prompt')) {
+          setTaskFocusedPanel(props.taskId, 'ai-terminal');
+        }
       }
     } catch (e) {
       if (mode === 'auto') {
@@ -1090,7 +1104,7 @@ export function PromptInput(props: PromptInputProps) {
               left: '8px',
               'font-size': '11px',
               color: theme.accent,
-              background: `${theme.accent}22`,
+              background: `color-mix(in srgb, ${theme.accent} 13%, transparent)`,
               padding: '1px 6px',
               'border-radius': 'var(--radius-xs)',
               'pointer-events': 'none',
@@ -1099,6 +1113,31 @@ export function PromptInput(props: PromptInputProps) {
           >
             {store.mcpOrchestrationEnabled ? 'Staged for auto-send' : 'Ready for review'}
           </div>
+        </Show>
+        {/* Shown with the staged label, in the strip reserved for it, so it never narrows the box. */}
+        <Show when={autoFireCountdownText()}>
+          {(countdown) => (
+            <div
+              style={{
+                position: 'absolute',
+                top: '4px',
+                right: '8px',
+                // Clear of the staged label's longest text, "Staged for auto-send".
+                left: '150px',
+                'text-align': 'right',
+                overflow: 'hidden',
+                'text-overflow': 'ellipsis',
+                'white-space': 'nowrap',
+                'font-size': '11px',
+                color: theme.fgSubtle,
+                padding: '1px 0',
+                'pointer-events': 'none',
+                'z-index': '1',
+              }}
+            >
+              {countdown()}
+            </div>
+          )}
         </Show>
         <textarea
           class="prompt-textarea"
@@ -1123,7 +1162,8 @@ export function PromptInput(props: PromptInputProps) {
             setTaskPromptDraftActive(props.taskId, hasUserPromptDraft());
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            // Enter that confirms an IME conversion must not send the prompt.
+            if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
               e.preventDefault();
               handleSend();
             }
@@ -1132,7 +1172,9 @@ export function PromptInput(props: PromptInputProps) {
           style={{
             flex: '1',
             background: theme.bgInput,
-            border: staged() ? `1px solid ${theme.accent}60` : `1px solid ${theme.border}`,
+            border: staged()
+              ? `1px solid color-mix(in srgb, ${theme.accent} 38%, transparent)`
+              : `1px solid ${theme.border}`,
             'border-radius': 'var(--radius-lg)',
             padding: '6px 36px 6px 10px',
             color: theme.fg,
@@ -1195,18 +1237,6 @@ export function PromptInput(props: PromptInputProps) {
           </div>
         </Show>
       </div>
-      <Show when={autoFireCountdownText() !== null}>
-        <div
-          style={{
-            'font-size': '11px',
-            color: theme.fgSubtle,
-            padding: '2px 4px',
-            'margin-top': '2px',
-          }}
-        >
-          {autoFireCountdownText()}
-        </div>
-      </Show>
     </div>
   );
 }

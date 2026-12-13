@@ -166,8 +166,16 @@ export function PageBlocks(props: PageBlocksProps) {
 
   return (
     <>
-      {/* eslint-disable-next-line solid/no-innerhtml -- page markup is DOMPurify-sanitized HTML from a local file */}
-      <div class="docws-page-body" data-page={props.pageKey} ref={setBody} innerHTML={props.html} />
+      {/* The page's CSS reaches the body but never this frame around it. */}
+      <div class="docws-page-frame">
+        <div
+          class="docws-page-body"
+          data-page={props.pageKey}
+          ref={setBody}
+          // eslint-disable-next-line solid/no-innerhtml -- page markup is DOMPurify-sanitized HTML from a local file
+          innerHTML={props.html}
+        />
+      </div>
       <For each={anchors()}>
         {(anchor) => <Portal mount={anchor.el}>{props.blockMarker?.(anchor.index)}</Portal>}
       </For>

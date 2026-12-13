@@ -77,21 +77,61 @@ function sameCredit(a: CreditUsage | null | undefined, b: CreditUsage | null | u
   );
 }
 
+// A window starts no earlier than the previous one resets and lasts at least five
+// hours, so resets this close together are one window reported with some drift.
+const SAME_WINDOW_MS = 60 * 60_000;
+
 /**
- * Records a status line payload. Returns true when the windows changed, so the
- * caller tells the renderer only then: the status line re-runs on every update
- * of a streaming session, almost always with the same numbers.
+ * The fresher of two reports of one window. Every session re-sends the numbers
+ * from its own last answer whenever its status line re-runs, idle ones too (on
+ * prompt-cache expiry, a mode change), so arrival order says nothing about age.
+ * Usage only grows within a window and a later window resets later, so the
+ * later window wins, then the higher share.
+ * shortcut: no account identity in the payload, so after switching to a login
+ * with less usage (or a mid-window reduction) the old numbers stay until their
+ * window resets — key reports by session and age them out if that matters.
+ */
+function newerWindow(kept: UsageWindow | null, next: UsageWindow | null): UsageWindow | null {
+  if (!kept || !next) return kept ?? next;
+  // Without a reset time the order cannot be told; the newest arrival wins, as before.
+  if (kept.resetsAt === null || next.resetsAt === null) return next;
+  if (Math.abs(kept.resetsAt - next.resetsAt) > SAME_WINDOW_MS) {
+    return kept.resetsAt > next.resetsAt ? kept : next;
+  }
+  return kept.usedPercent > next.usedPercent ? kept : next;
+}
+
+/** Whether a report repeats the kept numbers for every window it carries. */
+function confirmsKept(report: UsageWindow | null, kept: UsageWindow | null): boolean {
+  return report === null || sameWindow(report, kept);
+}
+
+/**
+ * Records a status line payload, keeping per window the freshest numbers any
+ * session has reported. Returns true when the windows changed, so the caller
+ * tells the renderer only then: the status line re-runs on every update of a
+ * streaming session, almost always with the same numbers.
  */
 export function recordClaudeStatusLine(body: unknown, now = Date.now()): boolean {
   const parsed = parseClaudeStatusLine(body, now);
   if (parsed?.status !== 'ok') return false;
-  const changed =
+  const fiveHour = newerWindow(latest?.fiveHour ?? null, parsed.fiveHour);
+  const sevenDay = newerWindow(latest?.sevenDay ?? null, parsed.sevenDay);
+  const merged = { ...parsed, fiveHour, sevenDay };
+  if (
     !latest ||
-    !sameWindow(latest.fiveHour, parsed.fiveHour) ||
-    !sameWindow(latest.sevenDay, parsed.sevenDay) ||
-    !sameCredit(latest.creditUsage, parsed.creditUsage);
-  latest = parsed;
-  return changed;
+    !sameWindow(latest.fiveHour, fiveHour) ||
+    !sameWindow(latest.sevenDay, sevenDay) ||
+    !sameCredit(latest.creditUsage, parsed.creditUsage)
+  ) {
+    latest = merged;
+    return true;
+  }
+  // A session confirming the kept numbers makes them current; an older repeat does not.
+  if (confirmsKept(parsed.fiveHour, fiveHour) && confirmsKept(parsed.sevenDay, sevenDay)) {
+    latest = merged;
+  }
+  return false;
 }
 
 /** Forgets the last report. For tests. */

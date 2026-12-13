@@ -43,7 +43,12 @@ let mockTasks: Record<string, MockTask> = {};
 let mockAgents: Record<string, unknown> = {};
 let mockTaskOrder: string[] = [];
 let mockCollapsedTaskOrder: string[] = [];
-let mockProjects: { id: string; path: string; tasksCollapsed?: boolean }[] = [];
+let mockProjects: {
+  id: string;
+  path: string;
+  tasksCollapsed?: boolean;
+  terminalBookmarks?: { id: string; command: string }[];
+}[] = [];
 let mockAgentEnvFiles: Record<string, string> = {};
 const ipcHandlers = new Map<string, (data: unknown) => void>();
 
@@ -88,6 +93,7 @@ vi.mock('./core', async () => {
     // closeShell's collapsed-shell-section guard reads the flag from here.
     panelUserSize: {},
     availableAgents: [],
+    taskSplitMode: {},
     preferUiMode: false,
     disableClaudeUiMode: false,
     get agentEnvFiles() {
@@ -155,6 +161,12 @@ vi.mock('./superProductivity', () => ({
   fireSpCompletion: vi.fn(),
   onTaskRenamed: vi.fn(),
 }));
+vi.mock('./library', () => ({
+  armLibraryOutcome: vi.fn(),
+  fireLibrarySnapshot: vi.fn(),
+}));
+
+vi.mock('./memory', () => ({ memoryForFirstPrompt: vi.fn(async () => '') }));
 
 vi.stubGlobal('window', {
   electron: {
@@ -211,6 +223,8 @@ import {
   runState,
 } from './runs';
 import { armSpCompletion, fireSpCompletion, onTaskRenamed } from './superProductivity';
+import { armLibraryOutcome, fireLibrarySnapshot } from './library';
+import { memoryForFirstPrompt } from './memory';
 import { updateTaskBranch } from './task-branch';
 import { getCoordinatorChildren } from './sidebar-order';
 import { recordMergedLines, recordTaskMerged } from './completion';
@@ -623,7 +637,7 @@ describe('MCP_TaskCreated IPC handler', () => {
   });
 
   it("skips the setup terminal for a Docker coordinator's sub-task", () => {
-    // Shells of sub-tasks run on the host, so the setup would miss the container.
+    // Its setup shell once ran on the host; see the shortcut in the handler.
     vi.mocked(getProject).mockReturnValueOnce({
       id: 'proj-1',
       path: '/repo',
@@ -636,6 +650,33 @@ describe('MCP_TaskCreated IPC handler', () => {
     } finally {
       delete mockTasks['coordinator-1'];
     }
+  });
+
+  it("records a Docker coordinator's container settings on its sub-task", () => {
+    mockTasks['coordinator-1'] = {
+      agentIds: [],
+      shellAgentIds: [],
+      dockerMode: true,
+      dockerImage: 'team/agent:1',
+      dockerSource: 'custom',
+    };
+    try {
+      taskCreatedHandler(baseEvent);
+      expect(mockTasks['sub-task-1']).toMatchObject({
+        dockerMode: true,
+        dockerSubTask: true,
+        dockerImage: 'team/agent:1',
+        dockerSource: 'custom',
+      });
+    } finally {
+      delete mockTasks['coordinator-1'];
+    }
+  });
+
+  it('records no container on the sub-task of a coordinator on the host', () => {
+    taskCreatedHandler(baseEvent);
+    expect(mockTasks['sub-task-1'].dockerMode).toBeUndefined();
+    expect(mockTasks['sub-task-1'].dockerSubTask).toBeUndefined();
   });
 
   it("forgets the sub-task's setup terminal when the coordinator closes it", () => {
@@ -2173,6 +2214,77 @@ describe('sendPrompt', () => {
     expect(mockTasks['task-1'].lastPrompt).toBe(prompt);
   });
 
+  it('appends project memory to the first prompt only as it is written', async () => {
+    const prompt = 'Fix the token refresh';
+    mockAgents['agent-1'] = { status: 'running' };
+    mockTasks['task-1'].agentIds = ['agent-1'];
+    mockTasks['task-1'].initialPrompt = prompt;
+    vi.mocked(memoryForFirstPrompt).mockResolvedValueOnce(
+      'Project notes\n- (fact) Tokens last 5 minutes.',
+    );
+
+    await sendPrompt('task-1', 'agent-1', prompt);
+
+    // A session without the app's tools cannot expand an index.
+    expect(memoryForFirstPrompt).toHaveBeenCalledWith('task-1', { tools: false });
+    const written = writePayloads().find((data) => data.includes(prompt)) ?? '';
+    expect(written.indexOf(prompt)).toBeLessThan(written.indexOf('Tokens last 5 minutes.'));
+    expect(mockTasks['task-1'].lastPrompt).toBe(prompt);
+    expect(JSON.stringify(mockTasks['task-1'].promptHistory)).not.toContain('Tokens last');
+
+    vi.mocked(memoryForFirstPrompt).mockClear();
+    await sendPrompt('task-1', 'agent-1', 'And add a test');
+    expect(memoryForFirstPrompt).not.toHaveBeenCalled();
+  });
+
+  it('appends project memory to a first prompt that was never queued', async () => {
+    mockAgents['agent-1'] = { status: 'running' };
+    mockAgents['agent-2'] = { status: 'running' };
+    mockTasks['task-1'].agentIds = ['agent-1', 'agent-2'];
+    // Created without a prompt, or from a dropped link: nothing was queued.
+    mockTasks['task-1'].initialPrompt = undefined;
+    vi.mocked(memoryForFirstPrompt).mockResolvedValue(
+      'Project notes\n- (fact) Tokens last 5 minutes.',
+    );
+
+    // A second pane's first prompt is not the task's first prompt.
+    await sendPrompt('task-1', 'agent-2', 'Review the plan');
+    expect(memoryForFirstPrompt).not.toHaveBeenCalled();
+    mockTasks['task-1'].promptHistory = undefined;
+    mockTasks['task-1'].lastPrompt = '';
+
+    await sendPrompt('task-1', 'agent-1', 'Fix the token refresh');
+    expect(memoryForFirstPrompt).toHaveBeenCalledOnce();
+    expect(writePayloads().find((data) => data.includes('Fix the token refresh'))).toContain(
+      'Tokens last 5 minutes.',
+    );
+    vi.mocked(memoryForFirstPrompt).mockReset();
+    vi.mocked(memoryForFirstPrompt).mockResolvedValue('');
+  });
+
+  it("leaves memory out of a sub-task's prompts: main sent it with the assignment", async () => {
+    mockAgents['agent-1'] = { status: 'running' };
+    mockTasks['task-1'].agentIds = ['agent-1'];
+    mockTasks['task-1'].initialPrompt = undefined;
+    mockTasks['task-1'].coordinatedBy = 'coord-1';
+    try {
+      await sendPrompt('task-1', 'agent-1', 'Also handle retries');
+      expect(memoryForFirstPrompt).not.toHaveBeenCalled();
+    } finally {
+      mockTasks['task-1'].coordinatedBy = undefined;
+    }
+  });
+
+  it('appends project memory when the queued prompt was edited before sending', async () => {
+    // With the app's tools, a large memory can go as an index.
+    mockAgents['agent-1'] = { status: 'running', canvasTools: true };
+    mockTasks['task-1'].agentIds = ['agent-1'];
+    mockTasks['task-1'].initialPrompt = 'Fix the token refresh';
+
+    await sendPrompt('task-1', 'agent-1', 'Fix the token refresh and add a test');
+    expect(memoryForFirstPrompt).toHaveBeenCalledWith('task-1', { tools: true });
+  });
+
   it('routes chat prompts through app-server without writing into the hidden terminal', async () => {
     mockAgents = { 'agent-1': { status: 'running', def: { id: 'codex' } } };
     mockTasks['task-1'].agentIds = ['agent-1'];
@@ -2650,6 +2762,9 @@ describe('Super Productivity completion wiring', () => {
       linesRemoved: 2,
     });
     expect(fireSpCompletion).toHaveBeenCalledWith('task-1');
+    expect(armLibraryOutcome).toHaveBeenCalledWith('task-1', 'merged');
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('task-1');
+    expect(fireLibrarySnapshot).toHaveBeenCalledTimes(1);
   });
 
   it('removes a merged task even when unregistering its authority fails', async () => {
@@ -2778,6 +2893,7 @@ describe('Super Productivity completion wiring', () => {
     await mergeTask('task-1', { cleanup: false });
     expect(armSpCompletion).not.toHaveBeenCalled();
     expect(fireSpCompletion).not.toHaveBeenCalled();
+    expect(fireLibrarySnapshot).not.toHaveBeenCalled();
   });
 
   it('drops the agent’s finish request once a merge that keeps the task lands', async () => {
@@ -2798,6 +2914,10 @@ describe('Super Productivity completion wiring', () => {
     await closeTask('task-1');
     expect(armSpCompletion).not.toHaveBeenCalled();
     expect(fireSpCompletion).toHaveBeenCalledWith('task-1');
+    // The Library records every close, armed or not.
+    expect(armLibraryOutcome).not.toHaveBeenCalled();
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('task-1');
+    expect(fireLibrarySnapshot).toHaveBeenCalledTimes(1);
   });
 
   it('a subtask the coordinator closes or lands is completed', () => {
@@ -2817,6 +2937,10 @@ describe('Super Productivity completion wiring', () => {
     });
     expect(fireSpCompletion).toHaveBeenCalledWith('child-1');
     expect(fireSpCompletion).toHaveBeenCalledWith('child-2');
+    expect(armLibraryOutcome).toHaveBeenCalledWith('child-1', 'closed');
+    expect(armLibraryOutcome).toHaveBeenCalledWith('child-2', 'merged');
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('child-1');
+    expect(fireLibrarySnapshot).toHaveBeenCalledWith('child-2');
   });
 
   it('reports a failed teardown when the coordinator closes a subtask', () => {
@@ -2841,12 +2965,52 @@ describe('Super Productivity completion wiring', () => {
     };
     closedHandler({ taskId: 'child-3' });
     expect(armSpCompletion).toHaveBeenCalledWith('child-3', { kind: 'merged' });
+    expect(armLibraryOutcome).toHaveBeenCalledWith('child-3', 'merged');
   });
 
   it('a rename is passed on', () => {
     mockTasks['task-1'] = worktreeTask();
     updateTaskName('task-1', 'Renamed');
     expect(onTaskRenamed).toHaveBeenCalledWith('task-1');
+  });
+
+  describe('beside the board', () => {
+    const state = () =>
+      expectDefined(core.harness, 'mock store harness').state() as unknown as Record<
+        string,
+        unknown
+      >;
+    beforeEach(() => {
+      Object.assign(state(), { activeTaskId: 'task-1', boardView: true, boardPeek: true });
+    });
+
+    it('closes the side panel once the merge lands, before the teardown', async () => {
+      mockTasks['task-1'] = { ...worktreeTask(), agentIds: ['agent-1'] };
+      const peekAtKill: unknown[] = [];
+      mockInvoke.mockImplementation((channel: string) => {
+        if (channel === IPC.KillAgent) peekAtKill.push(state().boardPeek);
+        return Promise.resolve(
+          channel === IPC.MergeTask ? { lines_added: 1, lines_removed: 0 } : undefined,
+        );
+      });
+      await mergeTask('task-1', { cleanup: true });
+      // Not in the frame the task is deleted, where the whole board would reflow at once.
+      expect(peekAtKill).toEqual([false]);
+    });
+
+    it('keeps the side panel when the merge fails', async () => {
+      mockTasks['task-1'] = worktreeTask();
+      mockInvoke.mockRejectedValue(new Error('conflict'));
+      await expect(mergeTask('task-1', { cleanup: true })).rejects.toThrow('conflict');
+      expect(state().boardPeek).toBe(true);
+    });
+
+    it('keeps the side panel when it shows another task', async () => {
+      mockTasks['task-1'] = worktreeTask();
+      state().activeTaskId = 'task-2';
+      await mergeTask('task-1', { cleanup: true });
+      expect(state().boardPeek).toBe(true);
+    });
   });
 });
 
@@ -3390,5 +3554,33 @@ describe('run commands', () => {
     await closeShell('task-r', mockTasks['task-r'].shellAgentIds[0]);
     expect(runState('task-r', 'run-web')).toBeUndefined();
     expect(mockTasks['task-r'].shellAgentIds).toEqual([]);
+  });
+});
+
+describe('closing the last terminal', () => {
+  let panels: Record<string, string>;
+
+  beforeEach(() => {
+    mockInvoke.mockResolvedValue(undefined);
+    mockProjects = [{ id: 'p-c', path: '/p-c' }];
+    mockTasks['task-c'] = { projectId: 'p-c', agentIds: ['agent-c'], shellAgentIds: [] };
+    panels = {};
+    Object.assign(core.harness?.store ?? {}, { focusedPanel: panels });
+  });
+
+  afterEach(() => {
+    mockProjects = [];
+    delete mockTasks['task-c'];
+  });
+
+  it('focuses the agent, since the emptied terminal row is left out', async () => {
+    await closeShell('task-c', spawnShellForTask('task-c'));
+    expect(panels['task-c']).toMatch(/^ai-terminal/);
+  });
+
+  it('focuses the terminal row while it still holds a bookmark', async () => {
+    mockProjects[0].terminalBookmarks = [{ id: 'b1', command: 'npm test' }];
+    await closeShell('task-c', spawnShellForTask('task-c'));
+    expect(panels['task-c']).toBe('shell-toolbar:0');
   });
 });

@@ -1,4 +1,4 @@
-import { Show, Switch, Match } from 'solid-js';
+import { createSignal, Match, onCleanup, onMount, Show, Switch, untrack } from 'solid-js';
 import { theme } from '../../lib/theme';
 import {
   store,
@@ -15,6 +15,9 @@ import { SuperProductivitySettings } from '../SuperProductivitySettings';
 import { SyncIcon } from '../icons';
 import { invoke } from '../../lib/ipc';
 import { IPC } from '../../../electron/ipc/channels';
+import type { TaskCpuLimitStatus } from '../../ipc/types';
+import { errMessage } from '../../lib/log';
+import { osPlatform } from '../../lib/platform';
 import { buildIssueUrl, describeRuntime, type IssueKind } from '../../lib/issue-report';
 import {
   SettingsCard,
@@ -22,6 +25,133 @@ import {
   SettingsSection,
   settingsFieldStyle,
 } from './settings-ui';
+
+function TaskCpuLimitSettings() {
+  const [applied, setApplied] = createSignal<TaskCpuLimitStatus>();
+  const [enabled, setEnabled] = createSignal(false);
+  const [percent, setPercent] = createSignal('');
+  const [saving, setSaving] = createSignal(false);
+  const [error, setError] = createSignal('');
+  const disabled = () => !applied() || saving();
+  const changed = () =>
+    enabled() !== applied()?.enabled || Number(percent()) !== applied()?.percent;
+  const canApply = () => !disabled() && (changed() || (!enabled() && Boolean(applied()?.error)));
+
+  function showStatus(status: TaskCpuLimitStatus) {
+    setApplied(status);
+    setEnabled(status.enabled);
+    setPercent(String(status.percent));
+    setError(status.error ?? '');
+  }
+
+  onMount(() => {
+    const unsubscribe = window.electron.ipcRenderer.on(IPC.TaskCpuLimitFailed, (status) =>
+      showStatus(status as TaskCpuLimitStatus),
+    );
+    onCleanup(unsubscribe);
+
+    void invoke<TaskCpuLimitStatus>(IPC.GetTaskCpuLimit).then(
+      (status) => {
+        if (!untrack(applied)) showStatus(status);
+      },
+      (err: unknown) => {
+        if (!untrack(applied)) setError(`Could not read the CPU limit. ${errMessage(err)}`);
+      },
+    );
+  });
+
+  async function save(event: SubmitEvent) {
+    event.preventDefault();
+    const previous = applied();
+    if (!previous || !canApply()) return;
+    const target = Number(percent());
+    if (!Number.isInteger(target) || target < 1 || target > 100) return;
+
+    setSaving(true);
+    setError('');
+    try {
+      const status = await invoke<TaskCpuLimitStatus>(IPC.SetTaskCpuLimit, {
+        enabled: enabled(),
+        percent: target,
+      });
+      // A failure notification can arrive before an earlier save response.
+      if (applied() === previous) showStatus(status);
+    } catch (err) {
+      if (applied() === previous) {
+        showStatus(previous);
+        setError(`Could not save the CPU limit. ${errMessage(err)}`);
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <SettingsSection title="Performance">
+      <SettingsCard>
+        <form
+          aria-label="Task CPU limit"
+          onSubmit={(event) => void save(event)}
+          aria-busy={saving()}
+        >
+          <SettingsCheckboxRow
+            label="Limit task CPU usage"
+            checked={enabled()}
+            disabled={disabled()}
+            onChange={setEnabled}
+            description={
+              'All native tasks share this percentage of the computer’s total CPU capacity.' +
+              (osPlatform === 'darwin'
+                ? ' The macOS target is approximate. Throttling turns off if a protected process prevents it from meeting the target. A process that detaches before the app detects it may run uncapped.'
+                : ' A process that fully detached before you enabled the limit may still run uncapped.')
+            }
+          />
+          <div
+            style={{ display: 'flex', 'align-items': 'center', 'flex-wrap': 'wrap', gap: '10px' }}
+          >
+            <label
+              style={{ display: 'flex', 'align-items': 'center', gap: '10px', 'font-size': '14px' }}
+            >
+              CPU target (%)
+              <input
+                type="number"
+                min="1"
+                max="100"
+                step="1"
+                required
+                disabled={disabled()}
+                value={percent()}
+                onInput={(event) => setPercent(event.currentTarget.value)}
+                style={{ ...settingsFieldStyle, width: '76px', 'font-size': '14px' }}
+              />
+            </label>
+            <button
+              type="submit"
+              class="btn-secondary"
+              disabled={!canApply()}
+              style={{
+                ...settingsFieldStyle,
+                background: 'transparent',
+                'min-width': '82px',
+                'font-size': '13px',
+                cursor: canApply() ? 'pointer' : 'default',
+                opacity: canApply() ? '1' : '0.6',
+              }}
+            >
+              {saving() ? 'Applying…' : 'Apply'}
+            </button>
+          </div>
+          <div
+            role="alert"
+            style={{ 'font-size': '12px', color: theme.error, 'min-height': '1lh' }}
+          >
+            {error()}
+          </div>
+        </form>
+      </SettingsCard>
+    </SettingsSection>
+  );
+}
 
 export function GeneralSettings() {
   // Styles shared across the Updates and Feedback sections' rows, buttons and messages.
@@ -84,6 +214,11 @@ export function GeneralSettings() {
           description="One-time tips when a feature first becomes useful, such as change tours. Turning this on shows every tip again"
         />
       </SettingsSection>
+      <Show
+        when={window.electron?.ipcRenderer && (osPlatform === 'darwin' || osPlatform === 'linux')}
+      >
+        <TaskCpuLimitSettings />
+      </Show>
       <SettingsSection title="Editor">
         <SettingsCard>
           <label

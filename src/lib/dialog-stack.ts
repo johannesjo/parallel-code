@@ -36,6 +36,15 @@ export function topDialog(): string | null {
   return null;
 }
 
+/**
+ * True when `el` sits in a dialog that another dialog is open over, so keys
+ * belong to that one. Only the topmost dialog panel is aria-modal.
+ */
+export function isUnderAnotherDialog(el: Element | undefined): boolean {
+  const panel = el?.closest('[role="dialog"]');
+  return !!panel && panel.getAttribute('aria-modal') !== 'true';
+}
+
 export function isTopmost(id: string): boolean {
   return topDialog() === id;
 }

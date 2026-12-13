@@ -110,13 +110,18 @@ describe('the saved notes of a document tour', () => {
     expect(readTourNotes(root, 'docs/spec.md')?.notes).toEqual([unclear]);
   });
 
-  it('read a file that is not theirs as holding none', () => {
+  it('leave a file they cannot read as it was, rather than save over it', () => {
     const root = project();
     fs.mkdirSync(path.dirname(file(root)), { recursive: true });
-    fs.writeFileSync(file(root), '{ "version": 2, "documents": [] }');
-    expect(readTourNotes(root, 'docs/spec.md')).toBeNull();
-    fs.writeFileSync(file(root), 'not json');
-    expect(readTourNotes(root, 'docs/spec.md')).toBeNull();
+    const later = JSON.stringify({ version: 2, documents: { 'docs/other.md': { notes: [] } } });
+    for (const content of [later, '{ "version": 1, "documents": [] }', 'not json', 'null']) {
+      fs.writeFileSync(file(root), content);
+      expect(() => readTourNotes(root, 'docs/spec.md')).toThrow('tour-notes.json');
+      expect(() =>
+        saveTourNotes(root, 'docs/spec.md', { textHash: 'a', notes: [unclear] }),
+      ).toThrow('Fix or remove');
+      expect(fs.readFileSync(file(root), 'utf-8')).toBe(content);
+    }
   });
 
   it('refuse a document outside the project, before anything is written', () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GO_DEEPER_QUESTION } from '../../lib/understanding-prompt';
+import { GO_DEEPER_QUESTION, WALK_DIAGRAM_QUESTION } from '../../lib/understanding-prompt';
 import { pointQuestion, type TourNode } from '../../lib/tour-tree';
 import {
   askAbout,
@@ -125,6 +125,13 @@ describe('collectNotes', () => {
           node('a2', 'Point', { question: pointQuestion('one point') }),
         ],
       }),
+    ];
+    expect(collectNotes(roots, sources())).toEqual([]);
+  });
+
+  it('leaves out a diagram walk-through, which explains the picture rather than a gap', () => {
+    const roots = [
+      node('a', 'Stop', { children: [node('a1', 'Client', { question: WALK_DIAGRAM_QUESTION })] }),
     ];
     expect(collectNotes(roots, sources())).toEqual([]);
   });
