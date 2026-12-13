@@ -9,6 +9,7 @@ import {
   leaveDocumentFocus,
   openDocumentWorkspace,
   openQuickEdit,
+  toggleDocumentFocus,
 } from './store';
 import { takeEditOnOpen } from './markdown-editing';
 import { closeHtmlPage, viewedHtmlPage } from '../store/html-page';
@@ -229,6 +230,30 @@ it('returns to the task beside the board on leaving a document opened from there
   // Leaving focus is not closing: the document stays open behind the board.
   expect(store.activeDocumentProjectId).not.toBeNull();
   setStore({ boardView: false, boardPeek: false, tasks: {}, activeTaskId: null });
+});
+
+it('returns to the board from a document expanded out of its side panel', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  await openQuickEdit('/work/app/docs/spec.md');
+  const id = store.activeDocumentProjectId ?? '';
+  closeDocumentWorkspace();
+  setStore({ boardView: true, boardPeek: true });
+  await openDocumentWorkspace(id, { fullPage: false });
+  toggleDocumentFocus(`doc-agent-${id}`);
+  expect(store.focusMode).toBe(true);
+  expect(store.boardView).toBe(false);
+  // The focus button again: back to the board, the document still beside it.
+  toggleDocumentFocus(`doc-agent-${id}`);
+  expect(store.boardView).toBe(true);
+  expect(store.boardPeek).toBe(true);
+  expect(store.activeTaskId).toBe(`doc-agent-${id}`);
+  // Expanded again, Minimize also returns to the board.
+  toggleDocumentFocus(`doc-agent-${id}`);
+  closeDocumentWorkspace();
+  expect(store.boardView).toBe(true);
+  expect(store.focusMode).toBe(false);
+  setStore({ boardView: false, boardPeek: false });
 });
 
 it('leaves document focus for tiles when the document did not cover another view', async () => {

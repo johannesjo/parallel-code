@@ -381,8 +381,12 @@ function restoreViewBeforeDocument(documentShown: boolean): void {
   if (!previous.board) return;
   setWorkspaceView('board');
   const besideBoard = previous.besideBoard;
-  // The board's side panel shows a task or a standalone terminal.
-  if (besideBoard && (store.tasks[besideBoard] || store.terminals[besideBoard])) {
+  // The board's side panel shows a task, a standalone terminal, or this document while it stays open.
+  const openDocument = docStore.projectId ? documentAgentTaskId(docStore.projectId) : null;
+  if (
+    besideBoard &&
+    (store.tasks[besideBoard] || store.terminals[besideBoard] || besideBoard === openDocument)
+  ) {
     openBoardSidePanel();
     setActiveTask(besideBoard, { keepBoard: true });
   }
@@ -402,6 +406,17 @@ export function leaveDocumentFocus(): void {
   if (!documentFocused()) return;
   if (viewBeforeDocument) restoreViewBeforeDocument(true);
   else toggleFocusMode(false);
+}
+
+/**
+ * The toolbar's focus button. Expanding records the view it covers, as opening
+ * full page does, so leaving returns to the board the document sat beside.
+ */
+export function toggleDocumentFocus(taskId: string): void {
+  if (documentFocused()) return leaveDocumentFocus();
+  const before = currentView();
+  if (!before.focus || before.board) viewBeforeDocument = before;
+  toggleTaskFocusMode(taskId);
 }
 
 interface WorkspaceOpen {

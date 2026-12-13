@@ -1213,8 +1213,8 @@ function App() {
               )
                 return;
               withViewTransition(
-                () => toggleFocusMode(false),
-                workspaceViewTransitionTypes('tiles'),
+                leaveDocumentFocus,
+                workspaceViewTransitionTypes(viewAfterDocumentFocus()),
               );
             }}
             style={{

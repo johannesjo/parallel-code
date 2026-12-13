@@ -33,6 +33,8 @@ import {
   undoDeleteDocumentAnnotation,
   type ComposerMode,
   inlineReview,
+  toggleDocumentFocus,
+  viewAfterDocumentFocus,
 } from './store';
 import { resetWorkspaceUi, workspaceUi } from './workspace-ui';
 import {
@@ -107,11 +109,8 @@ import {
   TourIcon,
   UndoIcon,
 } from '../components/icons';
-import {
-  setDocumentFullWidth,
-  toggleTaskFocusMode,
-  workspaceViewTransitionTypes,
-} from '../store/ui';
+import { documentFocused } from '../store/project-pages';
+import { setDocumentFullWidth, workspaceViewTransitionTypes } from '../store/ui';
 import { isTerminalPaneOnScreen } from '../lib/terminalPaneVisibility';
 import { topDialog } from '../lib/dialog-stack';
 import { errMessage } from '../lib/log';
@@ -1231,9 +1230,16 @@ export function DocumentWorkspacePanel() {
             aria-pressed={store.focusMode && isActive()}
             onClick={() => {
               const id = taskId();
+              if (!id) return;
               withViewTransition(
-                () => toggleTaskFocusMode(id),
-                workspaceViewTransitionTypes(store.focusMode ? 'tiles' : 'focus'),
+                () => toggleDocumentFocus(id),
+                workspaceViewTransitionTypes(
+                  documentFocused()
+                    ? viewAfterDocumentFocus()
+                    : store.focusMode
+                      ? 'tiles'
+                      : 'focus',
+                ),
               );
             }}
           >
