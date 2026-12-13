@@ -27,6 +27,37 @@ function holdsWork(root: string): boolean {
   }
 }
 
+const AGENT_SETTINGS_FILES = new Set(['settings.json', 'settings.local.json']);
+
+/** `{}`, or only the plans folder the app points the agent at (`ensurePlansDirectory`). */
+function isAppWrittenSettings(file: string): boolean {
+  try {
+    const settings: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (typeof settings !== 'object' || settings === null || Array.isArray(settings)) return false;
+    return Object.entries(settings).every(
+      ([key, value]) => key === 'plansDirectory' && value === './.claude/plans',
+    );
+  } catch {
+    // Unreadable or half-written: may hold the user's settings, so keep it.
+    return false;
+  }
+}
+
+/**
+ * Only what starting an agent leaves in `.claude`: the app's settings files and
+ * an empty plans folder. A plan, the user's own settings or anything else is work.
+ */
+function holdsOnlyAgentSetup(dir: string): boolean {
+  return fs.readdirSync(dir, { withFileTypes: true }).every((entry) => {
+    const entryPath = path.join(dir, entry.name);
+    if (entry.name === 'plans' && entry.isDirectory())
+      return fs.readdirSync(entryPath).length === 0;
+    return (
+      AGENT_SETTINGS_FILES.has(entry.name) && entry.isFile() && isAppWrittenSettings(entryPath)
+    );
+  });
+}
+
 /** The copy's document matches what the original last received, so deleting it loses no edit. */
 function copyIsSynced(root: string): boolean {
   const record = syncedRecord(root);
@@ -34,8 +65,15 @@ function copyIsSynced(root: string): boolean {
   const synced = fs.readFileSync(record);
   const entries = fs.readdirSync(root, { withFileTypes: true });
   // Setup makes only the repository, the app's folder and the document; anything
-  // else (say, files an agent wrote) exists nowhere but here.
-  const extra = entries.filter((e) => e.name !== '.git' && e.name !== '.parallel' && !e.isFile());
+  // else (say, files an agent wrote) exists nowhere but here. An agent that was
+  // started but never asked anything leaves only its setup in `.claude`.
+  const extra = entries.filter(
+    (e) =>
+      e.name !== '.git' &&
+      e.name !== '.parallel' &&
+      !e.isFile() &&
+      !(e.name === '.claude' && e.isDirectory() && holdsOnlyAgentSetup(path.join(root, e.name))),
+  );
   const docs = entries.filter((e) => e.isFile());
   return (
     extra.length === 0 &&
