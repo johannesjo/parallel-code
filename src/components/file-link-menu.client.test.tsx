@@ -132,7 +132,8 @@ it('opens a changed Markdown or HTML file as a document, keeping its diff in the
   const changes = { has: () => true, open: vi.fn() };
   for (const filePath of ['/repo/wt/docs/plan.md', '/repo/wt/index.html']) {
     const menu = fileLinkMenu(filePath, undefined, { ...context(), changes });
-    expect(menu.actions[0]?.label).toBe('Edit as document');
+    const lead = filePath.endsWith('.html') ? 'View page' : 'Edit as document';
+    expect(menu.actions[0]?.label).toBe(lead);
     expect(menu.actions.map((a) => a.label)).toContain('Open in changes');
     menu.open?.();
     expect(mocks.editAsDocument).toHaveBeenLastCalledWith(filePath);
@@ -214,8 +215,8 @@ it('offers the right entries for each other kind', () => {
   mocks.store.documentWorkspacesEnabled = true;
   mocks.store.editorCommand = 'code';
   expect(labels('/repo/wt/index.html')).toEqual([
-    'Edit as document',
     'View page',
+    'Edit as document',
     'Open in browser',
     'Open in editor',
     'Show in folder',
@@ -347,8 +348,8 @@ it('names the default app when no editor is configured, and offers scripts none'
     'Copy relative path',
   ]);
   expect(labels('/repo/wt/index.html')).toEqual([
-    'Edit as document',
     'View page',
+    'Edit as document',
     'Open in browser',
     'Show in folder',
     'Copy path',

@@ -256,12 +256,13 @@ export function fileLinkMenu(
       ...markdownActions(filePath, ctx, { isShortcut: !changesLeads, asDocument }),
       ...editorItems,
     ],
+    // Viewing comes before editing, though Cmd/Ctrl+click opens the document (its title says so).
     // Without an editor its entry would repeat "Open in browser".
     html: [
-      ...(asDocument ? editAsDocumentActions(filePath, true) : []),
       ...(pageViewer
         ? [{ label: 'View page', icon: () => <EyeIcon size={14} />, run: pageViewer }]
         : []),
+      ...(asDocument ? editAsDocumentActions(filePath, true) : []),
       defaultAppItem,
       ...(editor === defaultApp ? [] : editorItems),
     ],
