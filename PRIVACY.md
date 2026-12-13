@@ -26,7 +26,7 @@ Except where explicitly disclosed in the "Network activity initiated by Parallel
 - **Task metadata, notes, prompts, settings, and UI state** — stored locally in the application's data directory.
 - **Terminal sessions and shell output** — buffered locally for display and not sent to any infrastructure the project controls. Two local exceptions apply:
   - When you enable **Remote Access** (described under _Network activity_ below), the local server streams recent terminal output to authenticated clients that can reach the local listener — devices on your LAN, or devices that can reach a Tailscale-like address shown by the app.
-  - If you use **Arena**, per-match terminal output is persisted to `arena-history.json` in the app's data directory until you delete it.
+  - Versions before Arena was removed saved per-match terminal output to `arena-history.json` in the app's data directory. Current versions no longer read or write it; delete it, and `arena-presets.json`, if you want them gone. Worktrees and `arena/*` branches of saved matches stay in your repositories; `git worktree list` shows them.
 
 ## Third-party AI coding CLIs
 
@@ -37,7 +37,7 @@ Parallel Code is a local interface for third-party AI coding CLIs and agent comm
 - [Antigravity CLI](https://antigravity.google/) (Google)
 - [Copilot CLI](https://docs.github.com/en/copilot/concepts/agents/about-copilot-cli) (GitHub)
 - [OpenCode](https://opencode.ai/) (a multi-provider AI coding agent)
-- Arena presets such as Aider and any custom agent commands you add yourself
+- Any custom agent commands you add yourself
 
 When you dispatch an agent, Parallel Code starts the selected CLI or command as a local subprocess on your machine, or inside a local Docker container when Docker mode is enabled. **That tool may then communicate with whatever vendor, model provider, repository host, package registry, or other service it is configured to use, under that service's own privacy policy and terms.** Parallel Code is not a party to those network communications and does not proxy them through infrastructure operated by the Parallel Code project.
 
@@ -98,7 +98,7 @@ Configuration and state are kept in standard per-OS application directories — 
 - `keybindings.json` and `keybindings.json.bak` for custom keybindings.
 - `themes/` — custom theme CSS files.
 - `voice/` — the downloaded voice models, only if you downloaded them for voice tours. **Remove** in Settings › Experimental deletes them.
-- `arena-presets.json` and `arena-history.json` for the Arena feature.
+- `arena-presets.json` and `arena-history.json` only if you used the Arena feature in an earlier version; nothing uses them any more.
 - `.updaterId` — the per-install UUID sent in the `x-user-staging-id` header on update checks (see Application updates).
 - Chromium's standard cache and storage directories (`Cache/`, `Code Cache/`, `GPUCache/`, `Local Storage/`, `IndexedDB/`, `Network/`, and similar) are also created inside the userData directory at first launch. Parallel Code's renderer does not use `localStorage`, `IndexedDB`, cookies, or service workers, so these directories hold only Chromium's own asset caches — not application state or user content.
 

@@ -1570,10 +1570,6 @@ export function setNewTaskDropUrl(url: string): void {
   setStore('newTaskDropUrl', url);
 }
 
-export function setNewTaskPrefillPrompt(prompt: string, projectId: string | null): void {
-  setStore('newTaskPrefillPrompt', { prompt, projectId });
-}
-
 // --- MCP coordinator event listeners ---
 
 interface MCPTaskCreatedEvent {

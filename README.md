@@ -73,7 +73,7 @@ That is the core loop. Everything else is optional and stays out of the way unti
 | If you use…                                           | Parallel Code adds                                                                                                                                               |
 | ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Several terminals or tmux**                         | Worktrees, branches and merges handled for you, and one board that shows which agent is waiting for you                                                          |
-| **One vendor's desktop app** (Claude, Codex, Copilot) | Agents from different vendors on the same board, the same review flow for all of them, and an arena to compare them on one task                                  |
+| **One vendor's desktop app** (Claude, Codex, Copilot) | Agents from different vendors on the same board, and the same review flow for all of them                                                                        |
 | **Another parallel-agent app**                        | Free and MIT licensed with no paid tier, macOS and Linux, a review loop you can send back to the agent, and phone access that connects straight to your computer |
 
 **When something else fits better:** Parallel Code runs agents on your computer, so it is not for agents that keep working in the cloud while your laptop is off.
@@ -119,7 +119,7 @@ Phone access uses port `8777` in development (`npm run dev`) and `7777` in the i
 Each feature is described in [docs/features.md](docs/features.md).
 
 - **Review** — inline review comments, a guided tour of the changes, confidence ratings from a separate reviewer model, per-file test coverage, before-and-after screenshots of UI changes, and tours that explain a plan or a file
-- **Planning** — a Kanban project plan kept in `KANBAN.md`, agents that start and manage their own subtasks, an arena that runs one prompt with two to four agents to compare, a mind map and the agent's live reasoning graph, a live Markdown canvas, and notes
+- **Planning** — a Kanban project plan kept in `KANBAN.md`, agents that start and manage their own subtasks, a mind map and the agent's live reasoning graph, a live Markdown canvas, and notes
 - **Running code** — shell terminals per task, a browser preview of your local app, per-project Docker sandboxes (not for Antigravity), direct mode without a worktree, folders without git, and importing existing worktrees
 - **Phone** — a phone UI in any mobile browser, an Android app, and notifications when a task needs you. See [docs/phone.md](docs/phone.md)
 - **Integrations** — PR CI status notifications, [Super Productivity](https://super-productivity.com) time tracking (an open-source to-do list and time tracker by the same developer), and a choice of model for code Q&A

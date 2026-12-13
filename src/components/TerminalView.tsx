@@ -162,8 +162,6 @@ interface TerminalViewProps {
   /** False while this pane is hidden inside its task (an unselected tab).
    *  Task-level visibility (focus mode, tiling scroll) is read from the store. */
   visible?: boolean;
-  /** Not a task panel (arena overlay): ignore task-level visibility. */
-  standalone?: boolean;
   command: string;
   args: string[];
   cwd: string;
@@ -1254,7 +1252,6 @@ export function TerminalView(props: TerminalViewProps) {
         taskId,
         viewportVisibility: store.taskViewportVisibility[taskId],
         paneVisible: props.visible,
-        standalone: props.standalone,
       }),
     );
 

@@ -465,7 +465,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                 : (defaults?.projectId ?? fallbackProjectId),
             );
 
-            // Pre-fill from an arena comparison or canvas branch.
+            // Pre-fill from a canvas branch or another draft source.
             const prefill = store.newTaskPrefillPrompt;
             setSpSource(prefill?.superProductivity ?? null);
             setKanbanSource(prefill?.kanban ?? null);
@@ -473,7 +473,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             setSuggestionSource(prefill?.taskSuggestion);
             if (prefill) {
               setPrompt(prefill.prompt);
-              setName(prefill.name ?? 'Compare arena results');
+              setName(prefill.name ?? '');
               setDroppedNameUrl(prefill.droppedNameUrl);
               // Holds any prefill: a retried draft also brings its branch and isolation.
               setCanvasPrefill(prefill);

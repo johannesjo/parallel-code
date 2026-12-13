@@ -145,7 +145,6 @@ These scenes save a still to `.tmp/showcase/<scene>.png` (1920 × 1080). The `st
 | `step-review`     | The `diff-review` comment, in the step window (scene `diff-review`)                  |
 | `step-merge`      | The Finish dialog once the work is done, nothing open (scene `finish-review`)        |
 | `project-plan`    | The project's plan board beside its Project chat                                     |
-| `arena`           | An AI Arena match: three agents ranked on one prompt                                 |
 | `browser-preview` | The canvas browser with an element picked into the prompt                            |
 | `visualizations`  | `viz-<view>.png` for Village, Star map, Skyline and Garden (Star map 3D needs WebGL) |
 

@@ -168,9 +168,7 @@ import {
   rebaseTask,
   resetBaseToUpstream,
   mergeBaseIntoTask,
-  createWorktree,
   worktreePathFor,
-  removeWorktree,
   removeWorktreeLocked,
   worktreeCleanupWarning,
   isGitRepo,
@@ -1505,52 +1503,6 @@ export function registerAllHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.SaveKeybindings, (_e, args) => {
     assertString(args?.json, 'json');
     saveKeybindings(getUserDataDir(), args.json);
-  });
-
-  // --- Arena persistence ---
-  ipcMain.handle(IPC.SaveArenaData, (_e, args) => {
-    assertString(args.filename, 'filename');
-    assertString(args.json, 'json');
-    const filePath = path.join(getUserDataDir(), args.filename);
-    const basename = path.basename(filePath);
-    if (basename !== args.filename) throw new Error('Invalid filename');
-    if (!basename.startsWith('arena-') || !basename.endsWith('.json'))
-      throw new Error('Arena files must be arena-*.json');
-    const tmpPath = filePath + '.tmp';
-    fs.writeFileSync(tmpPath, args.json, 'utf-8');
-    fs.renameSync(tmpPath, filePath);
-  });
-
-  ipcMain.handle(IPC.LoadArenaData, (_e, args) => {
-    assertString(args.filename, 'filename');
-    const filePath = path.join(getUserDataDir(), args.filename);
-    const basename = path.basename(filePath);
-    if (basename !== args.filename) throw new Error('Invalid filename');
-    if (!basename.startsWith('arena-') || !basename.endsWith('.json'))
-      throw new Error('Arena files must be arena-*.json');
-    try {
-      return fs.readFileSync(filePath, 'utf-8');
-    } catch {
-      return null;
-    }
-  });
-
-  ipcMain.handle(IPC.CreateArenaWorktree, (_e, args) => {
-    validatePath(args.projectRoot, 'projectRoot');
-    validateBranchName(args.branchName, 'branchName');
-    return createWorktree(
-      args.projectRoot,
-      args.branchName,
-      args.symlinkDirs ?? [],
-      undefined,
-      true,
-    );
-  });
-
-  ipcMain.handle(IPC.RemoveArenaWorktree, (_e, args) => {
-    validatePath(args.projectRoot, 'projectRoot');
-    validateBranchName(args.branchName, 'branchName');
-    return removeWorktree(args.projectRoot, args.branchName, true);
   });
 
   ipcMain.handle(IPC.CheckPathExists, (_e, args) => {

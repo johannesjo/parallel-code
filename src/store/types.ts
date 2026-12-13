@@ -992,7 +992,6 @@ export interface AppStore {
   githubIssuesLabel: string | null;
   /** Project whose Kanban board occupies the task area. */
   kanbanProjectId: string | null;
-  showArena: boolean;
   /** The Visualizations view covers the window. */
   showVisualizations: boolean;
   /** The Visualizations view shows the active task beside its page; never persisted. */

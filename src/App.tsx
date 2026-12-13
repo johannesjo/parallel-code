@@ -82,7 +82,6 @@ import {
   saveState,
   toggleNewTaskPanel,
   toggleSidebar,
-  toggleArena,
   moveActiveTask,
   jumpToTask,
   adjustGlobalScale,
@@ -177,7 +176,6 @@ import {
   setFilesOpen,
   stepOutOfDocumentTour,
 } from './documents/workspace-ui';
-import { resetForNewMatch } from './arena/store';
 import { startDesktopNotificationWatcher } from './store/desktopNotifications';
 import { startFinishRequestWatcher } from './components/finish-request-watcher';
 import { startSuperProductivitySync, startSpOpenListener } from './store/store';
@@ -203,9 +201,6 @@ import { CircleCheckIcon, GitHubMarkIcon, SyncIcon } from './components/icons';
 
 const ThinkingSpace = lazy(() =>
   import('./components/thinking/ThinkingSpace').then((m) => ({ default: m.ThinkingSpace })),
-);
-const ArenaOverlay = lazy(() =>
-  import('./arena/ArenaOverlay').then((m) => ({ default: m.ArenaOverlay })),
 );
 const VisualizationsOverlay = lazy(() =>
   import('./viz/VisualizationsOverlay').then((m) => ({ default: m.VisualizationsOverlay })),
@@ -315,11 +310,6 @@ function App() {
   );
   let dragCounter = 0;
   let pressedOnFrame = false;
-
-  function closeArena() {
-    void resetForNewMatch();
-    toggleArena(false);
-  }
 
   // GitHub links prefill a review; Claude web session links teleport.
   const isTaskSourceUrl = (url: string) => isGitHubUrl(url) || isClaudeSessionUrl(url);
@@ -900,10 +890,6 @@ function App() {
       toggleSettings: () => toggleSettingsDialog(),
       newThinkingTour: () => openThinkingSpace('new'),
       closeDialogs: () => {
-        if (store.showArena) {
-          closeArena();
-          return;
-        }
         if (store.showVisualizations) {
           // The task beside its page closes first, as the board's side panel does.
           if (!closeVizSidePanel()) toggleVisualizations(false);
@@ -1274,9 +1260,6 @@ function App() {
         />
         <Show when={store.thinkingSpace}>
           {(mode) => <ThinkingSpace mode={mode()} onClose={() => openThinkingSpace(null)} />}
-        </Show>
-        <Show when={store.showArena}>
-          <ArenaOverlay onClose={closeArena} />
         </Show>
         <Show when={store.showVisualizations}>
           <VisualizationsOverlay onClose={() => toggleVisualizations(false)} />

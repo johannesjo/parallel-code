@@ -120,7 +120,6 @@ export const [store, setStore] = createStore<AppStore>({
   libraryProjectId: null,
   githubIssuesLabel: null,
   kanbanProjectId: null,
-  showArena: false,
   showVisualizations: false,
   vizSidePanel: false,
   visualizations: [],
