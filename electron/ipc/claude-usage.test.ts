@@ -1,8 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  claimClaudeUsageReport,
   fetchClaudeUsage,
+  onClaudeUsageChanged,
   parseClaudeStatusLine,
   recordClaudeStatusLine,
+  recordClaudeUsageReport,
   resetClaudeUsage,
 } from './claude-usage.js';
 
@@ -204,5 +207,60 @@ describe('fetchClaudeUsage', () => {
       sevenDay: { usedPercent: 30 },
       fetchedAt: NOW + 1000,
     });
+  });
+});
+
+describe('recordClaudeUsageReport', () => {
+  afterEach(() => resetClaudeUsage());
+
+  it('reads the /usage report a chat session fetches: percentages and ISO reset times', () => {
+    const report = {
+      rate_limits_available: true,
+      rate_limits: {
+        five_hour: { utilization: 37, resets_at: '2027-01-15T10:00:00.000Z' },
+        seven_day: { utilization: 12, resets_at: '2027-01-20T08:00:00.000Z' },
+      },
+    };
+    expect(recordClaudeUsageReport(report, NOW)).toBe(true);
+    expect(fetchClaudeUsage(NOW)).toMatchObject({
+      status: 'ok',
+      fiveHour: { usedPercent: 37, resetsAt: Date.UTC(2027, 0, 15, 10) },
+      sevenDay: { usedPercent: 12, resetsAt: Date.UTC(2027, 0, 20, 8) },
+      fetchedAt: NOW,
+    });
+  });
+
+  it('ignores a report without plan limits, as for an API-key session', () => {
+    expect(recordClaudeUsageReport({ rate_limits_available: false, rate_limits: null }, NOW)).toBe(
+      false,
+    );
+    expect(recordClaudeUsageReport(undefined, NOW)).toBe(false);
+    expect(fetchClaudeUsage(NOW).status).toBe('unavailable');
+  });
+
+  it('tells the listener only when the numbers move, whichever source reported them', () => {
+    const listener = vi.fn();
+    const stop = onClaudeUsageChanged(listener);
+    const report = { rate_limits: { five_hour: { utilization: 5, resets_at: null } } };
+    recordClaudeUsageReport(report, NOW);
+    recordClaudeUsageReport(report, NOW + 1000);
+    recordClaudeStatusLine(payload({ five_hour: { used_percentage: 6 } }), NOW + 2000);
+    expect(listener).toHaveBeenCalledTimes(2);
+    stop();
+    recordClaudeStatusLine(payload({ five_hour: { used_percentage: 7 } }), NOW + 3000);
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('claimClaudeUsageReport', () => {
+  afterEach(() => resetClaudeUsage());
+
+  it('lets one fetch run per half minute and queues one catch-up fetch behind it', () => {
+    expect(claimClaudeUsageReport(NOW)).toBe(0);
+    // A turn ending 10s later waits for the rest of the gap; later ones rely on that fetch.
+    expect(claimClaudeUsageReport(NOW + 10_000)).toBe(20_000);
+    expect(claimClaudeUsageReport(NOW + 15_000)).toBeNull();
+    expect(claimClaudeUsageReport(NOW + 30_000)).toBe(30_000);
+    expect(claimClaudeUsageReport(NOW + 95_000)).toBe(0);
   });
 });

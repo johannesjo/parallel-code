@@ -4,7 +4,7 @@ import { IPC } from '../ipc/channels.js';
 import { getUserDataDir } from '../user-data-dir.js';
 import { getAgentPromptSnapshot, setAgentHookRuntime } from '../ipc/pty.js';
 import { error as logError, info as logInfo } from '../log.js';
-import { recordClaudeStatusLine } from '../ipc/claude-usage.js';
+import { onClaudeUsageChanged, recordClaudeStatusLine } from '../ipc/claude-usage.js';
 import { emitAgentHookEvent } from './events.js';
 import { createCodexHookArgs } from './codex-trust.js';
 import { createCodexTurnWatch, type CodexTurnWatch } from './codex-turn-watch.js';
@@ -19,6 +19,7 @@ import type { AgentBackgroundWork } from '../shared/background-work.js';
 
 let server: AgentHookServer | null = null;
 let stopObservations: (() => void) | undefined;
+let stopUsage: (() => void) | undefined;
 let codexTurns: CodexTurnWatch | undefined;
 
 /** The screen of the launch an event came from; a restarted agent shows another turn's. */
@@ -53,10 +54,14 @@ export async function startAgentHookRuntime(getWindow: () => BrowserWindow | nul
     emitAgentHookEvent(event);
   };
   // The usage store keeps the numbers; the renderer is only told they moved and re-reads them.
-  const onUsage = (payload: unknown): void => {
-    if (!recordClaudeStatusLine(payload)) return;
+  // Subscribed before the server starts: chat sessions report usage without it.
+  stopUsage?.();
+  stopUsage = onClaudeUsageChanged(() => {
     const win = getWindow();
     if (win && !win.isDestroyed()) win.webContents.send(IPC.ClaudeUsageChanged);
+  });
+  const onUsage = (payload: unknown): void => {
+    recordClaudeStatusLine(payload);
   };
   // shortcut: changes only, so a reloaded window shows no background work until the
   // next change — add a snapshot channel like AgentHookSnapshot if that matters.
@@ -91,6 +96,8 @@ export function stopAgentHookRuntime(): void {
   setAgentHookRuntime(null);
   stopObservations?.();
   stopObservations = undefined;
+  stopUsage?.();
+  stopUsage = undefined;
   codexTurns?.stop();
   codexTurns = undefined;
   const current = server;

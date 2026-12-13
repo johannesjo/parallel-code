@@ -7,7 +7,9 @@ import { clampPercent, finite, parseResetsAt } from './usage-shared.js';
  * the status line's stdin JSON). The app never reads the Claude login or calls
  * Anthropic for them: the CLI sends the numbers only to Pro/Max logins (or
  * behind a gateway with a spend limit), and only after a session's first
- * response, so until a terminal Claude session has answered the bar stays hidden.
+ * response. Chat sessions run no status line; they ask their CLI for its `/usage`
+ * report on connect and after a turn instead (`recordClaudeUsageReport`). Until
+ * either source has reported, the bar stays hidden.
  */
 
 interface RateWindowJson {
@@ -21,6 +23,18 @@ interface SpendLimitJson extends RateWindowJson {
 }
 
 let latest: Extract<UsageResult, { status: 'ok' }> | null = null;
+let changeListeners = new Set<() => void>();
+let lastReportClaimAt = -Infinity;
+
+// The report comes from the claude.ai usage endpoint; with many chats finishing
+// turns at once, one fetch in this gap is current enough.
+const REPORT_GAP_MS = 30_000;
+
+/** Calls `listener` whenever the kept windows change. Returns the unsubscribe. */
+export function onClaudeUsageChanged(listener: () => void): () => void {
+  changeListeners.add(listener);
+  return () => changeListeners.delete(listener);
+}
 
 function parseWindow(value: unknown): UsageWindow | null {
   if (typeof value !== 'object' || value === null) return null;
@@ -113,7 +127,12 @@ function confirmsKept(report: UsageWindow | null, kept: UsageWindow | null): boo
  * streaming session, almost always with the same numbers.
  */
 export function recordClaudeStatusLine(body: unknown, now = Date.now()): boolean {
-  const parsed = parseClaudeStatusLine(body, now);
+  const changed = record(parseClaudeStatusLine(body, now));
+  if (changed) changeListeners.forEach((listener) => listener());
+  return changed;
+}
+
+function record(parsed: UsageResult | null): boolean {
   if (parsed?.status !== 'ok') return false;
   const fiveHour = newerWindow(latest?.fiveHour ?? null, parsed.fiveHour);
   const sevenDay = newerWindow(latest?.sevenDay ?? null, parsed.sevenDay);
@@ -134,9 +153,55 @@ export function recordClaudeStatusLine(body: unknown, now = Date.now()): boolean
   return false;
 }
 
-/** Forgets the last report. For tests. */
+interface ReportWindowJson {
+  utilization?: unknown;
+  resets_at?: unknown;
+}
+
+function reportWindow(value: unknown): RateWindowJson | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const raw = value as ReportWindowJson;
+  return { used_percentage: raw.utilization, resets_at: raw.resets_at };
+}
+
+/**
+ * Records the CLI's `/usage` report (the SDK's get-usage control reply) as if a
+ * status line had sent it: the same windows, as percentages with ISO reset times.
+ * A report without plan limits (API key, Bedrock, Vertex) records nothing.
+ */
+export function recordClaudeUsageReport(report: unknown, now = Date.now()): boolean {
+  if (typeof report !== 'object' || report === null) return false;
+  const limits = (report as { rate_limits?: unknown }).rate_limits;
+  if (typeof limits !== 'object' || limits === null) return false;
+  const raw = limits as { five_hour?: unknown; seven_day?: unknown };
+  return recordClaudeStatusLine(
+    {
+      rate_limits: {
+        five_hour: reportWindow(raw.five_hour),
+        seven_day: reportWindow(raw.seven_day),
+      },
+    },
+    now,
+  );
+}
+
+/**
+ * When the caller should fetch a `/usage` report: 0 for now, else the wait in ms
+ * for the next free slot, so a turn that ends inside the gap is still counted.
+ * Null when another chat already holds that slot, as its fetch will cover this turn.
+ */
+export function claimClaudeUsageReport(now = Date.now()): number | null {
+  if (lastReportClaimAt > now) return null;
+  const wait = Math.max(0, lastReportClaimAt + REPORT_GAP_MS - now);
+  lastReportClaimAt = now + wait;
+  return wait;
+}
+
+/** Forgets the last report, the fetch gap and the listeners. For tests. */
 export function resetClaudeUsage(): void {
   latest = null;
+  lastReportClaimAt = -Infinity;
+  changeListeners = new Set();
 }
 
 function current(window: UsageWindow | null, now: number): UsageWindow | null {

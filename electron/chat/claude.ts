@@ -46,6 +46,8 @@ import { markHistoryTurns, markTurnTook } from '../shared/chat-turn-time.js';
 import { readClaudeEntryTimes } from '../sessions/scan.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 import { sdkExtraArgs, skippedFlagsNote } from './extra-args.js';
+import { claimClaudeUsageReport, recordClaudeUsageReport } from '../ipc/claude-usage.js';
+import { debug as logDebug, errMessage } from '../log.js';
 
 type ClaudeSDK = Pick<
   typeof import('@anthropic-ai/claude-agent-sdk'),
@@ -213,6 +215,7 @@ export class ClaudeChat implements AgentChat {
   /** The items each message produced, by its uuid, for a message that supersedes it. */
   private itemsByUuid = new Map<string, Set<string>>();
   private publishTimer?: ReturnType<typeof setTimeout>;
+  private planUsageTimer?: ReturnType<typeof setTimeout>;
   /** Items changed since the last state sent; a streaming tick sends only these. */
   private changedItems = new Set<string>();
   /** Launch output only: before the first prompt it cannot contain tool arguments. */
@@ -344,6 +347,39 @@ export class ClaudeChat implements AgentChat {
     this.state.status = 'ready';
     this.publish();
     void this.refreshContextUsage();
+    this.refreshPlanUsage();
+  }
+
+  /**
+   * Feeds the plan usage meter. A chat runs no status line, the meter's usual
+   * source, so without this a chat's turns never moved it.
+   */
+  private refreshPlanUsage(): void {
+    if (!this.query || this.planUsageTimer) return;
+    const wait = claimClaudeUsageReport();
+    if (wait === null) return;
+    if (wait === 0) {
+      void this.fetchPlanUsage();
+      return;
+    }
+    this.planUsageTimer = setTimeout(() => {
+      this.planUsageTimer = undefined;
+      void this.fetchPlanUsage();
+    }, wait);
+  }
+
+  private async fetchPlanUsage(): Promise<void> {
+    if (!this.query || this.isClosed()) return;
+    try {
+      // Experimental SDK call: a rename on an SDK upgrade fails typecheck here.
+      const report = await this.query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+        skipBehaviors: true,
+      });
+      recordClaudeUsageReport(report);
+    } catch (err) {
+      // Optional: the meter keeps its last numbers, as it would with no session running.
+      logDebug('claude-chat', 'usage report unavailable', { error: errMessage(err) });
+    }
   }
 
   private async refreshContextUsage(): Promise<void> {
@@ -677,6 +713,8 @@ export class ClaudeChat implements AgentChat {
   stop(_immediate = false): void {
     if (this.isClosed()) return;
     this.fail('Claude chat stopped. Reopen Chat to reconnect.');
+    clearTimeout(this.planUsageTimer);
+    this.planUsageTimer = undefined;
     // shortcut: `immediate` cannot be honoured — the Agent SDK's Query exposes only a
     // cooperative close(), no child handle to signal. On quit the CLI may outlive us
     // briefly. Upgrade path: have the SDK expose the child pid, then SIGKILL it here.
@@ -1286,6 +1324,7 @@ export class ClaudeChat implements AgentChat {
       this.toolDecisions.clear();
       this.subagentCalls.clear();
       void this.refreshContextUsage();
+      this.refreshPlanUsage();
       // A turn may have been /model or /effort, which the CLI applies without telling us.
       void this.refreshAppliedModel();
     } else return;

@@ -15,6 +15,7 @@ import { ClaudeChat } from './claude.js';
 import type { ChatStartOptions } from './types.js';
 import type { ChatItem } from '../shared/agent-chat-types.js';
 import { claudeProjectSlug } from '../sessions/transcripts.js';
+import { fetchClaudeUsage, resetClaudeUsage } from '../ipc/claude-usage.js';
 
 /** The ask the CLI sends, typed, so a fixture cannot drift from what it really sends. */
 type AskOptions = Parameters<NonNullable<Options['canUseTool']>>[2];
@@ -93,6 +94,9 @@ function harness(
       async (): Promise<{ response: string; synthetic: boolean } | null> => null,
     ),
     interrupt: vi.fn(async () => {}),
+    usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: vi.fn(
+      async (): Promise<unknown> => ({ rate_limits_available: false, rate_limits: null }),
+    ),
     close: vi.fn(() => output.end()),
   };
   const sdk = {
@@ -151,6 +155,56 @@ describe('Claude chat adapter', () => {
     await h.chat.selectModel('claude-fixture');
     expect(h.chat.state.contextUsage?.maxTokens).toBe(1000000);
     expect(h.controls.getContextUsage).toHaveBeenCalledTimes(3);
+  });
+
+  it('reports plan usage after a turn, since a chat runs no status line to carry it', async () => {
+    resetClaudeUsage();
+    const h = harness();
+    h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET.mockResolvedValue({
+      rate_limits_available: true,
+      rate_limits: { five_hour: { utilization: 64, resets_at: null }, seven_day: null },
+    });
+    await h.chat.start();
+    await h.emit({ type: 'result', is_error: false });
+    expect(
+      h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET,
+    ).toHaveBeenCalledWith({ skipBehaviors: true });
+    expect(fetchClaudeUsage()).toMatchObject({ status: 'ok', fiveHour: { usedPercent: 64 } });
+    resetClaudeUsage();
+  });
+
+  it('catches up on plan usage for a turn ending right after another fetch', async () => {
+    resetClaudeUsage();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+    try {
+      const h = harness();
+      const usage = h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+      usage.mockResolvedValue({ rate_limits: { five_hour: { utilization: 10, resets_at: null } } });
+      await h.chat.start();
+      await h.emit({ type: 'result', is_error: false });
+      usage.mockResolvedValue({ rate_limits: { five_hour: { utilization: 11, resets_at: null } } });
+      await h.emit({ type: 'result', is_error: false });
+      expect(usage).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(usage).toHaveBeenCalledTimes(2);
+      expect(fetchClaudeUsage()).toMatchObject({ fiveHour: { usedPercent: 11 } });
+    } finally {
+      vi.useRealTimers();
+      resetClaudeUsage();
+    }
+  });
+
+  it('keeps the meter as it was when the CLI cannot report usage', async () => {
+    resetClaudeUsage();
+    const h = harness();
+    h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET.mockRejectedValue(
+      new Error('Unknown control request'),
+    );
+    await h.chat.start();
+    await h.emit({ type: 'result', is_error: false });
+    expect(fetchClaudeUsage().status).toBe('unavailable');
+    expect(h.chat.state.error).toBeUndefined();
+    resetClaudeUsage();
   });
 
   it('lists the slash commands and skills the CLI reports, and replaces them when they change', async () => {

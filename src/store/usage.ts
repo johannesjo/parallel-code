@@ -5,7 +5,8 @@ import type { UsageProvider, UsageResult } from '../ipc/types';
 
 // The Codex usage endpoint rate-limits eager pollers, so refresh slowly and let
 // agent session exits and manual clicks fill in between ticks. Claude's numbers
-// come from its own sessions' status line, and the main process says when they move.
+// come from its terminal sessions' status line and its chats' usage reports, and the
+// main process says when they move.
 const POLL_INTERVAL_MS = 5 * 60_000;
 const MIN_REFRESH_GAP_MS = 30_000;
 
