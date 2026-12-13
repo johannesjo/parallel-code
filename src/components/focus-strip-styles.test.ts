@@ -39,8 +39,15 @@ describe('focus-mode task indicator strip (#212 item 5)', () => {
     expect(indicators).toMatch(/class="focus-mode-task-indicator-count"/);
   });
 
+  it('widens the compact pill past 180px and clips overflow for long names + attention', () => {
+    const compactRule = css.match(/\.focus-mode-task-indicator-compact\s*\{([^}]*)\}/);
+    expect(compactRule).not.toBeNull();
+    expect(compactRule?.[1]).toMatch(/max-width:\s*min\(360px,\s*100%\)/);
+    expect(compactRule?.[1]).toMatch(/overflow:\s*hidden/);
+  });
+
   it('pins the attention hint like the counter, in the needs-you hue', () => {
-    // The hint is a flex item of the 180px-capped pill too: flex:none +
+    // The hint is a flex item of the compact pill too: flex:none +
     // nowrap keeps it whole and hands all shrinking to the name span.
     const attentionRule = css.match(/\.focus-mode-task-indicator-attention\s*\{([^}]*)\}/);
     expect(attentionRule).not.toBeNull();

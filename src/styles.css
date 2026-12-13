@@ -4838,9 +4838,17 @@ html[data-look='islands-light'] .window-title-icon {
   white-space: nowrap;
 }
 
+/* The single collapsed pill has no sibling pills beside it, so it widens past
+   180px to keep the active name readable beside the counter and attention hint,
+   clipping safely at very narrow widths. */
+.focus-mode-task-indicator-compact {
+  max-width: min(360px, 100%);
+  overflow: hidden;
+}
+
 /* The compact pill's counter must never shrink or wrap: as a bare text node
    it would wrap under flex shrink once a long name pushes the pill to its
-   180px cap (#212). flex:none keeps it one line; the name ellipsizes first. */
+   cap (#212). flex:none keeps it one line; the name ellipsizes first. */
 .focus-mode-task-indicator-count {
   flex: none;
   white-space: nowrap;

@@ -119,9 +119,9 @@ export function FocusModeTaskIndicators(props: {
                 attention={getTaskAttentionState(activeId())}
               />
             </Show>
-            {/* Keep the active task's name visible (#212): the pill caps at
-                180px and the name span ellipsizes first — the counter span is
-                flex:none + nowrap, so it never shrinks or wraps. */}
+            {/* Keep the active task's name visible (#212): the compact pill
+                widens past 180px and the name span ellipsizes first — the
+                counter and attention spans are flex:none + nowrap. */}
             <span class="focus-mode-task-indicator-name">
               {openItemName(store.activeTaskId ?? '')}
             </span>
