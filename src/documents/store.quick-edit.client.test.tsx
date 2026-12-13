@@ -4,11 +4,13 @@ import { IPC } from '../../electron/ipc/channels';
 import { showNotification } from '../store/notification';
 import {
   closeDocumentWorkspace,
+  documentStore,
   editAsDocument,
   initDocumentListeners,
   leaveDocumentFocus,
   openDocumentWorkspace,
   openQuickEdit,
+  refreshDocumentSnapshot,
   toggleDocumentFocus,
 } from './store';
 import { takeEditOnOpen } from './markdown-editing';
@@ -43,6 +45,26 @@ function backend(warning?: string) {
       return { content: '# Spec\n', headSha: 'h', branch: 'main', dirty: false, missing: false };
     return [];
   });
+}
+
+/** Waits until the document opened last shows its content. */
+async function documentLoaded() {
+  await vi.waitFor(() => {
+    expect(store.activeDocumentProjectId).not.toBeNull();
+    expect(documentStore.loading).toBe(false);
+  });
+}
+
+/** Changes the document once it has loaded, as typing in it would: the working tree turns dirty. */
+async function editDocument() {
+  await documentLoaded();
+  const base = invoke.getMockImplementation();
+  invoke.mockImplementation(async (channel: string, args?: unknown) =>
+    channel === IPC.ReadDocument
+      ? { content: '# Spec v2\n', headSha: 'h', branch: 'main', dirty: true, missing: false }
+      : base?.(channel, args),
+  );
+  await refreshDocumentSnapshot();
 }
 
 it('reopens the quick edit it already has instead of adding another', async () => {
@@ -221,6 +243,7 @@ it('returns to the task beside the board on leaving a document opened from there
   editAsDocument('/work/app/docs/spec.md');
   await vi.waitFor(() => expect(store.focusMode).toBe(true));
   expect(store.boardView).toBe(false);
+  await editDocument();
   leaveDocumentFocus();
   // A second Escape, queued behind the first, changes nothing more.
   leaveDocumentFocus();
@@ -243,6 +266,7 @@ it('returns to the board from a document expanded out of its side panel', async 
   toggleDocumentFocus(`doc-agent-${id}`);
   expect(store.focusMode).toBe(true);
   expect(store.boardView).toBe(false);
+  await editDocument();
   // The focus button again: back to the board, the document still beside it.
   toggleDocumentFocus(`doc-agent-${id}`);
   expect(store.boardView).toBe(true);
@@ -263,9 +287,37 @@ it('leaves document focus for tiles when the document did not cover another view
   await vi.waitFor(() =>
     expect(store.activeTaskId).toBe(`doc-agent-${store.activeDocumentProjectId ?? ''}`),
   );
+  await editDocument();
   leaveDocumentFocus();
   expect(store.focusMode).toBe(false);
   expect(store.boardView).toBe(false);
+});
+
+it('closes a document left unchanged instead of keeping it beside the board', async () => {
+  backend();
+  setStore({
+    documentWorkspacesEnabled: true,
+    focusMode: false,
+    boardView: true,
+    boardPeek: false,
+  });
+  editAsDocument('/work/app/docs/spec.md');
+  await documentLoaded();
+  leaveDocumentFocus();
+  expect(store.activeDocumentProjectId).toBeNull();
+  expect(store.boardView).toBe(true);
+  expect(store.boardPeek).toBe(false);
+  setStore({ boardView: false });
+});
+
+it('closes a document left unchanged instead of keeping it as a tile', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await documentLoaded();
+  leaveDocumentFocus();
+  expect(store.activeDocumentProjectId).toBeNull();
+  expect(store.focusMode).toBe(false);
 });
 
 it('opens an HTML page its script builds in the page viewer, since the document view runs no scripts', async () => {

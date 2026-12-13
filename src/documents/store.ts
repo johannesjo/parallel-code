@@ -45,7 +45,13 @@ import { pushRecentPath } from './path-tree';
 import { closeProjectPages, documentFocused, openBoardSidePanel } from '../store/project-pages';
 import { workspaceUi } from './workspace-ui';
 import { viewHtmlPage } from '../store/html-page';
-import { setWorkspaceView, toggleFocusMode, toggleTaskFocusMode, workspaceView } from '../store/ui';
+import {
+  setWorkspaceView,
+  toggleFocusMode,
+  toggleTaskFocusMode,
+  workspaceView,
+  type WorkspaceView,
+} from '../store/ui';
 
 export type DocumentView = 'document' | 'history';
 
@@ -392,18 +398,44 @@ function restoreViewBeforeDocument(documentShown: boolean): void {
   }
 }
 
+/** What the open project held once loaded; null until then. */
+let workAtOpen: string | null = null;
+
+/** Edits, versions, proposals, comments and agent prompts: what using the document changes. */
+function workSignature(): string {
+  const projectId = docStore.projectId;
+  const agentTask = projectId ? store.tasks[documentAgentTaskId(projectId)] : undefined;
+  return JSON.stringify([
+    docStore.snapshot?.headSha,
+    docStore.snapshot?.dirty,
+    docStore.runOrder.length,
+    docStore.annotations.map((a) => [a.id, a.updatedAt]),
+    agentTask?.lastPrompt,
+  ]);
+}
+
+/** Whether anything changed since the document opened; unknown while it loads, so it counts as used and stays. */
+function usedSinceOpen(): boolean {
+  return workAtOpen === null || workSignature() !== workAtOpen;
+}
+
 /** Where leaving document focus goes, for the view transition that animates it. */
-export function viewAfterDocumentFocus(): 'board' | 'tiles' {
-  return viewBeforeDocument?.board ? 'board' : 'tiles';
+export function viewAfterDocumentFocus(): WorkspaceView {
+  // An unused document closes, and focus mode then stays on if it covered nothing else.
+  if (!viewBeforeDocument) return usedSinceOpen() ? 'tiles' : 'focus';
+  return viewBeforeDocument.board ? 'board' : 'tiles';
 }
 
 /**
  * Escape's last step in a full-page document: back to the view it covered, as
- * closing a dialog would be, while the document stays open where it was.
+ * closing a dialog would be. A document that was used stays open where it was;
+ * one only read closes, so it does not linger as a tile or beside the board.
  */
 export function leaveDocumentFocus(): void {
   // A second Escape queued behind the first's view transition finds the document gone.
   if (!documentFocused()) return;
+  // Closing saves like leaving does, so a misjudged edit is closed, never lost.
+  if (!usedSinceOpen()) return closeDocumentWorkspace();
   if (viewBeforeDocument) restoreViewBeforeDocument(true);
   else toggleFocusMode(false);
 }
@@ -482,8 +514,11 @@ export async function openDocumentWorkspace(
   showFullPage(projectId, before);
   // Start watching before the first await so a quick close can stop it.
   startWatcher(projectId, project.path, documentPath);
+  workAtOpen = null;
   await Promise.all([refreshDocumentSnapshot(), loadDocumentRuns(), loadDocumentAnnotations()]);
-  if (stillOpen(projectId)) setDocStore('loading', false);
+  if (!stillOpen(projectId)) return;
+  setDocStore('loading', false);
+  workAtOpen = workSignature();
 }
 
 /**
@@ -591,6 +626,7 @@ export function closeDocumentWorkspace(): void {
   const documentShown = !!shownId && store.activeTaskId === documentAgentTaskId(shownId);
   commitEditsOnLeave();
   stopCurrentWatcher();
+  workAtOpen = null;
   setDocStore({
     projectId: null,
     documentPath: null,
