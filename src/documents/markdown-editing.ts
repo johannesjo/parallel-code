@@ -70,6 +70,11 @@ export function registerMarkdownEditor(save: () => Promise<boolean>): () => void
   };
 }
 
+/** Whether the Markdown editor is open; its last keystrokes may not be saved yet. */
+export function markdownEditorOpen(): boolean {
+  return saveEditor !== undefined;
+}
+
 export async function flushMarkdownEditor(): Promise<boolean> {
   return saveEditor ? saveEditor() : true;
 }

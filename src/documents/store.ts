@@ -40,7 +40,12 @@ import {
 import { showNotification } from '../store/notification';
 import { saveState } from '../store/persistence';
 import type { DocumentModelChoice, Project } from '../store/types';
-import { afterSavingMarkdown, editOnOpen, flushMarkdownEditor } from './markdown-editing';
+import {
+  afterSavingMarkdown,
+  editOnOpen,
+  flushMarkdownEditor,
+  markdownEditorOpen,
+} from './markdown-editing';
 import { pushRecentPath } from './path-tree';
 import { closeProjectPages, documentFocused, openBoardSidePanel } from '../store/project-pages';
 import { workspaceUi } from './workspace-ui';
@@ -416,8 +421,9 @@ function workSignature(): string {
 
 /** Whether anything changed since the document opened; unknown while it loads, so it counts as used and stays. */
 function usedSinceOpen(): boolean {
-  // Closing drops an unsent Rewrite or Ask, so a draft keeps the document open.
-  if (workAtOpen === null || docStore.composerDraft) return true;
+  // Closing drops an unsent Rewrite or Ask, so a draft keeps the document open,
+  // as does the open editor: typing reaches the snapshot only once autosave runs.
+  if (workAtOpen === null || docStore.composerDraft || markdownEditorOpen()) return true;
   return workSignature() !== workAtOpen;
 }
 

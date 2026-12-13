@@ -14,7 +14,7 @@ import {
   setDocumentComposerDraft,
   toggleDocumentFocus,
 } from './store';
-import { takeEditOnOpen } from './markdown-editing';
+import { registerMarkdownEditor, takeEditOnOpen } from './markdown-editing';
 import { closeHtmlPage, viewedHtmlPage } from '../store/html-page';
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -328,6 +328,18 @@ it('keeps a document with an unsent draft open on leaving full page', async () =
   await documentLoaded();
   setDocumentComposerDraft({ text: 'Tighten the intro' });
   leaveDocumentFocus();
+  expect(store.activeDocumentProjectId).not.toBeNull();
+  expect(store.focusMode).toBe(false);
+});
+
+it('keeps a document open while its editor is open, before autosave has run', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await documentLoaded();
+  const unregister = registerMarkdownEditor(async () => true);
+  leaveDocumentFocus();
+  unregister();
   expect(store.activeDocumentProjectId).not.toBeNull();
   expect(store.focusMode).toBe(false);
 });
