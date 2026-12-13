@@ -157,19 +157,21 @@ describe('Claude chat adapter', () => {
     expect(h.controls.getContextUsage).toHaveBeenCalledTimes(3);
   });
 
-  it('reports plan usage after a turn, since a chat runs no status line to carry it', async () => {
+  it('reports plan usage on connect and right after the first turn, since a chat runs no status line', async () => {
     resetClaudeUsage();
     const h = harness();
-    h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET.mockResolvedValue({
+    const usage = h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+    usage.mockResolvedValue({
       rate_limits_available: true,
       rate_limits: { five_hour: { utilization: 64, resets_at: null }, seven_day: null },
     });
     await h.chat.start();
-    await h.emit({ type: 'result', is_error: false });
-    expect(
-      h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET,
-    ).toHaveBeenCalledWith({ skipBehaviors: true });
+    expect(usage).toHaveBeenCalledWith({ skipBehaviors: true });
     expect(fetchClaudeUsage()).toMatchObject({ status: 'ok', fiveHour: { usedPercent: 64 } });
+    usage.mockResolvedValue({ rate_limits: { five_hour: { utilization: 65, resets_at: null } } });
+    await h.emit({ type: 'result', is_error: false });
+    expect(usage).toHaveBeenCalledTimes(2);
+    expect(fetchClaudeUsage()).toMatchObject({ fiveHour: { usedPercent: 65 } });
     resetClaudeUsage();
   });
 
@@ -184,10 +186,35 @@ describe('Claude chat adapter', () => {
       await h.emit({ type: 'result', is_error: false });
       usage.mockResolvedValue({ rate_limits: { five_hour: { utilization: 11, resets_at: null } } });
       await h.emit({ type: 'result', is_error: false });
-      expect(usage).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(30_000);
+      // The connect seed and the first turn; the second waits out the gap.
       expect(usage).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(usage).toHaveBeenCalledTimes(3);
       expect(fetchClaudeUsage()).toMatchObject({ fiveHour: { usedPercent: 11 } });
+    } finally {
+      vi.useRealTimers();
+      resetClaudeUsage();
+    }
+  });
+
+  it('hands a queued usage catch-up to another chat when the newer one closes', async () => {
+    resetClaudeUsage();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+    try {
+      const older = harness();
+      const newer = harness();
+      await older.chat.start();
+      await newer.chat.start();
+      await newer.emit({ type: 'result', is_error: false });
+      await older.emit({ type: 'result', is_error: false });
+      newer.chat.stop();
+      await vi.advanceTimersByTimeAsync(30_000);
+      // The older chat seeded the meter, the newer fetched after its turn, and the
+      // catch-up queued for the older chat's turn ran through the chat left open.
+      const usage = (h: typeof older) =>
+        h.controls.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+      expect(usage(newer)).toHaveBeenCalledTimes(1);
+      expect(usage(older)).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
       resetClaudeUsage();

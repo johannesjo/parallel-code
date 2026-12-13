@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  claimClaudeUsageReport,
+  addClaudeUsageFetcher,
   fetchClaudeUsage,
   onClaudeUsageChanged,
   parseClaudeStatusLine,
   recordClaudeStatusLine,
   recordClaudeUsageReport,
+  requestClaudeUsageReport,
   resetClaudeUsage,
+  seedClaudeUsageReport,
 } from './claude-usage.js';
 
 const NOW = 1_800_000_000_000;
@@ -109,6 +111,16 @@ describe('fetchClaudeUsage', () => {
     ).toBe(true);
     expect(recordClaudeStatusLine({ session_id: 's' }, NOW + 900)).toBe(false);
     expect(fetchClaudeUsage(NOW + 1000)).toMatchObject({ fiveHour: { usedPercent: 11 } });
+  });
+
+  it('tells the renderer at most once a minute that repeated numbers are still current', () => {
+    const report = payload({ five_hour: { used_percentage: 10, resets_at: IN_AN_HOUR } });
+    expect(recordClaudeStatusLine(report, NOW)).toBe(true);
+    expect(recordClaudeStatusLine(report, NOW + 30_000)).toBe(false);
+    expect(recordClaudeStatusLine(report, NOW + 59_000)).toBe(false);
+    expect(recordClaudeStatusLine(report, NOW + 60_000)).toBe(true);
+    expect(recordClaudeStatusLine(report, NOW + 61_000)).toBe(false);
+    expect(fetchClaudeUsage(NOW + 61_000)).toMatchObject({ fetchedAt: NOW + 61_000 });
   });
 
   it('keeps the newer numbers when an idle session repeats its older ones', () => {
@@ -252,15 +264,59 @@ describe('recordClaudeUsageReport', () => {
   });
 });
 
-describe('claimClaudeUsageReport', () => {
-  afterEach(() => resetClaudeUsage());
+describe('Claude usage fetch schedule', () => {
+  afterEach(() => {
+    resetClaudeUsage();
+    vi.useRealTimers();
+  });
 
-  it('lets one fetch run per half minute and queues one catch-up fetch behind it', () => {
-    expect(claimClaudeUsageReport(NOW)).toBe(0);
-    // A turn ending 10s later waits for the rest of the gap; later ones rely on that fetch.
-    expect(claimClaudeUsageReport(NOW + 10_000)).toBe(20_000);
-    expect(claimClaudeUsageReport(NOW + 15_000)).toBeNull();
-    expect(claimClaudeUsageReport(NOW + 30_000)).toBe(30_000);
-    expect(claimClaudeUsageReport(NOW + 95_000)).toBe(0);
+  it('fetches now, then once at the end of the gap for every turn inside it', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn(async () => {});
+    addClaudeUsageFetcher(fetcher);
+    requestClaudeUsageReport();
+    await vi.advanceTimersByTimeAsync(10_000);
+    requestClaudeUsageReport();
+    await vi.advanceTimersByTimeAsync(5_000);
+    requestClaudeUsageReport();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('runs a queued catch-up through another chat when the one that asked closes', async () => {
+    vi.useFakeTimers();
+    const first = vi.fn(async () => {});
+    const second = vi.fn(async () => {});
+    addClaudeUsageFetcher(first);
+    const withdrawSecond = addClaudeUsageFetcher(second);
+    requestClaudeUsageReport();
+    expect(second).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(10_000);
+    requestClaudeUsageReport();
+    withdrawSecond();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('seeds an empty meter once, without delaying the first turn', () => {
+    const fetcher = vi.fn(async () => {});
+    addClaudeUsageFetcher(fetcher);
+    seedClaudeUsageReport();
+    seedClaudeUsageReport();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    requestClaudeUsageReport();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not seed a meter that already has numbers', () => {
+    recordClaudeStatusLine(payload({ five_hour: { used_percentage: 5 } }));
+    const fetcher = vi.fn(async () => {});
+    addClaudeUsageFetcher(fetcher);
+    seedClaudeUsageReport();
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

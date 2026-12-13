@@ -227,7 +227,7 @@ import {
 } from '../shared/ask-code-models.js';
 import { listCodexModels } from './codex-models.js';
 import { getSystemMonospaceFonts } from './system-fonts.js';
-import { fetchClaudeUsage } from './claude-usage.js';
+import { fetchClaudeUsage, requestClaudeUsageReport } from './claude-usage.js';
 import { fetchCodexUsage } from './codex-usage.js';
 import path from 'path';
 import {
@@ -2886,7 +2886,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
 
   ipcMain.handle(IPC.GetMCPLogs, () => getMCPLogs());
 
-  ipcMain.handle(IPC.GetClaudeUsage, () => fetchClaudeUsage());
+  ipcMain.handle(IPC.GetClaudeUsage, (_e, args: unknown) => {
+    // A poll or click also asks a live chat for a new report, so usage spent
+    // elsewhere shows while chats sit idle; it arrives as ClaudeUsageChanged.
+    const reread =
+      typeof args === 'object' && args !== null && (args as { reread?: unknown }).reread === true;
+    if (!reread) requestClaudeUsageReport();
+    return fetchClaudeUsage();
+  });
   ipcMain.handle(IPC.GetCodexUsage, () => fetchCodexUsage());
   ipcMain.handle(IPC.GetResourceUsage, () => getResourceSnapshot());
   ipcMain.handle(IPC.GetTaskCpuLimit, () => taskCpuLimit.get());

@@ -24,11 +24,11 @@ interface SpendLimitJson extends RateWindowJson {
 
 let latest: Extract<UsageResult, { status: 'ok' }> | null = null;
 let changeListeners = new Set<() => void>();
-let lastReportClaimAt = -Infinity;
+let lastNoticeAt = -Infinity;
 
-// The report comes from the claude.ai usage endpoint; with many chats finishing
-// turns at once, one fetch in this gap is current enough.
-const REPORT_GAP_MS = 30_000;
+// A repeat of the kept numbers still moves "Updated …" in the bar, but the status
+// line repeats on every streamed update, so the renderer hears of that this often at most.
+const CONFIRMED_NOTICE_MS = 60_000;
 
 /** Calls `listener` whenever the kept windows change. Returns the unsubscribe. */
 export function onClaudeUsageChanged(listener: () => void): () => void {
@@ -122,17 +122,20 @@ function confirmsKept(report: UsageWindow | null, kept: UsageWindow | null): boo
 
 /**
  * Records a status line payload, keeping per window the freshest numbers any
- * session has reported. Returns true when the windows changed, so the caller
- * tells the renderer only then: the status line re-runs on every update of a
- * streaming session, almost always with the same numbers.
+ * session has reported. Returns true, and tells the listeners, when the windows
+ * changed or a confirmation makes a minute-old report current: the status line
+ * re-runs on every update of a streaming session, almost always with the same numbers.
  */
 export function recordClaudeStatusLine(body: unknown, now = Date.now()): boolean {
-  const changed = record(parseClaudeStatusLine(body, now));
-  if (changed) changeListeners.forEach((listener) => listener());
+  const changed = record(parseClaudeStatusLine(body, now), now);
+  if (changed) {
+    lastNoticeAt = now;
+    changeListeners.forEach((listener) => listener());
+  }
   return changed;
 }
 
-function record(parsed: UsageResult | null): boolean {
+function record(parsed: UsageResult | null, now: number): boolean {
   if (parsed?.status !== 'ok') return false;
   const fiveHour = newerWindow(latest?.fiveHour ?? null, parsed.fiveHour);
   const sevenDay = newerWindow(latest?.sevenDay ?? null, parsed.sevenDay);
@@ -149,6 +152,7 @@ function record(parsed: UsageResult | null): boolean {
   // A session confirming the kept numbers makes them current; an older repeat does not.
   if (confirmsKept(parsed.fiveHour, fiveHour) && confirmsKept(parsed.sevenDay, sevenDay)) {
     latest = merged;
+    return now - lastNoticeAt >= CONFIRMED_NOTICE_MS;
   }
   return false;
 }
@@ -185,23 +189,75 @@ export function recordClaudeUsageReport(report: unknown, now = Date.now()): bool
   );
 }
 
-/**
- * When the caller should fetch a `/usage` report: 0 for now, else the wait in ms
- * for the next free slot, so a turn that ends inside the gap is still counted.
- * Null when another chat already holds that slot, as its fetch will cover this turn.
- */
-export function claimClaudeUsageReport(now = Date.now()): number | null {
-  if (lastReportClaimAt > now) return null;
-  const wait = Math.max(0, lastReportClaimAt + REPORT_GAP_MS - now);
-  lastReportClaimAt = now + wait;
-  return wait;
+// The report comes from the claude.ai usage endpoint; with many chats finishing
+// turns at once, one fetch in this gap is current enough.
+const REPORT_GAP_MS = 30_000;
+
+/** Fetches and records a `/usage` report through one live chat; never rejects. */
+type UsageFetcher = () => Promise<void>;
+
+const fetchers = new Set<UsageFetcher>();
+let lastFetchAt = -Infinity;
+let catchUp: ReturnType<typeof setTimeout> | undefined;
+let seeded = false;
+
+/** The newest live chat. Any will do: chats share the app's Claude login. */
+function newestFetcher(): UsageFetcher | undefined {
+  return [...fetchers].pop();
 }
 
-/** Forgets the last report, the fetch gap and the listeners. For tests. */
+function fetchNow(now: number): void {
+  const fetcher = newestFetcher();
+  if (!fetcher) return;
+  lastFetchAt = now;
+  void fetcher();
+}
+
+/** Offers a live chat to fetch reports through. Returns the withdrawal, for when it closes. */
+export function addClaudeUsageFetcher(fetcher: UsageFetcher): () => void {
+  fetchers.add(fetcher);
+  return () => fetchers.delete(fetcher);
+}
+
+/**
+ * Asks for a report after a turn: now if the gap allows, else one shared catch-up
+ * at its end, so a turn that ends inside the gap still counts. The catch-up runs
+ * through whichever chat is still live then, so closing a chat cannot drop it.
+ */
+export function requestClaudeUsageReport(now = Date.now()): void {
+  if (catchUp) return;
+  const wait = lastFetchAt + REPORT_GAP_MS - now;
+  if (wait <= 0) {
+    fetchNow(now);
+    return;
+  }
+  catchUp = setTimeout(() => {
+    catchUp = undefined;
+    fetchNow(Date.now());
+  }, wait);
+}
+
+/**
+ * Fills an empty meter once, when the first chat connects, without using up the
+ * gap: that chat's first turn would otherwise wait for the gap to end.
+ */
+export function seedClaudeUsageReport(): void {
+  if (seeded || latest) return;
+  seeded = true;
+  const fetcher = newestFetcher();
+  if (fetcher) void fetcher();
+}
+
+/** Forgets the last report, the fetch schedule and the listeners. For tests. */
 export function resetClaudeUsage(): void {
   latest = null;
-  lastReportClaimAt = -Infinity;
   changeListeners = new Set();
+  lastNoticeAt = -Infinity;
+  fetchers.clear();
+  lastFetchAt = -Infinity;
+  clearTimeout(catchUp);
+  catchUp = undefined;
+  seeded = false;
 }
 
 function current(window: UsageWindow | null, now: number): UsageWindow | null {
