@@ -56,7 +56,9 @@ the document.
    a chart or report an agent built, opens in the read-only page viewer instead: its scripts run,
    but reach only the files beside the page, not the app, other folders or the internet
    (`electron/html-page/`). **View page** in an HTML link's menu opens any page there, and
-   **Open in browser** stays in the menu and the viewer's header. Escape closes the viewer. A quick edit opened from a task like this
+   **Open in browser** stays in the menu and the viewer's header. **Edit** in the viewer's header
+   opens the page as a document with Edit on; its scripts don't run there, so only the text
+   the file itself holds shows and can be edited. Escape closes the viewer. A quick edit opened from a task like this
    is not listed anywhere. Leaving it writes the last edit to the original and deletes
    the copy, unless the copy holds comments, proposals, tour notes, a version saved with
    **Save version**, or a conversation with its agent; such a quick edit is kept and listed in

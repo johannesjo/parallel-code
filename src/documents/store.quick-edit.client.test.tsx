@@ -6,6 +6,7 @@ import {
   closeDocumentWorkspace,
   documentStore,
   editAsDocument,
+  editPageAsDocument,
   initDocumentListeners,
   leaveDocumentFocus,
   openDocumentWorkspace,
@@ -13,6 +14,7 @@ import {
   refreshDocumentSnapshot,
   setDocumentComposerDraft,
   toggleDocumentFocus,
+  takeEditingOnOpen,
 } from './store';
 import { registerMarkdownEditor, takeEditOnOpen } from './markdown-editing';
 import { closeHtmlPage, viewedHtmlPage } from '../store/html-page';
@@ -374,6 +376,25 @@ it('opens an HTML page its script builds in the page viewer, since the document 
   expect(invoke).not.toHaveBeenCalledWith(IPC.OpenPath, expect.anything());
   expect(store.activeDocumentProjectId).toBeNull();
   closeHtmlPage();
+});
+
+it('opens a scripted page as a document, ready to edit, when its reader asks to', async () => {
+  backend();
+  const base = invoke.getMockImplementation();
+  invoke.mockImplementation(async (channel: string, args?: unknown) =>
+    channel === IPC.HtmlNeedsScripts ? true : base?.(channel, args),
+  );
+  setStore({ documentWorkspacesEnabled: true });
+  editPageAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.activeDocumentProjectId).not.toBeNull());
+  expect(viewedHtmlPage()).toBeNull();
+  expect(takeEditingOnOpen('/data/quick-edits/abc', 'spec.md')).toBe(true);
+  // Once only: the next open reads again.
+  expect(takeEditingOnOpen('/data/quick-edits/abc', 'spec.md')).toBe(false);
+  // A later plain open drops a request no pane has taken yet.
+  await openQuickEdit('/work/app/docs/spec.md', { transient: true, editing: true });
+  await openQuickEdit('/work/app/docs/spec.md');
+  expect(takeEditingOnOpen('/data/quick-edits/abc', 'spec.md')).toBe(false);
 });
 
 it('opens a static HTML page as a document', async () => {

@@ -2,12 +2,15 @@ import { Match, Show, Switch, createSignal, onCleanup, onMount } from 'solid-js'
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
+import { editPageAsDocument } from '../documents/store';
+import { isEditableDocumentPath } from '../lib/document-path';
+import { store } from '../store/store';
 import { closeHtmlPage, viewedHtmlPage } from '../store/html-page';
 import { createRateLimit } from '../viz/action-gate';
 import { Dialog } from './Dialog';
 import { openWithDefaultApp } from './file-link-menu';
 import { IconButton } from './IconButton';
-import { CloseIcon, DocumentIcon, ExternalLinkIcon } from './icons';
+import { CloseIcon, DocumentIcon, ExternalLinkIcon, PencilIcon } from './icons';
 import './html-page-viewer.css';
 
 /** Electron wraps every IPC rejection in this; the reason after it is what users need. */
@@ -98,6 +101,20 @@ function HtmlPageBody(props: { filePath: string; onClose: () => void }) {
         <p class="html-page-note" style={{ visibility: blocked() ? 'visible' : 'hidden' }}>
           Internet content is blocked here, so parts may be missing.
         </p>
+        <Show when={store.documentWorkspacesEnabled && isEditableDocumentPath(props.filePath)}>
+          <button
+            type="button"
+            class="btn-secondary btn-with-icon"
+            title="Edit the page's text as a document (its scripts don't run there)"
+            onClick={() => {
+              props.onClose();
+              editPageAsDocument(props.filePath);
+            }}
+          >
+            <PencilIcon size={14} />
+            Edit
+          </button>
+        </Show>
         <IconButton
           icon={<ExternalLinkIcon />}
           title="Open in browser"

@@ -281,6 +281,18 @@ interface QuickEditOpen {
   transient?: boolean;
   /** The view the open started from, when the caller awaited before calling. */
   from?: WorkspaceViewState;
+  /** Opens with the passage tools on, for a reader who asked to edit. */
+  editing?: boolean;
+}
+
+/** The document the next open shows with its passage tools on, as `root\0path`. */
+let editingOnOpen: string | null = null;
+
+/** True once, for the document an open asked to show with its passage tools on. */
+export function takeEditingOnOpen(root: string, path: string): boolean {
+  if (editingOnOpen !== `${root}\0${path}`) return false;
+  editingOnOpen = null;
+  return true;
 }
 
 /** Opens `sourcePath` as a quick edit, reusing the project it already has. */
@@ -307,6 +319,7 @@ export async function openQuickEdit(
     notifyConflict(target);
     if (!stillWanted()) return;
     if (create) editOnOpen(target.projectRoot, target.documentPath);
+    editingOnOpen = options.editing ? `${target.projectRoot}\0${target.documentPath}` : null;
     const existing = store.projects.find(
       (p) => p.quickEditSource === target.sourcePath && p.path === target.projectRoot,
     );
@@ -334,6 +347,16 @@ export function quickEditClaimed(projectRoot: string): boolean {
 /** Opens a path a task printed or lists as a quick edit, full page, saying so if that fails. */
 export function editAsDocument(filePath: string): void {
   openLinkedFile(filePath).catch((err: unknown) =>
+    showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
+  );
+}
+
+/**
+ * Opens a page from the page viewer as a document, ready to edit. Its scripts
+ * do not run there, so only what the file itself holds shows and can be edited.
+ */
+export function editPageAsDocument(filePath: string): void {
+  openQuickEdit(filePath, { transient: true, editing: true }).catch((err: unknown) =>
     showNotification(`Could not open ${filePath} as a document: ${errMessage(err)}`),
   );
 }

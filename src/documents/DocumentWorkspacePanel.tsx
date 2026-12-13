@@ -30,6 +30,7 @@ import {
   setDocumentSelection,
   setDocumentView,
   setShowResolvedAnnotations,
+  takeEditingOnOpen,
   undoDeleteDocumentAnnotation,
   type ComposerMode,
   inlineReview,
@@ -398,7 +399,7 @@ function DocumentPane(props: {
       setReveal(created ? { line: Number.MAX_SAFE_INTEGER, seq: 1 } : undefined);
       setEditorOpened(hasDraft || created);
       setMarkdownView(hasDraft || created ? 'edit' : 'preview');
-      setAnnotate(false);
+      setAnnotate(takeEditingOnOpen(props.project.path, documentPath()));
     }),
   );
 
