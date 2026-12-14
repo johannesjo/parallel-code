@@ -3,8 +3,8 @@
  * for ```mermaid fences into SVG diagrams.
  *
  * @param container element holding the freshly inserted markdown HTML
- * @param key unique per rendering surface, so ids stay distinct when the same
- *   document is on screen twice (inline plan tab and plan dialog, for example)
+ * @param key names the rendering surface in the diagrams' ids; a counter in
+ *   each id keeps copies on screen at once (plan tab and plan dialog) apart
  */
 import { createEnlargeButton } from './mermaid-lightbox';
 
@@ -13,14 +13,15 @@ import { createEnlargeButton } from './mermaid-lightbox';
 // take a noticeable moment per diagram, and the flash of source text before it ends.
 // shortcut: oldest-first eviction; add the theme to the key if diagrams ever follow it.
 const MAX_CACHED_DIAGRAMS = 50;
-const drawnDiagrams = new Map<string, Drawing>();
-let drawings = 0;
 
 /** An SVG and the id Mermaid drew it under, which prefixes every id inside it. */
 interface Drawing {
   id: string;
   svg: string;
 }
+
+const drawnDiagrams = new Map<string, Drawing>();
+let drawings = 0;
 
 function nextDiagramId(key: string): string {
   drawings += 1;

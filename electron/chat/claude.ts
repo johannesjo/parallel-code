@@ -1263,8 +1263,9 @@ export class ClaudeChat implements AgentChat {
           if (note) this.upsert({ id: `${toolId}:note`, kind: 'user', text: note });
         }
       });
-      // Every item above changes through upsert, so a patch carries it; each tool
-      // call and its result used to send the whole conversation.
+      // Every item above changes through upsert, so a patch carries it: a long
+      // conversation would otherwise be resent for each tool call and result.
+      // A removal still sends the whole state.
       if (!superseded) {
         if (live) this.schedulePatch();
         return;
