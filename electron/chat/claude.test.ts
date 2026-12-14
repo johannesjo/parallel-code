@@ -840,13 +840,70 @@ describe('Claude chat adapter', () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(h.publish.mock.lastCall?.[0]).toMatchObject({
       patch: true,
-      items: [{ id: 'reply:0', kind: 'assistant', text: 'Hi' }],
+      // The reply's start accepts the prompt, which rides along instead of a whole state.
+      items: [
+        { id: input.uuid, kind: 'user', text: 'Fix tests' },
+        { id: 'reply:0', kind: 'assistant', text: 'Hi' },
+      ],
       itemIds: [input.uuid, 'reply:0'],
     });
     // The phone keeps receiving whole states.
     expect(observed[observed.length - 1]).toBe(h.chat.state);
     await h.emit({ type: 'result', subtype: 'success', is_error: false });
     expect(h.publish.mock.lastCall?.[0]).toBe(h.chat.state);
+  });
+
+  it('sends no whole conversation while a tool call streams, runs and returns', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    const sentBefore = h.publish.mock.calls.length;
+    const stream = (event: unknown) => h.emit({ type: 'stream_event', event });
+    await stream({ type: 'message_start', message: { id: 'reply' } });
+    await stream({ type: 'content_block_start', index: 0, content_block: { type: 'thinking' } });
+    for (const thinking of ['Look', 'ing at', ' the tests'])
+      await stream({
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'thinking_delta', thinking },
+      });
+    await stream({ type: 'content_block_stop', index: 0 });
+    await stream({ type: 'content_block_start', index: 1, content_block: { type: 'tool_use' } });
+    for (const partial_json of ['{"comm', 'and":"l', 's"}'])
+      await stream({
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'input_json_delta', partial_json },
+      });
+    await stream({ type: 'content_block_stop', index: 1 });
+    await h.emit({
+      type: 'assistant',
+      uuid: 'call',
+      message: {
+        id: 'reply',
+        content: [{ type: 'tool_use', id: 'tool', name: 'Bash', input: { command: 'ls' } }],
+      },
+    });
+    await stream({ type: 'message_delta', delta: { stop_reason: 'tool_use' } });
+    await stream({ type: 'message_stop' });
+    await h.emit({
+      type: 'user',
+      uuid: 'call-result',
+      message: { content: [{ type: 'tool_result', tool_use_id: 'tool', content: 'README.md' }] },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    const sent = h.publish.mock.calls.slice(sentBefore).map(([state]) => state);
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.filter((state) => state === h.chat.state)).toEqual([]);
+    expect(sent[sent.length - 1]).toMatchObject({
+      patch: true,
+      state: { status: 'working' },
+      items: [
+        { kind: 'user', text: 'Fix tests' },
+        { id: 'tool', text: 'README.md', activity: { status: 'completed' } },
+      ],
+    });
   });
 
   it('matches streamed text to a reply the CLI splits into one message per block', async () => {

@@ -966,16 +966,18 @@ export class ClaudeChat implements AgentChat {
   /**
    * Removes what the named messages produced: the CLI replaces a refused reply, or one
    * it dropped, together with its tool results. Unknown uuids are ignored, as the CLI
-   * names them again with every later message of the turn.
+   * names them again with every later message of the turn. True when any item went.
    */
-  private removeSuperseded(uuids: unknown): void {
-    if (!Array.isArray(uuids) || !uuids.length) return;
+  private removeSuperseded(uuids: unknown): boolean {
+    if (!Array.isArray(uuids) || !uuids.length) return false;
     // A user message's own item is keyed by its uuid, including the prompt this app sent.
     const removed = new Set(
       uuids.flatMap((uuid) => [string(uuid), ...(this.itemsByUuid.get(string(uuid)) ?? [])]),
     );
+    const count = this.state.items.length;
     this.state.items = this.state.items.filter((item) => !removed.has(item.id));
     for (const id of removed) this.streamed.delete(id);
+    return this.state.items.length < count;
   }
 
   /** Finished replies and command output only, never a call's arguments, which may cite someone
@@ -1108,9 +1110,14 @@ export class ClaudeChat implements AgentChat {
         this.schedulePatch();
         return;
       }
+      // Tool input, thinking and block bounds stream many times a second and show
+      // nothing; only a new turn or the prompt it accepted changes the view.
+      if (live && (event.type === 'message_start' || this.changedItems.size > 0))
+        this.schedulePatch();
+      return;
     } else if (message.type === 'assistant' || message.type === 'user') {
       if (message.type === 'assistant' || message.uuid === this.pendingSend?.id) this.acceptSend();
-      this.removeSuperseded(message.supersedes);
+      const superseded = this.removeSuperseded(message.supersedes);
       const body = record(message.message);
       const uuid = string(message.uuid);
       const id = string(body.id) || uuid;
@@ -1256,6 +1263,12 @@ export class ClaudeChat implements AgentChat {
           if (note) this.upsert({ id: `${toolId}:note`, kind: 'user', text: note });
         }
       });
+      // Every item above changes through upsert, so a patch carries it; each tool
+      // call and its result used to send the whole conversation.
+      if (!superseded) {
+        if (live) this.schedulePatch();
+        return;
+      }
     } else if (message.type === 'result') {
       // modelUsage is already cumulative across turns and includes subagents.
       // Summing result.usage would instead omit those calls and double-count replays.
