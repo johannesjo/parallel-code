@@ -5,6 +5,7 @@ import { readContextUsage } from '../shared/agent-chat-types.js';
 import { unifiedDiff, wholeFileDiff } from '../shared/chat-diffs.js';
 import { elicitationResult, readElicitation } from './codex-elicitation.js';
 import { markTurnTook } from '../shared/chat-turn-time.js';
+import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import type {
   ChatDiff,
   ChatItem,
@@ -188,12 +189,14 @@ export class CodexChat {
     }
   >();
   private publishTimer?: ReturnType<typeof setTimeout>;
-  private sendState: (state: AgentChatState) => void;
+  /** Items streamed into since the last state sent; a streaming tick sends only these. */
+  private changedItems = new Set<string>();
+  private sendState: (state: ChatStateMessage) => void;
   private observers = new Set<(state: AgentChatState) => void>();
 
   constructor(
     private proc: ChildProcessWithoutNullStreams,
-    publish: (state: AgentChatState) => void,
+    publish: (state: ChatStateMessage) => void,
   ) {
     this.sendState = publish;
     const lines = createInterface({ input: proc.stdout });
@@ -222,7 +225,7 @@ export class CodexChat {
     });
   }
 
-  subscribe(publish: (state: AgentChatState) => void): void {
+  subscribe(publish: (state: ChatStateMessage) => void): void {
     this.sendState = publish;
     this.publish();
   }
@@ -588,8 +591,21 @@ export class CodexChat {
   private publish(): void {
     if (this.publishTimer) clearTimeout(this.publishTimer);
     this.publishTimer = undefined;
+    this.changedItems.clear();
     this.sendState(this.state);
     for (const observer of this.observers) observer(this.state);
+  }
+
+  /** Coalesces streamed text; the renderer gets only the items that changed. */
+  private schedulePatch(id: string): void {
+    this.changedItems.add(id);
+    this.publishTimer ??= setTimeout(() => {
+      this.publishTimer = undefined;
+      const patch = chatStatePatch(this.state, this.changedItems);
+      this.changedItems.clear();
+      this.sendState(patch);
+      for (const observer of this.observers) observer(this.state);
+    }, 50);
   }
 
   /** `at` is when the turn the item belongs to started, which dates the user's message. */
@@ -726,7 +742,7 @@ export class CodexChat {
         this.state.items.push(item);
       }
       item.text += string(params.delta);
-      if (!this.publishTimer) this.publishTimer = setTimeout(() => this.publish(), 50);
+      this.schedulePatch(id);
       return;
     } else if (method === 'thread/tokenUsage/updated') {
       if (params.threadId !== this.state.threadId) return;
