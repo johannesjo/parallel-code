@@ -6,7 +6,7 @@ import type { PersistedTask } from './types';
 /**
  * Saved task fields the snapshot need not list: fixed when the task is made,
  * which adds its id to the snapshot; following its agent ids; watched by
- * typedTextSnapshot; or read from older saves and never written.
+ * typedTextSnapshot or activeTaskSnapshot; or read from older saves and never written.
  */
 type TaskFieldsWatchedElsewhere =
   | 'id'
@@ -16,6 +16,7 @@ type TaskFieldsWatchedElsewhere =
   | 'agentDefs'
   | 'notes'
   | 'promptDraft'
+  | 'lastVisit'
   | 'canvasPath'
   | 'confidence';
 
@@ -178,7 +179,6 @@ export function structuralSnapshot(): string {
           evidence: t.evidence,
           cards: t.cards,
           agentPlan: t.agentPlan,
-          lastVisit: t.lastVisit,
           finishItems: t.finishItems,
           finishRequest: t.finishRequest,
           taskSuggestions: t.taskSuggestions,
@@ -250,9 +250,13 @@ function typedTextSnapshot(): string {
 }
 
 /** Tracked apart from the structural snapshot so switching tasks (Alt+Arrow
- *  can switch many times a second) doesn't re-serialize every task. */
+ *  can switch many times a second) doesn't re-serialize every task. A switch
+ *  also stamps the visits of the tasks it leaves and opens. */
 function activeTaskSnapshot(): string {
-  return JSON.stringify(store.activeTaskId);
+  return JSON.stringify([
+    store.activeTaskId,
+    persistedTaskIds().map((id) => [id, store.tasks[id].lastVisit]),
+  ]);
 }
 
 /** Divider drags write a size on every mousemove; tracked apart from the
