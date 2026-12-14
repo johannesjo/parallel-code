@@ -1318,17 +1318,23 @@
 .chat-image-open > img {
   display: block;
 }
-/* Capped while streaming too, before the opener wraps it, so its size holds.
-   Sent images keep their thumbnail cap from .chat-image. */
 .chat-markdown img {
   max-width: 100%;
   height: auto;
 }
+/* Reply images share the sent-image thumbnail; a click opens them full size.
+   Capped while streaming too, before the opener wraps it, so its size holds.
+   Side questions and thinking have no opener, so they keep full width. */
+.chat-answer .chat-markdown img,
 .chat-image {
-  max-width: min(240px, 100%);
+  /* A % width would not shrink the opener button, which sizes to fit; cqw does. */
+  max-width: min(240px, 85cqw);
   max-height: 180px;
+  height: auto;
   object-fit: contain;
   border-radius: var(--radius-md);
+}
+.chat-image {
   margin: 6px;
 }
 .chat-mention-status {
