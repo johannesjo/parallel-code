@@ -54,4 +54,6 @@ export function forgetWorkingHolds(): void {
   for (const timer of holds.values()) clearTimeout(timer);
   holds.clear();
   working.clear();
+  // The sidebar outlives the board and may still show a hold this just dropped.
+  setExpired((n) => n + 1);
 }

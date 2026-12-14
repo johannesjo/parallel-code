@@ -10,12 +10,23 @@ import { TaskBoard } from './TaskBoard';
 import { forgetWorkingHolds } from './task-board-hold';
 import { navigateBoardTask } from './task-board-keys';
 
-const { openDocumentWorkspace, closeDocumentWorkspace } = vi.hoisted(() => ({
+const { openDocumentWorkspace, closeDocumentWorkspace, docs } = vi.hoisted(() => ({
   openDocumentWorkspace: vi.fn(),
   closeDocumentWorkspace: vi.fn(),
+  docs: {
+    projectId: null as string | null,
+    runOrder: [] as string[],
+    runs: {} as Record<string, { status: string }>,
+    reviewable: [] as unknown[],
+  },
 }));
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => ({})) }));
-vi.mock('../documents/store', () => ({ openDocumentWorkspace, closeDocumentWorkspace }));
+vi.mock('../documents/store', () => ({
+  openDocumentWorkspace,
+  closeDocumentWorkspace,
+  documentStore: docs,
+  reviewableRuns: () => docs.reviewable,
+}));
 
 function docProject(id: string, name: string): Project {
   return {
@@ -44,6 +55,8 @@ const docCard = (name: string) =>
   );
 
 const docMeta = (name: string) => docCard(name)?.querySelector('.task-board-meta')?.textContent;
+const docGlyph = (name: string, cls: string) =>
+  docCard(name)?.querySelector(`.task-board-glyph .${cls}`) ?? null;
 
 /** The document workspace's hidden agent task, with one running agent. */
 function docAgentTask(projectId: string, agentId: string): Task {
@@ -109,6 +122,7 @@ afterEach(() => {
   setStore('documentWorkspacesEnabled', false);
   setStore('agents', reconcile({}));
   forgetWorkingHolds();
+  Object.assign(docs, { projectId: null, runOrder: [], runs: {}, reviewable: [] });
 });
 
 it('turns the terminals lane into Terminals & docs while a document is open', () => {
@@ -221,4 +235,59 @@ it('shows Needs input while the document agent waits for an answer', () => {
   });
   expect(docMeta('Sync spec')).toBe('Needs input');
   clearAgentHookStatus('agent-doc');
+});
+
+it('spins while the document agent works', () => {
+  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'running' });
+  expect(docGlyph('Sync spec', 'status-glyph-spinner')).toBeNull();
+  markAgentBusy('agent-doc');
+  expect(docGlyph('Sync spec', 'status-glyph-spinner')).not.toBeNull();
+  clearAgentActivity('agent-doc');
+});
+
+it('shows Working with a spinner while a Rewrite runs, without the agent', () => {
+  Object.assign(docs, {
+    projectId: 'spec',
+    runOrder: ['run-1'],
+    runs: { 'run-1': { status: 'running' } },
+  });
+  setStore('activeDocumentProjectId', null);
+  setStore('activeDocumentProjectId', 'spec');
+  expect(docMeta('Sync spec')).toBe('Working');
+  expect(docGlyph('Sync spec', 'status-glyph-spinner')).not.toBeNull();
+});
+
+it('shows Ready for review with a checkmark while proposals wait', () => {
+  Object.assign(docs, { projectId: 'spec', reviewable: [{ id: 'run-1' }] });
+  setStore('activeDocumentProjectId', null);
+  setStore('activeDocumentProjectId', 'spec');
+  expect(docMeta('Sync spec')).toBe('Ready for review');
+  expect(docGlyph('Sync spec', 'status-glyph-ready')).not.toBeNull();
+  expect(docGlyph('Sync spec', 'status-glyph')?.getAttribute('aria-label')).toBe(
+    'Ready for review',
+  );
+});
+
+it('ignores the runs of another document', () => {
+  Object.assign(docs, { projectId: 'adr', reviewable: [{ id: 'run-1' }] });
+  setStore('activeDocumentProjectId', null);
+  setStore('activeDocumentProjectId', 'spec');
+  expect(docMeta('Sync spec')).toBe('Document');
+});
+
+it('does not flash Working once proposals are decided after the agent worked', () => {
+  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'running' });
+  markAgentBusy('agent-doc');
+  expect(docMeta('Sync spec')).toBe('Working');
+  Object.assign(docs, { projectId: 'spec', reviewable: [{ id: 'run-1' }] });
+  clearAgentActivity('agent-doc');
+  setStore('activeDocumentProjectId', null);
+  setStore('activeDocumentProjectId', 'spec');
+  expect(docMeta('Sync spec')).toBe('Ready for review');
+  docs.reviewable = [];
+  setStore('activeDocumentProjectId', null);
+  setStore('activeDocumentProjectId', 'spec');
+  expect(docMeta('Sync spec')).toBe('Idle');
 });

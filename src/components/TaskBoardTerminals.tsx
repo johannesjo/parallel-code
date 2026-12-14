@@ -1,17 +1,19 @@
 import { For, Show } from 'solid-js';
 import { closeDocumentWorkspace, openDocumentWorkspace } from '../documents/store';
+import { docWorkLabel } from '../documents/doc-status';
 import { documentAgentTaskId } from '../documents/task-id';
 import { store } from '../store/core';
 import { setActiveTask } from '../store/navigation';
 import { isDocumentProject, isProjectMissing } from '../store/projects';
-import { getTaskAttentionState, isAgentIdle } from '../store/taskStatus';
+import { isAgentIdle } from '../store/taskStatus';
 import { closeTerminal } from '../store/terminals';
 import type { Project, Terminal } from '../store/types';
 import { BoardLane } from './board/BoardLane';
 import { createCardMenu } from './board/card-menu';
 import { openBesideBoard } from './board/TaskStatus';
 import type { MoreMenuItem } from './chat/MoreMenu';
-import { CloseIcon, DocumentIcon, MinusIcon, TerminalIcon } from './icons';
+import { DocStatusGlyph, heldDocState } from './DocStatusGlyph';
+import { CloseIcon, MinusIcon, TerminalIcon } from './icons';
 import { holdWorking } from './task-board-hold';
 
 /** Open standalone terminals in sidebar order, matching the board search. */
@@ -107,25 +109,11 @@ function openDocBeside(projectId: string, otherSide = false): void {
   );
 }
 
-/**
- * What the document's agent is doing, or "Document" while none runs. Only the
- * states a document agent can reach: it has no branch to review or PR to wait on.
- */
-function docAgentLabel(taskId: string): string {
-  const agentIds = store.tasks[taskId]?.agentIds ?? [];
-  if (!agentIds.some((id) => store.agents[id]?.status === 'running')) return 'Document';
-  const attention = getTaskAttentionState(taskId);
-  if (attention === 'needs_input') return 'Needs input';
-  if (attention === 'error') return 'Failed';
-  // Held over short pauses between tool calls, as a task card's Working is.
-  const state = attention === 'active' ? 'active' : 'idle';
-  return holdWorking(taskId, state) === 'active' ? 'Working' : 'Idle';
-}
-
 /** The open document workspace's card: its name; Minimize takes it off the board. */
 function DocBoardCard(props: { project: Project }) {
   const taskId = () => documentAgentTaskId(props.project.id);
   const shown = () => store.boardPeek && store.activeTaskId === taskId();
+  const state = () => heldDocState(props.project.id);
   const menu = createCardMenu({
     label: () => `Document ${props.project.name}`,
     items: () => [
@@ -154,11 +142,11 @@ function DocBoardCard(props: { project: Project }) {
         onClick={() => openDocBeside(props.project.id)}
       >
         <span class="task-board-glyph" aria-hidden="true">
-          <DocumentIcon size={12} />
+          <DocStatusGlyph state={state()} />
         </span>
         <span class="task-board-name">{props.project.name}</span>
       </button>
-      <p class="task-board-meta">{docAgentLabel(taskId())}</p>
+      <p class="task-board-meta">{docWorkLabel(state())}</p>
       <menu.Menu />
     </li>
   );

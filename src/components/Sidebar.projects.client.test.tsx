@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
+import { reconcile } from 'solid-js/store';
 import { setStore, store } from '../store/core';
+import { clearAgentActivity, markAgentBusy } from '../store/taskStatus';
+import { forgetWorkingHolds, WORKING_HOLD_MS } from './task-board-hold';
 import { libraryView } from '../store/library-page';
 import { Sidebar } from './Sidebar';
 
@@ -46,6 +49,10 @@ afterEach(() => {
   document.body.replaceChildren();
   setStore('libraryProjectId', null);
   setStore('missingProjectIds', {});
+  setStore('tasks', reconcile({}));
+  setStore('agents', reconcile({}));
+  forgetWorkingHolds();
+  vi.useRealTimers();
 });
 
 it("opens a code project's page on its threads on click", () => {
@@ -75,4 +82,58 @@ it("keeps a code project's full menu on right-click", () => {
   expect(menu).toContain('Settings');
   expect(menu).toContain('Remove project');
   expect(store.libraryProjectId).toBeNull();
+});
+
+it("spins on a document's row while its agent works, held over a short pause", () => {
+  vi.useFakeTimers();
+  setStore('tasks', 'doc-agent-notes', {
+    id: 'doc-agent-notes',
+    name: 'Document agent',
+    projectId: 'notes',
+    branchName: '',
+    worktreePath: '/notes',
+    agentIds: ['agent-doc'],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+    gitIsolation: 'direct',
+  });
+  setStore('agents', 'agent-doc', {
+    id: 'agent-doc',
+    taskId: 'doc-agent-notes',
+    status: 'running',
+  });
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).toBeNull();
+  markAgentBusy('agent-doc');
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).not.toBeNull();
+  expect(row('notes')?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Working');
+  clearAgentActivity('agent-doc');
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).not.toBeNull();
+  vi.advanceTimersByTime(WORKING_HOLD_MS);
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).toBeNull();
+});
+
+it("stops a document's held spinner when the board forgets its holds", () => {
+  setStore('tasks', 'doc-agent-notes', {
+    id: 'doc-agent-notes',
+    name: 'Document agent',
+    projectId: 'notes',
+    branchName: '',
+    worktreePath: '/notes',
+    agentIds: ['agent-doc'],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+    gitIsolation: 'direct',
+  });
+  setStore('agents', 'agent-doc', {
+    id: 'agent-doc',
+    taskId: 'doc-agent-notes',
+    status: 'running',
+  });
+  markAgentBusy('agent-doc');
+  clearAgentActivity('agent-doc');
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).not.toBeNull();
+  forgetWorkingHolds();
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).toBeNull();
 });

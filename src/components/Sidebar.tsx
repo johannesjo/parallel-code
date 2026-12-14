@@ -3,14 +3,7 @@ import { TaskProjectFilter } from './TaskProjectFilter';
 import { createProjectFilterTransition } from '../lib/projectFilterTransition';
 import { createSignal, createEffect, createMemo, onMount, onCleanup, For, Show } from 'solid-js';
 import type { JSX } from 'solid-js';
-import {
-  BotIcon,
-  ChevronDownAltIcon,
-  ClockIcon,
-  DocumentIcon,
-  FolderIcon,
-  PlusLargeIcon,
-} from './icons';
+import { BotIcon, ChevronDownAltIcon, ClockIcon, FolderIcon, PlusLargeIcon } from './icons';
 import { createTaskContextMenu } from './task-context-menu';
 import { errMessage } from '../lib/log';
 import {
@@ -58,6 +51,7 @@ import { SidebarFooter } from './SidebarFooter';
 import { ArchivedChildrenGroup } from './ArchivedChildrenGroup';
 import { IconButton } from './IconButton';
 import { StatusDot, getDotTooltip } from './StatusDot';
+import { DocStatusGlyph, heldDocState } from './DocStatusGlyph';
 import { ProjectSwatch } from './ProjectSwatch';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
@@ -769,13 +763,17 @@ export function Sidebar() {
                       }}
                     >
                       <Show
-                        when={isDocumentProject(project) && !project.icon}
+                        when={
+                          isDocumentProject(project) &&
+                          // A custom icon gives way while the document works or waits on you.
+                          (!project.icon || !['none', 'idle'].includes(heldDocState(project.id)))
+                        }
                         fallback={
                           <ProjectSwatch color={project.color} icon={project.icon} size={8} />
                         }
                       >
                         <span style={{ color: project.color, display: 'flex', 'flex-shrink': '0' }}>
-                          <DocumentIcon size={12} />
+                          <DocStatusGlyph state={heldDocState(project.id)} />
                         </span>
                       </Show>
                       <span
