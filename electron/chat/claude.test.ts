@@ -1796,6 +1796,111 @@ describe('Claude chat adapter', () => {
     ]);
   });
 
+  it('hides a compaction summary even when the transcript cannot be read', async () => {
+    const h = harness(
+      [
+        {
+          type: 'user',
+          uuid: 'summary',
+          session_id: 'saved',
+          parent_tool_use_id: null,
+          parent_agent_id: null,
+          isCompactSummary: true,
+          message: { role: 'user', content: 'This session is being continued…' },
+        } as SessionMessage,
+        {
+          type: 'assistant',
+          uuid: 'later',
+          session_id: 'saved',
+          parent_tool_use_id: null,
+          parent_agent_id: null,
+          message: { id: 'later-message', content: [{ type: 'text', text: 'Later answer' }] },
+        },
+      ],
+      'saved',
+    );
+    await h.chat.start();
+    expect(h.chat.state.items.map((item) => item.text)).toEqual(['Later answer']);
+  });
+
+  it('restores the conversation from before a compaction as the SDK would show it', async () => {
+    const session = '7a1c2e3d-4b5f-4a6b-8c7d-9e0f1a2b3c4d';
+    const dir = join(settingsDir, 'config', 'projects', claudeProjectSlug('/worktree'));
+    mkdirSync(dir, { recursive: true });
+    const message = (type: 'user' | 'assistant', uuid: string, text: string) =>
+      type === 'user'
+        ? { role: 'user', content: text }
+        : { id: `${uuid}-message`, content: [{ type: 'text', text }] };
+    const entry = (
+      type: 'user' | 'assistant',
+      uuid: string,
+      parentUuid: string | null,
+      text: string,
+    ) => ({
+      type,
+      uuid,
+      parentUuid,
+      sessionId: session,
+      message: message(type, uuid, text),
+    });
+    // The CLI ends the chain at a compaction: the boundary starts a new one and
+    // only points back through logicalParentUuid. The SDK replays the summary,
+    // then the answer the compaction kept, which stays where it was written.
+    writeFileSync(
+      join(dir, `${session}.jsonl`),
+      [
+        entry('user', 'u1', null, 'First question'),
+        { ...entry('user', 'skill', 'u1', 'Base directory for this skill…'), isMeta: true },
+        { ...entry('user', 'peer', 'skill', 'Peer note'), isMeta: true, origin: { kind: 'peer' } },
+        entry('assistant', 'a1', 'peer', 'First answer'),
+        {
+          type: 'system',
+          subtype: 'compact_boundary',
+          uuid: 'b1',
+          parentUuid: null,
+          logicalParentUuid: 'a1',
+        },
+        {
+          ...entry('user', 'summary', 'b1', 'This session is being continued…'),
+          isCompactSummary: true,
+        },
+        entry('user', 'u2', 'a1', 'Second question'),
+        entry('assistant', 'a2', 'u2', 'Second answer'),
+      ]
+        .map((line) => JSON.stringify(line))
+        .join('\n'),
+    );
+    const replayed = (type: 'user' | 'assistant', uuid: string, text: string) => ({
+      type,
+      uuid,
+      session_id: session,
+      parent_tool_use_id: null,
+      parent_agent_id: null,
+      message: message(type, uuid, text),
+    });
+    // What the SDK hands back: only the chain since the boundary.
+    const h = harness(
+      [
+        {
+          ...replayed('user', 'summary', 'This session is being continued…'),
+          isCompactSummary: true,
+        } as SessionMessage,
+        replayed('assistant', 'a1', 'First answer'),
+        replayed('user', 'u2', 'Second question'),
+        replayed('assistant', 'a2', 'Second answer'),
+      ],
+      session,
+    );
+    await h.chat.start();
+    expect(h.chat.state.items.map((item) => item.text)).toEqual([
+      'First question',
+      'Peer note',
+      'First answer',
+      'Second question',
+      'Second answer',
+    ]);
+  });
+
   it('publishes a restored history once rather than once per message', async () => {
     const history = Array.from({ length: 50 }, (_, i) => ({
       type: 'assistant' as const,

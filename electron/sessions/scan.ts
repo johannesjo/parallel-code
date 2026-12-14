@@ -14,7 +14,6 @@ import { isSessionId } from '../shared/session-record.js';
 import {
   claudeProjectSlug,
   codexTitleFrom,
-  parseClaudeEntryTimes,
   parseClaudeTranscript,
   parseCodexTranscript,
   type SessionRecord,
@@ -274,25 +273,26 @@ export async function listSessionsForCwd(
 }
 
 /**
- * When each entry of a Claude session was written, by entry uuid: the SDK's history
- * reader leaves these times out. Empty when the transcript cannot be read, since
- * times are a nicety and never a reason for a resume to fail.
+ * The raw entries of a Claude session's transcript, for what the SDK's history
+ * reader leaves out: when each entry was written, and the conversation before a
+ * compaction. Empty when the transcript cannot be read, since both are niceties
+ * and never a reason for a resume to fail.
  */
-export async function readClaudeEntryTimes(
+export async function readClaudeEntries(
   sessionId: string,
   cwd: string,
   options: SessionScanOptions = {},
-): Promise<Map<string, number>> {
-  if (!isSessionId(sessionId)) return new Map();
+): Promise<unknown[]> {
+  if (!isSessionId(sessionId)) return [];
   // shortcut: reads the whole transcript again after the SDK has; stream it if
   // resuming very long sessions gets slow.
   for (const slug of new Set([...(await cwdForms(cwd))].map(claudeProjectSlug))) {
     const file = path.join(claudeRootDir(options), slug, `${sessionId}.jsonl`);
     // A missing file means the session lives under the other form of the path.
     const text = await fs.readFile(file, 'utf8').catch(() => undefined);
-    if (text !== undefined) return parseClaudeEntryTimes(parseLines([text]));
+    if (text !== undefined) return parseLines([text]);
   }
-  return new Map();
+  return [];
 }
 
 /** Drop memoised records. Exported for tests, which reuse paths across cases. */

@@ -43,7 +43,9 @@ import { isServerCommand } from '../agent-hooks/server-command.js';
 import { lastPrintedPrUrl } from '../shared/printed-pr-url.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import { markHistoryTurns, markTurnTook } from '../shared/chat-turn-time.js';
-import { readClaudeEntryTimes } from '../sessions/scan.js';
+import { readClaudeEntries } from '../sessions/scan.js';
+import { parseClaudeEntryTimes } from '../sessions/transcripts.js';
+import { withCompactedHistory } from './claude-history.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 import { sdkExtraArgs, skippedFlagsNote } from './extra-args.js';
 import {
@@ -272,10 +274,12 @@ export class ClaudeChat implements AgentChat {
       !!this.opts.threadId && !!(await sdk.getSessionInfo(sessionId, { dir: this.opts.cwd }));
     if (this.isClosed()) throw new Error('Claude chat stopped while connecting.');
     if (resume) {
-      const [history, times] = await Promise.all([
+      const [replayed, entries] = await Promise.all([
         sdk.getSessionMessages(sessionId, { dir: this.opts.cwd }),
-        readClaudeEntryTimes(sessionId, this.opts.cwd),
+        readClaudeEntries(sessionId, this.opts.cwd),
       ]);
+      const history = withCompactedHistory(entries, replayed);
+      const times = parseClaudeEntryTimes(entries);
       try {
         // Each publish sends the whole state; one per replayed message made resume O(n²).
         for (const message of history) {
