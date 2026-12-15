@@ -1,4 +1,5 @@
 import { Show, createMemo } from 'solid-js';
+import { getProject } from '../store/projects';
 import { activeDocumentPath, openDocumentCompare, runsAwaitingReview } from './store';
 import { isDocumentAgentWaiting } from './agent-task';
 import { setRailTab } from './workspace-ui';
@@ -15,7 +16,9 @@ export function AttentionLine(props: { projectId: string }) {
   );
   const proposals = () =>
     runs().reduce((n, run) => n + run.candidates.filter((c) => c.commitSha).length, 0);
-  const asking = () => isDocumentAgentWaiting(props.projectId);
+  // An open side panel flags the question on its Agent tab already.
+  const panelOpen = () => getProject(props.projectId)?.documentPanelCollapsed === false;
+  const asking = () => isDocumentAgentWaiting(props.projectId) && !panelOpen();
   return (
     <Show when={runs().length > 0 || asking()}>
       <div class="docws-attention" role="region" aria-label="Waiting for you">
