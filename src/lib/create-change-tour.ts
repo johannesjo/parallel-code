@@ -158,7 +158,11 @@ export function createChangeTour() {
     setStops([]);
     let prompts: string[];
     try {
-      prompts = buildChangeTourPrompts(input.taskName, input.rawDiff, input.instructions);
+      prompts = buildChangeTourPrompts(input.taskName, input.rawDiff, {
+        instructions: input.instructions,
+        // Narration costs output, so only a reader who turned voice tours on pays for it.
+        narrated: store.voiceToursEnabled,
+      });
     } catch (error) {
       setError(errMessage(error));
       return;

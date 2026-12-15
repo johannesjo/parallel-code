@@ -15,7 +15,8 @@ Taken with the user (2026-12-03):
 - **English only.**
 - **Document and plan tours first**: the tour on the page in a document workspace
   (`src/documents/tour/DocTourLayer.tsx`) and in a task (`src/documents/tour/TaskTourDialog.tsx`).
-  Card tours (agent, file, change) come later.
+  Card tours (agent, file, change) followed with Play, P and auto-advance; the change and file
+  tours also ask the model for a spoken script. Asking out loud in card tours comes later.
 - **Hold to talk**: hold a key or the mic button. No hands-free listening.
 
 Taken while planning (each easy to change):
@@ -256,7 +257,7 @@ Plus 3 minor: an upstream link moving (the download fails safely), slow computer
 
 ## 6. Out of scope
 
-Card tours (agent, file, change), hands-free listening or talking over the guide, other
+Asking out loud in card tours (agent, file, change), hands-free listening or talking over the guide, other
 languages, cloud voices, a voice picker, word-by-word highlighting, the phone UI.
 
 ## 7. Spike results

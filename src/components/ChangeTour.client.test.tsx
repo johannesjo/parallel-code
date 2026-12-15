@@ -10,6 +10,7 @@ import { createChangeTour } from '../lib/create-change-tour';
 import { diffFingerprint } from '../lib/diff-excerpt';
 import { info as logInfo } from '../lib/log';
 import { setAskCodeModel, setAskCodeProvider, store } from '../store/store';
+import * as storeModule from '../store/store';
 import { setStore as setCoreStore } from '../store/core';
 import {
   CHANGE_TOUR_TIMEOUT_MS,
@@ -39,11 +40,14 @@ vi.mock('../store/store', async () => {
     askCodeProvider: 'minimax',
     askCodeModel: 'sonnet',
     agentEnvFiles: {},
+    voiceToursEnabled: false,
+    voiceSpeed: 1,
   });
   return {
     store,
     setAskCodeProvider: (provider: string) => setStore('askCodeProvider', provider),
     setAskCodeModel: (model: string) => setStore('askCodeModel', model),
+    setVoiceToursEnabled: (enabled: boolean) => setStore('voiceToursEnabled', enabled),
   };
 });
 vi.mock('../lib/log', async (importOriginal) => ({
@@ -681,5 +685,88 @@ describe('guided tour', () => {
     expect(String(asks[1][1]?.prompt)).toContain('+new');
     complete(1);
     expect(progressText(host)).toContain('1 / 2');
+  });
+});
+
+describe('narration', () => {
+  // Added by the store mock above; the real store sets the flag through Settings.
+  const setVoiceToursEnabled = (
+    storeModule as unknown as { setVoiceToursEnabled: (on: boolean) => void }
+  ).setVoiceToursEnabled;
+  const spoken = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([channel]) => channel === IPC.VoiceSpeak)
+      .map(([, args]) => (args as { text: string }).text);
+  function voiceReady() {
+    vi.mocked(invoke).mockImplementation(((channel: string) =>
+      Promise.resolve(
+        {
+          [IPC.VoiceStatus]: { state: 'ready', downloadedBytes: 0, totalBytes: 115_000_000 },
+          [IPC.VoiceSpeak]: { samples: new Float32Array(), sampleRate: 22_050 },
+        }[channel],
+      )) as typeof invoke);
+    disposers.push(() => {
+      setVoiceToursEnabled(false);
+      vi.mocked(invoke).mockImplementation((() => Promise.resolve()) as typeof invoke);
+    });
+  }
+
+  it('offers no Play and asks for no spoken script while voice tours are off', async () => {
+    const { host } = openTour();
+    await flush();
+    expect(() => buttonByText(host, 'Play narration')).toThrow();
+    const asks = vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.AskAboutCode);
+    expect(String(asks[0][1]?.prompt)).not.toContain('"say"');
+  });
+
+  it('asks for a spoken script, reads each stop aloud and moves on to the next', async () => {
+    setVoiceToursEnabled(true);
+    voiceReady();
+    const { host } = openTour();
+    await flush();
+    const asks = vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.AskAboutCode);
+    expect(String(asks[0][1]?.prompt)).toContain('"say"');
+
+    buttonByText(host, 'Play narration').click();
+    await vi.waitFor(() =>
+      expect(spoken()).toEqual(['Changed behavior.', 'The returned value changes.']),
+    );
+    expect(buttonByText(host, 'Pause narration')).toBeTruthy();
+    await vi.waitFor(() => expect(progressText(host)).toContain('2 / 2'), { timeout: 3_000 });
+    await vi.waitFor(() => expect(spoken()).toContain('Tests.'));
+  });
+
+  it('plays and pauses with P while the tour has focus', async () => {
+    setVoiceToursEnabled(true);
+    voiceReady();
+    const { host } = openTour();
+    await flush();
+    const press = () =>
+      buttonByText(host, 'Next').dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'p', bubbles: true }),
+      );
+    press();
+    await vi.waitFor(() => expect(buttonByText(host, 'Pause narration')).toBeTruthy());
+    press();
+    expect(buttonByText(host, 'Play narration')).toBeTruthy();
+  });
+
+  it('offers the one-time download when the voice is missing', async () => {
+    setVoiceToursEnabled(true);
+    voiceReady();
+    vi.mocked(invoke).mockImplementation(((channel: string) =>
+      Promise.resolve(
+        channel === IPC.VoiceStatus
+          ? { state: 'missing', downloadedBytes: 0, totalBytes: 114_000_000 }
+          : undefined,
+      )) as typeof invoke);
+    const { host } = openTour();
+    await flush();
+    buttonByText(host, 'Play narration').click();
+    await vi.waitFor(() =>
+      expect(host.textContent).toContain('Voice needs a one-time download (114 MB).'),
+    );
+    expect(spoken()).toEqual([]);
   });
 });
