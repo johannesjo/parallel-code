@@ -1122,10 +1122,12 @@ export function DocumentWorkspacePanel() {
           <Show when={documentStore.view === 'history'}>
             <div class="docws-main" style={{ overflow: 'hidden' }}>
               <div class="docws-history-actions">
-                <span class="docws-head-chip" title="Checked-out branch and head commit">
+                <span
+                  class="docws-head-chip"
+                  title={`Current branch; latest version ${snapshot()?.headSha?.slice(0, 7) ?? 'none'}`}
+                >
                   <GitGraphIcon size={12} />
-                  {snapshot()?.branch ?? 'detached'} ·{' '}
-                  {snapshot()?.headSha?.slice(0, 7) ?? 'no commits'}
+                  {snapshot()?.headSha ? (snapshot()?.branch ?? 'detached') : 'No versions yet'}
                 </span>
                 {/* Reserved when clean so the buttons do not shift. */}
                 <span style={{ visibility: snapshot()?.dirty ? 'visible' : 'hidden' }}>

@@ -65,6 +65,11 @@ function EntryDetail(props: {
   // Reading a resource that failed throws; the error line below reports it.
   const rendered = createRenderedBlocks(() => (content.error ? null : (content() ?? null)));
   const trailerEntries = () => Object.entries(props.entry.trailers);
+  const when = () =>
+    new Date(props.entry.timestamp * 1000).toLocaleString(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
 
   async function revert() {
     const ok = await confirm(revertQuestion(props.entry.subject, fileList()), {
@@ -100,14 +105,8 @@ function EntryDetail(props: {
           </span>
         </div>
         <div class="docws-history-meta">
-          <span>{props.entry.shortSha}</span>
-          <span>{props.entry.author}</span>
-          <span>
-            {new Date(props.entry.timestamp * 1000).toLocaleString(undefined, {
-              dateStyle: 'medium',
-              timeStyle: 'short',
-            })}
-          </span>
+          <span title={`Commit ${props.entry.shortSha}`}>{props.entry.author}</span>
+          <span>{when()}</span>
           <span class="docws-badge">
             {props.entry.manual ? 'manual' : props.entry.trailers.Agent}
           </span>
@@ -132,7 +131,7 @@ function EntryDetail(props: {
             <span>
               {fileList().length === 1
                 ? 'Changed 1 file'
-                : `Changed ${fileList().length} files; Undo reverses all of them`}
+                : `Changed ${fileList().length} files. Undoing this change reverts all of them.`}
             </span>
             <span class="docws-tabs" role="tablist" aria-label="Changed files">
               <For each={fileList()}>
@@ -173,7 +172,7 @@ function EntryDetail(props: {
       </div>
       <Show when={mode() === 'version'}>
         <div class="docws-older-banner">
-          Older version at {props.entry.shortSha}. The current document is on the Document tab.
+          Older version from {when()}. The current document is on the Document tab.
         </div>
       </Show>
       <div class="docws-column-body">

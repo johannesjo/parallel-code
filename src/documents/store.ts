@@ -1322,7 +1322,7 @@ export async function revertDocumentCommit(sha: string): Promise<boolean> {
   if (!(await flushMarkdownEditor()) || !stillOpen(project.id)) return false;
   try {
     await invoke(IPC.RevertDocumentCommit, { projectRoot: project.path, sha });
-    showNotification('Reverted');
+    showNotification('Change undone and saved as a new version');
     void refreshDocumentSnapshot();
     return true;
   } catch (err) {
