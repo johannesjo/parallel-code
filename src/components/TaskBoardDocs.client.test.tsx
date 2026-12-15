@@ -1,6 +1,9 @@
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { IPC } from '../../electron/ipc/channels';
+import { parsePromptMenu } from '../../electron/shared/prompt-menu';
+import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
 import { applyAgentHookEvent, clearAgentHookStatus } from '../store/agentHookStatus';
 import { clearAgentActivity, markAgentBusy } from '../store/taskStatus';
@@ -234,6 +237,62 @@ it('shows Needs input while the document agent waits for an answer', () => {
     event: 'Notification',
   });
   expect(docMeta('Sync spec')).toBe('Needs input');
+  clearAgentHookStatus('agent-doc');
+});
+
+/** The document agent asks, as its hook reports it. */
+function docAgentAsks(): void {
+  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'running' });
+  applyAgentHookEvent({
+    agentId: 'agent-doc',
+    taskId: 'doc-agent-spec',
+    at: Date.now(),
+    state: 'waiting',
+    event: 'Notification',
+  });
+}
+
+const docAnswers = (name: string) =>
+  [...(docCard(name)?.querySelectorAll<HTMLButtonElement>('[data-answer]') ?? [])].map((b) =>
+    b.textContent?.trim(),
+  );
+
+it("answers the document agent's question from its card", async () => {
+  const menu = parsePromptMenu(
+    [' Edit file', '', ' Do you want to make this edit to spec.md?', ' ❯ 1. Yes', '   2. No'].join(
+      '\n',
+    ),
+  );
+  vi.mocked(invoke).mockImplementation(async (channel) => {
+    if (channel === IPC.PeekAgentPrompt) return structuredClone({ menu, tail: [] });
+    if (channel === IPC.AnswerAgentPrompt) return true;
+    return {};
+  });
+  docAgentAsks();
+  await vi.waitFor(() => expect(docAnswers('Sync spec')).toEqual(['1Yes', '2No']));
+  expect(docCard('Sync spec')?.querySelector('.task-board-activity.question')?.textContent).toBe(
+    'Edit file\nDo you want to make this edit to spec.md?',
+  );
+  // A number key on the focused card presses that answer, as on a task card.
+  const title = docCard('Sync spec')?.querySelector<HTMLButtonElement>('.task-board-title');
+  title?.focus();
+  title?.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
+  expect(
+    vi.mocked(invoke).mock.calls.find(([channel]) => channel === IPC.AnswerAgentPrompt)?.[1],
+  ).toMatchObject({ taskId: 'doc-agent-spec', agentId: 'agent-doc', n: 1 });
+  clearAgentHookStatus('agent-doc');
+  vi.mocked(invoke).mockImplementation(async () => ({}));
+});
+
+it('offers Answer, opening the document, while no choices can be read', async () => {
+  docAgentAsks();
+  await vi.waitFor(() =>
+    expect(vi.mocked(invoke).mock.calls.some(([c]) => c === IPC.PeekAgentPrompt)).toBe(true),
+  );
+  expect(docAnswers('Sync spec')).toEqual([]);
+  docCard('Sync spec')?.querySelector<HTMLButtonElement>('.task-board-act')?.click();
+  expect(openDocumentWorkspace).toHaveBeenCalledWith('spec', { fullPage: false });
   clearAgentHookStatus('agent-doc');
 });
 

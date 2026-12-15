@@ -9,11 +9,13 @@ import { isAgentIdle } from '../store/taskStatus';
 import { closeTerminal } from '../store/terminals';
 import type { Project, Terminal } from '../store/types';
 import { BoardLane } from './board/BoardLane';
+import { CardAnswers, createCardQuestion, pressAnswerKey, questionText } from './board/CardAnswers';
 import { createCardMenu } from './board/card-menu';
-import { openBesideBoard } from './board/TaskStatus';
+import { AskRow, TaskLine, openBesideBoard } from './board/TaskStatus';
 import type { MoreMenuItem } from './chat/MoreMenu';
 import { DocStatusGlyph, heldDocState } from './DocStatusGlyph';
 import { CloseIcon, MinusIcon, TerminalIcon } from './icons';
+import { openPromptPeek } from './PromptPeek';
 import { holdWorking } from './task-board-hold';
 
 /** Open standalone terminals in sidebar order, matching the board search. */
@@ -109,11 +111,17 @@ function openDocBeside(projectId: string, otherSide = false): void {
   );
 }
 
-/** The open document workspace's card: its name; Minimize takes it off the board. */
+/**
+ * The open document workspace's card: its name and state, and the agent's
+ * question with its choices while it asks; Minimize takes it off the board.
+ */
 function DocBoardCard(props: { project: Project }) {
   const taskId = () => documentAgentTaskId(props.project.id);
   const shown = () => store.boardPeek && store.activeTaskId === taskId();
   const state = () => heldDocState(props.project.id);
+  const asking = () => state() === 'needs_input';
+  const answers = createCardQuestion(taskId, asking);
+  let cardEl: HTMLLIElement | undefined;
   const menu = createCardMenu({
     label: () => `Document ${props.project.name}`,
     items: () => [
@@ -128,11 +136,13 @@ function DocBoardCard(props: { project: Project }) {
   });
   return (
     <li
+      ref={cardEl}
       class="task-board-card task-board-terminal-card task-board-doc-card"
       classList={{ shown: shown() }}
       data-board-card={taskId()}
       data-board-task-id={taskId()}
       onContextMenu={(event) => menu.onContextMenu(event)}
+      onKeyDown={(event) => answers() && pressAnswerKey(event, cardEl)}
     >
       <button
         type="button"
@@ -147,6 +157,26 @@ function DocBoardCard(props: { project: Project }) {
         <span class="task-board-name">{props.project.name}</span>
       </button>
       <p class="task-board-meta">{docWorkLabel(state())}</p>
+      <Show when={answers()}>
+        {(a) => (
+          <>
+            <TaskLine text={questionText(a().menu)} classList={{ question: true }} />
+            <CardAnswers
+              target={a().target}
+              menu={a().menu}
+              onReply={(anchor) => openPromptPeek(taskId(), anchor, true)}
+            />
+          </>
+        )}
+      </Show>
+      {/* A question with no choices on screen is answered in the document's own panel. */}
+      <Show when={asking() && !answers()}>
+        <AskRow
+          label="The agent asks you"
+          action="Answer"
+          onAct={() => openDocBeside(props.project.id)}
+        />
+      </Show>
       <menu.Menu />
     </li>
   );

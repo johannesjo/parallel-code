@@ -13,8 +13,7 @@ import { ProjectSwatch } from './ProjectSwatch';
 import { getTaskOpenQuestion, isTaskTerminalBusy } from '../store/taskStatus';
 import { retryCloseTask } from '../store/tasks';
 import type { Task } from '../store/types';
-import { createPromptPeek } from '../store/promptPeek';
-import { CardAnswers, questionText } from './board/CardAnswers';
+import { CardAnswers, createCardQuestion, pressAnswerKey, questionText } from './board/CardAnswers';
 import { activityLine, agentName, boardNow, stateLabel } from './board/task-state';
 import { ASK_ACTION, AskRow, TaskGlyph, TaskLine, TaskPr, openBeside } from './board/TaskStatus';
 import { openPromptPeek } from './PromptPeek';
@@ -148,22 +147,12 @@ export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
   const ask = () =>
     props.lane === 'needs' && !props.task.closingStatus ? ASK_ACTION[state()] : undefined;
   // The agent's own choices, read off its screen, answer it from the card.
-  const peek = createPromptPeek(() =>
-    ask() && state() === 'needs_input' ? question()?.agentId : undefined,
+  const answers = createCardQuestion(
+    () => props.task.id,
+    () => !!ask() && state() === 'needs_input',
   );
-  const answers = () => {
-    const agentId = question()?.agentId;
-    const menu = peek()?.menu;
-    return agentId && menu ? { target: { taskId: props.task.id, agentId }, menu } : undefined;
-  };
-  // A number key on a focused card presses that answer, the way the dialog takes it.
   const onCardKeyDown = (event: KeyboardEvent) => {
-    if (!answers() || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (!/^[1-9]$/.test(event.key) || event.target instanceof HTMLInputElement) return;
-    const button = cardEl?.querySelector<HTMLElement>(`[data-answer="${event.key}"]`);
-    if (!button) return;
-    event.preventDefault();
-    button.click();
+    if (answers()) pressAnswerKey(event, cardEl);
   };
   // Without a pull request, Ready to merge means the app's review vouches for the
   // work; Merge opens Finish on it, where the merge itself is confirmed.
