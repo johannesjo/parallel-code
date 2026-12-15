@@ -77,9 +77,9 @@ the document.
    ticked: it reads the repository the original lies in, and changes nothing there.
 3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button once it was used, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The side-panel icon in the header shows or hides it and remembers your choice per project. The agent starts the first time the side panel shows its **Agent** tab, or when something is sent to it, so the document opens without waiting for it; hiding the panel afterwards keeps the session running. A manually resized width is remembered.
-   The single-row toolbar starts with the filename, **Edit**, **Source** (Markdown only) and **Rewrite**. **Tour**
+   The single-row toolbar starts with the filename, **Edit** and **Source** (Markdown only). **Tour**
    and **History** follow. **Tour options** contains the tour **Model**, its **Reasoning** level and **Check against the code**.
-   **More** contains zoom, Markdown reading width, external editor, file manager and project
+   **More** contains **Rewrite whole document…**, zoom, Markdown reading width, external editor, file manager and project
    settings. On smaller panels, secondary actions use icons. After a comment is deleted,
    the Undo offer appears below the bar.
    **Minimize** (**−**) leaves the workspace; reopen it from the sidebar (a quick edit from **Files**). Saved comments and
@@ -119,8 +119,8 @@ the document.
    pencil beside it edits the passage (as a double-click does). With the passage
    selected and no field focused, `C` comments, `A` asks and `E` edits the block.
    Double-click a block to edit its source in place (see item 8).
-   **Rewrite** in the toolbar uses the selected passage, or the whole document when
-   the selection is empty. The composer names its scope above the instruction field.
+   **Rewrite whole document…** in **More** opens the same composer on the whole
+   document; it is off while the Markdown source is open. The composer names its scope above the instruction field.
    **Generate proposal** drafts a change for review. In **Options**, choose one,
    two or three proposals, adjust agent, model and session settings, or choose
    **Apply directly** to send the instruction to the interactive agent. In direct

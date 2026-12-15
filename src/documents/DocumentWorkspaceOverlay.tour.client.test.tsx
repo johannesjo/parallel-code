@@ -168,7 +168,8 @@ it('ends a running tour when the composer takes the document', async () => {
   await mount();
   await startTour();
 
-  toolbarButton('Rewrite').click();
+  host.querySelector<HTMLButtonElement>('.docws-header [aria-label="More"]')?.click();
+  toolbarButton('Rewrite whole document…').click();
 
   expect(balloon()).toBeNull();
   expect(toolbarButton('Tour').getAttribute('aria-pressed')).toBe('false');

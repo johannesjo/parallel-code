@@ -116,6 +116,14 @@ function openMore(host: HTMLElement) {
   return trigger;
 }
 
+/** Rewrites the whole document from More, where the toolbar no longer offers it. */
+function rewriteWhole(host: HTMLElement) {
+  openMore(host);
+  const item = button(host, 'Rewrite whole document…');
+  if (!item) throw new Error('Missing Rewrite whole document… in More');
+  item.click();
+}
+
 /** An action of the toolbar over the selected or hovered passage. */
 function blockAction(kind: 'proposals' | 'note' | 'question'): HTMLButtonElement | null {
   return document.querySelector(`.docws-block-action[data-kind="${kind}"]`);
@@ -146,7 +154,7 @@ describe('DocumentWorkspacePanel', () => {
     const panel = host.querySelector<HTMLElement>('[role="dialog"][aria-label="More"]');
     expect(trigger.getAttribute('aria-controls')).toBe(panel?.id);
     await vi.waitFor(() =>
-      expect(document.activeElement?.getAttribute('aria-label')).toBe('Zoom out document'),
+      expect(document.activeElement?.textContent?.trim()).toBe('Rewrite whole document…'),
     );
     document.activeElement?.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
@@ -216,7 +224,7 @@ describe('DocumentWorkspacePanel', () => {
       const host = openWorkspace();
       setStore('documentWorkspacesEnabled', true);
       await openDocumentWorkspace('docs');
-      button(host, 'Rewrite')?.click();
+      rewriteWhole(host);
       const main = host.querySelector<HTMLElement>('.docws-doc-main');
       const scroll = host.querySelector<HTMLElement>('.docws-scroll');
       if (!main || !scroll) throw new Error('Document pane did not mount');
@@ -1054,7 +1062,7 @@ describe('DocumentWorkspacePanel', () => {
     expect(documentStore.composerDraft).toBeNull();
     expect(document.activeElement).toBe(field);
 
-    // A click on plain prose gives none, so focus lands on Rewrite.
+    // A click on plain prose gives none, so focus lands on the workspace.
     selectText(host, 0);
     blockAction('note')?.click();
     await nextFrame();
@@ -1063,7 +1071,7 @@ describe('DocumentWorkspacePanel', () => {
       .querySelector('[data-block-index="0"]')
       ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     await nextFrame();
-    expect(document.activeElement).toBe(button(document.body, 'Rewrite'));
+    expect(document.activeElement).toBe(host.querySelector('.docws-workspace'));
   });
 
   it('omits the resolved setting from More before the first resolved comment', async () => {
@@ -1212,10 +1220,9 @@ describe('DocumentWorkspacePanel', () => {
     const host = openWorkspace();
     expect(host.querySelector('.docws-composer')).toBeNull();
 
-    button(host, 'Rewrite')?.click();
+    rewriteWhole(host);
 
     expect(documentStore.composerDraft).toMatchObject({ text: '', mode: 'proposals' });
-    expect(button(host, 'Rewrite')).not.toBeNull();
   });
 
   it('selects without opening a composer, then saves a comment on the same passage and lists it', async () => {

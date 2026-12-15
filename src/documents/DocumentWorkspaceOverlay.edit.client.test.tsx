@@ -311,14 +311,15 @@ it('offers a retry beside a failed save, and only then', async () => {
   await vi.waitFor(() => expect(button('Retry save')).toBeUndefined());
 });
 
-it('keeps Rewrite in its place, hidden and off, while the Markdown is edited', async () => {
+it('turns Rewrite whole document off in More while the Markdown is edited', async () => {
   await mount();
-  const rewrite = button('Rewrite');
-  expect(rewrite?.style.visibility).toBe('visible');
+  const more = host.querySelector<HTMLButtonElement>('.docws-header [aria-label="More"]');
+  more?.click();
+  expect(button('Rewrite whole document…')?.disabled).toBe(false);
+  more?.click();
 
   edit();
+  more?.click();
 
-  expect(button('Rewrite')).toBe(rewrite);
-  expect(rewrite?.style.visibility).toBe('hidden');
-  expect(rewrite?.disabled).toBe(true);
+  expect(button('Rewrite whole document…')?.disabled).toBe(true);
 });

@@ -132,6 +132,8 @@ function DocumentPane(props: {
   project: Project;
   toolbarSlot: HTMLElement | undefined;
   zoom: number;
+  /** Hands More the whole-document Rewrite, or null while the pane cannot take one. */
+  onRewrite: (open: (() => void) | null) => void;
 }) {
   // Floating controls live under document.body, outside the tile's visibility/inert boundary.
   const floatingUiVisible = () => {
@@ -149,7 +151,6 @@ function DocumentPane(props: {
   let mainRef: HTMLDivElement | undefined;
   let scrollRef: HTMLDivElement | undefined;
   let layerRef: HTMLDivElement | undefined;
-  let reviseRef: HTMLButtonElement | undefined;
   let tourRef: HTMLButtonElement | undefined;
   // Where the composer sits when a passage is picked; null puts it at the foot.
   const [anchorTop, setAnchorTop] = createSignal<number | null>(null);
@@ -484,11 +485,27 @@ function DocumentPane(props: {
       mode,
     });
   }
-  // A press would move focus out of an open comment first, and that blur saves
-  // the comment before its text moves to the new mode.
-  const keepComposerFocus = (e: MouseEvent) => e.preventDefault();
   // Switching while a comment saves would post its text a second time.
   const noteSaving = () => documentStore.composerDraft?.noteSaveStatus === 'saving';
+  // Rewrite lives in More, outside this pane; a passage's own Rewrite stays beside it.
+  createEffect(() => {
+    const unavailable = noteSaving() || editingMarkdown();
+    props.onRewrite(
+      unavailable
+        ? null
+        : () => {
+            // Opening More already took the focus from an open comment, whose blur
+            // saved it; an unsent Ask or Rewrite still carries its text over.
+            const draft = documentStore.composerDraft;
+            setDocumentSelection(null);
+            setDocumentComposerDraft({
+              text: draft && draft.mode !== 'note' ? draft.text : '',
+              mode: 'proposals',
+            });
+          },
+    );
+  });
+  onCleanup(() => props.onRewrite(null));
 
   // The tour plays on the document itself, so it yields to anything that
   // takes the document over: the editor, the composer, a review.
@@ -636,20 +653,6 @@ function DocumentPane(props: {
                 <span class="docws-primary-label">{editingMarkdown() ? 'Preview' : 'Source'}</span>
               </button>
             </Show>
-            <button
-              type="button"
-              ref={reviseRef}
-              aria-label="Rewrite"
-              class="docws-btn docws-btn-sm docws-toolbar-task"
-              style={{ visibility: editingMarkdown() ? 'hidden' : 'visible' }}
-              disabled={noteSaving() || editingMarkdown()}
-              title="Suggest changes to the selected passage or whole document"
-              onMouseDown={keepComposerFocus}
-              onClick={() => openComposer('proposals')}
-            >
-              <ActionIcon kind="proposals" />
-              <span class="docws-primary-label">Rewrite</span>
-            </button>
             <div
               class="docws-tour-controls"
               style={{ visibility: editingMarkdown() ? 'hidden' : 'visible' }}
@@ -921,12 +924,13 @@ function DocumentPane(props: {
             onClose={() => {
               setDocumentSelection(null);
               setDocumentComposerDraft(null);
-              // The composer takes the focused textarea with it; the toolbar
-              // button that reopens it is the nearest place for focus to land.
-              // A click that closed it on something focusable keeps that focus.
+              // The composer takes the focused textarea with it; the workspace,
+              // where the document's keys are heard, is the nearest place for focus
+              // to land. A click that closed it on something focusable keeps that focus.
               requestAnimationFrame(() => {
                 const active = document.activeElement;
-                if (!active || active === document.body) reviseRef?.focus({ preventScroll: true });
+                if (!active || active === document.body)
+                  mainRef?.closest<HTMLElement>('.docws-workspace')?.focus({ preventScroll: true });
               });
             }}
           />
@@ -1018,6 +1022,7 @@ export function DocumentWorkspacePanel() {
   };
   const railCollapsed = () => project()?.documentPanelCollapsed !== false;
   const [toolbarSlot, setToolbarSlot] = createSignal<HTMLElement>();
+  const [openRewrite, setOpenRewrite] = createSignal<(() => void) | null>(null);
   const [editAction, setEditAction] = createSignal<'commit' | 'discard' | null>(null);
   const snapshot = () => documentStore.snapshot;
   const editorCommand = () => store.editorCommand.trim();
@@ -1120,7 +1125,14 @@ export function DocumentWorkspacePanel() {
       content: () => (
         <>
           <Show when={documentStore.view === 'document' && project()}>
-            {(p) => <DocumentPane project={p()} toolbarSlot={toolbarSlot()} zoom={zoom()} />}
+            {(p) => (
+              <DocumentPane
+                project={p()}
+                toolbarSlot={toolbarSlot()}
+                zoom={zoom()}
+                onRewrite={(open) => setOpenRewrite(() => open)}
+              />
+            )}
           </Show>
           <Show when={documentStore.view === 'history'}>
             <div class="docws-main" style={{ overflow: 'hidden' }}>
@@ -1240,6 +1252,17 @@ export function DocumentWorkspacePanel() {
             {(close) => (
               <>
                 <Show when={documentStore.view === 'document'}>
+                  <button
+                    type="button"
+                    title="Suggest changes to the whole document, for you to review"
+                    disabled={!openRewrite()}
+                    onClick={() => {
+                      close();
+                      openRewrite()?.();
+                    }}
+                  >
+                    <ActionIcon kind="proposals" /> Rewrite whole document…
+                  </button>
                   <div class="docws-zoom-row">
                     <span>Zoom</span>
                     <div class="docws-zoom" role="group" aria-label="Document zoom">
