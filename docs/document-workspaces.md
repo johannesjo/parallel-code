@@ -313,7 +313,7 @@ the document.
     and what you mark meanwhile is not saved, so the kept notes are not written over.
     Once the document reads differently, its saved notes are no longer offered. A
     task's tour saves no notes.
-    With **Voice tours** on in Settings › Experimental, the balloon also has **Play**
+    With **Voice tours** on (Settings › AI assist; on by default), the balloon also has **Play**
     (or press P): the guide reads each stop aloud, pauses, and moves on to the next.
     Hold V or the mic button beside the Ask field to ask out loud; the question goes
     about the picked passage when there is one, as a typed question does, and its

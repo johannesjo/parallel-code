@@ -684,7 +684,7 @@ export async function saveState(): Promise<void> {
     mcpOrchestrationEnabled: store.mcpOrchestrationEnabled,
     allowCrossProjectReads: store.allowCrossProjectReads || undefined,
     documentWorkspacesEnabled: store.documentWorkspacesEnabled || undefined,
-    voiceToursEnabled: store.voiceToursEnabled || undefined,
+    voiceToursEnabled: store.voiceToursEnabled,
     voiceSpeed: store.voiceSpeed === 1 ? undefined : store.voiceSpeed,
     documentFullWidth: store.documentFullWidth || undefined,
     coordinatorControlHintDismissed: store.coordinatorControlHintDismissed || undefined,
@@ -1340,7 +1340,8 @@ export async function loadState(): Promise<void> {
       s.mcpOrchestrationEnabled = raw.mcpOrchestrationEnabled !== false;
       s.allowCrossProjectReads = raw.allowCrossProjectReads === true;
       s.documentWorkspacesEnabled = raw.documentWorkspacesEnabled === true;
-      s.voiceToursEnabled = raw.voiceToursEnabled === true;
+      // On by default since leaving Experimental; only an explicit off is kept.
+      s.voiceToursEnabled = raw.voiceToursEnabled !== false;
       s.voiceSpeed = parseVoiceSpeed(raw.voiceSpeed);
       s.documentFullWidth = raw.documentFullWidth === true;
 

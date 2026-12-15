@@ -19,6 +19,7 @@ import {
   setMinimaxApiKey,
 } from '../../store/store';
 import { modelToRun } from '../../lib/ask-code-model';
+import { VoiceSettings } from './VoiceSettings';
 import { withReviewEffort } from '../../lib/task-review';
 import { ReviewModelFields } from '../ReviewModelFields';
 import {
@@ -205,6 +206,9 @@ export function AiAssistSettings() {
             {ASK_CODE_PROVIDER_HINTS[store.askCodeProvider]}
           </span>
         </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title="Voice tours">
+        <VoiceSettings />
       </SettingsSection>
     </>
   );

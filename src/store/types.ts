@@ -1044,7 +1044,7 @@ export interface AppStore {
   /** Opt-in: top-level agents may read (never prompt) tasks in other projects, confirmed per session. */
   allowCrossProjectReads: boolean;
   documentWorkspacesEnabled: boolean;
-  /** Experimental: on-page tours can be narrated aloud and asked by voice. */
+  /** Tours can be narrated aloud and, on the page, asked by voice. On unless turned off. */
   voiceToursEnabled: boolean;
   /** Narration speed, one of VOICE_SPEEDS; 1 is the voice's natural pace. */
   voiceSpeed: number;
