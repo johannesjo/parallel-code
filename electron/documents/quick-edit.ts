@@ -9,15 +9,9 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { git } from './git.js';
-import {
-  inspectDocumentFolder,
-  isDocument,
-  prepareDocumentProject,
-  repoToplevel,
-  starterContent,
-} from './setup.js';
+import { isDocument, prepareDocumentProject, starterContent } from './setup.js';
 import { atomicWriteFileSync } from '../mcp/atomic.js';
-import type { DocumentProjectSetup, QuickEditTarget } from './types.js';
+import type { QuickEditTarget } from './types.js';
 import { errMessage, warn } from '../log.js';
 
 const QUICK_EDIT_DIR = 'quick-edits';
@@ -248,81 +242,4 @@ export async function openQuickEdit(
     created,
     ...(warning ? { warning } : {}),
   };
-}
-
-function nearestExisting(folder: string): string {
-  let dir = path.resolve(folder);
-  while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
-  return dir;
-}
-
-/**
- * Copies a quick edit's document into `folder` and makes that a document
- * project of its own. The original stays where it was; the copy keeps
- * syncing to it only until this succeeds.
- */
-export async function convertQuickEdit(
-  dataDir: string,
-  projectRoot: string,
-  documentPath: string,
-  folder: string,
-): Promise<DocumentProjectSetup> {
-  const root = path.resolve(projectRoot);
-  if (path.dirname(root) !== quickEditBase(dataDir) || documentPath !== path.basename(documentPath))
-    throw new Error('That is not a quick edit.');
-  if (!path.isAbsolute(folder)) throw new Error('The folder path has to be absolute.');
-  const target = path.resolve(folder);
-  await refuseFolder(target);
-  const sync = syncs.get(root);
-  // Edits made to the original since the last poll come along too.
-  if (sync) reconcileSafely(root, sync);
-  const content = readIfPresent(path.join(root, documentPath));
-  if (content === null) throw new Error(`${documentPath} is missing from the quick edit.`);
-  return createProjectFrom({ root, folder: target, documentPath, content });
-}
-
-/** Writes the moved document and sets its project up, or leaves nothing behind. */
-async function createProjectFrom(move: {
-  root: string;
-  folder: string;
-  documentPath: string;
-  content: Buffer;
-}): Promise<DocumentProjectSetup> {
-  const file = path.join(move.folder, move.documentPath);
-  if (fs.existsSync(file)) throw new Error(`${file} already exists.`);
-  const gitDir = path.join(move.folder, '.git');
-  const hadGit = fs.existsSync(gitDir);
-  const created = fs.mkdirSync(move.folder, { recursive: true });
-  try {
-    fs.writeFileSync(file, move.content, { flag: 'wx' });
-    const setup = await prepareDocumentProject(move.folder, move.documentPath);
-    stopQuickEditSync(move.root);
-    return setup;
-  } catch (err) {
-    // Leave nothing half made, so trying again does not trip over it.
-    if (created) fs.rmSync(created, { recursive: true, force: true });
-    else {
-      fs.rmSync(file, { force: true });
-      if (!hadGit) fs.rmSync(gitDir, { recursive: true, force: true });
-    }
-    throw err;
-  }
-}
-
-/**
- * Everything that can refuse is checked before anything is written. A folder
- * still to be made is judged by the nearest one that exists.
- */
-async function refuseFolder(folder: string): Promise<void> {
-  const existing = nearestExisting(folder);
-  // A folder still to be made holds nothing yet; only a repository around it matters.
-  const info = existing === folder ? await inspectDocumentFolder(folder) : null;
-  const repo = info ? info.enclosingRepo : await repoToplevel(existing);
-  if (repo)
-    throw new Error(
-      `That folder is inside the Git repository at ${repo}. Pick a folder outside it.`,
-    );
-  // The point of moving out is to stop committing next to code.
-  if (info?.looksLikeCode)
-    throw new Error(`${folder} holds code. Pick a folder of its own for the document.`);
 }

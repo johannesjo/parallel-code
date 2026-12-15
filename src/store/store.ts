@@ -9,7 +9,6 @@ export {
   getProjectPath,
   getProjectBranchPrefix,
   pickAndAddProject,
-  addDocumentProject,
   codeProjects,
   isDocumentProject,
   validateProjectPaths,

@@ -366,11 +366,13 @@ describe('focus navigation neighbor map', () => {
     expect(mockStore.focusedPanel['task-2']).toBe('notes');
   });
 
-  it('skips files opened from a task when moving through sidebar projects', () => {
+  it('skips documents when moving through sidebar projects', () => {
+    const doc = { kind: 'document', documentPath: 'a.md' };
     mockStore.projects = [
       { id: 'p1' },
-      { id: 'read', quickEditSource: '/work/a.md', quickEditTransient: true },
-      { id: 'kept', quickEditSource: '/work/b.html' },
+      { id: 'read', ...doc, quickEditSource: '/work/a.md', quickEditTransient: true },
+      { id: 'kept', ...doc, quickEditSource: '/work/b.html' },
+      { id: 'older-version', ...doc },
       { id: 'p3' },
     ];
     mockStore.sidebarFocused = true;

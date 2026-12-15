@@ -146,41 +146,6 @@
   flex-shrink: 0;
 }
 
-/* Branch, head and working-tree state ride in the header instead of taking a
-   strip of their own. */
-.docws-head-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--fg-subtle);
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-subtle);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.docws-head-chip svg {
-  flex-shrink: 0;
-}
-
-.docws-head-chip.is-warning {
-  color: var(--warning);
-  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
-}
-
-/* A chip that does something on a click keeps the chip's look and adds the hand. */
-.docws-head-chip.is-action {
-  background: transparent;
-  cursor: pointer;
-}
-
-.docws-head-chip.is-action:hover {
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
-}
-
 .docws-banner {
   padding: 6px 18px;
   font-size: 12px;
@@ -1176,10 +1141,6 @@
 }
 
 @container docws-header (max-width: 625px) {
-  .docws-quick-edit-state {
-    display: none;
-  }
-
   .docws-header .docws-open-editor,
   .docws-header .docws-popover-trigger {
     padding-inline: 3px;
@@ -1192,7 +1153,6 @@
 }
 
 @container docws-header (max-width: 495px) {
-  .docws-quick-edit .docws-quick-edit-label,
   .docws-segment-label {
     display: none;
   }
@@ -2145,43 +2105,6 @@
   border-bottom: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
 }
 
-.docws-picker-list {
-  max-height: 260px;
-  overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-input);
-  display: flex;
-  flex-direction: column;
-}
-
-.docws-picker-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  text-align: left;
-  background: transparent;
-  border: none;
-  border-bottom: 1px solid var(--border-subtle);
-  padding: 7px 10px;
-  color: var(--fg);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.docws-picker-item .docws-badge {
-  margin-left: auto;
-}
-
-.docws-picker-item:hover {
-  background: var(--bg-hover);
-}
-
-.docws-picker-item[aria-selected='true'] {
-  background: var(--bg-selected);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .docws-dot-running {
     animation: none;
@@ -2865,36 +2788,6 @@
   white-space: nowrap;
   color: var(--fg);
   font-size: 13px;
-}
-
-/* Neutral: a quick edit is routine, and the chip is how it moves to a project of its own. */
-.docws-head-chip.docws-quick-edit {
-  background: transparent;
-  font-family: var(--font-ui);
-  cursor: pointer;
-}
-
-.docws-head-chip.docws-quick-edit:hover {
-  color: var(--fg);
-  border-color: var(--border);
-}
-
-.docws-quick-edit-label {
-  display: inline-grid;
-  justify-items: start;
-}
-
-.docws-quick-edit-label > span {
-  grid-area: 1 / 1;
-}
-
-.docws-quick-edit-label > [aria-hidden='true'] {
-  visibility: hidden;
-}
-
-/* The action half (Keep, Move) reads at full strength; the state half stays quiet. */
-.docws-quick-edit-keep {
-  color: var(--fg);
 }
 
 /* ── Terminal tab: the document task's terminal, on loan ── */

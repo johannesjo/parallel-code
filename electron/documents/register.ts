@@ -35,9 +35,7 @@ import {
   validateSha,
   writeDocumentBlock,
 } from './runs.js';
-import { inspectDocumentFolder, prepareDocumentProject } from './setup.js';
 import {
-  convertQuickEdit,
   onQuickEditWarning,
   openQuickEdit,
   stopAllQuickEditSyncs,
@@ -87,34 +85,12 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
     stopDocumentWatcher(args.key);
   });
 
-  ipcMain.handle(IPC.InspectDocumentFolder, (_e, args) => {
-    return inspectDocumentFolder(projectRootArg(args));
-  });
-
-  ipcMain.handle(IPC.PrepareDocumentProject, (_e, args) => {
-    return prepareDocumentProject(
-      projectRootArg(args),
-      args.documentPath,
-      typeof args.title === 'string' ? args.title : undefined,
-    );
-  });
-
   ipcMain.handle(IPC.OpenQuickEdit, (_e, args) => {
     assertString(args.sourcePath, 'sourcePath');
     const sourcePath = expandHome(args.sourcePath);
     validatePath(sourcePath, 'sourcePath');
     assertOptionalBoolean(args.create, 'create');
     return openQuickEdit(getUserDataDir(), sourcePath, args.create === true);
-  });
-
-  ipcMain.handle(IPC.ConvertQuickEdit, (_e, args) => {
-    validatePath(args.folder, 'folder');
-    return convertQuickEdit(
-      getUserDataDir(),
-      projectRootArg(args),
-      validateDocumentPath(args.documentPath),
-      args.folder as string,
-    );
   });
 
   // Only a lookup among running syncs, so any root the renderer names is harmless.

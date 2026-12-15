@@ -42,9 +42,7 @@ import { ConnectPhoneModal } from './ConnectPhoneModal';
 import { RemoveProjectConfirm } from './RemoveProjectConfirm';
 import { menuPointFor, ProjectMenu } from './project-menu';
 import { EditProjectDialog } from './EditProjectDialog';
-import { AddProjectDialog } from '../documents/AddProjectDialog';
-import { openDocumentWorkspace } from '../documents/store';
-import { codeProjects, isDocumentProject, sidebarProjects } from '../store/projects';
+import { codeProjects } from '../store/projects';
 import { openLibrary } from '../store/library-page';
 import { ImportWorktreesDialog } from './ImportWorktreesDialog';
 import { SidebarDocuments } from './SidebarDocuments';
@@ -52,7 +50,6 @@ import { SidebarFooter } from './SidebarFooter';
 import { ArchivedChildrenGroup } from './ArchivedChildrenGroup';
 import { IconButton } from './IconButton';
 import { StatusDot, getDotTooltip } from './StatusDot';
-import { DocStatusGlyph, heldDocState } from './DocStatusGlyph';
 import { ProjectSwatch } from './ProjectSwatch';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
@@ -406,7 +403,7 @@ export function Sidebar() {
     () => store.taskOrder.length + store.collapsedTaskOrder.length,
   );
   const projectListMaxHeight = () =>
-    sidebarProjects().length >= DENSE_SIDEBAR_LIST_THRESHOLD &&
+    codeProjects().length >= DENSE_SIDEBAR_LIST_THRESHOLD &&
     sidebarTaskCount() >= DENSE_SIDEBAR_LIST_THRESHOLD
       ? PROJECTS_LIST_DENSE_MAX_HEIGHT
       : PROJECTS_LIST_DEFAULT_MAX_HEIGHT;
@@ -502,18 +499,9 @@ export function Sidebar() {
     });
   });
 
-  const [showAddProject, setShowAddProject] = createSignal(false);
-
-  /** With one project kind there is nothing to choose, so "+" stays the folder picker. */
-  function handleAddProject() {
-    if (store.documentWorkspacesEnabled) setShowAddProject(true);
-    else void addCodeProject();
-  }
-
   /** A project navigates to its page; one whose folder is missing offers its menu. */
   function openProjectRow(project: Project, event?: MouseEvent): void {
     if (isProjectMissing(project.id)) openProjectMenu(project, event);
-    else if (isDocumentProject(project)) void openDocumentWorkspace(project.id);
     else openLibrary(project.id, 'threads');
   }
 
@@ -697,7 +685,7 @@ export function Sidebar() {
             </button>
             <IconButton
               icon={<PlusLargeIcon />}
-              onClick={handleAddProject}
+              onClick={() => void addCodeProject()}
               title="Add project"
               size="sm"
             />
@@ -722,7 +710,7 @@ export function Sidebar() {
                   'overflow-y': 'auto',
                 }}
               >
-                <For each={sidebarProjects()}>
+                <For each={codeProjects()}>
                   {(project) => (
                     <div
                       role="button"
@@ -744,9 +732,7 @@ export function Sidebar() {
                       title={
                         isProjectMissing(project.id)
                           ? `Folder not found: ${abbreviateHomePath(project.path)}`
-                          : isDocumentProject(project)
-                            ? `Document workspace: ${project.documentPath} (${abbreviateHomePath(project.path)})`
-                            : abbreviateHomePath(project.path)
+                          : abbreviateHomePath(project.path)
                       }
                       style={{
                         display: 'flex',
@@ -763,20 +749,7 @@ export function Sidebar() {
                         'flex-shrink': '0',
                       }}
                     >
-                      <Show
-                        when={
-                          isDocumentProject(project) &&
-                          // A custom icon gives way while the document works or waits on you.
-                          (!project.icon || !['none', 'idle'].includes(heldDocState(project.id)))
-                        }
-                        fallback={
-                          <ProjectSwatch color={project.color} icon={project.icon} size={8} />
-                        }
-                      >
-                        <span style={{ color: project.color, display: 'flex', 'flex-shrink': '0' }}>
-                          <DocStatusGlyph state={heldDocState(project.id)} />
-                        </span>
-                      </Show>
+                      <ProjectSwatch color={project.color} icon={project.icon} size={8} />
                       <span
                         style={{
                           flex: '1',
@@ -805,7 +778,7 @@ export function Sidebar() {
                   )}
                 </For>
 
-                <Show when={sidebarProjects().length === 0}>
+                <Show when={codeProjects().length === 0}>
                   <span style={{ 'font-size': sf(11), color: theme.fgSubtle, padding: '0 2px' }}>
                     No projects yet.
                   </span>
@@ -823,7 +796,7 @@ export function Sidebar() {
           fallback={
             <button
               class="icon-btn sidebar-create-btn"
-              onClick={handleAddProject}
+              onClick={() => void addCodeProject()}
               style={{
                 background: 'transparent',
                 border: `1px solid ${theme.border}`,
@@ -1012,11 +985,6 @@ export function Sidebar() {
           )}
         </Show>
         <EditProjectDialog project={editingProject()} onClose={() => setEditingProject(null)} />
-        <AddProjectDialog
-          open={showAddProject()}
-          onClose={() => setShowAddProject(false)}
-          onCodeProjectAdded={(id) => void offerExistingWorktrees(id)}
-        />
         <ImportWorktreesDialog
           open={importProject() !== null}
           project={importProject()}

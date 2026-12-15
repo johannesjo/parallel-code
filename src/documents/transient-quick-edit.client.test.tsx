@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
-import { openedFiles } from '../store/projects';
+import { documentEntries } from './document-list';
 import type { Task } from '../store/types';
 import { IPC } from '../../electron/ipc/channels';
 import {
@@ -83,7 +83,7 @@ it('opens a linked file without listing it', async () => {
   backend(true);
   await openFromLink();
   expect(quickEdit()?.quickEditTransient).toBe(true);
-  expect(openedFiles()).toHaveLength(0);
+  expect(documentEntries()).toHaveLength(0);
 });
 
 it('lists a linked file whose copy already had history, and never cleans it up', async () => {
@@ -91,7 +91,7 @@ it('lists a linked file whose copy already had history, and never cleans it up',
   backend(true, false);
   await openFromLink();
   expect(quickEdit()?.quickEditTransient).toBeUndefined();
-  expect(openedFiles()).toHaveLength(1);
+  expect(documentEntries()).toHaveLength(1);
   closeDocumentWorkspace();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(discards()).toEqual([]);
@@ -113,7 +113,7 @@ it('lists a closed file when its copy holds work', async () => {
   closeDocumentWorkspace();
   await vi.waitFor(() => expect(discards()).toHaveLength(1));
   await vi.waitFor(() => expect(quickEdit()?.quickEditTransient).toBeUndefined());
-  expect(openedFiles()).toHaveLength(1);
+  expect(documentEntries()).toHaveLength(1);
 });
 
 it('keeps a file whose agent was prompted, without asking to delete it', async () => {

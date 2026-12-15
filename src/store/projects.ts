@@ -11,7 +11,7 @@ import { normalizeBranchPattern } from '../../electron/shared/branch-name';
 import { sanitizeProjectIcon } from '../lib/project-icon';
 import { projectHiddenAgentTaskIds } from '../documents/task-id';
 import { closeProjectPages } from './project-pages';
-import { folderName } from '../documents/add-project-plan';
+import { folderName } from '../lib/path';
 import { forgetGitHubLists } from './github-list-storage';
 import { clearAgentActivity } from './taskStatus';
 import { assignFreshSessionId } from './session-ids';
@@ -69,11 +69,6 @@ export function addProject(name: string, path: string, isGitRepo?: boolean): str
   return id;
 }
 
-/** A document project: a git repo plus one document inside it. */
-export function addDocumentProject(name: string, path: string, documentPath: string): string {
-  return pushDocumentProject({ name, path, documentPath });
-}
-
 /** A quick edit: a document project on the private copy of a file that lives elsewhere. */
 export function addQuickEditProject(
   target: { projectRoot: string; documentPath: string; sourcePath: string },
@@ -127,30 +122,15 @@ export function keepQuickEdit(projectId: string): void {
   );
 }
 
-/** Projects the sidebar lists: files opened from elsewhere are listed under Documents instead. */
-export function sidebarProjects(): Project[] {
-  return store.projects.filter((project) => !project.quickEditSource);
-}
-
-/**
- * Kept files opened from a task, newest open first; ones never reopened since
- * this list existed follow by name. A file opened just to read stays out until it holds work.
- */
-export function openedFiles(): Project[] {
-  return store.projects
-    .filter((project) => project.quickEditSource && !project.quickEditTransient)
-    .sort(
-      (a, b) =>
-        (b.quickEditOpenedAt ?? 0) - (a.quickEditOpenedAt ?? 0) || a.name.localeCompare(b.name),
-    );
-}
-
-/** Records an open of a quick edit, which orders the opened-files list. */
-export function markQuickEditOpened(projectId: string): void {
+/** Records an open of a document, which orders the Documents list. */
+export function markDocumentOpened(projectId: string): void {
   setStore('projects', (p) => p.id === projectId, 'quickEditOpenedAt', Date.now());
 }
 
-/** Projects that take tasks. Document projects have no task flow, so nothing offers them. */
+/**
+ * Projects that take tasks, and the only ones listed under Projects. Documents,
+ * including ones from document projects of older versions, are listed under Documents.
+ */
 export function codeProjects(): Project[] {
   return store.projects.filter((project) => !isDocumentProject(project));
 }
@@ -230,6 +210,7 @@ export function updateProject(
       | 'documentModels'
       | 'documentTerminalAgentId'
       | 'documentTaskId'
+      | 'documentPath'
       | 'documentOpenPath'
       | 'documentRecentPaths'
       | 'documentZoom'
@@ -301,6 +282,7 @@ export function updateProject(
         s.projects[idx].documentTerminalAgentId = updates.documentTerminalAgentId;
       if (Object.prototype.hasOwnProperty.call(updates, 'documentTaskId'))
         s.projects[idx].documentTaskId = updates.documentTaskId;
+      if (updates.documentPath !== undefined) s.projects[idx].documentPath = updates.documentPath;
       if (updates.documentOpenPath !== undefined)
         s.projects[idx].documentOpenPath = updates.documentOpenPath;
       if (updates.documentRecentPaths !== undefined)

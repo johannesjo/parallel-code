@@ -6,13 +6,43 @@
   border-top: 1px solid var(--border);
 }
 
+.sidebar-documents-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 0 2px 4px 6px;
+}
+
 .sidebar-documents-heading {
-  margin: 0 6px 4px;
+  margin: 0;
   font-size: 12px;
   font-weight: 400;
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--fg-muted);
+}
+
+/* A routine action: plain text that only gains emphasis on hover. */
+.sidebar-documents-pick {
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sidebar-documents-pick:hover {
+  border-color: var(--border);
+  color: var(--fg);
+}
+
+.sidebar-documents-empty {
+  margin: 0 10px 4px;
+  color: var(--fg-subtle);
+  font-size: 11px;
 }
 
 .sidebar-documents-list {
@@ -54,6 +84,7 @@
 }
 
 .sidebar-documents-open:focus-visible,
+.sidebar-documents-pick:focus-visible,
 .sidebar-documents-remove:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;

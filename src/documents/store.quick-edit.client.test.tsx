@@ -472,3 +472,27 @@ it('remembers the task a file was opened from, and the latest one wins', async (
   await openQuickEdit('/work/app/docs/spec.md');
   expect(store.projects.find((p) => p.quickEditSource)?.documentTaskId).toBe('second');
 });
+
+it("opens a file an older version's document project lists there, without a copy", async () => {
+  backend();
+  setStore({
+    documentWorkspacesEnabled: true,
+    projects: [
+      {
+        id: 'notes',
+        name: 'notes',
+        path: '/home/me/notes',
+        color: '',
+        kind: 'document',
+        documentPath: 'notes.md',
+        documentRecentPaths: ['plan/q3.md'],
+      },
+    ],
+  });
+  await openQuickEdit('/home/me/notes/plan/q3.md', { taskId: 'work' });
+  expect(invoke).not.toHaveBeenCalledWith(IPC.OpenQuickEdit, expect.anything());
+  expect(store.projects.map((p) => p.id)).toEqual(['notes']);
+  expect(store.activeDocumentProjectId).toBe('notes');
+  expect(documentStore.documentPath).toBe('plan/q3.md');
+  expect(store.projects[0].documentTaskId).toBe('work');
+});

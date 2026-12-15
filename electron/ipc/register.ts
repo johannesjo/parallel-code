@@ -2064,7 +2064,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
     if (args?.directory) properties.push('openDirectory');
     else properties.push('openFile');
     if (args?.multiple) properties.push('multiSelections');
-    const result = await dialog.showOpenDialog(win, { properties, defaultPath: lastDialogDir });
+    // The formats the document workspace renders; see isDocument in documents/setup.ts.
+    const filters = args?.documents
+      ? [{ name: 'Documents', extensions: ['md', 'markdown', 'html', 'htm'] }]
+      : undefined;
+    const result = await dialog.showOpenDialog(win, {
+      properties,
+      defaultPath: lastDialogDir,
+      filters,
+    });
     if (result.canceled) return null;
     if (result.filePaths[0]) lastDialogDir = path.dirname(result.filePaths[0]);
     return args?.multiple ? result.filePaths : (result.filePaths[0] ?? null);

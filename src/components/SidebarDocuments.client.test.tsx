@@ -1,15 +1,20 @@
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { openDocumentWorkspace } from '../documents/store';
+import { documentEntries } from '../documents/document-list';
+import { openDocumentWorkspace, openQuickEdit } from '../documents/store';
 import { documentAgentTaskId } from '../documents/task-id';
-import { setStore } from '../store/core';
-import { addQuickEditProject, markQuickEditOpened, openedFiles } from '../store/projects';
+import { openDialog } from '../lib/dialog';
+import { setStore, store } from '../store/core';
+import { addQuickEditProject, markDocumentOpened } from '../store/projects';
+import type { Project } from '../store/types';
 import { SidebarDocuments } from './SidebarDocuments';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(async () => undefined) }));
+vi.mock('../lib/dialog', () => ({ openDialog: vi.fn(async () => null) }));
 vi.mock('../documents/store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../documents/store')>()),
   openDocumentWorkspace: vi.fn(async () => {}),
+  openQuickEdit: vi.fn(async () => {}),
 }));
 vi.mock('../documents/agent-task', () => ({ disposeHiddenAgentTasks: vi.fn(async () => {}) }));
 
@@ -26,6 +31,23 @@ function kept(file: string, folder: string): string {
     false,
   );
 }
+
+/** A document project as older versions created it, in the user's own folder. */
+function folderProject(fields: Partial<Project> = {}): string {
+  const project: Project = {
+    id: 'notes',
+    name: 'notes',
+    path: '/docs/notes',
+    color: '',
+    kind: 'document',
+    documentPath: 'notes.md',
+    ...fields,
+  };
+  setStore('projects', (projects) => [...projects, project]);
+  return project.id;
+}
+
+const listed = () => documentEntries().map((e) => e.documentPath);
 
 function button(label: string): HTMLButtonElement {
   const found = [...document.body.querySelectorAll('button')].find(
@@ -56,7 +78,7 @@ afterEach(() => {
 
 it('lists kept files under Documents, the last opened first', () => {
   kept('a.html', 'reports');
-  markQuickEditOpened(kept('b.md', 'notes'));
+  markDocumentOpened(kept('b.md', 'notes'));
   mount();
 
   expect(document.body.querySelector('h2')?.textContent).toBe('Documents');
@@ -77,7 +99,7 @@ it('distinguishes same-named documents by their parent folder', () => {
 it('keeps the age current while the list is shown', () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
   try {
-    markQuickEditOpened(kept('b.md', 'notes'));
+    markDocumentOpened(kept('b.md', 'notes'));
     mount();
     const age = () => document.body.querySelector('.sidebar-documents-age')?.textContent;
     expect(age()).toBe('just now');
@@ -96,15 +118,36 @@ it('shows where the file lives on hover', () => {
   expect(button('a.html').title).toContain('/work/reports/a.html');
 });
 
-it('is hidden when no file was kept, or the feature is off', () => {
+it('offers Open… even before any document is listed, and hides with the feature', () => {
   mount();
-  expect(document.body.querySelector('.sidebar-documents')).toBeNull();
+  expect(document.body.textContent).toContain('No documents yet.');
+  button('Open…');
 
   kept('a.html', 'reports');
-  expect(document.body.querySelector('.sidebar-documents')).not.toBeNull();
+  expect(document.body.textContent).not.toContain('No documents yet.');
 
   setStore('documentWorkspacesEnabled', false);
   expect(document.body.querySelector('.sidebar-documents')).toBeNull();
+});
+
+it('opens a picked file as a document', async () => {
+  vi.mocked(openDialog).mockResolvedValueOnce('/work/notes/plan.md');
+  mount();
+  button('Open…').click();
+  await flush();
+
+  expect(openDialog).toHaveBeenCalledWith({ documents: true });
+  expect(openQuickEdit).toHaveBeenCalledWith('/work/notes/plan.md');
+});
+
+it('lists the documents of an older document project, each opening from its folder', () => {
+  folderProject({ documentOpenPath: 'plan/q3.md', documentRecentPaths: ['plan/q3.md'] });
+  mount();
+
+  expect(names()).toEqual(['q3.md', 'notes.md']);
+  expect(button('q3.md').title).toContain('/docs/notes/plan/q3.md');
+  button('notes.md').click();
+  expect(openDocumentWorkspace).toHaveBeenCalledWith('notes', { documentPath: 'notes.md' });
 });
 
 it('opens a file on click', () => {
@@ -112,7 +155,7 @@ it('opens a file on click', () => {
   mount();
   button('a.html').click();
 
-  expect(openDocumentWorkspace).toHaveBeenCalledWith(id);
+  expect(openDocumentWorkspace).toHaveBeenCalledWith(id, { documentPath: 'a.html' });
 });
 
 it('marks the open document like the active task', () => {
@@ -134,10 +177,13 @@ it('asks before removing, and keeps the file when cancelled', async () => {
   button('Remove a.html').click();
   await flush();
   expect(document.body.textContent).toContain('Remove this document from the list?');
+  expect(document.body.textContent).toContain(
+    'Comments and versions of a.html stay on disk and come back if you open the same file again.',
+  );
 
   button('Cancel').click();
   await flush();
-  expect(openedFiles()).toHaveLength(1);
+  expect(listed()).toHaveLength(1);
 });
 
 it('removes the file once confirmed', async () => {
@@ -149,5 +195,33 @@ it('removes the file once confirmed', async () => {
   button('Remove').click();
   await flush();
 
-  expect(openedFiles().map((p) => p.documentPath)).toEqual(['b.md']);
+  expect(listed()).toEqual(['b.md']);
+});
+
+async function removeConfirmed(name: string): Promise<string> {
+  button(`Remove ${name}`).click();
+  await flush();
+  const message = document.body.querySelector('[role="dialog"]')?.textContent ?? '';
+  button('Remove').click();
+  await flush();
+  return message;
+}
+
+it('removes one document of an older document project, keeping the project', async () => {
+  folderProject({ documentOpenPath: 'ideas.md', documentRecentPaths: ['ideas.md'] });
+  mount();
+
+  expect(await removeConfirmed('ideas.md')).toContain(
+    "stays in /docs/notes with its comments and Git history; open it from the folder's other documents to see them again",
+  );
+  expect(listed()).toEqual(['notes.md']);
+  expect(store.projects.map((p) => p.id)).toEqual(['notes']);
+});
+
+it('removes an older document project with its last document, saying the folder keeps it', async () => {
+  folderProject();
+  mount();
+
+  expect(await removeConfirmed('notes.md')).toContain('stays in /docs/notes with its Git history');
+  expect(store.projects).toEqual([]);
 });

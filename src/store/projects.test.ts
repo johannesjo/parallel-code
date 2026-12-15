@@ -22,16 +22,12 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from './core';
 import {
-  addDocumentProject,
   addProject,
   addQuickEditProject,
   delegationPolicy,
   isProjectMissing,
-  markQuickEditOpened,
-  openedFiles,
   relinkProject,
   removeProject,
-  sidebarProjects,
   pickAndAddProject,
   updateProject,
   updateProjectCoordination,
@@ -598,45 +594,5 @@ describe('project order', () => {
 
     updateProject(beta, { name: 'omega' });
     expect(names()).toEqual(['alpha', 'omega', 'project9', 'project10', 'zeta']);
-  });
-});
-
-describe('opened files', () => {
-  afterEach(() => {
-    setStore('projects', []);
-    vi.restoreAllMocks();
-  });
-
-  function quickEdit(file: string, transient = false): string {
-    return addQuickEditProject(
-      { projectRoot: `/data/quick-edits/${file}`, documentPath: file, sourcePath: `/work/${file}` },
-      transient,
-    );
-  }
-
-  it('keeps opened files out of the sidebar and lists the kept ones apart', () => {
-    addProject('app', '/work/app');
-    addDocumentProject('notes', '/docs/notes', 'notes.md');
-    const kept = quickEdit('report.html');
-    quickEdit('draft.html', true);
-
-    expect(
-      sidebarProjects()
-        .map((p) => p.name)
-        .sort(),
-    ).toEqual(['app', 'notes']);
-    expect(openedFiles().map((p) => p.id)).toEqual([kept]);
-  });
-
-  it('lists the most recently opened file first, never-reopened ones last by name', () => {
-    const b = quickEdit('b.html');
-    const a = quickEdit('a.html');
-    const old = quickEdit('old.html');
-    const recent = quickEdit('recent.html');
-    vi.spyOn(Date, 'now').mockReturnValueOnce(1_000).mockReturnValueOnce(2_000);
-    markQuickEditOpened(old);
-    markQuickEditOpened(recent);
-
-    expect(openedFiles().map((p) => p.id)).toEqual([recent, old, a, b]);
   });
 });

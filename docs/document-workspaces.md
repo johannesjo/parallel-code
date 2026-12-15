@@ -1,6 +1,6 @@
 # Document Workspaces
 
-**A project type in Parallel Code for exploring problems in prose**
+**Documents in Parallel Code, for exploring problems in prose**
 
 Status: experimental, behind the _Document workspaces_ switch in Settings → Experimental.
 Slices 1 to 4 of the plan below are built (the loop, comparison, annotations, HTML pages).
@@ -24,18 +24,15 @@ the document.
 ### Using it
 
 1. Enable _Document workspaces_ under Settings → Experimental.
-2. Click **+** next to Projects. One dialog adds every kind of project: type or browse to a
-   folder, and the dialog suggests **Code** for a code repository (source files or a build
-   manifest) and **Documents** for anything else; **Open as** switches it. For documents, a
-   new Markdown document is named after the project. Start with a spec, architecture
-   decision, or design note. Existing Markdown and HTML documents can still be opened from
-   the folder list. Neither has to exist: type a new name onto the end of the path and that
-   folder is the project. A folder that already holds documents lists them, to open one of
-   those instead. The dialog says what it will do — create the folder, `git init`, create
-   the file, make the first commit — and does it on confirm. With document workspaces off,
-   **+** is the plain folder picker it always was.
-   A document in a code repository, or in a folder inside any repository, opens as a
-   **quick edit** instead, so nothing is committed there: the workspace runs on a private
+2. Every document lives in the **Documents** section at the foot of the sidebar's task list,
+   shown whenever document workspaces are on: one row per document you kept, newest open
+   first, whatever folder it is in, with the document's status glyph, a hover title naming
+   the file's path and the task whose terminal it uses, and Remove (asks first); it scrolls
+   when long. Clicking a row opens the document. **Open…** in the section's heading picks a
+   Markdown or HTML file and opens it as a document. Documents never appear under
+   Projects, and **+** next to Projects adds code projects only.
+   A document opens as a **quick edit**, so nothing is committed beside the file: the
+   workspace runs on a private
    copy in its own repository under the app's data folder (`quick-edits/`), and the copy and
    the original are kept in step both ways while the app runs (polled every 700 ms), and
    brought level again on every open, so edits made while the app was closed carry over
@@ -44,8 +41,7 @@ the document.
    The app shows a notification naming that file, whether the clash is found at open or while
    the copy is open, and logs a warning. Those files stay until you delete them. A missing
    original stays missing. The workspace shows the local copy, with **Retry sync** for
-   when you restore the original. You can also keep the copy and move it to a new project.
-   Only the file moves. Copy any comments or drafts you need first.
+   when you restore the original.
    Removing the quick edit from **Documents** stops the syncing but keeps the copy, so opening the
    same file again picks up its history. Quick edits are also reachable from
    a task's canvas: the document button beside _Open in the default editor_ opens the file
@@ -69,22 +65,29 @@ the document.
    header. **Edit as document** in the viewer's header opens the page as a document. Escape closes the viewer. A quick edit opened from a task like this
    is not listed anywhere. Leaving it writes the last edit to the original and deletes
    the copy, unless the copy holds comments, proposals, tour notes, a version saved with
-   **Save version**, or a request accepted for delivery to its agent. The copy stays even
-   if you minimize it during delivery or take back a queued request. Kept copies appear
-   under **Documents** at the foot of the sidebar's task
-   list, newest open first, with the document's status glyph, a hover title naming the file's
-   folder and the task it uses, and Remove (asks first; the history stays on disk); it scrolls
-   when long. Quick edits never appear under Projects. Until then its header chip reads **Temporary · Keep**; clicking it
-   keeps the quick edit without any of that. A file whose copy already exists from an earlier quick edit opens
-   listed, so its history is never deleted. One left open when the app quit is settled at the next start. The header marks a quick edit with a neutral **Quick edit · Move** chip; the
-   open-in-editor and file-manager buttons point at the original. Click the chip to **Move
-   to its own project**: the document is copied into a folder you pick (not inside a
-   repository, not a folder of code, and not over an existing file), that folder becomes
-   a document project, and the quick edit is removed. The original stays where it was and
-   no longer receives changes. Ask and sent comments point the task’s agent to the original file. Delivery waits for edits to save
-   and sync. If the original is gone, reopen it in its new location or move the copy to its own
-   project. Isolated proposals work on the copy. A tour with **Check against the code**
-   enabled reads the repository the original lies in and changes nothing there.
+   **Save version**, or a request accepted for delivery to its agent; such a quick edit is kept
+   and listed in **Documents** from then on. The copy stays even if you minimize it during
+   delivery or take back a queued request. A file whose copy already exists from an earlier
+   quick edit opens listed, so its history is never deleted. One left open when the app quit
+   is settled at the next start. The open-in-editor and file-manager buttons point at the
+   original. A link in a quick edit to another file beside it, or in a folder below it, opens
+   that file as a document in the same view, the way a link opened from a task does; a link
+   that climbs above the document's folder is not followed. Ask and sent comments point the
+   task’s agent to the original file. Delivery waits for edits to save and sync. If the
+   original is gone, reopen it in its new location, or restore it and press **Retry sync**.
+   Isolated proposals work on the copy. A tour with **Check against the code** enabled reads
+   the repository the original lies in and changes nothing there.
+   **Document projects from older versions** (a folder with its own Git repository, added
+   under Projects) load as before but are listed under **Documents** only: one row for each
+   document opened there recently (the open one, up to five recent ones and the project's
+   starting document). They open from their folder, with its commits as History and its
+   comments as they were, and a link opens the linked file in the same folder. Opening one
+   of those listed files from **Open…** or a task opens its row; any other file in the folder
+   opens as a quick edit, since the folder may be a code repository with task worktrees
+   inside. Remove takes a row off the list; on the last row it removes the folder from the
+   app and leaves the folder and its `.git` untouched. Opening one of its files after that
+   starts a quick edit with a new history, without the folder's comments. Nothing creates
+   such projects any more.
 3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button once it was used, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The header's **Comments**, **Agent** and **History** toggles open the side panel on that view; pressing the open one closes it, and so does Esc inside the panel (focus returns to its toggle). The choice is remembered per project, and the panel starts closed. Comments and History show a muted count (open comments; runs waiting for a decision). **Agent** shows the terminal of the document's task, the task the document was opened from or one picked for it; the document has no agent of its own. A manually resized width is remembered.
    The single-row toolbar holds the filename. The header's **Tour** button starts and ends a
@@ -93,12 +96,12 @@ the document.
    level and **Check against the code**, the external editor, file manager and project
    settings, then **Full page**, **Full width** (Markdown) and zoom. After a comment is deleted,
    the Undo offer appears below the bar.
-   **Minimize** (**−**) leaves the workspace; reopen it from the sidebar (a quick edit from **Documents**). Saved comments and
+   **Minimize** (**−**) leaves the workspace; reopen it from **Documents** in the sidebar. Saved comments and
    unsaved comment drafts survive; an unsent proposal request or question and the selection do not.
    Selecting another
    task leaves it open; the title-bar switcher and task navigation shortcuts include it.
-   One document workspace can be open at a time; selecting another document project
-   replaces the project in that panel. Full page, the sidebar steps aside and a dimmed
+   One document workspace can be open at a time; opening another document
+   replaces the one in that panel. Full page, the sidebar steps aside and a dimmed
    frame surrounds the document. **More** → **Full page**, a click on the frame or Esc
    returns to the tiles or board it covered, and the button brings the full page back. A
    document only read there closes instead of staying as a panel; one with an edit, comment,
@@ -328,7 +331,7 @@ the document.
   scrollback and fit handling stay the task's. The task is saved on the project as
   `documentTaskId`; one closed or archived since counts as unset. A document opened from a
   task's terminal, chat, card or canvas uses that task, and a task started from the
-  picker is adopted unless one was picked meanwhile. Each document project still keeps a
+  picker is adopted unless one was picked meanwhile. Each document still keeps a
   hidden task, id `doc-agent-<project>`, out of the task list, as the workspace's identity
   for tiling, focus and activation; no terminal mounts for it. A question or the comments
   go to the task's agent as a prompt with the file's absolute path (a quick edit's
@@ -443,9 +446,9 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   as **detached** rather than being attached to the wrong place. Annotations are committed
   along with the next content or metadata commit, never on their own.
 - **Run records are versioned** (`version: 1`) so a format change is a migration.
-- **Setup is part of the feature.** Creating a project runs whatever is missing — the
-  folder, `git init`, the starter document, the first commit — so the workspace never opens
-  on a folder its own dispatch would reject. Every step is skipped when it is already true,
+- **Setup is part of the feature.** Starting a quick edit runs whatever its private copy
+  is missing — the folder, `git init`, the starter document, the first commit — so the
+  workspace never opens on a folder its own dispatch would reject. Every step is skipped when it is already true,
   and the commit takes the document alone, leaving anything you had staged staged.
   Workspace commits use your Git identity; where Git has none configured, the missing name
   or email falls back to `Parallel Code <parallel-code@localhost>` instead of failing.
@@ -469,7 +472,8 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   annotations, setup, IPC shapes and the registrar for every channel it owns;
   `src/documents/` holds the UI with its store, types and markdown helpers. The seams are
   `registerDocumentHandlers(win)` and `stopAllDocumentWork()` in main,
-  `<DocumentWorkspacePanel />` in `TilingLayout.tsx`, and the sidebar's project row and `+` menu.
+  `<DocumentWorkspacePanel />` in `TilingLayout.tsx`, and the sidebar's Documents list
+  (`src/documents/document-list.ts`).
   The one runtime module the renderer imports across the process boundary is
   `electron/documents/shared.ts`.
 

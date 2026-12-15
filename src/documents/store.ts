@@ -34,7 +34,7 @@ import {
   addQuickEditProject,
   getProject,
   keepQuickEdit,
-  markQuickEditOpened,
+  markDocumentOpened,
   updateProject,
 } from '../store/projects';
 import { showNotification } from '../store/notification';
@@ -52,6 +52,7 @@ import { pushRecentPath } from './path-tree';
 import { relocateAnchor } from './annotation-anchor';
 import { blockRangeText, nearestHeading, type DocumentBlock } from './markdown-blocks';
 import { renderDocument } from './render-document';
+import { folderProjectListing } from './document-list';
 import { closeProjectPages, documentFocused, openBoardSidePanel } from '../store/project-pages';
 import { workspaceUi } from './workspace-ui';
 import {
@@ -350,6 +351,12 @@ export async function openQuickEdit(
   const { create = false, stillWanted = () => true, transient = false } = options;
   // Read before the first await: the view may change while the copy is prepared.
   const from = options.from ?? currentView();
+  // A file an older version's document project lists opens there, with its history.
+  const held = create ? undefined : folderProjectListing(sourcePath);
+  if (held) {
+    if (options.taskId) updateProject(held.project.id, { documentTaskId: options.taskId });
+    return openDocumentWorkspace(held.project.id, { from, documentPath: held.documentPath });
+  }
   // In line with leaving: a copy being deleted is gone before this asks for
   // it, and cleanup queued after this sees the copy as claimed.
   const step = leaving.then(async () => {
@@ -514,6 +521,8 @@ interface WorkspaceOpen {
   from?: WorkspaceViewState;
   /** The quick edit's copy was just brought up to date, so opening need not sync it again. */
   synced?: boolean;
+  /** The file to show instead of the one open last. */
+  documentPath?: string;
 }
 
 /**
@@ -528,7 +537,7 @@ export async function openDocumentWorkspace(
   const before = options.fullPage === false ? null : (options.from ?? currentView());
   const project = getProject(projectId);
   if (!project?.documentPath || !store.documentWorkspacesEnabled) return;
-  if (project.quickEditSource) markQuickEditOpened(projectId);
+  markDocumentOpened(projectId);
   // Only quick edits wait: an await here would hold back the loading state of every open.
   // An open one is already syncing, so switching back to it does not wait either.
   const quickEditError =
@@ -539,6 +548,7 @@ export async function openDocumentWorkspace(
   if (docStore.projectId === projectId) {
     setActiveTask(documentAgentTaskId(projectId));
     showFullPage(projectId, before);
+    if (options.documentPath) await openDocumentFile(options.documentPath);
     return;
   }
   // Replacing an open project leaves its document like closing it does.
@@ -547,9 +557,10 @@ export async function openDocumentWorkspace(
   stopCurrentWatcher();
   openProjectRoot = project.path;
   const documentPath =
-    typeof project.documentOpenPath === 'string' && project.documentOpenPath
+    options.documentPath ||
+    (typeof project.documentOpenPath === 'string' && project.documentOpenPath
       ? project.documentOpenPath
-      : project.documentPath;
+      : project.documentPath);
   setDocStore({
     projectId,
     documentPath,

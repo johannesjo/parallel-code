@@ -22,6 +22,7 @@ import {
   documentStore,
   goBackDocument,
   openDocumentFile,
+  openQuickEdit,
   previousDocumentPath,
   refreshDocumentSnapshot,
   setDocumentComposerDraft,
@@ -58,7 +59,7 @@ import { relocateAnchor } from './annotation-anchor';
 import { isHtmlDocument } from './html-document';
 import { HTML_PAGE_PATH, LivePage, runsScripts } from './LivePage';
 import { createLocalImageReader, imageRoot } from './local-images';
-import { joinFolderPath } from './add-project-plan';
+import { joinFolderPath } from '../lib/path';
 import type { DocumentAnnotation } from './types';
 import { AnnotationBubble } from './AnnotationBubble';
 import { AnnotationMarker } from './AnnotationMarker';
@@ -87,7 +88,6 @@ import { TourRoute } from './tour/TourRoute';
 import { AttentionLine } from './AttentionLine';
 import { InlineReview } from './InlineReview';
 import { FilesPopover } from './FilesPopover';
-import { QuickEditChip } from './QuickEditChip';
 import { CandidateOutputDialog } from './CandidateOutputDialog';
 import { MarkdownEditor } from './MarkdownEditor';
 import { afterSavingMarkdown, flushMarkdownEditor, takeEditOnOpen } from './markdown-editing';
@@ -221,9 +221,26 @@ function DocumentPane(props: {
   });
   onCleanup(clearCommentPlacement);
 
-  /** A link to another file of the project: open it, then land on its anchor. */
+  /**
+   * A link to another file: open it, then land on its anchor. A quick edit's
+   * copy holds its file alone, so a link from it opens the file it points at
+   * as a document of its own, kept only once it holds work.
+   */
   async function navigate(path: string, anchor?: string) {
-    await openDocumentFile(path);
+    // A link to its own heading stays in this view, as in any document.
+    const quick = props.project.quickEditSource !== undefined && path !== documentPath();
+    const opening = quick
+      ? openQuickEdit(joinFolderPath(imageRoot(props.project), path), {
+          transient: true,
+          taskId: props.project.documentTaskId,
+        })
+      : openDocumentFile(path);
+    try {
+      await opening;
+    } catch (err) {
+      showNotification(`Could not open ${path}: ${errMessage(err)}`);
+      return;
+    }
     if (!anchor) return;
     // The blocks render after the snapshot arrives; give them a frame.
     requestAnimationFrame(() => {
@@ -1140,10 +1157,6 @@ export function DocumentWorkspacePanel() {
     onCleanup(() => observer.disconnect());
   });
   const [editing, setEditing] = createSignal<Project | null>(null);
-  const quickEditProject = () => {
-    const p = project();
-    return p?.quickEditSource ? { ...p, quickEditSource: p.quickEditSource } : undefined;
-  };
   const railCollapsed = () => project()?.documentPanelCollapsed !== false;
   const [toolbarSlot, setToolbarSlot] = createSignal<HTMLElement>();
   const [paneControls, setPaneControls] = createSignal<PaneControls>();
@@ -1303,7 +1316,6 @@ export function DocumentWorkspacePanel() {
             openPath={openPath()}
             recentPaths={project()?.documentRecentPaths ?? []}
           />
-          <Show when={quickEditProject()}>{(quick) => <QuickEditChip project={quick()} />}</Show>
         </div>
         <div class="docws-header-tools" ref={setToolbarSlot} />
         {/* aria-busy is not announced; this live region says what the dimmed path shows. */}

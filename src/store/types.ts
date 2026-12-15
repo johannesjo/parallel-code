@@ -195,7 +195,10 @@ export interface Project {
   /** A quick edit opened just to read or tweak a file: not listed under Documents
    *  and, once closed, deleted unless it holds work of its own. */
   quickEditTransient?: boolean;
-  /** When the quick edit was last opened (epoch ms); orders the opened-files list. */
+  /**
+   * When the document was last opened (epoch ms); orders the Documents list.
+   * Named for quick edits, which had it first; persisted, so the name stays.
+   */
   quickEditOpenedAt?: number;
   /** Last file read in the document workspace, relative to the project. */
   documentOpenPath?: string;

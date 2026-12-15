@@ -341,6 +341,63 @@ describe('DocumentWorkspacePanel', () => {
     expect(host.querySelector('[data-page]')?.parentElement?.className).toBe('docws-page-frame');
   });
 
+  it('opens a file a quick edit links to from beside its original', async () => {
+    const page =
+      '<!doctype html><html><body><p>See <a href="plan/q3.md">the plan</a>.</p></body></html>';
+    const invoke = vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) => {
+      if (channel === IPC.ReadDocument) return { content: page, missing: false };
+      if (channel === IPC.OpenQuickEdit)
+        return {
+          projectRoot: '/data/quick-edits/q3',
+          documentPath: 'q3.md',
+          sourcePath: '/work/app/docs/plan/q3.md',
+          created: true,
+        };
+      return [];
+    });
+    const host = openWorkspace('page.html');
+    setStore('projects', 0, { quickEditSource: '/work/app/docs/page.html' });
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    const link = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLAnchorElement>('[data-page] a');
+      if (!found) throw new Error('The page has not rendered yet');
+      return found;
+    });
+    link.click();
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(IPC.OpenQuickEdit, {
+        sourcePath: '/work/app/docs/plan/q3.md',
+        create: false,
+      }),
+    );
+  });
+
+  it('stays put on a quick edit linking to a heading of its own file', async () => {
+    const page =
+      '<!doctype html><html><body><p><a href="page.html#end">Down</a></p><h2 id="end">End</h2></body></html>';
+    const invoke = vi
+      .spyOn(ipc, 'invoke')
+      .mockImplementation(async (channel) =>
+        channel === IPC.ReadDocument ? { content: page, missing: false } : [],
+      );
+    const host = openWorkspace('page.html');
+    setStore('projects', 0, { quickEditSource: '/work/app/docs/page.html' });
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    const link = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLAnchorElement>('[data-page] a');
+      if (!found) throw new Error('The page has not rendered yet');
+      return found;
+    });
+    // Opening synced the copy once already; the link must not open it again.
+    const opens = () => invoke.mock.calls.filter(([channel]) => channel === IPC.OpenQuickEdit);
+    const before = opens().length;
+    link.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(opens()).toHaveLength(before);
+  });
+
   it('gives an HTML page no Edit switch, and shows its source from More and back', async () => {
     const html = '<!doctype html>\n<html>\n<body>\n<p>One.</p>\n</body>\n</html>\n';
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>

@@ -30,7 +30,7 @@ import { useFocusRegistration } from '../lib/focus-registration';
 import { openFileInEditor } from '../lib/shell';
 import { store } from '../store/core';
 import { editAsDocument as openAsDocument } from '../documents/store';
-import { joinFolderPath } from '../documents/add-project-plan';
+import { joinFolderPath } from '../lib/path';
 import { errMessage } from '../lib/log';
 import type { CanvasTab, Task } from '../store/types';
 import {

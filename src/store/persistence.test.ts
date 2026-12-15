@@ -22,6 +22,8 @@ vi.mock('../lib/ipc', () => ({
 import { loadState, resolveIncomingPanelUserSize, saveState } from './persistence';
 import { setStore, store } from './core';
 import { setAskCodeProvider } from './ui';
+import { codeProjects } from './projects';
+import { documentEntries } from '../documents/document-list';
 import { IPC } from '../../electron/ipc/channels';
 
 function agentDef(overrides: Partial<AgentDef> = {}): AgentDef {
@@ -3000,6 +3002,50 @@ describe('document terminal persistence', () => {
     await saveState();
     const saved = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
     expect(JSON.parse(saved?.[1].json).tasks[id]).toMatchObject(task);
+  });
+});
+
+describe('document projects of older versions', () => {
+  // Saved before documents moved into one list: the user's own folder and its Git history.
+  const legacy = {
+    id: 'docs',
+    name: 'notes',
+    path: '/home/me/notes',
+    color: '#8ab4f8',
+    isGitRepo: true,
+    kind: 'document',
+    documentPath: 'notes.md',
+    documentOpenPath: 'plan/q3.md',
+    documentRecentPaths: ['plan/q3.md', 'ideas.md'],
+    documentPanelCollapsed: false,
+    documentZoom: 1.1,
+  };
+
+  it('load unchanged and list their documents under Documents, not Projects', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      basePayload({
+        projects: [{ id: 'code', name: 'App', path: '/code/app', color: '' }, legacy],
+        tasks: {},
+        taskOrder: [],
+      }),
+    );
+
+    await loadState();
+
+    expect(store.projects.find((p) => p.id === 'docs')).toMatchObject(legacy);
+    expect(codeProjects().map((p) => p.id)).toEqual(['code']);
+    expect(documentEntries().map((e) => e.filePath)).toEqual([
+      '/home/me/notes/plan/q3.md',
+      '/home/me/notes/ideas.md',
+      '/home/me/notes/notes.md',
+    ]);
+
+    mockInvoke.mockResolvedValue(undefined);
+    await saveState();
+    const saved = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
+    expect(
+      JSON.parse(saved?.[1].json).projects.find((p: { id: string }) => p.id === 'docs'),
+    ).toMatchObject(legacy);
   });
 });
 

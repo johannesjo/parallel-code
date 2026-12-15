@@ -4,7 +4,6 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
-  convertQuickEdit,
   onQuickEditWarning,
   openQuickEdit,
   stopAllQuickEditSyncs,
@@ -370,74 +369,5 @@ describe('openQuickEdit', () => {
     await expect(openQuickEdit(tmpFolder(), path.join(repo, 'index.ts'))).rejects.toThrow(
       'Markdown and HTML',
     );
-  });
-});
-
-describe('convertQuickEdit', () => {
-  it('copies the document into a new project folder and leaves the original', async () => {
-    const { spec } = codeRepo();
-    const data = tmpFolder();
-    const target = await openQuickEdit(data, spec);
-    fs.writeFileSync(path.join(target.projectRoot, 'spec.md'), '# Spec\n\nDraft.\n');
-    const folder = path.join(tmpFolder(), 'spec-project');
-
-    const setup = await convertQuickEdit(data, target.projectRoot, 'spec.md', folder);
-    expect(setup.documentPath).toBe('spec.md');
-    expect(git(folder, 'show', 'HEAD:spec.md')).toBe('# Spec\n\nDraft.\n');
-    expect(fs.existsSync(spec)).toBe(true);
-  });
-
-  it('brings along an edit to the original that no poll has seen yet', async () => {
-    const { spec } = codeRepo();
-    const data = tmpFolder();
-    const target = await openQuickEdit(data, spec);
-    fs.writeFileSync(spec, '# Spec\n\nJust saved in an editor.\n');
-    const folder = path.join(tmpFolder(), 'spec-project');
-
-    await convertQuickEdit(data, target.projectRoot, 'spec.md', folder);
-    expect(fs.readFileSync(path.join(folder, 'spec.md'), 'utf8')).toContain('Just saved');
-  });
-
-  it('refuses a folder inside a repository before writing anything', async () => {
-    const { repo, spec } = codeRepo();
-    const data = tmpFolder();
-    const target = await openQuickEdit(data, spec);
-    const inside = path.join(repo, 'notes');
-
-    await expect(convertQuickEdit(data, target.projectRoot, 'spec.md', inside)).rejects.toThrow(
-      'inside the Git repository',
-    );
-    expect(fs.existsSync(inside)).toBe(false);
-  });
-
-  it('refuses a code repository as the new home', async () => {
-    const { repo, spec } = codeRepo();
-    const data = tmpFolder();
-    const target = await openQuickEdit(data, spec);
-
-    await expect(convertQuickEdit(data, target.projectRoot, 'spec.md', repo)).rejects.toThrow(
-      'holds code',
-    );
-    expect(fs.existsSync(path.join(repo, 'spec.md'))).toBe(false);
-  });
-
-  it('refuses the quick-edit folder itself as a root', async () => {
-    const data = tmpFolder();
-    await openQuickEdit(data, codeRepo().spec);
-    await expect(
-      convertQuickEdit(
-        data,
-        path.join(data, 'quick-edits'),
-        'spec.md',
-        path.join(tmpFolder(), 'x'),
-      ),
-    ).rejects.toThrow('not a quick edit');
-  });
-
-  it('refuses a root that is not one of its quick edits', async () => {
-    const { repo } = codeRepo();
-    await expect(
-      convertQuickEdit(tmpFolder(), repo, 'docs/spec.md', path.join(tmpFolder(), 'x')),
-    ).rejects.toThrow('not a quick edit');
   });
 });
