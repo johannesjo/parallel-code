@@ -68,7 +68,7 @@ function EntryDetail(props: {
 
   async function revert() {
     const ok = await confirm(revertQuestion(props.entry.subject, fileList()), {
-      okLabel: 'Revert',
+      okLabel: 'Undo change',
       kind: 'warning',
     });
     if (!ok) return;
@@ -132,7 +132,7 @@ function EntryDetail(props: {
             <span>
               {fileList().length === 1
                 ? 'Changed 1 file'
-                : `Changed ${fileList().length} files; Revert undoes all of them`}
+                : `Changed ${fileList().length} files; Undo reverses all of them`}
             </span>
             <span class="docws-tabs" role="tablist" aria-label="Changed files">
               <For each={fileList()}>
@@ -167,7 +167,7 @@ function EntryDetail(props: {
             onClick={() => void revert()}
           >
             <UndoIcon size={12} />
-            Revert this commit
+            Undo this change
           </button>
         </div>
       </div>
@@ -210,7 +210,7 @@ function EntryDetail(props: {
 
 /** The revert confirmation, naming every file the revert changes. */
 function revertQuestion(subject: string, files: string[]): string {
-  const ask = `Revert "${subject}"? This adds a new commit that undoes`;
+  const ask = `Undo "${subject}"? This saves a new version that undoes`;
   if (files.length === 0) return `${ask} it.`;
   if (files.length === 1) return `${ask} its change to ${files[0]}.`;
   return `${ask} its changes to all ${files.length} files:\n\n${files.join('\n')}`;
@@ -251,16 +251,19 @@ export function HistoryView() {
     <div class="docws-history">
       <div class="docws-history-list" role="listbox" aria-label="History">
         <div class="docws-compare-bar">
-          <label class="docws-toggle">
+          <label
+            class="docws-toggle"
+            title="Include versions that changed only other files of the project"
+          >
             <input
               type="checkbox"
               checked={wholeProject()}
               onChange={(e) => setWholeProject(e.currentTarget.checked)}
             />
-            Whole project
+            All files
           </label>
           <span style={{ 'margin-left': 'auto' }}>
-            {count()} {count() === 1 ? 'commit' : 'commits'}
+            {count()} {count() === 1 ? 'version' : 'versions'}
           </span>
         </div>
         <Show when={entries.error}>
@@ -270,7 +273,7 @@ export function HistoryView() {
         </Show>
         <Show when={!entries.error && entries()?.length === 0}>
           <div class="docws-empty" style={{ padding: '12px 14px' }}>
-            No commits touch this document yet.
+            No saved versions of this document yet.
           </div>
         </Show>
         <For each={list()}>
@@ -284,7 +287,6 @@ export function HistoryView() {
             >
               <span class="docws-history-subject">{entry.subject}</span>
               <span class="docws-history-meta">
-                <span>{entry.shortSha}</span>
                 <span>{formatRelativeAge(entry.timestamp * 1000, nowMs())}</span>
                 <span class="docws-badge">{entry.manual ? 'manual' : entry.trailers.Agent}</span>
                 <Show when={entry.trailers.Candidate}>

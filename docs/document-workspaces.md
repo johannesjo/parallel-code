@@ -193,7 +193,8 @@ the document.
    (after flushing the Markdown editor) without a notification; a failure is reported.
    The Markdown editor's **Saved** means written to disk. When tracked changes are not yet
    in a version, the History header says _Changed since last version_. History retains
-   older-version previews, diffs, and commit reverts.
+   older-version previews, diffs, and **Undo this change**, which saves a new version that
+   reverses one. **All files** also lists versions that changed only other files of the project.
 7. **Comments and questions.** A comment is a note on a passage, kept for you; a question
    is asked of an agent, which answers it beside the passage. They are separate actions:
    choose **Comment** or **Ask** beside a selected passage.
@@ -427,7 +428,7 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   accepted whole: their blocks are elements of a parsed page, not spans the composer can
   splice back together.
   Rejection commits the run record alone, so the history view (which excludes `.parallel/`)
-  never shows it. Reverting from the history view undoes a commit's content and keeps the
+  never shows it. Reverting from the history view (**Undo this change**) undoes a commit's content and keeps the
   run records, with a `Parallel-Revert` trailer.
 - **Run records are checked on load.** They travel with the repository, so a clone can
   carry records written elsewhere. Worktree paths, branch names and commit hashes are

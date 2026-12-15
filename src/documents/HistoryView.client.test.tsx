@@ -95,8 +95,8 @@ it('shows every file a commit changed, each with its diff', async () => {
 
 it('names every file in the revert confirmation, and cancelling reverts nothing', async () => {
   const host = mount();
-  await vi.waitFor(() => expect(button(host, 'Revert this commit').disabled).toBe(false));
-  button(host, 'Revert this commit').click();
+  await vi.waitFor(() => expect(button(host, 'Undo this change').disabled).toBe(false));
+  button(host, 'Undo this change').click();
   await vi.waitFor(() => expect(confirm).toHaveBeenCalled());
   const message = vi.mocked(confirm).mock.calls[0][0];
   expect(message).toContain('brief.md');
@@ -104,13 +104,13 @@ it('names every file in the revert confirmation, and cancelling reverts nothing'
   expect(revertDocumentCommit).not.toHaveBeenCalled();
 });
 
-it('still offers Revert when the changed files cannot be listed', async () => {
+it('still offers Undo when the changed files cannot be listed', async () => {
   const host = mount(async () => {
     throw new Error('git failed');
   });
   await vi.waitFor(() => expect(host.textContent).toContain('git failed'));
-  expect(button(host, 'Revert this commit').disabled).toBe(false);
-  button(host, 'Revert this commit').click();
+  expect(button(host, 'Undo this change').disabled).toBe(false);
+  button(host, 'Undo this change').click();
   await vi.waitFor(() => expect(confirm).toHaveBeenCalled());
   expect(vi.mocked(confirm).mock.calls[0][0]).toContain('Tighten the plan');
 });

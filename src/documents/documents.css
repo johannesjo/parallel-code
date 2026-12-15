@@ -1492,9 +1492,12 @@
   gap: 6px;
 }
 
-/* A task that is on, such as the tour, shows it on its own button. */
+/* A task that is on, such as Edit or the tour, shows it on its own button, in
+   accent as the task title bar's toggles do: both change what clicks in the
+   document do, so the state must read at a glance. */
 .docws-toolbar-task[aria-pressed='true'] {
-  background: var(--bg-selected);
+  color: var(--accent);
+  background: var(--bg-selected-subtle);
   border-color: var(--border-focus);
 }
 
