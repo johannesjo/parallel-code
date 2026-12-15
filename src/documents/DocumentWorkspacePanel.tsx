@@ -588,10 +588,13 @@ function DocumentPane(props: {
       <Show when={props.toolbarSlot}>
         {(slot) => (
           <Portal mount={slot()} ref={(el) => (el.className = 'docws-toolbar')}>
-            {/* Leads the bar: reading is the default, editing one press away. */}
+            {/* Leads the bar: reading is the default, editing one press away.
+                The source view has no passages to edit, so it hides there, keeping
+                its place so Preview stays where Source was pressed. */}
             <button
               type="button"
               class="docws-btn docws-btn-sm docws-toolbar-task"
+              style={{ visibility: editingMarkdown() ? 'hidden' : 'visible' }}
               aria-label="Edit"
               aria-pressed={annotate() && !tour.active()}
               aria-keyshortcuts="E"

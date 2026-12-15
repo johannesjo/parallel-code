@@ -125,11 +125,13 @@ function edit(text = 'My edit\n') {
 it('offers editing only for Markdown and saves before returning to Preview', async () => {
   await mount();
   edit();
-  // The passage Edit stays in place, unusable while the source is open.
-  expect(button('Edit')?.disabled).toBe(true);
+  // The passage Edit has nothing to do while the source is open, so it hides,
+  // keeping its place so Preview stays where Source was.
+  expect(button('Edit')?.style.visibility).toBe('hidden');
   button('Preview')?.click();
   await vi.waitFor(() => expect(files['notes.md']).toContain('My edit'));
   await vi.waitFor(() => expect(button('Source')).toBeDefined());
+  expect(button('Edit')?.style.visibility).toBe('visible');
   expect(button('Edit')?.disabled).toBe(false);
   expect(documentStore.snapshot?.content).toContain('My edit');
   await openDocumentFile('page.html');

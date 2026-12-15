@@ -240,8 +240,8 @@ the document.
    whole Markdown document, see the next item.
 
 9. **Edit Markdown directly.** For `.md` and `.markdown` files, choose **Source** in the
-   document toolbar. With a passage selected, the cursor lands at the start of its first
-   line. The live Markdown editor saves after a 1.5-second pause;
+   document toolbar; **Edit** hides while the source is open. With a passage selected, the
+   cursor lands at the start of its first line. The live Markdown editor saves after a 1.5-second pause;
    Cmd/Ctrl+S saves immediately. Undo and redo remain available across
    saves and switching between **Source** and **Preview**. Preview keeps the rendered
    diagrams, annotations and passage actions. Switching to Preview, History or a
