@@ -56,7 +56,8 @@ export function closesTaskOnMerge(projectId: string): boolean {
 
 /**
  * Whether a local merge deletes the task's worktree and branch, which closes the task.
- * Both settings must allow it: the merge's cleanup always deletes the branch.
+ * Both settings must allow it: the merge's cleanup always deletes the branch, so where
+ * branches are kept, a local merge leaves the task open even with closeTaskOnMerge on.
  */
 export function cleansUpOnMerge(projectId: string): boolean {
   return closesTaskOnMerge(projectId) && (getProject(projectId)?.deleteBranchOnClose ?? true);

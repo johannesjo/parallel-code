@@ -185,7 +185,8 @@ export function FinishDialog(props: FinishDialogProps) {
     const head = merge.worktreeStatus()?.head_sha;
     return summarizeVerificationRun(run, head).kind === 'failed' && !isVerificationStale(run, head);
   };
-  // Not the local cleanup flag: that follows deleteBranchOnClose, which closeTask applies itself.
+  // Starts ticked when the project closes tasks on merge, or when the dialog was opened to
+  // finish and close. Whether the branch goes too is up to closeTask (deleteBranchOnClose).
   const [closeAfterPrMerge, setCloseAfterPrMerge] = createSignal(true);
   // Memory proposals the user ticked; accepted when the main action runs.
   const [remember, setRemember] = createSignal<string[]>([]);
