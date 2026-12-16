@@ -23,6 +23,8 @@ beforeEach(() => {
   setStore('seenFeatureHints', []);
   setStore('showSidebarProgress', true);
   setStore('completedTaskDate', getLocalDateKey());
+  setStore('workspaceToolsCollapsed', false);
+  setStore('remoteAccess', { enabled: false, connectedClients: 0 });
 });
 
 afterEach(() => {
@@ -73,6 +75,40 @@ describe('SidebarFooter star request', () => {
     expect(store.seenFeatureHints).toEqual(['github-star']);
     expect(invoke).not.toHaveBeenCalledWith(IPC.ShellOpenExternal, expect.anything());
     expect(starTip()).toBeUndefined();
+  });
+});
+
+describe('SidebarFooter workspace heading', () => {
+  const tools = () => document.getElementById('sidebar-workspace-tools');
+  const folded = () => tools()?.closest('[inert]') !== null;
+  const headingDot = () => document.querySelector('h2 [aria-label="Phone connected"]');
+
+  it('starts open and folds the tools out of reach', () => {
+    mountWithMergesToday(0);
+    const heading = button('Workspace');
+    expect(heading?.getAttribute('aria-expanded')).toBe('true');
+    expect(folded()).toBe(false);
+
+    heading?.click();
+    expect(store.workspaceToolsCollapsed).toBe(true);
+    expect(heading?.getAttribute('aria-expanded')).toBe('false');
+    expect(folded()).toBe(true);
+
+    heading?.click();
+    expect(store.workspaceToolsCollapsed).toBe(false);
+    expect(folded()).toBe(false);
+  });
+
+  it('moves the connected phone dot to the heading while folded', () => {
+    setStore('remoteAccess', { enabled: true, connectedClients: 1 });
+    mountWithMergesToday(0);
+    expect(headingDot()).toBeNull();
+
+    button('Workspace')?.click();
+    expect(headingDot()).not.toBeNull();
+
+    setStore('remoteAccess', 'connectedClients', 0);
+    expect(headingDot()).toBeNull();
   });
 });
 
