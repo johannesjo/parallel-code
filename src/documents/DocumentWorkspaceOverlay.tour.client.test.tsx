@@ -167,7 +167,7 @@ const tourButton = (name: string) => {
 
 /** Starts the tour from the toolbar and lets the model's cards arrive. */
 async function startTour() {
-  await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
+  await vi.waitFor(() => expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('false'));
   toolbarButton('Tour').click();
   await vi.waitFor(() => expect(channels.length).toBeGreaterThan(0));
   const run = channels[channels.length - 1];
@@ -181,7 +181,7 @@ it('offers the tour in the header without opening the More menu', async () => {
 
   const more = host.querySelector<HTMLButtonElement>('button[aria-label="More"]');
   expect(more?.getAttribute('aria-expanded')).toBe('false');
-  await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
+  await vi.waitFor(() => expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('false'));
   expect(toolbarButton('Tour').textContent?.trim()).toBe('Tour');
 
   openMenu();
@@ -194,8 +194,47 @@ it('offers no tour of a document too short to need one', async () => {
   await mount();
   await openDocumentFile('short.md');
 
-  expect(toolbarButton('Tour').disabled).toBe(true);
+  expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('true');
   expect(toolbarButton('Tour').title).toBe('This document is too short for a tour.');
+});
+
+it('says why the tour is off when its greyed-out button is clicked', async () => {
+  await mount();
+  await openDocumentFile('short.md');
+  const why = () => host.querySelector('.docws-header-actions [role="status"]');
+  expect(why()?.textContent ?? '').toBe('');
+
+  toolbarButton('Tour').click();
+
+  expect(why()?.textContent).toBe('This document is too short for a tour.');
+  expect(why()?.classList.contains('is-shown')).toBe(true);
+  expect(balloon()).toBeNull();
+  expect(channels).toHaveLength(0);
+
+  toolbarButton('Tour').dispatchEvent(new FocusEvent('blur'));
+  expect(why()?.textContent ?? '').toBe('');
+
+  toolbarButton('Tour').click();
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+  toolbarButton('Tour').dispatchEvent(escape);
+  expect(why()?.textContent ?? '').toBe('');
+  expect(why()?.classList.contains('is-shown')).toBe(false);
+  expect(escape.defaultPrevented).toBe(true);
+});
+
+it('does not bring back a closed reason for a later document', async () => {
+  await mount();
+  await openDocumentFile('short.md');
+  const why = () => host.querySelector('.docws-header-actions [role="status"]');
+  toolbarButton('Tour').click();
+  expect(why()?.classList.contains('is-shown')).toBe(true);
+
+  await openDocumentFile('sync.md');
+  await vi.waitFor(() => expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('false'));
+  await openDocumentFile('short.md');
+
+  expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('true');
+  expect(why()?.classList.contains('is-shown')).toBe(false);
 });
 
 it('ends a running tour when the composer takes the document', async () => {
@@ -286,7 +325,7 @@ it('starts a tour that leaves the code alone unless the check is switched on', a
 
 it('lets the tour read the code once the check in Tour options is on', async () => {
   await mount();
-  await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
+  await vi.waitFor(() => expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('false'));
 
   codeCheck().input.click();
   await startTour();
@@ -297,7 +336,7 @@ it('lets the tour read the code once the check in Tour options is on', async () 
 it('offers no code check where the backend finds no code beside the document', async () => {
   codeFolder = null;
   await mount();
-  await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
+  await vi.waitFor(() => expect(toolbarButton('Tour').getAttribute('aria-disabled')).toBe('false'));
 
   expect(codeCheck().input.disabled).toBe(true);
   expect(codeCheck().label.title).toContain('No code was found');

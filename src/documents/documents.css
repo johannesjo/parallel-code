@@ -3031,6 +3031,45 @@
   background: var(--bg-selected);
 }
 
+/* Anchors the reason a greyed-out Tour gives when clicked; the reason floats
+   below the header so showing it moves nothing. */
+.docws-tour-entry {
+  position: relative;
+  display: flex;
+}
+
+.docws-segment[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.docws-segment[aria-disabled='true']:hover {
+  background: transparent;
+}
+
+.docws-tour-why {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 4px;
+  z-index: var(--docws-floating-z);
+  width: max-content;
+  max-width: 220px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+  visibility: hidden;
+}
+
+.docws-tour-why.is-shown {
+  visibility: visible;
+}
+
 /* Holds its width when empty, so a count arriving moves nothing. */
 .docws-toggle-count {
   display: inline-block;

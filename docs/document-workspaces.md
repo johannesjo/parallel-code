@@ -91,7 +91,8 @@ the document.
 3. The workspace opens full page, like a large dialog, and closing it returns to the tiles or board it covered. Opened beside the board or while a new-task draft is open, or after leaving focus mode with the header's focus button once it was used, it is a resizable panel alongside coding tasks, defaulting to 960px. The document gets the full panel until you open the side panel.
    The header's **Comments**, **Agent** and **History** toggles open the side panel on that view; pressing the open one closes it, and so does Esc inside the panel (focus returns to its toggle). The choice is remembered per project, and the panel starts closed. Comments and History show a muted count (open comments; runs waiting for a decision). **Agent** shows the terminal of the document's task, the task the document was opened from or one picked for it; the document has no agent of its own. A manually resized width is remembered.
    The single-row toolbar holds the filename. The header's **Tour** button starts and ends a
-   tour; when the document can't have one it is disabled and says why. The header's
+   tour; when the document can't have one it is greyed out, and clicking it says why (too
+   short, or the editor, composer or review is open). The header's
    **More** menu holds **Compare agents' proposals…** and **Tour settings** with the tour **Model**, **Reasoning**
    level and **Check against the code**, the external editor, file manager and project
    settings, then **Full page**, **Full width** (Markdown) and zoom. After a comment is deleted,

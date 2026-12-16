@@ -1,4 +1,4 @@
-import { Show, createMemo, type JSX } from 'solid-js';
+import { Show, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js';
 import { store } from '../store/core';
 import { documentFocused } from '../store/project-pages';
 import { setDocumentFullWidth, workspaceViewTransitionTypes } from '../store/ui';
@@ -139,32 +139,60 @@ function FullPageItem(props: { taskId: string | null; active: boolean }) {
   );
 }
 
-/** Starts or ends the tour; in the header rather than the menu so it can be found. */
+/**
+ * Starts or ends the tour; in the header rather than the menu so it can be found.
+ * Greyed out but still clickable when no tour can start, so a click can say why:
+ * a disabled button only explains itself in a hover tooltip.
+ */
 function TourButton(props: { controls: PaneControls | undefined }) {
   const tour = () => props.controls?.tour;
   const active = () => tour()?.active() ?? false;
+  const reason = () => (active() ? '' : (tour()?.unavailable() ?? ''));
+  const off = () => !tour() || reason() !== '';
+  const [asked, setAsked] = createSignal(false);
+  // A note asked for one reason must not reappear later showing another.
+  createEffect(on(reason, () => setAsked(false), { defer: true }));
   return (
-    <div class="docws-segments">
-      <button
-        type="button"
-        class="docws-btn docws-btn-sm docws-segment"
-        aria-pressed={active()}
-        aria-label={active() ? 'End the tour' : 'Take a tour'}
-        disabled={!tour() || (!active() && tour()?.unavailable() !== '')}
-        title={
-          active()
-            ? 'End the tour'
-            : tour()?.unavailable() || 'Walk through this document, one passage at a time'
-        }
-        onClick={() => {
-          const t = tour();
-          if (t?.active()) t.stop();
-          else t?.start();
-        }}
+    <div class="docws-tour-entry">
+      <div class="docws-segments">
+        <button
+          type="button"
+          class="docws-btn docws-btn-sm docws-segment"
+          aria-pressed={active()}
+          aria-label={active() ? 'End the tour' : 'Take a tour'}
+          aria-disabled={off()}
+          title={
+            active()
+              ? 'End the tour'
+              : reason() || 'Walk through this document, one passage at a time'
+          }
+          onClick={() => {
+            const t = tour();
+            if (off()) setAsked(true);
+            else if (t?.active()) t.stop();
+            else t?.start();
+          }}
+          onBlur={() => setAsked(false)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape' || !asked()) return;
+            // Escape closes only the note, not whatever holds the header.
+            e.preventDefault();
+            e.stopPropagation();
+            setAsked(false);
+          }}
+        >
+          <TourIcon size={13} />
+          <span class="docws-segment-label">Tour</span>
+        </button>
+      </div>
+      {/* Always mounted so screen readers announce the reason when it appears. */}
+      <span
+        class="docws-tour-why"
+        classList={{ 'is-shown': asked() && reason() !== '' }}
+        role="status"
       >
-        <TourIcon size={13} />
-        <span class="docws-segment-label">Tour</span>
-      </button>
+        {asked() ? reason() : ''}
+      </span>
     </div>
   );
 }
