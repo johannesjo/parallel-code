@@ -1955,7 +1955,8 @@
   min-height: 30px;
 }
 
-.docws-note:focus-visible {
+.docws-note:focus-visible,
+.docws-bubble-edit:focus-visible {
   outline: none;
   border-color: var(--border-focus);
   box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--border-focus) 38%, transparent);
@@ -2240,6 +2241,68 @@
   white-space: pre-wrap;
   color: var(--fg);
   cursor: text;
+}
+
+/* A comment is edited where it is read: the field takes the text's font and
+   width, and its frame sits just outside the text, so nothing rewraps or moves. */
+.docws-bubble-editing {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.docws-comment-row .docws-bubble-editing {
+  font: 13px/1.5 var(--font-ui);
+}
+
+.docws-bubble-edit {
+  box-sizing: border-box;
+  width: calc(100% + 10px);
+  margin: -3px -5px 0;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  color: var(--fg);
+  font: inherit;
+  field-sizing: content;
+  resize: none;
+  transition:
+    border-color var(--motion-fast) var(--ease-out),
+    background-color var(--motion-fast) var(--ease-out);
+}
+
+@starting-style {
+  .docws-bubble-edit {
+    border-color: transparent;
+    background-color: transparent;
+  }
+}
+
+/* Kept in its place, but not offered: the field, not the entry, has the click now. */
+.docws-bubble-editing .docws-comment-source {
+  visibility: hidden;
+}
+
+.docws-bubble-actions.is-editing {
+  visibility: hidden;
+}
+
+.docws-bubble-edit-actions {
+  animation: fadeIn var(--motion-enter) var(--ease-out);
+}
+
+/* After the rules above, which would otherwise win at equal specificity. */
+@media (prefers-reduced-motion: reduce) {
+  .docws-bubble-edit {
+    transition: none;
+  }
+
+  .docws-bubble-edit-actions {
+    animation: none;
+  }
 }
 
 .docws-bubble-quote {

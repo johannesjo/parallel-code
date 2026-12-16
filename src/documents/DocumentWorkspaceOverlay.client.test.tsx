@@ -8,7 +8,9 @@ import {
   setDocumentSelection,
   openDocumentFile,
   openDocumentWorkspace,
+  loadDocumentAnnotations,
   refreshDocumentSnapshot,
+  updateDocumentAnnotationText,
 } from './store';
 import { refreshHistory } from './history-selection';
 import { IPC } from '../../electron/ipc/channels';
@@ -702,6 +704,64 @@ describe('DocumentWorkspacePanel', () => {
     expect(documentStore.composerDraft).toMatchObject({ text: '', mode: 'proposals' });
     expect(host.querySelector('.docws-header [aria-label="More"]')).not.toBeNull();
   });
+
+  it.each([
+    ['a text file', 'notes.txt', 'First paragraph.\n\nSecond paragraph.\n', 'First paragraph.'],
+    [
+      'an HTML page',
+      'page.html',
+      '<!doctype html>\n<html>\n<body>\n<p>First paragraph.</p>\n<p>Second paragraph.</p>\n</body>\n</html>\n',
+      // A page's passage is quoted as its source.
+      '<p>First paragraph.</p>',
+    ],
+  ])(
+    'keeps a pinned note open on %s while its comment is saved',
+    async (_, path, content, quote) => {
+      const saved = {
+        id: 'n1',
+        kind: 'note' as const,
+        anchor: {
+          path,
+          baseSha: null,
+          startLine: 1,
+          endLine: 1,
+          quote,
+          prefix: '',
+          suffix: '',
+        },
+        text: 'Check this.',
+        createdAt: '2026-01-01T10:00:00Z',
+        updatedAt: '2026-01-01T10:00:00Z',
+        resolved: false,
+      };
+      vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) => {
+        if (channel === IPC.ReadDocument) return { content, missing: false, dirty: false };
+        if (channel === IPC.ListDocumentAnnotations) return [saved];
+        if (channel === IPC.SaveDocumentAnnotation) return args?.annotation;
+        return [];
+      });
+      const host = openWorkspace(path);
+      setStore('documentWorkspacesEnabled', true);
+      await openDocumentWorkspace('docs');
+      await loadDocumentAnnotations();
+      const symbol = await vi.waitFor(() => {
+        const found = host.querySelector<HTMLButtonElement>('.docws-marker-btn');
+        if (!found) throw new Error('No symbol for the note');
+        return found;
+      });
+      symbol.click();
+      expect(symbol.getAttribute('aria-expanded')).toBe('true');
+
+      expect(await updateDocumentAnnotationText('n1', 'Check this twice.')).toBe(true);
+
+      await vi.waitFor(() =>
+        expect(document.querySelector('.docws-marker-pop .docws-bubble-text')?.textContent).toBe(
+          'Check this twice.',
+        ),
+      );
+      expect(host.querySelector('.docws-marker-btn')?.getAttribute('aria-expanded')).toBe('true');
+    },
+  );
 
   it('selects without opening a composer, then saves a comment on the same passage and lists it', async () => {
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) => {

@@ -49,66 +49,75 @@ export function CommentsPanel(props: { project: Project }) {
           fallback={<div class="docws-empty">Comments you place on the document appear here.</div>}
         >
           <For each={listedComments()}>
-            {(comment) => (
-              // Pointing at a comment shades its passage in the editor.
-              <div
-                class="docws-comment-row"
-                data-comment-row={comment.id}
-                onMouseEnter={() => pointComment(comment.id)}
-                onMouseLeave={() => pointComment(null)}
-                onFocusIn={() => pointComment(comment.id)}
-                onFocusOut={() => pointComment(null)}
-              >
-                <AnnotationBubble
-                  annotation={comment}
-                  removeLabel={
-                    commentNumber(comment.id)
-                      ? `Remove comment ${commentNumber(comment.id)}`
-                      : 'Remove question'
-                  }
-                  entry={() => (
-                    <button
-                      type="button"
-                      class="docws-note-entry"
-                      disabled={isTextRemoved(comment.id)}
-                      onClick={() => {
-                        leaveVersion();
-                        focusAnnotation(comment.id);
-                      }}
+            {(comment) => {
+              // The number and quoted words, read above the comment and kept while it is edited.
+              const passage = () => (
+                <>
+                  <span class="docws-comment-head">
+                    <span
+                      class="docws-comment-number"
+                      classList={{ 'is-waiting': commentNumber(comment.id) === undefined }}
+                      aria-hidden="true"
                     >
-                      <span class="docws-comment-head">
-                        <span
-                          class="docws-comment-number"
-                          classList={{ 'is-waiting': commentNumber(comment.id) === undefined }}
-                          aria-hidden="true"
-                        >
-                          <Show
-                            when={commentNumber(comment.id)}
-                            fallback={<span class="inline-spinner" />}
-                          >
-                            {(n) => n()}
-                          </Show>
-                        </span>
-                        <span class="docws-comment-quote">{quoteOf(comment)}</span>
-                        <Show when={isTextRemoved(comment.id)}>
-                          <em class="docws-comment-removed">Not in the text</em>
-                        </Show>
-                      </span>
                       <Show
-                        when={
-                          !isTextRemoved(comment.id) &&
-                          HTML_PAGE_PATH.test(comment.anchor.path) &&
-                          scripted()
-                        }
+                        when={commentNumber(comment.id)}
+                        fallback={<span class="inline-spinner" />}
                       >
-                        <span class="docws-comment-source">Show in source</span>
+                        {(n) => n()}
                       </Show>
-                      <span>{comment.text}</span>
-                    </button>
-                  )}
-                />
-              </div>
-            )}
+                    </span>
+                    <span class="docws-comment-quote">{quoteOf(comment)}</span>
+                    <Show when={isTextRemoved(comment.id)}>
+                      <em class="docws-comment-removed">Not in the text</em>
+                    </Show>
+                  </span>
+                  <Show
+                    when={
+                      !isTextRemoved(comment.id) &&
+                      HTML_PAGE_PATH.test(comment.anchor.path) &&
+                      scripted()
+                    }
+                  >
+                    <span class="docws-comment-source">Show in source</span>
+                  </Show>
+                </>
+              );
+              return (
+                // Pointing at a comment shades its passage in the editor.
+                <div
+                  class="docws-comment-row"
+                  data-comment-row={comment.id}
+                  onMouseEnter={() => pointComment(comment.id)}
+                  onMouseLeave={() => pointComment(null)}
+                  onFocusIn={() => pointComment(comment.id)}
+                  onFocusOut={() => pointComment(null)}
+                >
+                  <AnnotationBubble
+                    annotation={comment}
+                    removeLabel={
+                      commentNumber(comment.id)
+                        ? `Remove comment ${commentNumber(comment.id)}`
+                        : 'Remove question'
+                    }
+                    entry={() => (
+                      <button
+                        type="button"
+                        class="docws-note-entry"
+                        disabled={isTextRemoved(comment.id)}
+                        onClick={() => {
+                          leaveVersion();
+                          focusAnnotation(comment.id);
+                        }}
+                      >
+                        {passage()}
+                        <span>{comment.text}</span>
+                      </button>
+                    )}
+                    entryHead={passage}
+                  />
+                </div>
+              );
+            }}
           </For>
         </Show>
       </div>

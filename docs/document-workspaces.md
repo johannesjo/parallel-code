@@ -222,8 +222,9 @@ the document.
    terminal in one prompt. They leave the list once the agent has them; while the prompt
    waits for a busy agent they stay. Editing a comment after sending keeps its newer revision
    in the list. **Take back** returns the message to its field. Both the panel and the bubble
-   have Edit and Remove buttons beside the text. Edit opens an
-   explicit editor with Save and Cancel. Unsaved edits survive panel switches and failed
+   have Edit and Remove buttons beside the text. Edit opens the text
+   for editing in place, with Save and Cancel below: the text keeps its size, place and line breaks, and
+   in the panel its number and quoted words stay above it. Unsaved edits survive panel switches and failed
    saves. Save or cancel them before sending the comments. A comment's numbered
    marker in Markdown focuses its entry on click, Enter or Space; resting the pointer on it,
    or focusing it, shows the comment, or the question and its answer, in a popup where it

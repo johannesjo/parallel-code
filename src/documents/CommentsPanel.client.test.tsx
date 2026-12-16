@@ -163,3 +163,62 @@ it('reports the comment the pointer or focus is on, for the editor to show its p
   entry?.blur();
   expect(workspaceUi.pointedCommentId).toBeNull();
 });
+
+it('keeps the number and the quoted words above a comment while it is edited', async () => {
+  const host = await mount([note('c1', 3)]);
+  const row = await vi.waitFor(() => {
+    const found = rows(host)[0];
+    if (!found) throw new Error('No row for the comment');
+    return found;
+  });
+
+  row.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')?.click();
+
+  expect(row.querySelector('textarea[aria-label="Edit comment"]')).not.toBeNull();
+  expect(pill(row)?.textContent).toBe('1');
+  expect(quotes(host)).toEqual(['Monday: Fog at dawn. Tuesday: Clear skies.']);
+  // The draft lives in the document store, past this test.
+  [...row.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')?.click();
+});
+
+it('ends an edit with Escape, back to the comment under its number', async () => {
+  const host = await mount([note('c1', 3)]);
+  const row = await vi.waitFor(() => {
+    const found = rows(host)[0];
+    if (!found) throw new Error('No row for the comment');
+    return found;
+  });
+  row.querySelector<HTMLButtonElement>('button[aria-label="Edit comment"]')?.click();
+  const box = row.querySelector<HTMLTextAreaElement>('textarea');
+  if (!box) throw new Error('No edit field');
+  box.value = 'Changed my mind.';
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+
+  box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+
+  expect(row.querySelector('textarea')).toBeNull();
+  expect(pill(row)?.textContent).toBe('1');
+  expect(row.querySelector('.docws-note-entry')?.textContent).toContain('Comment c1');
+});
+
+it('keeps the spinner above a question being answered while it is edited', async () => {
+  const asked: DocumentAnnotation = {
+    ...note('q1', 3),
+    kind: 'question',
+    text: 'Why fog?',
+    answerStatus: 'pending',
+  };
+  const host = await mount([asked]);
+  const row = await vi.waitFor(() => {
+    const found = rows(host)[0];
+    if (!found) throw new Error('No row for the question');
+    return found;
+  });
+
+  row.querySelector<HTMLButtonElement>('button[aria-label="Edit question"]')?.click();
+
+  expect(row.querySelector('textarea')?.value).toBe('Why fog?');
+  expect(pill(row)?.querySelector('.inline-spinner')).toBeInstanceOf(HTMLElement);
+  // The draft lives in the document store, past this test.
+  [...row.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')?.click();
+});

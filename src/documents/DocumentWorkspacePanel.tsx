@@ -1035,11 +1035,13 @@ function DocumentPane(props: {
               }}
               hasMarker={(index) => (placed().byBlock.get(index)?.length ?? 0) > 0}
               blockMarker={(index) => {
-                const annotations = placed().byBlock.get(index);
+                // Read where it is used: read here, a saved note would rebuild its
+                // symbol and close the bubble it was edited in.
+                const annotations = () => placed().byBlock.get(index) ?? [];
                 return (
-                  <Show when={annotations?.length}>
+                  <Show when={annotations().length}>
                     <AnnotationMarker
-                      annotations={annotations ?? []}
+                      annotations={annotations()}
                       floatingUiVisible={floatingUiVisible()}
                     />
                   </Show>

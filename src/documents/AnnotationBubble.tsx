@@ -19,6 +19,8 @@ interface AnnotationBubbleProps {
   annotation: DocumentAnnotation;
   /** In the comments list, the numbered passage link also shows the comment text. */
   entry?: () => JSX.Element;
+  /** In the comments list, the number and quoted words, kept above the text while it is edited. */
+  entryHead?: () => JSX.Element;
   removeLabel?: string;
   /** The passage could not be found in the current version. */
   detached?: boolean;
@@ -102,12 +104,23 @@ export function AnnotationBubble(props: AnnotationBubbleProps) {
           {props.annotation.anchor.quote.slice(0, 300)}
         </div>
       </Show>
-      <Show
-        when={!editing()}
-        fallback={
-          <div>
+      {/* Edited in place: the text keeps its size, place and line breaks, since
+          the buttons beside it keep their room while hidden. */}
+      <div class="docws-bubble-main">
+        <Show
+          when={editing()}
+          fallback={
+            props.entry?.() ?? (
+              <div class="docws-bubble-text" onDblClick={startEdit} title="Double-click to edit">
+                {props.annotation.text}
+              </div>
+            )
+          }
+        >
+          <div class="docws-bubble-editing">
+            {props.entryHead?.()}
             <textarea
-              class="docws-note"
+              class="docws-bubble-edit"
               aria-label="Edit comment"
               disabled={saving()}
               value={draft()}
@@ -126,73 +139,71 @@ export function AnnotationBubble(props: AnnotationBubbleProps) {
               }}
               ref={(el) => requestAnimationFrame(() => el.focus())}
             />
-            <div class="docws-run-actions">
-              <button
-                type="button"
-                class="docws-btn docws-btn-sm docws-btn-primary"
-                disabled={saving() || !draft().trim()}
-                title={`${mod}+Enter to save`}
-                onClick={() => void commitEdit()}
+          </div>
+        </Show>
+        <div class="docws-bubble-actions" classList={{ 'is-editing': editing() }}>
+          <button
+            type="button"
+            class="docws-icon-btn"
+            aria-label={isQuestion() ? 'Edit question' : 'Edit comment'}
+            title={isQuestion() ? 'Edit question' : 'Edit comment'}
+            disabled={edit.removing}
+            onClick={startEdit}
+          >
+            <PencilIcon size={12} />
+          </button>
+          <button
+            type="button"
+            class="docws-icon-btn docws-btn-danger"
+            aria-label={props.removeLabel ?? 'Remove'}
+            title="Remove (Del). Undo from the toolbar."
+            disabled={edit.removing}
+            onClick={() => void deleteDocumentAnnotation(props.annotation.id)}
+          >
+            <TrashIcon size={12} />
+          </button>
+        </div>
+      </div>
+      <Show
+        when={editing()}
+        fallback={
+          <div class="docws-bubble-meta">
+            <Show when={props.detached}>
+              <span
+                class="docws-badge docws-badge-stale"
+                title="The passage this was attached to is no longer in the document"
               >
-                {saving() ? 'Saving…' : 'Save comment'}
-              </button>
-              <button
-                type="button"
-                class="docws-btn docws-btn-sm"
-                disabled={saving()}
-                onClick={() => edit.set(undefined)}
-              >
-                Cancel
-              </button>
-            </div>
+                detached
+              </span>
+            </Show>
+            <time
+              class="docws-bubble-time"
+              dateTime={props.annotation.createdAt}
+              title={new Date(props.annotation.createdAt).toLocaleString()}
+            >
+              {shortTime(props.annotation.createdAt)}
+            </time>
           </div>
         }
       >
-        <div class="docws-bubble-main">
-          {props.entry?.() ?? (
-            <div class="docws-bubble-text" onDblClick={startEdit} title="Double-click to edit">
-              {props.annotation.text}
-            </div>
-          )}
-          <div class="docws-bubble-actions">
-            <button
-              type="button"
-              class="docws-icon-btn"
-              aria-label={isQuestion() ? 'Edit question' : 'Edit comment'}
-              title={isQuestion() ? 'Edit question' : 'Edit comment'}
-              disabled={edit.removing}
-              onClick={startEdit}
-            >
-              <PencilIcon size={12} />
-            </button>
-            <button
-              type="button"
-              class="docws-icon-btn docws-btn-danger"
-              aria-label={props.removeLabel ?? 'Remove'}
-              title="Remove (Del). Undo from the toolbar."
-              disabled={edit.removing}
-              onClick={() => void deleteDocumentAnnotation(props.annotation.id)}
-            >
-              <TrashIcon size={12} />
-            </button>
-          </div>
-        </div>
-        <div class="docws-bubble-meta">
-          <Show when={props.detached}>
-            <span
-              class="docws-badge docws-badge-stale"
-              title="The passage this was attached to is no longer in the document"
-            >
-              detached
-            </span>
-          </Show>
-          <time
-            class="docws-bubble-time"
-            dateTime={props.annotation.createdAt}
-            title={new Date(props.annotation.createdAt).toLocaleString()}
+        <div class="docws-run-actions docws-bubble-edit-actions">
+          <button
+            type="button"
+            class="docws-btn docws-btn-sm docws-btn-primary"
+            disabled={saving() || !draft().trim()}
+            title={`${mod}+Enter to save`}
+            onClick={() => void commitEdit()}
           >
-            {shortTime(props.annotation.createdAt)}
-          </time>
+            {saving() ? 'Saving…' : 'Save comment'}
+          </button>
+          <button
+            type="button"
+            class="docws-btn docws-btn-sm"
+            disabled={saving()}
+            onClick={() => edit.set(undefined)}
+          >
+            Cancel
+          </button>
         </div>
       </Show>
       <Show when={isQuestion()}>
