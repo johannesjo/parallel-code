@@ -5,9 +5,12 @@ import { HTML_PAGE_PATH, runsScripts } from './LivePage';
 import { documentStore, setCommentMessage } from './store';
 import { readableQuote } from './page-selection-blocks';
 import { isUnplacedAnchor } from './annotation-anchor';
-import { focusAnnotation } from './workspace-ui';
+import { focusAnnotation, pointComment } from './workspace-ui';
 import { leaveVersion } from './history-selection';
-import { isTextRemoved, openComments } from './comment-list';
+import { commentNumber, isTextRemoved, listedComments, openComments } from './comment-list';
+import { isHtmlDocument } from './html-document';
+import { plainMarkdownText } from '../lib/plain-markdown';
+import type { DocumentAnnotation } from './types';
 import {
   commentMessage,
   editingComments,
@@ -17,10 +20,23 @@ import {
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
+/** What a comment is on, as one line: the words picked, else its passage, as the reader sees it. */
+function quoteOf(comment: DocumentAnnotation): string {
+  const content = documentStore.snapshot?.content;
+  const text = readableQuote(
+    comment.anchor.excerpt?.text ?? comment.anchor.quote,
+    content,
+    isTextRemoved(comment.id) && isUnplacedAnchor(comment.anchor),
+  );
+  return oneLine(isHtmlDocument(content) ? text : plainMarkdownText(text));
+}
+
 /**
  * The document's comments, numbered as their marks in the text are, and the
  * one message that sends them to the agent together. Sent comments leave the
- * list; until then they stay, also after the document is closed.
+ * list; until then they stay, also after the document is closed. A question an
+ * agent is answering stands in its place with a spinner for its number, and
+ * takes the number once answered.
  */
 export function CommentsPanel(props: { project: Project }) {
   const comments = openComments;
@@ -29,15 +45,27 @@ export function CommentsPanel(props: { project: Project }) {
     <>
       <div class="docws-rail-list" aria-label="Document comments">
         <Show
-          when={comments().length > 0}
+          when={listedComments().length > 0}
           fallback={<div class="docws-empty">Comments you place on the document appear here.</div>}
         >
-          <For each={comments()}>
-            {(comment, index) => (
-              <div class="docws-comment-row" data-comment-row={comment.id}>
+          <For each={listedComments()}>
+            {(comment) => (
+              // Pointing at a comment shades its passage in the editor.
+              <div
+                class="docws-comment-row"
+                data-comment-row={comment.id}
+                onMouseEnter={() => pointComment(comment.id)}
+                onMouseLeave={() => pointComment(null)}
+                onFocusIn={() => pointComment(comment.id)}
+                onFocusOut={() => pointComment(null)}
+              >
                 <AnnotationBubble
                   annotation={comment}
-                  removeLabel={`Remove comment ${index() + 1}`}
+                  removeLabel={
+                    commentNumber(comment.id)
+                      ? `Remove comment ${commentNumber(comment.id)}`
+                      : 'Remove question'
+                  }
                   entry={() => (
                     <button
                       type="button"
@@ -49,18 +77,19 @@ export function CommentsPanel(props: { project: Project }) {
                       }}
                     >
                       <span class="docws-comment-head">
-                        <span class="docws-comment-number" aria-hidden="true">
-                          {index() + 1}
+                        <span
+                          class="docws-comment-number"
+                          classList={{ 'is-waiting': commentNumber(comment.id) === undefined }}
+                          aria-hidden="true"
+                        >
+                          <Show
+                            when={commentNumber(comment.id)}
+                            fallback={<span class="inline-spinner" />}
+                          >
+                            {(n) => n()}
+                          </Show>
                         </span>
-                        <span class="docws-comment-quote">
-                          {oneLine(
-                            readableQuote(
-                              comment.anchor.quote,
-                              documentStore.snapshot?.content,
-                              isTextRemoved(comment.id) && isUnplacedAnchor(comment.anchor),
-                            ),
-                          )}
-                        </span>
+                        <span class="docws-comment-quote">{quoteOf(comment)}</span>
                         <Show when={isTextRemoved(comment.id)}>
                           <em class="docws-comment-removed">Not in the text</em>
                         </Show>

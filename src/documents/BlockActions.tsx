@@ -10,6 +10,7 @@ import {
 import { Portal } from 'solid-js/web';
 import { createAnchorEffect } from '../lib/floating';
 import { NoteIcon, QuestionIcon } from '../components/icons';
+import { keepOpen } from './press';
 
 /** Passage actions: Comment keeps a note on the passage; Ask has an agent answer a question beside it. */
 export type BlockActionKind = 'note' | 'ask';
@@ -44,6 +45,38 @@ export const BLOCK_ACTIONS: readonly BlockAction[] = [
 ];
 
 const INSET = 6;
+/** Room between a bar in the margin and its passage: clear of the hover outline. */
+const MARGIN_GAP = 8;
+
+interface Pane {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+/**
+ * In the margin left of the passage, beside its first line: centred on a line
+ * shorter than the bar, level with the top of a taller passage. Null when the
+ * pane leaves no room there.
+ */
+function besideInMargin(block: HTMLElement, rect: DOMRect, bar: DOMRect, pane: Pane) {
+  // A list's bullets stand outside its items, in the list's own box.
+  const list = block.closest('ul, ol')?.getBoundingClientRect().left ?? Infinity;
+  const column = Math.min(rect.left, block.getBoundingClientRect().left, list);
+  const x = column - MARGIN_GAP - bar.width;
+  if (x < pane.left) return null;
+  return { x, y: rect.top + Math.min(0, (rect.height - bar.height) / 2) };
+}
+
+/** Above the passage, or below it when there is more room there. */
+function aboveOrBelow(rect: DOMRect, bar: DOMRect, pane: Pane, alignLeft: boolean) {
+  const preferred = alignLeft ? rect.left : rect.right - bar.width - INSET;
+  const x = Math.max(pane.left, Math.min(preferred, pane.right - bar.width));
+  const above = rect.top - pane.top;
+  const below = pane.bottom - rect.bottom;
+  return { x, y: above >= bar.height || above >= below ? rect.top - bar.height : rect.bottom };
+}
 
 interface BlockActionsProps {
   floatingUiVisible?: boolean;
@@ -53,8 +86,12 @@ interface BlockActionsProps {
   /** Use the selected lines when the native range covers part of a block or several blocks. */
   selectionRect?: () => DOMRect | undefined;
   viewport?: Accessor<HTMLElement | undefined>;
-  /** A page's § button and markers sit on the right; its toolbar takes the left. */
-  alignLeft?: boolean;
+  /**
+   * Stand in the left margin beside the passage, where the pointer reaches it
+   * without crossing other text, when the pane leaves room; above it, at its
+   * left, otherwise. For a page, whose § button and markers take the right.
+   */
+  inMargin?: boolean;
   /** The keys that do the same where the plain letter would type (the editor); `C` and `A` otherwise. */
   shortcuts?: Partial<Record<BlockActionKind, string>>;
   onAction: (kind: BlockActionKind) => void;
@@ -72,7 +109,8 @@ interface BlockActionsProps {
  * Actions for the selected passage, or the block under the pointer.
  * Choosing an action opens the composer; selection itself keeps focus in the prose. One
  * bar serves every block. It sits above the selected lines, or below if there
- * is more room there, outside any authored CSS that could clip it.
+ * is more room there (on a page, in the margin beside them when it fits),
+ * outside any authored CSS that could clip it.
  */
 export function BlockActions(props: BlockActionsProps) {
   const [style, setStyle] = createSignal<JSX.CSSProperties | null>(null);
@@ -86,19 +124,19 @@ export function BlockActions(props: BlockActionsProps) {
     if (!block || !toolbar) return setStyle(null);
     const rect = props.selectionRect?.() ?? block.getBoundingClientRect();
     const scroll = viewport(block)?.getBoundingClientRect();
-    const top = Math.max(scroll?.top ?? 0, 0);
-    const bottom = Math.min(scroll?.bottom ?? window.innerHeight, window.innerHeight);
-    if (rect.height && (rect.bottom <= top || rect.top >= bottom)) return setStyle(null);
-
-    const { width, height } = toolbar.getBoundingClientRect();
-    const left = Math.max(scroll?.left ?? 0, 0) + INSET;
-    const right = Math.min(scroll?.right ?? window.innerWidth, window.innerWidth) - INSET;
-    const preferred = props.alignLeft ? rect.left : rect.right - width - INSET;
-    const x = Math.max(left, Math.min(preferred, right - width));
-    const above = rect.top - top;
-    const below = bottom - rect.bottom;
-    const y = above >= height || above >= below ? rect.top - height : rect.bottom;
-    setStyle({ top: `${Math.max(top, Math.min(y, bottom - height))}px`, left: `${x}px` });
+    const pane: Pane = {
+      top: Math.max(scroll?.top ?? 0, 0),
+      bottom: Math.min(scroll?.bottom ?? window.innerHeight, window.innerHeight),
+      left: Math.max(scroll?.left ?? 0, 0) + INSET,
+      right: Math.min(scroll?.right ?? window.innerWidth, window.innerWidth) - INSET,
+    };
+    if (rect.height && (rect.bottom <= pane.top || rect.top >= pane.bottom)) return setStyle(null);
+    const bar = toolbar.getBoundingClientRect();
+    const { x, y } =
+      (props.inMargin && besideInMargin(block, rect, bar, pane)) ||
+      aboveOrBelow(rect, bar, pane, !!props.inMargin);
+    const top = Math.max(pane.top, Math.min(y, pane.bottom - bar.height));
+    setStyle({ top: `${top}px`, left: `${x}px` });
   }
   createAnchorEffect(open, place);
   createEffect(() => {
@@ -143,7 +181,7 @@ export function BlockActions(props: BlockActionsProps) {
                 aria-keyshortcuts={keys()}
                 title={keys() ? `${action.title} (${keys()})` : undefined}
                 onMouseDown={(e) => {
-                  if (props.keepsComposer?.()) e.preventDefault();
+                  if (props.keepsComposer?.()) keepOpen(e);
                 }}
                 onClick={(e) => {
                   e.stopPropagation();

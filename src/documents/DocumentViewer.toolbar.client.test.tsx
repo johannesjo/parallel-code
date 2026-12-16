@@ -3,6 +3,7 @@ import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DocumentViewer } from './DocumentViewer';
 import type { DocumentBlock } from './markdown-blocks';
+import { onPressOutside } from './press';
 
 const disposers: Array<() => void> = [];
 
@@ -72,5 +73,34 @@ describe('the floating passage toolbar', () => {
     expect(toolbar?.classList.contains('is-open')).toBe(true);
     toolbar?.querySelector<HTMLElement>('[data-kind="ask"]')?.click();
     expect(onAction).toHaveBeenCalledWith('ask', 0, { start: 0, end: 0 });
+  });
+
+  it('switches the open comment’s mode without the press closing it', () => {
+    const leave = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    disposers.push(
+      render(() => {
+        onPressOutside(() => undefined, leave);
+        return (
+          <DocumentViewer
+            blocks={blocks}
+            renderKey="t"
+            selectable
+            composerOpen
+            selection={{ start: 0, end: 0 }}
+            onAction={() => undefined}
+          />
+        );
+      }, host),
+    );
+    const ask = document.querySelector<HTMLElement>('.docws-block-actions [data-kind="ask"]');
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+
+    ask?.dispatchEvent(press);
+
+    expect(leave).not.toHaveBeenCalled();
+    // The selection stays in the prose rather than moving to the button.
+    expect(press.defaultPrevented).toBe(true);
   });
 });

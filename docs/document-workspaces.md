@@ -124,10 +124,12 @@ the document.
    Click and drag through the prose to select and copy text; **Comment** and **Ask**
    appear beside the selection (in the Markdown editor too). With the passage selected
    and no field focused, `C` comments and `A` asks. On an HTML page, **Comment** and
-   **Ask** also appear beside the block under the pointer, and each list item is a
-   block of its own. Ask opens a question box on the passage: **Ask** or Enter has an
+   **Ask** also appear beside the block under the pointer, in the left margin when the
+   page leaves room for them and above the block otherwise; they stay while the pointer
+   crosses the margin to them, and each list item is a block of its own. Ask opens a question box on the passage: **Ask** or Enter has an
    agent, running once, read-only, separately from the task, answer it beside the
-   passage (a picker appears when more than one agent can). A question about the whole
+   passage (a picker appears when more than one agent can). A click elsewhere closes the
+   question box while it is empty; a written question stays until asked or closed. A question about the whole
    document goes to the task's agent in the Agent panel.
    **Compare agents' proposals…** in **More** uses the selected passage, or the whole document when
    the selection is empty. The composer names its scope above the instruction field.
@@ -211,7 +213,9 @@ the document.
    the field's text makes way for it.
    Comments are numbered in document order; the number ends the commented passage and
    heads its entry in the **Comments** panel, which lists the open document's comments
-   with their passage quotes. Clicking an entry returns to its passage; a comment whose
+   with their passage quotes. A question shows there as soon as it is asked, with a spinner
+   for its number, and takes its number when the answer arrives; it is not sent with the
+   comments. Clicking an entry returns to its passage; a comment whose
    passage is gone says **Not in the text**. For a scripted page, **Show in source** highlights
    the matching markup. The send button shows the number of comments and hands every comment
    on the document, each with its passage and after an optional message, to the task's
@@ -241,12 +245,16 @@ the document.
    saves after a 1.5-second pause; Cmd/Ctrl+S saves immediately. Opening History, a
    proposal comparison or a tour saves first; a failed save keeps the text and offers
    **Retry save**. A tour shows the read view and gives the editor back when it ends.
-   Comments show in the text: the commented passage is underlined and ends in the number
-   the Comments panel gives it; the marks follow edits, a click on the number opens the
-   comment, and a comment whose text is gone shows none. Selecting text shows the
-   **Comment** action beside it; Cmd/Ctrl+Alt+M comments and Cmd/Ctrl+Alt+A asks about the
-   selection (plain `C` and `A` type). The comment covers the whole blocks the selection
-   touches, and the text is saved first. The text column keeps its place when a side panel
+   Comments show in the text as the number the Comments panel gives them, after the words
+   selected; the text itself stays plain. Pointing at a number, or at the comment in the
+   panel, shades the words it is on. The marks follow edits, a click on the number opens
+   the comment, and a comment whose text is gone shows none. A comment made on whole
+   blocks, an older comment, or one whose words were reworded shades its whole passage.
+   The panel quotes the selected words, or the passage as it reads, without Markdown marks.
+   Selecting text shows the **Comment** action beside it once the mouse button is released;
+   Cmd/Ctrl+Alt+M comments and Cmd/Ctrl+Alt+A asks about the selection (plain `C` and `A`
+   type). The comment is anchored to the whole blocks the selection touches, and the text
+   is saved first. The text column keeps its place when a side panel
    opens, as far as the room left allows.
    Unsaved drafts are backed up in local app storage and restored when you reopen
    their document, including after switching files or closing the workspace. Reopening
@@ -465,7 +473,9 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   the same two overlays. Every block carries its source lines, so selection, the composer,
   annotations, compare marking and history work on the rendered page exactly as on
   Markdown; marks are outlines and markers hang out of the page's flow, so nothing the
-  app adds moves the page's own elements. Scripts and external stylesheets do not run
+  app adds moves the page's own elements. A comment's marker stands just past the end of
+  its block's text, level with the block's first line, and keeps inside the block when
+  the text runs to its edge. Scripts and external stylesheets do not run
   in this view; a page with scripts reads as the real page instead (`LivePage.tsx`), and
   a tour or review shows this view over it.
 - **It lives in two folders.** `electron/documents/` holds the runs, agents, prompts,

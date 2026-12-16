@@ -7,9 +7,9 @@ import { applyBlockWrite } from '../lib/canvas-blocks';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
 import type { CanvasWrite } from '../components/TaskCanvasEditor';
-import { focusAnnotation, setRailTab, workspaceUi } from './workspace-ui';
+import { focusAnnotation, pointComment, setRailTab, workspaceUi } from './workspace-ui';
 import { leaveVersion, selectedVersion, toggleVersion } from './history-selection';
-import type { DocumentHistoryEntry } from './types';
+import type { AnchorExcerpt, DocumentHistoryEntry } from './types';
 import { DocumentWorkspacePanel } from './DocumentWorkspacePanel';
 import {
   closeDocumentWorkspace,
@@ -318,7 +318,7 @@ it("keeps Compare agents' proposals available while the Markdown is edited", asy
 
 const PASSAGES = '# Notes\n\nFirst.\n\nSecond paragraph.\n';
 
-async function addPassageNote(startLine: number, quote: string) {
+async function addPassageNote(startLine: number, quote: string, excerpt?: AnchorExcerpt) {
   const note = await addDocumentAnnotation('note', 'Check this', {
     path: 'notes.md',
     baseSha: 'abc',
@@ -327,6 +327,7 @@ async function addPassageNote(startLine: number, quote: string) {
     quote,
     prefix: '',
     suffix: '',
+    ...(excerpt && { excerpt }),
   });
   if (!note) throw new Error('Note was not saved');
   return note;
@@ -345,6 +346,68 @@ it('numbers a comment in the text as the Comments panel does, and follows edits 
   const mark = host.querySelector('.docws-editor-pane .cm-comment-mark');
   expect(mark?.textContent).toBe('Second paragraph.');
   expect(view.state.sliceDoc(0, 10)).toBe('Intro line');
+});
+
+/** The marked text of each comment in the editor, and where its mark starts. */
+function markedText(view: EditorView) {
+  return [...host.querySelectorAll('.docws-editor-pane .cm-comment-mark')].map((el) => ({
+    text: el.textContent,
+    at: view.posAtDOM(el),
+  }));
+}
+
+it('marks only the words a comment was made on, and follows edits above them', async () => {
+  files['notes.md'] = PASSAGES;
+  await mount();
+  await addPassageNote(5, 'Second paragraph.', { offset: 7, text: 'paragraph' });
+  await vi.waitFor(() => expect(marks()).toEqual(['1']));
+  const view = await edit('Intro line\n\n');
+  // "Intro line\n\n" (12) + "# Notes\n\nFirst.\n\n" (17) + "Second " (7)
+  expect(markedText(view)).toEqual([{ text: 'paragraph', at: 36 }]);
+});
+
+it('marks the picked one of words that repeat in the passage', async () => {
+  files['notes.md'] = '# Notes\n\nthe cat and the dog\n';
+  await mount();
+  await addPassageNote(3, 'the cat and the dog', { offset: 12, text: 'the' });
+  await vi.waitFor(() => expect(marks()).toEqual(['1']));
+  const view = await edit('');
+  // "# Notes\n\n" (9) + "the cat and " (12)
+  expect(markedText(view)).toEqual([{ text: 'the', at: 21 }]);
+});
+
+it('marks the whole passage once the picked words are gone from it', async () => {
+  files['notes.md'] = PASSAGES;
+  await mount();
+  await addPassageNote(5, 'Second paragraph.', { offset: 7, text: 'section' });
+  await vi.waitFor(() => expect(marks()).toEqual(['1']));
+  expect(markedText(await edit(''))).toEqual([{ text: 'Second paragraph.', at: 17 }]);
+});
+
+/** The text shaded as a comment's passage; marks leave the text plain otherwise. */
+const lit = () =>
+  [...host.querySelectorAll('.docws-editor-pane .cm-comment-mark.is-lit')].map(
+    (el) => el.textContent,
+  );
+
+it('shades a passage only while its number or its comment in the panel is pointed at', async () => {
+  files['notes.md'] = PASSAGES;
+  await mount();
+  const note = await addPassageNote(5, 'Second paragraph.');
+  await vi.waitFor(() => expect(marks()).toEqual(['1']));
+  expect(lit()).toEqual([]);
+
+  const number = host.querySelector('.docws-editor-pane .cm-comment-number');
+  number?.dispatchEvent(new MouseEvent('mouseenter'));
+  await vi.waitFor(() => expect(lit()).toEqual(['Second paragraph.']));
+  number?.dispatchEvent(new MouseEvent('mouseleave'));
+  await vi.waitFor(() => expect(lit()).toEqual([]));
+
+  // The Comments panel reports the comment its pointer is on (stubbed here).
+  pointComment(note.id);
+  await vi.waitFor(() => expect(lit()).toEqual(['Second paragraph.']));
+  pointComment(null);
+  await vi.waitFor(() => expect(lit()).toEqual([]));
 });
 
 it('opens a comment in the panel when its number is clicked', async () => {
@@ -410,6 +473,89 @@ it('comments on the selected text from the keyboard, as the lines and quote it c
   expect(documentStore.selection?.startLine).toBe(5);
   expect(documentStore.selection?.endLine).toBe(5);
   expect(documentStore.composerDraft?.mode).toBe('note');
+});
+
+it('saves a comment with the words picked in the editor, without the spaces around them', async () => {
+  files['notes.md'] = PASSAGES;
+  await mount();
+  const view = await edit('');
+  const from = PASSAGES.indexOf(' paragraph');
+  // " paragraph.\n": the line break carries the selection to the next line's start.
+  view.dispatch({ selection: { anchor: from, head: PASSAGES.length } });
+  view.contentDOM.dispatchEvent(
+    new KeyboardEvent('keydown', {
+      key: 'm',
+      code: 'KeyM',
+      altKey: true,
+      ctrlKey: true,
+      bubbles: true,
+    }),
+  );
+  await vi.waitFor(() => expect(documentStore.composerDraft?.mode).toBe('note'));
+  const textarea = host.querySelector<HTMLTextAreaElement>('.docws-composer textarea');
+  if (!textarea) throw new Error('The comment box is missing');
+  textarea.value = 'Which one?';
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  textarea.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }),
+  );
+  await vi.waitFor(() => expect(documentStore.annotations).toHaveLength(1));
+  // "Second" and its space come before the picked words on line 5.
+  expect(documentStore.annotations[0].anchor).toMatchObject({
+    startLine: 5,
+    endLine: 5,
+    quote: 'Second paragraph.',
+    excerpt: { offset: 7, text: 'paragraph.' },
+  });
+});
+
+/** Presses the mouse in the editor and selects 'Second' there, its button still held. */
+async function selectWhilePressed(view: EditorView) {
+  // happy-dom lays nothing out: the selection sits where the test says.
+  vi.spyOn(view, 'coordsAtPos').mockReturnValue({ left: 40, right: 40, top: 60, bottom: 80 });
+  vi.spyOn(view, 'moveToLineBoundary').mockImplementation((start) => start);
+  vi.spyOn(view.scrollDOM, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 800, 600));
+  // Focus starts elsewhere: the press moves it into the editor, and that blur ends nothing.
+  const elsewhere = host.appendChild(document.createElement('input'));
+  elsewhere.focus();
+  // A press the editor leaves alone: with no layout, it cannot place one.
+  const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 });
+  press.preventDefault();
+  view.contentDOM.dispatchEvent(press);
+  const from = PASSAGES.indexOf('Second');
+  view.dispatch({ selection: { anchor: from, head: from + 6 } });
+  view.focus();
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+}
+
+const selectionBarOpen = () =>
+  !!document.querySelector('.docws-block-actions')?.classList.contains('is-open');
+
+it('offers Comment on a dragged selection once the button is let go, not while it drags', async () => {
+  files['notes.md'] = PASSAGES;
+  await mount();
+  await selectWhilePressed(await edit(''));
+  expect(selectionBarOpen()).toBe(false);
+  window.dispatchEvent(new MouseEvent('mouseup', { button: 0 }));
+  await vi.waitFor(() => expect(selectionBarOpen()).toBe(true));
+});
+
+// Dragging selected text away, a macOS ctrl-click's menu, or leaving the window
+// ends a press with no mouseup.
+it.each([
+  ['the dragged text is dropped', () => new Event('dragend', { bubbles: true })],
+  ['a ctrl-click opens the context menu', () => new MouseEvent('contextmenu', { bubbles: true })],
+  ['the window loses focus', () => new Event('blur')],
+])('offers Comment again once %s', async (_, end) => {
+  files['notes.md'] = PASSAGES;
+  await mount();
+  const view = await edit('');
+  await selectWhilePressed(view);
+  expect(selectionBarOpen()).toBe(false);
+  const event = end();
+  (event.bubbles ? view.contentDOM : window).dispatchEvent(event);
+  await vi.waitFor(() => expect(selectionBarOpen()).toBe(true));
 });
 
 it('opens Compare on the edited passage without including the following line', async () => {

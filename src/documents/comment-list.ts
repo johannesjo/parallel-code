@@ -45,15 +45,22 @@ export function inDocumentOrder(
 }
 
 /**
- * The numbered comments on the document in view. Resolved ones (an older
- * version of the app kept them) and a question an agent is still answering are
- * left out: the first are settled, the second would be answered twice.
+ * What the Comments panel lists for the document in view, in document order.
+ * Resolved ones (an older version of the app kept them) are settled and left out.
+ */
+export function listedComments(): DocumentAnnotation[] {
+  const listed = documentStore.annotations.filter(
+    (a) => a.anchor.path === activeDocumentPath() && !a.resolved,
+  );
+  return inDocumentOrder(listed, placement().order);
+}
+
+/**
+ * The numbered comments: those listed, except a question an agent is still
+ * answering, which would be answered twice if sent with the comments.
  */
 export function openComments(): DocumentAnnotation[] {
-  const open = documentStore.annotations.filter(
-    (a) => a.anchor.path === activeDocumentPath() && !a.resolved && a.answerStatus !== 'pending',
-  );
-  return inDocumentOrder(open, placement().order);
+  return listedComments().filter((a) => a.answerStatus !== 'pending');
 }
 
 /** The 1-based number of a comment, or undefined when it is not in the list. */

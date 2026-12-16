@@ -1,6 +1,7 @@
 import { For, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import type { BlockChange, BlockRange, DocumentBlock } from './markdown-blocks';
+import { placeMarkerAnchor } from './marker-place';
 
 /** A whole HTML page ready to show: its body markup with blocks marked, and its CSS. */
 export interface PageRender {
@@ -85,6 +86,7 @@ export function PageBlocks(props: PageBlocksProps) {
       return;
     }
     const created: MarkerAnchor[] = [];
+    const anchorOf = new Map<Element, HTMLDivElement>();
     for (const index of indices) {
       const el = blockElement(index);
       if (!el) continue;
@@ -92,9 +94,22 @@ export function PageBlocks(props: PageBlocksProps) {
       anchor.className = 'docws-marker-anchor';
       el.append(anchor);
       created.push({ index, el: anchor });
+      anchorOf.set(el, anchor);
     }
     setAnchors(created);
-    onCleanup(() => created.forEach((a) => a.el.remove()));
+    // A block that changes size has rewrapped its lines, so its text may end
+    // somewhere else; the first report comes once the block is laid out.
+    const observer = new ResizeObserver((entries) => {
+      for (const { target } of entries) {
+        const anchor = anchorOf.get(target);
+        if (anchor) placeMarkerAnchor(target, anchor);
+      }
+    });
+    anchorOf.forEach((_, el) => observer.observe(el));
+    onCleanup(() => {
+      observer.disconnect();
+      created.forEach((a) => a.el.remove());
+    });
   });
 
   return (

@@ -17,3 +17,27 @@ export function plainMarkdownLine(line: string): string {
       return typeof inner === 'string' ? inner.trim() || match : match;
     });
 }
+
+// A table's header rule, and a row between its outer pipes. The rule also drops a
+// thematic break (`---`) or an empty bullet, which a one-line preview can do without.
+const TABLE_RULE = /^\s*\|?[\s:|-]*-[\s:|-]*$/;
+const TABLE_ROW = /^\s*\|(.*)\|\s*$/;
+
+/**
+ * A Markdown passage as one line of plain text, for a one-line preview: each
+ * line as `plainMarkdownLine` reads it, a table's cells kept apart by a dot.
+ */
+export function plainMarkdownText(text: string): string {
+  return text
+    .split('\n')
+    .filter((line) => !TABLE_RULE.test(line))
+    .map((line) => {
+      const cells = TABLE_ROW.exec(line)?.[1]?.split('|') ?? [line];
+      return cells
+        .map((cell) => plainMarkdownLine(cell.trim()))
+        .filter(Boolean)
+        .join(' · ');
+    })
+    .filter(Boolean)
+    .join(' ');
+}

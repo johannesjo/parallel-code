@@ -4,6 +4,7 @@ import { setStore } from '../store/core';
 import type { AgentDef } from '../ipc/types';
 import { AskComposer } from './AskComposer';
 import type { DocumentBlock } from './markdown-blocks';
+import { keepOpen } from './press';
 import { setDocumentComposerDraft, type DocumentSelection } from './store';
 import { resetWorkspaceUi, workspaceUi } from './workspace-ui';
 import type { DocumentAnnotation } from './types';
@@ -106,6 +107,20 @@ it('asks the chosen agent about the passage, then shows the question where its a
   expect(workspaceUi.focusedAnnotationId).toBe('q-new');
 });
 
+it('asks about the words picked in the passage, so only they are marked', async () => {
+  const { host } = mount({ ...passage, excerpt: { offset: 5, text: 'text' } });
+  type(host, 'Why?');
+  askButton(host)?.click();
+  await vi.waitFor(() =>
+    expect(addDocumentAnnotation).toHaveBeenCalledWith(
+      'question',
+      'Why?',
+      expect.objectContaining({ quote: 'Body text.', excerpt: { offset: 5, text: 'text' } }),
+      expect.anything(),
+    ),
+  );
+});
+
 it('keeps the question and stays open when it could not be saved', async () => {
   addDocumentAnnotation.mockResolvedValueOnce(null);
   const { host, onClose } = mount(passage);
@@ -133,4 +148,53 @@ it('closes on Escape without asking', () => {
 
   expect(onClose).toHaveBeenCalled();
   expect(addDocumentAnnotation).not.toHaveBeenCalled();
+});
+
+it('closes on a click elsewhere while nothing is typed, and keeps a written question', () => {
+  const { host, onClose } = mount(passage);
+  const outside = document.createElement('p');
+  document.body.append(outside);
+
+  host.querySelector('textarea')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  expect(onClose).not.toHaveBeenCalled();
+  type(host, 'Why?');
+  outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  expect(onClose).not.toHaveBeenCalled();
+  type(host, '  ');
+  outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('stays for a press that acts on it, such as switching to Comment', () => {
+  const { onClose } = mount(passage);
+  const keeper = document.createElement('button');
+  keeper.addEventListener('mousedown', keepOpen);
+  document.body.append(keeper);
+
+  keeper.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it('closes on a click in text whose editor handles the press itself', () => {
+  const { onClose } = mount(passage);
+  const editorText = document.createElement('div');
+  // The Markdown editor and the terminal prevent the default of every press.
+  editorText.addEventListener('mousedown', (e) => e.preventDefault());
+  document.body.append(editorText);
+
+  editorText.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
+it('closes when a click in a live page takes the focus into its frame', () => {
+  const { onClose } = mount(passage);
+  const frame = document.createElement('iframe');
+  document.body.append(frame);
+
+  frame.focus();
+  window.dispatchEvent(new Event('blur'));
+
+  expect(onClose).toHaveBeenCalledOnce();
 });

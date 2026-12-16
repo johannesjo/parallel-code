@@ -679,6 +679,14 @@
   padding: 0;
 }
 
+/* The slot that hides the viewer during an inline review stands between the
+   column and the page, so it passes the column's height on. */
+.docws-doc.is-page > .docws-viewer-slot:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
 .docws-doc.is-page .docws-page {
   flex: 1;
   padding-bottom: 280px;
@@ -924,9 +932,10 @@
 /* ── Block hover toolbar ── */
 
 /* One bar for the whole viewer, floating over the window: the viewer places
-   it so its bottom edge meets the hovered block's top edge, clear of the
-   prose (a bar on the first line made clicks meant for the passage hit an
-   icon) and outside any page element that clips its overflow. Hidden, it is
+   it in a page's margin beside the hovered block's first line, or else so its
+   bottom edge meets the block's top edge, clear of the prose (a bar on the
+   first line made clicks meant for the passage hit an icon) and outside any
+   page element that clips its overflow. Hidden, it is
    also unfocusable and intangible, so it never swallows a click meant for
    whatever is under it. */
 .docws-block-actions {
@@ -2293,22 +2302,43 @@
   right: -28px;
 }
 
-/* On a page the marker sits inside the block: the page's
-   own elements reach the edge of the column and have no margin to sit in. */
-.docws-page .docws-marker {
-  top: 2px;
-  right: 2px;
-}
-
 /* The anchor a page's marker is portalled into is out of the page's flow, so
-   attaching one cannot move the page's own elements. */
+   attaching one cannot move the page's own elements. The page's elements reach
+   the edge of the column and leave no margin, so the marker sits inside the
+   block, just past where its content ends (`--docws-marker-x`, measured): a
+   block's box often spans the column however short its line. The spacer before
+   the marker gives way first, so a full line keeps the marker inside the block.
+   The row has no height and runs along the block's top, where it measures
+   from; the marker is centred on it, then moved down to the middle of the
+   block's first line (`--docws-marker-y`): pinned to the block's top, a marker
+   taller than the line would reach into a longer line below. Unmeasured, it
+   sits half a marker down. Left to right whatever the page's direction, as
+   the offset is measured from the left. */
 .docws-marker-anchor {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 0;
+  display: flex;
+  align-items: center;
+  padding-right: 2px;
+  direction: ltr;
   pointer-events: none;
 }
 
+.docws-marker-anchor::before {
+  content: '';
+  flex: 0 1 calc(var(--docws-marker-x, 100%) + 8px);
+}
+
+/* Flex, so the page's line height adds no line box around the button and the
+   button itself is what is centred on the line. */
 .docws-marker-anchor .docws-marker {
+  position: relative;
+  top: var(--docws-marker-y, 12px);
+  display: flex;
+  flex: none;
   pointer-events: auto;
 }
 
@@ -2665,8 +2695,16 @@
   display: none;
 }
 
+/* Each comment is its own card, so where one ends and the next begins is
+   plain at a glance; the agent's answer hangs under it as a reply. */
 .docws-comment-row {
-  border-bottom: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+/* Pointing at a card also shades its passage in the text. */
+.docws-comment-row:hover {
+  background: var(--bg-hover);
 }
 
 .docws-comment-row .docws-bubble {
@@ -2674,6 +2712,13 @@
   border: none;
   padding: 10px 12px;
   background: transparent;
+}
+
+.docws-comment-row .docws-bubble-answer {
+  margin-top: 4px;
+  border-top: none;
+  border-left: 2px solid var(--border);
+  padding: 0 0 0 10px;
 }
 
 .docws-comment-row .docws-bubble::before,
@@ -2684,7 +2729,6 @@
 .docws-comment-row:focus-within {
   outline: 1px solid var(--border-focus);
   outline-offset: -1px;
-  border-radius: var(--radius-sm);
 }
 
 .docws-comment-source {
@@ -2713,10 +2757,6 @@
   cursor: default;
 }
 
-.docws-note-entry:enabled:hover {
-  background: var(--bg-hover);
-}
-
 .docws-comment-head {
   display: flex;
   align-items: baseline;
@@ -2725,13 +2765,27 @@
   color: var(--fg-muted);
 }
 
-/* The same figure as the mark beside the passage. */
+/* The same pill as the number beside the passage in the text. */
 .docws-comment-number {
   flex: none;
-  min-width: 1.4em;
-  font-family: var(--font-mono);
+  min-width: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  text-align: center;
   font-size: 11px;
-  color: var(--fg);
+  line-height: 16px;
+  color: var(--fg-muted);
+}
+
+/* A question being answered spins in its number's place, in a pill of the
+   same size, so nothing moves when the number arrives. */
+.docws-comment-number.is-waiting {
+  padding: 0;
+}
+
+.docws-comment-number .inline-spinner {
+  vertical-align: middle;
 }
 
 .docws-comment-quote {

@@ -1,14 +1,4 @@
-import {
-  batch,
-  For,
-  Show,
-  createEffect,
-  createMemo,
-  createSignal,
-  on,
-  onCleanup,
-  untrack,
-} from 'solid-js';
+import { batch, For, Show, createEffect, createMemo, createSignal, on, untrack } from 'solid-js';
 import { store } from '../store/core';
 import {
   activeDocumentPath,
@@ -27,9 +17,9 @@ import {
   type DispatchSelection,
   type DocumentSelection,
 } from './store';
-import { createAnchor, unplacedAnchor } from './annotation-anchor';
+import { createAnchor, unplacedAnchor, withExcerpt } from './annotation-anchor';
 import { isUnplacedSelection, readableQuote } from './page-selection-blocks';
-import { afterPress, onScrollbar } from './press';
+import { afterPress, onPressOutside } from './press';
 import type { DocumentBlock } from './markdown-blocks';
 import { getProject } from '../store/projects';
 import { showNotification } from '../store/notification';
@@ -183,12 +173,15 @@ export function RunComposer(props: RunComposerProps) {
         documentStore.snapshot?.headSha ?? null,
         s.quote,
       );
-    return createAnchor(
-      props.blocks,
-      s.startBlock,
-      s.endBlock,
-      activeDocumentPath() ?? project()?.documentPath ?? '',
-      documentStore.snapshot?.headSha ?? null,
+    return withExcerpt(
+      createAnchor(
+        props.blocks,
+        s.startBlock,
+        s.endBlock,
+        activeDocumentPath() ?? project()?.documentPath ?? '',
+        documentStore.snapshot?.headSha ?? null,
+      ),
+      s.excerpt,
     );
   }
 
@@ -253,20 +246,20 @@ export function RunComposer(props: RunComposerProps) {
   // hold model choices and a longer draft, and stay up until closed.
   createEffect(() => {
     if (mode() !== 'note') return;
-    const outside = (e: MouseEvent) => {
-      if (e.target instanceof Node && rootRef?.contains(e.target)) return;
-      // A press that keeps focus here (the toolbar's mode buttons) is not
-      // leaving; nor is one on a scrollbar. Without a passage, the next click
-      // is how the reader picks one for the waiting draft.
-      if (e.defaultPrevented || onScrollbar(e) || !hasPassage()) return;
-      // The click is usually on the next passage to comment on, so the comment
-      // makes way at once and saves behind it. A failed save is reported, and
-      // its backup returns with the next comment.
-      if (!noteSaveFailed()) void saveNote();
-      props.onClose();
-    };
-    document.addEventListener('mousedown', outside);
-    onCleanup(() => document.removeEventListener('mousedown', outside));
+    onPressOutside(
+      () => rootRef,
+      // eslint-disable-next-line solid/reactivity -- runs on a press, reading the draft as it is then
+      () => {
+        // Without a passage, the next click is how the reader picks one for
+        // the waiting draft.
+        if (!hasPassage()) return;
+        // The click is usually on the next passage to comment on, so the comment
+        // makes way at once and saves behind it. A failed save is reported, and
+        // its backup returns with the next comment.
+        if (!noteSaveFailed()) void saveNote();
+        props.onClose();
+      },
+    );
   });
 
   // The field is disabled while saving, which drops its focus; after a failure

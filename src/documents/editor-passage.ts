@@ -1,4 +1,5 @@
 import type { BlockRange, DocumentBlock } from './markdown-blocks';
+import type { AnchorExcerpt } from './types';
 
 /**
  * The rendered blocks a run of source lines touches, which is what a comment
@@ -17,6 +18,18 @@ export function blockRangeForLines(
     if (blocks[i].startLine <= endLine) end = i;
   }
   return { start, end };
+}
+
+/**
+ * The words a selection picks, without the blank space around them. `offset`
+ * is where the selection starts from the start of its passage's first line,
+ * negative when it starts in the blank gap before it; undefined when only
+ * blank space is picked.
+ */
+export function pickedExcerpt(selected: string, offset: number): AnchorExcerpt | undefined {
+  const text = selected.trim();
+  const start = offset + selected.length - selected.trimStart().length;
+  return text && start >= 0 ? { offset: start, text } : undefined;
 }
 
 /** Resolves true once `test` holds, false when it still does not after `ms`. */

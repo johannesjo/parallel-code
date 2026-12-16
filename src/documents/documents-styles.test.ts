@@ -65,6 +65,17 @@ describe('page containment', () => {
     expect(rule('.docws-page-body::after')).toMatch(/clear:\s*both/);
     expect(rule('.docws-page-body')).not.toMatch(/display:|overflow:|contain:/);
   });
+
+  // The slot that hides the viewer during an inline review sits between the
+  // column and the page; without this the page stops short of the pane's
+  // bottom and leaves an empty strip below it.
+  it('passes the column height through the viewer slot to the page', () => {
+    const slot = rule('.docws-doc.is-page > .docws-viewer-slot:not([hidden])');
+    expect(slot).toMatch(/display:\s*flex/);
+    expect(slot).toMatch(/flex:\s*1/);
+    expect(slot).toMatch(/flex-direction:\s*column/);
+    expect(rule('.docws-doc.is-page .docws-page')).toMatch(/flex:\s*1/);
+  });
 });
 
 /* The viewer carries the app's dialog prose classes, and that style has a

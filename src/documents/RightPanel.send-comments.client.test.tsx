@@ -114,7 +114,7 @@ function typeMessage(host: HTMLElement, text: string): void {
 const rows = (host: HTMLElement) => host.querySelectorAll('.docws-comment-row');
 
 describe('the comments panel', () => {
-  it("numbers this document's comments, leaving out resolved ones, other documents' and pending questions", async () => {
+  it("numbers this document's comments, leaving out resolved ones and other documents', and a question being answered", async () => {
     const host = await mount([
       note('a', 'notes.md'),
       note('b', 'notes.md', true),
@@ -124,10 +124,13 @@ describe('the comments panel', () => {
     ]);
 
     const numbers = [...host.querySelectorAll('.docws-comment-number')].map((n) => n.textContent);
-    expect(numbers).toEqual(['1', '2']);
+    // The question being answered is listed, spinning, and takes a number once answered.
+    expect(numbers).toEqual(['1', '2', '']);
     expect(rows(host)[0].textContent).toContain('Comment a');
     expect(rows(host)[1].textContent).toContain('Comment d');
+    expect(rows(host)[2].textContent).toContain('Comment e');
     expect(host.querySelector('[aria-label="Remove comment 2"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Remove question"]')).not.toBeNull();
   });
 
   it('says what it is for, and cannot send, while there are no comments', async () => {

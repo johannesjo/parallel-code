@@ -27,6 +27,8 @@ interface WorkspaceUiState {
   railTab: RailTab;
   output: OutputTarget | null;
   focusedAnnotationId: string | null;
+  /** The comment the pointer or focus is on in the Comments panel. */
+  pointedCommentId: string | null;
 }
 
 const [ui, setUi] = createStore<WorkspaceUiState>({
@@ -36,6 +38,7 @@ const [ui, setUi] = createStore<WorkspaceUiState>({
   railTab: 'terminal',
   output: null,
   focusedAnnotationId: null,
+  pointedCommentId: null,
 });
 
 export { ui as workspaceUi };
@@ -87,6 +90,10 @@ export function focusAnnotation(id: string | null): void {
   setUi('focusedAnnotationId', id);
 }
 
+export function pointComment(id: string | null): void {
+  setUi('pointedCommentId', id);
+}
+
 /** Back to the defaults when a workspace opens; files are per project. */
 export function resetWorkspaceUi(): void {
   const id = store.activeDocumentProjectId;
@@ -98,6 +105,7 @@ export function resetWorkspaceUi(): void {
     railTab: tab === 'comments' || tab === 'history' ? tab : 'terminal',
     output: null,
     focusedAnnotationId: null,
+    pointedCommentId: null,
   });
 }
 

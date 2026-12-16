@@ -12,6 +12,7 @@ import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 import type { AgentDef } from '../ipc/types';
 import type {
+  AnchorExcerpt,
   DocumentAnchor,
   DocumentAnnotation,
   DocumentAnnotationEvent,
@@ -74,6 +75,8 @@ export interface DocumentSelection {
   quote: string;
   heading?: string;
   wholeDocument: boolean;
+  /** The words picked in the editor inside these blocks; a comment marks only them. */
+  excerpt?: AnchorExcerpt;
 }
 
 /**
@@ -112,6 +115,8 @@ export function relocateSelection(
     quote: blockRangeText(blocks, startBlock, endBlock),
     heading: nearestHeading(blocks, startBlock),
     wholeDocument: false,
+    // Its offset may be off now; the marks look for the words nearest it.
+    ...(selection.excerpt && { excerpt: selection.excerpt }),
   };
 }
 
@@ -1609,6 +1614,9 @@ export async function addDocumentAnnotation(
 export async function askDocumentAnnotation(annotationId: string, agent: AgentDef): Promise<void> {
   const { project } = requireProject();
   const current = docStore.annotations.find((a) => a.id === annotationId);
+  const before = { answerStatus: current?.answerStatus, answerError: current?.answerError };
+  // Shown as being answered at once, not first as an open comment while the agent starts.
+  if (current) putAnnotation({ ...current, answerStatus: 'pending', answerError: undefined });
   try {
     const pending = await invoke<DocumentAnnotation>(IPC.AskDocumentAnnotation, {
       projectRoot: project.path,
@@ -1622,6 +1630,10 @@ export async function askDocumentAnnotation(annotationId: string, agent: AgentDe
     });
     if (stillOpen(project.id)) putAnnotation(pending);
   } catch (err) {
+    // Nothing is answering it after all, so it reads as it did before the ask.
+    const now = docStore.annotations.find((a) => a.id === annotationId);
+    if (now?.answerStatus === 'pending' && stillOpen(project.id))
+      putAnnotation({ ...now, ...before });
     showNotification(errMessage(err));
   }
 }

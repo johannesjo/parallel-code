@@ -72,6 +72,22 @@ describe('validateAnnotationInput', () => {
       validateAnnotationInput({ ...note('q-2'), followUpOf: 'no way' }).followUpOf,
     ).toBeUndefined();
   });
+
+  it('keeps the words picked inside the passage, and drops a malformed pick but not the comment', () => {
+    const picked = { offset: 13, text: 'Old goals' };
+    const withPick = (excerpt: unknown) =>
+      validateAnnotationInput({ ...note('n-1'), anchor: { ...anchor, excerpt } }).anchor;
+    expect(withPick(picked).excerpt).toEqual({ offset: 13, text: 'Old goals' });
+    expect(validateAnnotationInput(note('n-1')).anchor).not.toHaveProperty('excerpt');
+    for (const bad of [
+      'Old goals',
+      { offset: -1, text: 'x' },
+      { offset: 2 },
+      { offset: 1.5, text: 'x' },
+    ])
+      expect(withPick(bad)).not.toHaveProperty('excerpt');
+    expect(withPick({ offset: 0, text: '' })).not.toHaveProperty('excerpt');
+  });
 });
 
 function answered(

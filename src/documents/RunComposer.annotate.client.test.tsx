@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setStore } from '../store/core';
 import { RunComposer } from './RunComposer';
 import type { DocumentBlock } from './markdown-blocks';
+import { keepOpen } from './press';
 import { setDocumentComposerDraft, type DocumentSelection } from './store';
 import { resetWorkspaceUi } from './workspace-ui';
 
@@ -165,12 +166,49 @@ describe('RunComposer after a comment is saved', () => {
     expect(saveDocumentNoteDraft).toHaveBeenCalledOnce();
   });
 
-  it('keeps a comment open for a press that keeps focus in it, or with no passage yet', () => {
+  it('closes a written comment when a click in a live page takes the focus into its frame', () => {
+    const onClose = vi.fn();
+    const host = document.createElement('div');
+    const frame = document.createElement('iframe');
+    document.body.append(host, frame);
+    disposers.push(
+      render(() => <RunComposer selection={passage} blocks={blocks} onClose={onClose} />, host),
+    );
+    setDocumentComposerDraft({ text: '', mode: 'note' });
+    type(host, 'Tighten this.');
+
+    frame.focus();
+    window.dispatchEvent(new Event('blur'));
+
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(saveDocumentNoteDraft).toHaveBeenCalledOnce();
+  });
+
+  it('saves and closes a written comment on a click in text whose editor handles the press', () => {
+    const onClose = vi.fn();
+    const host = document.createElement('div');
+    const editorText = document.createElement('div');
+    // The Markdown editor and the terminal prevent the default of every press.
+    editorText.addEventListener('mousedown', (e) => e.preventDefault());
+    document.body.append(host, editorText);
+    disposers.push(
+      render(() => <RunComposer selection={passage} blocks={blocks} onClose={onClose} />, host),
+    );
+    setDocumentComposerDraft({ text: '', mode: 'note' });
+    type(host, 'Tighten this.');
+
+    editorText.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(saveDocumentNoteDraft).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a comment open for a press that acts on it, or with no passage yet', () => {
     const onClose = vi.fn();
     const [picked, setPicked] = createSignal<DocumentSelection | null>(passage);
     const host = document.createElement('div');
     const outside = document.createElement('button');
-    outside.addEventListener('mousedown', (e) => e.preventDefault());
+    outside.addEventListener('mousedown', keepOpen);
     document.body.append(host, outside);
     disposers.push(
       render(() => <RunComposer selection={picked()} blocks={blocks} onClose={onClose} />, host),

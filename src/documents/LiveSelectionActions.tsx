@@ -54,6 +54,7 @@ export function LiveSelectionActions(props: LiveSelectionActionsProps) {
       <BlockActions
         floatingUiVisible={props.floatingUiVisible}
         anchor={anchor}
+        inMargin
         onAction={(kind) => {
           const picked = target();
           // The box the action opens hides the bar, so no mouseleave may reach

@@ -69,6 +69,20 @@ const BRIDGE = `(() => {
       el = el.parentElement;
     return el;
   };
+  const ownBlock = (block) => block && block !== document.body && block !== document.documentElement;
+  // Where a block's text column starts: a list item's marker stands left of
+  // its box, in the list's.
+  const columnLeft = (block) => {
+    const left = block.getBoundingClientRect().left;
+    const list = block.tagName === 'LI' && block.parentElement;
+    return list ? Math.min(left, list.getBoundingClientRect().left) : left;
+  };
+  // A box widened to the left edge of its block's column: the app's bar, in
+  // the margin beyond that edge, then stays clear of the text before it.
+  const fromColumn = (box, block) => {
+    const left = ownBlock(block) ? Math.min(box.left, columnLeft(block)) : box.left;
+    return { left, top: box.top, width: box.left + box.width - left, height: box.height };
+  };
   // The text of the selection's block before its start (or after its end).
   const around = (node, offset, forward) => {
     const block = blockOf(node);
@@ -99,7 +113,7 @@ const BRIDGE = `(() => {
         text: text.slice(0, ${SELECTION_TEXT_CHARS}),
         before: around(range.startContainer, range.startOffset, false),
         after: around(range.endContainer, range.endOffset, true),
-        rect: { left: box.left, top: box.top, width: box.width, height: box.height },
+        rect: fromColumn(box, blockOf(range.startContainer)),
       },
       '*',
     );
@@ -134,12 +148,23 @@ const BRIDGE = `(() => {
   };
   // The block under the pointer, once it rests there, and once more when it leaves the blocks.
   let pointedAt = null;
+  let pointerY = NaN;
   let hovered = null;
   let hoveredBox = '';
+  const textOf = (block) => (ownBlock(block) ? squash(ownText(block)) : '');
+  const levelWithHovered = () => {
+    const box = hovered.getBoundingClientRect();
+    return pointerY >= box.top && pointerY <= box.top + box.height;
+  };
   const reportHover = () => {
-    const block = blockOf(pointedAt);
-    const own = block && block !== document.body && block !== document.documentElement;
-    const text = own ? squash(ownText(block)) : '';
+    let block = blockOf(pointedAt);
+    let text = textOf(block);
+    // Over no other block but level with the hovered one, the pointer is
+    // crossing the margin to the app's bar beside it: the block stays hovered.
+    if (!text && pointedAt && hovered && levelWithHovered()) {
+      block = hovered;
+      text = textOf(block);
+    }
     if (!text) {
       if (!hovered) return;
       hovered = null;
@@ -157,7 +182,7 @@ const BRIDGE = `(() => {
         text: text.slice(0, ${SELECTION_TEXT_CHARS}),
         before: beside(block, false),
         after: beside(block, true),
-        rect: { left: box.left, top: box.top, width: box.width, height: box.height },
+        rect: fromColumn(box, block),
       },
       '*',
     );
@@ -169,7 +194,13 @@ const BRIDGE = `(() => {
   };
   addEventListener('mouseover', (event) => {
     pointedAt = event.target;
+    pointerY = event.clientY;
     hoverSoon();
+  });
+  // Off the hovered block, moving level with it or away from it.
+  addEventListener('mousemove', (event) => {
+    pointerY = event.clientY;
+    if (hovered && blockOf(event.target) !== hovered) hoverSoon();
   });
   // Off the page, onto the app's own bar for instance.
   addEventListener('mouseout', (event) => {

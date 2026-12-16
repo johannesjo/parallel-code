@@ -61,6 +61,8 @@ interface FakeSelection {
   before: string;
   after: string;
   box: { left: number; top: number; width: number; height: number };
+  /** Where the text column of the block the selection starts in begins. */
+  blockLeft?: number;
 }
 
 /** Runs the bridge against a stand-in for the frame's window. */
@@ -89,7 +91,11 @@ function runBridge() {
       toString: () => (forward ? context.after : context.before),
     };
   };
-  const element = { nodeType: 1, parentElement: null };
+  const element = {
+    nodeType: 1,
+    parentElement: null,
+    getBoundingClientRect: () => ({ left: selected?.blockLeft ?? selected?.box.left }),
+  };
   const selection = () =>
     selected && {
       isCollapsed: false,
@@ -139,9 +145,9 @@ function runBridge() {
       documentListeners.get('selectionchange')?.forEach((fn) => fn());
     },
     /** Moves the pointer onto an element in the page, with this text beside it. */
-    hoverOn: (target: object, beside = { before: '', after: '' }) => {
+    hoverOn: (target: object, beside = { before: '', after: '' }, clientY = 0) => {
       context = beside;
-      fire('mouseover', { target });
+      fire('mouseover', { target, clientY });
     },
     body,
     frameAt: (win: object, left: number, top: number) => {
@@ -284,6 +290,89 @@ describe('the bridge in a viewed page', () => {
     hoverOn({ nodeType: 1, parentElement: body, childNodes: [], getBoundingClientRect: () => box });
     flush();
     expect(sent.map((m) => (m as { text: string }).text)).toEqual(['Revenue grew 12%', '']);
+  });
+
+  it('keeps the block while the pointer crosses the margin level with it, and lets it go off that level', () => {
+    const { fire, hoverOn, flush, sent, body } = runBridge();
+    // The paragraph's box runs from 20 to 32.
+    hoverOn(paragraph(body).p, undefined, 30);
+    flush();
+    hoverOn(body, undefined, 26);
+    flush();
+    expect(sent).toHaveLength(1);
+    fire('mousemove', { target: body, clientY: 40 });
+    flush();
+    expect(sent[1]).toEqual({ pcPage: 'hover', text: '' });
+  });
+
+  it('moves to another block once the pointer rests on it, not while it passes over', () => {
+    const { fire, hoverOn, flush, sent, body } = runBridge();
+    const next = { left: 10, top: 40, width: 300, height: 12 };
+    hoverOn(paragraph(body).p, undefined, 30);
+    flush();
+    const { strong } = paragraph(body, next);
+    hoverOn(strong, undefined, 44);
+    fire('mousemove', { target: strong, clientY: 46 });
+    expect(sent).toHaveLength(1);
+    flush();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ pcPage: 'hover', text: 'Revenue grew 12%', rect: next });
+  });
+
+  it('lets the block go once the pointer leaves the page, even level with it', () => {
+    const { fire, hoverOn, flush, sent, body } = runBridge();
+    hoverOn(paragraph(body).p, undefined, 30);
+    flush();
+    hoverOn(body, undefined, 26);
+    flush();
+    fire('mouseout', { relatedTarget: null });
+    flush();
+    expect(sent[sent.length - 1]).toEqual({ pcPage: 'hover', text: '' });
+  });
+
+  it('moves the bar with its block when the page scrolls under a pointer beside it', () => {
+    const { fire, hoverOn, flush, sent, body } = runBridge();
+    let at = box;
+    const { p } = paragraph(body);
+    p.getBoundingClientRect = () => at;
+    hoverOn(p, undefined, 30);
+    flush();
+    hoverOn(body, undefined, 30);
+    flush();
+    at = { ...box, top: 25 };
+    fire('scroll', {});
+    flush();
+    expect(sent).toHaveLength(2);
+    expect((sent[1] as { rect: object }).rect).toEqual(at);
+  });
+
+  it("reports a list item from its list's edge, where the item's marker stands", () => {
+    const { hoverOn, flush, sent, body } = runBridge();
+    const list = { nodeType: 1, tagName: 'UL', parentElement: body, childNodes: [] };
+    Object.assign(list, { getBoundingClientRect: () => ({ ...box, left: 0, width: 40 }) });
+    const item = {
+      nodeType: 1,
+      tagName: 'LI',
+      parentElement: list,
+      childNodes: [{ nodeType: 3, nodeValue: 'Revenue' }],
+      getBoundingClientRect: () => box,
+    };
+    hoverOn(item);
+    flush();
+    expect((sent[0] as { rect: object }).rect).toEqual({ left: 0, top: 20, width: 40, height: 12 });
+  });
+
+  it('reports a selection from the edge of the block it starts in, clear of the text before it', () => {
+    const { select, flush, sent } = runBridge();
+    const mid = { left: 80, top: 20, width: 30, height: 12 };
+    select({ text: 'grew', before: 'Revenue', after: '12%', box: mid, blockLeft: 10 });
+    flush();
+    expect((sent[0] as { rect: object }).rect).toEqual({
+      left: 10,
+      top: 20,
+      width: 100,
+      height: 12,
+    });
   });
 
   it('moves the bar with its block when the page scrolls', () => {

@@ -141,13 +141,36 @@ export function DocumentViewer(props: DocumentViewerProps) {
   // A page offers the actions on the block under the pointer too: the page is
   // read, not edited, so there is no editor bar to follow the pointer.
   const hovered = createHeldSignal<number>(TOOLBAR_HOLD_MS);
+  // Where the pointer last was: a block's index, beside the hovered block, or
+  // elsewhere. Acting on changes only keeps a pending clear from restarting.
+  let zone: number | 'beside' | 'away' | undefined;
+  /** The bar stands in the margin beside its block: crossing it, level with the block, keeps it. */
+  const besideHovered = (y: number) => {
+    const index = hovered.value();
+    if (index === null) return false;
+    const block = containerRef?.querySelector(`[data-block-index="${index}"]`);
+    if (!block) return false;
+    const { top, bottom } = block.getBoundingClientRect();
+    return y >= top && y <= bottom;
+  };
   function trackHover(e: MouseEvent) {
     // A drag is making a selection, whose own bar comes when it ends.
     if (!props.page || !props.selectable || e.buttons || !containerRef) return;
+    // On the bar, its own enter and leave hold it: past a block shorter than
+    // itself, the pointer is no longer level with the block.
+    if (e.target instanceof Element && e.target.closest('.docws-block-actions')) return;
     const index = blockIndexOf(e.target instanceof Node ? e.target : null, containerRef);
-    if (index === null) hovered.clear();
-    else hovered.set(index);
+    const next = index ?? (besideHovered(e.clientY) ? 'beside' : 'away');
+    if (next === zone) return;
+    zone = next;
+    if (typeof next === 'number') hovered.set(next);
+    else if (next === 'beside') hovered.hold();
+    else hovered.clear();
   }
+  const leaveHover = () => {
+    zone = undefined;
+    hovered.clear();
+  };
   // The actions belong to the selected passage, comment open or not, and stay
   // until used or dismissed; without one, to a page's block under the pointer.
   const toolbarIndex = () => {
@@ -277,7 +300,8 @@ export function DocumentViewer(props: DocumentViewerProps) {
       }}
       onMouseUp={handleSelectionEnd}
       onMouseOver={trackHover}
-      onMouseLeave={() => hovered.clear()}
+      onMouseMove={trackHover}
+      onMouseLeave={leaveHover}
       onKeyUp={(e) => {
         if (SELECTION_KEYS.has(e.key)) handleSelectionEnd(e);
       }}
@@ -292,14 +316,14 @@ export function DocumentViewer(props: DocumentViewerProps) {
             if (range && !range.collapsed && containerRef?.contains(range.commonAncestorContainer))
               return range.getBoundingClientRect();
           }}
-          alignLeft={isPage()}
+          inMargin={isPage()}
           onAction={(kind) => {
             const index = toolbarIndex();
             if (index === null) return;
             props.onAction?.(kind, index, toolbarSelection());
           }}
           keepsComposer={() => !!props.composerOpen && !!toolbarSelection()}
-          onPointer={(inside) => (inside ? hovered.hold() : hovered.clear())}
+          onPointer={(inside) => (inside ? hovered.hold() : leaveHover())}
         />
       </Show>
       <Show when={props.page}>

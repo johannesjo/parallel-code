@@ -19,6 +19,7 @@ import { buildHeadlessLaunch, createHeadlessParser, dockerFolderLaunch } from '.
 import { documentAgentSupport } from './shared.js';
 import { validateDocumentPath, validateSha } from './runs.js';
 import type {
+  AnchorExcerpt,
   DocumentAnchor,
   DocumentAnnotation,
   DocumentAnnotationEvent,
@@ -79,6 +80,7 @@ function validateAnchor(value: unknown): DocumentAnchor {
     a.baseSha === null || a.baseSha === undefined ? null : validateSha(a.baseSha, 'anchor.baseSha');
   const heading =
     typeof a.heading === 'string' && a.heading.trim() ? a.heading.slice(0, 300) : undefined;
+  const excerpt = validateExcerpt(a.excerpt);
   return {
     path: validateDocumentPath(a.path),
     baseSha,
@@ -88,7 +90,17 @@ function validateAnchor(value: unknown): DocumentAnchor {
     prefix: text(a.prefix, 'anchor.prefix', 500),
     suffix: text(a.suffix, 'anchor.suffix', 500),
     heading,
+    ...(excerpt && { excerpt }),
   };
+}
+
+/** The picked words, or undefined: a malformed pick falls back to marking the whole passage. */
+function validateExcerpt(value: unknown): AnchorExcerpt | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { offset, text: picked } = value as Record<string, unknown>;
+  if (!Number.isInteger(offset) || (offset as number) < 0) return undefined;
+  if (typeof picked !== 'string' || !picked) return undefined;
+  return { offset: offset as number, text: picked.slice(0, MAX_TEXT_CHARS) };
 }
 
 /** Accepts what the renderer sends for a new or edited annotation. */

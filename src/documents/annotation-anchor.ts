@@ -1,4 +1,4 @@
-import type { DocumentAnchor } from './types';
+import type { AnchorExcerpt, DocumentAnchor } from './types';
 import { blockRangeText, nearestHeading, type DocumentBlock } from './markdown-blocks';
 
 /** Characters of neighbouring text kept on either side of an anchor. */
@@ -30,6 +30,11 @@ export function createAnchor(
     suffix: normalize(after).slice(0, CONTEXT_CHARS),
     heading: nearestHeading(blocks, start),
   };
+}
+
+/** Marks only the picked words in the editor, when the selection recorded them. */
+export function withExcerpt(anchor: DocumentAnchor, excerpt?: AnchorExcerpt): DocumentAnchor {
+  return excerpt ? { ...anchor, excerpt } : anchor;
 }
 
 /**

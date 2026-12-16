@@ -2,9 +2,9 @@ import { For, Show, createMemo, createSignal, untrack } from 'solid-js';
 import { store } from '../store/core';
 import { getProject } from '../store/projects';
 import { documentAgentSupport } from '../../electron/documents/shared';
-import { createAnchor, unplacedAnchor } from './annotation-anchor';
+import { createAnchor, unplacedAnchor, withExcerpt } from './annotation-anchor';
 import { isUnplacedSelection, readableQuote } from './page-selection-blocks';
-import { afterPress } from './press';
+import { afterPress, onPressOutside } from './press';
 import type { DocumentBlock } from './markdown-blocks';
 import {
   activeDocumentPath,
@@ -50,7 +50,7 @@ export function AskComposer(props: AskComposerProps) {
     const sha = documentStore.snapshot?.headSha ?? null;
     return isUnplacedSelection(s)
       ? unplacedAnchor(path, sha, s.quote)
-      : createAnchor(props.blocks, s.startBlock, s.endBlock, path, sha);
+      : withExcerpt(createAnchor(props.blocks, s.startBlock, s.endBlock, path, sha), s.excerpt);
   }
 
   async function ask() {
@@ -69,6 +69,17 @@ export function AskComposer(props: AskComposerProps) {
     }
   }
 
+  // An empty question is quick to reopen, so a click anywhere else puts it
+  // away; a written one waits to be sent or closed.
+  let rootRef: HTMLDivElement | undefined;
+  onPressOutside(
+    () => rootRef,
+    // eslint-disable-next-line solid/reactivity -- runs on a press, reading the draft as it is then
+    () => {
+      if (!question().trim()) props.onClose();
+    },
+  );
+
   function handleKeyDown(e: KeyboardEvent) {
     // Enter and Escape mid-composition belong to the IME (229 is the legacy signal).
     if (e.isComposing || e.keyCode === 229) return;
@@ -85,7 +96,12 @@ export function AskComposer(props: AskComposerProps) {
   }
 
   return (
-    <div class="docws-composer is-scoped" role="dialog" aria-label="Ask about this passage">
+    <div
+      ref={rootRef}
+      class="docws-composer is-scoped"
+      role="dialog"
+      aria-label="Ask about this passage"
+    >
       <div class="docws-composer-head">
         <span class="docws-composer-title">Ask about this passage</span>
         <button

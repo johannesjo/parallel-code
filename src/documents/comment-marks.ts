@@ -1,18 +1,22 @@
 /**
- * Comment marks for the document's live editor: the commented passage gets a
- * quiet underline and a small number at its end, the number the Comments
- * panel gives it. Positions map through edits, so a mark follows its text as
- * the reader types above it.
+ * Comment marks for the document's live editor: the commented passage, or the
+ * words picked in it, gets a small number at its end, the number the Comments
+ * panel gives it. The text itself stays plain to read; it is shaded only while
+ * its comment is pointed at (see lightCommentMark). Positions map through
+ * edits, so a mark follows its text as the reader types above it.
  */
 import { EditorState, Facet, StateEffect, StateField, type Extension } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
 import { normalizeLineEndings } from '../lib/canvas-blocks';
+import type { AnchorExcerpt } from './types';
 
 /** A comment's passage as the lines the rendered document puts it on. */
 export interface CommentLines {
   id: string;
   startLine: number;
   endLine: number;
+  /** The words the comment was made on, when only some of the lines were picked. */
+  excerpt?: AnchorExcerpt;
 }
 
 interface MarkOptions {
@@ -32,6 +36,8 @@ interface Mark {
 
 interface MarksState {
   marks: readonly Mark[];
+  /** The comment whose passage is shaded, or null. */
+  lit: string | null;
   decorations: DecorationSet;
 }
 
@@ -42,6 +48,10 @@ const markOptions = Facet.define<MarkOptions, MarkOptions>({
 
 const placeMarks = StateEffect.define<{ source: string; comments: readonly CommentLines[] }>();
 const renumberMarks = StateEffect.define<null>();
+const lightMark = StateEffect.define<string | null>();
+
+/** Shades the passage of comment `id`, or of none. */
+export const lightCommentMark = (id: string | null): StateEffect<unknown> => lightMark.of(id);
 
 /** Redraws the numbers; the host sends it when the panel's order changes. */
 export const renumberCommentMarks: StateEffect<null> = renumberMarks.of(null);
@@ -92,15 +102,16 @@ class NumberWidget extends WidgetType {
   }
 }
 
-const underline = Decoration.mark({ class: 'cm-comment-mark' });
+const passage = Decoration.mark({ class: 'cm-comment-mark' });
+const litPassage = Decoration.mark({ class: 'cm-comment-mark is-lit' });
 
-function build(state: EditorState, marks: readonly Mark[]): DecorationSet {
+function build(state: EditorState, marks: readonly Mark[], lit: string | null): DecorationSet {
   const options = state.facet(markOptions);
   const ranges = [];
   for (const mark of marks) {
     const number = options.numberOf(mark.id);
     if (number === undefined) continue;
-    ranges.push(underline.range(mark.from, mark.to));
+    ranges.push((mark.id === lit ? litPassage : passage).range(mark.from, mark.to));
     ranges.push(
       Decoration.widget({ widget: new NumberWidget(mark.id, number, options), side: 1 }).range(
         mark.to,
@@ -110,22 +121,38 @@ function build(state: EditorState, marks: readonly Mark[]): DecorationSet {
   return Decoration.set(ranges, true);
 }
 
+/**
+ * Where the picked words stand in `text`: of the places they appear, the one
+ * nearest where they were picked, as edits before them inside the passage move
+ * them. Null once they are gone, and the whole passage is marked instead.
+ */
+function excerptIn(text: string, excerpt: AnchorExcerpt): number | null {
+  let best: number | null = null;
+  for (let at = text.indexOf(excerpt.text); at >= 0; at = text.indexOf(excerpt.text, at + 1)) {
+    if (best === null || Math.abs(at - excerpt.offset) < Math.abs(best - excerpt.offset)) best = at;
+  }
+  return best;
+}
+
 function located(state: EditorState, comments: readonly CommentLines[]): Mark[] {
   const { doc } = state;
   const marks: Mark[] = [];
-  for (const { id, startLine, endLine } of comments) {
+  for (const { id, startLine, endLine, excerpt } of comments) {
     if (startLine < 1 || endLine < startLine || startLine > doc.lines) continue;
     const from = doc.line(startLine).from;
     const to = doc.line(Math.min(endLine, doc.lines)).to;
-    if (to > from) marks.push({ id, from, to });
+    const at = excerpt ? excerptIn(doc.sliceString(from, to), excerpt) : null;
+    if (excerpt && at !== null)
+      marks.push({ id, from: from + at, to: from + at + excerpt.text.length });
+    else if (to > from) marks.push({ id, from, to });
   }
   return marks;
 }
 
 const marksField = StateField.define<MarksState>({
-  create: () => ({ marks: [], decorations: Decoration.none }),
+  create: () => ({ marks: [], lit: null, decorations: Decoration.none }),
   update: (value, tr) => {
-    let marks = value.marks;
+    let { marks, lit } = value;
     let changed = false;
     if (tr.docChanged) {
       // Text typed at an edge stays outside the mark; a deleted passage drops it.
@@ -147,9 +174,12 @@ const marksField = StateField.define<MarksState>({
         }
       } else if (effect.is(renumberMarks)) {
         changed = true;
+      } else if (effect.is(lightMark) && effect.value !== lit) {
+        lit = effect.value;
+        changed = true;
       }
     }
-    return changed ? { marks, decorations: build(tr.state, marks) } : value;
+    return changed ? { marks, lit, decorations: build(tr.state, marks, lit) } : value;
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.decorations),
 });
@@ -160,12 +190,10 @@ export function commentMarkStart(state: EditorState, id: string): number | null 
 }
 
 const marksTheme = EditorView.theme({
-  '.cm-comment-mark': {
-    textDecoration: 'underline',
-    textDecorationStyle: 'dotted',
-    textUnderlineOffset: '3px',
-    // Neutral: a comment is routine, not something that needs attention now.
-    textDecorationColor: 'var(--fg-muted)',
+  // Neutral: it shows which text a comment is on, not something that needs attention.
+  '.cm-comment-mark.is-lit': {
+    background: 'color-mix(in srgb, var(--fg) 14%, transparent)',
+    borderRadius: '2px',
   },
   '.cm-comment-number': {
     display: 'inline-block',

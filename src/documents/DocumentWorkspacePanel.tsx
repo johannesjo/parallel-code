@@ -56,6 +56,7 @@ import { findAnchorTarget, headingSlug, resolveDocumentLink } from './links';
 import { normalizeLineEndings } from '../lib/canvas-blocks';
 import { liveMedia } from '../lib/live-markdown-media';
 import { relocateAnchor } from './annotation-anchor';
+import { lastSelectedPos, selectionBarBox } from './selection-bar-box';
 import { isHtmlDocument } from './html-document';
 import { HTML_PAGE_PATH, LivePage, runsScripts } from './LivePage';
 import { createLocalImageReader, imageRoot } from './local-images';
@@ -95,11 +96,12 @@ import type { CanvasEditorApi } from '../components/TaskCanvasEditor';
 import {
   commentMarks,
   commentMarkStart,
+  lightCommentMark,
   placeCommentMarks,
   renumberCommentMarks,
 } from './comment-marks';
 import { openLinksOnModifierClick } from './editor-links';
-import { blockRangeForLines, waitUntil } from './editor-passage';
+import { blockRangeForLines, pickedExcerpt, waitUntil } from './editor-passage';
 import { columnShift } from './column-shift';
 import { BlockActions, type BlockActionKind } from './BlockActions';
 import { HtmlSourcePane } from './HtmlSourcePane';
@@ -623,10 +625,12 @@ function DocumentPane(props: {
     if (!view || !snapshot || snapshot.missing || blocks.rendering()) return;
     if (typeof snapshot.content !== 'string') return;
     const all = blocks.blocks();
+    const excerpts = new Map(documentStore.annotations.map((a) => [a.id, a.anchor.excerpt]));
     const comments = [...placed().located].flatMap(([id, loc]) => {
       const first = all[loc.startBlock];
       const last = all[loc.endBlock];
-      return first && last ? [{ id, startLine: first.startLine, endLine: last.endLine }] : [];
+      if (!first || !last) return [];
+      return [{ id, startLine: first.startLine, endLine: last.endLine, excerpt: excerpts.get(id) }];
     });
     view.dispatch({ effects: placeCommentMarks(snapshot.content, comments) });
   });
@@ -652,24 +656,45 @@ function DocumentPane(props: {
   // hidden box that follows the selection; a click on the toolbar blurs the editor.
   const [selectionTick, setSelectionTick] = createSignal(0);
   const [toolbarHovered, setToolbarHovered] = createSignal(false);
+  // A drag is still making the selection: the bar waits for the button to be
+  // let go rather than chasing the pointer.
+  const [dragging, setDragging] = createSignal(false);
+  const press = (e: MouseEvent) =>
+    setDragging(
+      e.button === 0 && e.target instanceof Node && !!editorView()?.dom.contains(e.target),
+    );
+  const release = () => setDragging(false);
+  // Dragging selected text away ends a press with no mouseup, as a macOS
+  // ctrl-click's menu and leaving the window do; that blur listener is not
+  // captured, so a control losing focus to the press is not taken for it.
+  window.addEventListener('mousedown', press, true);
+  window.addEventListener('mouseup', release, true);
+  window.addEventListener('dragend', release, true);
+  window.addEventListener('contextmenu', release, true);
+  window.addEventListener('blur', release);
+  onCleanup(() => {
+    window.removeEventListener('mousedown', press, true);
+    window.removeEventListener('mouseup', release, true);
+    window.removeEventListener('dragend', release, true);
+    window.removeEventListener('contextmenu', release, true);
+    window.removeEventListener('blur', release);
+  });
   let selectionBox: HTMLDivElement | undefined;
   const selectionAnchor = (): HTMLElement | null => {
     selectionTick();
     const view = editorView();
     if (!view || !selectionBox || !mainRef || !editorShown() || composerOpen()) return null;
-    const sel = view.state.selection.main;
-    if (sel.empty || !(view.hasFocus || toolbarHovered())) return null;
-    const start = view.coordsAtPos(sel.from);
-    const end = view.coordsAtPos(sel.to, -1);
-    if (!start || !end) return null;
+    if (dragging() || !(view.hasFocus || toolbarHovered())) return null;
+    const rect = selectionBarBox(view);
+    if (!rect) return null;
     const visible = view.scrollDOM.getBoundingClientRect();
-    if (end.bottom < visible.top || start.top > visible.bottom) return null;
+    if (rect.bottom < visible.top || rect.top > visible.bottom) return null;
     const column = mainRef.getBoundingClientRect();
     const box = selectionBox.style;
-    box.left = `${Math.min(start.left, end.left) - column.left}px`;
-    box.top = `${start.top - column.top}px`;
-    box.width = `${Math.max(1, Math.max(start.right, end.right) - Math.min(start.left, end.left))}px`;
-    box.height = `${Math.max(1, end.bottom - start.top)}px`;
+    box.left = `${rect.left - column.left}px`;
+    box.top = `${rect.top - column.top}px`;
+    box.width = `${Math.max(1, rect.right - rect.left)}px`;
+    box.height = `${Math.max(1, rect.bottom - rect.top)}px`;
     return selectionBox;
   };
 
@@ -696,8 +721,7 @@ function DocumentPane(props: {
     if (from === to) return;
     const { doc } = view.state;
     const startLine = doc.lineAt(from).number;
-    // A selection that ends at the start of a line does not include that line.
-    const endLine = doc.lineAt(doc.lineAt(to).from === to ? to - 1 : to).number;
+    const endLine = doc.lineAt(lastSelectedPos(doc, from, to)).number;
     const typed = normalizeLineEndings(api.markdown());
     // A comment anchors to the saved text, so what was typed is saved first.
     if (!(await flushMarkdownEditor())) {
@@ -719,8 +743,11 @@ function DocumentPane(props: {
       showNotification('The document changed meanwhile. Select the passage again.');
       return;
     }
+    const all = blocks.blocks();
+    const passageFrom = doc.line(all[range.start].startLine).from;
+    const excerpt = pickedExcerpt(doc.sliceString(from, to), from - passageFrom);
     batch(() => {
-      setDocumentSelection(selectionFromRange(blocks.blocks(), range));
+      setDocumentSelection({ ...selectionFromRange(all, range), ...(excerpt && { excerpt }) });
       openComposer(composerModeFor(action));
     });
   }
@@ -770,6 +797,12 @@ function DocumentPane(props: {
   const commentShortcut = isMac ? 'Meta+Alt+M' : 'Control+Alt+M';
   const askShortcut = isMac ? 'Meta+Alt+A' : 'Control+Alt+A';
   const numberHover = createNumberHover();
+  // The text stays plain; a comment's passage is shaded while its number in the
+  // text or its entry in the panel is pointed at, to show what it is about.
+  createEffect(() => {
+    const id = numberHover.value()?.id ?? workspaceUi.pointedCommentId;
+    editorView()?.dispatch({ effects: lightCommentMark(id) });
+  });
   const editorExtensions = [
     commentMarks({
       numberOf: commentNumber,
@@ -966,7 +999,7 @@ function DocumentPane(props: {
               />
             )}
           </Show>
-          <div hidden={!!inlineReview()}>
+          <div class="docws-viewer-slot" hidden={!!inlineReview()}>
             <DocumentViewer
               blocks={blocks.blocks()}
               floatingUiVisible={floatingUiVisible()}
