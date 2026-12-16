@@ -1235,6 +1235,36 @@ it('launches the task with the model and reasoning level picked for it', async (
   expect(effortInArgs(args)).toBe('high');
 });
 
+it('launches Claude with browser access when that box is ticked', async () => {
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
+  );
+  openAdvanced();
+  checkbox('Browser access (Claude in Chrome)').click();
+  submitTask('browser');
+  await vi.waitFor(() => expect(store.tasks.browser).toBeDefined());
+  expect(store.agents[store.tasks.browser.agentIds[0]].def.extra_args).toEqual(['--chrome']);
+});
+
+it('offers browser access only for Claude Code', async () => {
+  dispose();
+  host.replaceChildren();
+  setStore('availableAgents', [
+    {
+      id: 'codex',
+      name: 'Codex',
+      command: 'codex',
+      args: [],
+      resume_args: [],
+      skip_permissions_args: [],
+      description: '',
+    },
+  ]);
+  dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+  openAdvanced();
+  expect(host.textContent).not.toContain('Browser access');
+});
+
 it('leaves the agent args alone while the model stays on its default', async () => {
   await vi.waitFor(() =>
     expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),

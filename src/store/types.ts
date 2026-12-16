@@ -993,6 +993,7 @@ export interface AppStore {
     gitIsolation?: GitIsolationMode;
     dockerMode?: boolean;
     skipPermissions?: boolean;
+    browserAccess?: boolean;
   } | null;
   missingProjectIds: Record<string, true>;
   remoteAccess: RemoteAccess;
