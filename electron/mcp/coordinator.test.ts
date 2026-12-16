@@ -1727,7 +1727,7 @@ describe('Coordinator land_self', () => {
   });
 
   it('restores the Kimi auto-discovered config before checking and merging the worktree', async () => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     const originalConfig = JSON.stringify({
       mcpServers: { other: { command: 'user-owned-server' } },
     });
@@ -1791,7 +1791,7 @@ describe('Coordinator land_self', () => {
   });
 
   it.each(['file', 'entry'])('recovers missing Kimi %s', async (missing) => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     let configExists = true;
     let taskConfig = '';
     let currentConfig = JSON.stringify({
@@ -1852,7 +1852,7 @@ describe('Coordinator land_self', () => {
   });
 
   it.each(['file', 'entry'])('rejects unrecoverable Kimi %s', async (missing) => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     let configExists = true;
     let currentConfig = JSON.stringify({
       mcpServers: { other: { command: 'user-owned-server' } },
@@ -1910,7 +1910,7 @@ describe('Coordinator land_self', () => {
   });
 
   it('leaves a foreign parallel-code entry alone when landing fails closed', async () => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     let currentConfig = JSON.stringify({
       mcpServers: { other: { command: 'user-owned-server' } },
     });
@@ -1959,7 +1959,7 @@ describe('Coordinator land_self', () => {
   });
 
   it('fails closed on token-bearing history even when the discovery config was deleted', async () => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     let autoConfigExists = true;
     let taskConfig = '';
     let currentConfig = JSON.stringify({
@@ -2064,7 +2064,7 @@ describe('Coordinator land_self', () => {
   });
 
   it('fails closed before self-landing when Kimi MCP restoration fingerprint mismatches', async () => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     let currentConfig = JSON.stringify({
       mcpServers: { other: { command: 'user-owned-server' } },
     });
@@ -2115,7 +2115,7 @@ describe('Coordinator land_self', () => {
   });
 
   it('fails closed before merge staging when Kimi MCP restoration fingerprint mismatches', async () => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     let currentConfig = JSON.stringify({
       mcpServers: { other: { command: 'user-owned-server' } },
     });
@@ -2175,7 +2175,7 @@ describe('Coordinator land_self', () => {
     task.signalDoneAt = new Date();
     task.agentCommand = 'kimi';
     task.autoDiscoveredMcpConfig = {
-      path: '/tmp/test/.kimi-code/mcp.json',
+      path: join('/tmp/test', '.kimi-code/mcp.json'),
       writtenParallelCodeFingerprint: 'a'.repeat(64),
     };
     mockReadFileSync.mockReturnValue(
@@ -2430,7 +2430,7 @@ describe('Coordinator land_self', () => {
     });
 
     it('restores the managed Kimi MCP entry when verification fails', async () => {
-      const configPath = '/tmp/test/.kimi-code/mcp.json';
+      const configPath = join('/tmp/test', '.kimi-code/mcp.json');
       let currentConfig = JSON.stringify({
         mcpServers: { other: { command: 'user-owned-server' } },
       });
@@ -4255,7 +4255,8 @@ describe('Coordinator sub-task MCP config isolation', () => {
 
     const childWrites = mockAtomicWriteFileSync.mock.calls.filter(
       ([configPath]) =>
-        configPath === '/tmp/a/.kimi-code/mcp.json' || configPath === '/tmp/b/.kimi-code/mcp.json',
+        configPath === join('/tmp/a', '.kimi-code/mcp.json') ||
+        configPath === join('/tmp/b', '.kimi-code/mcp.json'),
     );
     expect(childWrites).toHaveLength(2);
     const childConfigs = childWrites.map(
@@ -4315,9 +4316,9 @@ describe('Coordinator sub-task MCP config isolation', () => {
       coordinatorTaskId: 'coord-1',
     });
 
-    expect(task.autoDiscoveredMcpConfig?.path).toBe('/tmp/test/.mcp.json');
+    expect(task.autoDiscoveredMcpConfig?.path).toBe(join('/tmp/test', '.mcp.json'));
     expect(mockAtomicWriteFileSync).toHaveBeenCalledWith(
-      '/tmp/test/.mcp.json',
+      join('/tmp/test', '.mcp.json'),
       expect.stringContaining('subtask-tok'),
       { mode: 0o600 },
     );
@@ -4337,7 +4338,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
   });
 
   it('rejects a tracked preferred Kimi config that would override the fallback server', async () => {
-    const preferredPath = '/tmp/test/.kimi-code/mcp.json';
+    const preferredPath = join('/tmp/test', '.kimi-code/mcp.json');
     mockIsTracked.mockImplementation(
       (_workspace: string, file: string) => file === '.kimi-code/mcp.json',
     );
@@ -4360,7 +4361,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
       coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' }),
     ).rejects.toThrow('.kimi-code/mcp.json already defines mcpServers["parallel-code"]');
     expect(mockAtomicWriteFileSync).not.toHaveBeenCalledWith(
-      '/tmp/test/.mcp.json',
+      join('/tmp/test', '.mcp.json'),
       expect.anything(),
       expect.anything(),
     );
@@ -4369,9 +4370,10 @@ describe('Coordinator sub-task MCP config isolation', () => {
 
   it('only parses the selected Kimi discovery path', async () => {
     mockIsTracked.mockImplementation((_workspace: string, file: string) => file === '.mcp.json');
-    mockExistsSync.mockImplementation((path) => path === '/tmp/test/.mcp.json');
+    mockExistsSync.mockImplementation((path) => path === join('/tmp/test', '.mcp.json'));
     mockReadFileSync.mockImplementation((path) => {
-      if (path === '/tmp/test/.mcp.json') throw new Error('unused candidate must not be parsed');
+      if (path === join('/tmp/test', '.mcp.json'))
+        throw new Error('unused candidate must not be parsed');
       return '# existing\n';
     });
     coordinator.setCoordinatorSpawnDefaults('coord-1', 'kimi', []);
@@ -4386,7 +4388,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
     await expect(
       coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' }),
     ).resolves.toBeDefined();
-    expect(mockReadFileSync).not.toHaveBeenCalledWith('/tmp/test/.mcp.json', 'utf-8');
+    expect(mockReadFileSync).not.toHaveBeenCalledWith(join('/tmp/test', '.mcp.json'), 'utf-8');
   });
 
   it('keeps restarting sibling Kimi configs after one task refresh fails', async () => {
@@ -4435,7 +4437,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
     ).rejects.toThrow('both .kimi-code/mcp.json and .mcp.json are tracked by Git');
 
     expect(mockAtomicWriteFileSync).not.toHaveBeenCalledWith(
-      expect.stringMatching(/(?:\.kimi-code\/mcp|\.mcp)\.json$/),
+      expect.stringMatching(/(?:\.kimi-code[\\/]mcp|\.mcp)\.json$/),
       expect.anything(),
       expect.anything(),
     );
@@ -4443,7 +4445,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
   });
 
   it('fails task creation instead of persisting a pre-existing parallel-code entry', async () => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     mockExistsSync.mockImplementation((path) => path === configPath);
     mockReadFileSync.mockImplementation((path) =>
       path === configPath
@@ -4480,7 +4482,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
   });
 
   it('refuses to overwrite a user Kimi config when its permissions cannot be read', async () => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     mockExistsSync.mockImplementation((path) => path === configPath);
     mockReadFileSync.mockImplementation((path) =>
       path === configPath
@@ -4510,7 +4512,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
   });
 
   it('preserves concurrent Kimi config edits while removing its managed entry', async () => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     let currentConfig = JSON.stringify({
       mcpServers: {
         other: { command: 'other-server' },
@@ -4553,7 +4555,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
   });
 
   it('persists only non-secret Kimi restoration metadata across restart hydration', async () => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     let currentConfig = JSON.stringify({
       mcpServers: {
         other: { command: 'other-server' },
@@ -4633,7 +4635,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
   });
 
   it('does not overwrite a Kimi child MCP entry changed after creation', async () => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     let configExists = false;
     let currentConfig = '';
     mockExistsSync.mockImplementation((path) => path === configPath && configExists);
@@ -4682,7 +4684,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
   });
 
   it('recreates a missing managed Kimi child MCP entry during refresh', async () => {
-    const configPath = '/tmp/test/.kimi-code/mcp.json';
+    const configPath = join('/tmp/test', '.kimi-code/mcp.json');
     let currentConfig = JSON.stringify({
       mcpServers: { other: { command: 'other-server' } },
     });

@@ -24,6 +24,12 @@ import { mergeTask } from '../ipc/git.js';
 const directories: string[] = [];
 const credentials: string[] = [];
 
+function expectConfigMode(path: string, expected: number) {
+  // Windows chmod only controls the read-only flag. Keep checking writability there.
+  const mask = process.platform === 'win32' ? 0o200 : 0o777;
+  expect(statSync(path).mode & mask).toBe(expected & mask);
+}
+
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', args, {
     cwd,
@@ -173,10 +179,10 @@ describe('Antigravity children merged through Finish', () => {
 
   it('restores user servers and permissions on a clean Finish', async () => {
     const f = await fixture('agy', 0o640);
-    expect(statSync(f.discovery).mode & 0o777).toBe(0o600);
+    expectConfigMode(f.discovery, 0o600);
     f.commit('safe.txt', 'safe');
     await f.finish();
-    expect(statSync(f.discovery).mode & 0o777).toBe(0o640);
+    expectConfigMode(f.discovery, 0o640);
     expect(JSON.parse(readFileSync(f.discovery, 'utf8'))).toEqual({
       mcpServers: { other: f.other },
     });
@@ -193,10 +199,10 @@ describe('Kimi children merged through Finish', () => {
     'restores user config mode %s (fallback: %s) after removing tokens',
     async (mode, fallback) => {
       const f = await fixture('kimi', mode, fallback);
-      expect(statSync(f.discovery).mode & 0o777).toBe(0o600);
+      expectConfigMode(f.discovery, 0o600);
       f.commit('result.txt', 'safe result\n');
       await f.finish();
-      expect(statSync(f.discovery).mode & 0o777).toBe(mode);
+      expectConfigMode(f.discovery, mode);
       expect(JSON.parse(readFileSync(f.discovery, 'utf8'))).toEqual({
         mcpServers: { other: f.other },
       });
@@ -212,7 +218,7 @@ describe('Kimi children merged through Finish', () => {
       'child-refresh',
       '/server.js',
     );
-    expect(statSync(f.discovery).mode & 0o777).toBe(0o600);
+    expectConfigMode(f.discovery, 0o600);
     const state = JSON.parse(JSON.stringify(f.coordinator.getTask(f.id)?.autoDiscoveredMcpConfig));
     const restarted = new Coordinator();
     restarted.setNotify(() => undefined);
@@ -230,10 +236,10 @@ describe('Kimi children merged through Finish', () => {
       '/server.js',
     );
     restarted.hydrateTask({ ...f.hydration, autoDiscoveredMcpConfig: state });
-    expect(statSync(f.discovery).mode & 0o777).toBe(0o600);
+    expectConfigMode(f.discovery, 0o600);
     expect(readFileSync(f.discovery, 'utf8')).toContain('child-restart');
     restarted.deregisterCoordinator('parent');
-    expect(statSync(f.discovery).mode & 0o777).toBe(0o640);
+    expectConfigMode(f.discovery, 0o640);
     expect(JSON.parse(readFileSync(f.discovery, 'utf8'))).toEqual({
       mcpServers: { other: f.other },
     });
@@ -243,9 +249,9 @@ describe('Kimi children merged through Finish', () => {
     const f = await fixture('kimi', 0o640);
     f.commit('.kimi-code/.parallel-code-atomic-child.tmp', readFileSync(f.discovery, 'utf8'));
     await expect(f.finish()).rejects.toThrow('Managed Kimi MCP token was found');
-    expect(statSync(f.discovery).mode & 0o777).toBe(0o600);
+    expectConfigMode(f.discovery, 0o600);
     f.coordinator.deregisterCoordinator('parent');
-    expect(statSync(f.discovery).mode & 0o777).toBe(0o640);
+    expectConfigMode(f.discovery, 0o640);
     expect(JSON.parse(readFileSync(f.discovery, 'utf8'))).toEqual({
       mcpServers: { other: f.other },
     });
@@ -261,16 +267,16 @@ describe('Kimi children merged through Finish', () => {
       'child-refresh',
       '/server.js',
     );
-    expect(statSync(f.discovery).mode & 0o777).toBe(0o600);
+    expectConfigMode(f.discovery, 0o600);
     f.coordinator.deregisterCoordinator('parent');
-    expect(statSync(f.discovery).mode & 0o777).toBe(0o640);
+    expectConfigMode(f.discovery, 0o640);
   });
 
   it('preserves a user permission edit made just before teardown', async () => {
     const f = await fixture('kimi', 0o644);
     chmodSync(f.discovery, 0o640);
     f.coordinator.deregisterCoordinator('parent');
-    expect(statSync(f.discovery).mode & 0o777).toBe(0o640);
+    expectConfigMode(f.discovery, 0o640);
     expect(JSON.parse(readFileSync(f.discovery, 'utf8'))).toEqual({
       mcpServers: { other: f.other },
     });
@@ -288,7 +294,7 @@ describe('Kimi children merged through Finish', () => {
       },
     });
     f.coordinator.deregisterCoordinator('parent');
-    expect(statSync(f.discovery).mode & 0o777).toBe(0o600);
+    expectConfigMode(f.discovery, 0o600);
     expect(JSON.parse(readFileSync(f.discovery, 'utf8'))).toEqual({
       mcpServers: { other: f.other },
     });
