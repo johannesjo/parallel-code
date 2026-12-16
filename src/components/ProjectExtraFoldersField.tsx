@@ -110,8 +110,7 @@ export function ProjectExtraFoldersField(props: ProjectExtraFoldersFieldProps) {
       <div style={projectHintStyle}>
         Agents in new tasks can also read and edit these folders. They are edited in place, not
         copied, so tasks running at the same time share them. A task keeps the list it started with.
-        Works with Claude Code, Codex and Copilot, outside Docker; Codex in chat view does not get
-        them yet.
+        Works with Claude Code, Codex and Copilot, outside Docker.
       </div>
     </div>
   );

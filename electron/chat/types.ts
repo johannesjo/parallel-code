@@ -52,7 +52,7 @@ export interface ChatStartOptions {
   mcpArgs?: string[];
   /** The pane's extra CLI flags, such as --chrome, set with "Resume with flags…". Claude only. */
   extraArgs?: string[];
-  /** The task's extra folders the agent may also edit. Claude only. */
+  /** The task's extra folders the agent may also edit. */
   extraFolders?: string[];
   /** The model and reasoning level the session starts with; the CLI's own when unset. */
   model?: string;

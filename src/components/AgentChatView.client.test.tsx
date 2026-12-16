@@ -604,7 +604,7 @@ describe('Codex chat view', () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith(IPC.KillAgent, expect.anything());
   });
 
-  it('hands the task’s extra folders to a Claude chat, not to Codex’s app-server', async () => {
+  it('hands the task’s extra folders to a Codex chat and a Claude chat', async () => {
     setStore('tasks', 'task-1', 'extraFolders', ['/code/api']);
     const lastStart = () =>
       mocks.invoke.mock.calls.findLast(
@@ -612,8 +612,7 @@ describe('Codex chat view', () => {
           channel === IPC.AgentChat && (args as { action?: string }).action === 'start',
       )?.[1] as { extraFolders?: string[] } | undefined;
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
-    await vi.waitFor(() => expect(lastStart()).toBeDefined());
-    expect(lastStart()?.extraFolders).toBeUndefined();
+    await vi.waitFor(() => expect(lastStart()?.extraFolders).toEqual(['/code/api']));
 
     dispose();
     mocks.invoke.mockClear();

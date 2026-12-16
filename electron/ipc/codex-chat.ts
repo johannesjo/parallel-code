@@ -239,7 +239,7 @@ export class CodexChat {
     cwd: string,
     threadId?: string,
     skipPermissions = false,
-    launch: { model?: string; effort?: string } = {},
+    launch: { model?: string; effort?: string; extraFolders?: string[] } = {},
   ): Promise<void> {
     this.cwd = cwd;
     await this.rpc('initialize', {
@@ -256,6 +256,13 @@ export class CodexChat {
               approvalPolicy: skipPermissions ? 'never' : 'on-request',
               sandbox: skipPermissions ? 'danger-full-access' : 'workspace-write',
             }
+          : {}),
+        // Codex's counterpart of `--add-dir`: workspace-write may edit every root, on top of
+        // the user's own writable_roots, which a `config` override would replace. The list
+        // replaces the thread's roots, so it repeats the worktree; left out, a resume keeps
+        // the roots it saved.
+        ...(launch.extraFolders?.length
+          ? { runtimeWorkspaceRoots: [cwd, ...launch.extraFolders] }
           : {}),
       }),
     );

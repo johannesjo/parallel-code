@@ -13,7 +13,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn(() => ({ pid: undefined })),
-  start: vi.fn(async () => {}),
+  start: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
 }));
 vi.mock('node:child_process', async (original) => ({
   ...(await original<typeof import('node:child_process')>()),
@@ -23,8 +23,8 @@ vi.mock('../ipc/codex-chat.js', () => ({
   CodexChat: class {
     state: AgentChatState = { status: 'starting', items: [], requests: [] };
     observers = new Set<(state: AgentChatState) => void>();
-    async start() {
-      await mocks.start();
+    async start(...args: unknown[]) {
+      await mocks.start(...args);
       this.state.status = 'ready';
     }
     subscribe() {}
@@ -53,6 +53,15 @@ const opts = {
 afterEach(() => {
   stopAllAgentChats();
   vi.clearAllMocks();
+});
+
+it('starts Codex with the task’s extra folders', async () => {
+  await startAgentChat({ ...opts, threadId: 'saved', extraFolders: ['/code/api'] }, () => {});
+  expect(mocks.start).toHaveBeenCalledExactlyOnceWith('/worktree', 'saved', undefined, {
+    model: undefined,
+    effort: undefined,
+    extraFolders: ['/code/api'],
+  });
 });
 
 it('shares startup, passes canvas configuration, and releases it on handoff', async () => {

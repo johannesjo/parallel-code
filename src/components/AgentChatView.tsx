@@ -190,8 +190,7 @@ export function AgentChatView(props: {
         effort: frontDesk?.effort || (validEffort ? ownEffort : undefined),
         // Flags such as --chrome from "Resume with flags…"; Codex's app-server takes none.
         extraArgs: provider() === 'claude' ? agent.def.extra_args : undefined,
-        // Codex's app-server would need its sandbox config changed instead; not wired yet.
-        extraFolders: provider() === 'claude' ? props.task.extraFolders : undefined,
+        extraFolders: props.task.extraFolders,
         channelId: channel.id,
         // As for the terminal: lists the tools; each consult checks the setting when it starts.
         consultTools: store.consultEnabled || isKanbanAgentTaskId(props.task.id),

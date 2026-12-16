@@ -52,7 +52,7 @@ function harness() {
     threadId?: string,
     turns: unknown[] = [],
     skills: unknown[] = [],
-    launch: { model?: string; effort?: string } = {},
+    launch: { model?: string; effort?: string; extraFolders?: string[] } = {},
   ) {
     const ready = chat.start('/worktree', threadId, false, launch);
     expect(messages[0]).toMatchObject({
@@ -766,6 +766,22 @@ describe('Codex chat app-server protocol', () => {
     const other = harness();
     await other.start(undefined, [], [], { model: 'model-b', effort: 'medium' });
     expect(other.chat.state).toMatchObject({ model: 'model-b', reasoningEffort: 'medium' });
+  });
+
+  it('lets a new or resumed thread edit the task’s extra folders beside its worktree', async () => {
+    const roots = (h: ReturnType<typeof harness>) =>
+      (h.messages[2]?.params as { runtimeWorkspaceRoots?: unknown }).runtimeWorkspaceRoots;
+    for (const threadId of [undefined, 'saved']) {
+      const h = harness();
+      await h.start(threadId, [], [], { extraFolders: ['/code/api', '/code/docs'] });
+      expect(roots(h)).toEqual(['/worktree', '/code/api', '/code/docs']);
+      h.chat.stop();
+      // Left out, a resumed thread keeps the roots it saved, as before extra folders existed.
+      const plain = harness();
+      await plain.start(threadId, [], [], { extraFolders: [] });
+      expect(roots(plain)).toBeUndefined();
+      plain.chat.stop();
+    }
   });
 
   it('restores the resolved model and effort and applies a selection to subsequent turns', async () => {
