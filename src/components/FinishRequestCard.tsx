@@ -20,7 +20,7 @@ import { parseGitHubUrl } from '../lib/github-url';
 import { mergeFinishRequest } from './finish-request-merge';
 import { oneClickPrStep } from './one-click-pr';
 
-/** Asks the agent to clear the conflicts that stopped the merge, then to ask again. */
+/** Asks the agent to clear the conflicts that stop the merge, then to ask again. */
 function conflictPrompt(task: Task, note: string | undefined, prUrl: string | undefined): string {
   const again = 'Then call request_finish again.';
   const number = Number(prUrl && parseGitHubUrl(prUrl)?.number);
@@ -28,8 +28,10 @@ function conflictPrompt(task: Task, note: string | undefined, prUrl: string | un
   if (prUrl && number) return `${buildMergeConflictPrompt({ number, url: prUrl })}\n${again}`;
   // The agent needs the conflict, not how the merge was started.
   const why = note?.replace(/^Automatic merge stopped: /, '') ?? 'The merge stopped on conflicts.';
+  // The card's status line has no full stop; a merge's note does.
+  const sentence = /[.!?]$/.test(why) ? why : `${why}.`;
   const base = task.baseBranch ?? 'the base branch';
-  return `${why} Rebase this branch on ${base}, resolve the conflicts, run the checks, and commit. ${again}`;
+  return `${sentence} Rebase this branch on ${base}, resolve the conflicts, run the checks, and commit. ${again}`;
 }
 
 /** The card's heading: where the request stands, so a blocked one never reads as ready. */
@@ -62,8 +64,9 @@ export function FinishRequestCard(props: { task: Task }) {
     view()?.prNumber
       ? `through PR #${view()?.prNumber}`
       : `into ${props.task.baseBranch ?? 'the base branch'}`;
-  // Merging again would stop on the same conflicts until the branch is rebased.
-  const conflicted = () => runtime().conflicts === true;
+  // Found before merging, or by a merge that stopped on them: merging again would stop
+  // on the same conflicts until the branch takes the base in.
+  const conflicted = () => runtime().conflicts === true || view()?.conflicts === true;
   // Blocked, stale, failed and conflicted requests need the dialog; the button keeps its place.
   const needsDialog = () =>
     conflicted() || ['blocked', 'stale', 'failed'].includes(view()?.kind ?? '');
@@ -92,7 +95,9 @@ export function FinishRequestCard(props: { task: Task }) {
     const agentId = props.task.agentIds[0];
     if (!agentId) return;
     const prUrl = (view()?.prNumber && taskPrUrl(props.task)) || undefined;
-    const prompt = conflictPrompt(props.task, runtime().note, prUrl);
+    // The conflict's own words: a note from a merge that failed for another reason misleads.
+    const why = runtime().conflicts ? runtime().note : view()?.text;
+    const prompt = conflictPrompt(props.task, why, prUrl);
     setAsking(true);
     try {
       await sendPrompt(props.task.id, agentId, prompt);
@@ -126,7 +131,11 @@ export function FinishRequestCard(props: { task: Task }) {
         <section class="task-suggestions" aria-label="Finish request">
           <article class="task-suggestion" aria-label={`${heading()}: ${props.task.branchName}`}>
             <div class="task-suggestion-label">{heading()}</div>
-            <div class="task-suggestion-title" role="status">
+            <div
+              class="task-suggestion-title"
+              classList={{ 'finish-request-conflict': view()?.conflicts === true }}
+              role="status"
+            >
               {view()?.text}
               <Show when={req().userApproved}>{approvalNote()}</Show>
             </div>
@@ -138,8 +147,8 @@ export function FinishRequestCard(props: { task: Task }) {
               {(note) => (
                 <p
                   class="task-suggestion-tldr"
-                  classList={{ 'finish-request-conflict': conflicted() }}
-                  role={conflicted() ? 'alert' : 'status'}
+                  classList={{ 'finish-request-conflict': runtime().conflicts === true }}
+                  role={runtime().conflicts ? 'alert' : 'status'}
                 >
                   {note()}
                 </p>

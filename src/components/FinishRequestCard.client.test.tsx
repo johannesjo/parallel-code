@@ -1,7 +1,9 @@
 import { createRoot } from 'solid-js';
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { IPC } from '../../electron/ipc/channels';
 import { setStore, store } from '../store/core';
+import { checkFinishConflicts } from '../store/finish-conflicts';
 import { finishRequest, setFinishRuntime } from '../store/finish-request-state';
 import { setPrChecks } from '../store/pr-checks-state';
 import type { Task } from '../store/types';
@@ -126,7 +128,12 @@ it('sends a request gone stale to the Finish dialog instead of merging', () => {
 it('merges once after a card click and a repeated local finish request during verify', async () => {
   setStore('projects', 0, 'verifyCommand', 'npm test');
   setStore('taskOrder', ['t1']);
-  vi.spyOn(ipc, 'invoke').mockResolvedValue({ headSha: SHA, dirty: false, flags: [], files: [{}] });
+  // The watcher also checks the request for conflicts; this branch has none.
+  vi.spyOn(ipc, 'invoke').mockImplementation(async (cmd) =>
+    cmd === IPC.CheckMergeStatus
+      ? { main_ahead_count: 0, conflicting_files: [], base_branch: 'main' }
+      : { headSha: SHA, dirty: false, flags: [], files: [{}] },
+  );
   vi.spyOn(verification, 'runTaskVerification').mockImplementation(async () => {
     setStore('tasks', 't1', 'verificationRun', {
       command: 'npm test',
@@ -263,6 +270,96 @@ it('after a merge stopped on conflicts, says so and offers the agent or the Fini
   expect([taskId, agentId]).toEqual(['t1', 'a1']);
   expect(prompt).toContain('Rebase this branch on main');
   expect(prompt).toContain('request_finish');
+});
+
+it('warns of conflicts with the base before any merge is tried, and offers the agent', async () => {
+  ask();
+  const check = async (files: string[]) => {
+    vi.spyOn(ipc, 'invoke').mockResolvedValue({
+      main_ahead_count: 1,
+      conflicting_files: files,
+      base_branch: 'main',
+    });
+    try {
+      await checkFinishConflicts('t1');
+    } finally {
+      vi.restoreAllMocks();
+    }
+  };
+  await check(['a.ts', 'b.ts']);
+  // Later tests ask at the same commit.
+  onTestFinished(() => check([]));
+  const title = document.querySelector('.task-suggestion-title');
+  expect(title?.textContent).toBe('Conflicts with main in a.ts, b.ts');
+  expect(title?.classList.contains('finish-request-conflict')).toBe(true);
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Needs your decision');
+  expect(button('Merge')).toBeUndefined();
+  button('Ask Codex to fix')?.click();
+  await vi.waitFor(() => expect(mocks.sendPrompt).toHaveBeenCalledTimes(1));
+  const prompt = (mocks.sendPrompt.mock.calls[0] as string[])[2];
+  expect(prompt).toContain('Conflicts with main in a.ts, b.ts.');
+  expect(prompt).toContain('Rebase this branch on main');
+  expect(prompt).toContain('request_finish');
+});
+
+it('keeps an unrelated failure note out of the conflict alert and the agent’s prompt', async () => {
+  ask();
+  setFinishRuntime('t1', { note: 'The main checkout has uncommitted changes.' });
+  vi.spyOn(ipc, 'invoke').mockResolvedValue({
+    main_ahead_count: 1,
+    conflicting_files: ['a.ts'],
+    base_branch: 'main',
+  });
+  try {
+    await checkFinishConflicts('t1');
+  } finally {
+    vi.restoreAllMocks();
+  }
+  onTestFinished(async () => {
+    vi.spyOn(ipc, 'invoke').mockResolvedValue({
+      main_ahead_count: 0,
+      conflicting_files: [],
+      base_branch: 'main',
+    });
+    await checkFinishConflicts('t1');
+    vi.restoreAllMocks();
+  });
+  const note = [...document.querySelectorAll('.task-suggestion-tldr')].find((p) =>
+    p.textContent?.includes('uncommitted changes'),
+  );
+  expect(note?.classList.contains('finish-request-conflict')).toBe(false);
+  expect(note?.getAttribute('role')).toBe('status');
+  button('Ask Codex to fix')?.click();
+  await vi.waitFor(() => expect(mocks.sendPrompt).toHaveBeenCalledTimes(1));
+  const prompt = (mocks.sendPrompt.mock.calls[0] as string[])[2];
+  expect(prompt).toContain('Conflicts with main in a.ts.');
+  expect(prompt).not.toContain('uncommitted');
+});
+
+it('offers the agent when GitHub reports the PR conflicting, and asks for a merge, not a rebase', async () => {
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  ask();
+  setPrChecks('t1', {
+    overall: 'failure',
+    merged: false,
+    isDraft: false,
+    reviewDecision: null,
+    mergeable: 'CONFLICTING',
+    mergeStateStatus: 'DIRTY',
+    passing: 0,
+    pending: 0,
+    failing: 1,
+    checks: [],
+    headSha: SHA,
+    headRefName: 'task/t1',
+    checkedAt: '2026-12-04T10:00:00.000Z',
+  });
+  expect(document.body.textContent).toContain('PR #7 has conflicts with its base branch');
+  button('Ask Codex to fix')?.click();
+  await vi.waitFor(() => expect(mocks.sendPrompt).toHaveBeenCalledTimes(1));
+  const prompt = (mocks.sendPrompt.mock.calls[0] as string[])[2];
+  expect(prompt).toContain('Pull request #7');
+  expect(prompt).not.toContain('Rebase');
 });
 
 it('asks the agent to merge the base into a pushed PR branch, never to rebase it', async () => {

@@ -10,6 +10,7 @@ import {
   tickFinishClock,
   type FinishView,
 } from '../store/finish-request-state';
+import { checkFinishConflicts, finishConflictsChecked } from '../store/finish-conflicts';
 import { clearFinishRequest } from '../store/finish-requests';
 import { refreshPrChecks } from '../store/github';
 import { NOTIFICATION_ERROR_MS, showNotification } from '../store/notification';
@@ -18,6 +19,12 @@ import { mergeFinishRequest } from './finish-request-merge';
 const TICK_MS = 15_000;
 /** GitHub is asked again at most this often while a card waits on it. */
 const REFRESH_MS = 60_000;
+/**
+ * A local request is checked for conflicts again this often: other tasks merging
+ * move the base on. shortcut: polling — re-check when the base ref changes if
+ * a minute's lag matters.
+ */
+const CONFLICT_CHECK_MS = 60_000;
 
 const taskName = (taskId: string) => store.tasks[taskId]?.name ?? 'A task';
 
@@ -42,6 +49,7 @@ function notify(taskId: string, message: Message, focused: boolean): void {
 
 /**
  * Follows every task's finish request: drops it once its PR merged elsewhere,
+ * checks a local one for conflicts with its base and says when it has them,
  * tells the user when Merge unlocks, and merges by itself only when the user
  * approved (in the chat or with "Merge when ready") and the view allows it,
  * a PR once a later report confirms its green checks, then says how it ended.
@@ -50,32 +58,69 @@ function notify(taskId: string, message: Message, focused: boolean): void {
 export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () => void {
   const previous = new Map<string, FinishView['kind']>();
   const refreshedAt = new Map<string, number>();
+  // The request each task was last checked for conflicts at, and when.
+  const conflictsCheckedAt = new Map<string, { request: string; at: number }>();
   // The request (by its time) each task last notified about: once per request.
   const notifiedFor = new Map<string, number>();
+  // Likewise for conflicts, so finding them does not use up the later "can be merged".
+  const conflictsNotifiedFor = new Map<string, number>();
   let started = false;
 
   createEffect(() => {
     const seen = new Set<string>();
     for (const taskId of [...store.taskOrder, ...store.collapsedTaskOrder]) {
       const view = finishView(taskId);
-      if (!view) continue;
+      const request = finishRequest(taskId);
+      if (!view || !request) continue;
       seen.add(taskId);
       // The first run finds saved requests, which count as already seen ready.
       const before = started ? previous.get(taskId) : 'ready';
-      previous.set(taskId, view.kind);
-      untrack(() => react(taskId, view, before));
+      if (!started) conflictsNotifiedFor.set(taskId, request.requestedAt);
+      // A local request is not announced or merged until its first conflict check is back.
+      const held =
+        view.kind === 'ready' && !view.prNumber && !finishConflictsChecked(taskId, request);
+      previous.set(taskId, held && started ? 'waiting' : view.kind);
+      untrack(() => {
+        checkConflicts(taskId, view, Date.now());
+        if (!held) react(taskId, view, before);
+      });
     }
     for (const taskId of previous.keys()) {
       if (seen.has(taskId)) continue;
       previous.delete(taskId);
       notifiedFor.delete(taskId);
+      conflictsNotifiedFor.delete(taskId);
+      conflictsCheckedAt.delete(taskId);
     }
     started = true;
   });
 
+  /** Checks a local request once when it arrives, then every CONFLICT_CHECK_MS. */
+  function checkConflicts(taskId: string, view: FinishView, now: number): void {
+    // GitHub decides for a PR; stale, merging and merged requests have nothing left to check.
+    if (view.prNumber || !['ready', 'waiting', 'blocked'].includes(view.kind)) return;
+    const request = finishRequest(taskId);
+    if (!request) return;
+    const key = `${request.headSha}@${request.requestedAt}`;
+    const last = conflictsCheckedAt.get(taskId);
+    if (last?.request === key && now - last.at < CONFLICT_CHECK_MS) return;
+    conflictsCheckedAt.set(taskId, { request: key, at: now });
+    void checkFinishConflicts(taskId);
+  }
+
+  /** Once per request: an approved merge now waits on the fix, and the user may have walked away. */
+  function notifyConflicts(taskId: string, view: FinishView): void {
+    const request = finishRequest(taskId);
+    if (!request || conflictsNotifiedFor.get(taskId) === request.requestedAt) return;
+    conflictsNotifiedFor.set(taskId, request.requestedAt);
+    const body = `${taskName(taskId)}: ${view.text}`;
+    notify(taskId, { title: 'Merge conflicts', body }, windowFocused());
+  }
+
   /** `before` is undefined for a request that just arrived. */
   function react(taskId: string, view: FinishView, before: FinishView['kind'] | undefined): void {
     if (view.kind === 'merged') return clearFinishRequest(taskId);
+    if (view.conflicts) return notifyConflicts(taskId, view);
     if (view.kind !== 'ready') return;
     const request = finishRequest(taskId);
     if (request?.userApproved && !view.needsClick) {
@@ -110,8 +155,9 @@ export function startFinishRequestWatcher(windowFocused: Accessor<boolean>): () 
     tickFinishClock();
     const now = Date.now();
     for (const taskId of previous.keys()) {
-      if (!finishView(taskId)?.refresh || now - (refreshedAt.get(taskId) ?? 0) < REFRESH_MS)
-        continue;
+      const view = finishView(taskId);
+      if (view) checkConflicts(taskId, view, now);
+      if (!view?.refresh || now - (refreshedAt.get(taskId) ?? 0) < REFRESH_MS) continue;
       refreshedAt.set(taskId, now);
       refreshPrChecks(taskId);
     }

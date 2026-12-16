@@ -112,7 +112,7 @@
 }
 
 /* Conflicts block the merge: the one urgent line on the card. */
-.task-suggestion-tldr.finish-request-conflict {
+.task-suggestion .finish-request-conflict {
   color: var(--error);
 }
 
