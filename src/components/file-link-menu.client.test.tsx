@@ -26,7 +26,7 @@ import { fileLinkMenu, withoutClickHints, worktreeRelativePath } from './file-li
 
 const worktreePath = '/repo/wt';
 function context() {
-  return { worktreePath, openDialog: vi.fn(), openInSidePanel: vi.fn() };
+  return { worktreePath, taskId: 't1', openDialog: vi.fn(), openInSidePanel: vi.fn() };
 }
 function labels(filePath: string, line?: number) {
   return fileLinkMenu(filePath, line, context()).actions.map((a) => a.label);
@@ -88,8 +88,8 @@ it('offers every Markdown destination for a worktree file', () => {
   run(menu, 'Edit as document');
   menu.open?.();
   expect(mocks.editAsDocument.mock.calls).toEqual([
-    ['/repo/wt/docs/plan.md'],
-    ['/repo/wt/docs/plan.md'],
+    ['/repo/wt/docs/plan.md', 't1'],
+    ['/repo/wt/docs/plan.md', 't1'],
   ]);
   expect(ctx.openDialog).not.toHaveBeenCalled();
   expect(menu.actions[0]?.title).toMatch(/\+click does: edit/);
@@ -136,7 +136,7 @@ it('opens a changed Markdown or HTML file as a document, keeping its diff in the
     expect(menu.actions[0]?.label).toBe(lead);
     expect(menu.actions.map((a) => a.label)).toContain('Open in changes');
     menu.open?.();
-    expect(mocks.editAsDocument).toHaveBeenLastCalledWith(filePath);
+    expect(mocks.editAsDocument).toHaveBeenLastCalledWith(filePath, 't1');
   }
   expect(changes.open).not.toHaveBeenCalled();
 });
@@ -263,7 +263,7 @@ it('falls back to the default app without an editor command', () => {
 it('opens HTML in the page viewer and binaries with the default app, never scripts', () => {
   mocks.store.editorCommand = 'code';
   fileLinkMenu('/repo/wt/index.html', undefined, context()).open?.();
-  expect(mocks.viewHtmlPage).toHaveBeenCalledWith('/repo/wt/index.html');
+  expect(mocks.viewHtmlPage).toHaveBeenCalledWith('/repo/wt/index.html', 't1');
   fileLinkMenu('/repo/wt/shot.png', undefined, context()).open?.();
   expect(mocks.invoke.mock.calls).toEqual([[IPC.OpenPath, { filePath: '/repo/wt/shot.png' }]]);
   fileLinkMenu('/repo/wt/build.sh', undefined, context()).open?.();

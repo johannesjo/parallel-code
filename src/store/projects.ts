@@ -11,7 +11,6 @@ import { normalizeBranchPattern } from '../../electron/shared/branch-name';
 import { sanitizeProjectIcon } from '../lib/project-icon';
 import { projectHiddenAgentTaskIds } from '../documents/task-id';
 import { closeProjectPages } from './project-pages';
-import { forgetBlockEdits } from '../documents/block-edit-state';
 import { folderName } from '../documents/add-project-plan';
 import { forgetGitHubLists } from './github-list-storage';
 import { clearAgentActivity } from './taskStatus';
@@ -82,7 +81,7 @@ export function addQuickEditProject(
 ): string {
   return pushDocumentProject({
     ...(transient ? { quickEditTransient: true } : {}),
-    // `spec.md · docs`: quick edits of same-named files stay apart under Files.
+    // `spec.md · docs`: quick edits of same-named files stay apart under Documents.
     name: `${target.documentPath} · ${target.sourcePath.split(/[\\/]/).slice(-2, -1)[0] || '/'}`,
     path: target.projectRoot,
     documentPath: target.documentPath,
@@ -118,7 +117,7 @@ export function isDocumentProject(project: Project | undefined): boolean {
   return project?.kind === 'document' && typeof project.documentPath === 'string';
 }
 
-/** A transient quick edit now holds work: list it under Files and stop cleaning it up. */
+/** A transient quick edit now holds work: list it under Documents and stop cleaning it up. */
 export function keepQuickEdit(projectId: string): void {
   setStore(
     produce((s) => {
@@ -128,7 +127,7 @@ export function keepQuickEdit(projectId: string): void {
   );
 }
 
-/** Projects the sidebar lists: files opened from elsewhere live under Workspace instead. */
+/** Projects the sidebar lists: files opened from elsewhere are listed under Documents instead. */
 export function sidebarProjects(): Project[] {
   return store.projects.filter((project) => !project.quickEditSource);
 }
@@ -156,16 +155,6 @@ export function codeProjects(): Project[] {
   return store.projects.filter((project) => !isDocumentProject(project));
 }
 
-// A project added later at the same path would otherwise reopen stale editors.
-// Another document project in the same repo still shows them; a code project
-// never does.
-function forgetBlockEditsLeftBy(projectId: string, root: string): void {
-  const kept = store.projects.some(
-    (p) => p.id !== projectId && p.path === root && isDocumentProject(p),
-  );
-  if (!kept) forgetBlockEdits(root);
-}
-
 export function removeProject(projectId: string): void {
   // Guard: skip removal if any tasks still reference this project. One marked
   // removing has closed and only waits for its exit animation to leave the store.
@@ -181,8 +170,6 @@ export function removeProject(projectId: string): void {
     return;
   }
 
-  const root = store.projects.find((p) => p.id === projectId)?.path;
-  if (root) forgetBlockEditsLeftBy(projectId, root);
   const quickEditRoot = store.projects.find((p) => p.id === projectId && p.quickEditSource)?.path;
   // A removed quick edit stops writing to its original; its copy stays for a later reopen.
   if (quickEditRoot)
@@ -242,10 +229,12 @@ export function updateProject(
       | 'documentSessions'
       | 'documentModels'
       | 'documentTerminalAgentId'
+      | 'documentTaskId'
       | 'documentOpenPath'
       | 'documentRecentPaths'
       | 'documentZoom'
       | 'documentPanelCollapsed'
+      | 'documentPanelTab'
     >
   >,
 ): void {
@@ -310,12 +299,16 @@ export function updateProject(
         s.projects[idx].documentModels = updates.documentModels;
       if (updates.documentTerminalAgentId !== undefined)
         s.projects[idx].documentTerminalAgentId = updates.documentTerminalAgentId;
+      if (Object.prototype.hasOwnProperty.call(updates, 'documentTaskId'))
+        s.projects[idx].documentTaskId = updates.documentTaskId;
       if (updates.documentOpenPath !== undefined)
         s.projects[idx].documentOpenPath = updates.documentOpenPath;
       if (updates.documentRecentPaths !== undefined)
         s.projects[idx].documentRecentPaths = updates.documentRecentPaths;
       if (updates.documentPanelCollapsed !== undefined)
         s.projects[idx].documentPanelCollapsed = updates.documentPanelCollapsed;
+      if (updates.documentPanelTab !== undefined)
+        s.projects[idx].documentPanelTab = updates.documentPanelTab;
       if (updates.documentZoom !== undefined) s.projects[idx].documentZoom = updates.documentZoom;
       if (updates.name !== undefined) sortProjects(s.projects);
     }),
@@ -471,7 +464,6 @@ export async function relinkProject(projectId: string): Promise<boolean> {
   if (!exists) return false;
   const project = getProject(projectId);
   if (!project) return false;
-  if (project.path !== newPath) forgetBlockEditsLeftBy(projectId, project.path);
   const moved = projectHiddenAgentTaskIds(project)
     .map((id) => store.tasks[id])
     .filter((task): task is Task => !!task && task.worktreePath !== newPath);

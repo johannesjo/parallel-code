@@ -89,7 +89,7 @@ export function CardLinkHost(props: {
   children: JSX.Element;
 }) {
   const images = createImageViewer();
-  const markdown = createMarkdownViewer();
+  const markdown = createMarkdownViewer(() => props.taskId);
   const openImage = (path: string, files: readonly string[] = []) =>
     images.show(
       path,
@@ -144,6 +144,7 @@ export function CardLinkHost(props: {
     // A key line (`path:42`) jumps there, as its terminal link does.
     const links = fileLinkMenu(filePath, terminalLinkLine(target.file), {
       worktreePath: props.root ?? '',
+      taskId: props.taskId,
       openDialog: markdown.show,
       openImage: (path) => openImage(path, files),
       changes: props.places?.changes,

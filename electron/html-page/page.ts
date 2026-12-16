@@ -29,11 +29,21 @@ export const HTML_PAGE_CSP = [
   "base-uri 'self'",
 ].join('; ');
 
+/** Longest selection, and longest stretch of text around it, the bridge reports. */
+const SELECTION_TEXT_CHARS = 2000;
+const SELECTION_CONTEXT_CHARS = 80;
+const SELECTION_QUIET_MS = 150;
+/** How long the pointer rests on a block before the bridge reports it. */
+const HOVER_REST_MS = 50;
+
 /**
  * Runs before the page's own code. Escape inside the frame never reaches the
  * app's keyboard handling, so it is passed on unless the page kept it; a load
- * the policy refused tells the app the page may be missing parts.
- * Plain text, free of backticks, `${` and a closing script tag.
+ * the policy refused tells the app the page may be missing parts; a text
+ * selection, and the block under the pointer, are reported, so the app can
+ * offer Comment and Ask beside them.
+ * Plain text, free of backticks, `${` and a closing script tag. Its regular
+ * expressions double their backslashes, which the template literal halves.
  */
 const BRIDGE = `(() => {
   const post = (pcPage) => parent.postMessage({ pcPage }, '*');
@@ -51,11 +61,158 @@ const BRIDGE = `(() => {
     post('blocked');
   };
   addEventListener('securitypolicyviolation', blocked);
+  // The selection, a moment after it stops changing, and once more when it clears.
+  const squash = (text) => text.replace(/\\s+/g, ' ').trim();
+  const blockOf = (node) => {
+    let el = node && node.nodeType === 1 ? node : node && node.parentElement;
+    while (el && el.parentElement && getComputedStyle(el).display.indexOf('inline') === 0)
+      el = el.parentElement;
+    return el;
+  };
+  // The text of the selection's block before its start (or after its end).
+  const around = (node, offset, forward) => {
+    const block = blockOf(node);
+    if (!block) return '';
+    const range = document.createRange();
+    range.selectNodeContents(block);
+    if (forward) range.setStart(node, offset);
+    else range.setEnd(node, offset);
+    const text = squash(range.toString());
+    return forward ? text.slice(0, ${SELECTION_CONTEXT_CHARS}) : text.slice(-${SELECTION_CONTEXT_CHARS});
+  };
+  let selectionShown = false;
+  const reportSelection = () => {
+    const selection = getSelection();
+    const text = selection && !selection.isCollapsed ? squash(selection.toString()) : '';
+    if (!text) {
+      if (!selectionShown) return;
+      selectionShown = false;
+      parent.postMessage({ pcPage: 'selection', text: '' }, '*');
+      return;
+    }
+    const range = selection.getRangeAt(0);
+    const box = range.getBoundingClientRect();
+    selectionShown = true;
+    parent.postMessage(
+      {
+        pcPage: 'selection',
+        text: text.slice(0, ${SELECTION_TEXT_CHARS}),
+        before: around(range.startContainer, range.startOffset, false),
+        after: around(range.endContainer, range.endOffset, true),
+        rect: { left: box.left, top: box.top, width: box.width, height: box.height },
+      },
+      '*',
+    );
+  };
+  let quiet;
+  const reportSoon = () => {
+    clearTimeout(quiet);
+    quiet = setTimeout(reportSelection, ${SELECTION_QUIET_MS});
+  };
+  document.addEventListener('selectionchange', reportSoon);
+  // The text a block shows itself: blocks nested in it are blocks of their own.
+  const ownText = (el) => {
+    let text = '';
+    for (const child of el.childNodes) {
+      if (child.nodeType === 3) text += child.nodeValue;
+      else if (child.nodeType === 1 && getComputedStyle(child).display.indexOf('inline') === 0)
+        text += ownText(child);
+    }
+    return text;
+  };
+  // The page's text just before (or after) a block, from the nearest ancestor that has any.
+  const beside = (el, forward) => {
+    const range = document.createRange();
+    let text = '';
+    for (let scope = el.parentElement; scope && !text; scope = scope.parentElement) {
+      range.selectNodeContents(scope);
+      if (forward) range.setStartAfter(el);
+      else range.setEndBefore(el);
+      text = squash(range.toString());
+    }
+    return forward ? text.slice(0, ${SELECTION_CONTEXT_CHARS}) : text.slice(-${SELECTION_CONTEXT_CHARS});
+  };
+  // The block under the pointer, once it rests there, and once more when it leaves the blocks.
+  let pointedAt = null;
+  let hovered = null;
+  let hoveredBox = '';
+  const reportHover = () => {
+    const block = blockOf(pointedAt);
+    const own = block && block !== document.body && block !== document.documentElement;
+    const text = own ? squash(ownText(block)) : '';
+    if (!text) {
+      if (!hovered) return;
+      hovered = null;
+      parent.postMessage({ pcPage: 'hover', text: '' }, '*');
+      return;
+    }
+    const box = block.getBoundingClientRect();
+    const where = [box.left, box.top, box.width, box.height].join();
+    if (block === hovered && where === hoveredBox) return;
+    hovered = block;
+    hoveredBox = where;
+    parent.postMessage(
+      {
+        pcPage: 'hover',
+        text: text.slice(0, ${SELECTION_TEXT_CHARS}),
+        before: beside(block, false),
+        after: beside(block, true),
+        rect: { left: box.left, top: box.top, width: box.width, height: box.height },
+      },
+      '*',
+    );
+  };
+  let resting;
+  const hoverSoon = () => {
+    clearTimeout(resting);
+    resting = setTimeout(reportHover, ${HOVER_REST_MS});
+  };
+  addEventListener('mouseover', (event) => {
+    pointedAt = event.target;
+    hoverSoon();
+  });
+  // Off the page, onto the app's own bar for instance.
+  addEventListener('mouseout', (event) => {
+    if (event.relatedTarget) return;
+    pointedAt = null;
+    hoverSoon();
+  });
+  // Scrolling moves the selection, or the block under the pointer, under the app's bar.
+  addEventListener(
+    'scroll',
+    () => {
+      if (selectionShown) reportSoon();
+      if (hovered) hoverSoon();
+    },
+    true,
+  );
+  // A selection made in a framed page is passed up with its box moved into this frame.
+  const relaySelection = (event) => {
+    const frame = Array.prototype.find.call(
+      document.querySelectorAll('iframe'),
+      (candidate) => candidate.contentWindow === event.source,
+    );
+    const sent = event.data;
+    if (!frame || !sent) return;
+    const origin = frame.getBoundingClientRect();
+    const rect = sent.rect;
+    parent.postMessage(
+      {
+        pcPage: 'selection',
+        text: sent.text,
+        before: sent.before,
+        after: sent.after,
+        rect: rect && { left: rect.left + origin.left, top: rect.top + origin.top, width: rect.width, height: rect.height },
+      },
+      '*',
+    );
+  };
   // A page framed inside this one (a before/after pair) speaks through it.
   addEventListener('message', (event) => {
     const said = event.source !== parent && event.data && event.data.pcPage;
     if (said === 'close') post('close');
     if (said === 'blocked') blocked();
+    if (said === 'selection') relaySelection(event);
   });
 })();`;
 

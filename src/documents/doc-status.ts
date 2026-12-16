@@ -1,16 +1,16 @@
 import { store } from '../store/core';
 import { getTaskAttentionState } from '../store/taskStatus';
 import { documentStore, reviewableRuns } from './store';
-import { documentAgentTaskId } from './task-id';
+import { documentTaskFor } from './document-task';
 
 /**
  * What a document workspace is doing, for its board card and sidebar row.
  * `none` while no agent runs and nothing waits; `review` while a finished
- * Rewrite has proposals to accept or reject.
+ * request for proposals has some to accept or reject.
  */
 export type DocWorkState = 'none' | 'idle' | 'active' | 'review' | 'needs_input' | 'error';
 
-/** Whether the workspace's agent process is up, working or not. */
+/** Whether the document task's agent process is up, working or not. */
 function hasRunningAgent(taskId: string): boolean {
   const agentIds = store.tasks[taskId]?.agentIds ?? [];
   return agentIds.some((id) => store.agents[id]?.status === 'running');
@@ -30,9 +30,11 @@ function openRuns(projectId: string): { running: boolean; reviewable: boolean } 
  * then proposals waiting on you, then work in progress.
  */
 export function docWorkState(projectId: string): DocWorkState {
-  const taskId = documentAgentTaskId(projectId);
-  const agentUp = hasRunningAgent(taskId);
-  const attention = agentUp ? getTaskAttentionState(taskId) : 'idle';
+  // The document has no agent of its own: it reports its task's.
+  const project = store.projects.find((p) => p.id === projectId);
+  const taskId = project && documentTaskFor(project)?.id;
+  const agentUp = !!taskId && hasRunningAgent(taskId);
+  const attention = taskId && agentUp ? getTaskAttentionState(taskId) : 'idle';
   if (attention === 'needs_input' || attention === 'error') return attention;
   const runs = openRuns(projectId);
   if (runs.reviewable) return 'review';

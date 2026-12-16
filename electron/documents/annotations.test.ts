@@ -200,7 +200,14 @@ describe('annotations file and asking', () => {
     expect(edited.text).toBe('edited');
     expect(readAnnotations(root)[0].createdAt).toBe('2026-01-01T00:00:00Z');
 
-    await deleteAnnotation(root, 'a-1');
+    expect(await deleteAnnotation(root, 'a-1', { updatedAt: edited.updatedAt, text: 'old' })).toBe(
+      false,
+    );
+    expect(await deleteAnnotation(root, 'a-1', { updatedAt: 'old', text: edited.text })).toBe(
+      false,
+    );
+    expect(readAnnotations(root)[0].text).toBe('edited');
+    expect(await deleteAnnotation(root, 'a-1', edited)).toBe(true);
     expect(readAnnotations(root).map((a) => a.id)).toEqual(['a-2']);
   });
 

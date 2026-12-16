@@ -248,6 +248,7 @@
   "OpenHtmlPage": "open_html_page",
   "ConvertQuickEdit": "convert_quick_edit",
   "StopQuickEdit": "stop_quick_edit",
+  "SyncQuickEditForAgent": "sync_quick_edit_for_agent",
   "DiscardUnusedQuickEdit": "discard_unused_quick_edit",
   "QuickEditWarning": "quick_edit_warning",
   "DocumentChanged": "document_changed",

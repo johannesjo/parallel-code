@@ -7,7 +7,7 @@ afterEach(() => document.body.replaceChildren());
 function mountBlock(html: string): HTMLElement {
   const block = document.createElement('div');
   block.setAttribute('data-block-index', '0');
-  block.innerHTML = `<button class="docws-section-btn">Collapse</button><div>${html}</div>`;
+  block.innerHTML = `<button class="docws-marker">Collapse</button><div>${html}</div>`;
   document.body.append(block);
   return block;
 }

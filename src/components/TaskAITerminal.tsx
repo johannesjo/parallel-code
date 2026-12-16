@@ -11,6 +11,7 @@ import {
   markAgentOutput,
   registerFocusFn,
   unregisterFocusFn,
+  triggerFocus,
   setTaskFocusedPanel,
   aiTerminalPanelId,
   isPanelFocused,
@@ -27,6 +28,7 @@ import {
   dockerMountsWorktreeParent,
 } from '../store/store';
 import { markDirty } from '../lib/terminalFitManager';
+import { isTaskTerminalBorrowed } from '../lib/task-terminal-host';
 import { forgetAgentOutput, isAgentAskingQuestion, isAgentSettled } from '../store/taskStatus';
 import { isAgentSuspended } from '../store/agent-suspend';
 import { warn as logWarn } from '../lib/log';
@@ -128,7 +130,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
     registerAction(key, open);
     onCleanup(() => unregisterAction(key, open));
   });
-  const markdownViewer = createMarkdownViewer();
+  const markdownViewer = createMarkdownViewer(() => props.task.id);
   const imageViewer = createImageViewer();
   /** Markdown the caller doesn't take opens in the dialog. */
   const routeMarkdown = (filePath: string) => {
@@ -274,6 +276,15 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
   };
 
   function selectAgent(agentId: string) {
+    if (isTaskTerminalBorrowed(props.task.id)) {
+      // Remember the tab for Open task, but keep the document active. The
+      // usual focus scheduler only runs for the active task's own panels.
+      const panel = aiTerminalPanelId(agentId);
+      setStore('tasks', props.task.id, 'selectedAgentId', agentId);
+      setStore('focusedPanel', props.task.id, panel);
+      triggerFocus(`${props.task.id}:${panel}`);
+      return;
+    }
     setActiveTask(props.task.id);
     props.onSelectAgent?.(agentId);
     setActiveAgent(agentId);
@@ -286,12 +297,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
     const nextAgentId = ids[idx + 1] ?? ids[idx - 1];
     const wasSelected = props.selectedAgentId === agentId;
     await closeAgentInTask(props.task.id, agentId);
-    if (wasSelected && nextAgentId) {
-      setActiveTask(props.task.id);
-      props.onSelectAgent?.(nextAgentId);
-      setActiveAgent(nextAgentId);
-      setTaskFocusedPanel(props.task.id, aiTerminalPanelId(nextAgentId));
-    }
+    if (wasSelected && nextAgentId) selectAgent(nextAgentId);
   }
 
   function registerAgentFocus(agentId: string, focusFn: () => void) {
@@ -313,9 +319,10 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
           display: 'flex',
           'flex-direction': 'column',
         }}
-        onPointerDown={() =>
-          setTaskFocusedPanel(props.task.id, aiTerminalPanelId(props.selectedAgentId))
-        }
+        onPointerDown={() => {
+          if (!isTaskTerminalBorrowed(props.task.id))
+            setTaskFocusedPanel(props.task.id, aiTerminalPanelId(props.selectedAgentId));
+        }}
       >
         <InfoBar
           class="agent-info-bar"
@@ -460,7 +467,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                   </Show>
                 </button>
               </Show>
-              <AddAgentMenu taskId={props.task.id} />
+              <AddAgentMenu taskId={props.task.id} onSelect={selectAgent} />
               <Show when={agentChatProvider(firstAgentId())}>
                 <div
                   class="agent-view-switch"
@@ -551,6 +558,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                 onSelect={() => selectAgent(agentId)}
                 fileLinkMenu={(filePath, line) =>
                   fileLinkMenu(filePath, line, {
+                    taskId: props.task.id,
                     worktreePath: props.task.worktreePath,
                     openDialog: markdownViewer.show,
                     openMarkdown: props.onFileLink ? routeMarkdown : undefined,
@@ -565,7 +573,11 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                 onOpenInSidePanel={props.onOpenInSidePanel}
                 changes={props.changes}
                 findBareFile={(name) => findBareFile(name, props.task)}
-                onEditAsDocument={store.documentWorkspacesEnabled ? editAsDocument : undefined}
+                onEditAsDocument={
+                  store.documentWorkspacesEnabled
+                    ? (path) => editAsDocument(path, props.task.id)
+                    : undefined
+                }
                 onReview={props.onReview}
                 onOpenTour={props.onOpenTour}
                 onSendSelection={
@@ -618,7 +630,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
   );
 }
 
-function AddAgentMenu(props: { taskId: string }) {
+function AddAgentMenu(props: { taskId: string; onSelect: (agentId: string) => void }) {
   const [open, setOpen] = createSignal(false);
   const [addingAgentId, setAddingAgentId] = createSignal<string | null>(null);
   let trigger: HTMLButtonElement | undefined;
@@ -632,11 +644,7 @@ function AddAgentMenu(props: { taskId: string }) {
       const agentId = await addAgentToTask(props.taskId, agentDef);
       // Close first: the menu hands focus back to "+", then the new agent takes it.
       setOpen(false);
-      if (agentId) {
-        setActiveTask(props.taskId);
-        setActiveAgent(agentId);
-        setTaskFocusedPanel(props.taskId, aiTerminalPanelId(agentId));
-      }
+      if (agentId) props.onSelect(agentId);
     } catch (err) {
       console.error('Failed to add agent:', err);
     } finally {

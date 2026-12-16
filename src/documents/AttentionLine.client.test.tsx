@@ -14,7 +14,10 @@ vi.mock('./store', () => ({
   openDocumentCompare,
   activeDocumentPath: () => 'doc.md',
 }));
-vi.mock('./agent-task', () => ({ isDocumentAgentWaiting: () => state.asking }));
+vi.mock('./document-task', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./document-task')>()),
+  isDocumentTaskWaiting: () => state.asking,
+}));
 vi.mock('./workspace-ui', () => ({ setRailTab }));
 
 let dispose: (() => void) | undefined;
@@ -70,7 +73,7 @@ it('says so when the agent is asking a question and brings its tab up', () => {
   expect(button(host, 'Review')).toBeNull();
   button(host, 'Show')?.click();
 
-  expect(setRailTab).toHaveBeenCalledWith('agent');
+  expect(setRailTab).toHaveBeenCalledWith('terminal');
 });
 
 it('leaves the question to the side panel while it is open', () => {

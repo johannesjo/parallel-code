@@ -61,11 +61,13 @@ const docMeta = (name: string) => docCard(name)?.querySelector('.task-board-meta
 const docGlyph = (name: string, cls: string) =>
   docCard(name)?.querySelector(`.task-board-glyph .${cls}`) ?? null;
 
-/** The document workspace's hidden agent task, with one running agent. */
+/** The coding task a document borrows its agent from, with one running agent; the document points at it. */
 function docAgentTask(projectId: string, agentId: string): Task {
+  const id = `work-${projectId}`;
+  setStore('projects', (p) => p.id === projectId, 'documentTaskId', id);
   return {
-    id: `doc-agent-${projectId}`,
-    name: 'Document agent',
+    id,
+    name: 'Plan work',
     projectId,
     branchName: '',
     worktreePath: `/notes/${projectId}`,
@@ -212,8 +214,8 @@ it('labels a document without an agent as a document', () => {
 });
 
 it('shows whether the document agent is working or idle', () => {
-  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
-  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'running' });
+  setStore('tasks', 'work-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'work-spec', status: 'running' });
   expect(docMeta('Sync spec')).toBe('Idle');
   markAgentBusy('agent-doc');
   expect(docMeta('Sync spec')).toBe('Working');
@@ -221,17 +223,17 @@ it('shows whether the document agent is working or idle', () => {
 });
 
 it('drops back to Document once the agent exits', () => {
-  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
-  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'exited' });
+  setStore('tasks', 'work-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'work-spec', status: 'exited' });
   expect(docMeta('Sync spec')).toBe('Document');
 });
 
 it('shows Needs input while the document agent waits for an answer', () => {
-  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
-  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'running' });
+  setStore('tasks', 'work-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'work-spec', status: 'running' });
   applyAgentHookEvent({
     agentId: 'agent-doc',
-    taskId: 'doc-agent-spec',
+    taskId: 'work-spec',
     at: Date.now(),
     state: 'waiting',
     event: 'Notification',
@@ -242,11 +244,11 @@ it('shows Needs input while the document agent waits for an answer', () => {
 
 /** The document agent asks, as its hook reports it. */
 function docAgentAsks(): void {
-  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
-  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'running' });
+  setStore('tasks', 'work-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'work-spec', status: 'running' });
   applyAgentHookEvent({
     agentId: 'agent-doc',
-    taskId: 'doc-agent-spec',
+    taskId: 'work-spec',
     at: Date.now(),
     state: 'waiting',
     event: 'Notification',
@@ -280,7 +282,7 @@ it("answers the document agent's question from its card", async () => {
   title?.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
   expect(
     vi.mocked(invoke).mock.calls.find(([channel]) => channel === IPC.AnswerAgentPrompt)?.[1],
-  ).toMatchObject({ taskId: 'doc-agent-spec', agentId: 'agent-doc', n: 1 });
+  ).toMatchObject({ taskId: 'work-spec', agentId: 'agent-doc', n: 1 });
   clearAgentHookStatus('agent-doc');
   vi.mocked(invoke).mockImplementation(async () => ({}));
 });
@@ -297,8 +299,8 @@ it('offers Answer, opening the document, while no choices can be read', async ()
 });
 
 it('spins while the document agent works', () => {
-  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
-  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'running' });
+  setStore('tasks', 'work-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'work-spec', status: 'running' });
   expect(docGlyph('Sync spec', 'status-glyph-spinner')).toBeNull();
   markAgentBusy('agent-doc');
   expect(docGlyph('Sync spec', 'status-glyph-spinner')).not.toBeNull();
@@ -336,8 +338,8 @@ it('ignores the runs of another document', () => {
 });
 
 it('does not flash Working once proposals are decided after the agent worked', () => {
-  setStore('tasks', 'doc-agent-spec', docAgentTask('spec', 'agent-doc'));
-  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'doc-agent-spec', status: 'running' });
+  setStore('tasks', 'work-spec', docAgentTask('spec', 'agent-doc'));
+  setStore('agents', 'agent-doc', { id: 'agent-doc', taskId: 'work-spec', status: 'running' });
   markAgentBusy('agent-doc');
   expect(docMeta('Sync spec')).toBe('Working');
   Object.assign(docs, { projectId: 'spec', reviewable: [{ id: 'run-1' }] });

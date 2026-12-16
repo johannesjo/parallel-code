@@ -264,6 +264,7 @@ export function AgentChatView(props: {
       ];
     const { actions } = fileLinkMenu(filePath, terminalLinkLine(cited), {
       worktreePath: root,
+      taskId: props.task.id,
       openDialog: markdownViewer.show,
       openInSidePanel: props.onOpenInSidePanel ?? openInCanvas,
       changes: props.changes,
@@ -349,7 +350,7 @@ export function AgentChatView(props: {
       linkedImagePaths(files, props.task.worktreePath),
     );
   };
-  const markdownViewer = createMarkdownViewer();
+  const markdownViewer = createMarkdownViewer(() => props.task.id);
   function openInCanvas(relative: string) {
     const taskId = props.task.id;
     openCanvasDocument(taskId, relative);
@@ -399,7 +400,7 @@ export function AgentChatView(props: {
       const absolute = /^(?:\/|[a-z]:[\\/])/i.test(relative);
       const docFile = asDocument(relative) && resolveLinkedFile(path, props.task.worktreePath);
       // Opening as a document only reads a copy, so a file outside the worktree may open too.
-      if (docFile) editAsDocument(docFile);
+      if (docFile) editAsDocument(docFile, props.task.id);
       else if (isMarkdownPath(relative) && !absolute && !relative.split('/').includes('..')) {
         openInCanvas(relative);
       }

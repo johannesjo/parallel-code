@@ -1,6 +1,7 @@
 import { For, Show } from 'solid-js';
 import { closeDocumentWorkspace, openDocumentWorkspace } from '../documents/store';
 import { docWorkLabel } from '../documents/doc-status';
+import { documentTaskFor } from '../documents/document-task';
 import { documentAgentTaskId } from '../documents/task-id';
 import { store } from '../store/core';
 import { setActiveTask } from '../store/navigation';
@@ -27,7 +28,7 @@ export function boardTerminals(query: string): Terminal[] {
     .filter((terminal) => !terminal.closingStatus && terminal.name.toLowerCase().includes(needle));
 }
 
-/** The open document workspace, matching the board search; a minimized one stays in the sidebar or under Files. */
+/** The open document workspace, matching the board search; a minimized one stays in the sidebar or under Documents. */
 export function boardDocs(query: string): Project[] {
   if (!store.documentWorkspacesEnabled) return [];
   const needle = query.trim().toLowerCase();
@@ -120,7 +121,9 @@ function DocBoardCard(props: { project: Project }) {
   const shown = () => store.boardPeek && store.activeTaskId === taskId();
   const state = () => heldDocState(props.project.id);
   const asking = () => state() === 'needs_input';
-  const answers = createCardQuestion(taskId, asking);
+  // The document has no agent of its own: the question is its task's.
+  const agentTaskId = () => documentTaskFor(props.project)?.id ?? '';
+  const answers = createCardQuestion(agentTaskId, asking);
   let cardEl: HTMLLIElement | undefined;
   const menu = createCardMenu({
     label: () => `Document ${props.project.name}`,
@@ -164,7 +167,7 @@ function DocBoardCard(props: { project: Project }) {
             <CardAnswers
               target={a().target}
               menu={a().menu}
-              onReply={(anchor) => openPromptPeek(taskId(), anchor, true)}
+              onReply={(anchor) => openPromptPeek(agentTaskId(), anchor, true)}
             />
           </>
         )}

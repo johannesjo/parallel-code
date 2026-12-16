@@ -255,6 +255,7 @@ const ALLOWED_CHANNELS = new Set([
   'open_html_page',
   'convert_quick_edit',
   'stop_quick_edit',
+  'sync_quick_edit_for_agent',
   'discard_unused_quick_edit',
   'quick_edit_warning',
   'document_changed',

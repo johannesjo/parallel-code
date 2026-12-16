@@ -2050,6 +2050,27 @@ describe('sendPrompt', () => {
     expect(mockSetStore).toHaveBeenCalledWith('tasks', 'task-1', 'lastPrompt', 'hello Codex');
   });
 
+  it('sends a document as one guarded write and preserves input typed during delivery', async () => {
+    const assertDocumentTarget = vi.fn();
+    mockTasks['task-1'].agentIds = ['agent-1'];
+    mockInvoke.mockImplementation(async (channel: string) => {
+      if (channel === IPC.WriteToAgent) {
+        mockTasks['task-1'].terminalInputPending = true;
+        return true;
+      }
+    });
+    await sendPrompt('task-1', 'agent-1', 'Check this', { assertDocumentTarget });
+    expect(assertDocumentTarget).toHaveBeenCalledOnce();
+    expect(writePayloads()).toEqual(['Check this']);
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.WriteToAgent, {
+      taskId: 'task-1',
+      agentId: 'agent-1',
+      data: 'Check this',
+      documentPrompt: true,
+    });
+    expect(mockTasks['task-1'].terminalInputPending).toBe(true);
+  });
+
   it('requests the question guard for every write of a babysit prompt', async () => {
     await sendPrompt('task-1', 'agent-1', 'fix CI', { appPrompt: true, stopOnQuestion: true });
     const writes = mockInvoke.mock.calls.filter(([channel]) => channel === IPC.WriteToAgent);

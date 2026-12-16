@@ -20,6 +20,8 @@ export interface ChangedFileMenuOptions {
   openInSidePanel?: () => void;
   /** Present where the list has the in-app image viewer. */
   openImage?: (filePath: string) => void;
+  /** The task the list belongs to; a file opened as a document uses its terminal. */
+  taskId?: string;
 }
 
 const OPEN_DIFF = 'Open in changes';
@@ -76,6 +78,7 @@ function linkContext(opts: ChangedFileMenuOptions): FileLinkContext {
   const { openDiff, openInSidePanel } = opts;
   return {
     worktreePath: opts.worktreePath,
+    taskId: opts.taskId,
     openDialog: opts.openDialog,
     openImage: opts.openImage,
     openInSidePanel: openInSidePanel ? () => openInSidePanel() : undefined,

@@ -310,8 +310,8 @@ export function AddProjectDialog(props: AddProjectDialogProps) {
           Add project
         </h2>
         <p style={{ margin: 0, 'font-size': '13px', color: theme.fgMuted }}>
-          A code repository runs agents in tasks. A folder of writing opens as documents: select a
-          passage, choose Rewrite, and compare alternatives before accepting changes.
+          A code repository runs agents in tasks. A folder of writing opens as documents: comment on
+          a passage or ask about it, and every change is kept in History.
         </p>
         <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
           <span style={sectionLabelStyle}>Folder</span>

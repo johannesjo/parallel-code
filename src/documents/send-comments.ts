@@ -1,36 +1,62 @@
 import { createSignal } from 'solid-js';
 import type { Project } from '../store/types';
-import { activeDocumentPath, documentStore } from './store';
-import { sendToDocumentAgent } from './agent-task';
+import {
+  activeDocumentPath,
+  annotationEdit,
+  documentStore,
+  forgetSentPrompt,
+  prepareDocumentForAgent,
+  removeSentAnnotations,
+  returnDocumentPrompt,
+  setCommentMessage,
+} from './store';
+import { agentFilePath, sendToDocumentTask } from './document-task';
+import { openComments } from './comment-list';
 import { buildCommentsPrompt } from './interactive-prompt';
 import { showNotification } from '../store/notification';
 import { errMessage } from '../lib/log';
 
-// Shared by every Send button, so a click on one while another is still typing
-// cannot send the comments twice.
 const [sending, setSending] = createSignal(false);
 
-/** Whether open comments are on their way to the agent. */
+/** The optional note to the agent that goes ahead of the comments. */
+export const commentMessage = () => documentStore.commentMessage;
+/** Whether comments are on their way to the agent; a second click must not send them twice. */
 export const sendingComments = sending;
+export const editingComments = () =>
+  openComments().some((a) => annotationEdit(a.id).draft !== undefined);
 
-/** The open comments on the document in view. A question an agent is still
- *  answering is left out: it would be answered twice. */
-export function openComments() {
-  return documentStore.annotations.filter(
-    (a) => a.anchor.path === activeDocumentPath() && !a.resolved && a.answerStatus !== 'pending',
-  );
-}
-
-/** Hands every open comment to the agent in one message. They stay open: only
- *  the user can tell whether the agent's edit settled them. */
+/**
+ * Hands every comment on the document, with the optional message first, to the
+ * task's agent as one prompt. Once the agent has it the comments leave the
+ * list: the request stays in the terminal and the result in History. While the
+ * prompt waits for a busy agent they stay, so nothing is lost if it never goes
+ * out; "Take back" returns the message to its field.
+ */
 export async function sendOpenComments(project: Project): Promise<void> {
   const path = activeDocumentPath();
-  const open = openComments();
-  if (!path || open.length === 0 || sending()) return;
+  const comments = openComments();
+  if (!path || comments.length === 0 || sending() || editingComments()) return;
+  const note = commentMessage();
+  const restore = () => {
+    if (note) returnDocumentPrompt(project.id, path, note);
+  };
+  const stillHere = () => documentStore.projectId === project.id && activeDocumentPath() === path;
+  const sent = comments.map(({ id, updatedAt, text }) => ({ id, updatedAt, text }));
   setSending(true);
   try {
-    await sendToDocumentAgent(project, buildCommentsPrompt(path, open));
+    await sendToDocumentTask(
+      project,
+      buildCommentsPrompt(agentFilePath(project, path), comments, note),
+      {
+        beforeDelivery: () => prepareDocumentForAgent(project, path),
+        onDelivered: () => removeSentAnnotations(project.path, sent),
+        onTakenBack: restore,
+      },
+    );
+    if (stillHere() && commentMessage() === note) setCommentMessage('');
+    else if (!stillHere() && note) forgetSentPrompt(project.id, path, note);
   } catch (err) {
+    if (!stillHere()) restore();
     showNotification(errMessage(err));
   } finally {
     setSending(false);

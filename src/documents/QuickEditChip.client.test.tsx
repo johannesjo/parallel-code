@@ -10,7 +10,6 @@ import { removeProjectAndHiddenAgents } from '../components/RemoveProjectConfirm
 import { openDocumentWorkspace } from './store';
 import { showNotification } from '../store/notification';
 import { registerMarkdownEditor } from './markdown-editing';
-import { clearBlockEdits, setBlockEditDraft, startBlockEdit } from './block-edit-state';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 vi.mock('../lib/dialog', () => ({ openDialog: vi.fn() }));
@@ -35,7 +34,6 @@ const quick = {
 let dispose: (() => void) | undefined;
 afterEach(() => {
   dispose?.();
-  clearBlockEdits();
   document.body.replaceChildren();
   vi.resetAllMocks();
 });
@@ -139,22 +137,6 @@ it('does not move a document whose edits could not be saved', async () => {
   } finally {
     unregister();
   }
-});
-
-it('asks for a block edit in progress to be finished before moving', async () => {
-  const target = {
-    projectRoot: quick.path,
-    documentPath: quick.documentPath,
-    source: 'Draft.\n',
-    block: { index: 0, type: 'paragraph', startLine: 1, endLine: 1, raw: 'Draft.', html: '' },
-  };
-  startBlockEdit(target);
-  setBlockEditDraft(target, 'Changed.');
-  await moveTo('/notes/spec');
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-    'Save or cancel the block',
-  );
-  expect(invoke).not.toHaveBeenCalled();
 });
 
 it('moves to a Windows folder, named after its last part', async () => {

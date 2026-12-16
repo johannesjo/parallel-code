@@ -213,7 +213,11 @@ export const DRAFT_OPEN_MESSAGE = 'Finish or dismiss your open task draft before
  * its own draft and project, as with the other prefilled starts, and the
  * result is false.
  */
-export function openNewTaskDraft(draft: { prompt: string; projectId: string | null }): boolean {
+export function openNewTaskDraft(draft: {
+  prompt: string;
+  projectId: string | null;
+  documentProjectId?: string;
+}): boolean {
   const fresh = !store.showNewTaskPanel;
   // Without a project no form opens, and a prefill left behind would fill the next one.
   if (fresh && store.projects.length > 0) {

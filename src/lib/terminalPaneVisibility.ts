@@ -8,7 +8,8 @@
 // are not on screen fall back to xterm's DOM renderer instead and reacquire a
 // WebGL context when they come back, keeping live contexts ≈ visible panes.
 //
-// Four things hide a pane:
+// A terminal lent to the document workspace is on screen there. Otherwise four
+// things hide a pane:
 // - the running-tasks board covers the whole task workspace unless its side panel
 //   is open,
 // - focus mode shows one task; the others sit under it with visibility:hidden,
@@ -28,10 +29,14 @@ export interface PaneVisibilityInput {
   workspaceCovered?: boolean;
   /** Pane-level visibility within the task (tabs); undefined means visible. */
   paneVisible?: boolean;
+  /** The terminal is lent to the document workspace's rail, which shows it
+   *  whatever the task's own layout does. */
+  borrowed?: boolean;
 }
 
 export function isTerminalPaneOnScreen(input: PaneVisibilityInput): boolean {
   if (input.paneVisible === false) return false;
+  if (input.borrowed) return true;
   if (input.workspaceCovered) return false;
   if (input.focusMode) return input.activeTaskId === input.taskId;
   return (

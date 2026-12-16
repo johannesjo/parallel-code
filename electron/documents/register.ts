@@ -42,6 +42,7 @@ import {
   openQuickEdit,
   stopAllQuickEditSyncs,
   stopQuickEditSync,
+  syncQuickEditForAgent,
 } from './quick-edit.js';
 import { discardUnusedQuickEdit } from './quick-edit-discard.js';
 import { getUserDataDir } from '../user-data-dir.js';
@@ -118,6 +119,11 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
 
   // Only a lookup among running syncs, so any root the renderer names is harmless.
   ipcMain.handle(IPC.StopQuickEdit, (_e, args) => stopQuickEditSync(projectRootArg(args)));
+
+  ipcMain.handle(IPC.SyncQuickEditForAgent, (_e, args) => {
+    assertString(args.sourcePath, 'sourcePath');
+    return syncQuickEditForAgent(projectRootArg(args), args.sourcePath);
+  });
 
   // Deletes only inside the app's quick-edit folder; anything else is refused.
   ipcMain.handle(IPC.DiscardUnusedQuickEdit, (_e, args) =>
@@ -224,7 +230,11 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
   });
 
   ipcMain.handle(IPC.DeleteDocumentAnnotation, (_e, args) => {
-    return deleteAnnotation(projectRootArg(args), args.id);
+    if (args.sent !== undefined) {
+      assertString(args.sent?.updatedAt, 'sent.updatedAt');
+      assertString(args.sent?.text, 'sent.text');
+    }
+    return deleteAnnotation(projectRootArg(args), args.id, args.sent);
   });
 
   ipcMain.handle(IPC.AskDocumentAnnotation, (_e, args) => {

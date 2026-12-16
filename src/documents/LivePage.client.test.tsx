@@ -35,3 +35,29 @@ it("waits for a quick edit's copy to reach the original before reloading", async
   expect(mocks.invoke).toHaveBeenCalledTimes(2);
   dispose();
 });
+
+it('reports the selection and the hovered block gone when a changed file reloads the page', () => {
+  const [content, setContent] = createSignal('<p>one</p>');
+  const onSelection = vi.fn();
+  const onHover = vi.fn();
+  const dispose = render(
+    () => (
+      <LivePage
+        filePath="/work/page.html"
+        content={content()}
+        quickEdit={false}
+        hidden={false}
+        onSelection={onSelection}
+        onHover={onHover}
+      />
+    ),
+    document.body,
+  );
+  expect(onSelection).not.toHaveBeenCalled();
+  expect(onHover).not.toHaveBeenCalled();
+  // The old page, the text selected in it and the block under the pointer are gone with the reload.
+  setContent('<p>two</p>');
+  expect(onSelection).toHaveBeenCalledWith(null);
+  expect(onHover).toHaveBeenCalledWith(null);
+  dispose();
+});

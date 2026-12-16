@@ -5,12 +5,13 @@
  */
 import { createStore } from 'solid-js/store';
 import { store } from '../store/core';
-import { updateProject } from '../store/projects';
+import { getProject, updateProject } from '../store/projects';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 
-export type RailTab = 'agent' | 'runs' | 'notes';
+/** The side panel's views; the header's toggles are the only switch between them. */
+export type RailTab = 'comments' | 'terminal' | 'history';
 
 /** A one-shot candidate whose output is open for reading. */
 export interface OutputTarget {
@@ -32,7 +33,7 @@ const [ui, setUi] = createStore<WorkspaceUiState>({
   files: [],
   filesError: null,
   filesOpen: false,
-  railTab: 'agent',
+  railTab: 'terminal',
   output: null,
   focusedAnnotationId: null,
 });
@@ -52,10 +53,28 @@ export function setFilesOpen(open: boolean): void {
   setUi('filesOpen', open);
 }
 
+/** Opens the side panel on `tab`. */
 export function setRailTab(tab: RailTab): void {
   setUi('railTab', tab);
   const id = store.activeDocumentProjectId;
-  if (id) updateProject(id, { documentPanelCollapsed: false });
+  if (id) updateProject(id, { documentPanelCollapsed: false, documentPanelTab: tab });
+}
+
+/** Whether the open workspace's side panel is showing; it starts closed. */
+export function isRailOpen(): boolean {
+  const id = store.activeDocumentProjectId;
+  return (id ? getProject(id)?.documentPanelCollapsed : undefined) === false;
+}
+
+export function closeRail(): void {
+  const id = store.activeDocumentProjectId;
+  if (id) updateProject(id, { documentPanelCollapsed: true });
+}
+
+/** A header toggle: opens `tab`, or closes the panel when `tab` is the one showing. */
+export function toggleRailTab(tab: RailTab): void {
+  if (isRailOpen() && ui.railTab === tab) closeRail();
+  else setRailTab(tab);
 }
 
 export function openCandidateOutput(target: OutputTarget | null): void {
@@ -70,11 +89,13 @@ export function focusAnnotation(id: string | null): void {
 
 /** Back to the defaults when a workspace opens; files are per project. */
 export function resetWorkspaceUi(): void {
+  const id = store.activeDocumentProjectId;
+  const tab = id && getProject(id)?.documentPanelTab;
   setUi({
     files: [],
     filesError: null,
     filesOpen: false,
-    railTab: 'agent',
+    railTab: tab === 'comments' || tab === 'history' ? tab : 'terminal',
     output: null,
     focusedAnnotationId: null,
   });

@@ -5,6 +5,8 @@ import { createPopover } from '../components/create-popover';
 export function ToolbarPopover(props: {
   label: string;
   icon: JSX.Element;
+  /** Hands the trigger to a caller that returns focus to it. */
+  triggerRef?: (trigger: HTMLButtonElement) => void;
   children: (close: () => void) => JSX.Element;
 }) {
   const id = createUniqueId();
@@ -37,7 +39,10 @@ export function ToolbarPopover(props: {
       }}
     >
       <button
-        ref={trigger}
+        ref={(el) => {
+          trigger = el;
+          props.triggerRef?.(el);
+        }}
         type="button"
         class="docws-btn docws-popover-trigger"
         title={props.label}

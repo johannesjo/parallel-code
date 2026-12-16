@@ -9,6 +9,7 @@ import {
   openQuickEdit,
   stopAllQuickEditSyncs,
   stopQuickEditSync,
+  syncQuickEditForAgent,
 } from './quick-edit.js';
 
 const made: string[] = [];
@@ -51,6 +52,39 @@ afterEach(() => {
 });
 
 describe('openQuickEdit', () => {
+  it('flushes edits before agent delivery and refuses a different or missing original', async () => {
+    const { spec } = codeRepo();
+    const { projectRoot, documentPath } = await openQuickEdit(tmpFolder(), spec);
+    fs.writeFileSync(path.join(projectRoot, documentPath), 'Just typed.');
+    expect(() => syncQuickEditForAgent(projectRoot, spec + '.md')).toThrow(/reconnect/);
+    syncQuickEditForAgent(projectRoot, spec);
+    expect(fs.readFileSync(spec, 'utf8')).toBe('Just typed.');
+    fs.unlinkSync(spec);
+    expect(() => syncQuickEditForAgent(projectRoot, spec)).toThrow(/moved or deleted/);
+    expect(fs.existsSync(spec)).toBe(false);
+  });
+
+  it('shows the disconnected warning once when a send to the agent finds the sync failing', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const heard = vi.fn();
+    try {
+      const { spec } = codeRepo();
+      const { projectRoot } = await openQuickEdit(tmpFolder(), spec);
+      onQuickEditWarning(heard);
+      fs.unlinkSync(spec);
+      expect(() => syncQuickEditForAgent(projectRoot, spec)).toThrow(/moved or deleted/);
+      vi.advanceTimersByTime(700);
+      expect(heard).toHaveBeenCalledExactlyOnceWith({
+        sourcePath: spec,
+        message: expect.stringContaining('moved or deleted'),
+        synced: false,
+      });
+    } finally {
+      onQuickEditWarning(() => {});
+      vi.useRealTimers();
+    }
+  });
+
   it('works on a committed copy and commits nothing where the file lives', async () => {
     const { repo, spec } = codeRepo();
     const data = tmpFolder();
@@ -152,6 +186,15 @@ describe('openQuickEdit', () => {
     expect(fs.readFileSync(path.join(target.projectRoot, 'latin1.md')).equals(bytes)).toBe(true);
   });
 
+  it('reports the saved conflict path before sending to the agent', async () => {
+    const { spec } = codeRepo();
+    const { projectRoot, documentPath } = await openQuickEdit(tmpFolder(), spec);
+    fs.writeFileSync(path.join(projectRoot, documentPath), 'Local edits');
+    fs.writeFileSync(spec, 'Original edits');
+    expect(syncQuickEditForAgent(projectRoot, spec)).toContain('.conflict-');
+    expect(fs.readFileSync(spec, 'utf8')).toBe('Original edits');
+  });
+
   it('says once, not every poll, that edits no longer reach a deleted original', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const { spec } = codeRepo();
@@ -166,7 +209,12 @@ describe('openQuickEdit', () => {
       expect(heard).toHaveBeenCalledWith({
         sourcePath: spec,
         message: expect.stringMatching(/moved or deleted/),
+        synced: false,
       });
+      fs.writeFileSync(spec, '# Spec\n');
+      vi.advanceTimersByTime(700 * 3);
+      expect(heard).toHaveBeenCalledTimes(2);
+      expect(heard).toHaveBeenLastCalledWith({ sourcePath: spec, message: null, synced: true });
     } finally {
       onQuickEditWarning(() => {});
       vi.useRealTimers();
@@ -229,6 +277,7 @@ describe('openQuickEdit', () => {
     expect(heard).toHaveBeenCalledWith({
       sourcePath: spec,
       message: expect.stringContaining('.conflict'),
+      synced: true,
     });
     onQuickEditWarning(() => {});
   });
@@ -268,7 +317,8 @@ describe('openQuickEdit', () => {
         vi.advanceTimersByTime(700);
         unreadable();
         vi.advanceTimersByTime(700);
-        expect(heard).toHaveBeenCalledTimes(2);
+        expect(heard).toHaveBeenCalledTimes(3);
+        expect(heard.mock.calls.map(([event]) => event.synced)).toEqual([false, true, false]);
       } finally {
         readable();
         onQuickEditWarning(() => {});
