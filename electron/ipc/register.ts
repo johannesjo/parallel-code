@@ -189,6 +189,7 @@ import {
   getUncommittedChangedFilesWithNested,
   getUncommittedFileDiffsWithNested,
 } from './nested-repos.js';
+import { getExtraFolderChanges } from './extra-folder-changes.js';
 import { createPrTask, createTask, deleteTask } from './tasks.js';
 import { taskStartPoint } from './git-start-point.js';
 import { settleWorktreeIntents } from './worktree-intents.js';
@@ -1440,6 +1441,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
   });
   ipcMain.handle(IPC.GetNestedRepos, (_e, args) => {
     return findNestedRepos(worktreePathArg(args));
+  });
+  ipcMain.handle(IPC.GetExtraFolderChanges, (_e, args) => {
+    return getExtraFolderChanges(absolutePathArg(args, 'folder'));
   });
   ipcMain.handle(IPC.GetCoverageSummary, async (_e, args) => {
     validatePath(args.repoRoot, 'repoRoot');

@@ -8,6 +8,7 @@ import {
 } from '../store/store';
 import { isTaskWorking } from '../store/taskStatus';
 import { ChangedFilesList } from './ChangedFilesList';
+import { ExtraFolderChanges } from './ExtraFolderChanges';
 import { CommitTreeOverlay } from './CommitTreeOverlay';
 import {
   CommitNavBar,
@@ -224,6 +225,9 @@ export function TaskChangedFilesSection(props: TaskChangedFilesSectionProps) {
           ref={(el) => (changedFilesRef = el)}
         />
       </div>
+      <Show when={props.task.extraFolders?.length ? props.task.extraFolders : undefined}>
+        {(folders) => <ExtraFolderChanges folders={folders()} isActive={props.isActive} />}
+      </Show>
       <Show when={props.tour}>
         {(tour) => (
           <div ref={tourAnchor} style={{ 'flex-shrink': '0' }}>

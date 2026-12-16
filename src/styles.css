@@ -102,7 +102,7 @@ body {
 }
 
 /* Proportional digits make diff counts and timers jitter as they update. */
-:is(.info-bar, .changed-files-list-panel, .sidebar-footer) {
+:is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list, .sidebar-footer) {
   font-variant-numeric: tabular-nums;
 }
 
@@ -911,7 +911,8 @@ html[data-look='parallel-code'] :is(.prompt-textarea, .task-notes-body textarea)
   line-height: 1.65;
 }
 
-html[data-look='parallel-code'] :is(.info-bar, .changed-files-list-panel) {
+html[data-look='parallel-code']
+  :is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list) {
   font-family: var(--font-ui) !important;
 }
 
@@ -1093,7 +1094,8 @@ html[data-look='noir'] .task-branch-info-bar {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-html[data-look='noir'] :is(.info-bar, .changed-files-list-panel, .task-notes-body textarea) {
+html[data-look='noir']
+  :is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list, .task-notes-body textarea) {
   font-family: var(--font-ui) !important;
 }
 
@@ -1324,7 +1326,8 @@ html[data-look^='obsidian'] .settings-theme-card.active {
 }
 
 /* Prose and navigation use the UI face; code and terminal output remain mono. */
-html[data-look^='obsidian'] :is(.info-bar, .changed-files-list-panel, .task-notes-body textarea) {
+html[data-look^='obsidian']
+  :is(.info-bar, .changed-files-list-panel, .extra-folder-changes-list, .task-notes-body textarea) {
   font-family: var(--font-ui) !important;
 }
 
