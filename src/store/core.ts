@@ -93,6 +93,7 @@ export const [store, setStore] = createStore<AppStore>({
   sidebarNeedsInputFirst: true,
   taskProjectFilter: null,
   projectsCollapsed: false,
+  workspaceToolsCollapsed: false,
   desktopNotificationsEnabled: false,
   inactiveColumnOpacity: 0.9,
   editorCommand: '',
