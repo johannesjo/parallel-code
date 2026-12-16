@@ -26,6 +26,7 @@ import { hasKanbanCard, linkNewTaskToKanbanCard } from './kanban';
 import { showNotification } from './notification';
 import { openProjectChat, projectChatOnScreen } from './project-chat';
 import { reportToProjectChat } from './project-chat-reports';
+import { codeProjects } from './projects';
 import { newTaskGitDefaults } from './task-git-defaults';
 import {
   dismissTaskSuggestion,
@@ -148,20 +149,33 @@ export async function answerTaskProposalRequest(
 
 /**
  * Creates a task an agent asked for as the New Task dialog would, in the
- * creator's project with its agent and sandbox; the creator follows it. It
+ * creator's project with its agent and sandbox, or in another project the user
+ * approved (`projectId`, with that project's own image when the creator runs in
+ * Docker and main found it built); the creator follows it. It
  * stays in the background, since the user did not ask for it directly. A task
  * from a plan card is linked to it, as starting it from the card would; a card
  * gone meanwhile leaves the task unlinked, and the user is told.
  */
 export async function createTaskForAgent(
   creator: Task,
-  request: { name: string; prompt: string; card?: string },
+  request: {
+    name: string;
+    prompt: string;
+    card?: string;
+    projectId?: string;
+    targetDockerImage?: string;
+  },
   launchGuard?: (taskId: string) => Promise<void>,
 ): Promise<string> {
-  const project = store.projects.find((p) => p.id === creator.projectId);
+  const project =
+    request.projectId === undefined
+      ? store.projects.find((p) => p.id === creator.projectId)
+      : codeProjects().find((p) => p.id === request.projectId);
   if (!project) throw new Error('Project not found');
   const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
   if (!agentDef) throw new Error('Creating agent not found');
+  const targetImage =
+    request.projectId !== undefined && creator.dockerMode ? request.targetDockerImage : undefined;
   const taskId = await createTask({
     name: request.name,
     agentDef,
@@ -169,11 +183,12 @@ export async function createTaskForAgent(
     ...(await newTaskGitDefaults(project)),
     initialPrompt: request.prompt,
     // Same rule as children: an agent may hand on permission bypass only when the
-    // user allowed it, and may not start work outside its own container.
-    skipPermissions: creator.propagateSkipPermissions === true,
+    // user allowed it, and may not start work outside its own container. Another project
+    // never opted into skipping prompts, so a task there always starts with them on.
+    skipPermissions: request.projectId === undefined && creator.propagateSkipPermissions === true,
     dockerMode: creator.dockerMode,
-    dockerSource: creator.dockerSource,
-    dockerImage: creator.dockerImage,
+    dockerSource: targetImage !== undefined ? 'project' : creator.dockerSource,
+    dockerImage: targetImage ?? creator.dockerImage,
     activate: false,
     // Saved with the task: the creator's open-task cap and the project
     // coordinator's follow-ups both survive a restart through it.

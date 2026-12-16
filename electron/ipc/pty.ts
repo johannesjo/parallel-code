@@ -1856,6 +1856,20 @@ export async function dockerImageExists(
   });
 }
 
+/**
+ * The image a project's own `.parallel-code/Dockerfile` builds, and whether it is built from
+ * that Dockerfile as it is now; null when the project has no Dockerfile. Docker being
+ * unavailable reads as not built.
+ */
+export async function projectDockerImage(
+  projectRoot: string,
+): Promise<{ image: string; built: boolean } | null> {
+  const dockerfilePath = resolveProjectDockerfile(projectRoot);
+  if (!dockerfilePath) return null;
+  const image = projectImageTag(dockerfilePath);
+  return { image, built: await dockerImageExists(image, { dockerfilePath }) };
+}
+
 /** Deduplicates concurrent calls to buildDockerImage. Null when no build is in progress. */
 let activeBuild: Promise<{ ok: boolean; error?: string }> | null = null;
 
