@@ -5,11 +5,22 @@ import {
   type TokenizerExtension,
   type Tokens,
 } from 'marked';
-import { createEffect, createSignal, onCleanup, untrack } from 'solid-js';
+import {
+  createContext,
+  createEffect,
+  createSignal,
+  onCleanup,
+  untrack,
+  useContext,
+} from 'solid-js';
 import { renderMarkdownWithHighlighting } from '../../lib/marked-shiki';
 import { tableScrollRenderer } from '../../lib/marked-table';
 import { sanitizeUntrustedMarkdown } from '../../lib/sanitize';
 import { warn, errMessage } from '../../lib/log';
+import type { ChatFiles } from '../../lib/chat-file-lookup';
+
+/** The chat's file lookup; absent where relative names cannot open, as on the phone. */
+export const ChatFilesContext = createContext<ChatFiles>();
 
 /** Where a link to a worktree file points; the chat view routes these to the editor. */
 export const FILE_LINK_PREFIX = '#parallel-code-file=';
@@ -60,9 +71,21 @@ const FILE_URL = String.raw`file:\/\/(?:localhost)?\/(?:[a-z]:\/)?(?![\/\s])[\w@
 // rather than linking the shorter path in front of them.
 const PROSE_PATH = new RegExp(`^(?:${FILE_URL}|${PATH})(?=[.,;:!?)\\]"'*~\`>]*(?:\\s|$|<))`, 'i');
 const CODE_PATH = new RegExp(`^\`(${FILE_URL}|${PATH})\`(?!\`)`, 'i');
+// A name relative to the worktree, such as `random.html`, `src/app.ts:12` or `.env`.
+// It links only once a lookup finds the file: `Node.js` and `props.task` read the
+// same way. A name needs an extension or a leading dot, else every word is a lookup.
+// A `../` path stays text; it would lead out of the worktree. Folders are capped,
+// as a long run of `a/` that fails at its end retried from every folder.
+const RELATIVE = String.raw`(?:\.\/)?(?:\.?[\w@+-][\w@.+-]*\/){0,30}(?:\.[\w@+-][\w@.+-]*|[\w@+-][\w@.+-]*\.[a-z][\w-]*)(?::\d+(?::\d+)?)?`;
+const PROSE_RELATIVE = new RegExp(`^${RELATIVE}(?=[.,;:!?)\\]"'*~\`>]*(?:\\s|$|<))`, 'i');
+const CODE_RELATIVE = new RegExp(`^\`(${RELATIVE})\`(?!\`)`, 'i');
 /** Where a prose path may begin: not inside a word, a URL or another path. */
 const PATH_BOUNDARY = /[\p{L}\p{N}_@.:/~\\-]/u;
 const PATH_START = new RegExp(`(?<!${PATH_BOUNDARY.source})(?:${FILE_URL}|${PATH})|\``, 'iu');
+const PATH_OR_NAME_START = new RegExp(
+  `(?<!${PATH_BOUNDARY.source})(?:${FILE_URL}|${PATH}|${RELATIVE})|\``,
+  'iu',
+);
 
 /** The local path a `file://` address names, still percent-encoded because
  *  `linkedFile` decodes it on click; undefined for any other text, a remote host,
@@ -95,30 +118,47 @@ function isLinkablePath(path: string): boolean {
   return file.startsWith('~/') || file.indexOf('/', 1) > 0 || file.includes('.');
 }
 
-/** Bare paths in text and inline code open like a cited file, outside link labels. */
-const barePaths: TokenizerExtension & { renderer: (token: Tokens.Generic) => string } = {
-  name: 'barePath',
-  level: 'inline',
-  start: (src) => src.match(PATH_START)?.index,
-  tokenizer(src, tokens) {
-    if (this.lexer.state.inLink) return undefined;
-    const code = CODE_PATH.exec(src);
-    if (code) {
-      const path = printedPathTarget(code[1]);
-      return path ? { type: 'barePath', raw: code[0], text: code[1], path, code: true } : undefined;
-    }
-    if (PATH_BOUNDARY.test(tokens.at(-1)?.raw.slice(-1) ?? '')) return undefined;
-    const match = PROSE_PATH.exec(src);
-    // Trailing punctuation ends the sentence, not the path.
-    const text = match?.[0].replace(/[.,;:!?]+$/, '');
-    const path = text && printedPathTarget(text);
-    return path ? { type: 'barePath', raw: text, text, path } : undefined;
-  },
-  renderer(token) {
-    const label = escapeHtml(String(token.text));
-    return fileLinkHtml(String(token.path), token.code ? `<code>${label}</code>` : label);
-  },
-};
+/** The file a relative name opens, keeping its `:line`, once `files` has found it. */
+function foundFile(text: string, files: ChatFiles): string | undefined {
+  const [, name, line = ''] = /^(.*?)((?::\d+){1,2})?$/.exec(text) ?? [];
+  const file = name && files.find(name.replace(/^\.\//, ''));
+  return file ? file + line : undefined;
+}
+
+type PathExtension = TokenizerExtension & { renderer: (token: Tokens.Generic) => string };
+
+/** Bare paths in text and inline code open like a cited file, outside link labels;
+ *  so do names relative to the worktree, once `files` has found them. */
+function barePaths(files?: ChatFiles): PathExtension {
+  return {
+    name: 'barePath',
+    level: 'inline',
+    start: (src) => src.match(files ? PATH_OR_NAME_START : PATH_START)?.index,
+    tokenizer(src, tokens) {
+      if (this.lexer.state.inLink) return undefined;
+      const printedCode = CODE_PATH.exec(src);
+      const code = printedCode ?? (files && CODE_RELATIVE.exec(src));
+      if (code) {
+        const path = printedCode ? printedPathTarget(code[1]) : files && foundFile(code[1], files);
+        return path
+          ? { type: 'barePath', raw: code[0], text: code[1], path, code: true }
+          : undefined;
+      }
+      if (PATH_BOUNDARY.test(tokens.at(-1)?.raw.slice(-1) ?? '')) return undefined;
+      const printed = PROSE_PATH.exec(src);
+      const match = printed ?? (files && PROSE_RELATIVE.exec(src));
+      // Trailing punctuation ends the sentence, not the path.
+      const text = match?.[0].replace(/[.,;:!?]+$/, '');
+      if (!text) return undefined;
+      const path = printed ? printedPathTarget(text) : files && foundFile(text, files);
+      return path ? { type: 'barePath', raw: text, text, path } : undefined;
+    },
+    renderer(token) {
+      const label = escapeHtml(String(token.text));
+      return fileLinkHtml(String(token.path), token.code ? `<code>${label}</code>` : label);
+    },
+  };
+}
 
 const BREAK = /^<br\s*\/?>$/i;
 
@@ -181,13 +221,28 @@ function escapeAttr(value: string): string {
 
 const CODE_FENCE = /^ {0,3}(```|~~~)/m;
 
-const chatMarkdown: MarkedExtension = { renderer: chatRenderer, extensions: [barePaths] };
+function chatMarkdown(files?: ChatFiles): MarkedExtension {
+  return { renderer: chatRenderer, extensions: [barePaths(files)] };
+}
 
-const plain = new Marked(chatMarkdown, { renderer: tableScrollRenderer });
+const plain = new Marked(chatMarkdown(), { renderer: tableScrollRenderer });
+// One parser per lookup (each message wraps the chat's), rather than one per streamed frame.
+const withFiles = new WeakMap<ChatFiles, Marked>();
 
-/** Synchronous and unhighlighted: cheap enough to run on every streamed frame. */
-export function renderChatMarkdown(markdown: string): string {
-  return sanitizeUntrustedMarkdown(plain.parse(markdown, { async: false }));
+function plainFor(files: ChatFiles | undefined): Marked {
+  if (!files) return plain;
+  let marked = withFiles.get(files);
+  if (!marked) {
+    marked = new Marked(chatMarkdown(files), { renderer: tableScrollRenderer });
+    withFiles.set(files, marked);
+  }
+  return marked;
+}
+
+/** Synchronous and unhighlighted: cheap enough to run on every streamed frame.
+ *  With `files`, names relative to the worktree link once a lookup finds them. */
+export function renderChatMarkdown(markdown: string, files?: ChatFiles): string {
+  return sanitizeUntrustedMarkdown(plainFor(files).parse(markdown, { async: false }));
 }
 
 /** Streamed text changes every animation frame; re-parsing a long message that
@@ -198,10 +253,29 @@ const STREAM_RENDER_MS = 60;
  * Chat message HTML. While the text streams it is re-parsed plainly, at most every
  * STREAM_RENDER_MS; once it settles, Shiki highlights its code blocks. The plain
  * result stays on screen until the highlighted one is ready, so nothing flashes.
+ * A relative file name links once the chat's lookup finds it; see ChatFiles.
  */
-export function createChatMarkdown(text: () => string, streaming: () => boolean): () => string {
-  const [html, setHtml] = createSignal(untrack(() => renderChatMarkdown(text())));
+export function createChatMarkdown(
+  text: () => string,
+  streaming: () => boolean,
+  files: ChatFiles | undefined = useContext(ChatFilesContext),
+): () => string {
+  // The names the last plain render asked about, so a found file re-renders the text.
+  let asked: string[] = [];
+  const recording: ChatFiles | undefined = files && {
+    find(name) {
+      asked.push(name);
+      return files.find(name);
+    },
+  };
+  const links = () => asked.map((name) => files?.find(name) ?? '').join('\n');
+  const parse = (source: string) => {
+    asked = [];
+    return renderChatMarkdown(source, recording);
+  };
+  const [html, setHtml] = createSignal(untrack(() => parse(text())));
   let rendered = untrack(text);
+  let renderedLinks = untrack(links);
   let renderedAt = -Infinity;
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -209,24 +283,37 @@ export function createChatMarkdown(text: () => string, streaming: () => boolean)
   const renderPlain = (source: string) => {
     rendered = source;
     renderedAt = performance.now();
-    setHtml(renderChatMarkdown(source));
+    setHtml(parse(source));
+    renderedLinks = untrack(links);
   };
+  const [timedRender, setTimedRender] = createSignal(0);
   createEffect(() => {
+    timedRender();
     const source = text();
+    const found = links();
     const thisGeneration = ++generation;
     clearTimeout(timer);
-    // Replacing the HTML drops the reader's selection, so only do it for new text
-    // or for colour.
+    // Replacing the HTML drops the reader's selection, so only do it for new text,
+    // a newly found file or colour.
     const fresh = source !== rendered;
+    const relinked = found !== renderedLinks;
     if (streaming()) {
       const wait = STREAM_RENDER_MS - (performance.now() - renderedAt);
-      if (fresh && wait <= 0) renderPlain(source);
-      else if (fresh) timer = setTimeout(() => renderPlain(source), wait);
+      if ((fresh || relinked) && wait <= 0) renderPlain(source);
+      else if (fresh || relinked)
+        timer = setTimeout(() => {
+          renderPlain(source);
+          // Outside the effect, this render's names went untracked; re-reading them subscribes.
+          setTimedRender((count) => count + 1);
+        }, wait);
       return;
     }
-    if (fresh) renderPlain(source);
-    if (!CODE_FENCE.test(source)) return;
-    renderMarkdownWithHighlighting(source, chatMarkdown)
+    const highlighted = CODE_FENCE.test(source);
+    // Highlighted text gains its links with its colours; a plain pass would drop them.
+    if (fresh || (relinked && !highlighted)) renderPlain(source);
+    else renderedLinks = found;
+    if (!highlighted) return;
+    renderMarkdownWithHighlighting(source, chatMarkdown(files))
       .then((result) => {
         if (thisGeneration === generation) setHtml(result);
       })

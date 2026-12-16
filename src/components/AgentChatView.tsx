@@ -55,6 +55,7 @@ import { linkedImagePaths, resolveLinkedFile } from '../lib/linked-files';
 import { CopyIcon, SyncIcon } from './icons';
 import type { ChangedFile } from '../ipc/types';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
+import { createChatFileLookup } from '../lib/chat-file-lookup';
 import './AgentChatView.css';
 
 // Reopening a pane reattaches to its agent, including a first prompt still in flight.
@@ -370,6 +371,7 @@ export function AgentChatView(props: {
   function reviewFile(path?: string) {
     props.onReview?.(path ? relativePath(path) : undefined);
   }
+  const files = createChatFileLookup(() => props.task);
   const callbacks: Pick<
     ChatProps,
     | 'onDraft'
@@ -542,6 +544,7 @@ export function AgentChatView(props: {
           {(current) => (
             <ChatView
               {...callbacks}
+              files={files}
               hideToolbar
               empty={isKanbanAgentTaskId(props.task.id) ? PROJECT_CHAT_EMPTY : undefined}
               onNewChat={() => void connect(true)}
