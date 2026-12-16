@@ -93,6 +93,7 @@ import { AgentSelector } from './AgentSelector';
 import { NewTaskModelPicker } from './NewTaskModelPicker';
 import { modelProvider } from '../lib/agent-args';
 import { reviewerWithModel, withBrowserAccess } from '../lib/agent-handoff';
+import { extraFolderName, supportsExtraFolders } from '../lib/extra-folders';
 import { FeatureHint } from './FeatureHint';
 import { BranchPrefixField } from './BranchPrefixField';
 import { BranchCombobox } from './BranchCombobox';
@@ -197,6 +198,8 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   const [skipPermissions, setSkipPermissions] = createSignal(store.defaultSkipPermissions);
   // Claude only: launches with `--chrome`, the same flag "Resume with flags…" adds later.
   const [browserAccess, setBrowserAccess] = createSignal(false);
+  // On by default: the project's extra folders are opted out of per task.
+  const [useExtraFolders, setUseExtraFolders] = createSignal(true);
   const [dockerMode, setDockerMode] = createSignal(false);
   const [dockerImageReady, setDockerImageReady] = createSignal<boolean | null>(null); // null = unknown
   const [dockerBuilding, setDockerBuilding] = createSignal(false);
@@ -362,6 +365,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         untrack(() => {
           setSkipPermissions(store.defaultSkipPermissions);
           setBrowserAccess(false);
+          setUseExtraFolders(true);
           setPropagateSkipPermissions(store.defaultPropagateSkipPermissions);
         });
       },
@@ -490,6 +494,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
               if (prefill.skipPermissions !== undefined)
                 setSkipPermissions(prefill.skipPermissions);
               if (prefill.browserAccess) setBrowserAccess(true);
+              if (prefill.useExtraFolders === false) setUseExtraFolders(false);
             }
             // Snapshot the post-prefill values as the close-guard baseline.
             // A retried draft (only it carries agentId) has no other copy, so
@@ -971,6 +976,10 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
 
   const agentSupportsBrowserAccess = () => modelChoice()?.provider === 'claude';
 
+  const projectExtraFolders = () => getProject(selectedProjectId() ?? '')?.extraFolders ?? [];
+  const offersExtraFolders = () =>
+    projectExtraFolders().length > 0 && supportsExtraFolders(selectedAgent()?.command ?? '');
+
   const agentSupportsSkipPermissions = () => {
     const agent = selectedAgent();
     // Resolve by command as well as by the def's own args: an agent restored
@@ -1110,6 +1119,10 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         pullRequestNumber: githubPr()?.number,
         teleport,
         skipPermissions: agentSupportsSkipPermissions() && skipPermissions(),
+        extraFolders:
+          offersExtraFolders() && useExtraFolders() && !dockerMode()
+            ? projectExtraFolders()
+            : undefined,
         dockerMode: dockerMode() || undefined,
         dockerSource: dockerMode()
           ? projDocker
@@ -1183,6 +1196,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             dockerMode: dockerMode(),
             skipPermissions: skipPermissions(),
             browserAccess: browserAccess(),
+            useExtraFolders: useExtraFolders(),
             githubPr: githubPr() ?? undefined,
           },
           dropUrl: store.newTaskDropUrl,
@@ -1234,6 +1248,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         dockerMode: dockerMode(),
         skipPermissions: skipPermissions(),
         browserAccess: browserAccess(),
+        useExtraFolders: useExtraFolders(),
         githubPr: githubPr() ?? undefined,
       },
       dropUrl: store.newTaskDropUrl,
@@ -1821,6 +1836,21 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
                     title="Starts Claude with --chrome so it can use your Chrome browser"
                     checked={browserAccess()}
                     onChange={setBrowserAccess}
+                  />
+                </Show>
+
+                <Show when={offersExtraFolders()}>
+                  {/* Disabled, not hidden, under Docker so the Docker option below stays put. */}
+                  <CheckboxOption
+                    label={`Extra folders: ${projectExtraFolders().map(extraFolderName).join(', ')}`}
+                    title={
+                      dockerMode()
+                        ? 'Not available in Docker tasks'
+                        : `The agent can also edit ${projectExtraFolders().join(', ')}`
+                    }
+                    checked={useExtraFolders() && !dockerMode()}
+                    disabled={dockerMode()}
+                    onChange={setUseExtraFolders}
                   />
                 </Show>
 

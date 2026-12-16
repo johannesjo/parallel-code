@@ -3369,6 +3369,46 @@ it("gives a sub-task saved without them its Docker coordinator's container setti
   });
 });
 
+it('keeps extra folders on projects and on open and collapsed tasks', async () => {
+  const open = {
+    ...persistedTask(agentDef()),
+    id: 'extra-open',
+    extraFolders: ['/home/me/web', 'relative', '/home/me/web'],
+  };
+  const collapsed = {
+    ...persistedTask(agentDef()),
+    id: 'extra-collapsed',
+    collapsed: true,
+    extraFolders: ['/home/me/api'],
+  };
+  mockInvoke.mockResolvedValueOnce(
+    JSON.stringify({
+      projects: [
+        {
+          id: 'project-1',
+          name: 'Repo',
+          path: '/repo',
+          color: '',
+          extraFolders: ['/home/me/web', '../api'],
+        },
+      ],
+      taskOrder: [open.id],
+      collapsedTaskOrder: [collapsed.id],
+      tasks: { [open.id]: open, [collapsed.id]: collapsed },
+    }),
+  );
+  await loadState();
+  expect(store.projects[0].extraFolders).toEqual(['/home/me/web']);
+  expect(store.tasks[open.id].extraFolders).toEqual(['/home/me/web']);
+  expect(store.tasks[collapsed.id].extraFolders).toEqual(['/home/me/api']);
+  await saveState();
+  const save = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
+  const saved = JSON.parse(save?.[1].json);
+  expect(saved.projects[0].extraFolders).toEqual(['/home/me/web']);
+  expect(saved.tasks[open.id].extraFolders).toEqual(['/home/me/web']);
+  expect(saved.tasks[collapsed.id].extraFolders).toEqual(['/home/me/api']);
+});
+
 it('restores a child with a missing parent independently without losing its work', async () => {
   const child = {
     ...persistedTask(agentDef()),

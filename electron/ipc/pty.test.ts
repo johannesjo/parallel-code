@@ -1100,6 +1100,21 @@ describe('PTY hook launch ownership', () => {
     expect(probe).not.toHaveBeenCalled();
   });
 
+  it('leaves out an extra folder that is gone, which would stop Copilot from starting', async () => {
+    const kept = makeTempHome([]);
+    const args = ['--add-dir', '/no/such/folder', '--add-dir', kept];
+    await spawnAgent(
+      createMockNotify(),
+      buildSpawnArgs({
+        agentId: 'agent-copilot-dirs',
+        command: 'copilot',
+        args,
+        dockerMode: false,
+      }),
+    );
+    expect(lastSpawn().args).toEqual(['--add-dir', kept]);
+  });
+
   it('reads arbitrary program status only from a launch without hooks', async () => {
     const blocked = '\x1b]7501;state=blocked:kind=permission\x07';
     hookCodex(() => Promise.resolve([]));

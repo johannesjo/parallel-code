@@ -260,6 +260,8 @@ async function handleCreateTask(req: CreateTaskRequest): Promise<void> {
       // Without this the flag was simply never passed, so every task created
       // from a phone launched bare regardless of the setting.
       skipPermissions: remoteSkipPermissions(store.defaultSkipPermissions, agentDef),
+      // The phone has no box to untick, so it gets what New Task offers ticked.
+      extraFolders: project.extraFolders,
       // Someone at the desktop may be mid-task; only they decide what gets focus.
       activate: false,
     });

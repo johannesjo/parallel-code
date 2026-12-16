@@ -30,6 +30,7 @@ import { openHtmlPage } from '../html-page/register.js';
 import { loadEnvFile } from './env-file.js';
 import { registerAttentionHandlers } from './register-attention.js';
 import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
+import { withAddDirMemory } from './add-dir-launch.js';
 import { setProjectWorktreeSettings } from './project-worktree.js';
 import { getResourceSnapshot } from './resources.js';
 import { taskCpuLimit } from '../task-cpu/controller.js';
@@ -583,6 +584,10 @@ export function registerAllHandlers(win: BrowserWindow): void {
       assertOptionalBoolean(args.skipPermissions, 'skipPermissions');
       assertOptionalBoolean(args.consultTools, 'consultTools');
       if (args.extraArgs !== undefined) assertStringArray(args.extraArgs, 'extraArgs');
+      if (args.extraFolders !== undefined) {
+        assertStringArray(args.extraFolders, 'extraFolders');
+        for (const folder of args.extraFolders) validatePath(folder, 'extraFolders');
+      }
       if (args.permissionMode !== undefined && !isChatPermissionMode(args.permissionMode))
         throw new Error('Invalid permission mode.');
       // Full ids such as claude-opus-5-5 come from an agent's own args, so no alias list here.
@@ -612,10 +617,16 @@ export function registerAllHandlers(win: BrowserWindow): void {
           model: args.model,
           effort: args.effort,
           extraArgs: args.extraArgs,
-          env: buildPtySpawnEnv(
-            {},
-            args.envFile ? loadEnvFile(args.envFile) : {},
-            projectAgentEnv(args.projectId),
+          extraFolders: args.extraFolders,
+          env: withAddDirMemory(
+            buildPtySpawnEnv(
+              {},
+              args.envFile ? loadEnvFile(args.envFile) : {},
+              projectAgentEnv(args.projectId),
+            ),
+            command,
+            // The SDK hands each additional directory to the CLI as these flags.
+            (args.extraFolders ?? []).flatMap((folder: string) => ['--add-dir', folder]),
           ),
         },
         (state) => {

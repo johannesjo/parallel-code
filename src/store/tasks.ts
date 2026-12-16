@@ -14,6 +14,7 @@ import { isAgentChat, reopenClaudeChatInTerminal, supportsAgentChat } from './ag
 import { refreshBranchFacts } from './app-facts';
 import { invoke, Channel } from '../lib/ipc';
 import { asStoreVerificationRun } from '../lib/verification-run';
+import { sanitizeExtraFolders, supportsExtraFolders } from '../lib/extra-folders';
 import { IPC } from '../../electron/ipc/channels';
 import { getSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
@@ -359,6 +360,9 @@ export interface CreateTaskOptions {
   /** The project schedule starting this task. */
   scheduleId?: string;
   skipPermissions?: boolean;
+  /** Other folders the task's agents may also edit; dropped for a Docker task,
+   *  whose container does not mount them. */
+  extraFolders?: string[];
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;
@@ -505,6 +509,12 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
     // `--teleport` is a terminal launch flag; the chat view's launch would drop it.
     ...(opts.teleport && { mainAgentView: 'terminal' as const }),
     skipPermissions: skipPermissions ?? undefined,
+    // Only when the starting agent can use them: an agent added later must not inherit
+    // folders that were never offered for this task.
+    extraFolders:
+      dockerMode || !supportsExtraFolders(agentDef.command)
+        ? undefined
+        : sanitizeExtraFolders(opts.extraFolders),
     dockerMode: dockerMode ?? undefined,
     dockerSource: dockerSource ?? undefined,
     dockerImage: dockerImage ?? undefined,

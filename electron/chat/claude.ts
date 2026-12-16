@@ -315,6 +315,9 @@ export class ClaudeChat implements AgentChat {
       options: {
         cwd: this.opts.cwd,
         env: this.opts.env,
+        ...(this.opts.extraFolders?.length
+          ? { additionalDirectories: this.opts.extraFolders }
+          : {}),
         pathToClaudeCodeExecutable: this.opts.command,
         ...(resume ? { resume: sessionId } : { sessionId }),
         systemPrompt: chatSystemPrompt(this.opts.taskId),

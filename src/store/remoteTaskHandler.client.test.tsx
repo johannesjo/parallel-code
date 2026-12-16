@@ -203,7 +203,14 @@ it('adds a task created from a phone without taking focus from the active task',
     description: '',
   };
   setStore('projects', [
-    { id: 'project', name: 'Project', path: '/tmp/project', color: '', defaultBaseBranch: 'main' },
+    {
+      id: 'project',
+      name: 'Project',
+      path: '/tmp/project',
+      color: '',
+      defaultBaseBranch: 'main',
+      extraFolders: ['/tmp/api'],
+    },
   ]);
   setStore('availableAgents', [agentDef]);
   setStore('taskOrder', ['task']);
@@ -232,6 +239,8 @@ it('adds a task created from a phone without taking focus from the active task',
   expect(store.taskOrder).toContain('phone-task');
   expect(store.activeTaskId).toBe('task');
   expect(store.activeAgentId).toBe('agent');
+  // The phone has no box to untick, so it gets what New Task offers ticked.
+  expect(store.tasks['phone-task']?.extraFolders).toEqual(['/tmp/api']);
 });
 
 it('creates an agent-requested independent task with the creator agent and sandbox', async () => {

@@ -209,6 +209,7 @@ export function structuralSnapshot(): string {
           aiTerminalLayout: t.aiTerminalLayout,
           chatSessions: t.chatSessions,
           skipPermissions: t.skipPermissions,
+          extraFolders: t.extraFolders,
           dockerMode: t.dockerMode,
           dockerSource: t.dockerSource,
           dockerImage: t.dockerImage,

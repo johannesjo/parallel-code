@@ -1,4 +1,5 @@
 import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktree-includes';
+import { sanitizeExtraFolders } from '../lib/extra-folders';
 import { sanitizeRunCommands } from '../lib/run-commands';
 import { produce } from 'solid-js/store';
 import { openDialog } from '../lib/dialog';
@@ -204,6 +205,7 @@ export function updateProject(
       | 'worktreeSuspendScript'
       | 'worktreeResumeScript'
       | 'worktreeIncludes'
+      | 'extraFolders'
       | 'isGitRepo'
       | 'documentMainAgentId'
       | 'documentSessions'
@@ -271,6 +273,8 @@ export function updateProject(
         s.projects[idx].worktreeResumeScript = sanitizeWorktreeScript(updates.worktreeResumeScript);
       if (Object.prototype.hasOwnProperty.call(updates, 'worktreeIncludes'))
         s.projects[idx].worktreeIncludes = sanitizeWorktreeIncludes(updates.worktreeIncludes);
+      if (Object.prototype.hasOwnProperty.call(updates, 'extraFolders'))
+        s.projects[idx].extraFolders = sanitizeExtraFolders(updates.extraFolders);
       if (updates.isGitRepo !== undefined) s.projects[idx].isGitRepo = updates.isGitRepo;
       if (updates.documentMainAgentId !== undefined)
         s.projects[idx].documentMainAgentId = updates.documentMainAgentId;

@@ -1,4 +1,5 @@
 import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktree-includes';
+import { sanitizeExtraFolders } from '../lib/extra-folders';
 import { sanitizeRunCommands } from '../lib/run-commands';
 import { restoreSchedules } from '../lib/schedules';
 import { restoreProjectChatSettings } from '../lib/project-chat';
@@ -483,6 +484,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     baseBranch: task.baseBranch,
     externalWorktree: task.externalWorktree,
     skipPermissions: task.skipPermissions,
+    extraFolders: task.extraFolders,
     dockerMode: task.dockerMode,
     dockerSource: task.dockerSource,
     dockerImage: task.dockerImage,
@@ -1011,6 +1013,7 @@ export async function loadState(): Promise<void> {
     p.worktreeSuspendScript = sanitizeWorktreeScript(p.worktreeSuspendScript);
     p.worktreeResumeScript = sanitizeWorktreeScript(p.worktreeResumeScript);
     p.worktreeIncludes = sanitizeWorktreeIncludes(p.worktreeIncludes);
+    p.extraFolders = sanitizeExtraFolders(p.extraFolders);
     p.runCommands = sanitizeRunCommands(p.runCommands);
     // Background evidence builds and the evidence review model are gone; drop
     // their old settings. Check suggestions use the review model instead.
@@ -1495,6 +1498,7 @@ export async function loadState(): Promise<void> {
           baseBranch: legacy.baseBranch || undefined,
           externalWorktree: pt.externalWorktree,
           skipPermissions: pt.skipPermissions === true,
+          extraFolders: sanitizeExtraFolders(pt.extraFolders),
           dockerMode: pt.dockerMode === true ? true : undefined,
           dockerSource:
             pt.dockerMode === true
@@ -1669,6 +1673,7 @@ export async function loadState(): Promise<void> {
           baseBranch: legacyCollapsed.baseBranch || undefined,
           externalWorktree: pt.externalWorktree,
           skipPermissions: pt.skipPermissions === true,
+          extraFolders: sanitizeExtraFolders(pt.extraFolders),
           dockerMode: pt.dockerMode === true ? true : undefined,
           dockerSource:
             pt.dockerMode === true

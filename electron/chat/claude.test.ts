@@ -574,6 +574,15 @@ describe('Claude chat adapter', () => {
     },
   );
 
+  it('lets the chat edit the task’s extra folders, and no others', async () => {
+    const h = harness([], undefined, { extraFolders: ['/code/api'] });
+    await h.chat.start();
+    expect(h.options().additionalDirectories).toEqual(['/code/api']);
+    const plain = harness();
+    await plain.chat.start();
+    expect(plain.options().additionalDirectories).toBeUndefined();
+  });
+
   it('bypasses permissions only for a task that opted out', async () => {
     const h = harness([], undefined, { skipPermissions: true });
     await h.chat.start();

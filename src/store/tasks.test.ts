@@ -1770,6 +1770,26 @@ describe('createTask initial agent state', () => {
     return mockTasks['task-1'];
   }
 
+  it('keeps the chosen extra folders, except in Docker or for an agent without the flag', async () => {
+    const base = {
+      name: 'My Task',
+      agentDef: agentDef('claude'),
+      projectId: 'proj-1',
+      gitIsolation: 'worktree' as const,
+      baseBranch: 'main',
+      extraFolders: ['/home/me/web', 'relative'],
+    };
+    await createTask(base);
+    expect(mockTasks['task-1'].extraFolders).toEqual(['/home/me/web']);
+    mockTasks = {};
+    await createTask({ ...base, dockerMode: true });
+    expect(mockTasks['task-1'].extraFolders).toBeUndefined();
+    // Otherwise a Claude agent added to the task later would get folders nobody chose for it.
+    mockTasks = {};
+    await createTask({ ...base, agentDef: agentDef('opencode') });
+    expect(mockTasks['task-1'].extraFolders).toBeUndefined();
+  });
+
   it('waits for authority acknowledgment before inserting a task that can spawn', async () => {
     const original = mockInvoke.getMockImplementation();
     let release: (() => void) | undefined;

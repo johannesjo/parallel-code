@@ -1246,6 +1246,62 @@ it('launches Claude with browser access when that box is ticked', async () => {
   expect(store.agents[store.tasks.browser.agentIds[0]].def.extra_args).toEqual(['--chrome']);
 });
 
+it("gives the task the project's extra folders unless that box is unticked", async () => {
+  setStore('projects', 0, 'extraFolders', ['/code/web', '/code/api']);
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
+  );
+  openAdvanced();
+  expect(checkbox('Extra folders: web, api').checked).toBe(true);
+  submitTask('with-folders');
+  await vi.waitFor(() => expect(store.tasks['with-folders']).toBeDefined());
+  expect(store.tasks['with-folders'].extraFolders).toEqual(['/code/web', '/code/api']);
+
+  dispose();
+  host.replaceChildren();
+  dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+  await vi.waitFor(() =>
+    expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false),
+  );
+  openAdvanced();
+  checkbox('Extra folders: web, api').click();
+  submitTask('without-folders');
+  await vi.waitFor(() => expect(store.tasks['without-folders']).toBeDefined());
+  expect(store.tasks['without-folders'].extraFolders).toBeUndefined();
+});
+
+it('brings an unticked extra-folders box back with a set-aside draft', async () => {
+  setStore('projects', 0, 'extraFolders', ['/code/web']);
+  setStore('tasks', 'other', {
+    id: 'other',
+    name: 'Other',
+    projectId: 'project',
+    branchName: 'task/other',
+    worktreePath: '/project/other',
+    gitIsolation: 'worktree',
+    agentIds: [],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+  });
+  setStore('boardView', true);
+  try {
+    openAdvanced();
+    checkbox('Extra folders: web').click();
+    typePrompt('Half a thought');
+    openBeside(store.tasks.other);
+    toggleNewTaskPanel(true);
+
+    dispose();
+    host.replaceChildren();
+    dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+    openAdvanced();
+    expect(checkbox('Extra folders: web').checked).toBe(false);
+  } finally {
+    setStore({ boardView: false, boardPeek: false });
+  }
+});
+
 it('offers browser access only for Claude Code', async () => {
   dispose();
   host.replaceChildren();

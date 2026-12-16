@@ -24,6 +24,7 @@ import {
 } from './git.js';
 import { loadEnvFile } from './env-file.js';
 import { projectAgentEnv } from './project-env.js';
+import { withAddDirMemory, withoutMissingAddDirs } from './add-dir-launch.js';
 import {
   createTerminalQueryResponder,
   MIRROR_SCROLLBACK_LINES,
@@ -899,7 +900,13 @@ export async function spawnAgent(
   // Docker skips project variables: values such as `~/.claude-work` name host
   // paths the container does not mount.
   const projectEnv = args.dockerMode ? {} : projectAgentEnv(args.projectId);
-  const spawnEnv = buildPtySpawnEnv(args.env, fileEnv, projectEnv);
+  // A container's folders are not host paths, so only host launches are checked.
+  if (!args.dockerMode) args = { ...args, args: withoutMissingAddDirs(command, args.args) };
+  const spawnEnv = withAddDirMemory(
+    buildPtySpawnEnv(args.env, fileEnv, projectEnv),
+    command,
+    args.args,
+  );
   const launchId = crypto.randomUUID();
 
   // Backfill sandbox placeholders for pre-existing worktrees (and anywhere

@@ -182,6 +182,10 @@ export interface Project {
   /** Saved choice of git-ignored root entries to bring into new worktrees.
    *  Unset keeps the per-task picker with its built-in defaults. */
   worktreeIncludes?: WorktreeInclude[];
+  /** Absolute paths of other folders, such as sibling repos, that new tasks'
+   *  agents may also edit. They are not copied per task: every task that
+   *  uses them edits the real folder. Unset when the project has none. */
+  extraFolders?: string[];
   isGitRepo?: boolean; // undefined treated as true for backward compat
   tasksCollapsed?: boolean; // sidebar task group, defaults to expanded
   /** Document workspaces (experimental): a project whose surface is one
@@ -394,6 +398,9 @@ export interface Task {
   branchAdoptedFrom?: string;
   externalWorktree?: boolean;
   skipPermissions?: boolean;
+  /** The project's extra folders this task's agents may also edit, copied
+   *  when the task was created. Never set for a Docker task. */
+  extraFolders?: string[];
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;
@@ -593,6 +600,8 @@ export interface PersistedTask {
   baseBranch?: string;
   externalWorktree?: boolean;
   skipPermissions?: boolean;
+  /** Validated on load. */
+  extraFolders?: string[];
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;
@@ -994,6 +1003,8 @@ export interface AppStore {
     dockerMode?: boolean;
     skipPermissions?: boolean;
     browserAccess?: boolean;
+    /** False when the project's extra folders were unticked. */
+    useExtraFolders?: boolean;
   } | null;
   missingProjectIds: Record<string, true>;
   remoteAccess: RemoteAccess;
