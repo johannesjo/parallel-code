@@ -98,6 +98,7 @@ import { ACTIVE_TASK_SETTLE_MS, createSettledFlag } from '../lib/settled-flag';
 import { devQualityFindingProvider } from './dev-quality-finding-fixture';
 import { createEslintQualityFindingProvider } from '../lib/eslint-quality-findings';
 import { createChangeTour } from '../lib/create-change-tour';
+import { taskRequest } from '../lib/task-plan';
 import {
   createUnderstandingTour,
   documentTourKind,
@@ -257,6 +258,9 @@ function TaskPanelBody(props: TaskPanelProps) {
       branchName: tourBranchName(),
       baseBranch: diffBaseBranch(),
       selectedCommit: selectedCommit(),
+      request: taskRequest(props.task),
+      plan: props.task.planContent,
+      dockerMode: props.task.dockerMode,
     });
   // A task without agents has no turns for cards to read. The card line is a
   // fixed one-line row shown before any card is filled too, so the header's

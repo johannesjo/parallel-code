@@ -1,32 +1,31 @@
 import { createSignal, onCleanup } from 'solid-js';
-import { Channel, invoke } from './ipc';
+import { invoke } from './ipc';
 import { IPC } from '../../electron/ipc/channels';
-import { askCodeEnvFile } from '../../electron/shared/ask-code-models';
-import { CHANGE_TOUR_TIMEOUT_MS } from '../../electron/shared/change-tour-limits';
+import type { CommitInfo } from '../../electron/ipc/shared-types';
 import { store } from '../store/store';
-import { effortToSend } from './ask-code-model';
-import { projectIdForPath } from '../store/project-path';
-import { errMessage, info as logInfo, warn as logWarn } from './log';
-import { PROVIDER_ERROR_CHARS, providerFailureMessage } from './provider-error';
+import { errMessage, warn as logWarn } from './log';
 import {
   buildChangeTourPrompts,
   changeFollowUpContext,
   parseChangeTour,
   stopToCard,
+  withExtras,
   type TourStop,
 } from './change-tour';
+import type { ChangeIntent } from './change-intent';
+import { buildChangeOverviewPrompt, parseChangeOverview } from './change-tour-overview';
+import {
+  changeTourReadsCode,
+  startChangeTourRequest,
+  type ChangeTourRequest,
+} from './change-tour-request';
 import { createTourQuestions } from './create-tour-questions';
 import { GO_DEEPER_QUESTION, buildFollowUpPrompt } from './understanding-prompt';
 import { parseUnifiedDiff, type FileDiff } from './unified-diff-parser';
 import { loadTaskDiff, type TaskDiffInput } from './load-task-diff';
 import { diffFingerprint } from './diff-excerpt';
+import { isCommitHashSelection, isUncommittedSelection } from '../components/CommitNavBar';
 import type { TourBasis } from './finish-reports';
-
-interface TourMessage {
-  type: 'chunk' | 'error' | 'done';
-  text?: string;
-  exitCode?: number;
-}
 
 interface ChangeTourInput {
   rawDiff: string;
@@ -35,6 +34,45 @@ interface ChangeTourInput {
   worktreePath: string;
   /** The reader's "Rework tour" request, carried so Retry repeats it. */
   instructions?: string;
+  /** Why the change was made, from the task; carried so Rework and Retry keep it. */
+  intent?: ChangeIntent;
+  /** Codex does not read a Docker task's files, so its tour stays on the diff. */
+  dockerMode?: boolean;
+}
+
+/** A task's change, plus what the task says about why it was made. */
+export interface TaskTourInput extends TaskDiffInput {
+  taskName: string;
+  /** What the user asked the task to do. */
+  request?: string;
+  plan?: string;
+  dockerMode?: boolean;
+}
+
+/** The messages of the commits a tour covers, oldest first; uncommitted work has none. */
+async function loadCommitMessages(input: TaskDiffInput): Promise<string[]> {
+  const { worktreePath, baseBranch, selectedCommit } = input;
+  if (!worktreePath || isUncommittedSelection(selectedCommit)) return [];
+  try {
+    const commits = await invoke<CommitInfo[]>(IPC.GetBranchCommits, {
+      worktreePath,
+      baseBranch,
+      withBody: true,
+    });
+    if (!Array.isArray(commits)) return [];
+    return commits
+      .filter(
+        (commit) =>
+          !isCommitHashSelection(selectedCommit) || commit.hash.startsWith(selectedCommit),
+      )
+      .map((commit) => [commit.message, commit.body].filter(Boolean).join('\n\n'));
+  } catch (error) {
+    // The messages only add the why; the diff alone still makes a tour.
+    logWarn('changeTour', 'Could not read commit messages for the tour', {
+      error: errMessage(error),
+    });
+    return [];
+  }
 }
 
 export function createChangeTour() {
@@ -113,7 +151,7 @@ export function createChangeTour() {
     if (lastInput) generate(lastInput);
   }
 
-  async function generateForTask(input: TaskDiffInput & { taskName: string }) {
+  async function generateForTask(input: TaskTourInput) {
     reset();
     setLoading(true);
     setProgress('Reading changes…');
@@ -126,9 +164,10 @@ export function createChangeTour() {
     };
     try {
       const readAt = Date.now();
-      const { rawDiff, cwd } = await loadTaskDiff({
-        ...input,
-      });
+      const [{ rawDiff, cwd }, commits] = await Promise.all([
+        loadTaskDiff(input),
+        loadCommitMessages(input),
+      ]);
       if (!active) return;
       if (!input.selectedCommit) {
         setBasis({ generatedAt: readAt, fingerprint: diffFingerprint(rawDiff) });
@@ -138,6 +177,8 @@ export function createChangeTour() {
         files: parseUnifiedDiff(rawDiff),
         taskName: input.taskName,
         worktreePath: cwd,
+        intent: { request: input.request, plan: input.plan, commits },
+        dockerMode: input.dockerMode,
       });
     } catch (error) {
       if (!active) return;
@@ -156,148 +197,94 @@ export function createChangeTour() {
     setFiles(input.files);
     setError('');
     setStops([]);
+    const options = {
+      instructions: input.instructions,
+      // Narration costs output, so only a reader who turned voice tours on pays for it.
+      narrated: store.voiceToursEnabled,
+      intent: input.intent,
+      readsCode: changeTourReadsCode(store.askCodeProvider, input.dockerMode),
+    };
     let prompts: string[];
     try {
-      prompts = buildChangeTourPrompts(input.taskName, input.rawDiff, {
-        instructions: input.instructions,
-        // Narration costs output, so only a reader who turned voice tours on pays for it.
-        narrated: store.voiceToursEnabled,
-      });
+      prompts = buildChangeTourPrompts(input.taskName, input.rawDiff, options);
     } catch (error) {
       setError(errMessage(error));
       return;
     }
     const files = input.files;
-    const worktreePath = input.worktreePath;
-    const provider = store.askCodeProvider;
-    const model = store.askCodeModel || undefined;
-    const envFile = askCodeEnvFile(provider, store.agentEnvFiles);
+    const verb = input.instructions ? 'Reworking' : 'Generating';
     const collected: TourStop[] = [];
+    function finish(tour: TourStop[]) {
+      setStops(tour);
+      setLoading(false);
+      setProgress('');
+      navigate(0);
+    }
+    function request<T>(
+      prompt: string,
+      part: number,
+      handlers: Pick<ChangeTourRequest<T>, 'parse' | 'onResult' | 'onFail'>,
+    ) {
+      setLoading(true);
+      setReceiving(false);
+      cancelRequest = startChangeTourRequest({
+        prompt,
+        cwd: input.worktreePath,
+        readsCode: options.readsCode,
+        part,
+        parts: prompts.length,
+        onElapsed: setElapsedSeconds,
+        onReceiving: () => setReceiving(true),
+        onProviderError: setError,
+        ...handlers,
+      });
+    }
+    function failTour(message: string) {
+      setLoading(false);
+      setError(message);
+    }
     function generatePart(index: number) {
-      const verb = input.instructions ? 'Reworking' : 'Generating';
       setProgress(
         prompts.length > 1 ? `${verb} part ${index + 1} of ${prompts.length}…` : `${verb} tour…`,
       );
-      const requestId = crypto.randomUUID();
-      const channel = new Channel<TourMessage>();
-      let active = true;
-      let response = '';
-      let providerError = '';
-      const startedAt = Date.now();
-      let firstOutputMs: number | null = null;
-      let outcome = 'cancelled';
-      let timingLogged = false;
-      setElapsedSeconds(0);
-      setReceiving(false);
-      const ticker = setInterval(
-        () => setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1000)),
-        1000,
-      );
-      // Allow the backend's tour timeout to report first, and cover lost IPC events.
-      const deadline = setTimeout(() => {
-        if (!active) return;
-        outcome = 'timeout';
-        cancelRequest?.();
-        setLoading(false);
-        setError(
-          `Tour part ${index + 1} did not finish within five minutes. Check the code Q&A provider in Settings, then try again.`,
-        );
-      }, CHANGE_TOUR_TIMEOUT_MS + 5000);
-      function cleanup() {
-        clearInterval(ticker);
-        clearTimeout(deadline);
-        channel.dispose();
-        if (!timingLogged) {
-          timingLogged = true;
-          logInfo('changeTour', 'Tour request finished', {
-            requestId,
-            provider,
-            part: index + 1,
-            parts: prompts.length,
-            promptChars: prompts[index].length,
-            responseChars: response.length,
-            firstOutputMs,
-            durationMs: Date.now() - startedAt,
-            outcome,
-          });
-        }
-      }
-      setLoading(true);
-      cancelRequest = () => {
-        cleanup();
-        if (!active) return;
-        active = false;
-        void invoke(IPC.CancelAskAboutCode, { requestId }).catch((error) =>
-          logWarn('changeTour', 'Could not cancel tour', { error }),
-        );
-      };
-      channel.onmessage = (message) => {
-        if (!active) return;
-        if (message.type === 'chunk') {
-          if (message.text) {
-            firstOutputMs ??= Date.now() - startedAt;
-            setReceiving(true);
-          }
-          response += message.text ?? '';
-          if (response.length > 40_000) {
-            outcome = 'response-too-long';
-            cancelRequest?.();
-            setLoading(false);
-            setError('The tour response was too long. Try again.');
-          }
-        } else if (message.type === 'error') {
-          providerError = (providerError + (message.text ?? '')).slice(0, PROVIDER_ERROR_CHARS);
-          setError(providerError);
-        } else if (message.type === 'done') {
-          active = false;
-          try {
-            if (message.exitCode !== 0)
-              throw new Error(
-                providerFailureMessage(
-                  providerError,
-                  response,
-                  'The tour provider failed. Try again.',
-                ),
-              );
-            collected.push(...parseChangeTour(response, files, prompts.length === 1));
-            outcome = 'completed';
-            cleanup();
-            setError('');
-            if (index + 1 < prompts.length) {
-              generatePart(index + 1);
-            } else {
-              setStops(collected);
-              setLoading(false);
-              setProgress('');
-              navigate(0);
-            }
-          } catch (error) {
-            outcome = 'failed';
-            cleanup();
-            setLoading(false);
-            setError(errMessage(error));
-          }
-        }
-      };
-      void invoke(IPC.AskAboutCode, {
-        requestId,
-        purpose: 'tour',
-        prompt: prompts[index],
-        cwd: worktreePath,
-        onOutput: channel,
-        provider,
-        model,
-        effort: effortToSend(provider, model ?? ''),
-        envFile,
-        projectId: projectIdForPath(worktreePath),
-      }).catch((error) => {
-        if (!active) return;
-        active = false;
-        outcome = 'failed';
-        cleanup();
-        setLoading(false);
-        setError(errMessage(error));
+      request(prompts[index], index + 1, {
+        parse: (response) => parseChangeTour(response, files, prompts.length === 1),
+        onResult: (stops) => {
+          collected.push(...stops);
+          setError('');
+          if (index + 1 < prompts.length) generatePart(index + 1);
+          else if (prompts.length > 1) generateOverview();
+          else finish(collected);
+        },
+        onFail: failTour,
       });
+    }
+    // Each part saw only its own files, so one more request maps the whole change.
+    function generateOverview() {
+      setProgress('Writing the overview…');
+      let prompt: string;
+      try {
+        prompt = buildChangeOverviewPrompt({
+          taskName: input.taskName,
+          stops: collected,
+          files,
+          options,
+        });
+      } catch (error) {
+        skipOverview(errMessage(error));
+        return;
+      }
+      request(prompt, prompts.length + 1, {
+        parse: (response) => parseChangeOverview(response, files),
+        onResult: (extras) => finish(withExtras(collected, extras)),
+        onFail: skipOverview,
+      });
+    }
+    // The stops are already paid for and read fine without the opening card.
+    function skipOverview(reason: string) {
+      logWarn('changeTour', 'Tour overview failed; showing the stops alone', { reason });
+      setError('');
+      finish(withExtras(collected, {}));
     }
     generatePart(0);
   }

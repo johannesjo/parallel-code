@@ -18,11 +18,15 @@ const GOAL_MAX_CHARS = 200;
 
 type GoalSource = Pick<Task, 'savedInitialPrompt' | 'initialPrompt' | 'promptHistory'>;
 
+/** What the user first asked the task to do, as they wrote it. */
+export function taskRequest(task: GoalSource): string | undefined {
+  return task.savedInitialPrompt ?? task.initialPrompt ?? task.promptHistory?.[0]?.text;
+}
+
 /** The first non-empty line of what the user asked for, whitespace collapsed. */
 function promptLine(task: GoalSource): string {
-  const prompt = task.savedInitialPrompt ?? task.initialPrompt ?? task.promptHistory?.[0]?.text;
   return (
-    prompt
+    taskRequest(task)
       ?.split('\n')
       .map((text) => text.replace(/\s+/g, ' ').trim())
       .find(Boolean) ?? ''

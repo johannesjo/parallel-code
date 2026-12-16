@@ -168,7 +168,7 @@ function parseTone(value: unknown, where: string): TourTone {
   return value;
 }
 
-function parseDiagram(value: unknown, where: string): TourDiagram | undefined {
+export function parseDiagram(value: unknown, where: string): TourDiagram | undefined {
   if (value === undefined || value === null) return undefined;
   const record = asRecord(value);
   const kind = record?.kind;

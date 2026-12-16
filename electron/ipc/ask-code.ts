@@ -129,8 +129,8 @@ export function askAboutCode(win: BrowserWindow, args: AskCodeRequest): void {
   // Route to MiniMax backend when configured
   if (provider === 'minimax') {
     // It answers from the prompt alone, so a check of the code would be made up.
-    if (args.purpose === 'understand-code')
-      throw new Error('Checking against the code needs Claude Code or Codex as the provider.');
+    if (args.purpose === 'understand-code' || args.purpose === 'tour-code')
+      throw new Error('Reading the code needs Claude Code or Codex as the provider.');
     activeRequests.cancel(requestId);
     askAboutCodeMinimax(win, {
       requestId,
