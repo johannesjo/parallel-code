@@ -195,6 +195,7 @@ export {
   setArchivedChildrenShown,
   setProjectTasksCollapsed,
   setProjectsCollapsed,
+  setWorkspaceToolsCollapsed,
   setFontSmoothing,
   setDesktopNotificationsEnabled,
   setVerboseLogging,

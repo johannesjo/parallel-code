@@ -39,6 +39,7 @@ describe('main stylesheet reduced-motion styles', () => {
     const block = rawBlock.replace(/\/\*[\s\S]*?\*\//g, '');
 
     expectRule(block, ['.projects-collapser'], /transition:\s*none\s*;/);
+    expectRule(block, ['.sidebar-footer-toggle > svg'], /transition:\s*none\s*;/);
     expectRule(
       block,
       [

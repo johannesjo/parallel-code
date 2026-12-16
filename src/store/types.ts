@@ -787,6 +787,7 @@ export interface PersistedState {
   showUsageAsUsed?: boolean;
   sidebarNeedsInputFirst?: boolean;
   projectsCollapsed?: boolean;
+  workspaceToolsCollapsed?: boolean;
   desktopNotificationsEnabled?: boolean;
   inactiveColumnOpacity?: number;
   editorCommand?: string;
@@ -976,6 +977,8 @@ export interface AppStore {
   /** Session-only project filter for task navigation and panels. */
   taskProjectFilter: string | null;
   projectsCollapsed: boolean;
+  /** Folds the tools under the sidebar's Workspace heading. */
+  workspaceToolsCollapsed: boolean;
   desktopNotificationsEnabled: boolean;
   inactiveColumnOpacity: number;
   editorCommand: string;

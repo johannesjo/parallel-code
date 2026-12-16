@@ -5806,13 +5806,43 @@ html[data-look='islands-light'] .window-title-icon {
 }
 
 .sidebar-footer-heading {
-  margin: 0 6px 6px;
+  margin: 0;
   font-size: 10px;
   font-weight: 600;
   line-height: 1.4;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--fg-subtle);
+}
+
+.sidebar-footer-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 4px 6px 4px 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sidebar-footer-toggle > svg {
+  flex-shrink: 0;
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.sidebar-footer-toggle[aria-expanded='false'] > svg {
+  transform: rotate(-90deg);
+}
+
+/* Beside the label, not at the end of the row as in Phone access. */
+.sidebar-footer-toggle > .sidebar-footer-connected-dot {
+  margin-left: 2px;
 }
 
 .sidebar-footer-progress {
@@ -5854,6 +5884,8 @@ html[data-look='islands-light'] .window-title-icon {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* Inside the fold, so a collapsed section leaves no gap behind. */
+  padding-top: 4px;
 }
 
 .sidebar-footer-action {
@@ -5874,6 +5906,11 @@ html[data-look='islands-light'] .window-title-icon {
 
 .sidebar-footer-action:hover {
   background: var(--bg-hover);
+}
+
+/* Inset, because the fold clips whatever is drawn outside the row. */
+.sidebar-footer-action:focus-visible {
+  outline-offset: -2px;
 }
 
 .sidebar-footer-action svg {
@@ -7089,6 +7126,10 @@ button.tour-save-state:not(:disabled):hover {
 /* Keep reduced-motion overrides last so class-based rules win by source order. */
 @media (prefers-reduced-motion: reduce) {
   .projects-collapser {
+    transition: none;
+  }
+
+  .sidebar-footer-toggle > svg {
     transition: none;
   }
 
