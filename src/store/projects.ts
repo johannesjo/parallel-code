@@ -517,6 +517,12 @@ export async function relinkProject(projectId: string): Promise<boolean> {
       }
     }),
   );
+  const relinked = getProject(projectId);
+  // Agents elsewhere can start tasks here only while it is a Git repository.
+  if (relinked)
+    void delegationRequest({ action: 'projectPolicy', policy: delegationPolicy(relinked) }).catch(
+      (error: unknown) => console.warn('Could not send the relinked project policy:', error),
+    );
 
   if (exists) {
     // A returned copy would be merged into the old object, keeping the key.

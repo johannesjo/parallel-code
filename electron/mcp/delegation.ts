@@ -288,7 +288,7 @@ export class DelegationService {
   /**
    * Payload → launch of cross-project requests, kept once started: an agent whose call
    * timed out while the user decided retries under a new request ID, possibly later.
-   * Once its task is closed, the same request starts a new one.
+   * Forgotten when its task or its creator closes, so the same request then starts anew.
    */
   private readonly crossProjectLaunches = new Map<
     string,
@@ -730,8 +730,7 @@ export class DelegationService {
     }
     // The same task again from a retry under a new request ID; see crossProjectLaunches.
     const launched = target && this.crossProjectLaunches.get(payload);
-    if (launched && !(launched.taskId && this.tasks.get(launched.taskId)?.closed))
-      return launched.promise;
+    if (launched) return launched.promise;
     // A request proposed once stays a proposal, even after the user turns confirming off.
     // Confirming is on until the renderer's policy says off, so a missing policy fails safe.
     const confirmEach =
@@ -796,7 +795,11 @@ export class DelegationService {
       this.crossProjectLaunches.set(payload, launch);
       promise.then(
         (created) => {
-          if ('taskId' in created) launch.taskId = created.taskId;
+          // A task closed before its launch resolved missed forgetLaunches; a proposal is
+          // answered where its card stands. Neither is a started task to reuse.
+          const taskId = 'taskId' in created ? created.taskId : undefined;
+          if (taskId && !this.tasks.get(taskId)?.closed) launch.taskId = taskId;
+          else this.crossProjectLaunches.delete(payload);
         },
         // A denied or failed launch may be asked for again.
         () => this.crossProjectLaunches.delete(payload),
@@ -818,6 +821,8 @@ export class DelegationService {
     // Projects without a worktree to give a task are not offered, nor confused with one by name.
     const projects = [...this.policies.values()].filter((p) => p.takesTasks || p.projectId === own);
     const named = projects.filter((p) => p.projectName.trim().toLowerCase() === wanted);
+    // An agent naming its own project means it, whatever else shares the name.
+    if (named.some((p) => p.projectId === own)) return undefined;
     // The dialog names the project, so two of the same name would be indistinguishable there.
     if (named.length > 1)
       throw new DelegationError(
@@ -2089,6 +2094,11 @@ export class DelegationService {
     for (const key of this.proposalRequests.keys())
       if (key.startsWith(prefix)) this.proposalRequests.delete(key);
     for (const key of this.attempts.keys()) if (key.startsWith(prefix)) this.attempts.delete(key);
+    for (const [payload, launch] of this.crossProjectLaunches) {
+      const { creatorTaskId } = JSON.parse(payload) as { creatorTaskId: string };
+      if (launch.taskId === taskId || creatorTaskId === taskId)
+        this.crossProjectLaunches.delete(payload);
+    }
   }
 
   /** Backend lifecycle fields override stale renderer snapshots after detach/stop/close. */

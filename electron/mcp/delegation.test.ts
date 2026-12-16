@@ -2558,6 +2558,28 @@ describe('cross-project task creation', () => {
     expect(createIndependent).toHaveBeenCalledTimes(2);
   });
 
+  it('starts the task again when the user closed it before its launch finished', async () => {
+    const caller = await setup();
+    createIndependent.mockImplementationOnce(async () => {
+      await register('sibling');
+      await service.request({ action: 'unregister', taskId: 'sibling' });
+      return { taskId: 'sibling' };
+    });
+    await create(caller, 'r1', 'Other App');
+    await create(caller, 'r2', 'Other App');
+    expect(createIndependent).toHaveBeenCalledTimes(2);
+  });
+
+  it("treats its own project's name as its own project when another shares it", async () => {
+    const caller = await setup();
+    service.updatePolicy({ projectId: 'twin', projectName: 'project', allowPeerAccess: false });
+    await create(caller, 'r1', 'Project');
+    expect(confirmCrossProjectCreate).not.toHaveBeenCalled();
+    expect(createIndependent).toHaveBeenCalledWith(
+      expect.not.objectContaining({ projectId: expect.anything() }),
+    );
+  });
+
   it('leaves projects that cannot take a task out of name lookup', async () => {
     const caller = await setup();
     const notes = { projectName: 'Other App', allowPeerAccess: false, takesTasks: false };

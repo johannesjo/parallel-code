@@ -47,13 +47,16 @@ export function createCrossProjectCreates(
     async allowed(request) {
       const id = key(request.sessionInstanceId, request.targetProjectId);
       const known = answers.get(id);
-      if (known && !(request.everyTime && (await known))) return known;
+      // Per task, only a denial carries over: an allow or a failed dialog asks this task anew.
+      if (known && !(request.everyTime && (await known.catch(() => true)))) return known;
       const answer = ask(request);
       answers.set(id, answer);
       // Forget an allow given for one task, and a dialog that never answered.
       answer.then(
         (allowed) => {
-          if (request.everyTime && allowed && answers.get(id) === answer) answers.delete(id);
+          // A later request may have replaced the entry while this dialog waited its turn.
+          if (!allowed) answers.set(id, answer);
+          else if (request.everyTime && answers.get(id) === answer) answers.delete(id);
         },
         () => {
           if (answers.get(id) === answer) answers.delete(id);

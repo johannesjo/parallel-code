@@ -5,6 +5,7 @@ import { TOUR_CARD_LIMITS, TOUR_TONES } from '../shared/understanding-limits.js'
 import { acceptUpdate, emptyHistory } from '../shared/reasoning-state.js';
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import type { JsonSchemaType } from '@modelcontextprotocol/sdk/validation/types.js';
+import type { SessionCapabilities } from '../shared/delegation-types.js';
 import {
   selectTools,
   SUBTASK_TOOLS,
@@ -617,6 +618,22 @@ describe('session capability tool sets', () => {
       'Use land_self',
     );
   });
+});
+
+it('keeps every create_task description within the client limit for tool descriptions', () => {
+  // Claude Code cuts MCP tool descriptions at 2048 characters, like server instructions.
+  const sessions: Array<[string, SessionCapabilities]> = [
+    ['task-abc', { profile: 'ordinary', canCreate: true, peers: true }],
+    ['project-page', { profile: 'page', canCreate: true, peers: true }],
+    ['kanban-agent-p1', { profile: 'page', canCreate: true, peers: true }],
+  ];
+  for (const [taskId, capabilities] of sessions) {
+    const createTask = selectTools(taskId, '', false, capabilities).find(
+      (tool) => tool.name === 'create_task',
+    );
+    expect(createTask?.description).toContain('pass project: its name');
+    expect(createTask?.description.length).toBeLessThanOrEqual(2048);
+  }
 });
 
 describe('serverInstructions', () => {

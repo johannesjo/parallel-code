@@ -79,6 +79,19 @@ describe('relinkProject', () => {
     expect(isProjectMissing('app')).toBe(false);
     expect(isProjectMissing('other')).toBe(true);
   });
+
+  it('tells the main process whether the relinked folder can take tasks', async () => {
+    setStore('projects', [{ id: 'app', name: 'App', path: '/moved', color: '', isGitRepo: false }]);
+    vi.mocked(openDialog).mockResolvedValue('/found');
+    vi.mocked(invoke).mockResolvedValue(true);
+
+    await relinkProject('app');
+
+    expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'projectPolicy',
+      policy: expect.objectContaining({ projectId: 'app', takesTasks: true }),
+    });
+  });
 });
 
 describe('relinkProject document terminals', () => {
