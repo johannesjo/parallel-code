@@ -3593,6 +3593,7 @@ describe('MCP orchestration policy persistence', () => {
           projectName: 'Repo',
           allowPeerAccess: true,
           confirmTasks: false,
+          takesTasks: true,
         },
       });
       await saveState();

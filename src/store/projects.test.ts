@@ -446,9 +446,33 @@ describe('updateProject verify command', () => {
     setStore('projects', [project('p1', 'npm test')]);
     setStore('tasks', { ready: coordinator('ready', 'p1', 'ready') });
 
-    updateProject('p1', { verifyCommand: 'npm test', name: 'Renamed' });
+    updateProject('p1', { verifyCommand: 'npm test', color: '#fff' });
 
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('tells the main process a renamed project’s new name, which agents use to start tasks there', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    setStore('projects', [project('p1', 'npm test')]);
+
+    updateProject('p1', { name: 'Renamed' });
+
+    expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'projectPolicy',
+      policy: expect.objectContaining({ projectId: 'p1', projectName: 'Renamed' }),
+    });
+  });
+
+  it('tells the main process when a project stops being a Git repository', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    setStore('projects', [project('p1', 'npm test')]);
+
+    updateProject('p1', { isGitRepo: false });
+
+    expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'projectPolicy',
+      policy: expect.objectContaining({ projectId: 'p1', takesTasks: false }),
+    });
   });
 });
 
@@ -478,6 +502,7 @@ it('changes project peer permission only after backend acknowledgment', async ()
       projectName: 'Consent',
       allowPeerAccess: true,
       confirmTasks: false,
+      takesTasks: true,
     },
   });
   expect(store.projects[0].allowPeerAccess).toBe(true);
@@ -494,12 +519,32 @@ it("confirms Project chat's tasks unless the user turned that off", () => {
   });
 });
 
+it("offers only projects with a Git worktree to give as targets for other projects' agents", () => {
+  const project = { id: 'p', name: 'P', path: '/repo', color: '' };
+  expect(delegationPolicy(project)).toMatchObject({ takesTasks: true });
+  expect(delegationPolicy({ ...project, isGitRepo: false })).toMatchObject({ takesTasks: false });
+  const notes = { ...project, kind: 'document' as const, documentPath: '/repo/notes.md' };
+  expect(delegationPolicy(notes)).toMatchObject({ takesTasks: false });
+});
+
 it("tells the main process a new project's name, with peer access off", () => {
-  vi.mocked(invoke).mockResolvedValueOnce({});
+  vi.mocked(invoke).mockResolvedValue({});
   const id = addProject('Shop', '/work/shop-repo', true);
   expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
     action: 'projectPolicy',
-    policy: { projectId: id, projectName: 'Shop', allowPeerAccess: false },
+    policy: {
+      projectId: id,
+      projectName: 'Shop',
+      allowPeerAccess: false,
+      confirmTasks: true,
+      takesTasks: true,
+    },
+  });
+  // A folder without Git has no worktree to give a task started from another project.
+  const plain = addProject('Notes', '/work/notes', false);
+  expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+    action: 'projectPolicy',
+    policy: expect.objectContaining({ projectId: plain, takesTasks: false }),
   });
 });
 
@@ -539,6 +584,20 @@ describe('quick edit projects', () => {
       projectRoot: '/data/quick-edits/abc',
     });
     expect(store.projects.some((p) => p.id === id)).toBe(false);
+  });
+
+  it('tells the main process a removed project is gone, so agents cannot start tasks there', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    setStore('projects', [{ id: 'gone', name: 'Gone', path: '/gone', color: '#000' }]);
+    setStore('tasks', {});
+    setStore('taskOrder', []);
+
+    removeProject('gone');
+
+    expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'projectRemoved',
+      projectId: 'gone',
+    });
   });
 
   it('removes a project whose last task only waits for its exit animation', () => {

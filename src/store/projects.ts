@@ -63,7 +63,7 @@ export function addProject(name: string, path: string, isGitRepo?: boolean): str
   // Agents and cross-project read confirmations show this name instead of the folder name.
   void delegationRequest({
     action: 'projectPolicy',
-    policy: { projectId: id, projectName: name, allowPeerAccess: false },
+    policy: delegationPolicy(project),
   }).catch((error: unknown) => console.warn('Could not send the new project name:', error));
   // A Library kept when an earlier copy of this project was removed comes back.
   reattachLibrary(id, path);
@@ -176,6 +176,9 @@ export function removeProject(projectId: string): void {
   // The main process would otherwise keep a removed project's secrets until restart.
   void syncProjectAgentEnv(projectId, undefined);
   void syncProjectWorktreeSettings(projectId, undefined);
+  void delegationRequest({ action: 'projectRemoved', projectId }).catch((error: unknown) =>
+    console.warn('Could not forget the removed project:', error),
+  );
 }
 
 export function updateProject(
@@ -315,6 +318,15 @@ export function updateProject(
   ) {
     void syncProjectWorktreeSettings(projectId, getProject(projectId));
   }
+  // Agents elsewhere name this project, and only a Git one, to start tasks there.
+  const changed =
+    updates.name !== undefined || updates.isGitRepo !== undefined
+      ? getProject(projectId)
+      : undefined;
+  if (changed)
+    void delegationRequest({ action: 'projectPolicy', policy: delegationPolicy(changed) }).catch(
+      (error: unknown) => console.warn('Could not send the changed project policy:', error),
+    );
 }
 
 /** Hands the project's agent env vars to the main process, which applies them
@@ -538,6 +550,7 @@ export function delegationPolicy(project: Project): ProjectDelegationPolicy {
     projectName: project.name,
     allowPeerAccess: project.allowPeerAccess === true,
     confirmTasks: project.projectChat?.confirmTasks !== false,
+    takesTasks: !isDocumentProject(project) && project.isGitRepo !== false,
   };
 }
 
