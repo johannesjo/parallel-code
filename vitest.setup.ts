@@ -1,3 +1,12 @@
+import { realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
+// Git, shells and esbuild report physical paths. Use the same spelling for fixtures.
+if (process.platform === 'darwin') process.env.TMPDIR = realpathSync(tmpdir());
+
+// Keep command diagnostics and byte-oriented shell fixtures consistent across locales.
+process.env.LC_ALL = 'C';
+
 /**
  * Git exports `GIT_DIR`, `GIT_INDEX_FILE` and friends into the environment of
  * every hook it runs. `npm test` from `.husky/pre-push` therefore hands those
@@ -20,3 +29,24 @@ const REPO_POINTING_VARS = [
 ] as const;
 
 for (const name of REPO_POINTING_VARS) Reflect.deleteProperty(process.env, name);
+
+/**
+ * happy-dom 21 implements `Element.animate`, but its animations do not finish
+ * the way a browser's do: exit ghosts linger in the DOM and cancelled
+ * animations reject `finished` unobserved. Removing it keeps the motion code on
+ * its no-animation path, as on happy-dom 20; tests that cover motion install
+ * their own `animate` stub.
+ */
+if (typeof Element !== 'undefined') Reflect.deleteProperty(Element.prototype, 'animate');
+
+/**
+ * happy-dom 21 has no Popover API and no top layer. A no-op `showPopover`
+ * lets panels that open there render in place, as they did before.
+ */
+if (typeof HTMLElement !== 'undefined' && !('showPopover' in HTMLElement.prototype)) {
+  Object.assign(HTMLElement.prototype, {
+    showPopover() {
+      // Nothing to lift the element into.
+    },
+  });
+}

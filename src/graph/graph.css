@@ -17,7 +17,7 @@
   padding: 12px;
   pointer-events: none;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: var(--bg-elevated);
   box-shadow: var(--shadow-soft);
 }
@@ -50,9 +50,9 @@
   stroke: var(--border);
   stroke-width: 1.5;
   transition:
-    stroke 240ms,
-    stroke-width 240ms,
-    opacity 180ms;
+    stroke var(--motion-fast) var(--ease-out),
+    stroke-width var(--motion-fast) var(--ease-out),
+    opacity var(--motion-enter) var(--ease-out);
 }
 .investigation-tree-edge[data-path='true'] {
   stroke: color-mix(in srgb, var(--info) 65%, var(--border));
@@ -60,7 +60,7 @@
 }
 .investigation-evidence-link {
   pointer-events: none;
-  transition: opacity 180ms;
+  transition: opacity var(--motion-enter) var(--ease-out);
 }
 /* Cross-links stay barely visible until a linked node is selected or hovered. */
 .investigation-evidence-link[data-active='false'] path {
@@ -90,7 +90,7 @@
 .investigation-node-shell {
   position: relative;
   margin: 26px 8px 0;
-  transition: opacity 180ms;
+  transition: opacity var(--motion-enter) var(--ease-out);
 }
 /* Hover highlights hand over between notes; a slower fade keeps that motion calm. */
 .investigation-graph-wrap[data-hover-dim='true']
@@ -117,14 +117,14 @@
   padding: 10px 12px;
   text-align: left;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   color: var(--fg);
   cursor: pointer;
   transition:
-    background 240ms,
-    border-color 240ms,
-    box-shadow 240ms;
+    background var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
 }
 .investigation-node-symbol {
   display: grid;
@@ -160,14 +160,14 @@
   height: 10px;
   color: var(--fg-muted);
   opacity: 0.18;
-  transition: opacity 160ms;
+  transition: opacity var(--motion-fast) var(--ease-out);
 }
 .mindmap-ownership {
   pointer-events: auto;
 }
 .mindmap-context-menu {
   position: fixed;
-  z-index: 1200;
+  z-index: var(--z-popover);
   width: 220px;
   max-width: calc(100vw - 16px);
   max-height: calc(100vh - 16px);
@@ -285,7 +285,7 @@
 }
 .mindmap-new-badge {
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--info) 18%, var(--bg-elevated));
   color: var(--info);
   font: 600 10px var(--font-ui);
@@ -325,7 +325,7 @@
   background: var(--bg-elevated);
   color: var(--fg);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   border-left: 2px solid var(--fg-muted);
   padding: 10px 12px;
 }
@@ -423,7 +423,7 @@
   bottom: calc(100% + 3px);
   left: 12px;
   padding: 2px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--task-panel-bg);
   color: var(--success);
   font-size: 9px;
@@ -480,7 +480,7 @@
   background: var(--bg-elevated);
   padding: 4px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-soft);
 }
 .investigation-navigation button {
@@ -542,9 +542,12 @@
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
+  /* As specific as the pulses they stop, which a plainer selector would lose to. */
   .investigation-working-label[data-working],
   .investigation-working-label i,
-  .investigation-graph-wrap .investigation-node {
+  .investigation-graph-wrap .investigation-node,
+  .investigation-node-shell[data-fresh='true'] .investigation-node,
+  .investigation-node-shell[data-emphasis='working'] .investigation-node {
     animation: none;
   }
   .investigation-graph-wrap .investigation-node,
@@ -587,7 +590,7 @@
 .mindmap-title-editor {
   overflow: hidden;
   border: 1px solid var(--border-focus);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--border-focus) 18%, transparent);
 }
@@ -634,7 +637,7 @@
   margin-top: 6px;
   padding: 3px 6px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--bg-input);
   color: var(--fg);
   font: inherit;

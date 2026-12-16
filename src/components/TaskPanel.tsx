@@ -1,4 +1,5 @@
 import { DelegationPanel } from './DelegationPanel';
+import { DetachFromParentButton } from './DetachFromParentButton';
 import { canUsePeerComposer, usePeerComposer } from '../store/delegation';
 import {
   Show,
@@ -16,6 +17,7 @@ import {
   store,
   retryCloseTask,
   activateTaskFromPointer,
+  setActiveTask,
   uncollapseTask,
   setActiveAgent,
   clearInitialPrompt,
@@ -26,9 +28,21 @@ import {
   showNotification,
   setTaskSplitMode,
   isTaskCanvasVisible,
+  referenceTourCard,
+  openCanvasDocument,
+  enabledCards,
+  setDocTourCards,
+  setAgentTourFocus,
+  isTaskPromptInputShown,
+  runsInDocker,
 } from '../store/store';
+import { markFeatureHintSeen } from '../store/onboarding';
 import { useFocusRegistration } from '../lib/focus-registration';
-import { scheduleTaskFocus } from '../store/focused-panel';
+import {
+  isSoloTaskColumn,
+  isTaskColumnHighlighted,
+  scheduleTaskFocus,
+} from '../store/focused-panel';
 import { ResizablePanel, type PanelChild } from './ResizablePanel';
 import { CANVAS_DEFAULT_WIDTH, CANVAS_MIN_WIDTH } from '../lib/layout-sizes';
 import type { EditableTextHandle } from './EditableText';
@@ -37,18 +51,31 @@ import { CloseTaskDialog } from './CloseTaskDialog';
 import { FinishDialog, type FinishAction } from './FinishDialog';
 import { PullRequestDialog } from './PullRequestDialog';
 import { DiffViewerDialog } from './DiffViewerDialog';
+import type { ChangesLink } from './file-link-menu';
 import { PlanViewerDialog } from './PlanViewerDialog';
 import { EditProjectDialog } from './EditProjectDialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { TaskTitleBar } from './TaskTitleBar';
+import { TaskActions } from './TaskActions';
+import { hasShellToolbar } from '../store/shell-toolbar';
 import { TaskBranchInfoBar } from './TaskBranchInfoBar';
+import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
 import { TaskBranchAdoptionBanner } from './TaskBranchAdoptionBanner';
+import { ConsultStrip } from './ConsultStrip';
 import { TaskSuperProductivityBanner } from './TaskSuperProductivityBanner';
-import { TaskNotesBody } from './TaskNotesBody';
+import { TaskSuggestionCards } from './TaskSuggestionCards';
+import { VisualizationOfferCard } from './VisualizationOfferCard';
+import { FinishRequestCard } from './FinishRequestCard';
+import { TaskNotesBody, notesMinHeight } from './TaskNotesBody';
 import { TaskChangedFilesSection } from './TaskChangedFilesSection';
 import { isCommitHashSelection, type CommitSelection } from './CommitNavBar';
-import { TaskShellSection } from './TaskShellSection';
+import { TaskShellSection, shellSectionMinHeight } from './TaskShellSection';
 import { TaskCanvasPanel } from './TaskCanvasPanel';
-import { TaskBriefBar } from './TaskBrief';
+import { CardLine, type CardLineHandle } from './cards/CardLine';
+import { revealCard } from './cards/flash';
+import { CardsPane } from './cards/CardsPane';
+import { PinRow } from './cards/PinRow';
+import { showsInPinRowOn } from '../lib/card-display';
 import { TaskAITerminal } from './TaskAITerminal';
 import { isAgentChat } from '../store/agent-chat';
 import { TaskClosingOverlay } from './TaskClosingOverlay';
@@ -61,7 +88,7 @@ import { SubTaskStrip } from './SubTaskStrip';
 import { theme } from '../lib/theme';
 import { isMac } from '../lib/platform';
 import type { Task } from '../store/types';
-import type { CommitInfo } from '../ipc/types';
+import type { ChangedFile, CommitInfo } from '../ipc/types';
 import type { TranscriptMarks } from '../investigation/transcript';
 import { isLandedTaskState } from '../store/landing';
 import { shouldPollTaskCommits } from './task-commit-polling';
@@ -77,9 +104,18 @@ import {
   type UnderstandingTourInput,
 } from '../lib/create-understanding-tour';
 import { parseAgentTour } from '../lib/understanding-tour';
+import { isTourFilePath, parseTourFile } from '../lib/tour-file';
 import { UnderstandingTourDialog } from './UnderstandingTourDialog';
+import { openTourRef } from './understanding/open-ref';
+import { createTaskDocTour } from '../documents/tour/create-task-doc-tour';
+import { createAgentTourPage } from '../documents/tour/create-agent-tour-page';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
+import { createPrInOneClick, oneClickPrStep } from './one-click-pr';
 
+// Lazy: the document viewer and its styles only load once a task asks for a document tour.
+const TaskTourDialog = lazy(() =>
+  import('../documents/tour/TaskTourDialog').then((m) => ({ default: m.TaskTourDialog })),
+);
 // Lazy: d3 and the graph editors only load once a task opens one of these tabs.
 const TaskMindMap = lazy(() => import('./TaskMindMap').then((m) => ({ default: m.TaskMindMap })));
 const TaskReasoningGraphHost = lazy(() =>
@@ -94,13 +130,35 @@ interface TaskPanelProps {
 // Panels that auto-grow to their content share one ceiling so a long body
 // can't take over the column: never taller than the panel's own px cap, and
 // never taller than 33vh. User drag pins intentionally bypass this.
-const CHANGED_FILES_PANEL_AUTO_MAX = 'min(300px, 33vh)';
+// Applied only in the split column with shells (elsewhere changed files absorb), where it
+// also stays within a share of the column so the shells keep room.
+const CHANGED_FILES_PANEL_AUTO_MAX = 'min(300px, 33vh, 20%)';
 const NOTES_PANEL_AUTO_MAX = 'min(400px, 33vh)';
+const CARDS_PANEL_AUTO_MAX = '45%';
+const NOTES_SPLIT_DEFAULT = 'min(240px, 25vh, 15%)';
+// The split side column's shells take only what the panes above leave, so with
+// shells cards, changed files and notes together start at most ~60% of it
+// (more only on a short column, where their minimum heights take over).
+const CARDS_PANEL_AUTO_MAX_WITH_SHELLS = 'min(25%, 300px)';
 // Last agent-tour revision shown per task. Collapsing and expanding a task
 // remounts its panel, which must not reopen a tour the user already dismissed.
 const shownAgentTourRevisions = new WeakMap<Task, number>();
 
+/**
+ * One task's column. A notification or review can switch tasks under an open
+ * dialog; every dialog the panel builds (its own, the terminal's, the canvas's)
+ * then hides, keeping its state, until the task is active again.
+ */
 export function TaskPanel(props: TaskPanelProps) {
+  const dialogsHidden = () => !props.isActive;
+  return (
+    <DialogsHiddenContext.Provider value={dialogsHidden}>
+      <TaskPanelBody {...props} />
+    </DialogsHiddenContext.Provider>
+  );
+}
+
+function TaskPanelBody(props: TaskPanelProps) {
   const autoSendChildUpdates = () => props.task.autoSendChildUpdates ?? props.task.coordinatorMode;
   const eslintQualityFindingProvider = createEslintQualityFindingProvider(
     () => props.task.worktreePath,
@@ -108,15 +166,14 @@ export function TaskPanel(props: TaskPanelProps) {
   // Git checks wait until the task stays active; UI and focus react at once.
   const isSettledActive = createSettledFlag(() => props.isActive, ACTIVE_TASK_SETTLE_MS);
   // Alt+Arrow also scrolls tiles past; only one that stays in view polls commits.
-  const shouldPollCommits = createSettledFlag(
-    () =>
-      shouldPollTaskCommits(
-        store.focusMode,
-        props.isActive,
-        store.focusMode ? undefined : store.taskViewportVisibility[props.task.id],
-      ),
-    ACTIVE_TASK_SETTLE_MS,
-  );
+  const shouldPollCommits = createSettledFlag(() => {
+    const single = isSoloTaskColumn();
+    return shouldPollTaskCommits(
+      single,
+      props.isActive,
+      single ? undefined : store.taskViewportVisibility[props.task.id],
+    );
+  }, ACTIVE_TASK_SETTLE_MS);
   const [showCloseConfirm, setShowCloseConfirm] = createSignal(false);
   const [planFullscreen, setPlanFullscreen] = createSignal(false);
 
@@ -147,12 +204,26 @@ export function TaskPanel(props: TaskPanelProps) {
   const isLandedTask = () => isLandedTaskState(props.task.landingState);
   const canFinish = () => props.task.gitIsolation === 'worktree' && !isLandedTask();
   // A running push is what the reopened dialog should show, whatever opened it.
-  const openFinish = (action: FinishAction) => {
-    if (canFinish()) setFinishAction(pushing() ? 'push' : action);
+  const [finishCloses, setFinishCloses] = createSignal(false);
+  const openFinish = (action: FinishAction, closeAfter = false) => {
+    // Already open: a new seed would reset what the user set in it, e.g. via a review notice.
+    if (!canFinish() || finishAction() !== null) return;
+    batch(() => {
+      setFinishCloses(closeAfter);
+      setFinishAction(pushing() ? 'push' : action);
+    });
+  };
+  // Not beside an open Finish, where the form may hold a PR being written, nor
+  // during its push, which would race; Finish then shows the push instead.
+  const createPr = () => {
+    if (canFinish() && finishAction() === null && !pushing()) {
+      void createPrInOneClick(props.task.id);
+    } else openFinish('create-pr');
   };
   let pushSuccessTimer: ReturnType<typeof setTimeout> | undefined;
   onCleanup(() => clearTimeout(pushSuccessTimer));
   const [diffScrollTarget, setDiffScrollTarget] = createSignal<string | null>(null);
+  const [diffScrollLine, setDiffScrollLine] = createSignal<number | undefined>();
   const [commitList, setCommitList] = createSignal<CommitInfo[]>([]);
   const [selectedCommit, setSelectedCommit] = createSignal<CommitSelection>(null);
   const tour = createChangeTour();
@@ -163,6 +234,14 @@ export function TaskPanel(props: TaskPanelProps) {
     onError: (message) => showNotification(`Tour failed: ${message}`),
   });
   const [understandingOpen, setUnderstandingOpen] = createSignal(false);
+  // A plan or document is toured on its own page; the cards above keep the
+  // tours that have no page to play on: an agent's (which can also play on a
+  // page of its own cards), a code file's, a saved one.
+  const docTour = createTaskDocTour({
+    taskName: () => props.task.name,
+    worktreePath: () => props.task.worktreePath,
+    notify: showNotification,
+  });
   const tourBranchName = () =>
     store.taskGitStatus[props.task.id]?.current_branch ?? props.task.branchName;
   const diffBaseBranch = () =>
@@ -177,8 +256,43 @@ export function TaskPanel(props: TaskPanelProps) {
       baseBranch: diffBaseBranch(),
       selectedCommit: selectedCommit(),
     });
+  // A task without agents has no turns for cards to read. The card line is a
+  // fixed one-line row shown before any card is filled too, so the header's
+  // height follows the settings, never the values. The split view shows the
+  // cards as a pane instead (see `cardsChild`).
+  const cardsOn = () =>
+    props.task.agentIds.length > 0 && enabledCards(props.task.projectId).length > 0;
+  const showCardLine = () => cardsOn() && !useSplit();
+  // Pins are settings, so the pin row never comes and goes with values; the one
+  // exception is Confidence, whose pins wait for a rating, so a row holding only
+  // them appears once, when the first rating arrives.
+  const showPinRow = () =>
+    cardsOn() && enabledCards(props.task.projectId).some(showsInPinRowOn(props.task));
+  // A pinned value opens its card: in the popover in the stacked view, in the pane in the split view.
+  const openCard = (cardId: string) =>
+    showCardLine() ? cardLineHandle?.openCard(cardId) : revealCard(panelRef, cardId);
+
+  const finishTour = () => {
+    const basis = tour.basis();
+    return basis && { ...basis, stops: tour.stops().length };
+  };
+  const taskActions = () => (
+    <TaskActions
+      task={props.task}
+      onFinish={() => openFinish('merge')}
+      onCreatePr={createPr}
+      pushing={pushing()}
+      pushSuccess={pushSuccess()}
+      tour={finishTour()}
+    />
+  );
+
   const openOrGenerateTour = () => {
+    markFeatureHintSeen('change-tour');
     if (tour.stops().length === 0) return generateTour();
+    // Also opened from the card popover, outside the column's click capture;
+    // a background task's dialogs stay hidden.
+    if (!props.isActive) setActiveTask(props.task.id);
     setFinishAction(null);
     setStartTour(true);
     setDiffScrollTarget('__tour__');
@@ -204,11 +318,14 @@ export function TaskPanel(props: TaskPanelProps) {
   const understandingIdentity = createMemo(() =>
     JSON.stringify([props.task.id, props.task.projectId, props.task.worktreePath]),
   );
-  createEffect(() => {
-    void understandingIdentity();
-    understanding.reset();
-    setUnderstandingOpen(false);
-  });
+  // `on`, so that only a change of identity resets: resetting reads the tours' own state.
+  createEffect(
+    on(understandingIdentity, () => {
+      understanding.reset();
+      setUnderstandingOpen(false);
+      docTour.reset();
+    }),
+  );
   /**
    * Shows the tour the agent published through the tour_publish MCP tool. Card
    * validation lives in the renderer, so a malformed publish is reported here
@@ -245,6 +362,14 @@ export function TaskPanel(props: TaskPanelProps) {
     }
     void understanding.generate(input);
   };
+  const openInSidePanel = (path: string) => {
+    const taskId = props.task.id;
+    openCanvasDocument(taskId, path);
+    // The clicked agent pane selects itself as the click bubbles; reveal the panel after.
+    queueMicrotask(() => {
+      if (store.activeTaskId === taskId) setTaskFocusedPanel(taskId, 'canvas');
+    });
+  };
   /**
    * The entry button: reopens the cached tour, or publishes it again when the
    * cache was cleared. A published tour is never generated.
@@ -262,11 +387,12 @@ export function TaskPanel(props: TaskPanelProps) {
     else showAgentTour();
   };
   // Every publish opens the viewer, including a second publish of the same subject.
+  // Revision 0 is a tour restored at startup; it opens from its button only.
   createEffect(
     on(
       () => props.task.agentTour?.revision,
       (revision) => {
-        if (revision === undefined) {
+        if (revision === undefined || revision === 0) {
           shownAgentTourRevisions.delete(props.task);
           return;
         }
@@ -277,12 +403,10 @@ export function TaskPanel(props: TaskPanelProps) {
     ),
   );
   const openPlanTour = () =>
-    startOrOpenTour({
+    docTour.request({
       kind: 'plan',
-      taskName: props.task.name,
-      worktreePath: props.task.worktreePath,
-      planContent: props.task.planContent ?? '',
       subject: planTourSubject(props.task),
+      content: props.task.planContent ?? '',
     });
   const openFileTour = (filePath: string) =>
     startOrOpenTour({
@@ -292,29 +416,59 @@ export function TaskPanel(props: TaskPanelProps) {
       filePath,
     });
   /**
+   * Reopens a tour saved in the worktree, with every answer in it, and reads
+   * the text it explains so follow-ups still have their context.
+   */
+  const openSavedTour = async (path: string) => {
+    const { worktreePath, name: taskName } = props.task;
+    const read = (documentPath: string) =>
+      invoke<DocumentSnapshot>(IPC.ReadDocument, { projectRoot: worktreePath, documentPath });
+    const snapshot = await read(path);
+    if (snapshot.missing) throw new Error('the file is not in the worktree');
+    const file = parseTourFile(snapshot.content);
+    let sourceText: string | undefined;
+    if (file.source && (file.kind === 'plan' || file.kind === 'document')) {
+      const source = await read(file.source).catch(() => undefined);
+      if (source && !source.missing) sourceText = source.content;
+    }
+    await understanding.restore({
+      file,
+      text: snapshot.content,
+      savedPath: path,
+      worktreePath,
+      taskName,
+      sourceText,
+    });
+    setUnderstandingOpen(true);
+  };
+  /**
    * A document open on the canvas is read fresh, so an edited file gets a new
    * tour. The task's own plan takes the plan tour with the same text the notes
-   * button sends, so switching between the two never regenerates it.
+   * button sends, so switching between the two never regenerates it. A saved
+   * tour opens as itself, with no provider call.
    */
   const openDocumentTour = (path: string) => {
+    if (isTourFilePath(path)) {
+      openSavedTour(path).catch((error: unknown) =>
+        showNotification(`Could not open ${path}: ${errMessage(error)}`),
+      );
+      return;
+    }
     const kind = documentTourKind(props.task, path);
     if (kind === 'plan' && props.task.planContent) {
       openPlanTour();
       return;
     }
-    const { worktreePath, name: taskName } = props.task;
+    const taskId = props.task.id;
     void invoke<DocumentSnapshot>(IPC.ReadDocument, {
-      projectRoot: worktreePath,
+      projectRoot: props.task.worktreePath,
       documentPath: path,
     })
       .then((snapshot) => {
         if (snapshot.missing) throw new Error('the file is not in the worktree');
-        const content = snapshot.content;
-        startOrOpenTour(
-          kind === 'plan'
-            ? { kind, taskName, worktreePath, planContent: content, subject: path }
-            : { kind, taskName, worktreePath, content, subject: path },
-        );
+        // The panel may show another task by now, whose tour this file is not.
+        if (untrack(() => props.task.id) !== taskId) return;
+        docTour.request({ kind, subject: path, content: snapshot.content });
       })
       .catch((error: unknown) => showNotification(`Could not read ${path}: ${errMessage(error)}`));
   };
@@ -345,63 +499,87 @@ export function TaskPanel(props: TaskPanelProps) {
   let mainRef!: HTMLDivElement;
   let promptRef: HTMLTextAreaElement | undefined;
   let titleEditHandle: EditableTextHandle | undefined;
+  let cardLineHandle: CardLineHandle | undefined;
   let promptHandle: PromptInputHandle | undefined;
 
   const isGitUnavailable = () => props.task.gitIsolation === 'none' || isLandedTask();
-  const [changedFileCount, setChangedFileCount] = createSignal(0);
-  // An empty notes box next to an empty file list still claimed half the
-  // column. Until either has content the strip stays thin and the AI terminal
-  // takes the space; a user drag on the divider pins a size as usual.
-  const topStripEmpty = createMemo(
-    () => !props.task.notes?.trim() && (isGitUnavailable() || changedFileCount() === 0),
-  );
-
-  const [emptySupportExpanded, setEmptySupportExpanded] = createSignal(false);
-  // Hide only genuinely empty support panels. Plans, tours, commit navigation,
-  // and shells are useful content even when the file/notes counts are zero.
-  const canCollapseSupport = createMemo(
-    () =>
-      topStripEmpty() &&
-      !(store.showPlans && props.task.planContent) &&
-      !props.task.agentTour &&
-      props.task.shellAgentIds.length === 0 &&
-      commitList().length === 0 &&
-      selectedCommit() === null &&
-      !tour.loading() &&
-      !tour.error() &&
-      tour.stops().length === 0,
-  );
-  const supportCollapsed = () => canCollapseSupport() && !emptySupportExpanded();
-  createEffect(() => {
-    const panel = store.focusedPanel[props.task.id];
-    if (props.isActive && (panel === 'notes' || panel === 'changed-files')) {
-      // Focus is scheduled after this effect, so shortcuts can still enter a
-      // panel whose DOM was temporarily detached from the compact layout.
-      setEmptySupportExpanded(true);
-    }
+  const [changedFiles, setChangedFiles] = createSignal<ChangedFile[]>([]);
+  const changedFileCount = () => changedFiles().length;
+  const openChangedFile = (path: string, line?: number) => {
+    setStartTour(false);
+    setDiffScrollLine(line);
+    setDiffScrollTarget(path);
+  };
+  /** File links to a listed file open its diff, in the selection the list shows. */
+  const changesLink = (): ChangesLink | undefined =>
+    isGitUnavailable()
+      ? undefined
+      : {
+          has: (path) => changedFiles().some((file) => file.path === path),
+          open: openChangedFile,
+        };
+  // Card links open where the task's terminal links do.
+  const cardLinkPlaces = {
+    get changes() {
+      return changesLink();
+    },
+    openInSidePanel,
+  };
+  /**
+   * An agent's finished tour can also play on a page of its own cards; a saved
+   * tour stays a record, read as cards.
+   */
+  const agentTourFocusable = () =>
+    understanding.kind() === 'agent' &&
+    !understanding.fromFile() &&
+    !understanding.loading() &&
+    understanding.tour() !== null;
+  /** One tour in two views: open, it plays on its page while that was the reader's last choice. */
+  const agentTourFocus = () => understandingOpen() && store.agentTourFocus && agentTourFocusable();
+  /** The diff opens behind the tour, so the tour steps aside; reopening keeps the reader's place. */
+  const tourChangesLink = (stepAside: () => void): ChangesLink | undefined => {
+    const link = changesLink();
+    return (
+      link && {
+        has: link.has,
+        open: (path, line) => {
+          stepAside();
+          link.open(path, line);
+        },
+      }
+    );
+  };
+  const agentTourPage = createAgentTourPage({
+    controller: understanding,
+    shown: agentTourFocus,
+    onClose: () => setUnderstandingOpen(false),
+    openRef: (ref) =>
+      openTourRef(ref, {
+        changes: tourChangesLink(() => setUnderstandingOpen(false)),
+        worktreePath: props.task.worktreePath,
+      }),
   });
-
-  // Two-column focus-mode layout kicks in once the main column is wide enough.
-  // Hysteresis: enter at >=1080, leave at <1030. A single threshold flickers
+  // Two-column layout kicks in once the main column is wide enough, whether
+  // the task fills the window in focus mode or is a widened tile.
+  // Hysteresis: enter at >=860, leave at <810. A single threshold flickers
   // when the user drags the window edge across it, repeatedly reparenting the
-  // terminal inside the left column. With a graph tab primary the main
-  // column is about a third of the tile, so the split stays off by design.
-  const SPLIT_ENTER_WIDTH = 1080;
-  const SPLIT_EXIT_WIDTH = 1030;
+  // terminal inside the left column. In focus mode with a graph tab primary
+  // the main column is about a third of the tile, so the split stays off by design.
+  const SPLIT_ENTER_WIDTH = 860;
+  const SPLIT_EXIT_WIDTH = 810;
   const [panelWidth, setPanelWidth] = createSignal(0);
   const [useSplit, setUseSplit] = createSignal(false);
   createEffect(() => {
-    const canSplit = store.focusMode && !supportCollapsed();
     const w = panelWidth();
     const focused = document.activeElement;
     const ownsFocus = focused instanceof HTMLElement && mainRef?.contains(focused);
     let changed = false;
     setUseSplit((prev) => {
-      const next = canSplit && (prev ? w >= SPLIT_EXIT_WIDTH : w >= SPLIT_ENTER_WIDTH);
+      const next = prev ? w >= SPLIT_EXIT_WIDTH : w >= SPLIT_ENTER_WIDTH;
       changed = next !== prev;
       return next;
     });
-    // New files can reopen the supporting column while a prompt is being typed.
+    // Window resizing can move the supporting column while a prompt is being typed.
     // Reparenting preserves the element but Chromium drops its native focus.
     if (changed && ownsFocus) {
       queueMicrotask(() =>
@@ -425,6 +603,25 @@ export function TaskPanel(props: TaskPanelProps) {
     const id = editingProjectId();
     return id ? (getProject(id) ?? null) : null;
   };
+
+  // Capture, so a button that keeps its click to itself (Detach, Finish) or a
+  // context menu still brings its task forward before it opens a dialog a
+  // background task would hide. The card line and pins opt out: the switch's
+  // focus effects would pull focus off the card they open. So do links to
+  // another task, which would mark this one read on the way.
+  const activateOnClick = (event: MouseEvent) => {
+    if (event.target instanceof Element && event.target.closest('[data-keeps-task-in-background]'))
+      return;
+    activateTaskFromPointer(props.task.id);
+  };
+  onMount(() => {
+    panelRef.addEventListener('click', activateOnClick, true);
+    panelRef.addEventListener('contextmenu', activateOnClick, true);
+    onCleanup(() => {
+      panelRef.removeEventListener('click', activateOnClick, true);
+      panelRef.removeEventListener('contextmenu', activateOnClick, true);
+    });
+  });
 
   // Focus registration for this task's panels
   onMount(() => {
@@ -461,8 +658,15 @@ export function TaskPanel(props: TaskPanelProps) {
       if (autoFocusTimer !== undefined) clearTimeout(autoFocusTimer);
       autoFocusTimer = setTimeout(() => {
         autoFocusTimer = undefined;
-        if (!store.focusedPanel[id] && !panelRef.contains(document.activeElement)) {
-          if (store.showPromptInput && !isAgentChat(props.task, firstAgentId())) {
+        // A click on a link to another task activates this one on its way there,
+        // and one on a menu button activates it as the menu takes focus.
+        if (
+          props.isActive &&
+          !store.focusedPanel[id] &&
+          !panelRef.contains(document.activeElement) &&
+          !document.activeElement?.closest('[role="menu"]')
+        ) {
+          if (isTaskPromptInputShown(props.task) && !isAgentChat(props.task, firstAgentId())) {
             promptRef?.focus();
           } else {
             setTaskFocusedPanel(id, 'ai-terminal');
@@ -482,7 +686,15 @@ export function TaskPanel(props: TaskPanelProps) {
         setShowCloseConfirm(true);
         break;
       case 'finish':
-        openFinish('merge');
+        openFinish('merge', action.closeAfter);
+        break;
+      case 'create-pr':
+        createPr();
+        break;
+      case 'write-pr':
+        // A running one-click create would race the form's own push and create.
+        if (oneClickPrStep(props.task.id)) showNotification('A pull request is being created…');
+        else openFinish('create-pr');
         break;
     }
   });
@@ -558,42 +770,45 @@ export function TaskPanel(props: TaskPanelProps) {
   // <Show> branch), so when the user crosses the split threshold the DOM is
   // reparented instead of destroyed+recreated. That avoids the expensive
   // xterm.js teardown/reinit and scrollback replay on every layout flip.
+  // Suggested tasks sit under the terminal, next to the agent that proposed them.
   const aiTerminalEl = (
-    <div style={{ position: 'relative', height: '100%' }}>
-      <TaskAITerminal
-        onReview={
-          props.task.gitIsolation === 'none'
-            ? undefined
-            : (path) => {
-                batch(() => {
-                  setSelectedCommit(null);
-                  setStartTour(false);
-                  setDiffScrollTarget(path ?? '');
-                });
-              }
-        }
-        task={props.task}
-        isActive={props.isActive}
-        selectedAgentId={selectedAgentId()}
-        onSelectAgent={setActiveAgent}
-        promptHandle={promptHandle}
-        onTranscriptMarksReady={handleTranscriptMarks}
-        // Shown with briefs off too, so Rate confidence stays reachable; a task
-        // without agents has no one to ask, unless a rating is already there.
-        brief={
-          <Show when={props.task.agentIds.length > 0 || props.task.confidence}>
-            <TaskBriefBar
-              task={props.task}
-              onFileClick={(file) => setDiffScrollTarget(file)}
-              onWalkThrough={openOrGenerateTour}
-              walkThroughDisabled={changedFileCount() === 0}
-            />
-          </Show>
-        }
-      />
+    <div style={{ height: '100%', display: 'flex', 'flex-direction': 'column' }}>
+      <div style={{ position: 'relative', flex: '1', 'min-height': '0' }}>
+        <TaskAITerminal
+          onReview={
+            props.task.gitIsolation === 'none'
+              ? undefined
+              : (path, line) => {
+                  batch(() => {
+                    setSelectedCommit(null);
+                    openChangedFile(path ?? '', line);
+                  });
+                }
+          }
+          onOpenTour={openAgentTour}
+          onOpenInSidePanel={openInSidePanel}
+          changes={changesLink()}
+          task={props.task}
+          isActive={props.isActive}
+          selectedAgentId={selectedAgentId()}
+          onSelectAgent={setActiveAgent}
+          promptHandle={promptHandle}
+          onTranscriptMarksReady={handleTranscriptMarks}
+        />
+      </div>
+      <TaskSuggestionCards task={props.task} />
+      <VisualizationOfferCard task={props.task} />
+      <FinishRequestCard task={props.task} />
     </div>
   );
-  const shellSectionEl = <TaskShellSection task={props.task} isActive={props.isActive} />;
+  const shellSectionEl = (
+    <TaskShellSection
+      task={props.task}
+      isActive={props.isActive}
+      onOpenInSidePanel={openInSidePanel}
+      changes={changesLink()}
+    />
+  );
   const canvasVisible = () => isTaskCanvasVisible(props.task);
   const mindMapActive = () => props.task.canvasActiveTab === 'mindmap';
   const graphActive = () => mindMapActive() || props.task.canvasActiveTab === 'reasoning';
@@ -646,7 +861,7 @@ export function TaskPanel(props: TaskPanelProps) {
       isActive={props.isActive}
       reasoning={reasoningGraphEl()}
       mindmap={mindMapEl()}
-      understanding={understanding}
+      understanding={docTour.tour.controller}
       onTakeTour={openDocumentTour}
     />
   );
@@ -656,6 +871,7 @@ export function TaskPanel(props: TaskPanelProps) {
       agentId={firstAgentId()}
       onPlanFullscreen={() => setPlanFullscreen(true)}
       understanding={understanding}
+      planTour={docTour.tour.controller}
       onPlanTour={openPlanTour}
       onAgentTour={openAgentTour}
     />
@@ -667,21 +883,20 @@ export function TaskPanel(props: TaskPanelProps) {
       commitList={commitList()}
       selectedCommit={selectedCommit()}
       onCommitNavigate={setSelectedCommit}
-      onDiffFileClick={(path) => {
-        setStartTour(false);
-        setDiffScrollTarget(path);
-      }}
+      onDiffFileClick={openChangedFile}
       tour={tour}
       onTourClick={openOrGenerateTour}
       tourDisabled={changedFileCount() === 0}
-      compact={topStripEmpty()}
-      onFileCountChange={setChangedFileCount}
+      onFilesChange={setChangedFiles}
       onUnderstandClick={(file) => openFileTour(file.path)}
       understanding={understanding}
     />
   );
   // Prompt wrapper carries its own intrinsic height so the flex-first panel
   // tree sizes it to 72 px by default and lets a user-drag pin override.
+  const promptBoxShown = () =>
+    !isAgentChat(props.task, firstAgentId()) &&
+    (isTaskPromptInputShown(props.task) || autoSendChildUpdates());
   const promptInputEl = (
     <div
       onClick={() => setTaskFocusedPanel(props.task.id, 'prompt')}
@@ -721,7 +936,10 @@ export function TaskPanel(props: TaskPanelProps) {
   const shellSectionChild: PanelChild = {
     id: 'shell-section',
     resizeLabel: 'Resize shell panel',
-    minSize: 35,
+    // Never shorter than the section, or the cell clips the shells' bottom edge.
+    get minSize() {
+      return shellSectionMinHeight(props.task);
+    },
     noPin: () => props.task.shellAgentIds.length === 0,
     content: () => shellSectionEl,
   };
@@ -741,12 +959,21 @@ export function TaskPanel(props: TaskPanelProps) {
 
   // Notes and changed-files children reused across stack and split trees.
   // In the stack-mode inner horizontal split, both children absorb (50/50 default).
-  // In the split-right vertical tree, both are content-sized and shell absorbs.
+  // In the split-right vertical tree, shell absorbs; without shells changed files do.
   const notesChild: PanelChild = {
     id: 'notes',
     resizeLabel: 'Resize notes panel',
-    minSize: 100,
+    // Never shorter than the pane itself, or the cell clips its bottom edge.
+    get minSize() {
+      return notesMinHeight(props.task);
+    },
     maxAutoSize: NOTES_PANEL_AUTO_MAX,
+    // In the split column the shells absorb all free height, so content-sized
+    // notes would leave the first terminal nearly the whole column. Give
+    // notes a modest start instead; ignored where notes absorb (stack mode).
+    get defaultSize() {
+      return props.task.shellAgentIds.length > 0 ? NOTES_SPLIT_DEFAULT : undefined;
+    },
     content: () => notesBodyEl,
   };
 
@@ -758,16 +985,32 @@ export function TaskPanel(props: TaskPanelProps) {
     content: () => changedFilesEl,
   };
 
+  // Split mode only: the cards pane above the changed files,
+  // as tall as they need up to the cap, then scrolling.
+  const cardsChild: PanelChild = {
+    id: 'cards',
+    resizeLabel: 'Resize cards panel',
+    minSize: 80,
+    get maxAutoSize() {
+      // Cards show only in the split column.
+      return props.task.shellAgentIds.length > 0
+        ? CARDS_PANEL_AUTO_MAX_WITH_SHELLS
+        : CARDS_PANEL_AUTO_MAX;
+    },
+    content: () => <CardsPane task={props.task} linkPlaces={cardLinkPlaces} />,
+  };
+
   // Stack-mode row containing notes (absorbs horizontally) and changed files.
-  // The inline floor prevents the nested horizontal panel from collapsing when
-  // the outer flex-first tree asks for content-size; while both halves are
-  // empty it is also the strip's whole height.
+  // Keep the same floor and flex share while typing or receiving files so the
+  // supporting panes stay visible without resizing the terminal underneath.
   const notesAndFilesChild: PanelChild = {
     id: 'notes-files',
-    minSize: 60,
+    get minSize() {
+      return notesMinHeight(props.task);
+    },
     absorberWeight: 0.35,
     content: () => (
-      <div style={{ height: '100%', 'min-height': topStripEmpty() ? '64px' : '140px' }}>
+      <div style={{ height: '100%', 'min-height': `${notesMinHeight(props.task)}px` }}>
         {isGitUnavailable() ? (
           notesBodyEl
         ) : (
@@ -788,37 +1031,7 @@ export function TaskPanel(props: TaskPanelProps) {
     <div
       ref={mainRef}
       style={{ height: '100%', 'min-height': '0', display: 'flex', 'flex-direction': 'column' }}
-      onFocusIn={(event) => {
-        if (event.target.closest('.task-notes-body, .task-changed-files-section')) {
-          setEmptySupportExpanded(true);
-        }
-      }}
     >
-      <Show when={canCollapseSupport()}>
-        <button
-          type="button"
-          class="task-support-toggle"
-          aria-expanded={!supportCollapsed()}
-          onClick={() => {
-            if (supportCollapsed()) {
-              setEmptySupportExpanded(true);
-              setTaskFocusedPanel(props.task.id, 'notes');
-            } else {
-              batch(() => {
-                setTaskFocusedPanel(props.task.id, 'ai-terminal');
-                setEmptySupportExpanded(false);
-              });
-            }
-          }}
-        >
-          <span aria-hidden="true">{supportCollapsed() ? '›' : '⌄'}</span>
-          {supportCollapsed()
-            ? isGitUnavailable()
-              ? 'Notes'
-              : 'Notes & files'
-            : 'Hide empty panels'}
-        </button>
-      </Show>
       <div style={{ flex: '1', 'min-height': '0' }}>
         {/* Layout flips swap containers; the terminal, composer, notes, and canvas stay mounted. */}
         <Show
@@ -827,15 +1040,13 @@ export function TaskPanel(props: TaskPanelProps) {
             <ResizablePanel
               direction="vertical"
               persistKey={`task:${props.task.id}`}
-              absorberIds={topStripEmpty() ? ['ai-terminal'] : ['notes-files', 'ai-terminal']}
+              absorberIds={['notes-files', 'ai-terminal']}
               children={[
-                ...(supportCollapsed() ? [] : [notesAndFilesChild]),
-                shellSectionChild,
+                notesAndFilesChild,
+                // An empty toolbar row is left out; the branch bar opens a terminal.
+                ...(hasShellToolbar(props.task) ? [shellSectionChild] : []),
                 aiTerminalChild,
-                ...(!isAgentChat(props.task, firstAgentId()) &&
-                (store.showPromptInput || autoSendChildUpdates())
-                  ? [promptInputChild]
-                  : []),
+                ...(promptBoxShown() ? [promptInputChild] : []),
               ]}
             />
           }
@@ -853,13 +1064,7 @@ export function TaskPanel(props: TaskPanelProps) {
                     direction="vertical"
                     persistKey={`task:${props.task.id}:split-left`}
                     absorberIds={['ai-terminal']}
-                    children={[
-                      aiTerminalChild,
-                      ...(!isAgentChat(props.task, firstAgentId()) &&
-                      (store.showPromptInput || autoSendChildUpdates())
-                        ? [promptInputChild]
-                        : []),
-                    ]}
+                    children={[aiTerminalChild, ...(promptBoxShown() ? [promptInputChild] : [])]}
                   />
                 ),
               },
@@ -871,12 +1076,27 @@ export function TaskPanel(props: TaskPanelProps) {
                 content: () => (
                   <ResizablePanel
                     direction="vertical"
+                    class="task-side-stack"
                     persistKey={`task:${props.task.id}:split-right`}
-                    absorberIds={['shell-section']}
-                    // An empty shell is just its toolbar. An auto-height column
-                    // keeps the absorber from claiming the unused column space.
-                    style={{ height: props.task.shellAgentIds.length > 0 ? '100%' : 'auto' }}
+                    // An empty shell is just its toolbar, so without shells the
+                    // changed files (or notes, without git) take the free height
+                    // instead of leaving it blank below a capped pane.
+                    absorberIds={[
+                      props.task.shellAgentIds.length > 0
+                        ? 'shell-section'
+                        : isGitUnavailable()
+                          ? 'notes'
+                          : 'changed-files',
+                    ]}
+                    // Vertical pins don't shrink, so pinned or dragged panels can
+                    // outgrow the column; scroll keeps them and their handles reachable.
+                    style={{
+                      height: '100%',
+                      'max-height': '100%',
+                      overflow: 'auto',
+                    }}
                     children={[
+                      ...(cardsOn() ? [cardsChild] : []),
                       ...(isGitUnavailable() ? [] : [changedFilesChild]),
                       notesChild,
                       shellSectionChild,
@@ -910,7 +1130,12 @@ export function TaskPanel(props: TaskPanelProps) {
   return (
     <div
       ref={panelRef}
-      class={`task-column ${props.isActive ? 'active' : ''}${store.focusMode ? ' focus-mode' : ''}`}
+      class="task-column"
+      classList={{
+        active: isTaskColumnHighlighted(props.task.id) && !isSoloTaskColumn(),
+        solo: isSoloTaskColumn(),
+        'focus-mode': store.focusMode,
+      }}
       style={{
         display: 'flex',
         'flex-direction': 'column',
@@ -936,33 +1161,64 @@ export function TaskPanel(props: TaskPanelProps) {
       <div
         class="task-header-stack"
         style={{
-          flex: '0 0 96px',
+          // The card line is a fixed 28px, the pin row 24px.
+          flex: `0 0 ${(showCardLine() ? 94 : 66) + (showPinRow() ? 24 : 0)}px`,
           display: 'flex',
           'flex-direction': 'column',
           overflow: 'hidden',
         }}
       >
         {/* Title + branch bars live outside <Show> so they don't remount on layout flips. */}
-        {/* 68px fits the title bar's two rows: a 30px icon-button row, the 2px
-            row gap, a ~21px badge row, and the bar's 12px vertical padding.
-            The stack total above is this plus the 28px branch bar. */}
-        <div style={{ flex: '0 0 68px', overflow: 'hidden' }}>
+        {/* 38px fits the title bar's single 30px row and its 8px vertical
+            padding. The stack total above is this plus the 28px branch bar,
+            and the 28px card line when it shows. */}
+        <div style={{ flex: '0 0 38px', overflow: 'hidden' }}>
           <TaskTitleBar
             task={props.task}
-            isActive={props.isActive}
+            isActive={isTaskColumnHighlighted(props.task.id)}
             onClose={() => setShowCloseConfirm(true)}
-            onFinish={() => openFinish('merge')}
-            pushing={pushing()}
-            pushSuccess={pushSuccess()}
+            taskActions={showCardLine() ? undefined : taskActions()}
+            actionsPinned={pushing() || pushSuccess()}
             onTitleEditRef={(h) => (titleEditHandle = h)}
           />
         </div>
+        {/* The stacked view has no side column for the cards pane. Finish and
+            Later sit at the end of the card line, leaving the title its width. */}
+        <Show when={showCardLine()}>
+          <div
+            class="task-card-row"
+            data-active={isTaskColumnHighlighted(props.task.id)}
+            data-actions-pinned={pushing() || pushSuccess()}
+            style={{ flex: '0 0 28px', overflow: 'hidden' }}
+          >
+            <CardLine
+              task={props.task}
+              linkPlaces={cardLinkPlaces}
+              onHandle={(handle) => (cardLineHandle = handle)}
+              onWalkThrough={openOrGenerateTour}
+              walkThroughDisabled={changedFileCount() === 0}
+            />
+            <div class="task-card-row-actions">{taskActions()}</div>
+          </div>
+        </Show>
+        <Show when={showPinRow()}>
+          <div style={{ flex: '0 0 24px', overflow: 'hidden' }}>
+            <PinRow task={props.task} onOpenCard={openCard} />
+          </div>
+        </Show>
         <div style={{ flex: '0 0 28px', overflow: 'hidden' }}>
           <TaskBranchInfoBar
             task={props.task}
             onEditProject={(id) => setEditingProjectId(id)}
             onOpenPullRequest={setOpenPrUrl}
             onFinish={canFinish() ? () => openFinish('merge') : undefined}
+            afterProject={
+              <TaskAttentionBadges
+                task={props.task}
+                onFinish={canFinish() ? () => openFinish('merge') : undefined}
+              />
+            }
+            trailing={<TaskRoutineBadges task={props.task} />}
           />
         </div>
       </div>
@@ -996,17 +1252,21 @@ export function TaskPanel(props: TaskPanelProps) {
               }
             >
               {(parent) => (
-                <button
-                  class="delegation-button delegation-parent-link"
-                  title={`${parent().collapsed ? 'Resume and open parent' : 'Parent task'}: ${parent().name}`}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    if (parent().collapsed) uncollapseTask(parent().id);
-                    activateTaskFromPointer(parent().id);
-                  }}
-                >
-                  {parent().collapsed ? 'Resume and open parent' : 'Parent task'}: {parent().name}
-                </button>
+                <span style={{ display: 'flex', gap: '6px', 'min-width': '0' }}>
+                  <button
+                    class="delegation-button delegation-parent-link"
+                    data-keeps-task-in-background
+                    title={`${parent().collapsed ? 'Resume and open parent' : 'Parent task'}: ${parent().name}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      if (parent().collapsed) uncollapseTask(parent().id);
+                      activateTaskFromPointer(parent().id);
+                    }}
+                  >
+                    {parent().collapsed ? 'Resume and open parent' : 'Parent task'}: {parent().name}
+                  </button>
+                  <DetachFromParentButton taskId={props.task.id} parentName={parent().name} />
+                </span>
               )}
             </Show>
             <Show
@@ -1022,7 +1282,7 @@ export function TaskPanel(props: TaskPanelProps) {
               style={{
                 'border-top': `1px solid ${theme.border}`,
                 padding: '6px 12px',
-                background: `${theme.accent}11`,
+                background: `color-mix(in srgb, ${theme.accent} 7%, transparent)`,
               }}
             >
               <div
@@ -1065,7 +1325,7 @@ export function TaskPanel(props: TaskPanelProps) {
             props.task,
             message,
             promptHandle,
-            store.showPromptInput && !isAgentChat(props.task, firstAgentId()),
+            isTaskPromptInputShown(props.task) && !isAgentChat(props.task, firstAgentId()),
           )
         }
         onUseComposer={(message) =>
@@ -1073,11 +1333,12 @@ export function TaskPanel(props: TaskPanelProps) {
             props.task,
             message,
             promptHandle,
-            store.showPromptInput && !isAgentChat(props.task, firstAgentId()),
+            isTaskPromptInputShown(props.task) && !isAgentChat(props.task, firstAgentId()),
           )
         }
       />
       <TaskBranchAdoptionBanner task={props.task} />
+      <ConsultStrip taskId={props.task.id} />
       <TaskSuperProductivityBanner taskId={props.task.id} />
       <div style={{ flex: '1', 'min-height': '0' }}>
         <ResizablePanel
@@ -1096,13 +1357,13 @@ export function TaskPanel(props: TaskPanelProps) {
         <FinishDialog
           open={finishAction() !== null}
           task={props.task}
+          initialCreatePr={finishAction() === 'create-pr'}
           initialCleanup={
             props.task.externalWorktree
               ? false
-              : (getProject(props.task.projectId)?.deleteBranchOnClose ?? true)
+              : finishCloses() || (getProject(props.task.projectId)?.deleteBranchOnClose ?? true)
           }
           tour={tour}
-          tourDisabled={changedFileCount() === 0}
           onTourClick={openOrGenerateTour}
           onRegenerateTour={() => {
             tour.reset();
@@ -1121,13 +1382,14 @@ export function TaskPanel(props: TaskPanelProps) {
             setPushSuccess(false);
             clearTimeout(pushSuccessTimer);
           }}
-          onPushDone={(success) => {
-            const wasHidden = finishAction() === null;
+          onPushDone={(success, keepOpen) => {
+            // A background task's open dialog is hidden too.
+            const wasHidden = finishAction() === null || !props.isActive;
             setPushing(false);
             if (success) {
               setPushSuccess(true);
               pushSuccessTimer = setTimeout(() => setPushSuccess(false), 3000);
-              setFinishAction(null);
+              if (!keepOpen) setFinishAction(null);
             }
             // A failed push keeps the dialog open so its error stays readable.
             if (wasHidden) showNotification(success ? 'Push completed' : 'Push failed');
@@ -1163,6 +1425,7 @@ export function TaskPanel(props: TaskPanelProps) {
           tour={tour}
           startTour={startTour()}
           scrollToFile={diffScrollTarget()}
+          scrollToLine={diffScrollLine()}
           taskName={props.task.name}
           worktreePath={props.task.worktreePath}
           coverageReportPath={getProject(props.task.projectId)?.coverageReportPath}
@@ -1171,6 +1434,7 @@ export function TaskPanel(props: TaskPanelProps) {
           baseBranch={diffBaseBranch()}
           onClose={() => {
             setDiffScrollTarget(null);
+            setDiffScrollLine(undefined);
             setStartTour(false);
           }}
           taskId={props.task.id}
@@ -1182,7 +1446,12 @@ export function TaskPanel(props: TaskPanelProps) {
             setSelectedCommit(selection);
           }}
           gitIsolation={props.task.gitIsolation}
-          findingProvider={devQualityFindingProvider ?? eslintQualityFindingProvider}
+          findingProvider={
+            devQualityFindingProvider ??
+            // Linting runs the worktree's ESLint and its config on the host. A Docker
+            // task's agent writes both, so like its checks this never runs unasked.
+            (runsInDocker(props.task) ? undefined : eslintQualityFindingProvider)
+          }
         />
       </Show>
       <EditProjectDialog
@@ -1203,14 +1472,83 @@ export function TaskPanel(props: TaskPanelProps) {
         worktreePath={props.task.worktreePath}
         onTakeTour={openPlanTour}
       />
-      {/* Above the plan viewer and a fullscreen canvas, so a tour started from either stacks on top. */}
+      {/* Above the plan viewer and a fullscreen canvas, so a tour started from either stacks on top.
+          A clicked notification or an agent's tour can change the task under a tour, and a tour
+          covers the whole window, so it shows only while its task is active and keeps its place. */}
       <UnderstandingTourDialog
         tour={understanding}
-        open={understandingOpen()}
+        open={understandingOpen() && !agentTourFocus() && props.isActive}
         onClose={() => setUnderstandingOpen(false)}
         worktreePath={props.task.worktreePath}
+        onReference={(reference) => {
+          // The prompt sits behind the tour, so the tour steps aside for it;
+          // reopening keeps the reader's place.
+          setUnderstandingOpen(false);
+          referenceTourCard(props.task.id, reference);
+        }}
+        onOpenFile={(path) => {
+          // The file opens on the canvas behind the tour, so the tour steps aside.
+          setUnderstandingOpen(false);
+          openCanvasDocument(props.task.id, path);
+        }}
+        changes={tourChangesLink(() => setUnderstandingOpen(false))}
+        focusView={
+          agentTourFocusable()
+            ? { stage: 'its own page', open: () => setAgentTourFocus(true) }
+            : undefined
+        }
         zIndex={1450}
       />
+      <Show when={agentTourPage.toured() && props.isActive}>
+        <TaskTourDialog
+          host={agentTourPage}
+          onCardView={() => setAgentTourFocus(false)}
+          zIndex={1450}
+        />
+      </Show>
+      {/* One tour, two views: switching keeps its cards, answers and place. */}
+      <Show when={docTour.toured()}>
+        <Show
+          when={store.docTourCards}
+          fallback={
+            <Show when={props.isActive}>
+              <TaskTourDialog
+                host={docTour}
+                onImprove={(request) => {
+                  // The prompt lies behind the plan viewer too, when the tour was started in it.
+                  setPlanFullscreen(false);
+                  referenceTourCard(props.task.id, request);
+                }}
+                onCardView={() => setDocTourCards(true)}
+                zIndex={1450}
+                projectRoot={props.task.worktreePath}
+              />
+            </Show>
+          }
+        >
+          {/* Closed, not unmounted, while away: the cards keep the reader's notes. */}
+          <UnderstandingTourDialog
+            tour={docTour.tour.controller}
+            open={docTour.tour.active() && props.isActive}
+            onClose={() => docTour.tour.stop()}
+            worktreePath={props.task.worktreePath}
+            onReference={(reference) => {
+              docTour.tour.stop();
+              setPlanFullscreen(false);
+              referenceTourCard(props.task.id, reference);
+            }}
+            onOpenFile={(path) => {
+              docTour.tour.stop();
+              setPlanFullscreen(false);
+              openCanvasDocument(props.task.id, path);
+            }}
+            changes={tourChangesLink(() => docTour.tour.stop())}
+            focusView={{ stage: 'the text', open: () => setDocTourCards(false) }}
+            noRework
+            zIndex={1450}
+          />
+        </Show>
+      </Show>
     </div>
   );
 }

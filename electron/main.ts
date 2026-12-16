@@ -1,21 +1,30 @@
 import { registerBrowserHandlers } from './ipc/browser.js';
-import { app, autoUpdater, BrowserWindow, Menu, ipcMain, session, shell } from 'electron';
+import { app, autoUpdater, BrowserWindow, Menu, ipcMain, screen, session, shell } from 'electron';
 import { buildMenuTemplate } from './menu-template.js';
 import { restoreWindow } from './window-restore.js';
+import { optInToHangStacks, watchWindowHealth } from './window-health.js';
+import { initialWindowBounds } from './window-bounds.js';
+import { windowChromeOptions } from './window-chrome.js';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { registerAllHandlers } from './ipc/register.js';
 import { registerLogHandler, warn as logWarn } from './log.js';
 import { loadAppState } from './ipc/persistence.js';
+import { cancelAllConsults } from './ipc/ask-code.js';
 import { reconcileWorktreeIntents } from './ipc/worktree-intents.js';
+import { loadSandboxedWorktrees } from './ipc/sandboxed-worktrees.js';
 import { getUserDataDir } from './user-data-dir.js';
+import { taskCpuLimit } from './task-cpu/controller.js';
 import { installIpcTracing } from './ipc/trace.js';
+import { acceptIpcOnlyFrom } from './ipc/sender-guard.js';
 import { startAgentHookRuntime, stopAgentHookRuntime } from './agent-hooks/runtime.js';
 import { killAllAgents } from './ipc/pty.js';
+import { stopAllTaskScreens } from './ipc/task-screens.js';
 import { removeAllCanvasConfigs } from './mcp/canvas-config.js';
 import { stopAllPlanWatchers } from './ipc/plans.js';
 import { stopAllDocumentWork } from './documents/register.js';
+import { stopVoice } from './voice/register.js';
 import { verificationRunner } from './ipc/verify.js';
 import { IPC } from './ipc/channels.js';
 import { gateIpcHandlersOn, resolveLoginShellEnv } from './login-env.js';
@@ -24,6 +33,8 @@ import {
   handleProtocolUrl,
   registerParallelCodeProtocol,
 } from './super-productivity/protocol.js';
+import { guardFrameNavigation, registerVizFrameProtocol } from './viz-frame.js';
+import { registerHtmlPageProtocol, registerHtmlPageScheme } from './html-page/register.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -122,9 +133,9 @@ function setupApplicationMenu(): void {
 
 /** Report task worktrees an interrupted creation left behind. Runs before the
  *  window exists, so no task can be created before the journal is open. */
-function reportOrphanedWorktrees(): void {
+function reportOrphanedWorktrees(savedState: string | null): void {
   const journal = path.join(getUserDataDir(), 'worktree-intents.json');
-  for (const orphan of reconcileWorktreeIntents(journal, loadAppState())) {
+  for (const orphan of reconcileWorktreeIntents(journal, savedState)) {
     logWarn('worktrees', 'orphaned worktree: task creation was interrupted before save', {
       ...orphan,
     });
@@ -132,17 +143,19 @@ function reportOrphanedWorktrees(): void {
 }
 
 function createWindow() {
+  const initial = initialWindowBounds(
+    loadAppState(),
+    screen.getAllDisplays().map((d) => d.workArea),
+  );
   mainWindow = new BrowserWindow({
-    width: 1400,
-    height: 900,
+    ...initial.bounds,
     icon: getIconPath(),
-    frame: process.platform === 'darwin',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : undefined,
+    ...windowChromeOptions(process.platform),
     resizable: true,
     // Paints until the renderer loads, avoiding a white flash. Matches the
-    // default Obsidian background. shortcut: fixed colour, so light-theme users
+    // default Parallel Code background. shortcut: fixed colour, so light-theme users
     // see a dark frame first; read the saved preset here if that matters.
-    backgroundColor: '#171717',
+    backgroundColor: '#080c10',
     webPreferences: {
       preload: path.join(__dirname, '..', 'electron', 'preload.cjs'),
       contextIsolation: true,
@@ -159,11 +172,16 @@ function createWindow() {
   // Order matters: register the LogFromRenderer handler BEFORE installing
   // the IPC tracing wrapper so log forwards don't themselves emit ipc/git
   // debug traces (which would triple log volume in dev/verbose).
+  // Before any handler: previews render sites in renderers of their own.
+  acceptIpcOnlyFrom(ipcMain, mainWindow.webContents);
   registerLogHandler(ipcMain);
   installIpcTracing(ipcMain);
   gateIpcHandlersOn(ipcMain, loginEnvReady);
   registerAllHandlers(mainWindow);
   registerBrowserHandlers(mainWindow);
+  // The renderer picks up the maximized state on mount (syncWindowMaximized);
+  // this resize event fires before it is listening.
+  if (initial.maximized) mainWindow.maximize();
 
   // Open links in external browser instead of inside Electron
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -197,9 +215,11 @@ function createWindow() {
         .catch((e: unknown) => console.warn('[main] Failed to open external URL:', e));
     }
   });
+  guardFrameNavigation(mainWindow.webContents);
 
-  // Inject CSS to make data-tauri-drag-region work in Electron
   mainWindow.webContents.on('did-finish-load', () => {
+    taskCpuLimit.notifyCurrentFailure();
+    // Inject CSS to make data-tauri-drag-region work in Electron.
     mainWindow?.webContents.insertCSS(`
       [data-tauri-drag-region] { -webkit-app-region: drag; }
       [data-tauri-drag-region] button,
@@ -208,6 +228,12 @@ function createWindow() {
       [data-tauri-drag-region] textarea { -webkit-app-region: no-drag; }
     `);
   });
+
+  // Without these a renderer crash or hang leaves no trace, so reports like
+  // "the app crashed" can't tell a freeze from an OOM or a GPU failure. The
+  // opt-in must be in place before the page loads.
+  optInToHangStacks(session.defaultSession, mainWindow.webContents.id);
+  watchWindowHealth(mainWindow);
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
@@ -245,7 +271,11 @@ if (shouldStartApp) {
     handleProtocolUrl(url, mainWindow);
   });
 
+  registerHtmlPageScheme();
   app.whenReady().then(async () => {
+    registerVizFrameProtocol();
+    registerHtmlPageProtocol();
+
     // Grant microphone and clipboard access (deny camera/video)
     session.defaultSession.setPermissionRequestHandler(
       (_webContents, permission, callback, details) => {
@@ -278,7 +308,15 @@ if (shouldStartApp) {
     // agent that misses its hooks. Failure falls back to PTY heuristics.
     await startAgentHookRuntime(() => mainWindow);
     setupApplicationMenu();
-    reportOrphanedWorktrees();
+    const savedState = loadAppState();
+    taskCpuLimit.onFailure = (status) => {
+      if (mainWindow && !mainWindow.isDestroyed())
+        mainWindow.webContents.send(IPC.TaskCpuLimitFailed, status);
+    };
+    await taskCpuLimit.restore(getUserDataDir());
+    // Before the window exists: the app runs git in task worktrees from then on.
+    loadSandboxedWorktrees(path.join(getUserDataDir(), 'sandboxed-worktrees.json'), savedState);
+    reportOrphanedWorktrees(savedState);
     createWindow();
     registerParallelCodeProtocol();
     // Linux/Windows cold start: the link is a launch argument.
@@ -308,6 +346,7 @@ app.on('before-quit', (event) => {
 // Runs only on a quit that got through the check above, so it cannot destroy
 // anything the user still had a chance to cancel.
 app.on('will-quit', () => {
+  taskCpuLimit.dispose();
   // Hand the lock over before the blocking teardown below, not at process exit.
   // electron-updater's AppImage path spawns the replacement *before* quitting
   // (`doInstall` → `spawnLog(destination)`, then `setImmediate(() =>
@@ -326,15 +365,25 @@ app.on('will-quit', () => {
   removeAllCanvasConfigs();
   // Detached process groups would outlive Electron otherwise.
   verificationRunner.cancelAll();
+  cancelAllConsults();
+  stopAllTaskScreens();
   stopAgentHookRuntime();
   stopAllPlanWatchers();
   stopAllDocumentWork();
+  stopVoice();
 });
 
 // "Keep them alive in the background" hides the window; without this the dock
 // icon is a dead end and the only way back is attempting to quit. `show()` alone
 // left a minimized or buried window where it was — see restoreWindow.
 app.on('activate', () => restoreWindow(mainWindow));
+
+// Covers the GPU process, whose crash blanks every WebGL terminal at once.
+app.on('child-process-gone', (_event, details) => {
+  // Helpers exit cleanly at quit; only failures are worth a warning.
+  if (details.reason === 'clean-exit') return;
+  logWarn('app', 'child process gone', { ...details });
+});
 
 app.on('window-all-closed', () => {
   app.quit();

@@ -2,11 +2,15 @@ import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../store/types';
 
-const { mockStage, mockNotify, mockPrChecks } = vi.hoisted(() => ({
-  mockStage: vi.fn(),
-  mockNotify: vi.fn(),
-  mockPrChecks: vi.fn(),
-}));
+const { mockStage, mockNotify, mockPrChecks, mockSpawnShell, mockFocusPanel, gitStatus } =
+  vi.hoisted(() => ({
+    mockStage: vi.fn(),
+    mockSpawnShell: vi.fn(),
+    mockFocusPanel: vi.fn(),
+    mockNotify: vi.fn(),
+    mockPrChecks: vi.fn(),
+    gitStatus: { byTask: {} as Record<string, unknown> },
+  }));
 
 const failingChecks = {
   overall: 'failure',
@@ -18,15 +22,25 @@ const failingChecks = {
 };
 
 vi.mock('../store/store', () => ({
-  store: { editorCommand: null },
+  store: {
+    editorCommand: null,
+    get taskGitStatus() {
+      return gitStatus.byTask;
+    },
+  },
   getProject: vi.fn(() => undefined),
   showNotification: mockNotify,
   getPrChecks: mockPrChecks,
   getBranchDivergence: vi.fn(() => null),
+  setActiveTask: vi.fn(),
+  setTaskFocusedPanel: mockFocusPanel,
+  shellPanelId: (i: number) => `shell:${i}`,
+  spawnShellForTask: mockSpawnShell,
 }));
 vi.mock('../store/github', () => ({ stageFailedChecksPrompt: mockStage }));
 
 import { TaskBranchInfoBar } from './TaskBranchInfoBar';
+import { extraPrWatchId, setTaskExtraPrs } from '../store/pr-checks-state';
 
 const task = {
   id: 'task-1',
@@ -47,6 +61,7 @@ afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
   vi.clearAllMocks();
+  gitStatus.byTask = {};
 });
 
 function findButton(text: string): HTMLButtonElement | undefined {
@@ -83,10 +98,36 @@ describe('TaskBranchInfoBar Fix CI', () => {
 
     await vi.waitFor(() => expect(mockNotify).toHaveBeenCalledWith('No failed checks found.'));
   });
+
+  it('names the nested repository when fixing an additional PR', () => {
+    const apiUrl = 'https://github.com/acme/api/pull/7';
+    setTaskExtraPrs('task-1', [{ url: apiUrl, repo: 'api' }]);
+    mockPrChecks.mockImplementation((id: string) =>
+      id === extraPrWatchId('task-1', apiUrl) ? failingChecks : undefined,
+    );
+    mockStage.mockResolvedValue(true);
+    try {
+      dispose = render(
+        () => <TaskBranchInfoBar task={task} onEditProject={vi.fn()} />,
+        document.body,
+      );
+      findButton('Fix CI')?.click();
+    } finally {
+      setTaskExtraPrs('task-1', []);
+    }
+
+    expect(mockStage).toHaveBeenCalledWith('task-1', { number: 7, url: apiUrl, repo: 'api' });
+  });
 });
 
 describe('TaskBranchInfoBar Merge', () => {
-  const greenChecks = { ...failingChecks, overall: 'success', failing: 0 };
+  const greenChecks = {
+    ...failingChecks,
+    overall: 'success',
+    failing: 0,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+  };
 
   function renderBar(checks: object, onFinish?: () => void): void {
     mockPrChecks.mockReturnValue(checks);
@@ -121,5 +162,87 @@ describe('TaskBranchInfoBar Merge', () => {
   it('hides Merge when the task cannot finish', () => {
     renderBar(greenChecks);
     expect(findButton('Merge')).toBeUndefined();
+  });
+});
+
+describe('TaskBranchInfoBar Source link', () => {
+  it('stays neutral instead of using the accent colour', () => {
+    mockPrChecks.mockReturnValue(null);
+    dispose = render(
+      () => (
+        <TaskBranchInfoBar
+          task={{ ...task, githubUrl: 'https://github.com/acme/app/issues/3' }}
+          onEditProject={vi.fn()}
+        />
+      ),
+      document.body,
+    );
+    const source = document.querySelector<HTMLButtonElement>('button.task-branch-source');
+    expect(source).not.toBeNull();
+    expect(source?.getAttribute('style')).not.toContain('--accent');
+  });
+});
+
+describe('TaskBranchInfoBar origin state', () => {
+  const status = {
+    has_committed_changes: true,
+    has_uncommitted_changes: false,
+    current_branch: 'task/fix-ci',
+    base_branch: 'main',
+  };
+  function originLabel(): HTMLElement | null {
+    mockPrChecks.mockReturnValue(null);
+    dispose = render(
+      () => <TaskBranchInfoBar task={task} onEditProject={vi.fn()} />,
+      document.body,
+    );
+    return document.querySelector<HTMLElement>('.task-branch-origin');
+  }
+
+  it('flags commits origin does not have yet', () => {
+    gitStatus.byTask[task.id] = {
+      ...status,
+      remote: 'differs',
+      remote_divergence: { ahead: 2, behind: 0 },
+    };
+    const label = originLabel();
+    expect(label?.textContent).toBe('↑2 unpushed');
+    expect(label?.getAttribute('style')).toContain('--warning');
+  });
+
+  it('confirms a pushed branch without a warning', () => {
+    gitStatus.byTask[task.id] = { ...status, remote: 'pushed' };
+    const label = originLabel();
+    expect(label?.textContent).toBe('✓ pushed');
+    expect(label?.getAttribute('style')).not.toContain('--warning');
+  });
+
+  it('shows nothing before the git status is read', () => {
+    expect(originLabel()).toBeNull();
+  });
+});
+
+describe('TaskBranchInfoBar terminal button', () => {
+  const terminalButton = () =>
+    document.querySelector<HTMLButtonElement>('button[aria-label="Open terminal"]');
+
+  it('opens a terminal while the task has no shell toolbar row', () => {
+    dispose = render(
+      () => <TaskBranchInfoBar task={task} onEditProject={vi.fn()} />,
+      document.body,
+    );
+    terminalButton()?.click();
+    expect(mockSpawnShell).toHaveBeenCalledWith('task-1');
+    expect(mockFocusPanel).toHaveBeenCalledWith('task-1', 'shell:0');
+  });
+
+  it('leaves the terminal to the shell toolbar once the task has a shell', () => {
+    dispose = render(
+      () => (
+        <TaskBranchInfoBar task={{ ...task, shellAgentIds: ['shell-1'] }} onEditProject={vi.fn()} />
+      ),
+      document.body,
+    );
+    expect(terminalButton()).toBeNull();
   });
 });

@@ -7,7 +7,9 @@ import { ReviewCommentsButton, ReviewSidebarPanel } from './ReviewSidebarPanel';
 import { ReviewCommentCard } from './ReviewCommentCard';
 import { InlineInput } from './InlineInput';
 import { AskCodeCard } from './AskCodeCard';
-import { CloseIcon } from './icons';
+import { PlanHandoffActions } from './PlanHandoffActions';
+import { ExternalLinkIcon } from './icons';
+import { DialogCloseButton } from './DialogCloseButton';
 import { createHighlightedMarkdown } from '../lib/marked-shiki';
 import { renderMermaidIn } from '../lib/mermaid';
 import {
@@ -22,6 +24,7 @@ import { openFileInEditor } from '../lib/shell';
 import { theme } from '../lib/theme';
 import { sf } from '../lib/fontScale';
 import type { ReviewAnnotation } from './review-types';
+import { prefersMotion } from '../lib/reducedMotion';
 
 interface PlanViewerDialogProps {
   open: boolean;
@@ -79,6 +82,7 @@ export function PlanViewerDialog(props: PlanViewerDialogProps) {
           planContent={props.planContent}
           planFileName={props.planFileName}
           worktreePath={props.worktreePath}
+          taskId={props.taskId}
           onClose={props.onClose}
           onTakeTour={props.onTakeTour}
         />
@@ -91,6 +95,8 @@ interface PlanViewerContentProps {
   planContent: string;
   planFileName: string;
   worktreePath?: string;
+  /** Offers the fresh-session handoff for this task's plan; omit to hide it. */
+  taskId?: string;
   onClose: () => void;
   onTakeTour?: () => void;
 }
@@ -151,7 +157,10 @@ function PlanViewerContent(props: PlanViewerContentProps) {
       const scrollRect = scrollRef.getBoundingClientRect();
       const slotRect = slot.getBoundingClientRect();
       const top = scrollRef.scrollTop + slotRect.top - scrollRect.top;
-      scrollRef.scrollTo({ top: Math.max(0, top - 100), behavior: 'smooth' });
+      scrollRef.scrollTo({
+        top: Math.max(0, top - 100),
+        behavior: prefersMotion() ? 'smooth' : 'instant',
+      });
     }
   });
 
@@ -312,6 +321,10 @@ function PlanViewerContent(props: PlanViewerContentProps) {
 
         <span style={{ flex: '1' }} />
 
+        <Show when={props.taskId}>
+          {(taskId) => <PlanHandoffActions taskId={taskId()} onHandedOff={props.onClose} />}
+        </Show>
+
         <Show when={props.onTakeTour}>
           <button
             class="plan-take-tour-btn"
@@ -334,6 +347,7 @@ function PlanViewerContent(props: PlanViewerContentProps) {
 
         <Show when={props.worktreePath}>
           <button
+            class="icon-btn"
             onClick={() => {
               if (props.worktreePath) openFileInEditor(props.worktreePath, props.planFileName);
             }}
@@ -349,28 +363,11 @@ function PlanViewerContent(props: PlanViewerContentProps) {
             }}
             title="Open in editor"
           >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M3.5 2a1.5 1.5 0 0 0-1.5 1.5v9A1.5 1.5 0 0 0 3.5 14h9a1.5 1.5 0 0 0 1.5-1.5v-3a.75.75 0 0 1 1.5 0v3A3 3 0 0 1 12.5 16h-9A3 3 0 0 1 0 12.5v-9A3 3 0 0 1 3.5 0h3a.75.75 0 0 1 0 1.5h-3ZM10 .75a.75.75 0 0 1 .75-.75h4.5a.75.75 0 0 1 .75.75v4.5a.75.75 0 0 1-1.5 0V2.56L8.53 8.53a.75.75 0 0 1-1.06-1.06L13.44 1.5H10.75A.75.75 0 0 1 10 .75Z" />
-            </svg>
+            <ExternalLinkIcon />
           </button>
         </Show>
 
-        <button
-          onClick={() => props.onClose()}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: theme.fgMuted,
-            cursor: 'pointer',
-            padding: '4px',
-            display: 'flex',
-            'align-items': 'center',
-            'border-radius': 'var(--radius-xs)',
-          }}
-          title="Close"
-        >
-          <CloseIcon />
-        </button>
+        <DialogCloseButton label="Close" onClick={() => props.onClose()} />
       </div>
 
       {/* Body */}

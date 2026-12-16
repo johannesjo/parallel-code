@@ -54,7 +54,10 @@ async function fixture(command = 'kimi', mode = 0o644, fallback = false) {
     git(child, 'add', '.kimi-code/mcp.json');
     git(child, 'commit', '-m', 'track preferred discovery config');
   }
-  const discovery = join(child, fallback ? '.mcp.json' : '.kimi-code/mcp.json');
+  const discovery = join(
+    child,
+    command === 'agy' ? '.agents/mcp_config.json' : fallback ? '.mcp.json' : '.kimi-code/mcp.json',
+  );
   const other = { command: 'user-owned-server' };
   mkdirSync(dirname(discovery), { recursive: true });
   writeFileSync(discovery, JSON.stringify({ mcpServers: { other } }));
@@ -92,6 +95,9 @@ async function fixture(command = 'kimi', mode = 0o644, fallback = false) {
   const service = new DelegationService({
     coordinator: async () => coordinator,
     currentCoordinator: () => coordinator,
+    createIndependent: vi.fn(),
+    importWorktree: vi.fn(),
+    confirmCrossProjectRead: vi.fn(),
     prepareParent: async () => undefined,
     sessions: () => [],
     changed: () => undefined,
@@ -154,6 +160,27 @@ afterEach(() => {
   vi.restoreAllMocks();
   for (const path of credentials.splice(0)) rmSync(path, { force: true });
   for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true });
+});
+
+describe('Antigravity children merged through Finish', () => {
+  it('refuses a committed workspace token without advancing the parent', async () => {
+    const f = await fixture('agy');
+    const target = git(f.root, 'rev-parse', 'HEAD');
+    f.commit('.agents/mcp_config.json', readFileSync(f.discovery, 'utf8'));
+    await expect(f.finish()).rejects.toThrow('Managed Antigravity MCP token was found');
+    expect(git(f.root, 'rev-parse', 'HEAD')).toBe(target);
+  });
+
+  it('restores user servers and permissions on a clean Finish', async () => {
+    const f = await fixture('agy', 0o640);
+    expect(statSync(f.discovery).mode & 0o777).toBe(0o600);
+    f.commit('safe.txt', 'safe');
+    await f.finish();
+    expect(statSync(f.discovery).mode & 0o777).toBe(0o640);
+    expect(JSON.parse(readFileSync(f.discovery, 'utf8'))).toEqual({
+      mcpServers: { other: f.other },
+    });
+  });
 });
 
 describe('Kimi children merged through Finish', () => {

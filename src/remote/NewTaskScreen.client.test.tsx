@@ -82,6 +82,23 @@ describe('creating a task from the phone', () => {
     });
     expect(localStorage.getItem('parallel-mobile:new-prompt')).toBeNull();
   });
+  it('starts on the desktop last-used project and shows its mark', async () => {
+    vi.mocked(fetchProjects).mockResolvedValue([
+      { id: 'p1', name: 'First project', color: '#f00' },
+      { id: 'p2', name: 'Second project', color: '#0f0', icon: 'bug', lastUsed: true },
+    ]);
+    mount();
+    await vi.waitFor(() => expect(host.querySelector('select')?.value).toBe('p2'));
+    expect(host.querySelector('.mobile-project-select .project-swatch-icon')).not.toBeNull();
+    expect(localStorage.getItem('parallel-mobile:project')).toBe('p2');
+  });
+  it('keeps the remembered project when the list comes back empty', async () => {
+    localStorage.setItem('parallel-mobile:project', 'p2');
+    vi.mocked(fetchProjects).mockResolvedValue([]);
+    mount();
+    await vi.waitFor(() => expect(host.textContent).toContain('No projects available'));
+    expect(localStorage.getItem('parallel-mobile:project')).toBe('p2');
+  });
   it('keeps the form draft through an authorization detour', async () => {
     vi.mocked(createTask).mockRejectedValue(new ApiError('Pair again', 403));
     const { onNeedsPairing } = mount();
@@ -131,5 +148,57 @@ describe('creating a task from the phone', () => {
     await Promise.resolve();
     expect(onCreated).not.toHaveBeenCalled();
     expect(localStorage.getItem('parallel-mobile:new-prompt')).toBe('A different task');
+  });
+
+  it('starts the task at the reasoning level chosen on the phone', async () => {
+    vi.mocked(fetchProjects).mockResolvedValue([
+      {
+        id: 'p1',
+        name: 'First project',
+        efforts: ['low', 'medium', 'high'],
+        configuredEffort: 'medium',
+      },
+    ]);
+    vi.mocked(createTask).mockResolvedValue('task-created');
+    mount();
+    const reasoning = await vi.waitFor(() => {
+      const select = host.querySelector<HTMLSelectElement>('select[name="effort"]');
+      if (!select) throw new Error('Missing reasoning select');
+      return select;
+    });
+    expect([...reasoning.options].map((o) => o.textContent)).toEqual([
+      'Default (medium)',
+      'Low',
+      'Medium',
+      'High',
+    ]);
+    reasoning.value = 'high';
+    reasoning.dispatchEvent(new Event('change', { bubbles: true }));
+    type('textarea', 'Refactor the parser');
+    submit();
+    await vi.waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith({
+        projectId: 'p1',
+        name: 'Refactor the parser',
+        prompt: 'Refactor the parser',
+        effort: 'high',
+      }),
+    );
+  });
+  it('drops a remembered level the agent no longer takes and hides the choice without levels', async () => {
+    localStorage.setItem('parallel-mobile:new-effort', 'max');
+    vi.mocked(createTask).mockResolvedValue('task-created');
+    mount();
+    await vi.waitFor(() => expect(host.querySelector('select')?.value).toBe('p1'));
+    expect(host.querySelector('select[name="effort"]')).toBeNull();
+    type('textarea', 'Fix it');
+    submit();
+    await vi.waitFor(() =>
+      expect(createTask).toHaveBeenCalledWith({
+        projectId: 'p1',
+        name: 'Fix it',
+        prompt: 'Fix it',
+      }),
+    );
   });
 });

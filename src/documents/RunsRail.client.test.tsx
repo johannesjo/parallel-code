@@ -5,12 +5,14 @@ import { RunsRail } from './RunsRail';
 import { closeDocumentCompare, openDocumentCompare, rejectDocumentRun } from './store';
 import { openCandidateOutput } from './workspace-ui';
 
-const { state } = vi.hoisted(() => ({
+const { state, displayedReviewRunId } = vi.hoisted(() => ({
+  displayedReviewRunId: vi.fn<() => string | null>(() => null),
   state: { runs: {} as Record<string, DocumentRunRecord>, runOrder: ['run-1'], logs: {} },
 }));
 vi.mock('./store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./store')>()),
   documentStore: state,
+  displayedReviewRunId,
   openDocumentCompare: vi.fn(),
   rejectDocumentRun: vi.fn(async () => {}),
 }));
@@ -21,6 +23,7 @@ afterEach(() => {
   dispose?.();
   document.body.replaceChildren();
   vi.clearAllMocks();
+  displayedReviewRunId.mockReturnValue(null);
 });
 
 function mount(status: DocumentRunRecord['status'] = 'finished', hasProposal = true) {
@@ -64,6 +67,16 @@ it('opens the clicked completed proposal and keeps output as a separate action',
   host.querySelector<HTMLButtonElement>('[aria-label="View output for proposal B"]')?.click();
   expect(openCandidateOutput).toHaveBeenCalledWith({ runId: 'run-1', candidateId: 'c2' });
   expect(openDocumentCompare).toHaveBeenCalledTimes(1);
+});
+
+it('keeps output available without offering another decision on the run being reviewed', () => {
+  displayedReviewRunId.mockReturnValue('run-1');
+  const host = mount();
+  expect(host.querySelector('[aria-label="Review proposal B"]')).toBeNull();
+  expect(host.textContent).not.toContain('Review');
+  expect(host.textContent).not.toContain('Reject all');
+  host.querySelector<HTMLButtonElement>('[aria-label="View output for proposal B"]')?.click();
+  expect(openCandidateOutput).toHaveBeenCalledWith({ runId: 'run-1', candidateId: 'c2' });
 });
 
 it.each(['running', 'accepted', 'rejected'] as const)('opens output for a %s run', (status) => {

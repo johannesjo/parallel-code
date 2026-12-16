@@ -1,5 +1,11 @@
 import headless from '@xterm/headless';
 import serializeAddon from '@xterm/addon-serialize';
+import {
+  PROGRAM_STATUS_OSC,
+  PROGRAM_STATUS_QUERY_REPLY,
+  parseProgramStatus,
+  type ProgramStatusReport,
+} from '../agent-hooks/program-status.js';
 
 const { Terminal } = headless;
 const { SerializeAddon } = serializeAddon;
@@ -33,13 +39,23 @@ export interface TerminalQueryResponder {
    * are stale and get no answer.
    */
   feedDisplayOnly(data: string): void;
-  /** Current visible screen and input mode; null until queued output has been parsed. */
-  snapshot(): { text: string; bracketedPaste: boolean } | null;
+  /**
+   * Current visible screen, input mode and whether a full-screen TUI holds the
+   * alternate screen; null until queued output has been parsed, unless
+   * `parsedSoFar` asks for the screen as parsed so far.
+   */
+  snapshot(options?: {
+    parsedSoFar?: boolean;
+  }): { text: string; bracketedPaste: boolean; alternateScreen: boolean } | null;
+  /** Inspect the screen after output already received, before any later redraw. */
+  readScreenAfterOutput(inspect: (screen: string) => void): void;
   /**
    * The screen and history as ANSI text that redraws them, once everything fed
    * so far is parsed. Null once disposed.
    */
   serialize(): Promise<string | null>;
+  /** A submitted command can stay silent on a fresh line or in a full-screen program. */
+  hasCommandScreen(): boolean;
   resize(cols: number, rows: number): void;
   /** Change how many lines are kept above the viewport; lowering it drops the oldest. */
   setScrollback(lines: number): void;
@@ -64,6 +80,9 @@ export function createTerminalQueryResponder(opts: {
   rows: number;
   reply: (data: string) => void;
   scrollback?: number;
+  /** Takes the program's OSC 7501 status reports; without it they are ignored
+   *  and the feature query goes unanswered, so programs see no support. */
+  programStatus?: (report: ProgramStatusReport) => void;
 }): TerminalQueryResponder {
   const term = new Terminal({
     cols: Math.max(1, opts.cols),
@@ -93,8 +112,21 @@ export function createTerminalQueryResponder(opts: {
   );
   term.parser.registerEscHandler({ final: 'c' }, () => {
     sgrReports = false;
+    // A full reset (RIS) removes every status record, as the spec requires.
+    if (muted === 0) opts.programStatus?.({ state: 'clear', id: '' });
     return false;
   });
+  const { programStatus } = opts;
+  if (programStatus) {
+    // Replayed scrollback is display only: its reports are stale and get no answer.
+    term.parser.registerOscHandler(PROGRAM_STATUS_OSC, (data) => {
+      if (disposed || muted > 0) return true;
+      const report = parseProgramStatus(data);
+      if (report === 'query') opts.reply(PROGRAM_STATUS_QUERY_REPLY);
+      else if (report) programStatus(report);
+      return true;
+    });
+  }
 
   term.onData((data) => {
     if (disposed || muted > 0 || !CURSOR_POSITION_REPORT.test(data)) return;
@@ -119,20 +151,43 @@ export function createTerminalQueryResponder(opts: {
         pendingWrites--;
       });
     },
-    snapshot() {
-      if (disposed || pendingWrites > 0) return null;
+    snapshot(options) {
+      if (disposed || (pendingWrites > 0 && !options?.parsedSoFar)) return null;
       const buffer = term.buffer.active;
       const lines: string[] = [];
       for (let row = 0; row < term.rows; row++) {
         lines.push(buffer.getLine(buffer.viewportY + row)?.translateToString(true) ?? '');
       }
-      return { text: lines.join('\n'), bracketedPaste: term.modes.bracketedPasteMode };
+      return {
+        text: lines.join('\n'),
+        bracketedPaste: term.modes.bracketedPasteMode,
+        alternateScreen: buffer.type === 'alternate',
+      };
+    },
+    readScreenAfterOutput(inspect) {
+      if (disposed) return;
+      const read = () => {
+        const screen = this.snapshot({ parsedSoFar: true });
+        if (screen) inspect(screen.text);
+      };
+      if (pendingWrites === 0) read();
+      else term.write(new Uint8Array(0), read);
+    },
+    hasCommandScreen() {
+      const buffer = term.buffer.active;
+      return (
+        buffer.type === 'alternate' ||
+        (buffer.cursorX === 0 &&
+          buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true) === '')
+      );
     },
     serialize() {
       if (disposed) return Promise.resolve(null);
       // Writes are parsed in order, so this callback runs after all earlier feeds.
+      // Empty bytes, not '': resize flushes queued writes and stops at an empty
+      // string, dropping its callback and every write queued after it.
       return new Promise((resolve) => {
-        term.write('', () => resolve(disposed ? null : serializer.serialize()));
+        term.write(new Uint8Array(0), () => resolve(disposed ? null : serializer.serialize()));
       });
     },
     resize(cols, rows) {

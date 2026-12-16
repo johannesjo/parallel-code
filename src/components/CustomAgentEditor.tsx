@@ -1,40 +1,52 @@
 import { For, Show, createSignal } from 'solid-js';
-import { store, addCustomAgent, removeCustomAgent } from '../store/store';
+import {
+  store,
+  addCustomAgent,
+  updateCustomAgent,
+  removeCustomAgent,
+  type CustomAgentFields,
+} from '../store/store';
 import { theme } from '../lib/theme';
 import type { AgentDef } from '../ipc/types';
 import { PlusIcon } from './icons';
+import { customAgentId, splitAgentArgs } from '../lib/custom-agents';
 
-export function CustomAgentEditor() {
-  const [showForm, setShowForm] = createSignal(false);
-  const [name, setName] = createSignal('');
-  const [command, setCommand] = createSignal('');
-  const [resumeArgs, setResumeArgs] = createSignal('');
-  const [skipArgs, setSkipArgs] = createSignal('');
+const compactButtonStyle = {
+  padding: '6px 14px',
+  background: 'var(--bg-input)',
+  border: '1px solid var(--border)',
+  'border-radius': 'var(--radius-sm)',
+  color: 'var(--fg-muted)',
+  cursor: 'pointer',
+  'font-size': '13px',
+};
 
-  function handleAdd() {
-    const n = name().trim();
-    const cmd = command().trim();
-    if (!n || !cmd) return;
+function AgentForm(props: {
+  initial?: AgentDef;
+  submitLabel: string;
+  onSubmit: (fields: CustomAgentFields) => void;
+  onCancel: () => void;
+}) {
+  // A one-time prefill: the form edits its own copy until it is saved.
+  const [name, setName] = createSignal(props.initial?.name ?? '');
+  const [command, setCommand] = createSignal(props.initial?.command ?? '');
+  const [args, setArgs] = createSignal(props.initial?.args?.join(' ') ?? '');
+  const [resumeArgs, setResumeArgs] = createSignal(props.initial?.resume_args?.join(' ') ?? '');
+  const [skipArgs, setSkipArgs] = createSignal(
+    props.initial?.skip_permissions_args?.join(' ') ?? '',
+  );
 
-    const id = n
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
-    const agent: AgentDef = {
-      id: `custom-${id}`,
-      name: n,
-      command: cmd,
-      args: [],
-      resume_args: resumeArgs().trim() ? resumeArgs().trim().split(/\s+/) : [],
-      skip_permissions_args: skipArgs().trim() ? skipArgs().trim().split(/\s+/) : [],
-      description: `Custom agent: ${n}`,
-    };
-    addCustomAgent(agent);
-    setName('');
-    setCommand('');
-    setResumeArgs('');
-    setSkipArgs('');
-    setShowForm(false);
+  const canSubmit = () => name().trim().length > 0 && command().trim().length > 0;
+
+  function submit() {
+    if (!canSubmit()) return;
+    props.onSubmit({
+      name: name().trim(),
+      command: command().trim(),
+      args: splitAgentArgs(args()),
+      resume_args: splitAgentArgs(resumeArgs()),
+      skip_permissions_args: splitAgentArgs(skipArgs()),
+    });
   }
 
   const inputStyle = () => ({
@@ -48,147 +60,227 @@ export function CustomAgentEditor() {
     'box-sizing': 'border-box' as const,
   });
 
+  const labelStyle = () => ({
+    display: 'flex',
+    'flex-direction': 'column' as const,
+    gap: '4px',
+    color: theme.fgMuted,
+    'font-size': '12px',
+  });
+
+  const field = (
+    label: string,
+    placeholder: string,
+    value: () => string,
+    setValue: (value: string) => void,
+  ) => (
+    <label style={labelStyle()}>
+      {label}
+      <input
+        type="text"
+        placeholder={placeholder}
+        value={value()}
+        onInput={(e) => setValue(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.isComposing) submit();
+        }}
+        style={inputStyle()}
+      />
+    </label>
+  );
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        'flex-direction': 'column',
+        gap: '8px',
+        padding: '12px',
+        'border-radius': 'var(--radius-md)',
+        background: theme.bgInput,
+        border: `1px solid ${theme.border}`,
+      }}
+    >
+      {field('Name', 'e.g. Kimi', name, setName)}
+      {field('Command', 'e.g. kimi or /usr/local/bin/kimi', command, setCommand)}
+      {field('Launch args', 'optional, space-separated, e.g. --model k2', args, setArgs)}
+      {field(
+        'Resume args',
+        'optional, used instead of launch args to continue a session',
+        resumeArgs,
+        setResumeArgs,
+      )}
+      {field(
+        'Skip permissions args',
+        'optional, added when a task skips permissions',
+        skipArgs,
+        setSkipArgs,
+      )}
+      <span style={{ 'font-size': '12px', color: theme.fgSubtle }}>
+        Arguments are split on spaces; quotes are not supported.
+        <Show when={props.initial}> Changes apply the next time an agent starts or restarts.</Show>
+      </span>
+      <div style={{ display: 'flex', gap: '8px', 'justify-content': 'flex-end' }}>
+        <button
+          type="button"
+          class="btn-secondary"
+          onClick={() => props.onCancel()}
+          style={compactButtonStyle}
+        >
+          Cancel
+        </button>
+        <button
+          class="btn-primary btn-with-icon"
+          type="button"
+          disabled={!canSubmit()}
+          title={canSubmit() ? undefined : 'Enter a name and a command'}
+          onClick={submit}
+          style={{
+            ...compactButtonStyle,
+            cursor: canSubmit() ? 'pointer' : 'not-allowed',
+            opacity: canSubmit() ? '1' : '0.5',
+          }}
+        >
+          <Show when={!props.initial}>
+            <PlusIcon size={14} />
+          </Show>
+          {props.submitLabel}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function CustomAgentEditor() {
+  const [adding, setAdding] = createSignal(false);
+  const [editingId, setEditingId] = createSignal<string | null>(null);
+
+  function startAdding() {
+    setEditingId(null);
+    setAdding(true);
+  }
+
+  function startEditing(id: string) {
+    setAdding(false);
+    setEditingId(id);
+  }
+
+  function add(fields: CustomAgentFields) {
+    const id = customAgentId(
+      fields.name,
+      store.customAgents.map((a) => a.id),
+    );
+    addCustomAgent({ ...fields, id, description: `Custom agent: ${fields.name}` });
+    setAdding(false);
+  }
+
+  const rowButtonStyle = {
+    background: 'transparent',
+    border: 'none',
+    color: theme.fgMuted,
+    cursor: 'pointer',
+    padding: '0 4px',
+  };
+
   return (
     <div style={{ display: 'flex', 'flex-direction': 'column', gap: '8px' }}>
       <For each={store.customAgents}>
         {(agent) => (
-          <div
-            style={{
-              display: 'flex',
-              'align-items': 'center',
-              'justify-content': 'space-between',
-              padding: '8px 12px',
-              'border-radius': 'var(--radius-md)',
-              background: theme.bgInput,
-              border: `1px solid ${theme.border}`,
-            }}
-          >
-            <div style={{ display: 'flex', 'flex-direction': 'column', gap: '2px' }}>
-              <span style={{ 'font-size': '14px', color: theme.fg }}>{agent.name}</span>
-              <span
+          <Show
+            when={editingId() === agent.id}
+            fallback={
+              <div
                 style={{
-                  'font-size': '12px',
-                  color: theme.fgSubtle,
-                  'font-family': "'JetBrains Mono', monospace",
+                  display: 'flex',
+                  'align-items': 'center',
+                  'justify-content': 'space-between',
+                  gap: '8px',
+                  padding: '8px 12px',
+                  'border-radius': 'var(--radius-md)',
+                  background: theme.bgInput,
+                  border: `1px solid ${theme.border}`,
                 }}
               >
-                {agent.command}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => removeCustomAgent(agent.id)}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: theme.fgMuted,
-                cursor: 'pointer',
-                'font-size': '17px',
-                padding: '0 4px',
+                <div
+                  style={{
+                    display: 'flex',
+                    'flex-direction': 'column',
+                    gap: '2px',
+                    'min-width': 0,
+                  }}
+                >
+                  <span style={{ 'font-size': '14px', color: theme.fg }}>{agent.name}</span>
+                  <span
+                    style={{
+                      'font-size': '12px',
+                      color: theme.fgSubtle,
+                      'font-family': "'JetBrains Mono', monospace",
+                      overflow: 'hidden',
+                      'text-overflow': 'ellipsis',
+                      'white-space': 'nowrap',
+                    }}
+                  >
+                    {[agent.command, ...(agent.args ?? [])].join(' ')}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', 'align-items': 'center', 'flex-shrink': 0 }}>
+                  <button
+                    type="button"
+                    onClick={() => startEditing(agent.id)}
+                    aria-label={`Edit ${agent.name}`}
+                    style={{ ...rowButtonStyle, 'font-size': '13px' }}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeCustomAgent(agent.id)}
+                    aria-label={`Remove ${agent.name}`}
+                    title="Remove"
+                    style={{ ...rowButtonStyle, 'font-size': '17px' }}
+                  >
+                    &times;
+                  </button>
+                </div>
+              </div>
+            }
+          >
+            <AgentForm
+              initial={agent}
+              submitLabel="Save"
+              onSubmit={(fields) => {
+                updateCustomAgent(agent.id, fields);
+                setEditingId(null);
               }}
-            >
-              &times;
-            </button>
-          </div>
+              onCancel={() => setEditingId(null)}
+            />
+          </Show>
         )}
       </For>
 
-      <Show when={!showForm()}>
-        <button
-          class="btn-with-icon"
-          type="button"
-          onClick={() => setShowForm(true)}
-          style={{
-            padding: '8px 12px',
-            background: 'transparent',
-            border: `1px dashed ${theme.border}`,
-            'border-radius': 'var(--radius-md)',
-            color: theme.fgMuted,
-            cursor: 'pointer',
-            'font-size': '13px',
-          }}
-        >
-          <PlusIcon size={14} />
-          Add custom agent
-        </button>
-      </Show>
-
-      <Show when={showForm()}>
-        <div
-          style={{
-            display: 'flex',
-            'flex-direction': 'column',
-            gap: '8px',
-            padding: '12px',
-            'border-radius': 'var(--radius-md)',
-            background: theme.bgInput,
-            border: `1px solid ${theme.border}`,
-          }}
-        >
-          <input
-            type="text"
-            placeholder="Name (e.g. OpenCode)"
-            value={name()}
-            onInput={(e) => setName(e.currentTarget.value)}
-            style={inputStyle()}
-          />
-          <input
-            type="text"
-            placeholder="Command (e.g. opencode)"
-            value={command()}
-            onInput={(e) => setCommand(e.currentTarget.value)}
-            style={inputStyle()}
-          />
-          <input
-            type="text"
-            placeholder="Resume args (optional, space-separated)"
-            value={resumeArgs()}
-            onInput={(e) => setResumeArgs(e.currentTarget.value)}
-            style={inputStyle()}
-          />
-          <input
-            type="text"
-            placeholder="Skip permissions args (optional, space-separated)"
-            value={skipArgs()}
-            onInput={(e) => setSkipArgs(e.currentTarget.value)}
-            style={inputStyle()}
-          />
-          <div style={{ display: 'flex', gap: '8px', 'justify-content': 'flex-end' }}>
-            <button
-              type="button"
-              onClick={() => setShowForm(false)}
-              style={{
-                padding: '6px 14px',
-                background: 'transparent',
-                border: `1px solid ${theme.border}`,
-                'border-radius': 'var(--radius-sm)',
-                color: theme.fgMuted,
-                cursor: 'pointer',
-                'font-size': '13px',
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              class="btn-with-icon"
-              type="button"
-              onClick={handleAdd}
-              style={{
-                padding: '6px 14px',
-                background: theme.accent,
-                border: 'none',
-                'border-radius': 'var(--radius-sm)',
-                color: theme.accentText,
-                cursor: 'pointer',
-                'font-size': '13px',
-                opacity: name().trim() && command().trim() ? 1 : 0.5,
-              }}
-            >
-              <PlusIcon size={14} />
-              Add Agent
-            </button>
-          </div>
-        </div>
+      <Show
+        when={adding()}
+        fallback={
+          <button
+            class="btn-with-icon"
+            type="button"
+            onClick={startAdding}
+            style={{
+              padding: '8px 12px',
+              background: 'transparent',
+              border: `1px dashed ${theme.border}`,
+              'border-radius': 'var(--radius-md)',
+              color: theme.fgMuted,
+              cursor: 'pointer',
+              'font-size': '13px',
+            }}
+          >
+            <PlusIcon size={14} />
+            Add custom agent
+          </button>
+        }
+      >
+        <AgentForm submitLabel="Add Agent" onSubmit={add} onCancel={() => setAdding(false)} />
       </Show>
     </div>
   );

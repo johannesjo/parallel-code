@@ -1,17 +1,19 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reconcile } from 'solid-js/store';
 import { render } from 'solid-js/web';
-import { TaskTitleBar } from '../components/TaskTitleBar';
+import { TaskActions } from '../components/TaskActions';
+import { TaskRoutineBadges } from '../components/TaskHeaderBadges';
 import { store, setStore } from './core';
 import { AGENT_HOOK_STALE_MS, applyAgentHookEvent, getAgentHookStatus } from './agentHookStatus';
 import { clearAgentActivity, getTaskAttentionState, markAgentBusy } from './taskStatus';
 import { invoke } from '../lib/ipc';
 import { info } from '../lib/log';
 import { IPC } from '../../electron/ipc/channels';
-import { collapseTask, uncollapseTask } from './tasks';
+import { collapseTask, forgetTask, uncollapseTask } from './tasks';
 import { setActiveTask } from './navigation';
 import { removePrChecks, setPrChecks, type PrChecksState } from './pr-checks-state';
 import { computeAttentionEntries } from './sidebar-attention';
+import { computeVisibleTaskOrder } from './sidebar-order';
 import {
   bringTaskToFront,
   getTaskSnoozedUntil,
@@ -23,7 +25,7 @@ import {
   snoozeTaskUntilCi,
   startBackgroundTaskWatcher,
 } from './background-tasks';
-import type { Task } from './types';
+import type { Project, Task } from './types';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
 vi.mock('../lib/log', async (original) => ({
@@ -117,6 +119,19 @@ it('hands selection to the neighbor, not the first task', () => {
   setActiveTask('three');
   sendTaskToBack('three');
   expect(store.activeTaskId).toBe('two');
+});
+
+it('closes the task beside the Visualizations view when that task goes to the back', () => {
+  setStore({ showVisualizations: true, vizSidePanel: true });
+  try {
+    sendTaskToBack('three');
+    expect(store.vizSidePanel).toBe(true);
+    sendTaskToBack('one');
+    expect(store.activeTaskId).toBe('two');
+    expect(store.vizSidePanel).toBe(false);
+  } finally {
+    setStore({ showVisualizations: false, vizSidePanel: false });
+  }
 });
 
 it.each([
@@ -257,17 +272,27 @@ it('returns for a new turn after an idle re-report', () => {
   expect(isTaskBackgrounded('one')).toBe(false);
 });
 
-it.each([
-  ['waiting', 'PermissionRequest'],
-  ['working', 'UserPromptSubmit'],
-] as const)('stays in the back when a %s hook claim goes stale', (state, event) => {
-  hook(state, event);
+it('stays in the back when a working hook claim goes stale', () => {
+  hook('working', 'UserPromptSubmit');
   sendTaskToBack('one');
   vi.advanceTimersByTime(AGENT_HOOK_STALE_MS);
   expect(getAgentHookStatus('one-agent')).toBeNull();
   expect(isTaskBackgrounded('one')).toBe(true);
 
   // Expiry re-baselines the task; later activity still wakes it.
+  hook('waiting', 'PermissionRequest');
+  expect(isTaskBackgrounded('one')).toBe(false);
+});
+
+it('stays in the back while a sent-back wait goes unanswered', () => {
+  hook('waiting', 'PermissionRequest');
+  sendTaskToBack('one');
+  vi.advanceTimersByTime(AGENT_HOOK_STALE_MS * 2);
+  expect(getAgentHookStatus('one-agent')?.state).toBe('waiting');
+  expect(isTaskBackgrounded('one')).toBe(true);
+
+  // A new ask still wakes it.
+  vi.advanceTimersByTime(1_000);
   hook('waiting', 'PermissionRequest');
   expect(isTaskBackgrounded('one')).toBe(false);
 });
@@ -344,15 +369,16 @@ it('offers the action and a manual return in the task header', () => {
   document.body.append(container);
   const dispose = render(
     () => (
-      <TaskTitleBar
-        task={store.tasks.one}
-        isActive={store.activeTaskId === 'one'}
-        onClose={() => undefined}
-        onFinish={() => undefined}
-        pushing={false}
-        pushSuccess={false}
-        onTitleEditRef={() => undefined}
-      />
+      <>
+        <TaskActions
+          task={store.tasks.one}
+          onFinish={() => undefined}
+          onCreatePr={() => undefined}
+          pushing={false}
+          pushSuccess={false}
+        />
+        <TaskRoutineBadges task={store.tasks.one} />
+      </>
     ),
     container,
   );
@@ -365,7 +391,7 @@ it('offers the action and a manual return in the task header', () => {
     expect(send).toBeDefined();
     send?.click();
     expect(isTaskBackgrounded('one')).toBe(true);
-    expect(container.textContent).toContain('Background');
+    expect(container.textContent).toContain('Snoozed until new activity');
     doLater?.click();
     const restore = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
       (item) => item.textContent === 'Restore to front',
@@ -373,7 +399,7 @@ it('offers the action and a manual return in the task header', () => {
     expect(restore).toBeDefined();
     restore?.click();
     expect(isTaskBackgrounded('one')).toBe(false);
-    expect(container.textContent).not.toContain('Background');
+    expect(container.textContent).not.toContain('Snoozed until new activity');
   } finally {
     dispose();
     container.remove();
@@ -409,6 +435,53 @@ it('keeps the selected project when sending its active task to the back', () => 
   expect(store.taskProjectFilter).toBe('project');
 });
 
+it('parks a snoozed task at the end of its own project group', () => {
+  setStore('projects', [
+    { id: 'project', name: 'Project', path: '/project', color: '#abc' },
+    { id: 'other', name: 'Other', path: '/other', color: '#def' },
+  ]);
+  setStore('tasks', 'one', 'projectId', 'project');
+  setStore('tasks', 'two', 'projectId', 'other');
+  setStore('tasks', 'three', 'projectId', 'project');
+  setStore('taskOrder', ['one', 'two', 'three']);
+
+  sendTaskToBack('one');
+  // Last of its own group on screen, ahead of the other project's tiles.
+  expect(computeVisibleTaskOrder()).toEqual(['three', 'one', 'two']);
+  bringTaskToFront('one');
+  // Front of its own group in the visual order: [one, three] before [two].
+  expect(computeVisibleTaskOrder()).toEqual(['one', 'three', 'two']);
+});
+
+function splitAcrossProjects() {
+  setStore('projects', [
+    { id: 'project', name: 'Project', path: '/project', color: '#abc' },
+    { id: 'other', name: 'Other', path: '/other', color: '#def' },
+  ]);
+  setStore('tasks', 'two', 'projectId', 'other');
+  // Raw order [one, two, three] shows as [one, three, two].
+  setActiveTask('three');
+}
+
+it('hands selection to the visual neighbor when sending a task to the back', () => {
+  splitAcrossProjects();
+  sendTaskToBack('three');
+  expect(store.activeTaskId).toBe('one');
+});
+
+it('hands selection to the visual neighbor when minimizing a task', async () => {
+  splitAcrossProjects();
+  await collapseTask('three');
+  expect(store.activeTaskId).toBe('one');
+});
+
+it('hands selection to the visual neighbor when removing a task', () => {
+  splitAcrossProjects();
+  forgetTask('three', ['three-agent']);
+  expect(store.activeTaskId).toBe('one');
+  setStore('tasks', 'three', task('three')); // afterEach expects all three
+});
+
 it('keeps timed snooze through new activity and restores at its deadline without taking focus', () => {
   const now = Date.now();
   sendTaskToBack('one', 2);
@@ -436,6 +509,17 @@ it('replaces a snooze deadline and supports early manual restore', () => {
   vi.advanceTimersByTime(2 * 3_600_000);
   expect(isTaskBackgrounded('one')).toBe(true);
   expect(getTaskSnoozedUntil('one')).toBeUndefined();
+});
+
+it('keeps snoozed tasks behind tasks added while they wait', () => {
+  sendTaskToBack('one', 1);
+  setStore('tasks', 'four', task('four'));
+  // createTask, uncollapseTask and spawned subtasks all append to the order.
+  setStore('taskOrder', [...store.taskOrder, 'four']);
+  expect(store.taskOrder).toEqual(['two', 'three', 'four', 'one']);
+  expect(isTaskBackgrounded('one')).toBe(true);
+  setStore('taskOrder', (order) => order.filter((id) => id !== 'four'));
+  setStore('tasks', 'four', undefined as unknown as Task);
 });
 
 it('ends timed snooze when the task is selected', () => {
@@ -561,6 +645,43 @@ it('stops agents for an unchecked snooze and resumes the saved session without t
   expect(store.activeTaskId).toBe(selectedTask);
   expect(store.activeAgentId).toBe(selectedAgent);
   expect(store.taskProjectFilter).toBe('other');
+});
+
+describe('with suspend and resume scripts', () => {
+  let previousProjects: Project[];
+  const lifecycleKinds = () =>
+    vi
+      .mocked(invoke)
+      .mock.calls.filter(([c]) => c === IPC.RunWorktreeLifecycleScript)
+      .map(([, args]) => (args as { kind: string }).kind);
+  beforeEach(() => {
+    previousProjects = [...store.projects];
+    setStore('projects', [
+      {
+        id: 'project',
+        name: 'Repo',
+        path: '/repo',
+        color: '',
+        worktreeSuspendScript: 'docker compose stop',
+        worktreeResumeScript: 'docker compose start',
+      } as Project,
+    ]);
+  });
+  afterEach(() => setStore('projects', previousProjects));
+
+  it('suspends a task snoozed with its agents stopped and resumes it when it returns', async () => {
+    await snoozeTask('one', 1, false);
+    expect(lifecycleKinds()).toEqual(['suspend']);
+    vi.advanceTimersByTime(3_600_000);
+    expect(store.tasks.one.collapsed).toBe(false);
+    expect(lifecycleKinds()).toEqual(['suspend', 'resume']);
+  });
+
+  it('runs neither when the snoozed task keeps its agents running', async () => {
+    await snoozeTask('one', 1, true);
+    vi.advanceTimersByTime(3_600_000);
+    expect(lifecycleKinds()).toEqual([]);
+  });
 });
 
 it('allows early manual restoration of a stopped snooze and cancels its timer', async () => {
@@ -695,6 +816,17 @@ it('logs who activates a CI-snoozed task', () => {
   );
 });
 
+it('logs who activates a timed-snoozed task', () => {
+  sendTaskToBack('one', 1);
+  vi.mocked(info).mockClear();
+  setActiveTask('one');
+  expect(info).toHaveBeenCalledWith(
+    'background-tasks',
+    'activating snoozed task',
+    expect.objectContaining({ taskId: 'one', stack: expect.stringContaining('setActiveTask') }),
+  );
+});
+
 it('switches a backgrounded coordinator group to its own PR from a child', () => {
   setStore('tasks', 'three', 'coordinatedBy', 'one');
   setPrChecks('one', { ...prChecks });
@@ -712,15 +844,16 @@ it('offers the CI snooze in the Later menu and shows it in the header', () => {
   document.body.append(container);
   const dispose = render(
     () => (
-      <TaskTitleBar
-        task={store.tasks.one}
-        isActive={store.activeTaskId === 'one'}
-        onClose={() => undefined}
-        onFinish={() => undefined}
-        pushing={false}
-        pushSuccess={false}
-        onTitleEditRef={() => undefined}
-      />
+      <>
+        <TaskActions
+          task={store.tasks.one}
+          onFinish={() => undefined}
+          onCreatePr={() => undefined}
+          pushing={false}
+          pushSuccess={false}
+        />
+        <TaskRoutineBadges task={store.tasks.one} />
+      </>
     ),
     container,
   );

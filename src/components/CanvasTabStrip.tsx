@@ -4,9 +4,19 @@ import { sf } from '../lib/fontScale';
 import { canvasTabKey } from '../lib/canvas-tabs';
 import type { CanvasTab, CanvasTabKind } from '../store/types';
 import { IconButton } from './IconButton';
-import { CloseIcon, ExpandIcon, ExternalLinkIcon, PlusIcon, ScreenNormalIcon } from './icons';
+import {
+  CloseIcon,
+  DocumentIcon,
+  ExpandIcon,
+  ExternalLinkIcon,
+  PlusIcon,
+  ScreenNormalIcon,
+} from './icons';
 import { UnderstandButton, tourButtonStyle } from './understanding/UnderstandButton';
 import type { UnderstandingTourController } from '../lib/create-understanding-tour';
+import { isTourFilePath } from '../lib/tour-file';
+import { isEditableDocumentPath } from '../lib/document-path';
+import { PopupMenu } from './PopupMenu';
 
 interface CanvasTabStripProps {
   tabs: CanvasTab[];
@@ -23,6 +33,8 @@ interface CanvasTabStripProps {
   onExitFullscreen: () => void;
   /** Hands the open document to whatever the system opens Markdown with. */
   onOpenInDefaultEditor: (path: string) => void;
+  /** Present: the open document gets a button that opens it in the document workspace. */
+  onEditAsDocument?: (path: string) => void;
   /** Both present: the open document gets a Take Tour button. */
   understanding?: UnderstandingTourController;
   onTakeTour?: (path: string) => void;
@@ -53,10 +65,16 @@ const tabLabel = (tab: CanvasTab): string => {
  *  more, and a cross that closes the whole column. */
 export function CanvasTabStrip(props: CanvasTabStripProps) {
   const [menuOpen, setMenuOpen] = createSignal(false);
+  let addButtonRef: HTMLButtonElement | undefined;
   /** The file behind the open tab, when the open tab is a document. */
   const activePath = (): string | undefined => {
     const tab = props.tabs.find((candidate) => canvasTabKey(candidate) === props.active);
     return tab?.kind === 'markdown' ? tab.path : undefined;
+  };
+  /** Tours render from their file but are not prose to edit; other markdown tabs are. */
+  const editablePath = () => {
+    const path = activePath();
+    return path && isEditableDocumentPath(path) ? path : undefined;
   };
   const tourTarget = () => {
     const path = activePath();
@@ -101,6 +119,8 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
                 }
                 onClick={() => props.onActivate(key)}
                 onKeyDown={(e) => {
+                  // Keys on the close button inside the tab must not activate it.
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === 'Enter' || e.key === ' ') props.onActivate(key);
                 }}
                 style={{
@@ -174,16 +194,32 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
         </Show>
         <Show when={tourTarget()}>
           {(target) => (
-            <UnderstandButton
-              label="Take Tour"
-              tour={target().tour}
-              kind={props.tourKind?.(target().path) ?? 'document'}
-              subject={target().path}
-              onClick={() => target().onTakeTour(target().path)}
-              class="btn-secondary review-plan-btn canvas-tour-btn"
-              style={tourButtonStyle}
-              modelMenu
-            />
+            <Show
+              when={!isTourFilePath(target().path)}
+              fallback={
+                // A saved tour is already made: it opens, nothing generates.
+                <button
+                  type="button"
+                  class="btn-secondary review-plan-btn canvas-tour-btn"
+                  style={tourButtonStyle}
+                  title={`Open ${target().path} as a tour`}
+                  onClick={() => target().onTakeTour(target().path)}
+                >
+                  Open Tour
+                </button>
+              }
+            >
+              <UnderstandButton
+                label="Take Tour"
+                tour={target().tour}
+                kind={props.tourKind?.(target().path) ?? 'document'}
+                subject={target().path}
+                onClick={() => target().onTakeTour(target().path)}
+                class="btn-secondary review-plan-btn canvas-tour-btn"
+                style={tourButtonStyle}
+                modelMenu
+              />
+            </Show>
           )}
         </Show>
         <Show when={activePath()}>
@@ -192,6 +228,15 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
               icon={<ExternalLinkIcon size={13} />}
               onClick={() => props.onOpenInDefaultEditor(path())}
               title={`Open ${path()} in the default editor`}
+            />
+          )}
+        </Show>
+        <Show when={props.onEditAsDocument && editablePath()}>
+          {(path) => (
+            <IconButton
+              icon={<DocumentIcon size={13} />}
+              onClick={() => props.onEditAsDocument?.(path())}
+              title={`Edit ${path()} as a document (no commits in this task)`}
             />
           )}
         </Show>
@@ -204,8 +249,10 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
         </Show>
         <IconButton
           icon={<PlusIcon size={16} />}
+          ref={(el) => (addButtonRef = el)}
           onClick={() => setMenuOpen((v) => !v)}
           title="Open another canvas"
+          menuOpen={menuOpen()}
         />
         <IconButton
           icon={<CloseIcon size={14} />}
@@ -214,23 +261,15 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
           size="sm"
         />
         <Show when={menuOpen()}>
-          <div
-            onClick={() => setMenuOpen(false)}
-            style={{ position: 'fixed', inset: '0', 'z-index': '1200' }}
-          />
-          <div
-            role="menu"
-            aria-label="Kinds of canvas"
-            class="canvas-kind-menu"
+          <PopupMenu
+            label="Kinds of canvas"
+            anchor={addButtonRef}
+            width={160}
+            // Above a full-screen canvas (z-index 1400).
+            layer="var(--z-floating)"
+            onClose={() => setMenuOpen(false)}
             style={{
-              position: 'absolute',
-              top: '100%',
-              right: '0',
-              'z-index': '1201',
-              'min-width': '160px',
               padding: '4px',
-              background: theme.bgElevated,
-              border: `1px solid ${theme.border}`,
               'border-radius': 'var(--radius-md)',
               'box-shadow': 'var(--shadow-soft)',
             }}
@@ -240,6 +279,7 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
                 <button
                   type="button"
                   role="menuitem"
+                  class="menu-row"
                   onClick={() => {
                     setMenuOpen(false);
                     props.onAdd(item.kind);
@@ -262,7 +302,7 @@ export function CanvasTabStrip(props: CanvasTabStripProps) {
                 </button>
               )}
             </For>
-          </div>
+          </PopupMenu>
         </Show>
       </div>
     </div>

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import type { AgentChatState } from '../../electron/shared/agent-chat-types';
 import { ChatDetail } from './ChatDetail';
+import { fetchTaskImage } from './api';
 import { sendChatAction, watchChat } from './ws';
 
 const control = vi.hoisted(() => ({ canControl: true }));
@@ -30,6 +31,10 @@ vi.mock('./ws', () => ({
   canControl: () => control.canControl,
   watchChat: vi.fn(() => vi.fn()),
   sendChatAction: vi.fn(async () => {}),
+}));
+
+vi.mock('./api', () => ({
+  fetchTaskImage: vi.fn(async () => 'data:image/png;base64,AQID'),
 }));
 
 let container: HTMLDivElement;
@@ -64,6 +69,18 @@ const composer = () => {
   return input;
 };
 
+function typeDraft(text: string) {
+  const input = composer();
+  input.value = text;
+  input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+}
+
+function submitDraft() {
+  composer().dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
@@ -74,6 +91,7 @@ beforeEach(() => {
 afterEach(() => {
   dispose();
   container.remove();
+  vi.unstubAllGlobals();
 });
 
 it('shows the desktop conversation and follows its updates', async () => {
@@ -92,16 +110,33 @@ it('shows the desktop conversation and follows its updates', async () => {
 
 it('sends a reply to the desktop chat and clears the draft', async () => {
   await mount();
-  const input = composer();
-  input.value = 'Now update the docs';
-  input.dispatchEvent(new InputEvent('input', { data: 's', bubbles: true }));
-  await settle();
-  input.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
-  );
+  typeDraft('Now update the docs');
+  submitDraft();
   await settle();
   expect(sendChatAction).toHaveBeenCalledWith('a1', 'send', { text: 'Now update the docs' });
   expect(composer().value).toBe('');
+});
+
+it('keeps a late rejection in the queue and preserves the draft typed after returning', async () => {
+  let reject = (_error: Error) => {};
+  vi.mocked(sendChatAction).mockImplementationOnce(
+    () => new Promise<void>((_, fail) => (reject = fail)),
+  );
+  const session = { ...frame, threadId: 'reopened-thread' };
+  await mount('a1', session);
+  typeDraft('First message');
+  submitDraft();
+  dispose();
+  await mount('a1', session);
+  expect(container.querySelector('.chat-user-sending')?.textContent).toContain('First message');
+  typeDraft('Next draft');
+  reject(new Error('Connection interrupted'));
+  await settle();
+  expect(container.querySelector('.chat-queue')?.textContent).toContain('First message');
+  expect(composer().value).toBe('Next draft');
+  dispose();
+  await mount('a1', session);
+  expect(composer().value).toBe('Next draft');
 });
 
 it('keeps the composer disabled until the phone is paired', async () => {
@@ -119,6 +154,29 @@ it('keeps file links from replacing the phone route', async () => {
   expect(click.defaultPrevented).toBe(true);
 });
 
+it('opens an image the agent links to full screen, from its task folder', async () => {
+  await mount('a1', {
+    ...frame,
+    items: [{ id: 'a', kind: 'assistant', text: 'Here is [the screenshot](shots/home.png).' }],
+  });
+  container.querySelector<HTMLAnchorElement>('a')?.click();
+  await settle();
+  expect(fetchTaskImage).toHaveBeenCalledWith('t1', 'shots/home.png');
+  const viewer = document.querySelector('[role="dialog"][aria-label="shots/home.png"]');
+  expect(viewer?.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AQID');
+  viewer?.querySelector('button')?.click();
+  await settle();
+  expect(document.querySelector('[aria-label="shots/home.png"]')).toBeNull();
+});
+
+it('leaves links to other files closed on the phone', async () => {
+  await mount();
+  container.querySelector<HTMLAnchorElement>('a[href^="#parallel-code-file="]')?.click();
+  await settle();
+  expect(fetchTaskImage).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
 it('keeps in-page links in agent output from changing the phone route', async () => {
   await mount('a1', {
     ...frame,
@@ -132,16 +190,13 @@ it('keeps in-page links in agent output from changing the phone route', async ()
 });
 
 it('keeps a follow-up queued in one chat out of every other chat', async () => {
+  // Ordinary phone pairing links use HTTP, where crypto.randomUUID is unavailable.
+  vi.stubGlobal('crypto', {});
   // Both conversations are new, so neither has a thread id to tell them apart yet.
   const busy: AgentChatState = { status: 'working', items: [], requests: [] };
   await mount('a1', busy);
-  const input = composer();
-  input.value = 'Meant for the first task';
-  input.dispatchEvent(new InputEvent('input', { data: 'k', bubbles: true }));
-  await settle();
-  input.dispatchEvent(
-    new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
-  );
+  typeDraft('Meant for the first task');
+  submitDraft();
   await settle();
   expect(container.querySelector('[aria-label="Queued messages"]')).not.toBeNull();
   dispose();

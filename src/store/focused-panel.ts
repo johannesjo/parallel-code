@@ -1,4 +1,8 @@
 import { store, setStore } from './core';
+import { boardSidePanelOpen } from './project-pages';
+import { threadBeside } from './project-thread-view';
+import { vizSidePanelOpen } from './visualizations';
+import { prefersMotion } from '../lib/reducedMotion';
 
 let pendingFocus: { taskId: string; panel: string } | undefined;
 
@@ -122,7 +126,14 @@ export function isPanelFocused(taskId: string, panel: string): boolean {
 
 /** Whether focus is inside this task at all, rather than the sidebar or another task. */
 function taskOwnsFocus(taskId: string): boolean {
-  if (store.sidebarFocused || store.placeholderFocused || store.newTaskPanelFocused) return false;
+  if (
+    store.sidebarFocused ||
+    store.placeholderFocused ||
+    store.newTaskPanelFocused ||
+    store.boardFocused
+  ) {
+    return false;
+  }
   return store.activeTaskId === taskId;
 }
 
@@ -136,9 +147,26 @@ export function isPanelFocusedOrDefault(taskId: string, panel: string): boolean 
   return taskOwnsFocus(taskId) && getTaskFocusedPanel(taskId) === panel;
 }
 
+/**
+ * Whether a task column renders as the active one (full opacity, accent glow).
+ * The new-task draft is a column of its own, so while it holds focus the still
+ * active task dims like every other column instead of competing with it.
+ */
+export function isTaskColumnHighlighted(taskId: string | null): boolean {
+  return taskId !== null && store.activeTaskId === taskId && !store.newTaskPanelFocused;
+}
+
+/**
+ * Whether the workspace shows a single column (focus mode, the board's side
+ * panel, the task beside the Visualizations view or Project chat), so the active
+ * one needs no ring to stand out. A new-task draft replaces that column until it closes.
+ */
+export function isSoloTaskColumn(): boolean {
+  return boardSidePanelOpen() || vizSidePanelOpen() || threadBeside() || store.focusMode;
+}
+
 export function isPanelFocusedPrefix(taskId: string, prefix: string): boolean {
-  if (store.sidebarFocused || store.placeholderFocused || store.newTaskPanelFocused) return false;
-  if (store.activeTaskId !== taskId) return false;
+  if (!taskOwnsFocus(taskId)) return false;
   return store.focusedPanel[taskId]?.startsWith(prefix) ?? false;
 }
 
@@ -153,6 +181,7 @@ export function setTaskFocusedPanel(taskId: string, panel: string): void {
   setStore('sidebarFocused', false);
   setStore('placeholderFocused', false);
   setStore('newTaskPanelFocused', false);
+  setStore('boardFocused', false);
   scheduleTaskFocus(taskId, normalizedPanel);
   scrollTaskIntoView(taskId);
 }
@@ -216,6 +245,7 @@ let pendingScroll: { taskId: string; behavior: ScrollBehavior } | undefined;
 /** Selection and pane focus share one scroll per frame, including task reorders. */
 export function scrollTaskIntoView(taskId: string, behavior: ScrollBehavior = 'smooth'): void {
   if (store.activeTaskId !== taskId) return;
+  if (!prefersMotion()) behavior = 'instant';
   const alreadyPending = pendingScroll !== undefined;
   // Keep an instant return from the draft/initial selection when pane focus
   // also requests a smooth scroll to the same task.
@@ -229,7 +259,7 @@ export function scrollTaskIntoView(taskId: string, behavior: ScrollBehavior = 's
     pendingScroll = undefined;
     if (
       !target ||
-      (store.focusMode && !store.showNewTaskPanel) ||
+      isSoloTaskColumn() ||
       store.activeTaskId !== target.taskId ||
       store.placeholderFocused ||
       newTaskDraftHasFocus()

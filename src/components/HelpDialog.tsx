@@ -1,5 +1,6 @@
 import { For, Show, createSignal, createUniqueId, onCleanup, createEffect } from 'solid-js';
 import { Dialog } from './Dialog';
+import { DialogCloseButton } from './DialogCloseButton';
 import { confirm as appConfirm } from '../lib/dialog';
 import { theme } from '../lib/theme';
 import { isMac } from '../lib/platform';
@@ -223,21 +224,7 @@ export function HelpDialog(props: HelpDialogProps) {
         >
           Keyboard Shortcuts
         </h2>
-        <button
-          onClick={() => props.onClose()}
-          aria-label="Close help"
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: theme.fgMuted,
-            cursor: 'pointer',
-            'font-size': '19px',
-            padding: '0 4px',
-            'line-height': '1',
-          }}
-        >
-          &times;
-        </button>
+        <DialogCloseButton label="Close help" onClick={() => props.onClose()} />
       </div>
 
       {/* Preset selector row */}
@@ -350,6 +337,7 @@ export function HelpDialog(props: HelpDialogProps) {
                       <div style={{ display: 'flex', 'align-items': 'center', gap: '4px' }}>
                         <Show when={overridden()}>
                           <button
+                            class="icon-btn"
                             onClick={() => clearUserOverride(binding.id)}
                             title="Reset to default"
                             style={{
@@ -453,6 +441,7 @@ export function HelpDialog(props: HelpDialogProps) {
                           </span>
                           <div style={{ display: 'flex', gap: '6px' }}>
                             <button
+                              class="btn-secondary"
                               onClick={handleOverride}
                               style={{
                                 background: theme.bgInput,
@@ -467,6 +456,7 @@ export function HelpDialog(props: HelpDialogProps) {
                               Override
                             </button>
                             <button
+                              class="btn-secondary"
                               onClick={handleSwap}
                               style={{
                                 background: theme.bgInput,
@@ -481,6 +471,7 @@ export function HelpDialog(props: HelpDialogProps) {
                               Swap
                             </button>
                             <button
+                              class="btn-secondary"
                               onClick={handleConflictCancel}
                               style={{
                                 background: 'transparent',

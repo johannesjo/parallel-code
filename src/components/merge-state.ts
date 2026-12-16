@@ -5,15 +5,20 @@ import type { CoverageComparison } from '../lib/coverage-comparison';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 import {
-  buildEvidence,
-  getEvidenceConfidence,
+  backgroundVerifyEnabled,
   getPrChecks,
   getProject,
+  getProjectBaseBranch,
+  getProjectPath,
+  getTaskDotStatus,
   getVerifyCommand,
   mergeTask,
+  refreshBranchFacts,
+  runBackgroundVerify,
   store,
 } from '../store/store';
 import type { Task } from '../store/types';
+import { advanceKanbanCard } from '../store/kanban';
 import type { CommitInfo, MergeStatus, WorktreeStatus } from '../ipc/types';
 import { buildMergeReadiness } from './merge-readiness';
 import { buildSquashMessage, formatSquashMessage } from './squash-message';
@@ -25,6 +30,9 @@ interface MergeStateProps {
 }
 
 export type BaseSync = 'rebase' | 'merge';
+
+/** Asked for while the user edits the title, so it stays quiet rather than moving the buttons. */
+export const EMPTY_TITLE_NOTE = 'Add a commit title.';
 
 /** Git facts and form state behind the merge option of the finish dialog. */
 export function createMergeState(props: MergeStateProps) {
@@ -38,12 +46,33 @@ export function createMergeState(props: MergeStateProps) {
   const [syncing, setSyncing] = createSignal<BaseSync | null>(null);
   const [syncError, setSyncError] = createSignal('');
   const [syncDone, setSyncDone] = createSignal<BaseSync | null>(null);
+  // Which sync stopped on conflicts, for the banner to offer another route.
+  const [syncConflict, setSyncConflict] = createSignal<BaseSync | null>(null);
   const [coverageComparison, setCoverageComparison] = createSignal<CoverageComparison | null>(null);
   const requiresSeparateClose = () =>
     Boolean(props.task.delegationParent || props.task.coordinatorMode);
+  // A sub-task forked from its parent lands there by default; this sends it to the
+  // project's base instead. Per dialog, so the task's own base stays as created.
+  const [wantMain, setWantMain] = createSignal(false);
+  const [mainTarget, setMainTarget] = createSignal<string>();
+  let targetRequest = 0;
+  const basedOnParent = () => {
+    const parentId = props.task.coordinatedBy;
+    const parent = parentId ? store.tasks[parentId] : undefined;
+    // A direct-mode coordinator works on the base itself, e.g. main: no separate parent branch.
+    return parent?.gitIsolation === 'worktree' && parent.branchName === props.task.baseBranch;
+  };
+  /** Where the merge lands: the chosen main branch, else the task's base. */
+  const targetBranch = () => mainTarget() ?? props.task.baseBranch;
 
   const resourceSource = () =>
-    props.open ? { path: props.task.worktreePath, baseBranch: props.task.baseBranch } : null;
+    props.open
+      ? {
+          path: props.task.worktreePath,
+          baseBranch: targetBranch(),
+          projectRoot: getProjectPath(props.task.projectId),
+        }
+      : null;
   const [branchLog, { refetch: refetchBranchLog, mutate: mutateBranchLog }] = createResource(
     resourceSource,
     (src) =>
@@ -60,6 +89,7 @@ export function createMergeState(props: MergeStateProps) {
   const [worktreeStatus, { refetch: refetchWorktreeStatus, mutate: mutateWorktreeStatus }] =
     createResource(resourceSource, (src) =>
       invoke<WorktreeStatus>(IPC.GetWorktreeStatus, {
+        forTaskClose: true,
         worktreePath: src.path,
         baseBranch: src.baseBranch,
       }),
@@ -70,8 +100,46 @@ export function createMergeState(props: MergeStateProps) {
       invoke<MergeStatus>(IPC.CheckMergeStatus, {
         worktreePath: src.path,
         baseBranch: src.baseBranch,
+        // Also reports uncommitted changes where the merge would land.
+        projectRoot: src.projectRoot,
       }),
   );
+  // Accessors then read undefined during the refetch instead of the previous
+  // target's facts, which unguarded reads (blockers, banners) would show.
+  const clearGitFacts = () => {
+    mutateBranchLog(undefined);
+    mutateBranchCommits(undefined);
+    mutateMergeStatus(undefined);
+    mutateWorktreeStatus(undefined);
+  };
+  async function setMergeIntoMain(on: boolean): Promise<void> {
+    // A newer toggle wins over a lookup still in flight.
+    const request = ++targetRequest;
+    setWantMain(on);
+    // Outcomes shown so far were against the previous target.
+    setMergeError('');
+    setSyncError('');
+    setSyncDone(null);
+    setSyncConflict(null);
+    if (!on) {
+      if (mainTarget() === undefined) return;
+      clearGitFacts();
+      setMainTarget(undefined);
+      return;
+    }
+    try {
+      const project = getProject(props.task.projectId);
+      if (!project) throw new Error('Project not found');
+      const branch = await getProjectBaseBranch(project);
+      if (request !== targetRequest) return;
+      clearGitFacts();
+      setMainTarget(branch);
+    } catch (err) {
+      if (request !== targetRequest) return;
+      setWantMain(false);
+      setMergeError(errMessage(err));
+    }
+  }
   const refetchAll = () => {
     refetchBranchLog();
     refetchBranchCommits();
@@ -81,8 +149,27 @@ export function createMergeState(props: MergeStateProps) {
 
   const commitCount = () => (branchLog() ?? '').split('\n').filter((line) => line.trim()).length;
   const hasConflicts = () => (mergeStatus()?.conflicting_files.length ?? 0) > 0;
+  /** The branch's commits are on the base already, e.g. cherry-picked there.
+   *  The check ran on the worktree's HEAD, which says nothing about the task's
+   *  own branch while another one is checked out. */
+  const alreadyLanded = () => mergeStatus()?.already_landed === true && !hasBranchMismatch();
+  /** The task's branch holds no work at all, committed or not, such as when
+   *  that work went out on another branch. A merge commit counts as work: it
+   *  can carry changes of its own. */
+  const nothingToMerge = () => {
+    const status = worktreeStatus();
+    return (
+      status?.has_commits_ahead === false &&
+      status.has_uncommitted_changes === false &&
+      !hasBranchMismatch()
+    );
+  };
+  /** Uncommitted changes in the base checkout; the merge sets them aside. */
+  const targetUncommitted = () => mergeStatus()?.target_uncommitted;
+  /** The task's uncommitted files the base changed too: they block bringing it in. */
+  const uncommittedOverlap = () => mergeStatus()?.uncommitted_overlap ?? [];
   const hasCommittedChangesToMerge = () => worktreeStatus()?.has_committed_changes ?? false;
-  const baseBranchName = () => props.task.baseBranch ?? mergeStatus()?.base_branch ?? 'main';
+  const baseBranchName = () => targetBranch() ?? mergeStatus()?.base_branch ?? 'main';
   const selectedAgentId = () => {
     const selected = props.task.selectedAgentId;
     if (
@@ -126,21 +213,32 @@ export function createMergeState(props: MergeStateProps) {
       verifyCommandConfigured: Boolean(getVerifyCommand(props.task.id)),
       prChecks: getPrChecks(props.task.id),
       coverage: coverageComparison(),
-      evidence: getEvidenceConfidence(props.task, worktreeStatus()),
     });
   /** Why Merge is unavailable, in the order the notices above it explain. */
   const mergeBlocker = (): string | undefined => {
+    if (wantMain() && !mainTarget()) return 'Finding the main branch…';
     if (!worktreeStatus()) return 'Checking the branch…';
     if (hasBranchMismatch()) return "The worktree is not on this task's branch.";
-    if (!hasCommittedChangesToMerge()) return 'Nothing to merge yet.';
+    // A branch with no work at all is nothingToMerge, which offers Close task instead.
+    if (!hasCommittedChangesToMerge()) {
+      if (worktreeStatus()?.has_commits_ahead) return 'Review the branch history before merging.';
+      return worktreeStatus()?.has_uncommitted_changes
+        ? 'Commit the changes to merge them.'
+        : 'Could not confirm whether this branch has commits to merge.';
+    }
     if (hasConflicts()) return `Resolve the conflicts with ${baseBranchName()} first.`;
-    if (squash() && !squashTitle().trim()) return 'Add a commit title.';
+    if (targetUncommitted()?.overlap.length)
+      return `Commit or stash the changes in ${baseBranchName()} that this merge touches.`;
+    if (squash() && !squashTitle().trim()) return EMPTY_TITLE_NOTE;
     return undefined;
   };
   const canMerge = () => !merging() && !mergeBlocker();
 
   createEffect(() => {
     if (props.open) {
+      targetRequest++;
+      setWantMain(false);
+      setMainTarget(undefined);
       setCleanupAfterMerge(props.initialCleanup);
       setSquash(false);
       setSquashTitle('');
@@ -148,6 +246,7 @@ export function createMergeState(props: MergeStateProps) {
       setMergeError('');
       setSyncError('');
       setSyncDone(null);
+      setSyncConflict(null);
       setMerging(false);
       setSyncing(null);
       setCoverageComparison(null);
@@ -157,10 +256,7 @@ export function createMergeState(props: MergeStateProps) {
       // new fetch resolves. Then trigger refetch as a safety net for cases
       // where source tracking alone misses (e.g. external rebase by AI
       // agent while dialog was closed).
-      mutateBranchLog(undefined);
-      mutateBranchCommits(undefined);
-      mutateMergeStatus(undefined);
-      mutateWorktreeStatus(undefined);
+      clearGitFacts();
       refetchAll();
     }
   });
@@ -171,20 +267,31 @@ export function createMergeState(props: MergeStateProps) {
     setSyncing(kind);
     setSyncError('');
     setSyncDone(null);
+    setSyncConflict(null);
     try {
       await invoke(kind === 'merge' ? IPC.MergeBaseIntoTask : IPC.RebaseTask, {
         worktreePath: props.task.worktreePath,
-        baseBranch: props.task.baseBranch,
+        baseBranch: targetBranch(),
       });
       setSyncDone(kind);
       refetchAll();
-      // New commits outdate the checks; rebuild where the project builds on its own.
-      if (getProject(props.task.projectId)?.evidenceAutoBuild)
-        buildEvidence(props.task.id, { trigger: 'auto' }).catch((err) => {
-          console.error('Evidence build after base sync failed:', err);
+      // The branch moved without a turn ending; cards about it would keep the old state.
+      void refreshBranchFacts(props.task.id);
+      // New commits outdate the checks; re-run where the project runs them on its own.
+      if (backgroundVerifyEnabled(props.task.id)) {
+        const taskId = props.task.id;
+        runBackgroundVerify(taskId, () => getTaskDotStatus(taskId) !== 'busy').catch((err) => {
+          console.error('Verify after base sync failed:', err);
         });
+      }
     } catch (err) {
-      setSyncError(errMessage(err));
+      const message = errMessage(err).replace(
+        /^Error invoking remote method '[^']+': (?:Error: )?/,
+        '',
+      );
+      setSyncError(message);
+      // Worded by `syncWithBase` in electron/ipc/git.ts; other failures are not conflicts.
+      if (message.includes('stopped on conflicts')) setSyncConflict(kind);
     } finally {
       setSyncing(null);
     }
@@ -206,6 +313,8 @@ export function createMergeState(props: MergeStateProps) {
   async function merge(): Promise<boolean> {
     setMergeError('');
     setMerging(true);
+    // Read before merging: cleanup removes the task from the store.
+    const { projectId, branchName } = props.task;
     try {
       await mergeTask(props.task.id, {
         squash: squash(),
@@ -213,7 +322,11 @@ export function createMergeState(props: MergeStateProps) {
           ? formatSquashMessage({ title: squashTitle(), body: squashBody() })
           : undefined,
         cleanup: !requiresSeparateClose() && cleanupAfterMerge(),
+        // The dialog warned about them; the backend refuses if the merge touches them.
+        allowDirtyTarget: true,
+        baseBranch: mainTarget(),
       });
+      void advanceKanbanCard(projectId, branchName, 'done');
       return true;
     } catch (err) {
       setMergeError(errMessage(err));
@@ -226,12 +339,21 @@ export function createMergeState(props: MergeStateProps) {
   return {
     branchLog,
     worktreeStatus,
+    branchCommits,
     mergeStatus,
     refetchAll,
     commitCount,
     hasConflicts,
+    alreadyLanded,
+    nothingToMerge,
+    targetUncommitted,
+    uncommittedOverlap,
     hasCommittedChangesToMerge,
     baseBranchName,
+    targetBranch,
+    basedOnParent,
+    mergeIntoMain: wantMain,
+    setMergeIntoMain,
     selectedAgentId,
     hasBranchMismatch,
     adoptableWorktreeBranch,
@@ -251,6 +373,7 @@ export function createMergeState(props: MergeStateProps) {
     setCleanupAfterMerge,
     syncing,
     syncError,
+    syncConflict,
     syncDone,
     syncWithBase,
     setCoverageComparison,

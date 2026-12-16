@@ -24,16 +24,44 @@ describe('createTerminalQueryResponder', () => {
     responder.feed('\x1b[2J\x1b[H\x1b[32mready\x1b[0m\x1b[?2004h');
     expect(responder.snapshot()).toBeNull();
     await vi.waitFor(() =>
-      expect(responder.snapshot()).toEqual({ text: 'ready\n\n', bracketedPaste: true }),
+      expect(responder.snapshot()).toEqual({
+        text: 'ready\n\n',
+        bracketedPaste: true,
+        alternateScreen: false,
+      }),
     );
 
     responder.feedDisplayOnly('\r\x1b[2Kupdated\x1b[?2004l');
     expect(responder.snapshot()).toBeNull();
     await vi.waitFor(() =>
-      expect(responder.snapshot()).toEqual({ text: 'updated\n\n', bracketedPaste: false }),
+      expect(responder.snapshot()).toEqual({
+        text: 'updated\n\n',
+        bracketedPaste: false,
+        alternateScreen: false,
+      }),
     );
     responder.dispose();
     expect(responder.snapshot()).toBeNull();
+  });
+
+  it('reports when a full-screen TUI holds the alternate screen', async () => {
+    const { responder } = setup(40, 2);
+    responder.feed('shell history\r\n\x1b[?1049h\x1b[H› ready');
+    await vi.waitFor(() =>
+      expect(responder.snapshot()).toMatchObject({ text: '› ready\n', alternateScreen: true }),
+    );
+    responder.feed('\x1b[?1049l');
+    await vi.waitFor(() => expect(responder.snapshot()).toMatchObject({ alternateScreen: false }));
+  });
+
+  it('shows the screen parsed so far while output is still queued', async () => {
+    const { responder } = setup(40, 2);
+    responder.feed('\x1b[?1049h\x1b[H› ready');
+    await vi.waitFor(() => expect(responder.snapshot()).not.toBeNull());
+    responder.feed('\r\nmore');
+
+    expect(responder.snapshot()).toBeNull();
+    expect(responder.snapshot({ parsedSoFar: true })).toMatchObject({ alternateScreen: true });
   });
 
   it('answers a cursor-position query with the position after the preceding output', async () => {
@@ -71,6 +99,16 @@ describe('createTerminalQueryResponder', () => {
     responder.resize(40, 5);
     responder.feed('\x1b[6n');
     await vi.waitFor(() => expect(replies).toEqual(['\x1b[5;1R']));
+  });
+
+  it('finishes serializing, and keeps later output, when the PTY resizes meanwhile', async () => {
+    const { responder } = setup(40, 3);
+    responder.feed('kept');
+    const text = responder.serialize();
+    responder.feed(' later');
+    responder.resize(20, 3);
+    expect(await text).toContain('kept');
+    expect(await responder.serialize()).toContain('kept later');
   });
 
   it('keeps a short history by default', async () => {
@@ -129,5 +167,38 @@ describe('createTerminalQueryResponder', () => {
     responder.dispose();
     await settle();
     expect(replies).toEqual([]);
+  });
+
+  it('answers the status query and passes live reports on, not replayed ones', async () => {
+    const reports: unknown[] = [];
+    const replies: string[] = [];
+    const responder = createTerminalQueryResponder({
+      cols: 80,
+      rows: 24,
+      reply: (data) => replies.push(data),
+      programStatus: (report) => reports.push(report),
+    });
+    // Display-only replay comes first at session start, like carried scrollback.
+    responder.feedDisplayOnly('\x1b]7501;state=working\x07\x1b]7501;?\x07');
+    await responder.serialize();
+    responder.feed('\x1b]7501;?\x1b\\');
+    responder.feed('\x1b]7501;state=blocked:kind=question\x07');
+    responder.feed('\x1b]7501;state=sleeping\x1b\\');
+    responder.feed('\x1bc');
+    await responder.serialize();
+    expect(replies).toEqual(['\x1b]7501;?\x1b\\']);
+    expect(reports).toEqual([
+      { state: 'blocked', id: '', kind: 'question' },
+      { state: 'clear', id: '' },
+    ]);
+    responder.dispose();
+  });
+
+  it('leaves the status query unanswered when status is not read', async () => {
+    const { responder, replies } = setup();
+    responder.feed('\x1b]7501;?\x1b\\');
+    await settle();
+    expect(replies).toEqual([]);
+    responder.dispose();
   });
 });

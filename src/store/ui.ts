@@ -1,18 +1,21 @@
 import { documentAgentTaskId } from '../documents/task-id';
 import { batch } from 'solid-js';
-import { produce } from 'solid-js/store';
+import { produce, reconcile } from 'solid-js/store';
 import { store, setStore } from './core';
 import { setActiveTask } from './navigation';
 import { setTaskFocusedPanel } from './focused-panel';
+import { closeBoard, closeProjectPages, projectPageOpen } from './project-pages';
 import type { LookPreset, AppearanceMode } from '../lib/look';
 import { osIsDark } from '../lib/os-appearance';
 import type { CustomTheme } from '../lib/custom-theme';
 import { themeToCss } from '../lib/custom-theme';
+import type { ReviewModelSettings } from '../lib/task-review';
 import type { PersistedWindowState, TaskViewportVisibility } from './types';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
+import { clampIndependentTasksPerCreator } from '../lib/coordinator-limits';
 import { defaultAskCodeModel, type AskCodeProvider } from '../../electron/shared/ask-code-models';
-import type { TaskNameModelId } from '../../electron/shared/task-name-model';
+import type { BriefModelId, TaskNameModelId } from '../../electron/shared/task-name-model';
 
 // Set to true after loadCustomThemes() resolves. Sanitization of persisted slot
 // IDs is skipped until then so the startup reactive effect cannot null them out
@@ -76,7 +79,9 @@ export function getTaskViewportVisibility(taskId: string): TaskViewportVisibilit
 }
 
 export function setTaskViewportVisibility(entries: Record<string, TaskViewportVisibility>): void {
-  setStore('taskViewportVisibility', entries);
+  // reconcile, not a plain set: Solid merges objects, so tiles that left the
+  // strip would keep reporting their last position.
+  setStore('taskViewportVisibility', reconcile(entries));
 }
 
 // --- Sidebar ---
@@ -165,6 +170,20 @@ export function setShowPlans(showPlans: boolean): void {
   setStore('showPlans', showPlans);
 }
 
+export function setKanbanHideDetails(hide: boolean): void {
+  setStore('kanbanHideDetails', hide);
+}
+
+/** Remembers how a task's plan and document tours show: as cards, or on the text. */
+export function setDocTourCards(cards: boolean): void {
+  setStore('docTourCards', cards);
+}
+
+/** Remembers whether an agent's tour plays on its own page or as cards. */
+export function setAgentTourFocus(focus: boolean): void {
+  setStore('agentTourFocus', focus);
+}
+
 export function setModelTaskNames(enabled: boolean): void {
   setStore('modelTaskNames', enabled);
 }
@@ -173,12 +192,12 @@ export function setTaskNameModel(model: TaskNameModelId): void {
   setStore('taskNameModel', model);
 }
 
-export function setTaskBriefs(enabled: boolean): void {
-  setStore('taskBriefs', enabled);
+export function setBriefModel(model: BriefModelId): void {
+  setStore('briefModel', model);
 }
 
-export function setConfidencePrompt(prompt: string): void {
-  setStore('confidencePrompt', prompt);
+export function setReviewGuidance(guidance: string): void {
+  setStore('reviewGuidance', guidance);
 }
 
 export function setShowSidebarTips(show: boolean): void {
@@ -219,6 +238,21 @@ export function setProjectTasksCollapsed(projectId: string, collapsed: boolean):
   );
 }
 
+/** Show or fold a coordinator's archived children in the sidebar. */
+export function setArchivedChildrenShown(coordinatorId: string, shown: boolean): void {
+  setStore(
+    produce((s) => {
+      const coordinator = s.tasks[coordinatorId];
+      if (!coordinator) return;
+      coordinator.archivedChildrenShown = shown;
+      // Keyboard focus must not stay on a row that just disappeared.
+      const focused = s.sidebarFocusedTaskId ? s.tasks[s.sidebarFocusedTaskId] : undefined;
+      if (!shown && focused?.coordinatedBy === coordinatorId && focused.collapsed)
+        s.sidebarFocusedTaskId = coordinatorId;
+    }),
+  );
+}
+
 export function setShowPromptInput(show: boolean): void {
   setStore('showPromptInput', show);
 }
@@ -239,12 +273,33 @@ export function setPreferUiMode(enabled: boolean): void {
   setStore('preferUiMode', enabled);
 }
 
+export function setDisableClaudeUiMode(disabled: boolean): void {
+  setStore('disableClaudeUiMode', disabled);
+}
+
+export function setShowChatToolCalls(show: boolean): void {
+  setStore('showChatToolCalls', show);
+}
+
 export function setDefaultSkipPermissions(enabled: boolean): void {
   setStore('defaultSkipPermissions', enabled);
 }
 
 export function setCanvasOwnershipBadges(enabled: boolean): void {
   setStore('canvasOwnershipBadges', enabled);
+}
+
+export function setFinishReview(enabled: boolean): void {
+  setStore('finishReview', enabled);
+}
+
+export function setResumeAgentsOnLaunch(enabled: boolean): void {
+  setStore('resumeAgentsOnLaunch', enabled);
+}
+
+export function setReviewModel(model: ReviewModelSettings): void {
+  // Replaced whole: a model left out of the new choice must not survive from the old one.
+  setStore('reviewModel', reconcile(model));
 }
 
 export function setDefaultPropagateSkipPermissions(enabled: boolean): void {
@@ -254,6 +309,10 @@ export function setDefaultPropagateSkipPermissions(enabled: boolean): void {
 export function setCoordinatorNotificationDelayMs(ms: number): void {
   const clamped = Math.max(5_000, Math.min(300_000, Math.round(ms)));
   setStore('coordinatorNotificationDelayMs', clamped);
+}
+
+export function setMaxIndependentTasksPerCreator(limit: number): void {
+  setStore('maxIndependentTasksPerCreator', clampIndependentTasksPerCreator(limit));
 }
 
 export function setInactiveColumnOpacity(opacity: number): void {
@@ -280,6 +339,12 @@ export function setAskCodeModel(model: string): void {
   setStore('askCodeModel', model);
 }
 
+/** Remembers a reasoning level per provider; an empty level returns to the CLI default. */
+export function setAskCodeEffort(provider: AskCodeProvider, effort: string): void {
+  // An undefined value deletes the key, so a cleared level is not saved.
+  setStore('askCodeEffort', provider, effort || undefined);
+}
+
 export function setMinimaxApiKey(key: string): void {
   invoke(IPC.SetMinimaxApiKey, { key: key.trim() }).catch((e) =>
     console.warn('Failed to set MiniMax API key:', e),
@@ -294,6 +359,18 @@ export function setShareDockerAgentAuth(enabled: boolean): void {
   setStore('shareDockerAgentAuth', enabled);
 }
 
+export function setConsultEnabled(enabled: boolean): void {
+  setStore('consultEnabled', enabled);
+}
+
+export function setVoiceToursEnabled(enabled: boolean): void {
+  setStore('voiceToursEnabled', enabled);
+}
+
+export function setVoiceSpeed(speed: number): void {
+  setStore('voiceSpeed', speed);
+}
+
 export function setDocumentWorkspacesEnabled(enabled: boolean): void {
   setStore('documentWorkspacesEnabled', enabled);
   if (!enabled) setStore('activeDocumentProjectId', null);
@@ -303,8 +380,9 @@ export function setDocumentFullWidth(fullWidth: boolean): void {
   setStore('documentFullWidth', fullWidth);
 }
 
-export function toggleArena(show?: boolean): void {
-  setStore('showArena', show ?? !store.showArena);
+/** Opens the thinking space on its list, or on a new blank tour; null closes it. */
+export function openThinkingSpace(mode: 'list' | 'new' | null): void {
+  setStore('thinkingSpace', mode);
 }
 
 export function toggleFocusMode(on?: boolean): void {
@@ -315,12 +393,54 @@ export function toggleTaskFocusMode(taskId: string | null = store.activeTaskId):
   const isDocument =
     store.activeDocumentProjectId && taskId === documentAgentTaskId(store.activeDocumentProjectId);
   if (!taskId || (!store.tasks[taskId] && !isDocument)) return;
-  const enteringFocusMode = !store.focusMode;
+  // From the board's side panel the button expands the task into focus mode.
+  const enteringFocusMode = !store.focusMode || store.boardView;
   if (store.activeTaskId !== taskId) setActiveTask(taskId);
-  toggleFocusMode();
-  if (!enteringFocusMode) return;
+  closeBoard();
+  toggleFocusMode(enteringFocusMode);
+  // An open draft is what focus mode shows; it keeps its own focus.
+  if (!enteringFocusMode || store.showNewTaskPanel) return;
   const panel = store.focusedPanel[taskId] ?? 'ai-terminal';
   requestAnimationFrame(() => setTaskFocusedPanel(taskId, panel));
+}
+
+export type WorkspaceView = 'focus' | 'tiles' | 'board';
+
+/** The view the workspace toggle shows as pressed; the board covers the other two. */
+export function workspaceView(): WorkspaceView {
+  if (store.boardView) return 'board';
+  return store.focusMode ? 'focus' : 'tiles';
+}
+
+/** View-transition types for switching to `next`. Tiles and focus share one
+ *  layout strip, so between them the active task can grow into focus and
+ *  shrink back; the board and pages have their own transitions. */
+export function workspaceViewTransitionTypes(next: WorkspaceView): string[] {
+  const current = workspaceView();
+  if (current === next || current === 'board' || next === 'board' || projectPageOpen()) return [];
+  // Without a task focus stays on tiles; animating would only shimmer the tiles.
+  if (next === 'focus' && !store.activeTaskId) return [];
+  return [next === 'focus' ? 'focus-enter' : 'focus-exit'];
+}
+
+/** Shows one of the three workspace views, closing any page that covers them. */
+export function setWorkspaceView(view: WorkspaceView): void {
+  batch(() => {
+    closeProjectPages();
+    if (view === 'board') {
+      setStore('boardView', true);
+      return;
+    }
+    closeBoard();
+    // Focus mode needs a task to show; without one this stays on tiles.
+    if ((view === 'focus') !== store.focusMode) toggleTaskFocusMode();
+  });
+}
+
+/** Opens the board, or returns to the focus or tiles view it covered. */
+export function toggleBoardView(): void {
+  if (store.boardView) closeBoard();
+  else setWorkspaceView('board');
 }
 
 export function setTaskSplitMode(taskId: string, active: boolean): void {

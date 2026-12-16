@@ -1,0 +1,310 @@
+import { createRoot } from 'solid-js';
+import { render } from 'solid-js/web';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { setStore, store } from '../store/core';
+import { finishRequest, setFinishRuntime } from '../store/finish-request-state';
+import { setPrChecks } from '../store/pr-checks-state';
+import type { Task } from '../store/types';
+import { FinishRequestCard } from './FinishRequestCard';
+import { startFinishRequestWatcher } from './finish-request-watcher';
+import { requestFinish } from '../store/finish-requests';
+import * as ipc from '../lib/ipc';
+import * as verification from '../store/verification';
+
+const mocks = vi.hoisted(() => ({ mergeFinishRequest: vi.fn(), sendPrompt: vi.fn() }));
+vi.mock('./finish-request-merge', () => ({ mergeFinishRequest: mocks.mergeFinishRequest }));
+vi.mock('../store/tasks', async (original) => ({
+  ...(await original<typeof import('../store/tasks')>()),
+  sendPrompt: mocks.sendPrompt,
+}));
+
+const SHA = 'abc1234def5678';
+let dispose: (() => void) | undefined;
+const button = (label: string) =>
+  [...document.querySelectorAll('button')].find((b) => b.textContent === label);
+
+const ask = (over: Record<string, unknown> = {}) =>
+  setStore('tasks', 't1', 'finishRequest', {
+    closes: [],
+    followUps: [],
+    userApproved: false,
+    headSha: SHA,
+    requestedAt: 1,
+    ...over,
+  });
+
+beforeEach(() => {
+  setStore({
+    projects: [{ id: 'p1', name: 'App', path: '/repo', color: 'red' }],
+    agents: { a1: { def: { name: 'Codex' } } },
+    taskGitStatus: {},
+    tasks: {
+      t1: {
+        id: 't1',
+        projectId: 'p1',
+        branchName: 'task/t1',
+        baseBranch: 'main',
+        worktreePath: '/repo/.worktrees/task/t1',
+        gitIsolation: 'worktree',
+        agentIds: ['a1'],
+      },
+    },
+  } as never);
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(() => <FinishRequestCard task={store.tasks.t1 as Task} />, host);
+});
+
+afterEach(() => {
+  dispose?.();
+  document.body.innerHTML = '';
+  setStore('pendingAction', null);
+  setFinishRuntime('t1', {});
+  vi.clearAllMocks();
+});
+
+it('shows nothing until the task’s agent asks to finish', () => {
+  expect(document.body.textContent).toBe('');
+});
+
+it('says who vouches for which commit, what it closes, and merges on one click', () => {
+  ask({ closes: [12], followUps: [34] });
+  const text = document.body.textContent;
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Ready to merge');
+  expect(text).toContain('Codex asked to merge into main at commit abc1234.');
+  expect(text).toContain('Merges locally; this project has no verify command');
+  expect(text).toContain('Close by hand after merging: #12 · Follow-ups: #34');
+  button('Merge')?.click();
+  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1');
+});
+
+it('never heads a merge that stopped for another reason as ready', () => {
+  ask();
+  setFinishRuntime('t1', { note: 'GitHub accepted the merge but has not merged it yet.' });
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Not merged yet');
+});
+
+it('heads a request verify has not passed as a decision, and says what Finish offers', () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  ask();
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Needs your decision');
+  expect(document.querySelector('[role="status"]')?.textContent).toBe(
+    'Verify has not run on this commit',
+  );
+  expect(document.body.textContent).toContain(
+    'Open Finish to run it, or merge anyway. Codex asked to merge into main at commit abc1234.',
+  );
+  expect(button('Open Finish')).toBeDefined();
+});
+
+it('never merges while verify runs on the commit; the click waits for it to pass', () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  setStore('tasks', 't1', 'verificationRun', {
+    command: 'npm test',
+    status: 'running',
+    startedAt: '2026-12-04T10:00:00.000Z',
+    headSha: SHA,
+    dirty: false,
+  } as never);
+  ask();
+  expect(document.body.textContent).toContain('Verify running');
+  expect(button('Merge')).toBeUndefined();
+  button('Merge when ready')?.click();
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+  expect(finishRequest('t1')?.userApproved).toBe(true);
+});
+
+it('sends a request gone stale to the Finish dialog instead of merging', () => {
+  ask();
+  setStore('taskGitStatus', 't1', { head_sha: 'fff9999eee8888', refreshedAt: 2 } as never);
+  expect(document.body.textContent).toContain('New commits since the agent asked');
+  button('Open Finish')?.click();
+  expect(store.pendingAction).toEqual({ type: 'finish', taskId: 't1' });
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+});
+
+it('merges once after a card click and a repeated local finish request during verify', async () => {
+  setStore('projects', 0, 'verifyCommand', 'npm test');
+  setStore('taskOrder', ['t1']);
+  vi.spyOn(ipc, 'invoke').mockResolvedValue({ headSha: SHA, dirty: false, flags: [], files: [{}] });
+  vi.spyOn(verification, 'runTaskVerification').mockImplementation(async () => {
+    setStore('tasks', 't1', 'verificationRun', {
+      command: 'npm test',
+      status: 'running',
+      startedAt: '2026-12-04T10:00:00Z',
+      headSha: SHA,
+    });
+    return undefined;
+  });
+  const stop = createRoot((dispose) => {
+    startFinishRequestWatcher(() => true);
+    return dispose;
+  });
+  try {
+    await requestFinish('t1', {});
+    button('Merge when ready')?.click();
+    await requestFinish('t1', {});
+    expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+    setStore('tasks', 't1', 'verificationRun', 'status', 'passed');
+    expect(mocks.mergeFinishRequest.mock.calls).toEqual([['t1', true]]);
+  } finally {
+    stop();
+    vi.restoreAllMocks();
+  }
+});
+
+it('lets the user take back a chat approval, and dismiss without merging', () => {
+  ask({ userApproved: true });
+  expect(document.body.textContent).toContain('merges by itself once ready, as you asked');
+  button('Cancel auto-merge')?.click();
+  expect(button('Cancel auto-merge')).toBeUndefined();
+  expect(document.body.textContent).not.toContain('as you asked');
+  button('Dismiss')?.click();
+  expect(document.body.textContent).toBe('');
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+});
+
+it('says an approved PR without CI checks still waits for the click', () => {
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  setPrChecks('t1', {
+    overall: 'none',
+    merged: false,
+    isDraft: false,
+    reviewDecision: null,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    passing: 0,
+    pending: 0,
+    failing: 0,
+    checks: [],
+    headSha: SHA,
+    headRefName: 'task/t1',
+    checkedAt: '2026-12-04T10:00:00.000Z',
+  });
+  ask({ userApproved: true });
+  const text = document.body.textContent;
+  expect(text).toContain('PR #7: no CI checks · no CI to wait for, so Merge needs your click');
+  expect(text).not.toContain('merges by itself');
+});
+
+it('lets the user approve merging once ready while checks still run', () => {
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  setPrChecks('t1', {
+    overall: 'pending',
+    merged: false,
+    isDraft: false,
+    reviewDecision: null,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    passing: 0,
+    pending: 1,
+    failing: 0,
+    checks: [],
+    headSha: SHA,
+    headRefName: 'task/t1',
+    checkedAt: '2026-12-04T10:00:00.000Z',
+  });
+  ask();
+  expect(button('Merge')).toBeUndefined();
+  button('Merge when ready')?.click();
+  expect(finishRequest('t1')?.userApproved).toBe(true);
+  expect(button('Merge when ready')?.disabled).toBe(true);
+  expect(document.body.textContent).toContain('merges by itself once ready');
+  // The watcher merges once checks pass; the click itself merges nothing.
+  expect(mocks.mergeFinishRequest).not.toHaveBeenCalled();
+  button('Cancel auto-merge')?.click();
+  expect(finishRequest('t1')?.userApproved).toBe(false);
+  expect(button('Merge when ready')?.disabled).toBe(false);
+});
+
+it('says an approved PR with green checks is confirming them, while Merge still works now', () => {
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  setPrChecks('t1', {
+    overall: 'success',
+    merged: false,
+    isDraft: false,
+    reviewDecision: null,
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    passing: 1,
+    pending: 0,
+    failing: 0,
+    checks: [{ name: 'build', bucket: 'pass' }],
+    headSha: SHA,
+    headRefName: 'task/t1',
+    checkedAt: '2026-12-04T10:00:00.000Z',
+  });
+  ask({ userApproved: true });
+  const text = document.body.textContent;
+  expect(text).toContain('PR #7: all checks passed · confirming before merging, as you asked');
+  expect(text).not.toContain('merges by itself');
+  button('Merge')?.click();
+  expect(mocks.mergeFinishRequest).toHaveBeenCalledWith('t1');
+});
+
+it('after a merge stopped on conflicts, says so and offers the agent or the Finish dialog', async () => {
+  ask();
+  setFinishRuntime('t1', {
+    note: 'Merge stopped on conflicts in a.ts; nothing was merged.',
+    conflicts: true,
+  });
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'Merge stopped on conflicts in a.ts; nothing was merged.',
+  );
+  expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Not merged yet');
+  // Merging again would stop the same way.
+  expect(button('Merge')).toBeUndefined();
+  button('Open Finish')?.click();
+  expect(store.pendingAction).toEqual({ type: 'finish', taskId: 't1' });
+
+  button('Ask Codex to fix')?.click();
+  await vi.waitFor(() => expect(mocks.sendPrompt).toHaveBeenCalledTimes(1));
+  const [taskId, agentId, prompt] = mocks.sendPrompt.mock.calls[0] as [string, string, string];
+  expect([taskId, agentId]).toEqual(['t1', 'a1']);
+  expect(prompt).toContain('Rebase this branch on main');
+  expect(prompt).toContain('request_finish');
+});
+
+it('asks the agent to merge the base into a pushed PR branch, never to rebase it', async () => {
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  ask();
+  setFinishRuntime('t1', {
+    note: 'The branch has conflicts with its base branch.',
+    conflicts: true,
+  });
+  button('Ask Codex to fix')?.click();
+  await vi.waitFor(() => expect(mocks.sendPrompt).toHaveBeenCalledTimes(1));
+  const prompt = (mocks.sendPrompt.mock.calls[0] as string[])[2];
+  expect(prompt).toContain('Pull request #7');
+  expect(prompt).toContain('merge it into this branch');
+  expect(prompt).not.toContain('Rebase');
+  expect(prompt).toContain('request_finish');
+});
+
+it('drops the ask once the agent’s new commit turns the request stale', () => {
+  ask();
+  setFinishRuntime('t1', { note: 'Merge stopped on conflicts in a.ts.', conflicts: true });
+  expect(button('Ask Codex to fix')).toBeDefined();
+  setStore('taskGitStatus', 't1', { head_sha: 'fff9999eee8888', refreshedAt: 2 } as never);
+  expect(button('Ask Codex to fix')).toBeUndefined();
+});
+
+it('offers a PR instead of merging, through the task panel, until the task has one', () => {
+  ask();
+  button('Create PR')?.click();
+  expect(store.pendingAction).toEqual({ type: 'create-pr', taskId: 't1' });
+  setStore('tasks', 't1', 'prUrl', 'https://github.com/o/r/pull/7');
+  expect(button('Create PR')).toBeUndefined();
+});
+
+it('offers no PR for a task without its own worktree', () => {
+  setStore('tasks', 't1', 'gitIsolation', 'direct' as never);
+  ask();
+  expect(button('Create PR')).toBeUndefined();
+});
+
+it('drops an earlier merge-when-ready approval when the user opens a PR instead', () => {
+  ask({ userApproved: true });
+  button('Create PR')?.click();
+  expect(finishRequest('t1')?.userApproved).toBe(false);
+});

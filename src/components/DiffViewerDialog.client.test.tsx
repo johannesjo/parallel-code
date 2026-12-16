@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { DiffViewerDialog } from './DiffViewerDialog';
+import { DialogsHiddenContext } from '../lib/dialog-stack';
 import { ChangeTourButton } from './ChangeTourButton';
 import { createChangeTour, type ChangeTourController } from '../lib/create-change-tour';
 import type { TourStop } from '../lib/change-tour';
@@ -244,7 +245,9 @@ it('focuses both views on each step, can reveal all changes, and finishes withou
   if (!search) throw new Error('Missing search');
   search.value = 'new';
   search.dispatchEvent(new Event('input', { bubbles: true }));
-  expect(host.textContent).toContain('2 matches');
+  // Debounced: a keystroke must not re-highlight every diff line at once.
+  expect(host.textContent).not.toContain('2 matches');
+  await vi.waitFor(() => expect(host.textContent).toContain('2 matches'));
   click('Next');
   expect(displayedPaths()).toEqual(['second.ts']);
   expect(host.querySelector('[data-testid="file-list"]')?.textContent).toBe('second.ts');
@@ -331,7 +334,9 @@ it.each(['cancel', 'reset'] as const)('ignores a pending diff load after %s', as
   host.querySelector('button')?.click();
   expect(host.textContent).toContain('Reading changes');
   expect(host.querySelector('.inline-spinner')).not.toBeNull();
-  if (action === 'cancel') host.querySelector('button')?.click();
+  // The tour's action only shows progress; the × beside it cancels.
+  if (action === 'cancel')
+    host.querySelector<HTMLButtonElement>('button[aria-label="Cancel tour generation"]')?.click();
   else tour.reset();
   resolveDiff(diff);
   await Promise.resolve();
@@ -387,7 +392,12 @@ it.each(['old', 'new'] as const)(
   'scrolls to and highlights the cited %s-side line',
   async (side) => {
     // happy-dom rejects color-mix backgrounds; inspect the applied declaration.
-    const setProperty = vi.spyOn(CSSStyleDeclaration.prototype, 'setProperty');
+    // Element styles don't use the global CSSStyleDeclaration prototype, so spy
+    // on the one they do.
+    const styleProto = Object.getPrototypeOf(
+      document.createElement('div').style,
+    ) as CSSStyleDeclaration;
+    const setProperty = vi.spyOn(styleProto, 'setProperty');
     const raw =
       'diff --git a/first.ts b/first.ts\n' +
       (side === 'old'
@@ -411,22 +421,19 @@ it.each(['old', 'new'] as const)(
     host.querySelector('button')?.click();
     await vi.waitFor(() => expect(host.querySelectorAll('[data-line-type]')).toHaveLength(2));
     const rows = host.querySelectorAll<HTMLElement>('[data-line-type]');
-    expect(
-      setProperty.mock.calls.some(
-        (args, index) =>
-          setProperty.mock.contexts[index] === rows[1].style &&
-          args[0] === 'background' &&
-          args[1]?.includes('var(--search-match-active)'),
-      ),
-    ).toBe(true);
-    expect(
-      setProperty.mock.calls.some(
-        (args, index) =>
-          setProperty.mock.contexts[index] === rows[0].style &&
-          args[0] === 'background' &&
-          args[1]?.includes('var(--search-match-active)'),
-      ),
-    ).toBe(false);
+    const highlighted = setProperty.mock.contexts.filter(
+      (_, index) =>
+        setProperty.mock.calls[index][0] === 'background' &&
+        setProperty.mock.calls[index][1]?.includes('var(--search-match-active)'),
+    );
+    // `style` is a proxy that runs its methods on an inner declaration, so a
+    // probe write reveals which declaration belongs to each row.
+    const styleOf = (row: HTMLElement) => {
+      row.style.setProperty('--style-probe', '1');
+      return setProperty.mock.contexts.at(-1);
+    };
+    expect(highlighted).toContain(styleOf(rows[1]));
+    expect(highlighted).not.toContain(styleOf(rows[0]));
     await vi.waitFor(() =>
       expect(host.querySelector('[data-testid="diff-target"]')?.firstElementChild?.scrollTop).toBe(
         320,
@@ -554,3 +561,72 @@ it('navigates to the cited old-side line and exposes the return label', async ()
   document.querySelector<HTMLButtonElement>('[aria-label="Back to evidence"]')?.click();
   expect(close).toHaveBeenCalledOnce();
 });
+
+it('leaves Ctrl+F to the task shown while its task is in the background', () => {
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.GetAllFileDiffs ? diff : undefined,
+  );
+  const [hidden, setHidden] = createSignal(true);
+  dispose = render(
+    () => (
+      <DialogsHiddenContext.Provider value={hidden}>
+        <DiffViewerDialog scrollToFile="first.ts" worktreePath="/repo" onClose={() => undefined} />
+      </DialogsHiddenContext.Provider>
+    ),
+    document.body,
+  );
+  const find = () => {
+    const event = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, cancelable: true });
+    document.dispatchEvent(event);
+    return event;
+  };
+  expect(find().defaultPrevented).toBe(false);
+  setHidden(false);
+  expect(find().defaultPrevented).toBe(true);
+});
+
+it.each([
+  { selectedCommit: 'abc123', channel: IPC.GetCommitDiffs, expands: false },
+  { selectedCommit: null, channel: IPC.GetAllFileDiffs, expands: true },
+] as const)(
+  'expands unchanged lines from the file on disk only for live changes: $selectedCommit',
+  async ({ selectedCommit, channel, expands }) => {
+    // One change at line 9 leaves eight unchanged lines above it, too many to show unasked.
+    const raw = 'diff --git a/first.ts b/first.ts\n@@ -9 +9 @@\n-old\n+new\n';
+    vi.mocked(invoke).mockImplementation(async (requested) =>
+      requested === channel
+        ? raw
+        : requested === IPC.GetFileDiff
+          ? { newContent: `${'TODAY\n'.repeat(8)}new\n` }
+          : undefined,
+    );
+    const host = document.createElement('div');
+    document.body.append(host);
+    dispose = render(
+      () => (
+        <DiffViewerDialog
+          tour={createChangeTour()}
+          scrollToFile="first.ts"
+          worktreePath="/repo"
+          taskId="task"
+          selectedCommit={selectedCommit}
+          onClose={() => {}}
+        />
+      ),
+      host,
+    );
+    await vi.waitFor(() => expect(host.querySelectorAll('[data-line-type="add"]')).toHaveLength(1));
+    const gap = await vi.waitFor(() => {
+      const found = [...host.querySelectorAll('div')].find(
+        (el) => el.children.length === 0 && / lines (hidden|not shown)$/.test(el.textContent ?? ''),
+      );
+      if (!found) throw new Error('no gap row yet');
+      return found;
+    });
+    expect(gap.textContent).toBe(expands ? '8 lines hidden' : '8 lines not shown');
+    gap.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // A past commit's line numbers do not match today's file, so nothing is read from it.
+    expect(host.textContent?.includes('TODAY')).toBe(expands);
+  },
+);

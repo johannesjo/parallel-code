@@ -1,22 +1,48 @@
+import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktree-includes';
+import { sanitizeRunCommands } from '../lib/run-commands';
 import { produce } from 'solid-js/store';
 import { openDialog } from '../lib/dialog';
 import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import { store, setStore } from './core';
-import type { Project } from './types';
-import { sanitizeBranchPrefix } from '../lib/branch-name';
-import { documentAgentTaskId, githubAgentTaskId } from '../documents/task-id';
+import type { Project, Task } from './types';
+import type { ProjectDelegationPolicy } from '../../electron/shared/delegation-types';
+import { normalizeBranchPattern } from '../../electron/shared/branch-name';
+import { sanitizeProjectIcon } from '../lib/project-icon';
+import { projectHiddenAgentTaskIds } from '../documents/task-id';
+import { closeProjectPages } from './project-pages';
+import { forgetBlockEdits } from '../documents/block-edit-state';
+import { folderName } from '../documents/add-project-plan';
 import { forgetGitHubLists } from './github-list-storage';
 import { clearAgentActivity } from './taskStatus';
 import { assignFreshSessionId } from './session-ids';
 import { forgetAgentPrompts } from '../lib/prompt-history';
 import { delegationRequest, registerTaskAuthority } from './delegation';
+import { reattachLibrary } from './library-page';
 
-export const PASTEL_HUES = [0, 30, 60, 120, 180, 210, 260, 300, 330];
+// Pastels, plus one deeper blue so two blue projects stay distinguishable.
+export const PROJECT_COLORS = [
+  'hsl(0, 70%, 75%)',
+  'hsl(30, 70%, 75%)',
+  'hsl(60, 70%, 75%)',
+  'hsl(120, 70%, 75%)',
+  'hsl(180, 70%, 75%)',
+  'hsl(210, 70%, 75%)',
+  'hsl(220, 70%, 62%)',
+  'hsl(260, 70%, 75%)',
+  'hsl(300, 70%, 75%)',
+  'hsl(330, 70%, 75%)',
+];
 
 export function randomPastelColor(): string {
-  const hue = PASTEL_HUES[Math.floor(Math.random() * PASTEL_HUES.length)];
-  return `hsl(${hue}, 70%, 75%)`;
+  return PROJECT_COLORS[Math.floor(Math.random() * PROJECT_COLORS.length)];
+}
+
+const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+/** Projects are listed alphabetically everywhere; the store array is that order. */
+export function sortProjects(projects: Project[]): void {
+  projects.sort((a, b) => byName.compare(a.name, b.name));
 }
 
 export function getProject(projectId: string): Project | undefined {
@@ -30,28 +56,59 @@ export function addProject(name: string, path: string, isGitRepo?: boolean): str
   setStore(
     produce((s) => {
       s.projects.push(project);
+      sortProjects(s.projects);
       s.lastProjectId = id;
     }),
   );
+  // Agents and cross-project read confirmations show this name instead of the folder name.
+  void delegationRequest({
+    action: 'projectPolicy',
+    policy: { projectId: id, projectName: name, allowPeerAccess: false },
+  }).catch((error: unknown) => console.warn('Could not send the new project name:', error));
+  // A Library kept when an earlier copy of this project was removed comes back.
+  reattachLibrary(id, path);
   return id;
 }
 
 /** A document project: a git repo plus one document inside it. */
 export function addDocumentProject(name: string, path: string, documentPath: string): string {
+  return pushDocumentProject({ name, path, documentPath });
+}
+
+/** A quick edit: a document project on the private copy of a file that lives elsewhere. */
+export function addQuickEditProject(
+  target: { projectRoot: string; documentPath: string; sourcePath: string },
+  transient: boolean,
+): string {
+  return pushDocumentProject({
+    ...(transient ? { quickEditTransient: true } : {}),
+    // `spec.md · docs`: quick edits of same-named files stay apart under Files.
+    name: `${target.documentPath} · ${target.sourcePath.split(/[\\/]/).slice(-2, -1)[0] || '/'}`,
+    path: target.projectRoot,
+    documentPath: target.documentPath,
+    quickEditSource: target.sourcePath,
+  });
+}
+
+function pushDocumentProject(
+  fields: Pick<
+    Project,
+    'name' | 'path' | 'documentPath' | 'quickEditSource' | 'quickEditTransient'
+  >,
+): string {
   const id = crypto.randomUUID();
   const project: Project = {
     id,
-    name,
-    path,
     color: randomPastelColor(),
     isGitRepo: true,
     kind: 'document',
-    documentPath,
+    ...fields,
   };
   // Not the default for new tasks: a document project has no task flow.
   setStore(
     produce((s) => {
       s.projects.push(project);
+      sortProjects(s.projects);
     }),
   );
   return id;
@@ -61,15 +118,62 @@ export function isDocumentProject(project: Project | undefined): boolean {
   return project?.kind === 'document' && typeof project.documentPath === 'string';
 }
 
+/** A transient quick edit now holds work: list it under Files and stop cleaning it up. */
+export function keepQuickEdit(projectId: string): void {
+  setStore(
+    produce((s) => {
+      const project = s.projects.find((p) => p.id === projectId);
+      if (project) delete project.quickEditTransient;
+    }),
+  );
+}
+
+/** Projects the sidebar lists: files opened from elsewhere live under Workspace instead. */
+export function sidebarProjects(): Project[] {
+  return store.projects.filter((project) => !project.quickEditSource);
+}
+
+/**
+ * Kept files opened from a task, newest open first; ones never reopened since
+ * this list existed follow by name. A file opened just to read stays out until it holds work.
+ */
+export function openedFiles(): Project[] {
+  return store.projects
+    .filter((project) => project.quickEditSource && !project.quickEditTransient)
+    .sort(
+      (a, b) =>
+        (b.quickEditOpenedAt ?? 0) - (a.quickEditOpenedAt ?? 0) || a.name.localeCompare(b.name),
+    );
+}
+
+/** Records an open of a quick edit, which orders the opened-files list. */
+export function markQuickEditOpened(projectId: string): void {
+  setStore('projects', (p) => p.id === projectId, 'quickEditOpenedAt', Date.now());
+}
+
 /** Projects that take tasks. Document projects have no task flow, so nothing offers them. */
 export function codeProjects(): Project[] {
   return store.projects.filter((project) => !isDocumentProject(project));
 }
 
+// A project added later at the same path would otherwise reopen stale editors.
+// Another document project in the same repo still shows them; a code project
+// never does.
+function forgetBlockEditsLeftBy(projectId: string, root: string): void {
+  const kept = store.projects.some(
+    (p) => p.id !== projectId && p.path === root && isDocumentProject(p),
+  );
+  if (!kept) forgetBlockEdits(root);
+}
+
 export function removeProject(projectId: string): void {
-  // Guard: skip removal if any tasks still reference this project
+  // Guard: skip removal if any tasks still reference this project. One marked
+  // removing has closed and only waits for its exit animation to leave the store.
   const allTaskIds = [...store.taskOrder, ...store.collapsedTaskOrder];
-  const hasLinkedTasks = allTaskIds.some((tid) => store.tasks[tid]?.projectId === projectId);
+  const hasLinkedTasks = allTaskIds.some((tid) => {
+    const task = store.tasks[tid];
+    return task?.projectId === projectId && task.closingStatus !== 'removing';
+  });
   if (hasLinkedTasks) {
     console.warn(
       'removeProject: skipped — tasks still reference this project. Use removeProjectWithTasks.',
@@ -77,6 +181,14 @@ export function removeProject(projectId: string): void {
     return;
   }
 
+  const root = store.projects.find((p) => p.id === projectId)?.path;
+  if (root) forgetBlockEditsLeftBy(projectId, root);
+  const quickEditRoot = store.projects.find((p) => p.id === projectId && p.quickEditSource)?.path;
+  // A removed quick edit stops writing to its original; its copy stays for a later reopen.
+  if (quickEditRoot)
+    invoke(IPC.StopQuickEdit, { projectRoot: quickEditRoot }).catch((err: unknown) =>
+      console.error('Failed to stop quick edit sync:', err),
+    );
   setStore(
     produce((s) => {
       s.projects = s.projects.filter((p) => p.id !== projectId);
@@ -86,9 +198,16 @@ export function removeProject(projectId: string): void {
       delete s.missingProjectIds[projectId];
       // A stale id would keep task shortcuts disabled with no page shown.
       if (s.githubIssuesProjectId === projectId) s.githubIssuesProjectId = null;
+      if (s.libraryProjectId === projectId) s.libraryProjectId = null;
+      if (s.kanbanProjectId === projectId) s.kanbanProjectId = null;
+      // An idea outlives its project: it stays, belonging to none.
+      for (const idea of s.taskIdeas) if (idea.projectId === projectId) idea.projectId = null;
     }),
   );
   forgetGitHubLists(projectId);
+  // The main process would otherwise keep a removed project's secrets until restart.
+  void syncProjectAgentEnv(projectId, undefined);
+  void syncProjectWorktreeSettings(projectId, undefined);
 }
 
 export function updateProject(
@@ -99,23 +218,34 @@ export function updateProject(
       | 'allowPeerAccess'
       | 'name'
       | 'color'
+      | 'icon'
       | 'branchPrefix'
       | 'deleteBranchOnClose'
       | 'defaultGitIsolation'
       | 'defaultBaseBranch'
+      | 'startFromLocalBase'
       | 'coverageReportPath'
       | 'verifyCommand'
+      | 'agentEnv'
       | 'evidenceChecks'
-      | 'evidenceModel'
-      | 'evidenceAutoBuild'
+      | 'verifyAutoRun'
+      | 'reviewChecks'
       | 'terminalBookmarks'
+      | 'runCommands'
+      | 'worktreeSetupScript'
+      | 'worktreeTeardownScript'
+      | 'worktreeSuspendScript'
+      | 'worktreeResumeScript'
+      | 'worktreeIncludes'
       | 'isGitRepo'
       | 'documentMainAgentId'
       | 'documentSessions'
       | 'documentModels'
       | 'documentTerminalAgentId'
       | 'documentOpenPath'
+      | 'documentRecentPaths'
       | 'documentZoom'
+      | 'documentPanelCollapsed'
     >
   >,
 ): void {
@@ -128,26 +258,49 @@ export function updateProject(
         s.projects[idx].allowPeerAccess = updates.allowPeerAccess;
       if (updates.name !== undefined) s.projects[idx].name = updates.name;
       if (updates.color !== undefined) s.projects[idx].color = updates.color;
+      if (Object.prototype.hasOwnProperty.call(updates, 'icon'))
+        s.projects[idx].icon = sanitizeProjectIcon(updates.icon);
       if (updates.branchPrefix !== undefined)
-        s.projects[idx].branchPrefix = sanitizeBranchPrefix(updates.branchPrefix);
+        s.projects[idx].branchPrefix = normalizeBranchPattern(updates.branchPrefix);
       if (updates.deleteBranchOnClose !== undefined)
         s.projects[idx].deleteBranchOnClose = updates.deleteBranchOnClose;
       if (updates.defaultGitIsolation !== undefined)
         s.projects[idx].defaultGitIsolation = updates.defaultGitIsolation;
       if (Object.prototype.hasOwnProperty.call(updates, 'defaultBaseBranch'))
         s.projects[idx].defaultBaseBranch = updates.defaultBaseBranch;
+      if (updates.startFromLocalBase !== undefined)
+        s.projects[idx].startFromLocalBase = updates.startFromLocalBase || undefined;
       if (Object.prototype.hasOwnProperty.call(updates, 'coverageReportPath'))
         s.projects[idx].coverageReportPath = updates.coverageReportPath;
       if (Object.prototype.hasOwnProperty.call(updates, 'verifyCommand'))
         s.projects[idx].verifyCommand = updates.verifyCommand;
+      if (Object.prototype.hasOwnProperty.call(updates, 'agentEnv'))
+        s.projects[idx].agentEnv = updates.agentEnv;
       if (Object.prototype.hasOwnProperty.call(updates, 'evidenceChecks'))
         s.projects[idx].evidenceChecks = updates.evidenceChecks;
-      if (Object.prototype.hasOwnProperty.call(updates, 'evidenceModel'))
-        s.projects[idx].evidenceModel = updates.evidenceModel;
-      if (updates.evidenceAutoBuild !== undefined)
-        s.projects[idx].evidenceAutoBuild = updates.evidenceAutoBuild;
+      // Stored only when off, matching how persistence normalizes it.
+      if (updates.verifyAutoRun !== undefined)
+        s.projects[idx].verifyAutoRun = updates.verifyAutoRun ? undefined : false;
+      if (updates.reviewChecks !== undefined)
+        s.projects[idx].reviewChecks = [...updates.reviewChecks];
       if (updates.terminalBookmarks !== undefined)
         s.projects[idx].terminalBookmarks = updates.terminalBookmarks;
+      if (Object.prototype.hasOwnProperty.call(updates, 'runCommands'))
+        s.projects[idx].runCommands = sanitizeRunCommands(updates.runCommands);
+      if (Object.prototype.hasOwnProperty.call(updates, 'worktreeSetupScript'))
+        s.projects[idx].worktreeSetupScript = sanitizeWorktreeScript(updates.worktreeSetupScript);
+      if (Object.prototype.hasOwnProperty.call(updates, 'worktreeTeardownScript'))
+        s.projects[idx].worktreeTeardownScript = sanitizeWorktreeScript(
+          updates.worktreeTeardownScript,
+        );
+      if (Object.prototype.hasOwnProperty.call(updates, 'worktreeSuspendScript'))
+        s.projects[idx].worktreeSuspendScript = sanitizeWorktreeScript(
+          updates.worktreeSuspendScript,
+        );
+      if (Object.prototype.hasOwnProperty.call(updates, 'worktreeResumeScript'))
+        s.projects[idx].worktreeResumeScript = sanitizeWorktreeScript(updates.worktreeResumeScript);
+      if (Object.prototype.hasOwnProperty.call(updates, 'worktreeIncludes'))
+        s.projects[idx].worktreeIncludes = sanitizeWorktreeIncludes(updates.worktreeIncludes);
       if (updates.isGitRepo !== undefined) s.projects[idx].isGitRepo = updates.isGitRepo;
       if (updates.documentMainAgentId !== undefined)
         s.projects[idx].documentMainAgentId = updates.documentMainAgentId;
@@ -159,7 +312,12 @@ export function updateProject(
         s.projects[idx].documentTerminalAgentId = updates.documentTerminalAgentId;
       if (updates.documentOpenPath !== undefined)
         s.projects[idx].documentOpenPath = updates.documentOpenPath;
+      if (updates.documentRecentPaths !== undefined)
+        s.projects[idx].documentRecentPaths = updates.documentRecentPaths;
+      if (updates.documentPanelCollapsed !== undefined)
+        s.projects[idx].documentPanelCollapsed = updates.documentPanelCollapsed;
       if (updates.documentZoom !== undefined) s.projects[idx].documentZoom = updates.documentZoom;
+      if (updates.name !== undefined) sortProjects(s.projects);
     }),
   );
   if (
@@ -167,6 +325,54 @@ export function updateProject(
     updates.verifyCommand !== previousVerifyCommand
   ) {
     syncCoordinatorVerifyCommand(projectId, updates.verifyCommand);
+  }
+  if (Object.prototype.hasOwnProperty.call(updates, 'agentEnv')) {
+    void syncProjectAgentEnv(projectId, updates.agentEnv);
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(updates, 'worktreeTeardownScript') ||
+    Object.prototype.hasOwnProperty.call(updates, 'worktreeIncludes') ||
+    Object.prototype.hasOwnProperty.call(updates, 'branchPrefix')
+  ) {
+    void syncProjectWorktreeSettings(projectId, getProject(projectId));
+  }
+}
+
+/** Hands the project's agent env vars to the main process, which applies them
+ *  at spawn. Never rejects; the warning leaves the values out. */
+export async function syncProjectAgentEnv(
+  projectId: string,
+  env: Record<string, string> | undefined,
+): Promise<void> {
+  try {
+    await invoke(IPC.SetProjectAgentEnv, { projectId, env: env ?? {} });
+  } catch (error) {
+    console.warn('Could not apply project environment variables:', String(error));
+  }
+}
+
+/** Hands the project's teardown script, saved worktree includes, memory
+ *  setting and branch pattern to the main process, which creates and closes coordinator sub-tasks
+ *  without asking the renderer. A missing project clears them. Never rejects. */
+export async function syncProjectWorktreeSettings(
+  projectId: string,
+  project:
+    | Pick<
+        Project,
+        'worktreeTeardownScript' | 'worktreeIncludes' | 'memoryInPrompts' | 'branchPrefix'
+      >
+    | undefined,
+): Promise<void> {
+  try {
+    await invoke(IPC.SetProjectWorktreeSettings, {
+      projectId,
+      teardownScript: project?.worktreeTeardownScript,
+      includes: project?.worktreeIncludes,
+      ...(project?.memoryInPrompts === false && { memoryInPrompts: false }),
+      ...(project?.branchPrefix && { branchPrefix: project.branchPrefix }),
+    });
+  } catch (error) {
+    console.warn('Could not apply project worktree settings:', String(error));
   }
 }
 
@@ -200,27 +406,43 @@ function syncCoordinatorVerifyCommand(projectId: string, verifyCommand: string |
 
 export function getProjectBranchPrefix(projectId: string): string {
   const raw = store.projects.find((p) => p.id === projectId)?.branchPrefix ?? 'task';
-  return sanitizeBranchPrefix(raw);
+  return normalizeBranchPattern(raw);
 }
 
 export function getProjectPath(projectId: string): string | undefined {
   return store.projects.find((p) => p.id === projectId)?.path;
 }
 
+/** The branch new tasks start from: the project setting, else the repository's main branch. */
+export async function getProjectBaseBranch(project: Project): Promise<string> {
+  return (
+    project.defaultBaseBranch ??
+    (await invoke<string>(IPC.GetMainBranch, { projectRoot: project.path }))
+  );
+}
+
 export function projectIsGitRepo(projectId: string): boolean {
   return getProject(projectId)?.isGitRepo !== false;
 }
 
+let picking = false;
+
+/** Asks for a folder and links it; null when cancelled, or while the dialog is already open. */
 export async function pickAndAddProject(): Promise<string | null> {
-  const selected = await openDialog({ directory: true, multiple: false });
-  if (!selected) return null;
-  const path = selected as string;
+  // A button, Ctrl+N and a dropped link can all ask at once; one dialog answers them.
+  if (picking) return null;
+  picking = true;
+  try {
+    const selected = await openDialog({ directory: true, multiple: false });
+    if (!selected) return null;
+    const path = selected as string;
 
-  const isGitRepo = await invoke<boolean>(IPC.CheckIsGitRepo, { path });
+    const isGitRepo = await invoke<boolean>(IPC.CheckIsGitRepo, { path });
 
-  const segments = path.split('/');
-  const name = segments[segments.length - 1] || path;
-  return addProject(name, path, isGitRepo);
+    return addProject(folderName(path), path, isGitRepo);
+  } finally {
+    picking = false;
+  }
 }
 
 /** Check each project path and record which ones are missing. */
@@ -249,20 +471,32 @@ export async function relinkProject(projectId: string): Promise<boolean> {
   if (!exists) return false;
   const project = getProject(projectId);
   if (!project) return false;
-  const task =
-    store.tasks[
-      project.kind === 'document' ? documentAgentTaskId(projectId) : githubAgentTaskId(projectId)
-    ];
-  if (task && task.worktreePath !== newPath) {
+  if (project.path !== newPath) forgetBlockEditsLeftBy(projectId, project.path);
+  const moved = projectHiddenAgentTaskIds(project)
+    .map((id) => store.tasks[id])
+    .filter((task): task is Task => !!task && task.worktreePath !== newPath);
+  // The board reads its file from the project path it opened with.
+  if (store.kanbanProjectId === projectId && project.path !== newPath) {
+    setStore('kanbanProjectId', null);
+  }
+  if (moved.length) {
     // Unmount before stopping old PTYs; an attached process cannot change cwd.
     if (store.activeDocumentProjectId === projectId) setStore('activeDocumentProjectId', null);
-    if (store.githubIssuesProjectId === projectId) setStore('githubIssuesProjectId', null);
+    if (
+      store.githubIssuesProjectId === projectId ||
+      store.libraryProjectId === projectId ||
+      store.kanbanProjectId === projectId
+    ) {
+      closeProjectPages();
+    }
     await Promise.all(
-      [...task.agentIds, ...task.shellAgentIds].map((agentId) =>
-        invoke(IPC.KillAgent, { agentId }),
+      moved.flatMap((task) =>
+        [...task.agentIds, ...task.shellAgentIds].map((agentId) =>
+          invoke(IPC.KillAgent, { agentId }),
+        ),
       ),
     );
-    for (const id of task.agentIds) clearAgentActivity(id);
+    for (const task of moved) for (const id of task.agentIds) clearAgentActivity(id);
   }
 
   setStore(
@@ -271,7 +505,7 @@ export async function relinkProject(projectId: string): Promise<boolean> {
       if (idx === -1) return;
       s.projects[idx].path = newPath;
       s.projects[idx].isGitRepo = isGitRepo;
-      if (task && task.worktreePath !== newPath) {
+      for (const task of moved) {
         s.tasks[task.id].worktreePath = newPath;
         for (const id of task.agentIds) {
           const agent = s.agents[id];
@@ -295,11 +529,13 @@ export async function relinkProject(projectId: string): Promise<boolean> {
   );
 
   if (exists) {
-    setStore('missingProjectIds', (prev: Record<string, true>) => {
-      const next = { ...prev };
-      delete next[projectId];
-      return next;
-    });
+    // A returned copy would be merged into the old object, keeping the key.
+    setStore(
+      'missingProjectIds',
+      produce((missing) => {
+        delete missing[projectId];
+      }),
+    );
   }
   return exists;
 }
@@ -308,14 +544,36 @@ export function isProjectMissing(projectId: string): boolean {
   return projectId in store.missingProjectIds;
 }
 
+/** Whether a project can have a plan: a code project still on disk. */
+export function isPlannableProject(projectId: string | null): boolean {
+  const project = store.projects.find((p) => p.id === projectId);
+  return !!project && !isDocumentProject(project) && !isProjectMissing(project.id);
+}
+
+/**
+ * What the main process enforces for a project's agents. A push replaces the
+ * whole policy there, so every push sends all of it.
+ */
+export function delegationPolicy(project: Project): ProjectDelegationPolicy {
+  return {
+    projectId: project.id,
+    projectName: project.name,
+    allowPeerAccess: project.allowPeerAccess === true,
+    confirmTasks: project.projectChat?.confirmTasks !== false,
+  };
+}
+
 /** Peer permission changes take effect in the main process before the UI reports success. */
 export async function updateProjectCoordination(
   projectId: string,
   allowPeerAccess: boolean,
 ): Promise<void> {
+  const project = store.projects.find((p) => p.id === projectId);
   await delegationRequest({
     action: 'projectPolicy',
-    policy: { projectId, allowPeerAccess },
+    policy: project
+      ? { ...delegationPolicy(project), allowPeerAccess }
+      : { projectId, projectName: projectId, allowPeerAccess },
   });
   updateProject(projectId, { allowPeerAccess });
 }

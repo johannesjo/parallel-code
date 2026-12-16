@@ -33,6 +33,14 @@ vi.mock('./core', async () => {
   return core.harness.moduleMock();
 });
 
+const prs = vi.hoisted(() => ({ awaiting: new Set<string>() }));
+vi.mock('./task-prs', () => ({
+  awaitsOpenPr: (task: Task) => prs.awaiting.has(task.id),
+}));
+vi.mock('./pr-babysit', () => ({ isPrBabysat: () => false }));
+// Its own behaviour is covered in AttentionTray.client.test.tsx.
+vi.mock('./task-visits', () => ({ getTaskChangesSinceVisit: () => [] }));
+
 vi.mock('./taskStatus', () => ({
   getTaskOpenQuestions: (taskId: string) => status.questions.get(taskId) ?? [],
   isTaskWorking: (taskId: string) => status.working.has(taskId),
@@ -67,6 +75,7 @@ import {
   computeAttentionEntries,
   getChildAttentionSummary,
   jumpToWaitingTask,
+  mostPressingAttention,
 } from './sidebar-attention';
 
 function questionEntries() {
@@ -92,6 +101,33 @@ function askingTask(taskId: string, task: MockTask, question: TaskOpenQuestion |
   mockStore.tasks[taskId] = { agentIds: [], shellAgentIds: [], ...task };
   if (question) status.questions.set(taskId, [question]);
 }
+
+describe('question wording', () => {
+  const question = () => computeAttentionEntries().find((entry) => entry.kind === 'question');
+
+  it('names the agent without a pane number when the task has one agent', () => {
+    mockStore.taskOrder = ['task-1'];
+    askingTask('task-1', { agentIds: ['agent-1'] }, { agentId: 'agent-1', since: 1 });
+    expect(question()?.detail).toBe('Agent');
+  });
+
+  it('numbers panes only when the task has several agents', () => {
+    mockStore.taskOrder = ['task-1'];
+    askingTask('task-1', { agentIds: ['agent-1', 'agent-2'] }, { agentId: 'agent-2', since: 1 });
+    expect(question()?.detail).toBe('Agent · pane 2');
+  });
+
+  it('says Approve for a chat approval request', () => {
+    mockStore.taskOrder = ['task-1'];
+    askingTask('task-1', { agentIds: ['agent-1'] }, { agentId: 'agent-1', since: 1 });
+    (mockStore.agents as Record<string, unknown>)['agent-1'] = {
+      def: { name: 'Claude Code' },
+      chatState: { requests: [{ id: 1, since: 1, kind: 'approval', text: '' }] },
+    };
+    expect(question()?.label).toBe('Approve request');
+    expect(question()?.detail).toBe('Claude Code');
+  });
+});
 
 describe('questionEntries', () => {
   it('returns only tasks waiting on an answer, newest question first', () => {
@@ -222,6 +258,25 @@ describe('independent attention reasons', () => {
     expect(computeAttentionEntries().map((entry) => entry.kind)).toEqual(['review']);
   });
 
+  it('holds back a signalled-done review while its PR is open', () => {
+    mockStore.taskOrder = ['task-1'];
+    mockStore.tasks['task-1'] = {
+      id: 'task-1',
+      agentIds: [],
+      integrationPolicy: 'review',
+      signalDoneReceived: true,
+    };
+    status.questions.clear();
+    prs.awaiting.add('task-1');
+    try {
+      expect(computeAttentionEntries()).toEqual([]);
+      prs.awaiting.delete('task-1');
+      expect(computeAttentionEntries().map((entry) => entry.kind)).toEqual(['review']);
+    } finally {
+      prs.awaiting.clear();
+    }
+  });
+
   it('removes a superseded review and changes its identity on a fresh completion', () => {
     seedReview();
     const key = computeAttentionEntries().find((entry) => entry.kind === 'review')?.key;
@@ -275,6 +330,8 @@ describe('independent attention reasons', () => {
       sessionInstanceId: 'session',
       taskId: 'task-1',
       name: 'Task',
+      projectId: 'project',
+      projectName: 'Project',
       agentLabel: 'Claude',
       branchName: 'task',
       status: 'running',
@@ -310,6 +367,33 @@ describe('independent attention reasons', () => {
     expect(computeAttentionEntries().map((entry) => entry.kind)).toEqual(['review']);
   });
 
+  it('names a task’s most pressing reason as the tray ranks them: questions, then failures, then reviews', () => {
+    seedReview();
+    expect(mostPressingAttention('task-1')).toMatchObject({ kind: 'question', since: 100 });
+    // Of two askers, the one the tray lists first: the newest.
+    status.questions.set('task-1', [
+      { agentId: 'agent-1', since: 100 },
+      { agentId: 'agent-2', since: 200 },
+    ]);
+    expect(mostPressingAttention('task-1')).toMatchObject({ kind: 'question', since: 200 });
+    status.questions.clear();
+    expect(mostPressingAttention('task-1')).toMatchObject({
+      kind: 'review',
+      label: 'Review result',
+      since: Date.parse('2026-09-26T10:00:00Z'),
+    });
+    delegation.states['task-1'] = {
+      attempts: [{ parentTaskId: 'task-1', requestId: 'r', name: 'Child', status: 'failed' }],
+      messages: [],
+      paused: false,
+    };
+    expect(mostPressingAttention('task-1')).toMatchObject({
+      kind: 'launch_failed',
+      label: 'Child launch failed: Child',
+    });
+    expect(mostPressingAttention('nothing')).toBeUndefined();
+  });
+
   it('omits closing or removed tasks', () => {
     seedReview();
     mockStore.tasks['task-1'].closingStatus = 'closing';
@@ -318,6 +402,15 @@ describe('independent attention reasons', () => {
     expect(computeAttentionEntries()).toEqual([]);
     delete mockStore.tasks['task-1'];
     expect(computeAttentionEntries()).toEqual([]);
+  });
+
+  it('counts the tasks Project chat created or was handed as its children', () => {
+    seedReview();
+    mockStore.tasks['task-1'].createdByTaskId = 'kanban-agent-p1';
+    expect(getChildAttentionSummary('kanban-agent-p1')).toBe('1 need attention');
+    mockStore.tasks['task-1'].createdByTaskId = undefined;
+    mockStore.tasks['task-1'].handedToTaskId = 'kanban-agent-p1';
+    expect(getChildAttentionSummary('kanban-agent-p1')).toBe('1 need attention');
   });
 
   it('counts distinct children and independent working tasks, with failed launches separate', () => {
@@ -338,6 +431,16 @@ describe('independent attention reasons', () => {
     );
     mockStore.tasks['task-1'].coordinatedBy = undefined;
     expect(getChildAttentionSummary('parent')).toBe('1 launch failed');
+  });
+
+  it('leaves archived children out of the summary; their rows are folded away', () => {
+    seedReview();
+    mockStore.tasks['task-1'].coordinatedBy = 'parent';
+    mockStore.tasks['task-1'].collapsed = true;
+    mockStore.taskOrder = [];
+    mockStore.collapsedTaskOrder = ['task-1'];
+    status.working.add('task-1');
+    expect(getChildAttentionSummary('parent')).toBe('');
   });
 });
 

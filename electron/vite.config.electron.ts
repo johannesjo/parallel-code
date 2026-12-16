@@ -1,6 +1,7 @@
 import path from 'path';
 import { defineConfig, type Plugin } from 'vite';
 import solid from 'vite-plugin-solid';
+import { vizPagePlugin } from './vite.viz-page.ts';
 
 const rootDir = path.resolve(process.cwd());
 const parentDir = path.resolve(rootDir, '..');
@@ -30,7 +31,9 @@ export const RENDERER_CSP = [
   "media-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'none'",
-  "frame-src 'none'",
+  // The embedded pages: the sandbox visualizations run in (electron/shared/viz-frame.ts)
+  // and viewed HTML pages (electron/html-page/).
+  'frame-src pc-viz: pc-page:',
 ].join('; ');
 
 function rendererCspPlugin(): Plugin {
@@ -51,7 +54,7 @@ function rendererCspPlugin(): Plugin {
 
 export default defineConfig({
   base: './',
-  plugins: [solid(), rendererCspPlugin()],
+  plugins: [solid(), rendererCspPlugin(), vizPagePlugin()],
   clearScreen: false,
   server: {
     port: 1421,

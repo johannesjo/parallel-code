@@ -1,0 +1,1338 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Garden</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #161c13;
+        color: #f3e7d3;
+        font:
+          13px/1.4 ui-rounded,
+          system-ui,
+          sans-serif;
+      }
+      /* `hidden` loses to any `display` set below, so it is given the last word. */
+      [hidden] {
+        display: none !important;
+      }
+      #garden {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+      }
+      #garden:focus-visible {
+        outline: 2px solid #d9a066;
+        outline-offset: -2px;
+      }
+      nav,
+      aside {
+        position: fixed;
+        top: 12px;
+        width: 240px;
+        padding: 10px 12px;
+        background: #2a1f19eb;
+        border: 1px solid #5a4636;
+        border-radius: 10px;
+        box-shadow: 0 8px 24px #0000004d;
+        overflow-wrap: anywhere;
+      }
+      nav {
+        left: 12px;
+        /* Room for a card's project, agent and age on one line. */
+        width: 280px;
+      }
+      /* An empty list keeps its box, unseen: the garden leaves room for it either way. */
+      nav[hidden] {
+        display: block !important;
+        visibility: hidden;
+      }
+      aside {
+        right: 12px;
+      }
+      h2 {
+        margin: 0 0 6px;
+        font-size: 13px;
+      }
+      p,
+      ul {
+        margin: 0 0 8px;
+        padding: 0;
+        list-style: none;
+        color: #c9b49a;
+      }
+      ul {
+        max-height: 40vh;
+        overflow-y: auto;
+      }
+      form {
+        display: flex;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+      }
+      footer {
+        position: fixed;
+        right: 12px;
+        bottom: 10px;
+        left: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 2px 16px;
+        color: #a99c84;
+        /* Written over the lawn: a drag that starts on it still moves the garden. */
+        pointer-events: none;
+      }
+      /* The app's cards and controls (pc.ui), in the garden's warm evening colours. */
+      :root {
+        --pc-fg: #f3e7d3;
+        --pc-fg-muted: #c9b49a;
+        --pc-focus: #d9a066;
+        --pc-input-bg: #33271f;
+        --pc-border: #5a4636;
+        --pc-hover: #3d2f25;
+        --pc-working: #7cc8ef;
+        --pc-needs-you: #ffb347;
+        --pc-idle: #a89e8e;
+        --pc-done: #93d68a;
+        --pc-failed: #ef7a6a;
+      }
+      /* The 1px leaves room for a focused card's ring, which the scrolling list would cut. */
+      #attention-list {
+        display: grid;
+        /* Lets a card narrow below its one-line meta, which then ends in an ellipsis. */
+        grid-template-columns: minmax(0, 1fr);
+        gap: 6px;
+        padding: 1px;
+      }
+      #draft {
+        margin-top: 6px;
+      }
+      /* A narrow window keeps the key on one line, clear of the names under the beds. */
+      @media (max-width: 760px) {
+        #hint {
+          display: none;
+        }
+      }
+      #legend {
+        display: inline-flex;
+        align-items: center;
+        /* On the right also when the hint is hidden in a narrow window. */
+        margin-left: auto;
+      }
+      #legend canvas {
+        width: 18px;
+        height: 18px;
+        margin: 0 3px 0 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas
+      id="garden"
+      tabindex="0"
+      role="application"
+      aria-label="Garden: projects are garden beds, tasks are plants. Arrow keys step through them."
+    ></canvas>
+    <nav id="attention" aria-label="Tasks that need you" hidden>
+      <h2>Needs you</h2>
+      <ul id="attention-list"></ul>
+    </nav>
+    <aside id="panel" hidden>
+      <div aria-live="polite">
+        <h2 id="title"></h2>
+        <p id="facts"></p>
+      </div>
+      <div id="task-actions">
+        <button id="open" class="pc-button pc-button-primary" type="button">Open task</button>
+        <button id="stop" class="pc-button" type="button">Stop agent</button>
+        <button id="finish" class="pc-button" type="button">Finish…</button>
+        <form id="message">
+          <input
+            class="pc-input"
+            name="text"
+            aria-label="Message the agent"
+            placeholder="Message the agent"
+            required
+          />
+          <button class="pc-button">Send</button>
+        </form>
+      </div>
+      <form id="new-task">
+        <input
+          class="pc-input"
+          name="prompt"
+          aria-label="New task"
+          placeholder="New task in this project"
+          required
+        />
+        <button class="pc-button pc-button-primary">Start</button>
+      </form>
+      <button id="draft" class="pc-button" type="button">More options…</button>
+      <p id="status" role="status"></p>
+    </aside>
+    <footer>
+      <span id="hint">Click or use the arrow keys to pick · drag or scroll to stroll along</span>
+      <span id="legend"></span>
+    </footer>
+    <script>
+      // The app injects `window.parallelCode` before this script runs. It is the
+      // whole API: onData() for live data, and a handful of actions.
+      const pc = window.parallelCode;
+      const $ = (id) => document.getElementById(id);
+      const canvas = $('garden');
+      // Not const: the key's small pictures borrow the garden's own drawing code.
+      let ctx = canvas.getContext('2d');
+      const STATES = ['idle', 'working', 'needs-you', 'done', 'failed'];
+      const LANTERN = '#ffb347'; // the one loud colour: what needs you, as on the app's cards
+      const PETAL = '#e9a2c0'; // a flower's colour where its project has none
+      const GREENS = ['#6f9e46', '#5e9348', '#7ba64c', '#5a8d55']; // one per plant, by its id
+      const WILTED = '#9b9656';
+      const EARTH = '#3d2b1f';
+      const IRON = '#2a211c';
+      const words = (status) => status.replace('-', ' ');
+      const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // The garden in world units. The ground is at y 0 and plants grow into negative y.
+      const PLANT = 30; // a task's plot
+      const SEEDLING = 20; // a subtask's, in a pot beside its parent
+      const RUNNER = 4; // between a plant and its seedling
+      const GAP = 10; // between neighbours in a bed
+      const EDGE = 12; // at either end of a bed
+      const FALLOW = 44; // a bed with nothing open
+      const PATH = 44; // between beds
+      const SOIL = 3; // how far the earth in a bed stands above the ground
+      const POT = 10; // a seedling's pot, standing on the soil
+      const NODE = 20; // stem between two leaves
+      const AIR = 14; // the outline round a plant stands this far over its head
+      const CROWN = 34; // over a plant's head: its bees, and room to pick it
+      const TALLEST = 240 + CROWN; // the view always makes room for this
+      const BELOW = 170; // screen pixels under the ground: the beds' boards, the names, the hints
+      const SCENERY = 430; // screen pixels above the ground at which hills and sun are drawn life size
+
+      let data = { projects: [], tasks: [] };
+      let bodies = []; // beds and plants as last drawn, for hit testing
+      let cam = { zoom: 1, x: 0, ground: 0, fits: true, max: 0 }; // how the garden sits in the window
+      let scroll = 0; // world x at the window's left edge, for a garden wider than the window
+      let glide = null; // { from, to, start }: the garden on its way to a plant picked by keyboard
+      let selected = null; // { kind: 'project' | 'task', id }
+      let hovered = null;
+      let pointer = null; // where the mouse is over the garden
+      let easing = false; // something is still growing or sliding into place
+      let ease = 1; // how much of the way there this frame takes it
+      let running = false;
+      let lastTime = null; // none after a rest, so the frame that wakes a quiet garden is a normal one
+      const shown = new Map(); // kind:id → { x, w, h } as last drawn
+
+      // Stable 32-bit number from an id, so a plant's leaves are the same on every update.
+      function hash(text) {
+        let h = 2166136261;
+        for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+        return h >>> 0;
+      }
+
+      // 0..1 from a seed and a number: where a leaf, a tree or a crumb of earth goes.
+      function noise(seed, n) {
+        let h = Math.imul(seed ^ Math.imul(n + 1, 0x9e3779b1), 0x85ebca6b);
+        h ^= h >>> 13;
+        h = Math.imul(h, 0xc2b2ae35);
+        h ^= h >>> 16;
+        return (h >>> 0) / 4294967296;
+      }
+
+      // 0..1: how much a task's branch changed, on a log scale that tops out at 3000 lines,
+      // so a one-line fix and a rewrite differ at a glance without the rewrite filling the sky.
+      // A page's data is documented for anyone to send: odd numbers count as none.
+      const lineCount = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
+      function weight(task) {
+        const lines = lineCount(task.lines?.added) + lineCount(task.lines?.removed);
+        return Math.min(Math.log10(1 + lines) / Math.log10(3001), 1);
+      }
+      // A sprout while nothing is committed, full grown from 3000 lines; a seedling about half that.
+      const height = (task, seedling) =>
+        seedling ? 24 + weight(task) * 96 : 36 + weight(task) * 204;
+
+      // Beds left to right in the projects' order, each plant in its task's place in the
+      // list: a new task is planted at the end of its bed, never between others.
+      function layout() {
+        const out = [];
+        let x = 0;
+        for (const project of data.projects) {
+          const tasks = data.tasks.filter((task) => task.projectId === project.id);
+          const ids = new Set(tasks.map((task) => task.id));
+          const bed = { kind: 'project', id: project.id, item: project, x, w: FALLOW };
+          out.push(bed);
+          let at = x + EDGE;
+          const plant = (task, seedling) => {
+            const w = seedling ? SEEDLING : PLANT;
+            const h = height(task, seedling);
+            out.push({ kind: 'task', id: task.id, item: task, project, x: at, w, h, seedling });
+            at += w;
+          };
+          // Subtasks are one level deep in Parallel Code: each is a seedling beside its parent.
+          for (const task of tasks.filter((task) => !ids.has(task.parentId))) {
+            plant(task, false);
+            for (const child of tasks.filter((other) => other.parentId === task.id)) {
+              at += RUNNER;
+              plant(child, true);
+            }
+            at += GAP;
+          }
+          if (tasks.length) bed.w = at - GAP + EDGE - x;
+          x += bed.w + PATH;
+        }
+        return out;
+      }
+
+      // Part of the way from `from` to `to`, easing out: there in about 200ms.
+      function toward(from, to) {
+        const value = from + (to - from) * ease;
+        if (Math.abs(to - value) < 0.3) return to;
+        easing = true;
+        return value;
+      }
+
+      // Moves each body part of the way to where it belongs: a plant that grew rises, one a
+      // new neighbour pushed along slides over, and a new one sprouts from the soil, all in
+      // about 200ms. The first delivery and reduced motion place everything at once.
+      function settle(targets) {
+        const first = shown.size === 0;
+        const next = targets.map((body) => {
+          const key = `${body.kind}:${body.id}`;
+          const was = shown.get(key) ?? (first ? body : { ...body, h: 0 });
+          if (!motion) return body;
+          const at = { ...body, x: toward(was.x, body.x), w: toward(was.w, body.w) };
+          if (body.kind === 'task') at.h = toward(was.h, body.h);
+          return at;
+        });
+        shown.clear();
+        for (const body of next) shown.set(`${body.kind}:${body.id}`, body);
+        return next;
+      }
+
+      const isTask = (body) => body.kind === 'task';
+      const isSelected = (body) => selected?.kind === body.kind && selected.id === body.id;
+
+      // How the garden sits in the window: as large as fits, but never so small that a plant
+      // is a sliver. A garden wider than that is strolled along.
+      function camera({ width, height }) {
+        const ground = height - BELOW;
+        // The list of what needs you lies over the sky on the left. The garden keeps clear
+        // of it whether or not anything is listed, so it stays put when the list comes or
+        // goes; a narrow window spares the list at most a third of its width.
+        const list = $('attention').getBoundingClientRect();
+        const margin = Math.max(40, Math.min(list.right + 24, width / 3));
+        const span = Math.max(width - margin - 40, 100);
+        const garden = Math.max(0, ...bodies.filter((body) => !isTask(body)).map((b) => b.x + b.w));
+        const zoom = Math.max(
+          0.05,
+          Math.min((ground - 40) / TALLEST, Math.max(span / garden, 0.6), 2.2),
+        );
+        const room = span / zoom;
+        const max = Math.max(0, garden - room);
+        scroll = Math.min(Math.max(scroll, 0), max);
+        const fits = garden <= room + 0.5; // a garden zoomed to fit exactly fits, rounding aside
+        const x = margin + (fits ? (span - garden * zoom) / 2 : -scroll * zoom);
+        return { zoom, x, ground, fits, max, room };
+      }
+
+      // Brings a plant picked by keyboard into sight when it is off along the garden.
+      function reveal(body) {
+        if (cam.fits) return;
+        const from = glide?.to ?? scroll;
+        if (body.x >= from && body.x + body.w <= from + cam.room) return;
+        const to = Math.min(Math.max(body.x + body.w / 2 - cam.room / 2, 0), cam.max);
+        glide = motion ? { from: scroll, to, start: performance.now() } : null;
+        if (!glide) scroll = to;
+        kick();
+      }
+
+      // 180ms, easing out: the app's pace for something that moves into place.
+      function walk(time) {
+        if (!glide) return;
+        const t = Math.min(Math.max((time - glide.start) / 180, 0), 1);
+        scroll = t === 1 ? glide.to : glide.from + (glide.to - glide.from) * (1 - (1 - t) ** 3);
+        if (t === 1) glide = null;
+      }
+
+      function dot(x, y, r, color) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      function oval(x, y, rx, ry, turn = 0) {
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx, ry, turn, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const wrap = (value, size) => ((value % size) + size) % size;
+
+      // An evening sky: deep blue overhead, warming to gold low down, with its first stars and
+      // a few clouds lit from below; and the lawn under the beds.
+      function drawSky({ width, height }) {
+        const { ground } = cam;
+        const sky = ctx.createLinearGradient(0, 0, 0, ground);
+        sky.addColorStop(0, '#1d2140');
+        sky.addColorStop(0.45, '#4b3b60');
+        sky.addColorStop(0.75, '#a9636b');
+        sky.addColorStop(0.92, '#e39b6c');
+        sky.addColorStop(1, '#f4c98c');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, width, ground);
+        let seed = 7;
+        ctx.fillStyle = '#fff6e6';
+        for (let i = 0; i < 50; i++) {
+          seed = (seed * 16807) % 2147483647;
+          const x = ((seed % 10000) / 10000) * width;
+          seed = (seed * 16807) % 2147483647;
+          const y = ((seed % 10000) / 10000) * ground * 0.38;
+          ctx.globalAlpha = 0.1 + (i % 4) * 0.08;
+          ctx.fillRect(wrap(x - scroll * cam.zoom * 0.03, width), y, 1.2, 1.2);
+        }
+        ctx.globalAlpha = 1;
+        // Thin streaks of cloud, lit pink from below by the low sun.
+        ctx.fillStyle = '#f6b48c';
+        ctx.globalAlpha = 0.1;
+        [
+          [0.16, 0.24, 1],
+          [0.47, 0.13, 0.8],
+          [0.84, 0.32, 1.2],
+        ].forEach(([share, high, size], cloud) => {
+          const x = wrap(share * width - scroll * cam.zoom * 0.05, width + 300) - 150;
+          for (let i = 0; i < 5; i++) {
+            const seed = 60 + cloud;
+            const dx = (noise(seed, i) - 0.5) * 100 * size;
+            const dy = (noise(seed, i + 9) - 0.5) * 10 * size;
+            oval(
+              x + dx,
+              high * ground + dy,
+              (30 + noise(seed, i + 19) * 40) * size,
+              2.5 * size + 2,
+            );
+          }
+        });
+        ctx.globalAlpha = 1;
+        const lawn = ctx.createLinearGradient(0, ground, 0, height);
+        lawn.addColorStop(0, '#26301f');
+        lawn.addColorStop(1, '#131810');
+        ctx.fillStyle = lawn;
+        ctx.fillRect(0, ground, width, height - ground);
+      }
+
+      // The sun and the hills beyond the fence, each row of hills sliding slower than the
+      // garden as it scrolls: a far one in the evening haze, and a near one with trees and a
+      // cottage, its window lit.
+      function drawHills({ width }) {
+        const { ground } = cam;
+        // None in a window too short for the garden: a negative size would stop every frame.
+        const scale = Math.max(ground, 0) / SCENERY;
+        const ridge = (x, offset, base, swell, phase) => {
+          const at = (x + offset) * 0.0042 + phase;
+          return ground - scale * (base + swell * (0.6 * Math.sin(at) + 0.4 * Math.sin(at * 2.6)));
+        };
+        const hill = (offset, base, swell, phase) => {
+          ctx.beginPath();
+          ctx.moveTo(0, ground);
+          for (let x = 0; x <= width + 8; x += 8)
+            ctx.lineTo(x, ridge(x, offset, base, swell, phase));
+          ctx.lineTo(width + 8, ground);
+          ctx.closePath();
+          ctx.fill();
+        };
+        // The sun, setting behind the far hill: soft, so the lanterns stay the brightest lights.
+        const sun = { x: width * 0.62, y: ridge(width * 0.62, 0, 96, 26, 0.4) + 6 * scale };
+        const glow = ctx.createRadialGradient(sun.x, sun.y, 6, sun.x, sun.y, 200 * scale);
+        glow.addColorStop(0, '#ffdcaa80');
+        glow.addColorStop(0.3, '#ffc98a30');
+        glow.addColorStop(1, '#ffc98a00');
+        ctx.fillStyle = glow;
+        // Over the sky only: the lawn below is in the hills' shade.
+        ctx.fillRect(
+          sun.x - 200 * scale,
+          sun.y - 200 * scale,
+          400 * scale,
+          ground - sun.y + 200 * scale,
+        );
+        dot(sun.x, sun.y, 15 * scale, '#ffe1b8');
+        ctx.fillStyle = '#5d4a69';
+        hill(scroll * cam.zoom * 0.12, 96, 26, 0.4);
+        const near = scroll * cam.zoom * 0.3;
+        const home = width * 0.3 - near;
+        ctx.fillStyle = '#34402f';
+        hill(near, 50, 16, 2.1);
+        for (let n = Math.floor(near / 70) - 1; n <= Math.ceil((near + width) / 70) + 1; n++) {
+          const x = n * 70 + noise(42, n) * 50 - near;
+          if (noise(41, n) < 0.4 || Math.abs(x - home) < 26 * scale) continue;
+          const y = ridge(x, near, 50, 16, 2.1) + 2 * scale;
+          const r = (6 + noise(43, n) * 7) * scale;
+          if (noise(44, n) < 0.35) oval(x, y - r * 1.5, r * 0.55, r * 1.6);
+          else {
+            ctx.fillRect(x - 0.8 * scale, y - r, 1.6 * scale, r);
+            oval(x, y - r * 1.5, r, r);
+          }
+        }
+        cottage(home, ridge(home, near, 50, 16, 2.1) + 3 * scale, scale);
+      }
+
+      // A cottage on the near hill, in the hill's colour, with a lit window and a wisp of smoke.
+      function cottage(x, y, scale) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+        ctx.beginPath();
+        ctx.moveTo(-11, -10);
+        ctx.lineTo(0, -18);
+        ctx.lineTo(11, -10);
+        ctx.fill();
+        ctx.fillRect(-9, -10, 18, 10);
+        ctx.fillRect(4, -19, 2.5, 6);
+        const lamp = ctx.createRadialGradient(-3, -5, 1, -3, -5, 12);
+        lamp.addColorStop(0, '#ffcf7a66');
+        lamp.addColorStop(1, '#ffcf7a00');
+        ctx.fillStyle = lamp;
+        ctx.fillRect(-15, -17, 24, 24);
+        ctx.fillStyle = '#ffd27e';
+        ctx.fillRect(-5, -7, 3.5, 3.5);
+        ctx.fillStyle = '#8f7d8f';
+        ctx.globalAlpha = 0.22;
+        for (const [dx, dy, r] of [
+          [5.5, 23, 1.8],
+          [7.5, 28, 2.4],
+          [6.5, 34, 3],
+        ])
+          oval(dx, -dy, r, r);
+        ctx.restore();
+      }
+
+      // A low picket fence behind the beds, warm where the sunset catches it.
+      function drawFence(from, to) {
+        ctx.fillStyle = '#6b4f3d';
+        ctx.globalAlpha = 0.55;
+        ctx.beginPath();
+        for (let k = Math.floor(from / 10); k <= Math.ceil(to / 10); k++) {
+          const x = k * 10 + 2;
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x, -28);
+          ctx.lineTo(x + 3, -32);
+          ctx.lineTo(x + 6, -28);
+          ctx.lineTo(x + 6, 0);
+          ctx.closePath();
+        }
+        ctx.rect(from, -23, to - from, 2.5);
+        ctx.rect(from, -10, to - from, 2.5);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+
+      function drawGrass(from, to) {
+        ctx.strokeStyle = '#5b7d3b';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let k = Math.floor(from / 6); k <= Math.ceil(to / 6); k++) {
+          const x = k * 6 + noise(51, k) * 4;
+          const tall = 3 + noise(52, k) * 5;
+          ctx.moveTo(x, 0);
+          ctx.lineTo(x - 1.5, -tall);
+          ctx.moveTo(x + 1, 0);
+          ctx.lineTo(x + 2, -tall * 0.8);
+        }
+        ctx.stroke();
+      }
+
+      // A bed's earth, mounded a little, with crumbs that stay put between updates.
+      function drawSoil(bed) {
+        const { x, w } = bed;
+        ctx.fillStyle = EARTH;
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, -SOIL);
+        ctx.quadraticCurveTo(x + w / 2, -SOIL - 3, x + w, -SOIL);
+        ctx.lineTo(x + w, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#5b4432';
+        const seed = hash(bed.id);
+        for (let i = 0; i < w / 5; i++)
+          ctx.fillRect(x + noise(seed, i) * w, -0.5 - noise(seed, i + 99) * SOIL, 1, 0.8);
+      }
+
+      // A leaf from its stalk at x, y, reaching `size` along `angle`, lit along its upper edge.
+      function leaf(x, y, angle, size) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(size * 0.45, -size * 0.38, size, 0);
+        ctx.quadraticCurveTo(size * 0.45, size * 0.38, 0, 0);
+        ctx.fill();
+        ctx.fillStyle = '#fff4d6';
+        ctx.globalAlpha *= 0.14;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(size * 0.45, -size * 0.38, size, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // A petal pointing along `angle` from the head's middle.
+      function petal(angle, length, width) {
+        const half = length / 2;
+        oval(Math.cos(angle) * half, Math.sin(angle) * half, half, width / 2, angle);
+      }
+
+      // How far a flower has opened: a bud while idle, opening while its agent works, a cup
+      // while it waits for you. Done is a full bloom, and failed a closed head hanging.
+      const OPEN = { idle: 0, working: 0.35, 'needs-you': 0.6, failed: 0 };
+
+      // Seen from the side, pointing along `angle`, in the petals' colour.
+      function bud(size, open, color, failed) {
+        ctx.fillStyle = failed ? WILTED : GREENS[1];
+        leaf(0, 0, -0.45 - open, size);
+        leaf(0, 0, 0.45 + open, size);
+        const petals = open ? 3 + Math.round(open * 3) : 1;
+        const length = size * (1 + open * 0.4);
+        const spread = 0.3 + open * 0.7;
+        for (const [shade, alpha, scale] of [
+          [failed ? '#7a5e45' : color, 1, 1],
+          [failed ? color : '#ffffff', failed ? 0.4 : 0.18, failed ? 1 : 0.6],
+        ]) {
+          ctx.fillStyle = shade;
+          ctx.globalAlpha = alpha;
+          for (let i = 0; i < petals; i++) {
+            const turn = petals === 1 ? 0 : (i / (petals - 1) - 0.5) * 2 * spread;
+            petal(turn, length * scale, size * (0.8 + open * 0.2) * scale);
+          }
+        }
+        ctx.globalAlpha = 1;
+      }
+
+      // Facing you, open wide, with a golden heart.
+      function bloom(size, color, seed) {
+        const turn = noise(seed, 6) * Math.PI;
+        for (const [shade, alpha, reach] of [
+          [color, 1, 1],
+          ['#ffffff', 0.2, 0.6],
+        ]) {
+          ctx.fillStyle = shade;
+          ctx.globalAlpha = alpha;
+          for (let i = 0; i < 7; i++) {
+            const a = turn + (i / 7) * Math.PI * 2;
+            const at = size * 0.55 * reach;
+            oval(Math.cos(a) * at, Math.sin(a) * at, size * 0.62 * reach, size * 0.36 * reach, a);
+          }
+        }
+        ctx.globalAlpha = 1;
+        dot(0, 0, size * 0.38, '#f2c14e');
+        dot(0, 0, size * 0.2, '#c98a2b');
+      }
+
+      function drawHead({ x, y, angle, size }, status, color, seed) {
+        ctx.save();
+        ctx.translate(x, y);
+        if (status === 'done') bloom(size, color, seed);
+        else {
+          ctx.rotate(angle);
+          bud(size, OPEN[status] ?? 0, color, status === 'failed');
+        }
+        ctx.restore();
+      }
+
+      // A point on a stem, t from its foot (0) to its head (1), and which way the stem runs there.
+      function along(stem, t) {
+        const { x0, y0, cx, cy, x1, y1 } = stem;
+        const u = 1 - t;
+        return {
+          x: u * u * x0 + 2 * u * t * cx + t * t * x1,
+          y: u * u * y0 + 2 * u * t * cy + t * t * y1,
+          angle: Math.atan2(u * (cy - y0) + t * (y1 - cy), u * (cx - x0) + t * (x1 - cx)),
+        };
+      }
+
+      // A plant's stem: leaning a little its own way, swaying while its agent works, and
+      // arching over with its head hanging once it failed.
+      function stemOf(plant, time) {
+        const seed = hash(plant.id);
+        const foot = plant.seedling ? -SOIL - POT : -SOIL;
+        const x0 = plant.x + plant.w / 2;
+        const tall = Math.max(plant.h + foot, 0);
+        const lean = (noise(seed, 1) - 0.5) * 6;
+        if (plant.item.status === 'failed') {
+          const side = noise(seed, 2) < 0.5 ? -1 : 1;
+          const over = side * Math.min(tall * 0.25, plant.w * 0.6);
+          return {
+            x0,
+            y0: foot,
+            cx: x0,
+            cy: foot - tall * 1.05,
+            x1: x0 + over,
+            y1: foot - tall * 0.78,
+            tall,
+          };
+        }
+        const working = plant.item.status === 'working' && motion;
+        const sway = working ? Math.sin(time / 900 + noise(seed, 3) * 6) * (1.5 + tall * 0.012) : 0;
+        return {
+          x0,
+          y0: foot,
+          cx: x0 + lean * 0.2,
+          cy: foot - tall * 0.55,
+          x1: x0 + lean + sway,
+          y1: foot - tall,
+          tall,
+        };
+      }
+
+      // Draws a plant and says where its head is, for its bees.
+      function drawPlant(plant, time) {
+        const status = plant.item.status;
+        const failed = status === 'failed';
+        const seed = hash(plant.id);
+        const stem = stemOf(plant, time);
+        // Still sprouting: leaves and head come up with the stem instead of popping out whole.
+        const grown = Math.min(1, stem.tall / 24);
+        const color = plant.project.color || PETAL;
+        ctx.strokeStyle = failed ? '#8d8650' : '#557f37';
+        ctx.lineWidth = (plant.seedling ? 1.2 : 1.6) + weight(plant.item) * 1.2;
+        ctx.beginPath();
+        ctx.moveTo(stem.x0, stem.y0);
+        ctx.quadraticCurveTo(stem.cx, stem.cy, stem.x1, stem.y1);
+        ctx.stroke();
+        const count = Math.max(1, Math.floor(stem.tall / NODE));
+        const lift = failed ? -0.6 : 0.5; // reaching up, or hanging
+        for (let i = 0; i < count; i++) {
+          const t = (i + 0.5) / (count + 0.6);
+          const at = along(stem, t);
+          const side = (i + seed) % 2 ? 1 : -1;
+          const size =
+            (plant.seedling ? 7 : 11) * (1.1 - t * 0.4) * (0.85 + noise(seed, 10 + i) * 0.3);
+          ctx.fillStyle = failed ? WILTED : GREENS[seed % GREENS.length];
+          leaf(at.x, at.y, at.angle + side * (Math.PI / 2 - lift), size * grown);
+        }
+        const tip = along(stem, 1);
+        const size = (plant.seedling ? 4.5 : 6.5) * (0.85 + weight(plant.item) * 0.5) * grown;
+        const head = {
+          x: tip.x,
+          y: tip.y - (status === 'done' ? size * 0.3 : 0),
+          angle: tip.angle,
+          size,
+        };
+        drawHead(head, status, color, seed);
+        if (failed) {
+          // One petal has already dropped.
+          ctx.fillStyle = color;
+          ctx.globalAlpha = 0.6;
+          oval(stem.x0 + (stem.x1 > stem.x0 ? 7 : -7), -SOIL - 0.5, 2.2, 0.9, 0.3);
+          ctx.globalAlpha = 1;
+        }
+        return head;
+      }
+
+      // A seedling's terracotta pot, and the runner that joins it to the plant before it.
+      function drawPot(from, seedling) {
+        const mid = seedling.x + seedling.w / 2;
+        // From a sibling seedling, leave over its rim: from the soil it would cross its pot.
+        const start = from.seedling
+          ? { x: from.x + from.w / 2 + 6, y: -SOIL - POT + 1 }
+          : { x: from.x + from.w / 2 + 3, y: -SOIL - 1 };
+        const end = { x: mid - 6, y: -SOIL - POT + 1 };
+        ctx.strokeStyle = '#5e8f40';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(start.x, start.y);
+        ctx.quadraticCurveTo((start.x + end.x) / 2, Math.min(start.y, end.y) - 10, end.x, end.y);
+        ctx.stroke();
+        ctx.fillStyle = '#b8653f';
+        ctx.beginPath();
+        ctx.moveTo(mid - 7, -SOIL - POT + 2);
+        ctx.lineTo(mid + 7, -SOIL - POT + 2);
+        ctx.lineTo(mid + 5.5, -SOIL);
+        ctx.lineTo(mid - 5.5, -SOIL);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#d07a50';
+        ctx.fillRect(mid - 7.5, -SOIL - POT, 15, 2.5);
+      }
+
+      // Where a plant that needs you hangs its lantern: on a shepherd's hook at the edge of
+      // its plot, below its head so it never hides the flower.
+      function lanternAt(plant) {
+        const rod = plant.x + plant.w + 1;
+        // A seedling's hangs clear of its pot's rim.
+        const top = -Math.max(plant.h * 0.62, plant.seedling ? 26 + POT : 26);
+        return { rod, top, x: rod - 7, y: top + 7.5 };
+      }
+
+      // The one loud signal in the garden: a lantern's light that breathes until you look.
+      function drawGlow(plant, time) {
+        const { x, y } = lanternAt(plant);
+        const phase = noise(hash(plant.id), 4) * 6;
+        const breathe = motion ? 0.75 + 0.25 * Math.sin(time / 650 + phase) : 0.9;
+        const r = 52;
+        const glow = ctx.createRadialGradient(x, y + 3.5, 2, x, y + 3.5, r);
+        glow.addColorStop(0, `rgba(255, 179, 71, ${0.55 * breathe})`);
+        glow.addColorStop(0.4, `rgba(255, 179, 71, ${0.18 * breathe})`);
+        glow.addColorStop(1, 'rgba(255, 179, 71, 0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(x - r, y + 3.5 - r, r * 2, r * 2);
+        ctx.fillStyle = LANTERN;
+        ctx.globalAlpha = 0.3 * breathe;
+        oval(x, -SOIL, 14, 2.5);
+        ctx.globalAlpha = 1;
+      }
+
+      function lantern(x, y) {
+        ctx.fillStyle = IRON;
+        ctx.beginPath();
+        ctx.moveTo(x - 4, y);
+        ctx.lineTo(x, y - 3.5);
+        ctx.lineTo(x + 4, y);
+        ctx.fill();
+        ctx.fillStyle = '#ffe2a0';
+        ctx.fillRect(x - 3, y, 6, 7);
+        ctx.fillStyle = LANTERN;
+        ctx.fillRect(x - 0.4, y, 0.8, 7);
+        ctx.fillStyle = IRON;
+        ctx.fillRect(x - 3.5, y + 7, 7, 1.5);
+      }
+
+      function drawLantern(plant) {
+        const { rod, top, x, y } = lanternAt(plant);
+        ctx.strokeStyle = IRON;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(rod, -SOIL);
+        ctx.lineTo(rod, top + 2);
+        ctx.quadraticCurveTo(rod, top - 3, rod - 4, top - 3);
+        ctx.quadraticCurveTo(x, top - 3, x, top + 1);
+        ctx.lineTo(x, y - 3.5);
+        ctx.stroke();
+        lantern(x, y);
+      }
+
+      // A bee, `facing` 1 for right and -1 for left; `flap` beats its wings while it flies.
+      function bee(x, y, facing, flap) {
+        const beat = flap === null ? 1 : 0.4 + 0.6 * Math.abs(Math.sin(flap));
+        const alpha = ctx.globalAlpha;
+        ctx.fillStyle = '#fffaf0';
+        ctx.globalAlpha = alpha * 0.75;
+        oval(x - facing * 0.5, y - 2, 1.3, 1.9 * beat, -facing * 0.4);
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = '#f6c544';
+        oval(x, y, 2.6, 1.8);
+        ctx.fillStyle = '#3b2a1c';
+        ctx.fillRect(x - 0.9, y - 1.6, 0.8, 3.2);
+        ctx.fillRect(x + 0.6 * facing - (facing < 0 ? 0.8 : 0), y - 1.6, 0.8, 3.2);
+        dot(x + facing * 2.5, y, 1.1, '#3b2a1c');
+      }
+
+      // Each agent is a bee: it drifts round its flower while the agent works and rests on it
+      // otherwise, or dozes on the soil, dimmed, once the agent has exited.
+      function drawBees(plant, head, time) {
+        const agents = plant.item.agents || [];
+        const seed = hash(plant.id);
+        agents.forEach((agent, index) => {
+          if (agent.status === 'working') {
+            const a =
+              (motion ? time * 0.0016 : 0.8) +
+              (index / agents.length) * Math.PI * 2 +
+              noise(seed, 5) * 6;
+            const x = head.x + Math.sin(a) * (plant.w / 2 + 3);
+            const y = head.y - 10 + Math.sin(a * 2) * 4;
+            bee(x, y, Math.cos(a) >= 0 ? 1 : -1, motion ? time / 35 + index : 0.6);
+            return;
+          }
+          const exited = agent.status === 'exited';
+          ctx.globalAlpha = exited ? 0.45 : 1;
+          const x = exited ? plant.x + 4 + index * 6 : head.x - 3 + index * 6;
+          // A seedling's dozes on the rim of its pot.
+          const floor = plant.seedling ? -SOIL - POT : -SOIL;
+          bee(x, exited ? floor - 1.5 : head.y - head.size - 1.5, 1, null);
+          ctx.globalAlpha = 1;
+        });
+      }
+
+      // A few fireflies over the beds: cosy, never loud. They drift only while the garden
+      // moves anyway, and keep still otherwise.
+      function drawFireflies(time, from, to) {
+        const t = motion ? time / 1000 : 0;
+        for (let k = Math.floor(from / 90); k <= Math.ceil(to / 90); k++) {
+          if (noise(31, k) > 0.6) continue;
+          const x = k * 90 + noise(32, k) * 90 + Math.sin(t * 0.6 + k) * 6;
+          const y = -12 - noise(33, k) * 50 + Math.sin(t * 0.9 + k * 2) * 4;
+          const light = 0.2 + 0.15 * Math.sin(t * 1.7 + k * 3);
+          const glow = ctx.createRadialGradient(x, y, 0, x, y, 6);
+          glow.addColorStop(0, `rgba(232, 245, 154, ${light})`);
+          glow.addColorStop(1, 'rgba(232, 245, 154, 0)');
+          ctx.fillStyle = glow;
+          ctx.fillRect(x - 6, y - 6, 12, 12);
+          dot(x, y, 0.8, '#f4ffc4');
+        }
+      }
+
+      // Shows what is picked, and what a click would pick, round `box`; `pixel` is one screen
+      // pixel where it is drawn, so the line is as thin among the plants as on the boards.
+      function outline(body, { x, y, w, h }, pixel) {
+        const alpha = isSelected(body) ? 0.9 : body === hovered ? 0.35 : 0;
+        if (!alpha) return;
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = '#fff3dc';
+        ctx.lineWidth = 1.5 * pixel;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 4 * pixel);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+
+      // `text`, cut short with an ellipsis to fit `room` pixels; nothing when even that does not.
+      function fitText(text, room) {
+        for (let n = text.length; n > 0; n--) {
+          const cut = n === text.length ? text : text.slice(0, n) + '…';
+          if (ctx.measureText(cut).width <= room) return cut;
+        }
+        return '';
+      }
+
+      // A bed's wooden front board under the ground, its rim painted in the project's colour,
+      // with the project's name, and stepping stones on the path before it.
+      function drawBed(bed, index) {
+        const left = cam.x + bed.x * cam.zoom;
+        const width = bed.w * cam.zoom;
+        const top = cam.ground;
+        if (index > 0) {
+          const path = cam.x + (bed.x - PATH / 2) * cam.zoom;
+          ctx.fillStyle = '#5e574d';
+          oval(path - 8 * cam.zoom, top + 9, 6 * cam.zoom, 3);
+          oval(path + 7 * cam.zoom, top + 14, 6 * cam.zoom, 3);
+        }
+        ctx.fillStyle = '#6e4a31';
+        ctx.fillRect(left, top, width, 22);
+        ctx.fillStyle = '#563924';
+        ctx.fillRect(left, top + 11, width, 1);
+        ctx.fillRect(left, top, 4, 22);
+        ctx.fillRect(left + width - 4, top, 4, 22);
+        ctx.fillStyle = bed.item.color || PETAL;
+        ctx.globalAlpha = 0.2;
+        ctx.fillRect(left, top, width, 22);
+        ctx.globalAlpha = 1;
+        ctx.fillRect(left, top, width, 2);
+        outline(bed, { x: left, y: top, w: width, h: 22 }, 1);
+        ctx.font = '600 12px ui-rounded, system-ui, sans-serif';
+        ctx.fillStyle = '#fbf0dc';
+        ctx.fillText(fitText(bed.item.name, width - 16), left + 8, top + 12);
+      }
+
+      // How much a name matters: the lower, the earlier it claims its place.
+      function rank(body) {
+        if (isSelected(body) || body === hovered) return 0;
+        return { 'needs-you': 1, working: 2 }[body.item.status] ?? 3;
+      }
+
+      // Names go under the beds, slanted so that neighbours fit. The ones that matter most
+      // are written first; one that would run into a name already written is left out.
+      function drawLabels({ width }) {
+        ctx.font = '12px ui-rounded, system-ui, sans-serif';
+        const written = [];
+        for (const plant of bodies.filter(isTask).sort((a, b) => rank(a) - rank(b))) {
+          const x = cam.x + (plant.x + plant.w / 2) * cam.zoom;
+          if (x < -20 || x > width) continue;
+          // Slanted at 45°, two names are their distance along the ground × 0.7 apart:
+          // 14 pixels clear a line of text.
+          if (written.some((other) => Math.abs(other - x) * Math.SQRT1_2 < 14)) continue;
+          written.push(x);
+          const name = plant.item.name;
+          const text = name.length > 22 ? name.slice(0, 21) + '…' : name;
+          ctx.save();
+          ctx.translate(x - 3, cam.ground + 32);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = rank(plant) === 0 ? '#fff6e6' : '#d6c5aa';
+          ctx.fillText(text, 0, 0);
+          ctx.restore();
+        }
+      }
+
+      // Sized to the screen's own pixels, so nothing is drawn blurred. Text starts at its
+      // point and lines end round; all are set here because resizing a canvas resets them.
+      function clear() {
+        const dpr = devicePixelRatio || 1;
+        const size = { width: canvas.clientWidth, height: canvas.clientHeight, dpr };
+        if (canvas.width !== Math.round(size.width * dpr))
+          canvas.width = Math.round(size.width * dpr);
+        if (canvas.height !== Math.round(size.height * dpr))
+          canvas.height = Math.round(size.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, size.width, size.height);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        return size;
+      }
+
+      // Back to front: fence and grass, the beds' earth, lantern light, the plants, then
+      // lanterns and bees over the leaves, and the boards and names under the ground.
+      function draw(size, time) {
+        drawSky(size);
+        drawHills(size);
+        if (!bodies.length) {
+          ctx.fillStyle = '#fbe9cf';
+          ctx.font = '14px ui-rounded, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          const empty =
+            'No projects yet. Add one in Parallel Code and it appears here as a garden bed.';
+          ctx.fillText(empty, size.width / 2, cam.ground / 2);
+          return;
+        }
+        ctx.translate(cam.x, cam.ground);
+        ctx.scale(cam.zoom, cam.zoom);
+        const from = -cam.x / cam.zoom;
+        const to = (size.width - cam.x) / cam.zoom;
+        drawFence(from, to);
+        drawGrass(from, to);
+        const beds = bodies.filter((body) => !isTask(body));
+        const plants = bodies.filter(isTask);
+        const asking = plants.filter((plant) => plant.item.status === 'needs-you');
+        beds.forEach(drawSoil);
+        for (const plant of asking) drawGlow(plant, time);
+        const heads = new Map();
+        bodies.forEach((body, index) => {
+          if (!isTask(body)) return;
+          if (body.seedling) drawPot(bodies[index - 1], body);
+          heads.set(body, drawPlant(body, time));
+        });
+        asking.forEach(drawLantern);
+        for (const plant of plants) drawBees(plant, heads.get(plant), time);
+        drawFireflies(time, from, to);
+        for (const plant of plants) {
+          const pad = 2 / cam.zoom;
+          const top = plant.h + AIR + pad;
+          outline(plant, { x: plant.x - pad, y: -top, w: plant.w + pad * 2, h: top }, 1 / cam.zoom);
+        }
+        ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+        beds.forEach(drawBed);
+        drawLabels(size);
+      }
+
+      // Redraw only while something moves; a quiet garden costs nothing.
+      const busy = () =>
+        motion &&
+        (glide !== null ||
+          easing ||
+          data.tasks.some((task) => task.status === 'working' || task.status === 'needs-you'));
+
+      function frame(time) {
+        const elapsed = lastTime === null ? 16 : Math.max(0, Math.min(time - lastTime, 100));
+        lastTime = time;
+        try {
+          const size = clear();
+          ease = 1 - Math.exp(-elapsed / 28);
+          easing = false;
+          bodies = settle(layout());
+          walk(time);
+          cam = camera(size);
+          // Asked again each frame: plants grow and slide, and the mouse may rest while they do.
+          hovered = pointer && bodyAt(pointer);
+          canvas.style.cursor = hovered ? 'pointer' : cam.fits ? 'default' : 'grab';
+          draw(size, time);
+          placePanel();
+        } finally {
+          // Also after a frame that failed, or the garden would wait for a next one for good.
+          running = false;
+        }
+        if (busy()) kick();
+        else lastTime = null;
+      }
+
+      function kick() {
+        if (running) return;
+        running = true;
+        requestAnimationFrame(frame);
+      }
+
+      // A plant with the air just over its head, where its bees are, or a bed by its board.
+      // Of two plants within reach, the nearer one.
+      function bodyAt(event) {
+        const x = (event.clientX - cam.x) / cam.zoom;
+        const y = (event.clientY - cam.ground) / cam.zoom;
+        const off = (body) => Math.max(body.x - x, x - body.x - body.w, 0);
+        const reach = 4 / cam.zoom;
+        let best = null;
+        for (const body of bodies) {
+          if (isTask(body) ? y > 0 || y < -body.h - CROWN : y < 0 || y > 22 / cam.zoom) continue;
+          if (off(body) <= reach && (!best || off(body) < off(best))) best = body;
+        }
+        return best;
+      }
+
+      // Written only when it changes, so a screen reader hears a new pick once.
+      function write(id, text) {
+        if ($(id).textContent !== text) $(id).textContent = text;
+      }
+
+      function renderPanel() {
+        const body = selected && bodies.find(isSelected);
+        $('panel').hidden = !body;
+        if (!body) return;
+        const task = isTask(body);
+        write('title', body.item.name);
+        $('task-actions').hidden = !task;
+        $('new-task').hidden = task;
+        $('draft').hidden = task;
+        if (task) {
+          const agents = (body.item.agents || []).map((agent) => `${agent.name}: ${agent.status}`);
+          const { lines } = body.item;
+          // Nothing yet says nothing, as on the task board; odd numbers from a page count as 0.
+          const changed =
+            lineCount(lines?.added) || lineCount(lines?.removed)
+              ? [`+${lineCount(lines.added)} −${lineCount(lines.removed)} lines`]
+              : [];
+          write('facts', [words(body.item.status), ...changed, ...agents].join(' · '));
+          $('stop').hidden = body.item.status !== 'working';
+          // A plant in bloom is ready to harvest: Finish is the step to take, so it leads.
+          const done = body.item.status === 'done';
+          $('finish').classList.toggle('pc-button-primary', done);
+          $('open').classList.toggle('pc-button-primary', !done);
+        } else {
+          const count = data.tasks.filter((task) => task.projectId === body.id).length;
+          write('facts', count === 1 ? '1 open task' : `${count || 'No'} open tasks`);
+        }
+        placePanel();
+      }
+
+      // Where the outline round a body is in the window, as drawn.
+      function boxOf(body) {
+        const left = cam.x + body.x * cam.zoom;
+        if (!isTask(body)) return { left, top: cam.ground, width: body.w * cam.zoom, height: 22 };
+        const high = (body.h + AIR) * cam.zoom + 2;
+        return {
+          left: left - 2,
+          top: cam.ground - high,
+          width: body.w * cam.zoom + 4,
+          height: high,
+        };
+      }
+
+      // The details beside what is picked, following it as the garden moves.
+      function placePanel() {
+        const body = selected && bodies.find(isSelected);
+        if (body && !$('panel').hidden) pc.ui.place($('panel'), boxOf(body));
+      }
+
+      // The app's own task cards: they open the task and say there if they cannot.
+      function renderAttention() {
+        const tasks = data.tasks.filter((task) => task.status === 'needs-you');
+        // By what the cards show, not their text: the age on a card counts up by itself.
+        const key = JSON.stringify([tasks, data.projects]);
+        if ($('attention').dataset.key === key) return; // keep focus on an unchanged list
+        $('attention').dataset.key = key;
+        $('attention').hidden = tasks.length === 0;
+        $('attention-list').replaceChildren(
+          ...tasks.map((task) => {
+            const item = document.createElement('li');
+            item.append(pc.ui.taskCard(task));
+            return item;
+          }),
+        );
+      }
+
+      // Every action returns a promise; it rejects when the user said no or the task is gone.
+      function run(promise, done, input) {
+        $('status').textContent = '';
+        promise.then(
+          () => {
+            $('status').textContent = done;
+            // Only now: what the app refused stays in the field, to send again.
+            if (input) input.value = '';
+          },
+          (error) => ($('status').textContent = error.message),
+        );
+      }
+
+      function select(body) {
+        // What was typed for one task or project must not be sent to the next one picked.
+        if (body?.id !== selected?.id)
+          for (const field of document.querySelectorAll('input')) field.value = '';
+        selected = body && { kind: body.kind, id: body.id };
+        $('status').textContent = '';
+        renderPanel();
+        kick();
+      }
+
+      // A task clicked opens beside the garden in full, which its details would only
+      // repeat. Should the app refuse, the details open to say why.
+      function pick(body) {
+        if (body?.kind !== 'task') return select(body);
+        select(null);
+        pc.openTask(body.id).catch((error) => {
+          select(body);
+          $('status').textContent = error.message;
+        });
+      }
+
+      // Arrow keys stroll along in drawing order: a bed, its plants, the next bed.
+      function step(direction) {
+        if (!bodies.length) return;
+        const at = bodies.findIndex(isSelected);
+        const from = at < 0 && direction > 0 ? -1 : Math.max(at, 0); // nothing picked: start at an end
+        const next = bodies[(from + direction + bodies.length) % bodies.length];
+        select(next);
+        reveal(next);
+      }
+
+      const KEYS = {
+        ArrowRight: () => step(1),
+        ArrowDown: () => step(1),
+        ArrowLeft: () => step(-1),
+        ArrowUp: () => step(-1),
+      };
+      // Anywhere in the page (tabbing into it leaves focus on none of its parts), short
+      // of a field of the details: there these keys move the caret.
+      addEventListener('keydown', (event) => {
+        const typing = event.target instanceof HTMLInputElement;
+        const held = event.ctrlKey || event.metaKey || event.altKey;
+        if (typing || held || !Object.hasOwn(KEYS, event.key)) return;
+        event.preventDefault();
+        KEYS[event.key]();
+      });
+      addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || $('panel').hidden) return;
+        // Kept: the app closes the view on an Escape press the page did not keep.
+        event.preventDefault();
+        select(null);
+        canvas.focus();
+      });
+
+      // Strolls along by a number of screen pixels. The camera keeps the beds in view,
+      // so a garden that fits the window stays put.
+      function walkBy(pixels) {
+        glide = null;
+        scroll += pixels / cam.zoom;
+        kick();
+      }
+
+      let drag = null;
+      canvas.addEventListener('pointerdown', (event) => {
+        drag = { x: event.clientX, y: event.clientY, moved: false };
+        canvas.setPointerCapture(event.pointerId);
+      });
+      canvas.addEventListener('pointermove', (event) => {
+        pointer = { clientX: event.clientX, clientY: event.clientY };
+        if (drag) {
+          const dx = event.clientX - drag.x;
+          if (!drag.moved && Math.hypot(dx, event.clientY - drag.y) < 4) return;
+          drag = { x: event.clientX, y: event.clientY, moved: true };
+          walkBy(-dx);
+        }
+        kick();
+      });
+      canvas.addEventListener('pointerup', (event) => {
+        if (drag && !drag.moved) pick(bodyAt(event));
+        drag = null;
+      });
+      // A press the system took over, as a touch can be: the garden must not stay held.
+      canvas.addEventListener('pointercancel', () => (drag = null));
+      canvas.addEventListener('pointerleave', () => {
+        pointer = null;
+        kick();
+      });
+      // Either wheel strolls along: most mice only scroll up and down.
+      canvas.addEventListener(
+        'wheel',
+        (event) => {
+          event.preventDefault();
+          const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+          walkBy(sideways ? event.deltaX : event.deltaY);
+        },
+        { passive: false },
+      );
+      addEventListener('resize', kick);
+      // Kept inside the window as a line is added to or taken from the details.
+      new ResizeObserver(placePanel).observe($('panel'));
+
+      $('open').onclick = () => run(pc.openTask(selected.id), '');
+      $('stop').onclick = () => run(pc.stopAgent(selected.id), 'Stopped.');
+      $('finish').onclick = () => run(pc.finishTask(selected.id), '');
+      $('message').onsubmit = (event) => {
+        event.preventDefault();
+        const input = event.target.elements.text;
+        run(pc.sendMessage(selected.id, input.value), 'Sent.', input);
+      };
+      $('new-task').onsubmit = (event) => {
+        event.preventDefault();
+        const input = event.target.elements.prompt;
+        run(pc.newTask({ projectId: selected.id, prompt: input.value }), 'Task started.', input);
+      };
+      // The app's New Task panel, for an agent, a branch or anything else to pick first.
+      $('draft').onclick = () => {
+        const input = $('new-task').elements.prompt;
+        run(pc.openNewTask({ projectId: selected.id, prompt: input.value }), '', input);
+      };
+
+      // The key: each state as the garden draws it, in a small still picture of its own.
+      function drawKey(status) {
+        if (status === 'needs-you') {
+          const glow = ctx.createRadialGradient(9, 9, 1, 9, 9, 9);
+          glow.addColorStop(0, '#ffb34799');
+          glow.addColorStop(1, '#ffb34700');
+          ctx.fillStyle = glow;
+          ctx.fillRect(0, 0, 18, 18);
+          lantern(9, 5.5);
+          return;
+        }
+        if (status === 'failed') {
+          ctx.strokeStyle = '#8d8650';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(5, 18);
+          ctx.quadraticCurveTo(5, 1, 11, 6);
+          ctx.stroke();
+        }
+        const head = {
+          idle: { x: 9, y: 15, angle: -Math.PI / 2, size: 8 },
+          working: { x: 7, y: 16, angle: -Math.PI / 2, size: 7 },
+          done: { x: 9, y: 9, angle: 0, size: 6 },
+          failed: { x: 11, y: 6, angle: 1.2, size: 7 },
+        }[status];
+        drawHead(head, status, PETAL, 1);
+        if (status === 'working') bee(13.5, 4.5, -1, null);
+      }
+
+      const page = ctx;
+      for (const status of STATES) {
+        const picture = document.createElement('canvas');
+        const dpr = devicePixelRatio || 1;
+        picture.width = 18 * dpr;
+        picture.height = 18 * dpr;
+        picture.setAttribute('aria-hidden', 'true');
+        ctx = picture.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.lineCap = 'round';
+        drawKey(status);
+        $('legend').append(picture, words(status));
+      }
+      ctx = page;
+
+      pc.onData((next) => {
+        data = next;
+        renderAttention();
+        kick();
+        // The panel reads positions from `bodies`, which the next frame rebuilds.
+        requestAnimationFrame(renderPanel);
+      });
+    </script>
+  </body>
+</html>

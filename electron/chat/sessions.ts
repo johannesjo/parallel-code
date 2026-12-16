@@ -1,9 +1,11 @@
-import { spawn, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { spawnTask, taskCpuLimit } from '../task-cpu/controller.js';
+import { observeSdkLaunch } from '../task-cpu/sdk-process.js';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { ClaudeChat } from './claude.js';
 import { CodexChat } from '../ipc/codex-chat.js';
-import type { AgentChatState } from '../shared/agent-chat-types.js';
+import type { ChatStateMessage } from '../shared/chat-patch.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 
 const chats = new Map<
@@ -49,7 +51,7 @@ async function resolveExecutable(opts: ChatStartOptions): Promise<string> {
 
 export async function startAgentChat(
   opts: ChatStartOptions,
-  publish: (state: AgentChatState) => void,
+  publish: (state: ChatStateMessage) => void,
   prepare: () => Promise<{ args: string[]; dispose: () => void } | undefined> = async () =>
     undefined,
 ): Promise<{ canvasTools: boolean }> {
@@ -86,15 +88,17 @@ export async function startAgentChat(
       assertStarting();
       let start: () => Promise<void>;
       if (opts.provider === 'claude') {
+        await taskCpuLimit.waitForLaunch();
+        assertStarting();
         const claude = new ClaudeChat(
           undefined,
           { ...opts, command, mcpArgs: resources?.args },
           publish,
         );
         chat = claude;
-        start = () => claude.start();
+        start = () => observeSdkLaunch(() => claude.start());
       } else {
-        const proc = spawn(command, ['app-server', ...(resources?.args ?? [])], {
+        const proc = spawnTask(command, ['app-server', ...(resources?.args ?? [])], {
           cwd: opts.cwd,
           env: opts.env,
           stdio: 'pipe',
@@ -102,7 +106,11 @@ export async function startAgentChat(
         });
         const codex = new CodexChat(proc, publish);
         chat = codex;
-        start = () => codex.start(opts.cwd, opts.threadId, opts.skipPermissions);
+        start = () =>
+          codex.start(opts.cwd, opts.threadId, opts.skipPermissions, {
+            model: opts.model,
+            effort: opts.effort,
+          });
       }
       chats.set(opts.agentId, {
         provider: opts.provider,

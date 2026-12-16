@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createComputed, createRoot } from 'solid-js';
+import { ensureProjectAgentTask } from '../store/github-agent';
 import { IPC } from '../../electron/ipc/channels';
 import { setStore, store } from '../store/core';
 import { applyAgentHookEvent, clearAgentHookStatus } from '../store/agentHookStatus';
-import { clearAgentActivity } from '../store/taskStatus';
+import { clearAgentActivity, markAgentOutput } from '../store/taskStatus';
 import type { AgentDef } from '../ipc/types';
 import type { Project, Task } from '../store/types';
 import {
@@ -10,6 +12,7 @@ import {
   disposeHiddenAgentTasks,
   documentAgentTaskId,
   ensureDocumentAgentTask,
+  ensureHiddenAgentTask,
   rearmDocumentAgents,
   releaseDocumentAgentTask,
   sendToDocumentAgent,
@@ -173,6 +176,33 @@ describe('sendToDocumentAgent', () => {
     expect(sendPrompt).not.toHaveBeenCalled();
   });
 
+  it('queues the prompt for an agent whose terminal is only now mounting', async () => {
+    install('codex');
+    // Created when the document opened; its terminal waited for the panel.
+    const task = ensureDocumentAgentTask(project);
+    if (!task) throw new Error('Document task was not created');
+    clearAgentActivity(task.id);
+
+    rearmDocumentAgents(task);
+    await sendToDocumentAgent(project, 'Tighten the intro.');
+
+    expect(sendPrompt).not.toHaveBeenCalled();
+    expect(store.tasks[task.id]?.initialPrompt).toBe('Tighten the intro.');
+  });
+
+  it('types the prompt into a running agent whose terminal mounts again', async () => {
+    install('codex');
+    const task = ensureDocumentAgentTask(project);
+    if (!task) throw new Error('Document task was not created');
+    rearmDocumentAgents(task);
+    clearAgentActivity(task.id);
+
+    rearmDocumentAgents(task);
+    await sendToDocumentAgent(project, 'Tighten the intro.');
+
+    expect(sendPrompt).toHaveBeenCalledWith(task.id, task.id, 'Tighten the intro.');
+  });
+
   it('types the prompt in when the agent sits at its prompt', async () => {
     install('codex');
     const id = ensureDocumentAgentTask(project)?.id ?? '';
@@ -199,6 +229,33 @@ describe('sendToDocumentAgent', () => {
 
     expect(sendPrompt).not.toHaveBeenCalled();
     expect(store.tasks[id]?.initialPrompt).toBe('Tighten the intro.');
+  });
+
+  it('sends once Claude sits silent at its prompt after a turn whose Stop was lost', async () => {
+    vi.useFakeTimers();
+    try {
+      const claudeProject = { ...project, documentTerminalAgentId: 'claude' };
+      install('claude');
+      setStore({ projects: [claudeProject] });
+      const id = ensureDocumentAgentTask(claudeProject)?.id ?? '';
+      clearAgentActivity(id);
+      applyAgentHookEvent({
+        agentId: id,
+        taskId: id,
+        at: Date.now(),
+        state: 'working',
+        event: 'PreToolUse',
+      });
+      vi.advanceTimersByTime(1_000);
+      markAgentOutput(id, new TextEncoder().encode('✻ Worked for 1s\r\n❯ '), id);
+      vi.advanceTimersByTime(15_000);
+
+      await sendToDocumentAgent(claudeProject, 'Tighten the intro.');
+
+      expect(sendPrompt).toHaveBeenCalledWith(id, id, 'Tighten the intro.');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('refuses a second instruction while the first still waits', async () => {
@@ -257,6 +314,23 @@ describe('active task hand-over', () => {
   });
 });
 
+describe('page agent creation', () => {
+  it('never shows the new task to observers before its session is held for registration', () => {
+    install('codex');
+    const codeProject: Project = { id: 'code', name: 'Code', path: '/projects/code', color: '' };
+    const seen: (string | undefined)[] = [];
+    createRoot((dispose) => {
+      createComputed(() => {
+        const task = store.tasks['gh-agent-code'];
+        if (task) seen.push(task.mcpStartupStatus);
+      });
+      ensureProjectAgentTask('gh-agent-code', codeProject);
+      dispose();
+    });
+    expect(seen).toEqual(['pending']);
+  });
+});
+
 describe('disposeHiddenAgentTasks', () => {
   it('kills the sessions, forgets the task and gives up the active slot', async () => {
     install('codex');
@@ -269,6 +343,25 @@ describe('disposeHiddenAgentTasks', () => {
     expect(store.tasks[id]).toBeUndefined();
     expect(store.agents[id]).toBeUndefined();
     expect(store.activeTaskId).toBeNull();
+  });
+
+  it('revokes task creation for page agents but not the document agent', async () => {
+    install('codex');
+    const codeProject: Project = { id: 'code', name: 'Code', path: '/projects/code', color: '' };
+    ensureHiddenAgentTask('gh-agent-code', codeProject, () => agent('codex'));
+    ensureHiddenAgentTask('doc-agent-code', codeProject, () => agent('codex'));
+
+    await disposeHiddenAgentTasks('code');
+
+    expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'unregister',
+      taskId: 'gh-agent-code',
+    });
+    expect(invoke).not.toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'unregister',
+      taskId: 'doc-agent-code',
+    });
+    expect(store.tasks['gh-agent-code']).toBeUndefined();
   });
 
   it('does nothing for a project that never had one', async () => {

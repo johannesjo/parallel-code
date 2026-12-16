@@ -1,9 +1,7 @@
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { Notification, type BrowserWindow } from 'electron';
 import { stat } from 'fs/promises';
 import { IPC } from './channels.js';
-import { parseMergeable, parsePrRef } from '../github/gh.js';
+import { isGhNoGitHubRemoteError, parseMergeable, parsePrRef } from '../github/gh.js';
 import type {
   PrCheckBucket,
   PrCheckRun,
@@ -12,6 +10,7 @@ import type {
   PrMergeable,
   PrReviewDecision,
 } from './shared-types.js';
+import { exec } from './git-exec.js';
 
 export type {
   PrCheckBucket,
@@ -21,27 +20,49 @@ export type {
   PrReviewDecision,
 } from './shared-types.js';
 
-const exec = promisify(execFile);
-
 const TICK_MS = 30_000;
 const SETTLED_REFRESH_MS = 5 * 60_000;
 const POST_PUSH_REFRESH_GRACE_MS = 2 * 60_000;
+/** GitHub can report a new head before it has created that head's checks. */
+const NEW_HEAD_CHECKS_WAIT_MS = 2 * 60_000;
+/** GitHub computes mergeability lazily, e.g. after the base moved, and usually
+ *  settles within seconds; a PR it leaves unsettled longer drops to the settled cadence. */
+const MERGE_STATE_WAIT_MS = 2 * 60_000;
+/** Regaining focus re-checks PRs not polled for this long, so switching windows does not poll each time. */
+const FOCUS_REFRESH_MS = 30_000;
 const GH_TIMEOUT_MS = 15_000;
 const GH_MAX_BUFFER = 4 * 1024 * 1024;
 
+/** A task's local branch, whose remote-tracking ref reveals pushes made outside the app. */
+export interface PrBranch {
+  worktreePath: string;
+  branchName: string;
+}
+
 interface TaskEntry {
+  /** Map key: the task ID for a task's primary PR, distinct per additional PR. */
+  watchId: string;
   taskId: string;
   taskName: string;
   prUrl: string;
+  /** Babysat PRs keep polling while the window is hidden, so their failures still reach the agent. */
+  babysit: boolean;
+  /** Only a task's primary PR has one; additional PRs follow it through a shared head. */
+  branch: PrBranch | null;
+  /** Last SHA seen at `origin/<branch>`, so a tick can tell when the branch was pushed. */
+  originSha: string | null;
   overall: PrChecksOverall;
   isDraft: boolean;
   reviewDecision: PrReviewDecision | null;
   mergeable: PrMergeable;
+  /** GitHub's mergeStateStatus, e.g. BEHIND or BLOCKED by branch protection. */
+  mergeStateStatus: string;
   passing: number;
   pending: number;
   failing: number;
   checks: PrCheckRun[];
   headRefOid: string | null;
+  headRefName?: string;
   hasFetched: boolean;
   lastRefreshedAt: number;
   /** SHA at which we last fired a settled notification. null if never notified. */
@@ -50,6 +71,13 @@ interface TaskEntry {
   lastNotifiedOutcome: Exclude<PrChecksOverall, 'pending' | 'none'> | null;
   /** After a local push, ignore stale old-SHA check data while GitHub catches up. */
   postPushRefreshUntil: number | null;
+  /** When GitHub last reported a new head; until its checks appear it shows as running. */
+  headChangedAt: number | null;
+  /** Until then the merge state is polled every tick: GitHub may still compute
+   *  it, or answer for a base that has just moved. */
+  mergeStateCheckUntil: number | null;
+  /** Number of the latest poll. Replies can arrive out of order, so only its reply applies. */
+  pollSeq: number;
 }
 
 let win: BrowserWindow | null = null;
@@ -58,12 +86,16 @@ let tickHandle: ReturnType<typeof setInterval> | null = null;
 let isRefreshing = false;
 let disabled = false;
 let disabledReason: 'missing' | 'auth' | null = null;
+/** A failed poll leaves `lastRefreshedAt` alone, so this throttles focus polls while gh keeps failing. */
+let lastFocusPollAt = 0;
 
 /** Public: wire window-lifecycle listeners. Call once from registerAllHandlers.
+ *  Regaining focus re-checks PRs, since the user may have just merged one in the browser.
  *  We do NOT pause polling on `blur` — the point of OS notifications is to tell
  *  the user something finished while they were doing something else. We only
  *  pause if the window is actually hidden (minimised / cmd-H), which is the
- *  real "user isn't looking" signal. */
+ *  real "user isn't looking" signal. Babysat PRs are the exception: the agent,
+ *  not the user, acts on their failures. */
 export function initPrChecks(mainWindow: BrowserWindow): void {
   win = mainWindow;
   mainWindow.on('show', () => {
@@ -72,12 +104,9 @@ export function initPrChecks(mainWindow: BrowserWindow): void {
       runTick().catch((err) => console.warn('[pr-checks] show tick failed:', err));
     }
   });
-  mainWindow.on('hide', () => {
-    clearTickInterval();
-  });
-  mainWindow.on('minimize', () => {
-    clearTickInterval();
-  });
+  mainWindow.on('focus', refreshOnFocus);
+  mainWindow.on('hide', pauseUnlessBabysitting);
+  mainWindow.on('minimize', pauseUnlessBabysitting);
   mainWindow.on('restore', () => {
     if (tasks.size > 0 && !disabled) {
       ensureInterval();
@@ -91,30 +120,46 @@ export function initPrChecks(mainWindow: BrowserWindow): void {
   });
 }
 
-/** Public: renderer-driven start. Registers a task; triggers an immediate refresh. */
+/** Public: renderer-driven start. Registers a PR of a task; triggers an immediate refresh.
+ *  `watchId` is the task ID for the task's primary PR; a task's additional PRs
+ *  pass their own IDs so they are watched side by side. */
 export function startPrChecksWatcher(args: {
   taskId: string;
   prUrl: string;
   taskName: string;
+  watchId: string;
+  babysit: boolean;
+  branch: PrBranch | null;
 }): void {
   if (disabled) return;
   if (!isPrUrl(args.prUrl)) return;
 
-  const existing = tasks.get(args.taskId);
+  const { watchId } = args;
+  const existing = tasks.get(watchId);
   // If the URL changed we treat this as a brand-new subscription: counts,
   // headRefOid, and notification-dedupe all belong to the old PR and must
   // not leak into the new one. A rename-only update (same URL) just updates
   // the display name.
   const isFreshSubscription = !existing || existing.prUrl !== args.prUrl;
+  const { babysit, branch } = args;
+  // Another branch's ref is no baseline for this one.
+  const sameBranch =
+    existing?.branch?.worktreePath === branch?.worktreePath &&
+    existing?.branch?.branchName === branch?.branchName;
   const next: TaskEntry = isFreshSubscription
     ? {
+        watchId,
         taskId: args.taskId,
         taskName: args.taskName,
         prUrl: args.prUrl,
+        babysit,
+        branch,
+        originSha: null,
         overall: 'pending',
         isDraft: false,
         reviewDecision: null,
         mergeable: 'UNKNOWN',
+        mergeStateStatus: 'UNKNOWN',
         passing: 0,
         pending: 0,
         failing: 0,
@@ -125,24 +170,96 @@ export function startPrChecksWatcher(args: {
         lastNotifiedSha: null,
         lastNotifiedOutcome: null,
         postPushRefreshUntil: null,
+        headChangedAt: null,
+        mergeStateCheckUntil: null,
+        pollSeq: 0,
       }
-    : { ...existing, taskName: args.taskName };
-  tasks.set(args.taskId, next);
+    : {
+        ...existing,
+        taskName: args.taskName,
+        babysit,
+        branch,
+        originSha: sameBranch ? existing.originSha : null,
+      };
+  tasks.set(watchId, next);
   ensureInterval();
   if (isFreshSubscription) {
-    void refreshOne(next.taskId);
+    void refreshOne(watchId);
   }
 }
 
-export function stopPrChecksWatcher(taskId: string): void {
-  tasks.delete(taskId);
+export function stopPrChecksWatcher(watchId: string): void {
+  tasks.delete(watchId);
   if (tasks.size === 0) clearTickInterval();
 }
 
-export function refreshPrChecksWatcher(taskId: string): void {
+/** Polls a task's PRs now, e.g. after a merge or ready-for-review, and reports
+ *  each result even when unchanged. With
+ *  `pushed`, the PRs of its pushed branch are marked as freshly pushed first:
+ *  its primary PR and further PRs sharing that head. Nested repositories' PRs
+ *  keep their state. Only a push may hide the current checks: without a new
+ *  head, the hiding would last the whole post-push grace period. */
+export function refreshPrChecksWatcher(taskId: string, pushed: boolean): void {
   if (disabled) return;
-  const entry = tasks.get(taskId);
-  if (!entry) return;
+  const due = pushed ? markTaskPushed(taskId) : taskWatchIds(taskId);
+  ensureInterval();
+  // Poll now instead of up to a tick later: a merge or ready-for-review shows
+  // at once, and GitHub may already report a pushed head.
+  for (const watchId of due) refreshOne(watchId, true).catch(handleGhError);
+}
+
+/** A PR merged or reviewed in the browser is usually settled, so it would wait
+ *  for the settled refresh; coming back to the app is when its new state matters. */
+function refreshOnFocus(): void {
+  if (disabled || tasks.size === 0) return;
+  ensureInterval();
+  const now = Date.now();
+  if (now - lastFocusPollAt < FOCUS_REFRESH_MS) return;
+  for (const entry of tasks.values()) {
+    if (now - entry.lastRefreshedAt >= FOCUS_REFRESH_MS) {
+      lastFocusPollAt = now;
+      refreshOne(entry.watchId).catch(handleGhError);
+    }
+  }
+}
+
+function taskWatchIds(taskId: string): string[] {
+  return [...tasks.values()].filter((e) => e.taskId === taskId).map((e) => e.watchId);
+}
+
+/** Landing a PR moves its base, which can put the repository's other open PRs
+ *  in conflict or behind; nothing else would show that before the settled refresh. */
+function refreshSameRepoPrs(prUrl: string): void {
+  const merged = parsePrRef(prUrl);
+  if (!merged) return;
+  for (const entry of tasks.values()) {
+    const ref = parsePrRef(entry.prUrl);
+    if (ref?.host === merged.host && ref.owner === merged.owner && ref.repo === merged.repo) {
+      entry.mergeStateCheckUntil = Date.now() + MERGE_STATE_WAIT_MS;
+      refreshOne(entry.watchId).catch(handleGhError);
+    }
+  }
+}
+
+/** Marks the task's primary PR and the PRs sharing its head; returns their watch IDs. */
+function markTaskPushed(taskId: string): string[] {
+  const primary = tasks.get(taskId);
+  if (!primary) return [];
+  const marked: string[] = [];
+  for (const entry of tasks.values()) {
+    const sharesHead =
+      entry.taskId === taskId &&
+      primary.headRefOid !== null &&
+      entry.headRefOid === primary.headRefOid;
+    if (entry === primary || sharesHead) {
+      markPushed(entry);
+      marked.push(entry.watchId);
+    }
+  }
+  return marked;
+}
+
+function markPushed(entry: TaskEntry): void {
   // Deliberately leave entry.headRefOid in place: refreshOne uses it as the
   // pre-push SHA to detect when GitHub has caught up. Clearing it here would
   // make every fetch within the grace window look like a SHA change and let
@@ -155,7 +272,6 @@ export function refreshPrChecksWatcher(taskId: string): void {
   entry.checks = [];
   entry.lastRefreshedAt = Date.now();
   sendUpdate(entry);
-  ensureInterval();
 }
 
 /** True if the window currently exists and is visible. */
@@ -163,11 +279,26 @@ function windowIsVisible(): boolean {
   return !!win && !win.isDestroyed() && win.isVisible();
 }
 
+function hasBabysitEntry(): boolean {
+  for (const entry of tasks.values()) if (entry.babysit) return true;
+  return false;
+}
+
+function pauseUnlessBabysitting(): void {
+  if (!hasBabysitEntry()) clearTickInterval();
+}
+
 function ensureInterval(): void {
   if (tickHandle || disabled) return;
-  if (!windowIsVisible()) return;
+  if (!windowIsVisible() && !hasBabysitEntry()) return;
   tickHandle = setInterval(() => {
-    runTick().catch((err) => console.warn('[pr-checks] tick failed:', err));
+    const hidden = !windowIsVisible();
+    // Babysitting was turned off while hidden; nothing else polls until shown again.
+    if (hidden && !hasBabysitEntry()) {
+      clearTickInterval();
+      return;
+    }
+    runTick(hidden).catch((err) => console.warn('[pr-checks] tick failed:', err));
   }, TICK_MS);
   tickHandle.unref();
 }
@@ -179,17 +310,28 @@ function clearTickInterval(): void {
   }
 }
 
-async function runTick(): Promise<void> {
+/** `babysatOnly` skips the PRs nobody acts on while the window is hidden. */
+async function runTick(babysatOnly = false): Promise<void> {
   if (disabled || isRefreshing) return;
   isRefreshing = true;
   try {
+    const watched = [...tasks.values()].filter((entry) => !babysatOnly || entry.babysit);
+    await Promise.all(watched.map(detectOutsidePush));
     const now = Date.now();
     const due: string[] = [];
-    for (const entry of tasks.values()) {
-      if (entry.overall === 'pending') {
-        due.push(entry.taskId);
+    for (const entry of watched) {
+      // A failed run is often re-run on GitHub on the same head; no push
+      // reveals that, so a failure keeps polling like a running one. A
+      // conflict alone is no run, so no re-run can resolve it.
+      const conflictOnly = entry.mergeable === 'CONFLICTING' && entry.failing === 1;
+      if (
+        entry.overall === 'pending' ||
+        (entry.overall === 'failure' && !conflictOnly) ||
+        (entry.mergeStateCheckUntil !== null && now < entry.mergeStateCheckUntil)
+      ) {
+        due.push(entry.watchId);
       } else if (now - entry.lastRefreshedAt >= SETTLED_REFRESH_MS) {
-        due.push(entry.taskId);
+        due.push(entry.watchId);
       }
     }
     // Refresh due tasks in parallel. `refreshOne` handles its own errors via
@@ -200,10 +342,56 @@ async function runTick(): Promise<void> {
   }
 }
 
-async function refreshOne(taskId: string): Promise<void> {
-  const entry = tasks.get(taskId);
+/** Opens the merge-state polling window when GitHub answers UNKNOWN, and
+ *  closes an expired one once it answers. A PR still UNKNOWN past the window
+ *  keeps it closed, so it drops to the settled cadence instead of polling forever. */
+function trackMergeState(entry: TaskEntry, mergeable: PrMergeable, mergeStateStatus: string): void {
+  const unknown = mergeable === 'UNKNOWN' || mergeStateStatus === 'UNKNOWN';
+  const until = entry.mergeStateCheckUntil;
+  if (unknown && until === null) entry.mergeStateCheckUntil = Date.now() + MERGE_STATE_WAIT_MS;
+  else if (!unknown && until !== null && Date.now() >= until) entry.mergeStateCheckUntil = null;
+}
+
+/**
+ * Pushes from the agent's terminal bypass the app, so a settled PR would wait
+ * up to SETTLED_REFRESH_MS to notice its new head. `git push` moves the local
+ * remote-tracking ref, which costs no network to read.
+ */
+async function detectOutsidePush(entry: TaskEntry): Promise<void> {
+  if (!entry.branch) return;
+  const sha = await readOriginSha(entry.branch);
+  const previous = entry.originSha;
+  entry.originSha = sha;
+  // The first read is only a baseline. A ref at the PR's head, or one moved
+  // while a push is still awaited, was pushed by the app, which marked the PR.
+  if (!sha || !previous || sha === previous || sha === entry.headRefOid) return;
+  if (entry.postPushRefreshUntil !== null) return;
+  if (tasks.get(entry.watchId) === entry) markTaskPushed(entry.taskId);
+}
+
+async function readOriginSha(branch: PrBranch): Promise<string | null> {
+  try {
+    const { stdout } = await exec(
+      'git',
+      ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch.branchName}`],
+      { cwd: branch.worktreePath, timeout: GH_TIMEOUT_MS },
+    );
+    return stdout.trim() || null;
+  } catch (err) {
+    // `--verify --quiet` exits 1 for a branch that was never pushed.
+    if ((err as { code?: unknown }).code !== 1) {
+      console.warn('[pr-checks] reading origin ref failed:', (err as Error)?.message ?? err);
+    }
+    return null;
+  }
+}
+
+/** `report` sends the result even when nothing changed: whoever asked learns when it looked. */
+async function refreshOne(watchId: string, report = false): Promise<void> {
+  const entry = tasks.get(watchId);
   if (!entry) return;
 
+  const seq = ++entry.pollSeq;
   let status: Awaited<ReturnType<typeof fetchPrStatus>>;
   try {
     status = await fetchPrStatus(entry.prUrl);
@@ -214,7 +402,12 @@ async function refreshOne(taskId: string): Promise<void> {
     // or break the first-refresh-silent invariant.
     return;
   }
+  // A newer poll owns the result, or the watcher was stopped or replaced
+  // meanwhile; a replacement polls on its own or on the next tick.
+  if (tasks.get(watchId) !== entry || entry.pollSeq !== seq) return;
 
+  const branchChanged = entry.headRefName !== status.headRefName;
+  entry.headRefName = status.headRefName;
   if (status.state === 'MERGED' || status.state === 'CLOSED') {
     // Emit one final `cleared` update so the renderer drops its watcher
     // bookkeeping and can restart if the same PR later reopens or the
@@ -225,13 +418,17 @@ async function refreshOne(taskId: string): Promise<void> {
     entry.failing = 0;
     entry.checks = [];
     entry.lastRefreshedAt = Date.now();
+    // The merged head lets the board tell a finished task from one with commits
+    // made after the merge; a first poll after restart has no earlier head.
+    if (status.headRefOid) entry.headRefOid = status.headRefOid;
     sendUpdate(entry, {
       cleared: true,
       merged: status.state === 'MERGED',
       mergedAt: status.mergedAt,
     });
-    tasks.delete(taskId);
+    tasks.delete(watchId);
     if (tasks.size === 0) clearTickInterval();
+    if (status.state === 'MERGED') refreshSameRepoPrs(entry.prUrl);
     return;
   }
 
@@ -243,38 +440,53 @@ async function refreshOne(taskId: string): Promise<void> {
       : status.checks;
   const view = { state: status.state, headRefOid: status.headRefOid };
 
-  const { overall, passing, pending, failing } = summarize(checks);
-  const counts = { passing, pending, failing };
   const prevSha = entry.headRefOid;
   const shaChanged = entry.hasFetched && prevSha !== view.headRefOid;
+  const headChangedAt = shaChanged ? Date.now() : entry.headChangedAt;
+  const summary = summarize(checks);
+  // GitHub reports a new head before it creates that head's checks. Show it
+  // as running meanwhile, so the status neither blanks out nor stops polling.
+  const awaitingChecks =
+    checks.length === 0 &&
+    headChangedAt !== null &&
+    Date.now() - headChangedAt < NEW_HEAD_CHECKS_WAIT_MS;
+  const overall: PrChecksOverall = awaitingChecks ? 'pending' : summary.overall;
+  const { passing, pending, failing } = summary;
+  const counts = { passing, pending, failing };
   const firstRefresh = !entry.hasFetched;
   const waitingForPostPushHead =
     entry.postPushRefreshUntil !== null &&
     entry.hasFetched &&
     !shaChanged &&
     Date.now() < entry.postPushRefreshUntil;
+  trackMergeState(entry, status.mergeable, status.mergeStateStatus);
   if (waitingForPostPushHead) {
     entry.lastRefreshedAt = Date.now();
     // Review metadata is PR-wide, so it can advance while old-head CI data
     // remains suppressed during the post-push grace period.
     if (
+      branchChanged ||
       entry.isDraft !== status.isDraft ||
       entry.reviewDecision !== status.reviewDecision ||
-      entry.mergeable !== status.mergeable
+      entry.mergeable !== status.mergeable ||
+      entry.mergeStateStatus !== status.mergeStateStatus
     ) {
       entry.isDraft = status.isDraft;
       entry.reviewDecision = status.reviewDecision;
       entry.mergeable = status.mergeable;
+      entry.mergeStateStatus = status.mergeStateStatus;
       sendUpdate(entry);
     }
     return;
   }
   const nothingChanged =
     !firstRefresh &&
+    !branchChanged &&
     entry.overall === overall &&
     entry.isDraft === status.isDraft &&
     entry.reviewDecision === status.reviewDecision &&
     entry.mergeable === status.mergeable &&
+    entry.mergeStateStatus === status.mergeStateStatus &&
     entry.passing === counts.passing &&
     entry.pending === counts.pending &&
     entry.failing === counts.failing &&
@@ -282,6 +494,7 @@ async function refreshOne(taskId: string): Promise<void> {
 
   // Reset notification dedupe when a new push arrives.
   if (shaChanged) {
+    entry.headChangedAt = headChangedAt;
     entry.lastNotifiedSha = null;
     entry.lastNotifiedOutcome = null;
     entry.postPushRefreshUntil = null;
@@ -293,6 +506,7 @@ async function refreshOne(taskId: string): Promise<void> {
   entry.isDraft = status.isDraft;
   entry.reviewDecision = status.reviewDecision;
   entry.mergeable = status.mergeable;
+  entry.mergeStateStatus = status.mergeStateStatus;
   entry.passing = counts.passing;
   entry.pending = counts.pending;
   entry.failing = counts.failing;
@@ -301,7 +515,10 @@ async function refreshOne(taskId: string): Promise<void> {
   entry.hasFetched = true;
   entry.lastRefreshedAt = Date.now();
 
-  if (nothingChanged) return;
+  if (nothingChanged) {
+    if (report) sendUpdate(entry);
+    return;
+  }
 
   sendUpdate(entry);
 
@@ -334,16 +551,20 @@ function sendUpdate(
   if (!win || win.isDestroyed() || disabled) return;
   const payload: PrChecksUpdatePayload = {
     taskId: entry.taskId,
+    watchId: entry.watchId,
     prUrl: entry.prUrl,
     mergedAt: opts?.mergedAt,
     overall: entry.overall,
     isDraft: entry.isDraft,
     reviewDecision: entry.reviewDecision,
     mergeable: entry.mergeable,
+    mergeStateStatus: entry.mergeStateStatus,
     passing: entry.passing,
     pending: entry.pending,
     failing: entry.failing,
     checks: entry.checks,
+    headSha: entry.headRefOid ?? undefined,
+    headRefName: entry.headRefName,
     checkedAt: new Date(entry.lastRefreshedAt).toISOString(),
     cleared: opts?.cleared ?? false,
     merged: opts?.merged ?? false,
@@ -421,18 +642,19 @@ export function isPrUrl(url: string): boolean {
   return parsePrRef(url) !== null;
 }
 
-export async function detectPrUrlForBranch(
+/** URLs of all open PRs whose head is `branchName`, e.g. one per base branch. */
+export async function listOpenPrUrlsForBranch(
   worktreePath: string,
   branchName: string,
-): Promise<string | null> {
-  if (!(await isDirectory(worktreePath))) return null;
-  const { stdout: remotes } = await exec('git', ['remote'], {
+): Promise<string[]> {
+  if (!(await isDirectory(worktreePath))) return [];
+  const { stdout: remotes } = await exec('git', ['remote', '-v'], {
     cwd: worktreePath,
     timeout: GH_TIMEOUT_MS,
     maxBuffer: GH_MAX_BUFFER,
   });
-  if (!remotes.trim()) return null;
-  const { stdout } = await exec(
+  if (!remotes.trim()) return [];
+  const listed = await exec(
     'gh',
     [
       'pr',
@@ -442,22 +664,55 @@ export async function detectPrUrlForBranch(
       '--head',
       branchName,
       '--json',
-      'url,headRefName',
+      'url,headRefName,isCrossRepository,headRepositoryOwner',
       '--limit',
       '20',
     ],
     { cwd: worktreePath, timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER },
-  );
-  const parsed: unknown = JSON.parse(stdout);
-  if (!Array.isArray(parsed)) return null;
-  const match = parsed.find((item) => {
-    if (!item || typeof item !== 'object') return false;
-    const pr = item as Record<string, unknown>;
-    return pr['headRefName'] === branchName;
+  ).catch((err: unknown) => {
+    // Answered, not failed: Finish waits on this before offering a local merge.
+    if (isGhNoGitHubRemoteError(err)) return null;
+    throw err;
   });
-  if (!match || typeof match !== 'object') return null;
-  const url = (match as Record<string, unknown>)['url'];
-  return typeof url === 'string' && isPrUrl(url) ? url : null;
+  if (!listed) return [];
+  const { stdout } = listed;
+  const parsed: unknown = JSON.parse(stdout);
+  if (!Array.isArray(parsed)) return [];
+  const owners = remoteOwners(remotes);
+  const urls: string[] = [];
+  for (const item of parsed) {
+    if (!item || typeof item !== 'object') continue;
+    const pr = item as Record<string, unknown>;
+    const url = pr['url'];
+    if (pr['headRefName'] !== branchName || typeof url !== 'string' || !isPrUrl(url)) continue;
+    // `--head` matches any fork's branch of that name; shared names such as
+    // `develop` would otherwise pick up strangers' PRs.
+    if (pr['isCrossRepository'] === true && !owners.has(headOwnerOf(pr))) continue;
+    urls.push(url);
+  }
+  return urls;
+}
+
+/** Lower-cased owners of the remotes in `git remote -v` output. */
+function remoteOwners(remoteV: string): Set<string> {
+  const owners = new Set<string>();
+  for (const line of remoteV.split('\n')) {
+    const url = line.split(/\s+/)[1];
+    // Both git@host:owner/repo and scheme://host/owner/repo end in owner/repo.
+    const parts =
+      url
+        ?.replace(/\/+$/, '')
+        .replace(/\.git$/, '')
+        .split(/[/:]/) ?? [];
+    const owner = parts[parts.length - 2];
+    if (owner) owners.add(owner.toLowerCase());
+  }
+  return owners;
+}
+
+function headOwnerOf(pr: Record<string, unknown>): string {
+  const owner = pr['headRepositoryOwner'] as { login?: unknown } | null | undefined;
+  return typeof owner?.login === 'string' ? owner.login.toLowerCase() : '';
 }
 
 async function isDirectory(path: string): Promise<boolean> {
@@ -466,6 +721,24 @@ async function isDirectory(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** A PR's state and head, without the checks `fetchPrStatus` also loads. */
+export async function fetchPrHead(
+  prUrl: string,
+): Promise<{ state: string; headRefOid: string; headRefName: string }> {
+  const { stdout } = await exec(
+    'gh',
+    ['pr', 'view', prUrl, '--json', 'state,headRefOid,headRefName'],
+    { timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER },
+  );
+  const parsed: unknown = JSON.parse(stdout);
+  const r = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  return {
+    state: asString(r['state']) ?? 'UNKNOWN',
+    headRefOid: asString(r['headRefOid']) ?? '',
+    headRefName: asString(r['headRefName']) ?? '',
+  };
 }
 
 /** Single gh call: combines PR state, review metadata, head SHA, and check runs in one fork.
@@ -477,9 +750,11 @@ export async function fetchPrStatus(prUrl: string): Promise<{
   state: string;
   mergedAt?: string;
   headRefOid: string;
+  headRefName?: string;
   isDraft: boolean;
   reviewDecision: PrReviewDecision | null;
   mergeable: PrMergeable;
+  mergeStateStatus: string;
   checks: PrCheckRun[];
 }> {
   const { stdout } = await exec(
@@ -489,7 +764,7 @@ export async function fetchPrStatus(prUrl: string): Promise<{
       'view',
       prUrl,
       '--json',
-      'state,mergedAt,headRefOid,isDraft,reviewDecision,mergeable,statusCheckRollup',
+      'state,mergedAt,headRefOid,headRefName,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup',
     ],
     { timeout: GH_TIMEOUT_MS, maxBuffer: GH_MAX_BUFFER },
   );
@@ -501,6 +776,7 @@ export async function fetchPrStatus(prUrl: string): Promise<{
       isDraft: false,
       reviewDecision: null,
       mergeable: 'UNKNOWN',
+      mergeStateStatus: 'UNKNOWN',
       checks: [],
     };
   }
@@ -525,9 +801,11 @@ export async function fetchPrStatus(prUrl: string): Promise<{
     state: asString(r['state']) ?? 'UNKNOWN',
     mergedAt: asString(r['mergedAt']),
     headRefOid: asString(r['headRefOid']) ?? '',
+    headRefName: asString(r['headRefName']),
     isDraft: r['isDraft'] === true,
     reviewDecision: parseReviewDecision(r['reviewDecision']),
     mergeable: parseMergeable(r['mergeable']),
+    mergeStateStatus: asString(r['mergeStateStatus']) ?? 'UNKNOWN',
     checks,
   };
 }
@@ -572,6 +850,25 @@ function asString(v: unknown): string | undefined {
   return typeof v === 'string' ? v : undefined;
 }
 
+/** The gh binary itself is not installed, as opposed to a missing working directory. */
+export function isGhMissingError(err: unknown): boolean {
+  const e = err as { code?: unknown; path?: unknown; syscall?: unknown };
+  return (
+    e?.code === 'ENOENT' &&
+    (e.path === 'gh' || (typeof e.syscall === 'string' && e.syscall.includes('spawn gh')))
+  );
+}
+
+/** gh refused because no account is logged in. Not a bare `gh auth login`
+ *  match: gh also suggests that for repositories on unknown hosts. */
+export function isGhAuthError(err: unknown): boolean {
+  const stderr = (err as { stderr?: unknown })?.stderr;
+  return (
+    typeof stderr === 'string' &&
+    /not logged into|authentication required|to get started with github cli/i.test(stderr)
+  );
+}
+
 function handleGhError(err: unknown): void {
   if (disabled) return;
   const code = (err as NodeJS.ErrnoException)?.code;
@@ -582,8 +879,7 @@ function handleGhError(err: unknown): void {
     clearTickInterval();
     return;
   }
-  const stderr = (err as { stderr?: string })?.stderr ?? '';
-  if (typeof stderr === 'string' && /not logged into|authentication required/i.test(stderr)) {
+  if (isGhAuthError(err)) {
     disabled = true;
     disabledReason = 'auth';
     console.warn('[pr-checks] gh not authenticated — PR CI status disabled for this session');
@@ -604,6 +900,7 @@ export function __resetForTests(): void {
   isRefreshing = false;
   disabled = false;
   disabledReason = null;
+  lastFocusPollAt = 0;
 }
 
 /** Read module state for assertions in tests. */

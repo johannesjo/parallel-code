@@ -9,6 +9,7 @@ import {
   assertOptionalBoolean,
   assertOptionalString,
   assertString,
+  expandHome,
   validatePath,
 } from '../ipc/validate.js';
 import {
@@ -20,6 +21,7 @@ import {
   getDocumentAtCommit,
   getDocumentDiff,
   getDocumentHistory,
+  getDocumentCommitFiles,
   listDocumentRuns,
   readDocumentSnapshot,
   rejectDocumentRun,
@@ -34,6 +36,15 @@ import {
   writeDocumentBlock,
 } from './runs.js';
 import { inspectDocumentFolder, prepareDocumentProject } from './setup.js';
+import {
+  convertQuickEdit,
+  onQuickEditWarning,
+  openQuickEdit,
+  stopAllQuickEditSyncs,
+  stopQuickEditSync,
+} from './quick-edit.js';
+import { discardUnusedQuickEdit } from './quick-edit-discard.js';
+import { getUserDataDir } from '../user-data-dir.js';
 import { listProjectFiles } from './files.js';
 import { readCandidateLog } from './logs.js';
 import {
@@ -43,6 +54,8 @@ import {
   saveAnnotation,
   stopAllAsks,
 } from './annotations.js';
+import { readTourNotes, saveTourNotes } from './tour-notes.js';
+import { documentCodeFolder } from './code-folder.js';
 
 type IpcArgs = Record<string, unknown>;
 
@@ -52,6 +65,9 @@ function projectRootArg(args: IpcArgs): string {
 }
 
 export function registerDocumentHandlers(win: BrowserWindow): void {
+  onQuickEditWarning((warning) => {
+    if (!win.isDestroyed()) win.webContents.send(IPC.QuickEditWarning, warning);
+  });
   ipcMain.handle(IPC.ReadDocument, (_e, args) => {
     return readDocumentSnapshot(projectRootArg(args), validateDocumentPath(args.documentPath));
   });
@@ -81,6 +97,32 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
       typeof args.title === 'string' ? args.title : undefined,
     );
   });
+
+  ipcMain.handle(IPC.OpenQuickEdit, (_e, args) => {
+    assertString(args.sourcePath, 'sourcePath');
+    const sourcePath = expandHome(args.sourcePath);
+    validatePath(sourcePath, 'sourcePath');
+    assertOptionalBoolean(args.create, 'create');
+    return openQuickEdit(getUserDataDir(), sourcePath, args.create === true);
+  });
+
+  ipcMain.handle(IPC.ConvertQuickEdit, (_e, args) => {
+    validatePath(args.folder, 'folder');
+    return convertQuickEdit(
+      getUserDataDir(),
+      projectRootArg(args),
+      validateDocumentPath(args.documentPath),
+      args.folder as string,
+    );
+  });
+
+  // Only a lookup among running syncs, so any root the renderer names is harmless.
+  ipcMain.handle(IPC.StopQuickEdit, (_e, args) => stopQuickEditSync(projectRootArg(args)));
+
+  // Deletes only inside the app's quick-edit folder; anything else is refused.
+  ipcMain.handle(IPC.DiscardUnusedQuickEdit, (_e, args) =>
+    discardUnusedQuickEdit(getUserDataDir(), projectRootArg(args)),
+  );
 
   ipcMain.handle(IPC.ListDocumentRuns, (_e, args) => {
     return listDocumentRuns(projectRootArg(args));
@@ -156,6 +198,10 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
     return getDocumentDiff(projectRoot, from, to, validateDocumentPath(args.documentPath));
   });
 
+  ipcMain.handle(IPC.GetDocumentCommitFiles, (_e, args) => {
+    return getDocumentCommitFiles(projectRootArg(args), validateSha(args.sha));
+  });
+
   ipcMain.handle(IPC.RevertDocumentCommit, (_e, args) => {
     return revertDocumentCommit(projectRootArg(args), validateSha(args.sha));
   });
@@ -194,11 +240,27 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
       envFile: args.envFile,
     });
   });
+
+  // --- Tour notes ---
+  ipcMain.handle(IPC.LoadDocumentTourNotes, (_e, args) => {
+    return readTourNotes(projectRootArg(args), args.documentPath);
+  });
+
+  ipcMain.handle(IPC.SaveDocumentTourNotes, (_e, args) => {
+    return saveTourNotes(projectRootArg(args), args.documentPath, args.saved);
+  });
+
+  ipcMain.handle(IPC.DocumentCodeFolder, (_e, args) => {
+    const { quickEditSource } = args;
+    if (quickEditSource !== undefined) validatePath(quickEditSource, 'quickEditSource');
+    return documentCodeFolder(projectRootArg(args), quickEditSource as string | undefined);
+  });
 }
 
 /** Everything the feature keeps alive; called on app quit. */
 export function stopAllDocumentWork(): void {
   stopAllDocumentWatchers();
+  stopAllQuickEditSyncs();
   stopAllDocumentRuns();
   stopAllAsks();
 }

@@ -3,12 +3,13 @@ import { resolve } from 'path';
 import { describe, expect, it } from 'vitest';
 
 const css = readFileSync(resolve(__dirname, '../styles.css'), 'utf8');
+const chatCss = readFileSync(resolve(__dirname, '../components/chat/chat.css'), 'utf8');
 
 /** The declarations of one top-level rule, by its exact selector. */
-function rule(selector: string): string {
-  const start = css.indexOf(`\n${selector} {`);
+function rule(selector: string, source = css): string {
+  const start = source.indexOf(`\n${selector} {`);
   expect(start, `no rule for ${selector}`).toBeGreaterThanOrEqual(0);
-  return css.slice(start, css.indexOf('}', start));
+  return source.slice(start, source.indexOf('}', start));
 }
 
 /* Rendered markdown shares one column with the rest of the app. Anything in it
@@ -33,5 +34,17 @@ describe('markdown prose overflow', () => {
   it('keeps code blocks scrolling inside their own box', () => {
     expect(rule('.plan-markdown pre')).toMatch(/overflow-x:\s*auto/);
     expect(rule('.plan-markdown pre.shiki-block')).toMatch(/overflow-x:\s*auto/);
+  });
+});
+
+describe('chat code blocks', () => {
+  // The chat pane is narrow; a sideways scroll hid the end of long commands.
+  it('soft-wraps code in chat replies, highlighted or not', () => {
+    const wrap = rule(
+      '.chat-ui .chat-markdown.plan-markdown pre,\n.chat-ui .chat-markdown.plan-markdown pre code',
+      chatCss,
+    );
+    expect(wrap).toMatch(/white-space:\s*pre-wrap/);
+    expect(wrap).toMatch(/overflow-wrap:\s*anywhere/);
   });
 });

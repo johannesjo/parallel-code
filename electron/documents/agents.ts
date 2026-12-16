@@ -3,6 +3,8 @@
  * started in print mode, and how its output is turned into a readable log,
  * a final message and a session id.
  */
+import { restrictedClaudeLogin } from '../ipc/claude-login.js';
+import { sandboxedWorktreeOf } from '../ipc/sandboxed-worktrees.js';
 import { documentAgentSupport } from './shared.js';
 
 export interface HeadlessLaunch {
@@ -24,6 +26,25 @@ export interface HeadlessLaunchOptions {
   model?: string;
   /** Reasoning level; ignored for CLIs without such a flag. */
   effort?: string;
+  /** Set by `dockerFolderLaunch` for a project whose checkout a Docker agent writes. */
+  dockerFolder?: { claudeLoginArgs: string[] };
+}
+
+/**
+ * The launch option and environment for an agent run in `projectRoot`, or in
+ * a worktree of it, while a Docker agent writes that checkout directly. The
+ * agent can put settings there, which Claude Code loads even in a worktree of
+ * the project, and their hooks and MCP servers would run on this computer: so
+ * Claude loads no settings files and no MCP servers, its login passed back,
+ * and Codex, which can read any file on this computer, does not run.
+ */
+export function dockerFolderLaunch(
+  projectRoot: string,
+  env: Record<string, string>,
+): { dockerFolder?: HeadlessLaunchOptions['dockerFolder']; env: Record<string, string> } {
+  if (!sandboxedWorktreeOf(projectRoot)) return { env };
+  const login = restrictedClaudeLogin(env);
+  return { dockerFolder: { claudeLoginArgs: login.args }, env: login.env };
 }
 
 export interface HeadlessOutcome {
@@ -68,11 +89,19 @@ export function buildHeadlessLaunch(opts: HeadlessLaunchOptions): HeadlessLaunch
       ];
       if (opts.model) args.push('--model', opts.model);
       if (opts.effort) args.push('--effort', opts.effort);
+      if (opts.dockerFolder) {
+        args.push('--restricted', '--strict-mcp-config', ...opts.dockerFolder.claudeLoginArgs);
+      }
       if (resume) args.push('--resume', resume);
       else args.push('--session-id', opts.newSessionId);
       return { command: opts.command, args };
     }
     case 'codex': {
+      if (opts.dockerFolder) {
+        throw new Error(
+          "Codex can read any file on this computer, so it does not work in a project whose checkout a Docker task's agent writes. Choose Claude Code for this.",
+        );
+      }
       const args = [
         'exec',
         '--json',
@@ -85,20 +114,6 @@ export function buildHeadlessLaunch(opts: HeadlessLaunchOptions): HeadlessLaunch
       if (opts.effort) args.push('-c', `model_reasoning_effort="${opts.effort}"`);
       if (resume) args.push('resume', resume, opts.prompt);
       else args.push(opts.prompt);
-      return { command: opts.command, args };
-    }
-    case 'gemini': {
-      const args = [
-        '-p',
-        opts.prompt,
-        '--output-format',
-        'json',
-        '--approval-mode',
-        // `plan` is Gemini's read-only mode; `default` would only withhold
-        // approval, which is a prompt nobody is there to decline.
-        opts.readOnly ? 'plan' : 'auto_edit',
-      ];
-      if (opts.model) args.push('--model', opts.model);
       return { command: opts.command, args };
     }
     default:
@@ -278,30 +293,6 @@ class CodexJsonlParser implements HeadlessOutputParser {
   }
 }
 
-/** Parser for `gemini -p --output-format json`: a single JSON document with `response`. */
-class GeminiJsonParser implements HeadlessOutputParser {
-  private raw = '';
-
-  feed(chunk: string): string[] {
-    this.raw += chunk;
-    return [];
-  }
-
-  finish(): HeadlessOutcome {
-    const parsed = tryParseJson(this.raw);
-    if (parsed) {
-      const response = asString(parsed.response);
-      const error = parsed.error as Record<string, unknown> | undefined;
-      return {
-        resultText: response ?? '',
-        sessionId: asString(parsed.session_id),
-        error: error ? (asString(error.message) ?? 'agent reported an error') : undefined,
-      };
-    }
-    return { resultText: this.raw };
-  }
-}
-
 /** Plain-text fallback: everything is the final message. */
 class PlainTextParser implements HeadlessOutputParser {
   private readonly lines = new LineBuffer();
@@ -323,8 +314,6 @@ export function createHeadlessParser(agentId: string): HeadlessOutputParser {
       return new ClaudeStreamParser();
     case 'codex':
       return new CodexJsonlParser();
-    case 'gemini':
-      return new GeminiJsonParser();
     default:
       return new PlainTextParser();
   }

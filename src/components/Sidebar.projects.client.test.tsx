@@ -1,0 +1,139 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { render } from 'solid-js/web';
+import { reconcile } from 'solid-js/store';
+import { setStore, store } from '../store/core';
+import { clearAgentActivity, markAgentBusy } from '../store/taskStatus';
+import { forgetWorkingHolds, WORKING_HOLD_MS } from './task-board-hold';
+import { libraryView } from '../store/library-page';
+import { Sidebar } from './Sidebar';
+
+const { openDocumentWorkspace } = vi.hoisted(() => ({ openDocumentWorkspace: vi.fn() }));
+vi.mock('../documents/store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../documents/store')>()),
+  openDocumentWorkspace,
+}));
+vi.mock('../lib/ipc', () => ({
+  invoke: vi.fn(() => Promise.resolve(undefined)),
+  fireAndForget: vi.fn(),
+  Channel: vi.fn(),
+}));
+
+let host: HTMLDivElement;
+let dispose: () => void;
+const row = (id: string) =>
+  host.querySelector<HTMLElement>(`.project-row[data-project-id="${id}"]`);
+
+beforeEach(() => {
+  setStore('projects', [
+    { id: 'web', name: 'Website', path: '/repo', color: '#0af' },
+    { id: 'gone', name: 'Gone', path: '/gone', color: '#fa0' },
+    {
+      id: 'notes',
+      name: 'Notes',
+      path: '/notes',
+      color: '#a0f',
+      kind: 'document',
+      documentPath: '/notes',
+    },
+  ]);
+  openDocumentWorkspace.mockClear();
+  setStore('missingProjectIds', { gone: true });
+  setStore('libraryProjectId', null);
+  host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(() => <Sidebar />, host);
+});
+
+afterEach(() => {
+  dispose();
+  document.body.replaceChildren();
+  setStore('libraryProjectId', null);
+  setStore('missingProjectIds', {});
+  setStore('tasks', reconcile({}));
+  setStore('agents', reconcile({}));
+  forgetWorkingHolds();
+  vi.useRealTimers();
+});
+
+it("opens a code project's page on its threads on click", () => {
+  row('web')?.click();
+  expect(store.libraryProjectId).toBe('web');
+  expect(libraryView()).toBe('threads');
+  expect(row('web')?.getAttribute('aria-haspopup')).toBeNull();
+});
+
+it('offers the menu instead when the project folder is missing', () => {
+  row('gone')?.click();
+  expect(store.libraryProjectId).toBeNull();
+  expect(document.querySelector('[role="menu"]')?.textContent).toContain('Remove project');
+  expect(row('gone')?.getAttribute('aria-haspopup')).toBe('menu');
+});
+
+it('still opens a document project as its workspace', () => {
+  row('notes')?.click();
+  expect(openDocumentWorkspace).toHaveBeenCalledWith('notes');
+  expect(store.libraryProjectId).toBeNull();
+});
+
+it("keeps a code project's full menu on right-click", () => {
+  row('web')?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+  const menu = document.querySelector('[role="menu"]')?.textContent ?? '';
+  expect(menu).toContain('Project page');
+  expect(menu).toContain('Settings');
+  expect(menu).toContain('Remove project');
+  expect(store.libraryProjectId).toBeNull();
+});
+
+it("spins on a document's row while its agent works, held over a short pause", () => {
+  vi.useFakeTimers();
+  setStore('tasks', 'doc-agent-notes', {
+    id: 'doc-agent-notes',
+    name: 'Document agent',
+    projectId: 'notes',
+    branchName: '',
+    worktreePath: '/notes',
+    agentIds: ['agent-doc'],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+    gitIsolation: 'direct',
+  });
+  setStore('agents', 'agent-doc', {
+    id: 'agent-doc',
+    taskId: 'doc-agent-notes',
+    status: 'running',
+  });
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).toBeNull();
+  markAgentBusy('agent-doc');
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).not.toBeNull();
+  expect(row('notes')?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Working');
+  clearAgentActivity('agent-doc');
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).not.toBeNull();
+  vi.advanceTimersByTime(WORKING_HOLD_MS);
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).toBeNull();
+});
+
+it("stops a document's held spinner when the board forgets its holds", () => {
+  setStore('tasks', 'doc-agent-notes', {
+    id: 'doc-agent-notes',
+    name: 'Document agent',
+    projectId: 'notes',
+    branchName: '',
+    worktreePath: '/notes',
+    agentIds: ['agent-doc'],
+    shellAgentIds: [],
+    notes: '',
+    lastPrompt: '',
+    gitIsolation: 'direct',
+  });
+  setStore('agents', 'agent-doc', {
+    id: 'agent-doc',
+    taskId: 'doc-agent-notes',
+    status: 'running',
+  });
+  markAgentBusy('agent-doc');
+  clearAgentActivity('agent-doc');
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).not.toBeNull();
+  forgetWorkingHolds();
+  expect(row('notes')?.querySelector('.status-glyph-spinner')).toBeNull();
+});

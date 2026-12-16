@@ -3,6 +3,27 @@ export const UNDERSTANDING_TIMEOUT_MS = 5 * 60_000;
 /** Character budget for one understanding prompt (instructions plus inlined context). */
 export const UNDERSTANDING_PROMPT_LIMIT = 500_000;
 
+/** A code check reads the repository on top of the document, so it gets twice the deadline. */
+export const UNDERSTANDING_CODE_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * What a tour that checked the document against the code may claim. Every
+ * claim names a file and line and quotes that line, which the app compares
+ * with the real file before anything is shown.
+ */
+export const TOUR_CODE_LIMITS = {
+  /** Passages one tour may report as contradicted by the code. */
+  outdated: 6,
+  /** What the code says instead, in one sentence. */
+  actual: 240,
+  /** The cited line as the model quotes it. */
+  code: 200,
+  /** Quoted code shorter than this, such as a lone bracket, is on lines everywhere. */
+  minCode: 6,
+  /** Citations checked in one request. */
+  maxCitations: 40,
+} as const;
+
 /**
  * A canvas document shorter than this gets no Take Tour button: reading it
  * outright is faster than a tour, which targets 30 seconds to 2 minutes.
@@ -13,6 +34,15 @@ export const TOUR_MIN_DOCUMENT_CHARS = 1500;
 export const FILE_TOUR_MAX_FILE_CHARS = 60_000;
 export const FILE_TOUR_MAX_TOTAL_CHARS = 200_000;
 export const FILE_TOUR_MAX_IMPORTS = 12;
+
+/** Saved tours are Markdown files the reader keeps in the worktree. */
+export const TOUR_FILE_SUFFIX = '.tour.md';
+/** A saved tour is a few dozen short cards; anything far larger is not one. */
+export const TOUR_FILE_MAX_CHARS = 512 * 1024;
+/** Cards one saved tour may hold; asking stops before an answer would pass it. */
+export const TOUR_FILE_MAX_CARDS = 200;
+/** The refusal the renderer tells apart: the saved file changed outside the tour. */
+export const TOUR_FILE_CHANGED = 'The saved tour changed on disk.';
 
 /** Card tones, shared so the validator and the MCP tool description cannot drift. */
 export const TOUR_TONES = ['neutral', 'important', 'risk', 'uncertainty', 'mechanical'] as const;
@@ -33,6 +63,13 @@ export const TOUR_CARD_LIMITS = {
   label: 40,
   title: 120,
   body: 700,
+  /** Slide cards: bullet points instead of prose, each a short fragment. */
+  points: 5,
+  point: 100,
+  /** Slide cards: the speaker notes, read only on demand. */
+  notes: 1000,
+  /** What a narrated tour's voice says for the card: two to four spoken sentences. */
+  say: 450,
   whyItMatters: 300,
   textDiagram: 1200,
   mermaidDiagram: 1500,
@@ -78,6 +115,9 @@ export const UNDERSTANDING_MAX_OUTPUT_CHARS =
     (toleratedCap(TOUR_CARD_LIMITS.label) +
       toleratedCap(TOUR_CARD_LIMITS.title) +
       toleratedCap(TOUR_CARD_LIMITS.body) +
+      (TOUR_CARD_LIMITS.points + 1) * (toleratedCap(TOUR_CARD_LIMITS.point) + 3) +
+      toleratedCap(TOUR_CARD_LIMITS.notes) +
+      toleratedCap(TOUR_CARD_LIMITS.say) +
       toleratedCap(TOUR_CARD_LIMITS.whyItMatters) +
       toleratedCap(TOUR_CARD_LIMITS.mermaidDiagram) +
       2 *

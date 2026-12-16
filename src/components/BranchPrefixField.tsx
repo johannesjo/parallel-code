@@ -1,5 +1,6 @@
 import { Show } from 'solid-js';
 import { theme } from '../lib/theme';
+import { FolderIcon, GitBranchIcon } from './icons';
 
 interface BranchPrefixFieldProps {
   branchPrefix: string;
@@ -17,7 +18,7 @@ export function BranchPrefixField(props: BranchPrefixFieldProps) {
     >
       <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
         <label style={{ 'font-size': '12px', color: theme.fgSubtle, 'white-space': 'nowrap' }}>
-          Branch prefix
+          Branch name
         </label>
         <input
           class="input-field"
@@ -25,6 +26,7 @@ export function BranchPrefixField(props: BranchPrefixFieldProps) {
           value={props.branchPrefix}
           onInput={(e) => props.onPrefixChange(e.currentTarget.value)}
           placeholder="task"
+          title="A prefix like task, or a pattern with {name}, {date} and {id}"
           style={{
             background: theme.bgInput,
             border: `1px solid ${props.error ? theme.error : theme.border}`,
@@ -34,7 +36,9 @@ export function BranchPrefixField(props: BranchPrefixFieldProps) {
             'font-size': '13px',
             'font-family': "'JetBrains Mono', monospace",
             outline: 'none',
-            width: '120px',
+            // Fits a pattern such as session/jdoe/{date}-{name}.
+            flex: '0 1 240px',
+            'min-width': '0',
           }}
         />
       </div>
@@ -54,27 +58,11 @@ export function BranchPrefixField(props: BranchPrefixFieldProps) {
           }}
         >
           <span style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-            <svg
-              width="11"
-              height="11"
-              viewBox="0 0 16 16"
-              fill="currentColor"
-              style={{ 'flex-shrink': '0' }}
-            >
-              <path d="M5 3.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm6.25 7.5a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM5 7.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Zm0 0h5.5a2.5 2.5 0 0 0 2.5-2.5v-.5a.75.75 0 0 0-1.5 0v.5a1 1 0 0 1-1 1H5a3.25 3.25 0 1 0 0 6.5h6.25a.75.75 0 0 0 0-1.5H5a1.75 1.75 0 1 1 0-3.5Z" />
-            </svg>
+            <GitBranchIcon size={11} style={{ 'flex-shrink': '0' }} />
             {props.branchPreview}
           </span>
           <span style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-            <svg
-              width="11"
-              height="11"
-              viewBox="0 0 16 16"
-              fill="currentColor"
-              style={{ 'flex-shrink': '0' }}
-            >
-              <path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z" />
-            </svg>
+            <FolderIcon size={11} style={{ 'flex-shrink': '0' }} />
             {props.projectPath}/.worktrees/{props.branchPreview}
           </span>
         </div>

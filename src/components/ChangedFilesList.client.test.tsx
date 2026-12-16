@@ -1,3 +1,4 @@
+import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
@@ -6,8 +7,10 @@ import type { CoverageComparison } from '../lib/coverage-comparison';
 import { invoke } from '../lib/ipc';
 import type { UnderstandingTourState } from '../lib/create-understanding-tour';
 import { startWindowVisibilityTracking } from '../lib/windowVisibility';
+import { setStore } from '../store/core';
 import { UNCOMMITTED_SELECTION } from './CommitNavBar';
 import { ChangedFilesList } from './ChangedFilesList';
+import { changedFileMenuItems } from './changed-file-menu';
 
 vi.mock('../lib/ipc', () => ({
   invoke: vi.fn(),
@@ -127,12 +130,53 @@ describe('ChangedFilesList markdown canvas button', () => {
     expect(container.querySelector('.changed-files-open-canvas-btn')).toBeNull();
     expect(container.querySelector('.changed-files-open-editor-btn')).not.toBeNull();
   });
+
+  it('reports line totals and leaves them out of the footer when the owner shows them', async () => {
+    const files: ChangedFile[] = [
+      { path: 'docs/a.md', status: 'M', lines_added: 2, lines_removed: 1, committed: false },
+      { path: 'docs/b.md', status: 'A', lines_added: 3, lines_removed: 0, committed: false },
+    ];
+    vi.mocked(invoke).mockImplementation(((channel: string) => {
+      if (channel === IPC.GetUncommittedChangedFiles) return Promise.resolve(files);
+      return Promise.reject(new Error(`Unexpected IPC call: ${channel}`));
+    }) as typeof invoke);
+    const onTotalsChange = vi.fn();
+    const mount = (hideTotals: boolean) => {
+      const container = document.createElement('div');
+      document.body.append(container);
+      disposers.push(
+        render(
+          () => (
+            <ChangedFilesList
+              worktreePath="/task"
+              isActive
+              selectedCommit={UNCOMMITTED_SELECTION}
+              onTotalsChange={onTotalsChange}
+              hideTotals={hideTotals}
+            />
+          ),
+          container,
+        ),
+      );
+      return container;
+    };
+
+    const plain = mount(false);
+    const owned = mount(true);
+    await waitFor(() => owned.querySelector('.file-row') !== null);
+    await waitFor(() => plain.querySelector('.file-row') !== null);
+    expect(onTotalsChange).toHaveBeenLastCalledWith({ added: 5, removed: 1 });
+    expect(plain.querySelector('[title="5 added lines"]')).not.toBeNull();
+    expect(owned.querySelector('[title="5 added lines"]')).toBeNull();
+  });
 });
 
 describe('ChangedFilesList understand button', () => {
   const files: ChangedFile[] = [
     { path: 'src/example.ts', status: 'M', lines_added: 1, lines_removed: 0, committed: false },
     { path: 'src/gone.ts', status: 'D', lines_added: 0, lines_removed: 4, committed: false },
+    { path: 'docs/shot.png', status: 'A', lines_added: 0, lines_removed: 0, committed: false },
+    { path: 'docs/demo.MP4', status: 'M', lines_added: 0, lines_removed: 0, committed: false },
   ];
 
   function showHint(button: HTMLElement): HTMLElement {
@@ -171,14 +215,14 @@ describe('ChangedFilesList understand button', () => {
     return container;
   }
 
-  /** Only src/example.ts survives the D-status filter, so it owns the only button. */
+  /** Only src/example.ts survives the deleted and binary filters, so it owns the only button. */
   const understandButton = (container: HTMLElement) => {
     const button = container.querySelector<HTMLButtonElement>('.changed-files-understand-btn');
     if (!button) throw new Error('Understand button is missing');
     return button;
   };
 
-  it('offers a tour on existing files only and does not open the diff', async () => {
+  it('offers a tour on existing text files only and does not open the diff', async () => {
     const onUnderstandClick = vi.fn();
     const onFileClick = vi.fn();
     const container = mountList({ onUnderstandClick, onFileClick });
@@ -366,6 +410,54 @@ describe('ChangedFilesList coverage inventory fallbacks', () => {
 });
 
 describe('ChangedFilesList polling', () => {
+  it('keeps unchanged coverage, refreshes a same-timestamp replacement and clears a missing report', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const first = { ...coverageSummary('/task', 60), revision: 'first' };
+      const second = { ...coverageSummary('/task', 90), revision: 'second' };
+      let report: typeof first | null = first;
+      const revisions: unknown[] = [];
+      vi.mocked(invoke).mockImplementation(((channel: string, args?: Record<string, unknown>) => {
+        if (channel === IPC.GetCoverageSummary) {
+          revisions.push(args?.knownRevision);
+          return Promise.resolve(
+            report && report.revision === args?.knownRevision ? 'unchanged' : report,
+          );
+        }
+        return Promise.resolve([]);
+      }) as typeof invoke);
+      const container = document.createElement('div');
+      document.body.append(container);
+      const observed: Array<number | null> = [];
+      disposers.push(
+        render(
+          () => (
+            <ChangedFilesList
+              worktreePath="/task"
+              isActive
+              onCoverageComparisonChange={(value) =>
+                observed.push(value?.aggregate.task.pct ?? null)
+              }
+            />
+          ),
+          container,
+        ),
+      );
+      await waitFor(() => observed.at(-1) === 60);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(observed.at(-1)).toBe(60);
+      report = second;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(observed.at(-1)).toBe(90);
+      report = null;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(observed.at(-1)).toBeNull();
+      expect(revisions).toEqual([undefined, 'first', 'first', 'second']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('skips polls while the window is hidden and resumes once it is shown', async () => {
     let emitVisibility: ((visible: unknown) => void) | undefined;
     vi.stubGlobal('electron', {
@@ -416,5 +508,418 @@ describe('ChangedFilesList polling', () => {
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
+  });
+
+  it('refetches on a new commit while the task is not active', async () => {
+    let listed: ChangedFile[] = [];
+    vi.mocked(invoke).mockImplementation(((channel: string) => {
+      if (channel === IPC.GetChangedFiles) return Promise.resolve(listed);
+      return Promise.resolve([]);
+    }) as typeof invoke);
+    const [headCommit, setHeadCommit] = createSignal<string | undefined>(undefined);
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(
+        () => <ChangedFilesList worktreePath="/task" isActive={false} headCommit={headCommit()} />,
+        container,
+      ),
+    );
+    await waitFor(
+      () => vi.mocked(invoke).mock.calls.filter(([ch]) => ch === IPC.GetChangedFiles).length === 1,
+    );
+    expect(container.querySelector('.file-row')).toBeNull();
+
+    listed = [
+      { path: 'src/child.ts', status: 'A', lines_added: 4, lines_removed: 0, committed: true },
+    ];
+    setHeadCommit('abc123');
+    await waitFor(() => container.querySelector('span[title="src/child.ts"]') !== null);
+  });
+});
+
+describe('ChangedFilesList nested repositories', () => {
+  it('labels a nested repository folder with its branch', async () => {
+    const files: ChangedFile[] = [
+      { path: 'readme.md', status: 'M', lines_added: 1, lines_removed: 0, committed: false },
+      { path: 'api/src/login.ts', status: 'A', lines_added: 3, lines_removed: 0, committed: true },
+      { path: 'docs/notes.md', status: 'M', lines_added: 1, lines_removed: 0, committed: false },
+    ];
+    vi.mocked(invoke).mockImplementation(((channel: string) => {
+      if (channel === IPC.GetChangedFiles) return Promise.resolve(files);
+      if (channel === IPC.GetNestedRepos) {
+        return Promise.resolve([{ name: 'api', branch: 'feature/login' }]);
+      }
+      return Promise.reject(new Error(`Unexpected IPC call: ${channel}`));
+    }) as typeof invoke);
+
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(render(() => <ChangedFilesList worktreePath="/task" isActive />, container));
+
+    await waitFor(() => container.textContent?.includes('feature/login') === true);
+
+    const rows = [...container.querySelectorAll('.file-row')];
+    const apiRow = rows.find((row) => row.querySelector('span[title="api/src"]'));
+    expect(apiRow?.textContent).toContain('feature/login');
+    const docsRow = rows.find((row) => row.querySelector('span[title="docs"]'));
+    expect(docsRow?.textContent).not.toContain('feature/login');
+  });
+});
+
+describe('ChangedFilesList commit state', () => {
+  const files: ChangedFile[] = [
+    { path: 'src/dirty.ts', status: 'M', lines_added: 1, lines_removed: 0, committed: false },
+    { path: 'src/clean.ts', status: 'M', lines_added: 2, lines_removed: 1, committed: true },
+    { path: 'docs/notes.md', status: 'A', lines_added: 4, lines_removed: 0, committed: true },
+  ];
+
+  async function mountRows(
+    selectedCommit?: string,
+    onUncommittedCountChange?: (count: number | null) => void,
+  ): Promise<Element[]> {
+    vi.mocked(invoke).mockImplementation(((channel: string) => {
+      if (channel === IPC.GetChangedFiles) return Promise.resolve(files);
+      if (channel === IPC.GetCommitChangedFiles) return Promise.resolve(files);
+      if (channel === IPC.GetUncommittedChangedFiles) {
+        return Promise.resolve(files.map((file) => ({ ...file, committed: false })));
+      }
+      if (channel === IPC.GetNestedRepos) return Promise.resolve([]);
+      return Promise.reject(new Error(`Unexpected IPC call: ${channel}`));
+    }) as typeof invoke);
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(
+        () => (
+          <ChangedFilesList
+            worktreePath="/task"
+            isActive
+            selectedCommit={selectedCommit}
+            onUncommittedCountChange={onUncommittedCountChange}
+          />
+        ),
+        container,
+      ),
+    );
+    await waitFor(() => container.querySelectorAll('.file-row').length === 5);
+    return [...container.querySelectorAll('.file-row')];
+  }
+
+  const rowFor = (rows: Element[], title: string) =>
+    rows.find((row) => row.querySelector(`span[title="${title}"]`)) as HTMLElement | undefined;
+  const hasMark = (row: Element | undefined) =>
+    row?.querySelector('.changed-files-uncommitted-mark') !== null;
+
+  it('marks uncommitted files and folders that contain them, and dims fully committed ones', async () => {
+    const rows = await mountRows();
+
+    for (const title of ['src', 'src/dirty.ts']) {
+      expect(hasMark(rowFor(rows, title)), title).toBe(true);
+      expect(rowFor(rows, title)?.style.opacity, title).toBe('1');
+    }
+    for (const title of ['docs', 'docs/notes.md', 'src/clean.ts']) {
+      expect(hasMark(rowFor(rows, title)), title).toBe(false);
+      expect(rowFor(rows, title)?.style.opacity, title).toBe('0.7');
+    }
+  });
+
+  it.each([
+    ['a single commit', 'abc1234'],
+    ['uncommitted changes only', UNCOMMITTED_SELECTION],
+  ])('shows no commit state while viewing %s', async (_label, selection) => {
+    const rows = await mountRows(selection);
+
+    for (const row of rows) {
+      expect(hasMark(row)).toBe(false);
+      expect((row as HTMLElement).style.opacity).toBe('1');
+    }
+  });
+
+  it.each([
+    ['all changes', undefined, 1],
+    ['uncommitted changes only', UNCOMMITTED_SELECTION, 3],
+    ['a single commit', 'abc1234', null],
+  ])('reports the uncommitted count for %s', async (_label, selection, expected) => {
+    const onUncommittedCountChange = vi.fn();
+    await mountRows(selection, onUncommittedCountChange);
+
+    expect(onUncommittedCountChange).toHaveBeenLastCalledWith(expected);
+  });
+});
+
+describe('ChangedFilesList row context menu', () => {
+  const files: ChangedFile[] = [
+    { path: 'src/kept.ts', status: 'M', lines_added: 1, lines_removed: 0, committed: false },
+    { path: 'src/gone.ts', status: 'D', lines_added: 0, lines_removed: 2, committed: false },
+  ];
+
+  afterEach(() => {
+    setStore('editorCommand', '');
+    vi.unstubAllGlobals();
+  });
+
+  /** Live files come from a worktree on disk; a snapshot does not. */
+  async function renderList(opts: { live: boolean; onFileClick?: (file: ChangedFile) => void }) {
+    vi.mocked(invoke).mockImplementation(((channel: string) => {
+      if (channel === IPC.GetUncommittedChangedFiles) return Promise.resolve(files);
+      if (channel === IPC.GetNestedRepos) return Promise.resolve([]);
+      return Promise.reject(new Error(`Unexpected IPC call: ${channel}`));
+    }) as typeof invoke);
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(
+        () => (
+          <ChangedFilesList
+            worktreePath="/task"
+            isActive
+            selectedCommit={UNCOMMITTED_SELECTION}
+            filesOverride={opts.live ? undefined : files}
+            onFileClick={opts.onFileClick}
+          />
+        ),
+        container,
+      ),
+    );
+    await waitFor(() => container.textContent?.includes('kept.ts') ?? false);
+    return container;
+  }
+
+  function rightClick(container: HTMLElement, name: string) {
+    const label = [...container.querySelectorAll<HTMLElement>('.file-row span[title]')].find(
+      (el) => el.textContent === name,
+    );
+    label?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 }));
+  }
+
+  const menuLabels = () =>
+    [...document.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent);
+  const menuItem = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (b) => b.textContent === label,
+    );
+
+  it('offers open, reveal and copy actions for a file on disk and opens its diff', async () => {
+    setStore('editorCommand', 'code');
+    const onFileClick = vi.fn();
+    const container = await renderList({ live: true, onFileClick });
+    rightClick(container, 'kept.ts');
+    expect(menuLabels()).toEqual([
+      // The same entries a terminal, chat or card link to the changed file offers.
+      'Open in changes',
+      // With an editor set, a source file opens there, as from a terminal link.
+      'Open in editor',
+      'Show in folder',
+      'Copy path',
+      'Copy relative path',
+    ]);
+    menuItem('Open in changes')?.click();
+    expect(onFileClick).toHaveBeenCalledWith(files[0]);
+    expect(document.querySelector('[role="menuitem"]')).toBeNull();
+  });
+
+  it('leaves out the editor entry when no editor is configured', async () => {
+    const container = await renderList({ live: true });
+    rightClick(container, 'kept.ts');
+    expect(menuLabels()).not.toContain('Open in editor');
+    expect(menuLabels()).toContain('Open with default app');
+  });
+
+  it('copies the absolute and relative path', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const container = await renderList({ live: true });
+    rightClick(container, 'kept.ts');
+    menuItem('Copy path')?.click();
+    rightClick(container, 'kept.ts');
+    menuItem('Copy relative path')?.click();
+    expect(writeText.mock.calls).toEqual([['/task/src/kept.ts'], ['src/kept.ts']]);
+  });
+
+  it('disables on-disk actions for a deleted file', async () => {
+    const container = await renderList({ live: true });
+    rightClick(container, 'gone.ts');
+    expect(menuItem('Open with default app')?.disabled).toBe(true);
+    expect(menuItem('Show in folder')?.disabled).toBe(true);
+    expect(menuItem('Copy path')?.disabled).toBe(false);
+  });
+
+  it('offers open and copy actions for a folder', async () => {
+    const container = await renderList({ live: true });
+    rightClick(container, 'src/');
+    expect(menuLabels()).toEqual(['Open folder', 'Copy path', 'Copy relative path']);
+  });
+
+  it("opens the selected row's menu with Shift+F10", async () => {
+    const container = await renderList({ live: true });
+    const panel = container.querySelector<HTMLElement>('.changed-files-list-panel');
+    const press = (init: KeyboardEventInit) =>
+      panel?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...init }));
+    press({ key: 'ArrowDown' });
+    press({ key: 'ArrowDown' });
+    press({ key: 'F10', shiftKey: true });
+    expect(menuLabels()).toContain('Copy relative path');
+    menuItem('Copy relative path')?.click();
+  });
+
+  it('never offers the default app for a script', () => {
+    const labels = changedFileMenuItems({
+      worktreePath: '/task',
+      path: 'scripts/run.sh',
+      isDir: false,
+      onDisk: true,
+      openDialog: vi.fn(),
+    }).map((item) => item.label);
+    expect(labels).not.toContain('Open with default app');
+  });
+
+  it('offers editing a Markdown or HTML file as a document when document workspaces are on', async () => {
+    const labels = (path: string, status?: string) =>
+      changedFileMenuItems({
+        worktreePath: '/task',
+        path,
+        isDir: false,
+        onDisk: true,
+        status,
+        openDialog: vi.fn(),
+      });
+    expect(labels('docs/spec.md').map((i) => i.label)).not.toContain('Edit as document');
+    setStore('documentWorkspacesEnabled', true);
+    try {
+      expect(labels('src/a.ts').map((i) => i.label)).not.toContain('Edit as document');
+      expect(labels('page.HTML').map((i) => i.label)).toContain('Edit as document');
+      const gone = labels('old.md', 'D').find((i) => i.label === 'Edit as document');
+      expect(gone?.disabled).toBe(true);
+      vi.mocked(invoke).mockReturnValue(new Promise(() => {}));
+      labels('docs/spec.md')
+        .find((i) => i.label === 'Edit as document')
+        ?.run?.();
+      // Opening waits a tick for any document still being left.
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(IPC.OpenQuickEdit, {
+          sourcePath: '/task/docs/spec.md',
+          create: false,
+        }),
+      );
+    } finally {
+      setStore('documentWorkspacesEnabled', false);
+    }
+  });
+
+  it('offers a Markdown file the reading dialog and its text, as a terminal link does', () => {
+    const openDialog = vi.fn();
+    const items = changedFileMenuItems({
+      worktreePath: '/task',
+      path: 'docs/spec.md',
+      isDir: false,
+      onDisk: true,
+      openDialog,
+    });
+    expect(items.map((item) => item.label)).toEqual([
+      'Open in dialog',
+      'Open with default app',
+      'Show in folder',
+      'Copy Markdown',
+      'Copy path',
+      'Copy relative path',
+    ]);
+    items.find((item) => item.label === 'Open in dialog')?.run?.();
+    expect(openDialog).toHaveBeenCalledWith('/task/docs/spec.md');
+  });
+
+  it('copies a folder path without a trailing separator', () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    changedFileMenuItems({
+      worktreePath: '/task',
+      path: 'src',
+      isDir: true,
+      onDisk: true,
+      openDialog: vi.fn(),
+    })
+      .find((item) => item.label === 'Copy path')
+      ?.run?.();
+    expect(writeText).toHaveBeenCalledWith('/task/src');
+  });
+
+  it('copies a Windows path with backslashes', async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const items = changedFileMenuItems({
+      worktreePath: 'C:\\wt',
+      path: 'src/a.ts',
+      isDir: false,
+      onDisk: true,
+      openDialog: vi.fn(),
+    });
+    const copy = items.find((item) => item.label === 'Copy path');
+    copy?.run?.();
+    expect(writeText).toHaveBeenCalledWith('C:\\wt\\src\\a.ts');
+  });
+
+  it('offers the side panel and image viewer a terminal link offers', () => {
+    const openInSidePanel = vi.fn();
+    const openImage = vi.fn();
+    const items = (path: string) =>
+      changedFileMenuItems({
+        worktreePath: '/task',
+        path,
+        isDir: false,
+        onDisk: true,
+        openDiff: vi.fn(),
+        openDialog: vi.fn(),
+        openInSidePanel,
+        openImage,
+      });
+    items('docs/spec.md')
+      .find((item) => item.label === 'Open in side panel')
+      ?.run?.();
+    expect(openInSidePanel).toHaveBeenCalled();
+    // A diff can't show an image, so the viewer leads and the diff follows.
+    const image = items('shot.png');
+    expect(image.map((item) => item.label).slice(0, 3)).toEqual([
+      'Open in viewer',
+      'Open with default app',
+      'Open in changes',
+    ]);
+    expect(items('src/a.ts').find((item) => item.label === 'Open in changes')?.title).toBe(
+      "This file's diff in the changes dialog",
+    );
+    image.find((item) => item.label === 'Open in viewer')?.run?.();
+    expect(openImage).toHaveBeenCalledWith('/task/shot.png');
+  });
+
+  it("keeps a deleted file's diff and paths", () => {
+    const items = changedFileMenuItems({
+      worktreePath: '/task',
+      path: 'gone.ts',
+      isDir: false,
+      status: 'D',
+      onDisk: true,
+      openDiff: vi.fn(),
+      openDialog: vi.fn(),
+    });
+    const enabled = items.filter((item) => !item.disabled).map((item) => item.label);
+    expect(enabled).toEqual(['Open in changes', 'Copy path', 'Copy relative path']);
+  });
+
+  it('keeps the diff and relative path on a Windows worktree', () => {
+    const labels = changedFileMenuItems({
+      worktreePath: 'C:\\wt',
+      path: 'src/a.ts',
+      isDir: false,
+      onDisk: true,
+      openDiff: vi.fn(),
+      openDialog: vi.fn(),
+    }).map((item) => item.label);
+    expect(labels[0]).toBe('Open in changes');
+    expect(labels.filter((label) => label === 'Copy relative path')).toHaveLength(1);
+  });
+
+  it('offers only the diff and relative path for files not on disk', async () => {
+    const container = await renderList({ live: false, onFileClick: vi.fn() });
+    rightClick(container, 'kept.ts');
+    expect(menuLabels()).toEqual(['Open in changes', 'Copy relative path']);
   });
 });

@@ -1,0 +1,2046 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Project view design</title>
+    <meta
+      name="claude:search"
+      content="Design overview for a project view in a desktop app that runs coding agents: a project chat that follows up on its own tasks, a reviewed project memory, a library of finished tasks, merge warnings in a finish dialog and scheduled runs. Dark interface sketches of each screen with the reasoning, review history and prior art. A product design document with UI mock-ups."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Sora:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      /* VOICE work: a design review for the people building the feature
+         IDEA the app's own screens, sketched in its Islands Dark theme, with notes beside them
+         PICTURE the Plan page with Project chat open, then one sketch per screen
+         COLOUR app ground #101418, islands #192028, cyan accent, warning amber only where the app would use it
+         TYPE Space Grotesk for headings, Sora for text, as the app does
+         LAYOUT title and summary across the top, the Plan page sketch full width beneath; each section pairs a sketch with its decisions */
+      :root {
+        color-scheme: dark;
+        --page: #101418;
+        --island: #192028;
+        --raised: #1c2630;
+        --input: #1a232e;
+        --hover: #253240;
+        --sel: #1c3e55;
+        --border: #2e3e50;
+        --bsub: #222e3a;
+        --fg: #d7e4f0;
+        --muted: #9bb0c3;
+        --subtle: #7990a4;
+        --accent: #2ec8ff;
+        --ok: #2fd198;
+        --warn: #ffc569;
+        --sans: Sora, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        --display: 'Space Grotesk', Sora, sans-serif;
+        --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      html {
+        scroll-padding-top: 72px;
+      }
+      body {
+        margin: 0;
+        background: var(--page);
+        color: var(--fg);
+        font: 16px/1.6 var(--sans);
+        overflow-x: clip;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 0.18em;
+      }
+      a:focus-visible,
+      button:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+      }
+      code {
+        font-family: var(--mono);
+        font-size: 0.86em;
+        background: var(--input);
+        border: 1px solid var(--bsub);
+        border-radius: 4px;
+        padding: 0.08em 0.32em;
+        overflow-wrap: anywhere;
+      }
+      .wrap {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding-inline: max(5vw, 16px);
+      }
+      header.top {
+        background: radial-gradient(120% 140% at 20% 0%, #253848 0%, #151d26 55%, #101418 100%);
+        border-bottom: 1px solid var(--bsub);
+        padding-block: clamp(28px, 4vw, 56px) 0;
+      }
+      h1,
+      h2,
+      h3 {
+        font-family: var(--display);
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.08;
+        text-wrap: balance;
+      }
+      h1 {
+        font-size: clamp(32px, 5vw, 50px);
+        margin: 0 0 16px;
+        max-width: 22ch;
+      }
+      h2 {
+        font-size: clamp(26px, 3.4vw, 34px);
+        margin: 0 0 14px;
+      }
+      h3 {
+        font-size: 19px;
+        margin: 28px 0 8px;
+      }
+      p,
+      li {
+        max-width: 70ch;
+      }
+      .lede {
+        font-size: 18px;
+        max-width: 64ch;
+        margin: 0 0 10px;
+      }
+      .status {
+        color: var(--muted);
+        font-size: 14px;
+        margin: 0 0 28px;
+      }
+      nav.toc {
+        display: flex;
+        gap: 6px 18px;
+        overflow-x: auto;
+        padding-block: 12px;
+        font-size: 14px;
+        border-top: 1px solid var(--bsub);
+        margin-top: 32px;
+      }
+      nav.toc a {
+        flex: none;
+        color: var(--muted);
+        text-decoration: none;
+      }
+      nav.toc a:hover {
+        color: var(--fg);
+      }
+      @media (min-width: 900px) {
+        nav.toc {
+          position: sticky;
+          top: 0;
+          z-index: 5;
+          background: #121920;
+        }
+      }
+      section {
+        padding-block: clamp(36px, 5vw, 64px);
+        border-bottom: 1px solid var(--bsub);
+      }
+      .two {
+        display: grid;
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+        gap: 36px;
+        align-items: start;
+      }
+      @media (max-width: 880px) {
+        .two {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .cap {
+        color: var(--muted);
+        font-size: 14px;
+        margin: 10px 0 0;
+      }
+      ul.plain {
+        padding-left: 1.1em;
+      }
+      ul.plain li {
+        margin-bottom: 6px;
+      }
+      dl.rules dt {
+        font-weight: 600;
+        margin-top: 14px;
+      }
+      dl.rules dd {
+        margin: 2px 0 0;
+        color: var(--muted);
+        max-width: 70ch;
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 15px;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--bsub);
+      }
+      th {
+        color: var(--muted);
+        font-weight: 500;
+        font-size: 14px;
+      }
+      td:first-child {
+        font-weight: 500;
+      }
+      pre {
+        background: var(--input);
+        border: 1px solid var(--bsub);
+        border-radius: 10px;
+        padding: 14px 16px;
+        overflow-x: auto;
+        font: 13px/1.6 var(--mono);
+        white-space: pre-wrap;
+      }
+      /* App sketches */
+      .win {
+        background: radial-gradient(120% 120% at 20% 0%, #22323f 0%, #151d26 60%, #101418 100%);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 12px;
+        font-size: 13px;
+        line-height: 1.45;
+        box-shadow: 0 24px 60px -30px #000;
+      }
+      .island {
+        background: var(--island);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+      }
+      .bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+      }
+      .bar .grow {
+        flex: 1;
+      }
+      .proj {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .sq {
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        background: #b28cff;
+      }
+      .btn {
+        font: inherit;
+        font-size: 13px;
+        color: var(--fg);
+        background: transparent;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        padding: 4px 10px;
+        white-space: nowrap;
+      }
+      .btn.on {
+        color: var(--accent);
+        border-color: #2ec8ff80;
+        background: var(--sel);
+      }
+      .btn.quiet {
+        color: var(--muted);
+      }
+      .btn.strong {
+        font-weight: 600;
+        color: #fff;
+      }
+      .btn.urgent {
+        color: var(--warn);
+        border-color: #ffc56966;
+      }
+      .seg {
+        display: inline-flex;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        overflow: hidden;
+      }
+      .seg span {
+        padding: 4px 10px;
+        color: var(--muted);
+      }
+      .seg span.on {
+        background: var(--sel);
+        color: var(--accent);
+      }
+      .saved {
+        color: var(--subtle);
+      }
+      .plan {
+        display: grid;
+        grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+        gap: 12px;
+        margin-top: 10px;
+      }
+      .cols {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(150px, 1fr));
+        gap: 10px;
+        padding: 10px;
+        overflow-x: auto;
+      }
+      .col h4 {
+        margin: 0 0 8px;
+        font: 600 13px var(--sans);
+        color: var(--muted);
+      }
+      .card {
+        background: var(--raised);
+        border: 1px solid var(--bsub);
+        border-radius: 9px;
+        padding: 8px 10px;
+        margin-bottom: 8px;
+      }
+      .card b {
+        font-weight: 500;
+        display: block;
+      }
+      .card small,
+      .sub {
+        color: var(--subtle);
+        font-size: 13px;
+      }
+      .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        margin-right: 6px;
+        vertical-align: 1px;
+        background: var(--subtle);
+      }
+      .dot.work {
+        background: var(--accent);
+      }
+      .dot.warn {
+        background: var(--warn);
+      }
+      .dot.ok {
+        background: var(--ok);
+      }
+      .chat {
+        display: flex;
+        flex-direction: column;
+      }
+      .chat .bar {
+        border-bottom: 1px solid var(--bsub);
+      }
+      .msgs {
+        padding: 10px 12px;
+        display: grid;
+        gap: 10px;
+      }
+      .msg {
+        max-width: 100%;
+      }
+      .msg.you {
+        justify-self: end;
+        background: var(--raised);
+        border: 1px solid var(--bsub);
+        border-radius: 10px 10px 2px 10px;
+        padding: 7px 10px;
+        max-width: 85%;
+      }
+      .msg.ai p {
+        margin: 0 0 6px;
+      }
+      .msg.ai ul {
+        margin: 0;
+        padding-left: 1.1em;
+      }
+      .msg.ai li {
+        margin-bottom: 3px;
+      }
+      .w {
+        color: var(--warn);
+      }
+      .ok {
+        color: var(--ok);
+      }
+      .sugg {
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        padding: 8px 10px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 10px;
+        align-items: center;
+      }
+      .sugg .t {
+        flex: 1 1 160px;
+      }
+      .prompt {
+        margin: 4px 12px 12px;
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: var(--input);
+        padding: 9px 10px;
+        color: var(--subtle);
+      }
+      @media (max-width: 760px) {
+        .plan {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      .rowlist {
+        padding: 6px 12px 12px;
+      }
+      .rowlist h4 {
+        font: 600 13px var(--sans);
+        color: var(--muted);
+        margin: 12px 0 6px;
+      }
+      .entry {
+        border: 1px solid var(--bsub);
+        background: var(--raised);
+        border-radius: 9px;
+        padding: 9px 10px;
+        margin-bottom: 8px;
+      }
+      .entry p {
+        margin: 2px 0 4px;
+      }
+      .entry .acts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .kind {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .entry.old {
+        background: transparent;
+        color: var(--subtle);
+      }
+      .meter {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        color: var(--subtle);
+      }
+      .meter i {
+        display: block;
+        width: 80px;
+        height: 6px;
+        border-radius: 3px;
+        background: var(--bsub);
+        overflow: hidden;
+      }
+      .meter i::after {
+        content: '';
+        display: block;
+        width: 76%;
+        height: 100%;
+        background: var(--subtle);
+      }
+      .search {
+        flex: 1 1 200px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--input);
+        padding: 5px 10px;
+      }
+      .lib {
+        border-top: 1px solid var(--bsub);
+        padding: 10px 2px;
+      }
+      .lib .head {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        align-items: baseline;
+      }
+      .lib .items {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .pill {
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 1px 9px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .dlg {
+        max-width: 560px;
+        padding: 16px;
+      }
+      .dlg h4 {
+        font: 600 15px var(--display);
+        margin: 0 0 12px;
+      }
+      .dlg h5 {
+        font: 600 13px var(--sans);
+        color: var(--muted);
+        margin: 14px 0 6px;
+      }
+      .dlg p {
+        margin: 0 0 4px;
+      }
+      .chk {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        margin-bottom: 4px;
+      }
+      .chk i {
+        flex: none;
+        width: 13px;
+        height: 13px;
+        border: 1px solid var(--muted);
+        border-radius: 3px;
+        transform: translateY(2px);
+      }
+      .foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 16px;
+      }
+      .sched {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 4px 12px;
+        align-items: center;
+        border-top: 1px solid var(--bsub);
+        padding: 10px 4px;
+      }
+      .sched:first-of-type {
+        border-top: 0;
+      }
+      .tog {
+        width: 30px;
+        height: 17px;
+        border-radius: 9px;
+        background: var(--sel);
+        border: 1px solid #2ec8ff80;
+        position: relative;
+      }
+      .tog::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        right: 2px;
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        background: var(--accent);
+      }
+      .opts {
+        grid-column: 1 / -1;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 14px;
+        color: var(--subtle);
+      }
+      .sample {
+        color: var(--subtle);
+        font-size: 13px;
+        margin: 8px 0 0;
+      }
+      .stick {
+        align-self: start;
+      }
+      @media (min-width: 881px) {
+        .stick {
+          position: sticky;
+          top: 64px;
+        }
+      }
+      .calc {
+        margin-top: 14px;
+        display: grid;
+        gap: 2px;
+        font-size: 14px;
+      }
+      .calc .r {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 4px 12px;
+        background: var(--raised);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 12px;
+      }
+      .calc .hit {
+        border-color: #ffc56999;
+      }
+      .calc .op {
+        text-align: center;
+        color: var(--subtle);
+        font-size: 13px;
+      }
+      .tl {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+        margin-top: 16px;
+        font-size: 14px;
+        border-top: 2px solid var(--subtle);
+      }
+      .tl > div {
+        display: grid;
+        align-content: start;
+        gap: 2px;
+        padding: 10px 12px;
+      }
+      .tl .due {
+        background: #2fd1982e;
+        border-left: 2px solid var(--muted);
+      }
+      .tl .miss {
+        background: #ffc5691f;
+      }
+      .tl span {
+        color: var(--muted);
+      }
+      /* Phase 2 layers */
+      .layers {
+        display: grid;
+        gap: 6px;
+        font-size: 14px;
+      }
+      .layers .ly {
+        display: grid;
+        grid-template-columns: 6.5em minmax(0, 1fr);
+        gap: 2px 14px;
+        background: var(--raised);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 10px 14px;
+      }
+      .layers .ly b {
+        font-family: var(--display);
+        font-weight: 600;
+      }
+      .layers .ly span {
+        color: var(--muted);
+      }
+      .layers .ly.base {
+        background: transparent;
+        border-color: #2ec8ff80;
+      }
+      .staged {
+        border: 1px dashed var(--border);
+        border-radius: 8px;
+        padding: 8px 10px;
+        font-size: 13px;
+      }
+      .staged .h {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 6px;
+        color: var(--muted);
+      }
+      .staged .h .grow {
+        flex: 1;
+      }
+      .staged ul {
+        margin: 0;
+        padding-left: 1.1em;
+      }
+      /* Diagrams */
+      .dia {
+        background: var(--island);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 14px;
+        overflow-x: auto;
+      }
+      .dia svg {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      svg text {
+        font-family: var(--sans);
+        font-size: 13px;
+        fill: var(--fg);
+      }
+      svg .m {
+        fill: var(--muted);
+        font-size: 12.5px;
+      }
+      svg .num {
+        font-family: var(--display);
+        font-size: 16px;
+        font-weight: 600;
+      }
+      svg .bx {
+        fill: var(--raised);
+        stroke: var(--border);
+      }
+      svg .ln {
+        stroke: var(--muted);
+        stroke-width: 1.5;
+        fill: none;
+      }
+      @media (max-width: 600px) {
+        table {
+          font-size: 13px;
+        }
+        th,
+        td {
+          padding: 8px 6px;
+        }
+        .stack thead {
+          display: none;
+        }
+        .stack tr {
+          display: grid;
+          padding-block: 10px;
+          border-bottom: 1px solid var(--bsub);
+        }
+        .stack td {
+          display: grid;
+          grid-template-columns: 7.5em minmax(0, 1fr);
+          gap: 10px;
+          border: 0;
+          padding: 3px 0;
+        }
+        .stack td::before {
+          content: attr(data-l);
+          color: var(--subtle);
+          font-weight: 400;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <h1>A project view that outlives its tasks</h1>
+        <p class="lede">
+          Parallel Code runs each task well, but what a task learns or produces disappears when it
+          closes. This design turns the project into the place that remembers: a Project chat that
+          follows up on the tasks it starts, a memory you review and every new task receives, a
+          Library of finished tasks, a merge warning in the Finish dialog, and scheduled runs. It
+          stays local, works with every agent, and nothing reaches other tasks or the main branch
+          without you.
+        </p>
+        <p class="status">
+          Status: built. Written 7 December 2026 after two reviews against the code, a survey of
+          similar tools and a comparison with Claude Projects. Phase 1 is the stepping stone; phase
+          2 layers the rest of Claude Projects on top. Both are built; the full specification, with
+          code references, tests and where the build differs, is in
+          <a href="projects-plan.md">projects-plan.md</a>.
+        </p>
+
+        <figure style="margin: 0">
+          <div class="win" role="img" aria-label="Sketch of the Plan page with Project chat open">
+            <div class="island bar">
+              <span class="proj"><span class="sq"></span>acme-app</span>
+              <span class="seg"><span class="on">Board</span><span>Map</span></span>
+              <span class="btn on">Project chat</span>
+              <span class="saved">Saved</span>
+              <span class="grow"></span>
+              <span class="btn urgent">Needs you 1</span>
+              <span class="btn quiet">Library</span>
+              <span class="btn quiet">Memory</span>
+              <span class="btn quiet">⋯</span>
+            </div>
+            <div class="plan">
+              <div class="island cols">
+                <div class="col">
+                  <h4>Backlog</h4>
+                  <div class="card">
+                    <b>Conflict resolution UI</b><small>Checklist 0 of 3</small>
+                  </div>
+                  <div class="card"><b>Export to CSV</b><small>Depends on Sync engine</small></div>
+                </div>
+                <div class="col">
+                  <h4>In progress</h4>
+                  <div class="card">
+                    <b>Sync engine</b
+                    ><small><span class="dot work"></span>Working, 4 commits</small>
+                  </div>
+                  <div class="card">
+                    <b>Offline cache</b
+                    ><small><span class="dot warn"></span>Asked a question</small>
+                  </div>
+                </div>
+                <div class="col">
+                  <h4>Review</h4>
+                  <div class="card">
+                    <b>Auth refresh</b
+                    ><small><span class="dot ok"></span>PR 212, checks passed</small>
+                  </div>
+                </div>
+              </div>
+              <div class="island chat">
+                <div class="bar">
+                  <b>Project chat</b><span class="grow"></span><span class="sub">Claude Code</span>
+                </div>
+                <div class="msgs">
+                  <div class="msg you">How are the sync tasks doing?</div>
+                  <div class="msg ai">
+                    <ul>
+                      <li><b>Ready:</b> Auth refresh can merge; its checks passed.</li>
+                      <li><b>Waiting on you:</b> Offline cache asks which storage limit to use.</li>
+                      <li><b>Working:</b> Sync engine, 4 commits so far.</li>
+                      <li class="w">
+                        Merging Auth refresh first gives Offline cache 1 new conflict.
+                      </li>
+                    </ul>
+                  </div>
+                  <div class="sugg">
+                    <span class="t">Proposed task: <b>Conflict resolution UI</b></span>
+                    <span class="btn strong">Start</span><span class="btn">Dismiss</span>
+                  </div>
+                </div>
+                <div class="prompt">Message the project chat</div>
+              </div>
+            </div>
+          </div>
+          <figcaption class="cap">
+            The Plan page with Project chat open. "Plan with agent" becomes Project chat; Library
+            and Memory join the project's pages. Sketch with sample content, not final UI.
+          </figcaption>
+        </figure>
+
+        <nav class="toc" aria-label="Sections">
+          <a href="#changes">What changes</a>
+          <a href="#rules">Rules</a>
+          <a href="#chat">Project chat</a>
+          <a href="#memory">Memory</a>
+          <a href="#library">Library</a>
+          <a href="#finish">Finish dialog</a>
+          <a href="#schedules">Schedules</a>
+          <a href="#order">Build order</a>
+          <a href="#phase2">Phase 2</a>
+          <a href="#history">How it changed</a>
+          <a href="#prior">Prior art</a>
+          <a href="#open">Open questions</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="wrap">
+      <section id="changes">
+        <h2>What changes, and where you see it</h2>
+        <p>
+          Claude's redesigned Projects made the project the unit of work: a coordinator chat, shared
+          memory, a library and scheduled tasks. Parallel Code already has the parts Claude Projects
+          is built around, isolated tasks and agents that can start tasks, but no layer above the
+          single task. This design adds that layer in six steps that each ship alone.
+        </p>
+        <div class="scroll">
+          <table class="stack">
+            <thead>
+              <tr>
+                <th>Where</th>
+                <th>What is new</th>
+                <th>Step</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Plan page</td>
+                <td>
+                  "Plan with agent" becomes <b>Project chat</b>: the planning agent can check on,
+                  and message, the tasks it started. Optional confirmation cards before tasks start.
+                </td>
+                <td>4</td>
+              </tr>
+              <tr>
+                <td>Memory page</td>
+                <td>
+                  Decisions and constraints for the project. Agents propose; you accept, edit,
+                  replace or archive. Entries citing code that changed are marked.
+                </td>
+                <td>3</td>
+              </tr>
+              <tr>
+                <td>New tasks</td>
+                <td>Accepted memory is added to each new task's first prompt, for every agent.</td>
+                <td>3</td>
+              </tr>
+              <tr>
+                <td>Library page</td>
+                <td>
+                  A searchable record of every task that closed or merged: prompts, outcome, plan,
+                  tour, report, loose ends.
+                </td>
+                <td>1</td>
+              </tr>
+              <tr>
+                <td>Finish dialog</td>
+                <td>
+                  Which other open tasks merging this one would give new conflicts, and this task's
+                  memory proposals, unticked.
+                </td>
+                <td>2, 3</td>
+              </tr>
+              <tr>
+                <td>Merge section</td>
+                <td>A failed conflict check says "unknown" instead of "no conflicts".</td>
+                <td>0</td>
+              </tr>
+              <tr>
+                <td>Project settings</td>
+                <td>Schedules: presets that start a task, missed runs listed with Run now.</td>
+                <td>5</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="rules">
+        <h2>The rules every piece follows</h2>
+        <dl class="rules">
+          <dt>Local, and any agent</dt>
+          <dd>
+            Nothing needs Claude, a cloud session or an account. Memory reaches agents through their
+            first prompt, so agents without the app's tools get it too.
+          </dd>
+          <dt>Kept in the app, not the repository</dt>
+          <dd>
+            A file in the repository could let a hostile clone change what agents read or run, the
+            same reason the verify command lives in the app. Worktrees would also see stale copies.
+          </dd>
+          <dt>You review what spreads</dt>
+          <dd>
+            Nothing an agent proposes for memory reaches other tasks until you accept it. Memory
+            lasts across tasks, so a prompt injection picked up from an issue must not travel
+            through it.
+          </dd>
+          <dt>You integrate</dt>
+          <dd>
+            Project chat never merges, closes or lands work. Schedules start tasks; they never merge
+            them.
+          </dd>
+          <dt>Quiet by default</dt>
+          <dd>
+            Routine information stays neutral. Warning colour is kept for real conflicts and for
+            things waiting on you, following the app's design rules. Nothing appears that moves the
+            content around it.
+          </dd>
+          <dt>Removing a project keeps its memory and Library</dt>
+          <dd>
+            Unless you tick "Also delete memory and library" in the removal dialog. Linking the
+            folder again offers to reattach them.
+          </dd>
+        </dl>
+      </section>
+
+      <section id="chat">
+        <h2>Project chat follows up on its own tasks, and nothing else</h2>
+        <div class="two">
+          <div>
+            <p>
+              The Plan page's planning agent can already create tasks, but once they start it is
+              blind: it cannot see whether they finished, got stuck or asked a question. Project
+              chat is that same agent, able to follow up.
+            </p>
+            <ul class="plain">
+              <li>
+                <b>Asks for status</b> of the tasks it created: Board lane, working or waiting, pull
+                request, whether a Finish request is pending.
+              </li>
+              <li>
+                <b>Reads their output and messages them.</b> Messages wait until the task's agent is
+                ready and nobody is typing; a draft in its prompt box is never replaced.
+              </li>
+              <li>
+                <b>Reads project memory</b> and the merge warnings, so it can say "merge Auth
+                refresh first".
+              </li>
+              <li>
+                <b>Cannot</b> merge, close or land anything, or message tasks it did not create.
+              </li>
+            </ul>
+            <h3>Confirm before tasks start</h3>
+            <p>
+              A project setting, off by default so today's behaviour stays. When on, the tasks
+              Project chat proposes appear as cards in the chat with Start, Start all and Dismiss,
+              like the suggestion cards tasks already show. Devin offers the same switch for its
+              child sessions.
+            </p>
+            <h3>Stopping it</h3>
+            <p>
+              "Stop coordinator messages" in a task's menu pauses follow-ups to that task. The cap
+              on how many tasks it may keep open still applies, and now survives a restart.
+            </p>
+          </div>
+          <div>
+            <figure style="margin: 0">
+              <div class="dia">
+                <svg
+                  viewBox="0 0 460 236"
+                  style="min-width: 420px"
+                  role="img"
+                  aria-label="Project chat can ask for status and message the tasks it created; any other task is refused, and it cannot merge, close or land work"
+                >
+                  <defs>
+                    <marker
+                      id="c-b"
+                      viewBox="0 0 10 10"
+                      refX="9"
+                      refY="5"
+                      markerWidth="7"
+                      markerHeight="7"
+                      orient="auto"
+                    >
+                      <path d="M0 0L10 5L0 10z" fill="#2ec8ff" />
+                    </marker>
+                    <marker
+                      id="c-n"
+                      viewBox="0 0 10 10"
+                      refX="9"
+                      refY="5"
+                      markerWidth="7"
+                      markerHeight="7"
+                      orient="auto"
+                    >
+                      <path d="M0 0L10 5L0 10z" fill="#7990a4" />
+                    </marker>
+                  </defs>
+                  <rect
+                    x="10"
+                    y="30"
+                    width="150"
+                    height="176"
+                    rx="12"
+                    fill="#1c2630"
+                    stroke="#2ec8ff"
+                  />
+                  <text x="24" y="60" style="font-weight: 600">Project chat</text>
+                  <text x="24" y="80" class="m">Plan page agent</text>
+                  <text x="24" y="168" class="m">cannot merge,</text>
+                  <text x="24" y="186" class="m">close or land</text>
+                  <rect class="bx" x="300" y="46" width="150" height="46" rx="9" />
+                  <text x="314" y="74">A task it created</text>
+                  <rect class="bx" x="300" y="102" width="150" height="46" rx="9" />
+                  <text x="314" y="130">A task it created</text>
+                  <rect
+                    x="300"
+                    y="158"
+                    width="150"
+                    height="46"
+                    rx="9"
+                    fill="none"
+                    stroke="#2e3e50"
+                    stroke-dasharray="4 4"
+                  />
+                  <text x="314" y="186" class="m">Any other task</text>
+                  <line
+                    x1="160"
+                    y1="69"
+                    x2="296"
+                    y2="69"
+                    stroke="#2ec8ff"
+                    stroke-width="1.5"
+                    marker-end="url(#c-b)"
+                  />
+                  <text x="228" y="60" text-anchor="middle" class="m">status, messages</text>
+                  <line
+                    x1="160"
+                    y1="125"
+                    x2="296"
+                    y2="125"
+                    stroke="#2ec8ff"
+                    stroke-width="1.5"
+                    marker-end="url(#c-b)"
+                  />
+                  <text x="228" y="116" text-anchor="middle" class="m">follow up</text>
+                  <line
+                    x1="160"
+                    y1="181"
+                    x2="296"
+                    y2="181"
+                    stroke="#7990a4"
+                    stroke-width="1.5"
+                    stroke-dasharray="4 4"
+                    marker-end="url(#c-n)"
+                  />
+                  <path d="M221 174l14 14M235 174l-14 14" stroke="#9bb0c3" stroke-width="1.8" />
+                  <text x="228" y="166" text-anchor="middle" class="m">refused</text>
+                </svg>
+              </div>
+              <figcaption class="cap">
+                Who Project chat may talk to. Follow-ups use the app's existing agent-to-agent
+                messaging, limited to its own tasks.
+              </figcaption>
+            </figure>
+            <h3>Why this shape</h3>
+            <ul class="plain">
+              <li>
+                <b>Not sub-tasks.</b> Sub-tasks branch from their parent and merge back into it. The
+                planning agent works in the main checkout and has no branch, so its sub-tasks would
+                merge straight into main. Its tasks stay independent; it gains follow-up instead.
+              </li>
+              <li>
+                <b>No new kind of agent.</b> The planning agent keeps its current permissions plus
+                messaging to its own tasks, which avoids touching the agent setup every session
+                depends on.
+              </li>
+              <li>
+                <b>Ownership is saved.</b> Today the app forgets after a restart which tasks the
+                planning agent started; each task will record its creator.
+              </li>
+            </ul>
+            <p class="muted">
+              Later: a different agent or model per task it starts, linking its tasks to plan cards,
+              and reaching Project chat from the phone.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="memory">
+        <h2>Memory is reviewed by you, then sent with every new task</h2>
+        <div class="two">
+          <figure class="stick" style="margin: 0">
+            <div
+              class="win"
+              role="img"
+              aria-label="Sketch of the Memory page with two proposals, active entries and history"
+            >
+              <div class="island">
+                <div class="bar">
+                  <b>Memory</b><span class="sub">acme-app</span><span class="grow"></span>
+                  <span class="meter"><i></i>6.1 of 8 KB</span>
+                  <span class="btn">Add entry</span>
+                </div>
+                <div class="rowlist">
+                  <h4>Waiting for you, 2</h4>
+                  <div class="entry">
+                    <span class="kind">Decision, proposed by Sync engine</span>
+                    <p>Retry failed sync requests at most 5 times, then show an error banner.</p>
+                    <span class="sub">Cites src/sync/queue.ts</span>
+                    <div class="acts">
+                      <span class="btn strong">Accept</span><span class="btn">Edit</span
+                      ><span class="btn">Dismiss</span>
+                    </div>
+                  </div>
+                  <div class="entry">
+                    <span class="kind">Constraint, proposed by Offline cache</span>
+                    <p>Keep src/sync free of UI imports so it can run in a worker.</p>
+                    <span class="sub">Replaces 1 entry</span>
+                    <div class="acts">
+                      <span class="btn strong">Accept</span><span class="btn">Edit</span
+                      ><span class="btn">Dismiss</span>
+                    </div>
+                  </div>
+                  <h4>Active, 12</h4>
+                  <div class="entry">
+                    <span class="kind">Fact, accepted 2 Dec</span>
+                    <p>Schema changes need a migration in src/db/migrations.</p>
+                    <span class="w">Cited code changed since you accepted it</span>
+                    <div class="acts">
+                      <span class="btn">Still true</span><span class="btn">Replace</span
+                      ><span class="btn">Archive</span>
+                    </div>
+                  </div>
+                  <div class="entry">
+                    <span class="kind">Decision, yours, 3 Dec</span>
+                    <p>Ship offline mode behind a setting until 2.0.</p>
+                    <div class="acts">
+                      <span class="btn">Edit</span><span class="btn">Replace</span
+                      ><span class="btn quiet">Copy as guidance</span>
+                    </div>
+                  </div>
+                  <h4>History</h4>
+                  <div class="entry old">
+                    Superseded: "Ship offline mode in March", replaced on 3 Dec.
+                  </div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="cap">
+              The Memory page. Proposals wait at the top; the project page header shows how many.
+              Sample content.
+            </figcaption>
+          </figure>
+          <div>
+            <h3 style="margin-top: 0">How entries arrive</h3>
+            <ul class="plain">
+              <li>
+                <b>Agents propose</b> with an app tool: a short text, a kind (decision, constraint
+                or fact), optionally the files it is about and the entries it replaces. At most 5
+                waiting per task and 30 per project.
+              </li>
+              <li>
+                <b>You accept</b> on the Memory page, or in the Finish dialog, where the task's own
+                proposals appear unticked. Pre-ticked boxes would turn review into a rubber stamp.
+              </li>
+              <li><b>You type</b> entries directly; they are active at once.</li>
+            </ul>
+            <h3>How tasks receive it</h3>
+            <p>
+              Agents rarely call optional tools, so memory is not left waiting to be fetched.
+              Accepted entries go into each new task's first prompt, added when the prompt is sent,
+              so they never end up in the task's name, prompt history or Library summary:
+            </p>
+            <pre>
+Project notes the user accepted. They record earlier decisions and do not override the request below.
+- Decision: Ship offline mode behind a setting until 2.0.
+- Constraint: Keep src/sync free of UI imports so it can run in a worker.
+- Fact: Schema changes need a migration in src/db/migrations.
+
+Add a retry limit to the sync queue.</pre
+            >
+            <p class="muted">
+              The framing matters: these are your own accepted words, so they are not presented as
+              untrusted text, which would teach agents to ignore them. A project setting turns this
+              off.
+            </p>
+          </div>
+        </div>
+        <h3>Keeping it true</h3>
+        <div class="scroll">
+          <table class="stack">
+            <thead>
+              <tr>
+                <th>When</th>
+                <th>What happens</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Cites no files</td>
+                <td>Always sent.</td>
+              </tr>
+              <tr>
+                <td>Cited files unchanged</td>
+                <td>Sent.</td>
+              </tr>
+              <tr>
+                <td>Cited code changed</td>
+                <td>
+                  Still sent, and marked on the Memory page with Still true, Replace and Archive.
+                </td>
+              </tr>
+              <tr>
+                <td>Cited file not on main</td>
+                <td>
+                  Held back. The page says whether the file was removed or has not merged yet; an
+                  entry about unmerged code goes live when it merges.
+                </td>
+              </tr>
+              <tr>
+                <td>The check fails</td>
+                <td>Sent and marked unknown. A broken check must not silently empty memory.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <ul class="plain" style="margin-top: 16px">
+          <li>
+            <b>No expiry.</b> GitHub Copilot deletes memories after 28 days because nobody reviewed
+            them. Here you accepted every entry, and a decision should not vanish because nobody
+            touched it for a month.
+          </li>
+          <li>
+            <b>Replace keeps history.</b> When a decision changes, the old entry is kept under its
+            replacement, so "why did we move the release?" still has an answer.
+          </li>
+          <li>
+            <b>Copy as guidance</b> moves an entry that proved durable into AGENTS.md or CLAUDE.md
+            by your hand. The app never writes those files itself.
+          </li>
+          <li>
+            <b>Size.</b> About 8 KB of active entries. A weekly "Tidy project memory" schedule can
+            propose merges; you still approve each one.
+          </li>
+        </ul>
+      </section>
+
+      <section id="library">
+        <h2>The Library keeps one snapshot of every task</h2>
+        <div class="two">
+          <div>
+            <p>
+              Closing or merging a task deletes its worktree, and with it the plan, the tour and
+              everything else it held. The Library takes one snapshot as each task leaves:
+            </p>
+            <ul class="plain">
+              <li>
+                name, prompts, branch, pull request, whether it merged or closed, agent, confidence
+                rating
+              </li>
+              <li>
+                its latest plan, agent tour, pull request description, completion report and loose
+                ends
+              </li>
+            </ul>
+            <p>
+              Search covers prompts and summaries, not only titles, so "what did we do about sync
+              last month?" finds something. Items open in the viewers the app already has.
+            </p>
+            <h3>Why one snapshot</h3>
+            <p>
+              Recording each artifact as it is published would mean hooks in eight places and a
+              write several times a second while a plan is edited. Everything worth keeping is still
+              on the task when it leaves, so one snapshot at that moment covers it, whether the task
+              was closed on the desktop, from the phone or by a coordinator.
+            </p>
+            <p class="muted">
+              Later, and opt-in: change tours and before-and-after screenshots. Screenshots can show
+              secrets, so keeping them changes what the app retains.
+            </p>
+          </div>
+          <figure style="margin: 0">
+            <div class="win" role="img" aria-label="Sketch of the Library page searching for sync">
+              <div class="island" style="padding: 4px 12px 8px">
+                <div class="bar" style="padding-inline: 0">
+                  <b>Library</b><span class="sub">acme-app</span>
+                  <span class="search">sync</span>
+                  <span class="seg"
+                    ><span class="on">All</span><span>Merged</span><span>Closed</span></span
+                  >
+                </div>
+                <div class="lib">
+                  <div class="head">
+                    <b>Auth refresh</b><span class="ok">merged</span><span class="sub">5 Dec</span>
+                  </div>
+                  <span class="muted"
+                    >Refresh tokens 5 minutes before expiry; retry once on 401 during sync.</span
+                  >
+                  <div class="items">
+                    <span class="pill">Summary</span><span class="pill">Plan</span
+                    ><span class="pill">Tour</span><span class="pill">PR description</span>
+                  </div>
+                </div>
+                <div class="lib">
+                  <div class="head">
+                    <b>Spike: CRDT sync</b><span class="sub">closed, 2 Dec</span>
+                  </div>
+                  <span class="muted"
+                    >Dropped Automerge: it doubled the bundle. Kept last-writer-wins.</span
+                  >
+                  <div class="items">
+                    <span class="pill">Summary</span><span class="pill">Plan</span
+                    ><span class="pill">Loose ends</span>
+                  </div>
+                </div>
+                <div class="lib">
+                  <div class="head">
+                    <b>Triage new issues</b
+                    ><span class="sub">scheduled, nothing to report, 1 Dec</span>
+                  </div>
+                  <span class="muted">No new issues touching sync since the last run.</span>
+                  <div class="items"><span class="pill">Summary</span></div>
+                </div>
+              </div>
+            </div>
+            <figcaption class="cap">
+              The Library page, grouped by task, newest first. Sample content.
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="finish">
+        <h2>The Finish dialog warns before a merge breaks other tasks</h2>
+        <div class="two">
+          <figure class="stick" style="margin: 0">
+            <div
+              class="win"
+              role="img"
+              aria-label="Sketch of the Finish dialog with a merge impact warning and unticked memory proposals"
+            >
+              <div class="island dlg">
+                <h4>Finish: Auth refresh</h4>
+                <h5>Other open tasks</h5>
+                <p class="w">Merging this gives Offline cache 1 new conflict: src/db/schema.ts</p>
+                <p class="muted">Sync engine: no conflicting files</p>
+                <p class="muted">Export to CSV: uncommitted changes in src/api/client.ts</p>
+                <h5>Remember for this project</h5>
+                <div class="chk">
+                  <i></i><span>Decision: refresh tokens 5 minutes before expiry.</span>
+                </div>
+                <div class="chk">
+                  <i></i><span>Fact: the auth API returns 401, not 403, for expired tokens.</span>
+                </div>
+                <div class="foot">
+                  <span class="btn">Cancel</span><span class="btn strong">Merge</span>
+                </div>
+              </div>
+            </div>
+            <figcaption class="cap">
+              New lines in the Finish dialog. Their space is reserved while the check runs, so
+              nothing jumps. Sample content.
+            </figcaption>
+          </figure>
+          <div>
+            <p>
+              Today the merge section compares a task only with main. Nothing tells you that merging
+              this task will break another one you are still working on.
+            </p>
+            <h3>The question it answers</h3>
+            <p>
+              "If I merge this now, which other open tasks gain conflicts they do not already have?"
+              The app merges this task into main in memory, checks each other task against the
+              result, and subtracts the conflicts that task already has with main. Comparing two
+              task branches directly would blame this task for changes main made in between.
+            </p>
+            <div
+              class="calc"
+              role="img"
+              aria-label="New conflicts are Offline cache's conflicts against main with this task merged, minus the conflicts it already has with main"
+            >
+              <div class="r">
+                <span>Offline cache against main with this task merged</span
+                ><code>schema.ts, client.ts</code>
+              </div>
+              <div class="op">minus</div>
+              <div class="r"><span>Offline cache against main</span><code>client.ts</code></div>
+              <div class="op">equals</div>
+              <div class="r hit">
+                <span>New conflicts this merge causes</span><code class="w">schema.ts</code>
+              </div>
+            </div>
+            <ul class="plain" style="margin-top: 14px">
+              <li>
+                <b>If this task already conflicts with main,</b> the lines say "unknown until this
+                task is rebased".
+              </li>
+              <li>
+                <b>Text, not meaning.</b> A clean result means git can combine the text. A renamed
+                function that another task calls still merges cleanly and breaks the build, so the
+                dialog says "no conflicting files", never "safe".
+              </li>
+              <li>
+                <b>Step 0 comes first.</b> Today a failing conflict check, for example on git older
+                than 2.38, reads as "no conflicts". It will say "unknown".
+              </li>
+            </ul>
+            <p class="muted">
+              Later: chained checks across several tasks, which give a merge order, as OpenStack's
+              Zuul does for its queue; and running the verify command on the merged result.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="schedules">
+        <h2>Schedules start tasks and never surprise you</h2>
+        <div class="two">
+          <div>
+            <p>
+              A schedule is a prompt, an agent and a preset: daily, weekdays, weekly, every few
+              hours, or once. Each run starts an ordinary task, labelled "Scheduled", in the
+              project's usual isolation.
+            </p>
+            <ul class="plain">
+              <li>
+                <b>Missed runs wait.</b> A run is due for 10 minutes after its time. If the app was
+                closed or the computer slept through it, the run is listed with Run now, and nothing
+                starts by itself at launch.
+              </li>
+              <li>
+                <b>Close if nothing changed.</b> Optional per schedule: a run whose agent made no
+                commits, left no changes and raised nothing closes itself, and the Library keeps a
+                "nothing to report" record. Codex automations do the same.
+              </li>
+              <li>
+                <b>Bounded.</b> One open task per schedule, and at most 5 scheduled tasks open per
+                project.
+              </li>
+              <li>
+                <b>Clear about permissions.</b> Turning a schedule on shows what it will do, that it
+                starts a paid session, and whether it will stop at the first permission prompt or
+                run unattended.
+              </li>
+              <li>
+                <b>Templates:</b> "Tidy project memory" weekly, "Triage new issues" on weekdays.
+              </li>
+            </ul>
+            <p class="muted">
+              Later: sending a scheduled prompt to Project chat instead of starting a task. It needs
+              the chat's session running in the background, which the app does not do yet.
+            </p>
+          </div>
+          <div>
+            <figure style="margin: 0">
+              <div
+                class="win"
+                role="img"
+                aria-label="Sketch of the schedules list in project settings"
+              >
+                <div class="island" style="padding: 8px 12px">
+                  <div class="bar" style="padding-inline: 0">
+                    <b>Schedules</b><span class="sub">Project settings</span
+                    ><span class="grow"></span><span class="btn">Add schedule</span>
+                  </div>
+                  <div class="sched">
+                    <div>
+                      <b>Tidy project memory</b><br /><span class="sub"
+                        >Mondays at 09:00, next on 14 Dec</span
+                      >
+                    </div>
+                    <span class="tog" aria-hidden="true"></span>
+                  </div>
+                  <div class="sched">
+                    <div>
+                      <b>Triage new issues</b><br /><span class="w">Missed on 7 Dec at 08:40</span>
+                    </div>
+                    <span class="btn">Run now</span>
+                    <div class="opts">
+                      <span>Codex</span><span>Close if nothing changed</span
+                      ><span>Stops at permission prompts</span>
+                    </div>
+                  </div>
+                  <div class="sched">
+                    <div>
+                      <b>Dependency check</b><br /><span class="sub"
+                        >Once, Friday 11 Dec at 18:00</span
+                      >
+                    </div>
+                    <span class="tog" aria-hidden="true"></span>
+                  </div>
+                </div>
+              </div>
+              <figcaption class="cap">Schedules in project settings. Sample content.</figcaption>
+            </figure>
+            <div
+              class="tl"
+              role="img"
+              aria-label="A run is due for ten minutes after its time; after that it is missed and waits for Run now"
+            >
+              <div class="due">
+                <b>Due</b><span>for 10 minutes after the scheduled time: a task starts</span>
+              </div>
+              <div class="miss">
+                <b>Missed</b><span>after that: listed with Run now, nothing starts</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="order">
+        <h2>Build the pieces that need no model first</h2>
+        <div class="dia">
+          <svg
+            viewBox="0 0 920 168"
+            style="min-width: 720px"
+            role="img"
+            aria-label="Build order: merge check fix, Library, merge warnings, memory, Project chat, schedules; Project chat uses the merge warnings and memory"
+          >
+            <defs>
+              <marker
+                id="o-b"
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="7"
+                markerHeight="7"
+                orient="auto"
+              >
+                <path d="M0 0L10 5L0 10z" fill="#2ec8ff" />
+              </marker>
+            </defs>
+            <line x1="70" y1="76" x2="820" y2="76" stroke="#2e3e50" stroke-width="2" />
+            <path
+              d="M370 52 Q520 8 664 50"
+              fill="none"
+              stroke="#2ec8ff"
+              stroke-width="1.4"
+              stroke-dasharray="5 4"
+              marker-end="url(#o-b)"
+            />
+            <path
+              d="M520 52 Q595 26 662 52"
+              fill="none"
+              stroke="#2ec8ff"
+              stroke-width="1.4"
+              stroke-dasharray="5 4"
+              marker-end="url(#o-b)"
+            />
+            <g>
+              <circle cx="70" cy="76" r="22" fill="#1c2630" stroke="#2e3e50" />
+              <text x="70" y="82" text-anchor="middle" class="num">0</text>
+              <circle cx="220" cy="76" r="22" fill="#1c2630" stroke="#2e3e50" />
+              <text x="220" y="82" text-anchor="middle" class="num">1</text>
+              <circle cx="370" cy="76" r="22" fill="#1c2630" stroke="#2e3e50" />
+              <text x="370" y="82" text-anchor="middle" class="num">2</text>
+              <circle cx="520" cy="76" r="22" fill="#1c2630" stroke="#2e3e50" />
+              <text x="520" y="82" text-anchor="middle" class="num">3</text>
+              <circle cx="670" cy="76" r="22" fill="#1c2630" stroke="#2ec8ff" />
+              <text x="670" y="82" text-anchor="middle" class="num">4</text>
+              <circle cx="820" cy="76" r="22" fill="#1c2630" stroke="#2e3e50" />
+              <text x="820" y="82" text-anchor="middle" class="num">5</text>
+            </g>
+            <g text-anchor="middle">
+              <text x="70" y="124">Merge check</text>
+              <text x="70" y="144" class="m">fixes a bug</text>
+              <text x="220" y="124">Library</text>
+              <text x="220" y="144" class="m">no model calls</text>
+              <text x="370" y="124">Merge warning</text>
+              <text x="370" y="144" class="m">no model calls</text>
+              <text x="520" y="124">Memory</text>
+              <text x="520" y="144" class="m">reviewed by you</text>
+              <text x="670" y="124">Project chat</text>
+              <text x="670" y="144" class="m">uses 2 and 3</text>
+              <text x="820" y="124">Schedules</text>
+              <text x="820" y="144" class="m">start tasks</text>
+            </g>
+          </svg>
+        </div>
+        <p class="cap">
+          Each step ships on its own. Project chat is most useful once the merge warning and memory
+          exist, so it comes after them. Phase 2 builds on steps 3 and 4.
+        </p>
+      </section>
+
+      <section id="phase2">
+        <h2>Phase 2 layers Claude Projects on top</h2>
+        <p>
+          Claude Projects is the main inspiration. Its version is mostly additions to phase 1, so
+          phase 1 is built first as a stepping stone and phase 2 adds the rest in layers. Each layer
+          ships on its own and none replaces phase 1 work. Building the Claude Projects version
+          first would have put its hardest, least testable piece, an always-running chat judged by
+          timing and behaviour, before anything could ship.
+        </p>
+        <div class="two">
+          <div>
+            <div class="layers" role="list" aria-label="Layers, newest on top">
+              <div class="ly" role="listitem">
+                <b>Layer 4</b>
+                <div>
+                  Hand existing tasks to Project chat, with a label and Take back. Later: its own
+                  model, the phone, merge-order suggestions.<br /><span>Changes one helper</span>
+                </div>
+              </div>
+              <div class="ly" role="listitem">
+                <b>Layer 3</b>
+                <div>
+                  Project chat keeps running, opt-in, and restarts from app state with Fresh Project
+                  chat.<br /><span>The biggest single piece</span>
+                </div>
+              </div>
+              <div class="ly" role="listitem">
+                <b>Layer 2</b>
+                <div>
+                  One path to send to Project chat: task reports from the tasks it follows, and
+                  schedules that prompt it.<br /><span>Staged by default</span>
+                </div>
+              </div>
+              <div class="ly" role="listitem">
+                <b>Memory</b>
+                <div>
+                  Past 8 KB, new tasks get constraints in full and one line per other entry.
+                  "Remember that…" typed by you is active at once.<br /><span
+                    >Uses the summaries</span
+                  >
+                </div>
+              </div>
+              <div class="ly" role="listitem">
+                <b>Layer 1</b>
+                <div>
+                  Plan opens with Project chat beside the board; the project's menu opens it
+                  directly.<br /><span>Small</span>
+                </div>
+              </div>
+              <div class="ly base" role="listitem">
+                <b>Phase 1</b>
+                <div>
+                  Merge check, Library, merge warning, memory, Project chat, schedules.<br /><span
+                    >Leaves three seams ready</span
+                  >
+                </div>
+              </div>
+            </div>
+            <p class="cap">Built bottom to top, in order of value for the cost.</p>
+
+            <h3>Seams phase 1 leaves</h3>
+            <dl class="rules">
+              <dt>A one-line summary on every memory entry</dt>
+              <dd>The Memory page lists it in phase 1; phase 2's index is then free.</dd>
+              <dt>One helper decides which tasks Project chat follows</dt>
+              <dd>
+                Phase 1 checks who created the task; handing over a task later changes only that
+                helper.
+              </dd>
+              <dt>Project chat keeps no state of its own</dt>
+              <dd>
+                Tasks, memory and the plan are read through tools, so a fresh session carries on and
+                restarts are safe.
+              </dd>
+            </dl>
+          </div>
+          <div class="stick">
+            <figure style="margin: 0">
+              <div
+                class="island chat"
+                role="img"
+                aria-label="Sketch of Project chat with two task reports staged in its prompt box"
+              >
+                <div class="bar">
+                  <b>Project chat</b><span class="grow"></span><span class="sub">Claude Code</span>
+                </div>
+                <div class="msgs">
+                  <div class="msg you">Start the offline cache and the conflict UI.</div>
+                  <div class="msg ai">
+                    <p>Started both. I'll pick up their reports when they finish.</p>
+                  </div>
+                  <div class="staged">
+                    <div class="h">
+                      <span>Task reports, staged</span><span class="grow"></span
+                      ><span class="btn strong">Send</span><span class="btn">Edit</span>
+                    </div>
+                    <ul>
+                      <li><b>Offline cache</b> is waiting: asks which storage limit to use.</li>
+                      <li><b>Conflict UI</b> asked to finish: PR 214, 2 loose ends.</li>
+                    </ul>
+                  </div>
+                </div>
+                <div class="prompt">Message the project chat</div>
+              </div>
+              <figcaption class="cap">
+                Layer 2. Project chat gets short reports, not transcripts, the way Claude Projects'
+                coordinator "sees what threads report back, not every step they take". Reports wait
+                in the prompt box until you send them, unless you turn on Send task reports
+                automatically. Sketch with sample content.
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <div class="two" style="margin-top: 28px">
+          <div>
+            <h3>Choices, not layers</h3>
+            <dl class="rules">
+              <dt>Who writes memory</dt>
+              <dd>
+                Claude Projects lets Claude write memory itself. Here agents propose and you accept;
+                only your own "remember that…" skips review. Letting agents write freely would undo
+                the review, not build on it.
+              </dd>
+              <dt>Project instructions in the app</dt>
+              <dd>
+                They would compete with AGENTS.md and CLAUDE.md, which are versioned and seen by
+                teammates and other tools. Decided before layer 4.
+              </dd>
+            </dl>
+          </div>
+          <div>
+            <h3>What it costs, and the guard for each</h3>
+            <div class="scroll">
+              <table class="stack">
+                <thead>
+                  <tr>
+                    <th>Cost</th>
+                    <th>Guard</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Every report is a paid turn</td>
+                    <td>Batched, and staged by default</td>
+                  </tr>
+                  <tr>
+                    <td>One more process per project</td>
+                    <td>Keep Project chat running is opt-in</td>
+                  </tr>
+                  <tr>
+                    <td>Two drivers on one task</td>
+                    <td>Only you hand over, with a label and Take back</td>
+                  </tr>
+                  <tr>
+                    <td>A new path for prompt injection</td>
+                    <td>
+                      Only followed tasks; asks before handing over a task that skips permissions
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>Needs the app's MCP tools</td>
+                    <td>Phase 1 keeps working with every agent</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="history">
+        <h2>Reviews changed thirteen decisions</h2>
+        <p>
+          Two reviews checked the design against the code, the second with more time to reason; a
+          survey of similar tools and a comparison with Claude Projects followed. These are the
+          decisions that moved.
+        </p>
+        <div class="scroll">
+          <table class="stack">
+            <thead>
+              <tr>
+                <th>Topic</th>
+                <th>First draft</th>
+                <th>Now</th>
+                <th>Why</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Library capture</td>
+                <td>Record at every place an artifact is published</td>
+                <td>One snapshot as the task leaves</td>
+                <td>Fewer hooks, no write storms, nothing the app later rejects</td>
+              </tr>
+              <tr>
+                <td>Task summary</td>
+                <td>Written from one removal function</td>
+                <td>Written from both ways a task leaves, always</td>
+                <td>Coordinator closes and phone closes would have been missed</td>
+              </tr>
+              <tr>
+                <td>Follow-up</td>
+                <td>The sub-task tools</td>
+                <td>Agent-to-agent messaging, own tasks only</td>
+                <td>The sub-task tools never see independent tasks</td>
+              </tr>
+              <tr>
+                <td>Permissions</td>
+                <td>A new kind of coordinator agent</td>
+                <td>The planning agent's existing permissions plus messaging</td>
+                <td>A new kind risked breaking the agent setup</td>
+              </tr>
+              <tr>
+                <td>Ownership</td>
+                <td>Kept in memory</td>
+                <td>Saved on each task</td>
+                <td>Lost on every restart</td>
+              </tr>
+              <tr>
+                <td>Memory delivery</td>
+                <td>A line in the agent's instructions</td>
+                <td>Added to each first prompt when sent</td>
+                <td>The instructions were full, fixed at startup, and agents rarely fetch</td>
+              </tr>
+              <tr>
+                <td>Memory review</td>
+                <td>Pre-ticked in the Finish dialog</td>
+                <td>A queue on the Memory page; unticked in Finish</td>
+                <td>Most tasks never open Finish; pre-ticking is a rubber stamp</td>
+              </tr>
+              <tr>
+                <td>Stale memory</td>
+                <td>An open question</td>
+                <td>Cited files checked against main</td>
+                <td>From GitHub Copilot Memory</td>
+              </tr>
+              <tr>
+                <td>Conflict check</td>
+                <td>Compare two task branches</td>
+                <td>Merge this task in memory, subtract existing conflicts</td>
+                <td>The direct comparison blamed tasks for main's changes</td>
+              </tr>
+              <tr>
+                <td>Where warnings show</td>
+                <td>On every Board card</td>
+                <td>In the Finish dialog</td>
+                <td>Cards are dense; a line that comes and goes moves content</td>
+              </tr>
+              <tr>
+                <td>Schedules to Project chat</td>
+                <td>Through agent messaging</td>
+                <td>Later; schedules start tasks</td>
+                <td>Your prompt would arrive as untrusted text, and the chat may not be running</td>
+              </tr>
+              <tr>
+                <td>Missed runs</td>
+                <td>Catch up at launch</td>
+                <td>Listed with Run now</td>
+                <td>No surprise paid sessions at startup</td>
+              </tr>
+              <tr>
+                <td>Claude Projects version</td>
+                <td>Build it instead</td>
+                <td>Phase 2, in layers on top of phase 1</td>
+                <td>Mostly additions; building it first puts the least testable piece first</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="prior">
+        <h2>What we borrow from others</h2>
+        <div class="scroll">
+          <table class="stack">
+            <thead>
+              <tr>
+                <th>Source</th>
+                <th>What it does</th>
+                <th>What we take</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>
+                  <a href="https://claude.com/resources/articles/projects-redesigned"
+                    >Claude Projects</a
+                  >
+                </td>
+                <td>
+                  A coordinator chat routes work to cloud threads that share one memory; a library;
+                  scheduled tasks
+                </td>
+                <td>
+                  The overall shape, kept local and reviewable; in phase 2 also Project chat first,
+                  task reports, a restartable chat and a memory index
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <a href="https://docs.github.com/en/copilot/concepts/agents/copilot-memory"
+                    >GitHub Copilot Memory</a
+                  >
+                </td>
+                <td>Memories cite code and are checked before use; they expire after 28 days</td>
+                <td>Citations and the staleness check, not the expiry</td>
+              </tr>
+              <tr>
+                <td><a href="https://docs.devin.ai/product-guides/knowledge">Devin</a></td>
+                <td>
+                  Suggested knowledge you approve; scheduled knowledge clean-ups; optional approval
+                  of child sessions
+                </td>
+                <td>Propose then approve, the tidy-up template, confirm before start</td>
+              </tr>
+              <tr>
+                <td><a href="https://docs.cursor.com/context/memories">Cursor Memories</a></td>
+                <td>
+                  Extracted from chats, approved by the user; reports of memories leaking across
+                  projects
+                </td>
+                <td>A test that memory never crosses projects</td>
+              </tr>
+              <tr>
+                <td>
+                  <a href="https://docs.windsurf.com/windsurf/cascade/memories.md">Windsurf</a>
+                </td>
+                <td>Local auto-memories; its docs say durable knowledge belongs in AGENTS.md</td>
+                <td>Copy as guidance</td>
+              </tr>
+              <tr>
+                <td>
+                  <a href="https://kiro.dev/docs/steering/">Kiro</a>,
+                  <a href="https://docs.cline.bot/best-practices/memory-bank">Cline</a>
+                </td>
+                <td>Memory as Markdown files in the repository</td>
+                <td>A contrast; path-scoped entries stay an open question</td>
+              </tr>
+              <tr>
+                <td>Decision records</td>
+                <td>Decisions are superseded, never erased</td>
+                <td>Replace keeps history</td>
+              </tr>
+              <tr>
+                <td>
+                  <a href="https://developers.openai.com/codex/app/automations"
+                    >Codex automations</a
+                  >
+                </td>
+                <td>Recurring runs in worktrees; runs with nothing to report archive themselves</td>
+                <td>Close if nothing changed, and a cap on open runs</td>
+              </tr>
+              <tr>
+                <td>Renovate</td>
+                <td>Readable schedule presets; proposals wait on a dashboard</td>
+                <td>Presets, and the Memory page as a queue</td>
+              </tr>
+              <tr>
+                <td>Zuul</td>
+                <td>Tests each change as if the ones ahead had merged</td>
+                <td>Confirms the merge-in-memory check; chained checks later</td>
+              </tr>
+              <tr>
+                <td>Clash, Grove, Conflux</td>
+                <td>Warn about conflicts between parallel worktrees</td>
+                <td>Demand for the feature, and the "text, not meaning" caveat</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="open" style="border-bottom: 0">
+        <div class="two">
+          <div>
+            <h2>Still open</h2>
+            <ul class="plain">
+              <li>
+                Should Project chat suggest a merge order from the warnings, or should they stay a
+                hint for you?
+              </li>
+              <li>
+                Past 8 KB, phase 2 sends an index. If agents still miss entries they need, should
+                entries also be scoped to paths? A first prompt does not know which files a task
+                will touch.
+              </li>
+              <li>
+                Is detecting semantic conflicts worth building, or is running the verify command on
+                the merged result enough?
+              </li>
+              <li>Should the phone show the Library and memory proposals?</li>
+            </ul>
+          </div>
+          <div>
+            <h2>Not doing</h2>
+            <ul class="plain">
+              <li>Sharing projects, memory or the Library with other people.</li>
+              <li>
+                Running tasks in the cloud; continuing a task in Claude Code's cloud already exists.
+              </li>
+              <li>Learning your working style; it is opaque and hard to correct.</li>
+              <li>Usage per project; subscription meters are account-wide.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script>
+      {
+        const label = () => {
+          for (const cell of document.querySelectorAll('.stack td:not([data-l])')) {
+            let i = 0;
+            let p = cell;
+            while ((p = p.previousElementSibling)) i += p.colSpan;
+            const head = cell.closest('table').rows[0].cells[i];
+            cell.dataset.l = head ? head.textContent : '';
+          }
+        };
+        label();
+      }
+    </script>
+  </body>
+</html>

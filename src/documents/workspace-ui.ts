@@ -4,11 +4,13 @@
  * because none of it is about the document.
  */
 import { createStore } from 'solid-js/store';
+import { store } from '../store/core';
+import { updateProject } from '../store/projects';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { errMessage } from '../lib/log';
 
-export type RailTab = 'agent' | 'runs' | 'files';
+export type RailTab = 'agent' | 'runs' | 'notes';
 
 /** A one-shot candidate whose output is open for reading. */
 export interface OutputTarget {
@@ -19,15 +21,20 @@ export interface OutputTarget {
 interface WorkspaceUiState {
   files: string[];
   filesError: string | null;
+  /** The header's document switcher is dropped; the shortcut opens it too. */
+  filesOpen: boolean;
   railTab: RailTab;
   output: OutputTarget | null;
+  focusedAnnotationId: string | null;
 }
 
 const [ui, setUi] = createStore<WorkspaceUiState>({
   files: [],
   filesError: null,
+  filesOpen: false,
   railTab: 'agent',
   output: null,
+  focusedAnnotationId: null,
 });
 
 export { ui as workspaceUi };
@@ -41,17 +48,36 @@ export async function loadDocumentFiles(projectRoot: string): Promise<void> {
   }
 }
 
+export function setFilesOpen(open: boolean): void {
+  setUi('filesOpen', open);
+}
+
 export function setRailTab(tab: RailTab): void {
   setUi('railTab', tab);
+  const id = store.activeDocumentProjectId;
+  if (id) updateProject(id, { documentPanelCollapsed: false });
 }
 
 export function openCandidateOutput(target: OutputTarget | null): void {
   setUi('output', target);
 }
 
+export function focusAnnotation(id: string | null): void {
+  // A second click should retry revealing the note after a failed editor save.
+  if (id !== null && ui.focusedAnnotationId === id) setUi('focusedAnnotationId', null);
+  setUi('focusedAnnotationId', id);
+}
+
 /** Back to the defaults when a workspace opens; files are per project. */
 export function resetWorkspaceUi(): void {
-  setUi({ files: [], filesError: null, railTab: 'agent', output: null });
+  setUi({
+    files: [],
+    filesError: null,
+    filesOpen: false,
+    railTab: 'agent',
+    output: null,
+    focusedAnnotationId: null,
+  });
 }
 
 /**
@@ -73,6 +99,27 @@ export function registerPinnedBubble(dismiss: () => void): () => void {
 export function dismissPinnedBubbles(): boolean {
   if (pinnedBubbles.size === 0) return false;
   for (const dismiss of [...pinnedBubbles]) dismiss();
+  return true;
+}
+
+/**
+ * The document tour on screen, by what takes one step out of it. Escape reaches
+ * it after the pinned notes, which lie on top of it, and with the focus in the
+ * document, where the balloon's own key handler cannot see the key.
+ */
+const documentTours = new Set<() => void>();
+
+export function registerDocumentTour(stepOut: () => void): () => void {
+  documentTours.add(stepOut);
+  return () => {
+    documentTours.delete(stepOut);
+  };
+}
+
+/** Takes one step out of the tour on screen; false when no tour is on. */
+export function stepOutOfDocumentTour(): boolean {
+  if (documentTours.size === 0) return false;
+  for (const stepOut of [...documentTours]) stepOut();
   return true;
 }
 

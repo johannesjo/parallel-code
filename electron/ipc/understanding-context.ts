@@ -13,7 +13,7 @@ import { parseRelativeImports } from './understanding-imports.js';
 /** Extensions tried when a specifier has none, or an `/index` file is meant. */
 const EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.css'];
 /** Nothing this large is worth inlining, and reading it would waste memory. */
-const MAX_READ_BYTES = 4 * 1024 * 1024;
+export const MAX_READ_BYTES = 4 * 1024 * 1024;
 
 interface TourFile {
   path: string;
@@ -25,7 +25,7 @@ interface TourFile {
  * Normalize a worktree-relative path, rejecting anything that could escape the
  * worktree. Runs before any filesystem access.
  */
-function normalizeRelative(filePath: string): string {
+export function normalizeRelative(filePath: string): string {
   const trimmed = filePath.trim();
   if (!trimmed) throw new Error('filePath must not be empty');
   if (path.isAbsolute(trimmed)) throw new Error('filePath must be relative to the worktree');
@@ -48,7 +48,10 @@ function isInside(worktreeReal: string, absolute: string): boolean {
  * worktree, otherwise undefined. Symlinks are resolved first so a link pointing
  * out of the worktree is rejected instead of followed.
  */
-async function resolveInside(worktreeReal: string, candidate: string): Promise<string | undefined> {
+export async function resolveInside(
+  worktreeReal: string,
+  candidate: string,
+): Promise<string | undefined> {
   try {
     const real = await fs.promises.realpath(candidate);
     if (!isInside(worktreeReal, real)) return undefined;

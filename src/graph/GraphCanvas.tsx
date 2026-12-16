@@ -15,7 +15,7 @@ import {
 import { nodeTrail, visibleNodes, type MapData, type MapNode } from './model';
 import { defaultAppearance, type NodeAppearance } from './presentation';
 import { KindMark } from './KindMark';
-import { KebabIcon, LinkIcon } from '../components/icons';
+import { KebabIcon, LinkIcon, LockIcon } from '../components/icons';
 import './graph.css';
 import { adjacentNode, positionsFor, type Position, type MapOrientation } from './layout';
 import { NodeContextMenu, type NodeAction } from './NodeContextMenu';
@@ -272,7 +272,7 @@ export function GraphCanvas<N extends MapNode>(props: GraphProps<N>) {
     followingCamera = false;
     const start = untrack(camera);
     const begin = performance.now();
-    const duration = animate && !props.reducedMotion ? 300 : 0;
+    const duration = animate && !props.reducedMotion ? 220 : 0;
     const tick = (now: number) => {
       const t = duration ? Math.min(1, (now - begin) / duration) : 1;
       const ease = 1 - (1 - t) ** 3;
@@ -530,7 +530,7 @@ export function GraphCanvas<N extends MapNode>(props: GraphProps<N>) {
     );
     const begin = performance.now();
     const tick = (now: number) => {
-      const t = reduced ? 1 : Math.min(1, (now - begin) / 320);
+      const t = reduced ? 1 : Math.min(1, (now - begin) / 220);
       const ease = 1 - (1 - t) ** 3;
       setFrame(
         new Map(
@@ -665,7 +665,11 @@ export function GraphCanvas<N extends MapNode>(props: GraphProps<N>) {
           }
           if (event.key === '+' || event.key === '=') scaleBy(1.2);
           if (event.key === '-') scaleBy(1 / 1.2);
-          if (event.key === 'Escape') setHovered(undefined);
+          // Mark it handled so the same press doesn't also leave focus mode.
+          if (event.key === 'Escape' && hovered()) {
+            event.preventDefault();
+            setHovered(undefined);
+          }
         }}
       >
         <g transform={camera().toString()}>
@@ -828,18 +832,7 @@ export function GraphCanvas<N extends MapNode>(props: GraphProps<N>) {
                             <Show when={props.showOwnership && ownershipTitle(record().userEdited)}>
                               {(title) => (
                                 <span class="mindmap-ownership" title={title()}>
-                                  <svg
-                                    width="10"
-                                    height="10"
-                                    viewBox="0 0 16 16"
-                                    fill="none"
-                                    stroke="currentColor"
-                                    stroke-width="1.5"
-                                    aria-hidden="true"
-                                  >
-                                    <rect x="3" y="7" width="10" height="8" rx="1.5" />
-                                    <path d="M5 7V5a3 3 0 0 1 6 0v2" stroke-linecap="round" />
-                                  </svg>
+                                  <LockIcon size={10} />
                                 </span>
                               )}
                             </Show>

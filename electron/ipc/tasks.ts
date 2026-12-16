@@ -1,35 +1,44 @@
 import { randomUUID } from 'crypto';
+import fs from 'fs';
 import { createWorktree, removeWorktree, worktreePathFor } from './git.js';
 import { killAgent, notifyAgentListChanged } from './pty.js';
 import { stopPlanWatcher } from './plans.js';
 import { recordWorktreeIntent } from './worktree-intents.js';
-import { localBranchExists, resolvePrCheckout } from '../github/pr-checkout.js';
-import type { CreatePrTaskResult } from './shared-types.js';
+import { localBranchExists, remoteBranchExists, resolvePrCheckout } from '../github/pr-checkout.js';
+import {
+  buildWorktreeScriptEnv,
+  describeWorktreeScriptFailure,
+  runWorktreeScript,
+  waitForWorktreeScripts,
+} from './worktree-scripts.js';
+import type { CreatePrTaskResult, DeleteTaskResult } from './shared-types.js';
+import { renderBranchName } from '../shared/branch-name.js';
 
-const MAX_SLUG_LEN = 72;
+// Patterns without {id} repeat, e.g. two same-named tasks on one day.
+const MAX_BRANCH_NUMBER = 100;
 
-function slug(name: string): string {
-  let result = '';
-  let prevWasHyphen = false;
-  for (const c of name.toLowerCase()) {
-    if (result.length >= MAX_SLUG_LEN) break;
-    if (/[a-z0-9]/.test(c)) {
-      result += c;
-      prevWasHyphen = false;
-    } else if (!prevWasHyphen) {
-      result += '-';
-      prevWasHyphen = true;
-    }
+/** The project's branch setting rendered for a new task, numbered when already taken. */
+async function newTaskBranchName(
+  projectRoot: string,
+  pattern: string,
+  task: { name: string; id: string },
+): Promise<string> {
+  const base = renderBranchName(pattern, {
+    name: task.name,
+    id: task.id.slice(0, 6),
+    date: new Date(),
+  });
+  for (let n = 1; n <= MAX_BRANCH_NUMBER; n++) {
+    const candidate = n === 1 ? base : `${base}-${n}`;
+    // A closed task's branch may live on only on the remote; reusing its name
+    // would make the new task push onto it.
+    const taken =
+      (await localBranchExists(projectRoot, candidate)) ||
+      fs.existsSync(worktreePathFor(projectRoot, candidate)) ||
+      (await remoteBranchExists(projectRoot, candidate));
+    if (!taken) return candidate;
   }
-  return result.replace(/^-+|-+$/g, '');
-}
-
-function sanitizeBranchPrefix(prefix: string): string {
-  const parts = prefix
-    .split('/')
-    .map(slug)
-    .filter((p) => p.length > 0);
-  return parts.length === 0 ? 'task' : parts.join('/');
+  throw new Error(`Branch "${base}" and its numbered variants up to -${MAX_BRANCH_NUMBER} exist`);
 }
 
 export async function createTask(
@@ -39,10 +48,10 @@ export async function createTask(
   branchPrefix: string,
   baseBranch?: string,
   snapshotCommit?: string,
+  copyDirs: string[] = [],
 ): Promise<{ id: string; branch_name: string; worktree_path: string }> {
   const id = randomUUID();
-  const prefix = sanitizeBranchPrefix(branchPrefix);
-  const branchName = `${prefix}/${slug(name)}-${id.slice(0, 6)}`;
+  const branchName = await newTaskBranchName(projectRoot, branchPrefix, { name, id });
   // Before provisioning, so a crash before the task is saved leaves a trace.
   recordWorktreeIntent({
     worktreePath: worktreePathFor(projectRoot, branchName),
@@ -54,6 +63,8 @@ export async function createTask(
     branchName,
     symlinkDirs,
     snapshotCommit ?? baseBranch,
+    false,
+    copyDirs,
   );
   return {
     id,
@@ -68,6 +79,7 @@ export async function createPrTask(
   prNumber: number,
   symlinkDirs: string[],
   branchPrefix: string,
+  copyDirs: string[] = [],
 ): Promise<CreatePrTaskResult> {
   const pr = await resolvePrCheckout(projectRoot, prNumber);
   const id = randomUUID();
@@ -81,13 +93,20 @@ export async function createPrTask(
   const reuseHead = head !== null && !(await localBranchExists(projectRoot, head));
   const branchName = reuseHead
     ? head
-    : `${sanitizeBranchPrefix(branchPrefix)}/pr-${prNumber}-${id.slice(0, 6)}`;
+    : await newTaskBranchName(projectRoot, branchPrefix, { name: `pr-${prNumber}`, id });
   recordWorktreeIntent({
     worktreePath: worktreePathFor(projectRoot, branchName),
     branchName,
     projectRoot,
   });
-  const worktree = await createWorktree(projectRoot, branchName, symlinkDirs, pr.headSha);
+  const worktree = await createWorktree(
+    projectRoot,
+    branchName,
+    symlinkDirs,
+    pr.headSha,
+    false,
+    copyDirs,
+  );
   return {
     id,
     branch_name: worktree.branch,
@@ -108,9 +127,13 @@ interface DeleteTaskOpts {
   /** Real worktree location; the folder keeps its original branch-derived
    *  name even after the task adopts a branch the agent switched to. */
   worktreePath?: string;
+  /** The project's teardown script, run in the worktree before it is removed. */
+  teardownScript?: string;
+  /** The project's environment variables, for the teardown script. */
+  teardownEnv?: Record<string, string>;
 }
 
-export async function deleteTask(opts: DeleteTaskOpts): Promise<void> {
+export async function deleteTask(opts: DeleteTaskOpts): Promise<DeleteTaskResult> {
   if (opts.taskId) stopPlanWatcher(opts.taskId);
   for (const agentId of opts.agentIds) {
     try {
@@ -119,6 +142,30 @@ export async function deleteTask(opts: DeleteTaskOpts): Promise<void> {
       /* already dead */
     }
   }
+  // After the agents are gone (nothing writes into the worktree any more) and
+  // before removal. A failing teardown is reported, not fatal: blocking the
+  // close on it would trap the task behind a script the user may not control.
+  let teardownWarning: string | undefined;
+  const worktreePath = opts.worktreePath ?? worktreePathFor(opts.projectRoot, opts.branchName);
+  if (opts.teardownScript) {
+    const result = await runWorktreeScript({
+      worktreePath,
+      projectRoot: opts.projectRoot,
+      script: opts.teardownScript,
+      env: {
+        ...opts.teardownEnv,
+        ...buildWorktreeScriptEnv({
+          projectRoot: opts.projectRoot,
+          worktreePath,
+          branchName: opts.branchName,
+        }),
+      },
+    });
+    teardownWarning = describeWorktreeScriptFailure('Teardown', result);
+  }
+  // A suspend or resume script may still run there, with or without a teardown.
+  await waitForWorktreeScripts(worktreePath);
   await removeWorktree(opts.projectRoot, opts.branchName, opts.deleteBranch, opts.worktreePath);
   notifyAgentListChanged();
+  return teardownWarning ? { teardownWarning } : {};
 }

@@ -93,7 +93,7 @@ A scene that needs a real agent opts in with `launchShowcaseApp({ realAgents: ['
 
 Every other agent stays blocked. The pinning cannot stop a model typed into a running session by full ID (such as `/model claude-opus-…`), and it does not cover Docker-isolated tasks, whose agent runs inside the container. Change the models in `PINNED_MODELS`, not in scenes.
 
-The app runs headless, so nobody can log in inside it. Opting in to `claude` therefore copies one file, your `~/.claude/.credentials.json`, into the throwaway home, and marks onboarding done and the demo repository trusted. The copy is deleted with the home, or when the test process exits without closing the app; only a killed process leaves it behind. The launch refuses a login that expires within 30 minutes: a token refresh during the run would rotate it in the copy and could sign out your real login. The Claude wrapper also turns off fast mode, your claude.ai connectors, auto-update and telemetry, and spinner tips. Codex has no login handling yet; add it the same way before using `realAgents: ['codex']`.
+The app runs headless, so nobody can log in inside it. Opting in to `claude` therefore copies one file, your `~/.claude/.credentials.json`, into the throwaway home, and marks onboarding done and the demo repository trusted. The copy is deleted with the home, or when the test process exits without closing the app; only a killed process leaves it behind. The launch refuses a login that expires within 30 minutes: a token refresh during the run would rotate it in the copy and could sign out your real login. The Claude wrapper also turns off fast mode, your claude.ai connectors, auto-update and telemetry, and spinner tips. Opting in to `codex` copies only `~/.codex/auth.json` the same way and trusts the demo repository; it refuses a ChatGPT login not renewed in the last six days, so the copy should not need to renew it. Codex launched this way reports no hooks, because the hook probe needs the refused `codex app-server`.
 
 `scenes/real-agent.spec.ts` checks all of this with one Haiku prompt, billed to your Claude plan. It is skipped unless you ask for it:
 
@@ -105,7 +105,7 @@ It confirms from `ps` that the running process has `--model haiku`, waits for Ha
 
 ### Demo tasks without agents
 
-`launchShowcaseApp({ withTasks: true })` opens the app with three tasks already in flight, as in `scenes/overview.spec.ts`: one working, one waiting for input, one ready to merge. `demo-workspace.ts` gives each a real worktree whose changes match its story, and seeds its state. The app derives every status from the agent and from git, exactly as for a real agent, but no agent runs. Every seeded run uses the Noir theme, so stills and videos match.
+`launchShowcaseApp({ withTasks: true })` opens the app with three tasks already in flight, as in `scenes/overview.spec.ts`: one working, one waiting for input, one ready. `demo-workspace.ts` gives each a real worktree whose changes match its story, and seeds its state. The app derives every status from the agent and from git, exactly as for a real agent, but no agent runs. Every seeded run uses the Parallel Code theme, so stills and videos match.
 
 Claude Code tasks open in chat view. Their history is a Claude session file written from `chats.ts` into the throwaway home, which the app reads when it resumes the chat. The live part comes from `chat-agent.mjs`: the blocked `claude` stub hands it every chat launch (`--input-format stream-json`), and it answers the CLI's protocol with the task's script instead of a model. A script can open with a permission request (the Sydney task's pending edit), and replies to a sent message without ever finishing, so the task reads as working. Allow, Decline and Stop still end the turn, so a live demo does not get stuck. Because the seeded chats are made up, `withTasks` cannot be combined with `realAgents: ['claude']`; the launch refuses it. The chat only starts working on a send, so scenes call `sendChatMessage(page, slug, text)`. Keep the chat's diffs consistent with the worktree. Delegation stays off (`mcpOrchestrationEnabled: false`): it needs a real agent connected to the app's MCP server, and would show a banner above every chat.
 
@@ -114,7 +114,13 @@ Other agents, such as the Gemini task, run `fake-agent.mjs --transcript` in thei
 More options shape the seeded workspace:
 
 - `planner: true` adds a fourth task, "Plan weather app v2" (a Claude chat), whose mind map (`canvases.ts`) links its nodes to the other three tasks.
+- `board: true` adds seven more tasks (`BOARD_TASKS`) so every board lane fills, ten agents in all, and opens the board without the sidebar.
 - `focus: '<slug>'` opens that task in focus mode; `shell: true` gives it a shell terminal. The seeded rc files keep the shell prompt short.
+- `tasks: [...]` seeds these tasks instead of the default three.
+- `taskState: { '<slug>': {...} }` merges persisted fields into a task, such as a pull request URL; `pr-state.ts` then sends the PR state the app would learn from GitHub.
+- `miniCards: true` pins the Diff size and Branch health cards in the row under each task header.
+- `projectPlan: true` adds the project's plan (`KANBAN.md`) and its Project chat, see `project-plan-seed.ts`.
+- `ghStub` (a launch option) puts a script in place of `gh`, see `gh-stub.ts`; without it the real `gh` runs, without your login.
 
 The demo repository always lives at `$TMPDIR/pc-demo`, so paths in the UI stay short. A run deletes a leftover `pc-demo` only when it holds the `.parallel-code-showcase` marker and the process id in that marker is no longer running; otherwise it refuses. The demo repository's Git commands ignore your global and system Git config and commit as `Demo <demo@example.com>`.
 
@@ -122,17 +128,25 @@ To add a scene, copy `scenes/first-task.spec.ts`. Wait for the UI with `expect()
 
 ### Screenshots
 
-These scenes save a still to `.tmp/showcase/<scene>.png` (1920 × 1080). No agent runs:
+These scenes save a still to `.tmp/showcase/<scene>.png` (1920 × 1080). The `step-*` stills are the landing page's three steps: a whole `STEP_WINDOW` (1200 × 750 at 2×, so 2400 × 1500). No agent runs:
 
-| Scene         | Shows                                                                       |
-| ------------- | --------------------------------------------------------------------------- |
-| `overview`    | Three tasks working, waiting for input and ready to merge                   |
-| `focus`       | One task in focus mode with notes and a shell                               |
-| `diff-review` | An inline review comment on a changed line                                  |
-| `change-tour` | The guided change tour; the blocked `claude` stub answers with a canned one |
-| `reasoning`   | The Sydney task's reasoning graph, published as an agent would              |
-| `mind-map`    | The planning task's mind map, with an agent adding nodes live               |
-| `phone`       | The phone overview (1170 × 2532), grouped by what needs you                 |
+| Scene             | Shows                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------ |
+| `overview`        | Three tasks working, waiting for input and ready to merge                            |
+| `board`           | Ten tasks across every board lane; `board-open.png` adds one open beside it          |
+| `focus`           | One task in focus mode with notes and a shell                                        |
+| `diff-review`     | An inline review comment on a changed line                                           |
+| `change-tour`     | The guided change tour; the blocked `claude` stub answers with a canned one          |
+| `reasoning`       | The Sydney task's reasoning graph, published as an agent would                       |
+| `mind-map`        | The planning task's mind map, with an agent adding nodes live                        |
+| `phone`           | The phone overview (1170 × 2532), grouped by what needs you                          |
+| `finish-review`   | The Finish dialog: a reviewer model's scores, loose ends; `-2` the pull request      |
+| `step-start`      | The New Task dialog with a prompt and Claude Code picked (scene `new-task`)          |
+| `step-review`     | The `diff-review` comment, in the step window (scene `diff-review`)                  |
+| `step-merge`      | The Finish dialog once the work is done, nothing open (scene `finish-review`)        |
+| `project-plan`    | The project's plan board beside its Project chat                                     |
+| `browser-preview` | The canvas browser with an element picked into the prompt                            |
+| `visualizations`  | `viz-<view>.png` for Village, Star map, Skyline and Garden (Star map 3D needs WebGL) |
 
 `publishAsAgent` sends a canvas update over the same IPC channel an agent's MCP call uses, so the canvas shows it as live agent work. `clearCanvasSelection` clears the selection that would fade most nodes.
 

@@ -4,6 +4,7 @@ import {
   AGENT_HOOK_STALE_MS,
   isAgentActivityObservation,
   isAgentActivitySnapshot,
+  terminalPermissionAnswer,
   transitionAgentHookStatus,
   type AgentActivityObservation,
   type AgentActivitySnapshot,
@@ -16,16 +17,17 @@ import { formatRelativeAge } from '../lib/relativeAge';
 import { invoke } from '../lib/ipc';
 import { errMessage, warn } from '../lib/log';
 import { store } from './core';
+import { applyTaskPlanEvent } from './task-plan';
 
 /**
- * Status an agent reported about itself through Claude Code hooks. Unlike the
+ * Status an agent reported about itself through Claude Code or Codex hooks. Unlike the
  * PTY heuristics in `taskStatus.ts`, this is a hook report, except for explicitly
  * labeled local input inferences. `done` may mean ready or a finished turn.
  */
 export interface AgentHookStatus {
   state: AgentHookStatusState;
   /** Hook event that produced this state, or `Interrupt` / `PermissionAnswered`
-   *  when inferred from a keypress. */
+   *  when inferred from a keypress, or `PromptSent` when the app submitted a prompt. */
   event: string;
   prompt?: AgentHookPrompt;
   /** When the agent entered this state (epoch ms); kept across same-state events. */
@@ -34,24 +36,31 @@ export interface AgentHookStatus {
   toolName?: string;
   /** The tool call a `waiting` dialog belongs to; kept across same-state events. */
   toolUseId?: string;
+  /** The sub-agent whose dialog this is, or whose event; absent for the lead. */
+  subagentId?: string;
   detail?: string;
   lastAssistantMessage?: string;
   /** The turn ended while the task was not on screen and nobody has looked since. */
   unread: boolean;
   launchId?: string;
   source?: 'hook' | 'terminal';
+  /** A background sub-agent, workflow, shell command, or MCP tool call runs while the lead sits at its prompt. */
+  background?: boolean;
 }
 
 export interface TaskAgentHookStatus extends AgentHookStatus {
   agentId: string;
 }
 
-/** A `working`/`waiting` claim this old has lost its hook stream; heuristics take over. */
+/** A `working` claim this old has lost its hook stream; heuristics take over. */
 export { AGENT_HOOK_STALE_MS };
 /** Esc/Ctrl-C only counts as an interrupt if no hook event follows within this window. */
 const INTERRUPT_SETTLE_MS = 500;
 /** Tool events of the interrupted turn can still land shortly after; ignore them. */
 const INTERRUPT_SUPPRESS_MS = 5_000;
+/** UserPromptSubmit normally lands well under a second after Enter; a sent text
+ *  that starts no turn (e.g. a local slash command) is withdrawn after this. */
+const PROMPT_CONFIRM_MS = 5_000;
 const TOOL_EVENTS: ReadonlySet<string> = new Set([
   'PreToolUse',
   'PostToolUse',
@@ -60,19 +69,15 @@ const TOOL_EVENTS: ReadonlySet<string> = new Set([
 ]);
 const ESC = '\x1b';
 const CTRL_C = '\x03';
-/** Enter in its terminal spellings (incl. kitty keyboard protocol) plus the digit shortcuts of Claude's dialogs. */
-const ANSWER_INPUTS: ReadonlySet<string> = new Set([
-  '\r',
-  '\n',
-  '\r\n',
-  '\x1b[13u',
-  '\x1b[13;1u',
-  ...'123456789',
-]);
+
+function isCodexAgent(agentId: string): boolean {
+  return store.agents?.[agentId]?.def?.command?.split('/').pop() === 'codex';
+}
 
 const [statuses, setStatuses] = createSignal<ReadonlyMap<string, AgentHookStatus>>(new Map());
 const staleTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const interruptTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const promptTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const suppressToolEventsUntil = new Map<string, number>();
 // Retain retirement sequences so an in-flight snapshot cannot revive an exit.
 const observationSequences = new Map<string, number>();
@@ -96,8 +101,11 @@ function clearTimer(timers: Map<string, ReturnType<typeof setTimeout>>, agentId:
 function setStatus(agentId: string, status: AgentHookStatus): void {
   updateStatuses((next) => next.set(agentId, status));
   clearTimer(staleTimers, agentId);
-  // `done` is a terminal fact and stays put; only an ongoing claim can go stale.
-  if (status.state === 'done') return;
+  // Only `working` can go stale: a working agent keeps firing hooks, so long
+  // silence means the stream was lost. A waiting agent is silent by design
+  // until someone answers, and an unanswered prompt matters most after a long
+  // absence. `done` is a terminal fact and stays put.
+  if (status.state !== 'working') return;
   const remaining = status.updatedAt + AGENT_HOOK_STALE_MS - Date.now();
   if (remaining <= 0) {
     updateStatuses((next) => next.delete(agentId));
@@ -115,11 +123,12 @@ function setStatus(agentId: string, status: AgentHookStatus): void {
 function isSuppressedToolEvent(event: AgentHookEventPayload): boolean {
   const until = suppressToolEventsUntil.get(event.agentId);
   if (until === undefined) return false;
-  if (event.at >= until) {
+  // A turn boundary (a new prompt, Stop, SessionStart) ends the window early.
+  if (event.at >= until || !TOOL_EVENTS.has(event.event)) {
     suppressToolEventsUntil.delete(event.agentId);
     return false;
   }
-  return TOOL_EVENTS.has(event.event);
+  return true;
 }
 
 export function applyAgentHookEvent(event: AgentHookEventPayload): boolean {
@@ -134,14 +143,21 @@ export function applyAgentHookEvent(event: AgentHookEventPayload): boolean {
 }
 
 /** Only unread bookkeeping is carried across accepted hook observations. */
-function setHookStatus(event: AgentHookEventPayload, status: ReducedAgentHookStatus): void {
+function setHookStatus(
+  event: AgentHookEventPayload,
+  status: ReducedAgentHookStatus,
+  source: 'hook' | 'terminal' = 'hook',
+): void {
   const prev = statuses().get(event.agentId);
   const sameState = prev?.state === event.state;
   const finished = event.event === 'Stop' || event.event === 'StopFailure';
+  // A reported interrupt ends the turn like an inferred one, so its stragglers are dropped too.
+  if (event.event === 'Interrupt')
+    suppressToolEventsUntil.set(event.agentId, event.at + INTERRUPT_SUPPRESS_MS);
   setStatus(event.agentId, {
     ...status,
     launchId: event.launchId ?? prev?.launchId,
-    source: 'hook',
+    source,
     unread: finished
       ? event.taskId !== store.activeTaskId
       : sameState && event.state === 'done' && prev.unread,
@@ -157,16 +173,27 @@ export function applyAgentActivityObservation(observation: AgentActivityObservat
     return;
   observationSequences.set(observation.agentId, observation.sequence);
   const prev = statuses().get(observation.agentId);
-  if (observation.kind !== 'hook') {
+  if (observation.kind !== 'hook' && observation.kind !== 'terminal') {
     clearAgentHookStatus(observation.agentId);
     return;
   }
   if (prev?.launchId !== observation.launchId) clearAgentHookStatus(observation.agentId);
-  clearTimer(interruptTimers, observation.agentId);
-  if (isSuppressedToolEvent(observation)) return;
+  if (observation.kind === 'hook') {
+    // Before the tool-event suppression below: that guards status, not the plan.
+    applyTaskPlanEvent(observation);
+    clearTimer(interruptTimers, observation.agentId);
+    if (isSuppressedToolEvent(observation)) return;
+  } else if (
+    prev?.launchId === observation.launchId &&
+    prev.source === 'terminal' &&
+    (prev.event === 'PermissionAnswered' || prev.updatedAt >= observation.at)
+  ) {
+    // The local key already took effect. Its echo must not undo an Esc that followed.
+    return;
+  }
   // Main already matched tool results and reduced this state. Reducing it
   // against local inference can invent hook details or reject a newer snapshot.
-  setHookStatus(observation, { ...observation, updatedAt: observation.at });
+  setHookStatus(observation, { ...observation, updatedAt: observation.at }, observation.kind);
 }
 
 export function applyAgentActivitySnapshot(snapshot: AgentActivitySnapshot): void {
@@ -189,17 +216,24 @@ export function applyAgentActivitySnapshot(snapshot: AgentActivitySnapshot): voi
  * permission dialog and the tool finishing, so an approved long command would
  * sit at "Needs you" for its whole run. Both are inferences: the interrupt
  * waits out a settle window, the approval is corrected by the next hook event.
+ * The screen identifies the dialog's numbered and clickable choices.
  */
-export function noteAgentTerminalInput(agentId: string, data: string): void {
+export function noteAgentTerminalInput(
+  agentId: string,
+  data: string,
+  readScreen: () => string,
+): void {
   const current = statuses().get(agentId);
   if (!current) return;
-  if (current.state === 'working' && (data === ESC || data === CTRL_C)) {
-    scheduleInterrupt(agentId, current.updatedAt);
+  if (current.state === 'working' && !current.background && (data === ESC || data === CTRL_C)) {
+    // Codex reports an interrupt itself, so there is nothing to guess from the key.
+    if (!isCodexAgent(agentId)) scheduleInterrupt(agentId, current.updatedAt);
     return;
   }
   // AskUserQuestion is left alone: a digit only advances a multi-question
   // prompt, and its own PostToolUse clears the wait promptly anyway.
-  if (current.state === 'waiting' && current.prompt === 'permission' && ANSWER_INPUTS.has(data)) {
+  const answer = terminalPermissionAnswer(current, data, isCodexAgent(agentId));
+  if (typeof answer === 'function' ? answer(readScreen()) : answer) {
     const now = Date.now();
     setStatus(agentId, {
       ...current,
@@ -212,6 +246,36 @@ export function noteAgentTerminalInput(agentId: string, data: string): void {
       unread: false,
     });
   }
+}
+
+/**
+ * The app just submitted a prompt to a hooked agent sitting between turns, so
+ * show the turn now instead of after Claude's UserPromptSubmit round trip. Any
+ * hook event replaces this inference; if none arrives, the previous state returns.
+ */
+export function noteAgentPromptSent(agentId: string): void {
+  const previous = statuses().get(agentId);
+  if (previous?.state !== 'done') return;
+  const now = Date.now();
+  const sent: AgentHookStatus = {
+    state: 'working',
+    event: 'PromptSent',
+    source: 'terminal',
+    launchId: previous.launchId,
+    since: now,
+    updatedAt: now,
+    unread: false,
+  };
+  setStatus(agentId, sent);
+  clearTimer(promptTimers, agentId);
+  promptTimers.set(
+    agentId,
+    setTimeout(() => {
+      promptTimers.delete(agentId);
+      if (statuses().get(agentId) !== sent) return;
+      setStatus(agentId, { ...previous, unread: false });
+    }, PROMPT_CONFIRM_MS),
+  );
 }
 
 /** Confirm the interrupt only if no hook event lands in the settle window;
@@ -282,6 +346,7 @@ export function formatAgentHookTooltip(status: TaskAgentHookStatus, nowMs?: numb
 export function clearAgentHookStatus(agentId: string): void {
   clearTimer(staleTimers, agentId);
   clearTimer(interruptTimers, agentId);
+  clearTimer(promptTimers, agentId);
   suppressToolEventsUntil.delete(agentId);
   if (!statuses().has(agentId)) return;
   updateStatuses((next) => next.delete(agentId));

@@ -12,7 +12,7 @@ import { invoke } from '../lib/ipc';
 import { warn as logWarn } from '../lib/log';
 import { store, setStore } from './core';
 import { isLandedTaskState } from './landing';
-import { isHiddenAgentTaskId } from '../documents/task-id';
+import { isHiddenAgentTaskId, isKanbanAgentTaskId } from '../documents/task-id';
 import type { AgentDef } from '../ipc/types';
 import type { PersistedTask, Project, Task } from './types';
 
@@ -30,6 +30,12 @@ export async function setMcpOrchestrationEnabled(enabled: boolean): Promise<void
   setStore('mcpOrchestrationEnabled', enabled);
 }
 
+/** Like project peer policies: the main process applies the change before the UI shows it. */
+export async function setAllowCrossProjectReads(enabled: boolean): Promise<void> {
+  await delegationRequest({ action: 'crossProjectReadSetting', enabled });
+  setStore('allowCrossProjectReads', enabled);
+}
+
 export function taskAuthorityInput(
   task: Task | PersistedTask,
   project: Project,
@@ -45,12 +51,15 @@ export function taskAuthorityInput(
     branchName: task.branchName,
     gitIsolation: task.gitIsolation,
     parentTaskId: task.coordinatedBy,
+    createdByTaskId: task.createdByTaskId,
+    handedToTaskId: task.handedToTaskId,
     coordinatorMode: task.coordinatorMode,
     autoMergeChildren: task.autoMergeChildren,
     autoSendChildUpdates: task.autoSendChildUpdates,
     externalWorktree: task.externalWorktree,
     integrationPolicy: task.integrationPolicy,
     delegationPaused: task.delegationPaused,
+    coordinatorMessagesHeld: task.coordinatorMessagesHeld,
     delegationParent: task.delegationParent,
     agentCommand: agent?.command ?? '',
     agentArgs: agent?.args ?? [],
@@ -94,6 +103,12 @@ export function applyDelegationChange(change: DelegationChanged): void {
     if (!store.tasks[change.taskId]) return;
     setDelegationStates(change.taskId, reconcile(change.state));
     setStore('tasks', change.taskId, 'delegationPaused', change.state.paused);
+    setStore(
+      'tasks',
+      change.taskId,
+      'coordinatorMessagesHeld',
+      change.state.coordinatorMessagesHeld === true,
+    );
     if (change.state.attempts.length > 0)
       setStore('tasks', change.taskId, 'delegationParent', true);
   } else {
@@ -106,12 +121,18 @@ export function applyDelegationChange(change: DelegationChanged): void {
         mcpConfigPath: undefined,
         mcpLaunchArgs: undefined,
         integrationPolicy: undefined,
-        delegationPaused: true,
+        delegationPaused: change.paused ?? true,
         mcpStartupStatus: undefined,
         mcpStartupError: undefined,
       });
     }
   }
+}
+
+/** Ends a child's link to its parent; both tasks keep their worktrees and keep running. */
+export async function detachFromParent(taskId: string): Promise<void> {
+  const change = await delegationRequest<DelegationChanged>({ action: 'detachChild', taskId });
+  applyDelegationChange(change);
 }
 
 async function loadDelegationState(taskId: string, isCurrent: () => boolean): Promise<void> {
@@ -179,6 +200,83 @@ export function startDelegationStateHydration(): () => void {
 
 const peerDeliveriesInFlight = new Set<string>();
 
+/**
+ * Why the renderer holds back a queued peer message, or null when main may try
+ * to deliver it. Shown on the queued message, so every hold needs a reason.
+ */
+export function peerDeliveryBlocker(
+  message: PeerMessage,
+  state: Pick<DelegationState, 'paused' | 'coordinatorMessagesHeld'>,
+  now = Date.now(),
+): string | null {
+  const { taskId, agentId, sessionInstanceId } = message.recipient;
+  const task = store.tasks[taskId];
+  const agent = store.agents[agentId];
+  // The task composer targets the first pane. An explicit handoff to a
+  // reviewer in another pane must not wait for that unrelated draft.
+  const checkComposerDraft = message.origin !== 'user' || task?.agentIds[0] === agentId;
+  if (
+    !task ||
+    !agent ||
+    agent.taskId !== taskId ||
+    !task.agentIds.includes(agentId) ||
+    agent.status === 'exited' ||
+    (agent.sessionInstanceId && agent.sessionInstanceId !== sessionInstanceId)
+  )
+    return 'Recipient session ended';
+  if (
+    task.closingStatus === 'closing' ||
+    task.closingStatus === 'removing' ||
+    isLandedTaskState(task.landingState)
+  )
+    return 'Task is closing';
+  if (task.delegationPaused || state.paused) return 'Delivery is paused';
+  if (coordinatorMessageHeld(message, state)) return 'Project chat messages are stopped';
+  if (task.controlledBy === 'human' && message.origin !== 'user')
+    return 'You are controlling this task';
+  return composerInputBlocker(task, checkComposerDraft, now);
+}
+
+/** Whether the user stopped the coordinator's messages to this message's recipient. */
+function coordinatorMessageHeld(
+  message: PeerMessage,
+  state: Pick<DelegationState, 'coordinatorMessagesHeld'>,
+): boolean {
+  return (
+    (store.tasks[message.recipient.taskId]?.coordinatorMessagesHeld === true ||
+      state.coordinatorMessagesHeld === true) &&
+    isKanbanAgentTaskId(message.sender.taskId)
+  );
+}
+
+/**
+ * Why automatic input to a task must wait for the user or another automatic
+ * message, or null. `checkComposerDraft` is set when the input goes to the
+ * task's first pane, which the task composer targets.
+ */
+export function composerInputBlocker(
+  task: Task,
+  checkComposerDraft: boolean,
+  now = Date.now(),
+): string | null {
+  if (task.initialPrompt) return 'Waiting for the task prompt to send first';
+  if (task.automationWriteInFlight) return 'Waiting for another automatic message';
+  if (checkComposerDraft && (task.promptDraftActive || task.promptDraft?.trim()))
+    return 'Your draft in the task prompt is unsent';
+  if (task.terminalInputPending) return 'Unsent input in the task terminal';
+  if ((task.userActivityHoldUntil ?? 0) > now) return 'Waiting for you to stop typing';
+  if (checkComposerDraft && task.prefillPrompt) return 'A prefilled prompt is unsent';
+  // Manual completion summaries can remain unread indefinitely. Only
+  // reserve input for an automatic notification or a user-edited one.
+  if (
+    checkComposerDraft &&
+    task.stagedNotification &&
+    ((task.autoSendChildUpdates ?? task.coordinatorMode) || task.stagedNotification.userEdited)
+  )
+    return 'A subtask notification is waiting to send';
+  return null;
+}
+
 /** Delivery runs independently of task panels, including for background children. */
 export function startPeerMessageDelivery(onDelivered: (message: PeerMessage) => void): () => void {
   let disposed = false;
@@ -191,39 +289,11 @@ export function startPeerMessageDelivery(onDelivered: (message: PeerMessage) => 
         if (message.state !== 'waiting') continue;
         const { taskId, agentId, sessionInstanceId } = message.recipient;
         if (recipients.has(agentId)) continue;
+        // A held coordinator message keeps its place without blocking other senders.
+        if (coordinatorMessageHeld(message, state)) continue;
         recipients.add(agentId);
-        const task = store.tasks[taskId];
         const agent = store.agents[agentId];
-        // The task composer targets the first pane. An explicit handoff to a
-        // reviewer in another pane must not wait for that unrelated draft.
-        const checkComposerDraft = message.origin !== 'user' || task?.agentIds[0] === agentId;
-        if (
-          peerDeliveriesInFlight.has(agentId) ||
-          !task ||
-          !agent ||
-          agent.taskId !== taskId ||
-          !task.agentIds.includes(agentId) ||
-          agent.status === 'exited' ||
-          (agent.sessionInstanceId && agent.sessionInstanceId !== sessionInstanceId) ||
-          task.closingStatus === 'closing' ||
-          task.closingStatus === 'removing' ||
-          isLandedTaskState(task.landingState) ||
-          task.delegationPaused ||
-          state.paused ||
-          (task.controlledBy === 'human' && message.origin !== 'user') ||
-          task.initialPrompt ||
-          task.automationWriteInFlight ||
-          (checkComposerDraft && (task.promptDraftActive || task.promptDraft?.trim())) ||
-          task.terminalInputPending ||
-          (task.userActivityHoldUntil ?? 0) > Date.now() ||
-          (checkComposerDraft && task.prefillPrompt) ||
-          // Manual completion summaries can remain unread indefinitely. Only
-          // reserve input for an automatic notification or a user-edited one.
-          (checkComposerDraft &&
-            task.stagedNotification &&
-            ((task.autoSendChildUpdates ?? task.coordinatorMode) ||
-              task.stagedNotification.userEdited))
-        )
+        if (peerDeliveriesInFlight.has(agentId) || !agent || peerDeliveryBlocker(message, state))
           continue;
         const generation = agent.generation;
         peerDeliveriesInFlight.add(agentId);

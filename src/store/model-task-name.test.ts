@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { mockStartRequest, mockUpdateTaskName } = vi.hoisted(() => ({
+const { mockStartRequest, mockUpdateTaskName, mockWarn } = vi.hoisted(() => ({
   mockStartRequest: vi.fn(),
   mockUpdateTaskName: vi.fn(),
+  mockWarn: vi.fn(),
 }));
 
-vi.mock('../lib/evidence-model-request', () => ({ startEvidenceModelRequest: mockStartRequest }));
+vi.mock('../lib/model-request', () => ({ startModelRequest: mockStartRequest }));
 vi.mock('./tasks', () => ({ updateTaskName: mockUpdateTaskName }));
+vi.mock('../lib/log', () => ({ warn: mockWarn }));
 
 import { setStore } from './core';
 import type { Task } from './types';
@@ -92,6 +94,17 @@ describe('nameTaskWithModel', () => {
     reply('  \n');
     await nameTaskWithModel('t1', 'prompt');
     expect(mockUpdateTaskName).not.toHaveBeenCalled();
+  });
+
+  it('logs a reply it cannot use as a title, so a skipped rename is visible', async () => {
+    reply('Name the next work: route pull requests by CI and review state');
+    await nameTaskWithModel('t1', 'what should we do next?');
+    expect(mockUpdateTaskName).not.toHaveBeenCalled();
+    expect(mockWarn).toHaveBeenCalledWith(
+      'tasks',
+      expect.stringContaining('no usable title'),
+      expect.objectContaining({ reply: expect.stringContaining('Name the next work') }),
+    );
   });
 
   it('keeps the heuristic name when the model fails', async () => {

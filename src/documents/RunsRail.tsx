@@ -3,6 +3,7 @@ import {
   activeDocumentPath,
   cancelDocumentRun,
   candidateLogKey,
+  displayedReviewRunId,
   documentStore,
   modelLabel,
   openDocumentCompare,
@@ -61,6 +62,7 @@ function CandidateRow(props: {
   const tail = () => lines().slice(-6);
   const verdict = () => candidateVerdict(props.run, props.candidate);
   const canReview = () =>
+    displayedReviewRunId() !== props.run.id &&
     (props.run.status === 'finished' || props.run.status === 'stale') &&
     props.candidate.status === 'done' &&
     !!props.candidate.commitSha;
@@ -180,7 +182,7 @@ export function RunsRail() {
                     Cancel
                   </button>
                 </Show>
-                <Show when={canCompare()}>
+                <Show when={canCompare() && displayedReviewRunId() !== run.id}>
                   <button
                     type="button"
                     class="docws-btn docws-btn-sm docws-btn-primary"
@@ -190,7 +192,12 @@ export function RunsRail() {
                     {proposals() > 1 ? `Compare ${proposals()}` : 'Review'}
                   </button>
                 </Show>
-                <Show when={run.status === 'finished' || run.status === 'stale'}>
+                <Show
+                  when={
+                    displayedReviewRunId() !== run.id &&
+                    (run.status === 'finished' || run.status === 'stale')
+                  }
+                >
                   <RejectRunButton run={run} label={proposals() > 0 ? 'Reject all' : 'Dismiss'} />
                 </Show>
               </div>

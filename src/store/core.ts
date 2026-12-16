@@ -1,8 +1,15 @@
 import { createStore } from 'solid-js/store';
 import { DEFAULT_TERMINAL_FONT } from '../lib/fonts';
+import { defaultCards, linksCard } from '../lib/app-facts';
 import { getLocalDateKey } from '../lib/date';
 import { defaultPresetForTone } from '../lib/look';
-import { DEFAULT_TASK_NAME_MODEL } from '../../electron/shared/task-name-model';
+import {
+  DEFAULT_BRIEF_MODEL,
+  DEFAULT_TASK_NAME_MODEL,
+} from '../../electron/shared/task-name-model';
+import { DEFAULT_REVIEW_MODEL } from '../lib/task-review';
+import { DEFAULT_INDEPENDENT_TASKS_PER_CREATOR } from '../lib/coordinator-limits';
+import { SP_FOCUS_SETTLE_MS } from '../../electron/shared/super-productivity';
 import type { AppStore, UsageState } from './types';
 
 const EMPTY_USAGE: UsageState = {
@@ -17,6 +24,7 @@ const EMPTY_USAGE: UsageState = {
 export const [store, setStore] = createStore<AppStore>({
   projects: [],
   lastProjectId: null,
+  lastTeleportProjectId: null,
   lastAgentId: null,
   taskOrder: [],
   collapsedTaskOrder: [],
@@ -40,11 +48,15 @@ export const [store, setStore] = createStore<AppStore>({
   sidebarFocusedProjectId: null,
   sidebarFocusedTaskId: null,
   placeholderFocused: false,
+  boardFocused: false,
   placeholderFocusedButton: 'add-task',
   showHelpDialog: false,
   showSettingsDialog: false,
+  settingsTabRequest: null,
   pendingAction: null,
   notification: null,
+  notificationBusy: false,
+  notificationTone: null,
   completedTaskDate: getLocalDateKey(),
   completedTaskCount: 0,
   countedMergedPrs: [],
@@ -59,14 +71,23 @@ export const [store, setStore] = createStore<AppStore>({
   darkThemePreset: defaultPresetForTone('dark'),
   darkThemeCustomId: null,
   showPromptInput: true,
+  shellLayoutOverride: null,
   fontSmoothing: true,
   windowState: null,
   autoTrustFolders: false,
   showPlans: true,
+  kanbanHideDetails: false,
+  docTourCards: false,
+  agentTourFocus: false,
   modelTaskNames: false,
+  autoBabysit: false,
   taskNameModel: DEFAULT_TASK_NAME_MODEL,
-  taskBriefs: false,
-  confidencePrompt: '',
+  briefModel: DEFAULT_BRIEF_MODEL,
+  showCards: true,
+  // A new install starts with the free cards on; restore adds them switched off for existing ones.
+  cardDefinitions: [...defaultCards(true), linksCard()],
+  cardsOfferPending: false,
+  reviewGuidance: '',
   showSidebarTips: true,
   showSidebarProgress: true,
   sidebarNeedsInputFirst: true,
@@ -78,8 +99,10 @@ export const [store, setStore] = createStore<AppStore>({
   dockerImage: 'parallel-code-agent:latest',
   dockerAvailable: false,
   shareDockerAgentAuth: false,
+  consultEnabled: false,
   askCodeProvider: 'claude',
   askCodeModel: 'sonnet',
+  askCodeEffort: {},
   newTaskDropUrl: null,
   newTaskPrefillPrompt: null,
   missingProjectIds: {},
@@ -94,23 +117,49 @@ export const [store, setStore] = createStore<AppStore>({
   },
   autoStartRemoteAccess: false,
   githubIssuesProjectId: null,
-  showArena: false,
+  libraryProjectId: null,
+  githubIssuesLabel: null,
+  kanbanProjectId: null,
+  showVisualizations: false,
+  vizSidePanel: false,
+  visualizations: [],
+  activeVisualizationId: null,
+  thinkingSpace: null,
   keybindingPreset: 'default',
   keybindingOverridesByPreset: {},
   keybindingMigrationDismissed: false,
+  featureHintsEnabled: true,
+  seenFeatureHints: [],
+  superProductivityGroupTasks: false,
+  superProductivityMinFocusMs: SP_FOCUS_SETTLE_MS,
+  taskIdeas: [],
+  lastIdeaProjectId: null,
   focusMode: false,
+  boardView: false,
+  boardPeek: false,
+  boardSidePanelLeft: false,
   taskSplitMode: {},
+  taskShellAutoLayout: {},
   verboseLogging: false,
   mcpOrchestrationEnabled: true,
+  allowCrossProjectReads: false,
   documentWorkspacesEnabled: false,
+  voiceToursEnabled: false,
+  voiceSpeed: 1,
   documentFullWidth: false,
   activeDocumentProjectId: null,
   coordinatorNotificationDelayMs: 60_000,
+  maxIndependentTasksPerCreator: DEFAULT_INDEPENDENT_TASKS_PER_CREATOR,
   coordinatorControlHintDismissed: false,
   preferUiMode: false,
+  disableClaudeUiMode: false,
+  showChatToolCalls: false,
   defaultSkipPermissions: false,
   defaultPropagateSkipPermissions: false,
   canvasOwnershipBadges: true,
+  finishReview: true,
+  resumeAgentsOnLaunch: true,
+  reviewModel: DEFAULT_REVIEW_MODEL,
   customThemes: {},
   activeCustomThemeId: null,
   mcpStatus: { running: false, port: null, coordinatorTaskId: null, mcpConfigPath: null },
@@ -119,7 +168,12 @@ export const [store, setStore] = createStore<AppStore>({
 
 type CleanupPanelStore = Pick<
   AppStore,
-  'focusedPanel' | 'panelUserSize' | 'taskOrder' | 'collapsedTaskOrder' | 'taskSplitMode'
+  | 'focusedPanel'
+  | 'panelUserSize'
+  | 'taskOrder'
+  | 'collapsedTaskOrder'
+  | 'taskSplitMode'
+  | 'taskShellAutoLayout'
 >;
 
 /** Remove panelUserSize, focusedPanel, and taskOrder entries for a given ID.
@@ -134,6 +188,7 @@ export function cleanupPanelEntries(s: CleanupPanelStore, id: string): number {
   const idx = s.taskOrder.indexOf(id);
   delete s.focusedPanel[id];
   delete s.taskSplitMode[id];
+  delete s.taskShellAutoLayout[id];
   const prefixes = [id, `task:${id}`, `tiling:${id}`];
   for (const key of Object.keys(s.panelUserSize)) {
     if (prefixes.some((p) => key === p || key.startsWith(`${p}:`))) {

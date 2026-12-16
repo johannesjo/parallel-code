@@ -38,10 +38,13 @@ vi.mock('../lib/shell', () => ({ openInEditor: vi.fn(), revealItemInDir: vi.fn()
 
 const disposers: Array<() => void> = [];
 
+// A cold transform of these lazy modules exceeds the default 10s hook timeout
+// when the whole client suite runs in parallel (pre-push hook).
+const COLD_TRANSFORM_TIMEOUT_MS = 60_000;
 // TilingLayout lazy-loads the document panel; transform it before the tests poll for it.
 beforeAll(async () => {
   await import('./DocumentWorkspacePanel');
-});
+}, COLD_TRANSFORM_TIMEOUT_MS);
 
 afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();
@@ -79,6 +82,8 @@ const project: Project = {
   kind: 'document',
   documentPath: 'notes.md',
   documentTerminalAgentId: 'codex',
+  // The agent starts once its panel is open.
+  documentPanelCollapsed: false,
 };
 
 /** Mount through the real tiling layout to exercise workspace lifetime. */
@@ -93,7 +98,7 @@ async function open(): Promise<HTMLElement> {
 }
 
 describe('document panel lifetime', () => {
-  it('restores document prompt focus when selected by its number shortcut', async () => {
+  it('restores document prompt focus when its panel is open and selected by number', async () => {
     const host = await open();
     setStore('tasks', 'code', {
       id: 'code',

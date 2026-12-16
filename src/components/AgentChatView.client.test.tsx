@@ -1,8 +1,12 @@
 import { render } from 'solid-js/web';
+import type { ChatStateMessage } from '../../electron/shared/chat-patch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentChatView } from './AgentChatView';
 import type { ChatProps } from './chat/ChatView';
+import { composerMemoryFor } from './chat/composer-memory';
+import { FILE_LINK_PREFIX } from './chat/chat-markdown';
 import { store, setStore } from '../store/core';
+import { printedPrLink } from '../store/printed-pr-links';
 import { IPC } from '../../electron/ipc/channels';
 import type { AgentChatState } from '../../electron/shared/agent-chat-types';
 import type { Task } from '../store/types';
@@ -15,10 +19,12 @@ const mocks = vi.hoisted(() => ({
   openFileInEditor: vi.fn(async () => {}),
   revealItemInDir: vi.fn(async () => {}),
   openCanvasDocument: vi.fn(),
+  editAsDocument: vi.fn(),
+  rememberFromPrompt: vi.fn(async () => undefined),
   setTaskFocusedPanel: vi.fn(),
   registerFocusFn: vi.fn<(key: string, fn: () => void) => void>(),
   channel: undefined as
-    | { onmessage: ((state: AgentChatState) => void) | null; dispose: () => void }
+    | { onmessage: ((state: ChatStateMessage) => void) | null; dispose: () => void }
     | undefined,
 }));
 vi.mock('../lib/ipc', () => ({
@@ -33,17 +39,24 @@ vi.mock('../lib/ipc', () => ({
   },
 }));
 vi.mock('../store/persistence', () => ({ saveState: mocks.saveState }));
+vi.mock('../store/memory', () => ({ rememberFromPrompt: mocks.rememberFromPrompt }));
 vi.mock('../lib/shell', () => ({
   openFileInEditor: mocks.openFileInEditor,
   revealItemInDir: mocks.revealItemInDir,
 }));
 vi.mock('../store/canvas', () => ({ openCanvasDocument: mocks.openCanvasDocument }));
+vi.mock('../documents/store', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../documents/store')>()),
+  editAsDocument: mocks.editAsDocument,
+}));
 vi.mock('../store/tasks', () => ({
   sendPrompt: mocks.sendPrompt,
   clearPrefillPrompt: (taskId: string) => setStore('tasks', taskId, 'prefillPrompt', undefined),
   clearInitialPrompt: (taskId: string) => setStore('tasks', taskId, 'initialPrompt', undefined),
   setTaskPromptDraft: (taskId: string, value: string) =>
     setStore('tasks', taskId, 'promptDraft', value),
+  setTaskPromptDraftActive: (taskId: string, active: boolean) =>
+    setStore('tasks', taskId, 'promptDraftActive', active),
 }));
 vi.mock('../store/focus', () => ({ registerAction: vi.fn(), unregisterAction: vi.fn() }));
 vi.mock('../store/focused-panel', () => ({
@@ -66,7 +79,7 @@ vi.mock('./chat/ChatView', async () => {
       button.textContent = 'Decline';
       button.onclick = () => {
         const request = props.state.requests[0];
-        if (request) void props.onRespond(request, 'decline', {});
+        if (request) void props.onRespond(request, { decision: 'decline', note: 'Use pnpm' });
       };
       createEffect(() => {
         text.textContent =
@@ -82,6 +95,26 @@ vi.mock('./chat/ChatView', async () => {
 let dispose: (() => void) | undefined;
 let container: HTMLDivElement;
 const task = () => store.tasks['task-1'];
+/** The image viewer's marked-up canvas of a file, present while it loads too. */
+const imageCanvas = (name: string) =>
+  document.querySelector(`canvas[aria-label="${name}, marked up"]`);
+/** happy-dom loads no images; this one loads at once and records what it was given. */
+function loadImagesAtOnce(): { lastSrc: () => string } {
+  let lastSrc = '';
+  vi.stubGlobal(
+    'Image',
+    class {
+      naturalWidth = 200;
+      naturalHeight = 100;
+      onload: (() => void) | null = null;
+      set src(url: string) {
+        lastSrc = url;
+        queueMicrotask(() => this.onload?.());
+      }
+    },
+  );
+  return { lastSrc: () => lastSrc };
+}
 const state = (overrides: Partial<AgentChatState> = {}): AgentChatState => ({
   status: 'ready',
   threadId: 'thread-1',
@@ -98,6 +131,7 @@ async function tick(): Promise<ChatProps> {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  setStore('editorCommand', '');
   mocks.sendPrompt.mockReset();
   mocks.sendPrompt.mockResolvedValue(undefined);
   mocks.chatProps = undefined;
@@ -140,9 +174,47 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   container.remove();
+  vi.unstubAllGlobals();
 });
 
 describe('Codex chat view', () => {
+  it('passes a PR reported by Codex to the task’s PR checker once', () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const url = 'https://github.com/acme/app/pull/42';
+    const next = { ...state(), printedPrUrl: url };
+    mocks.channel?.onmessage?.(next);
+    const link = printedPrLink();
+    expect(link).toEqual({ taskId: 'task-1', url });
+    mocks.channel?.onmessage?.(next);
+    expect(printedPrLink()).toBe(link);
+  });
+
+  it('invites Project chat to plan the project and other tasks to change code', async () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    expect((await tick()).empty).toBeUndefined();
+    dispose();
+    mocks.chatProps = undefined;
+
+    const projectChat = { ...task(), id: 'kanban-agent-proj' };
+    dispose = render(
+      () => <AgentChatView task={projectChat} agentId="agent-1" active />,
+      container,
+    );
+    expect((await tick()).empty?.title).toBe('What should this project do next?');
+  });
+
+  it('routes a Codex shell command to the desktop shell action', async () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    await chat.onShell?.('pwd');
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.AgentChat, {
+      action: 'shell',
+      agentId: 'agent-1',
+      command: 'pwd',
+    });
+    expect(mocks.sendPrompt).not.toHaveBeenCalled();
+  });
+
   it('sends a queued first prompt once the chat has started', async () => {
     let finishStart = () => {};
     mocks.invoke.mockImplementation((channel, args) =>
@@ -152,7 +224,9 @@ describe('Codex chat view', () => {
     );
     setStore('tasks', 'task-1', 'initialPrompt', 'Fix the tests');
     setStore('tasks', 'task-1', 'promptDraft', 'Fix the tests');
+    let accept = () => {};
     mocks.sendPrompt.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (accept = resolve));
       setStore('tasks', 'task-1', 'initialPrompt', undefined);
     });
 
@@ -172,11 +246,20 @@ describe('Codex chat view', () => {
         'Fix the tests',
       ),
     );
-    mocks.channel?.onmessage?.(state());
+    mocks.channel?.onmessage?.(state({ status: 'working' }));
+    expect(mocks.chatProps?.disabled).toBe(false);
+    expect(task().promptDraft).toBe('');
+    dispose();
+    mocks.invoke.mockResolvedValue(undefined);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await vi.waitFor(() => expect(mocks.chatProps?.disabled).toBe(false));
+    expect(mocks.sendPrompt).toHaveBeenCalledTimes(1);
+    mocks.chatProps?.onDraft('My follow-up');
+    accept();
+    await vi.waitFor(() => expect(task().initialPrompt).toBeUndefined());
     mocks.channel?.onmessage?.(state());
     expect(mocks.sendPrompt).toHaveBeenCalledTimes(1);
-    expect(task().initialPrompt).toBeUndefined();
-    expect(task().promptDraft).toBe('');
+    expect(task().promptDraft).toBe('My follow-up');
   });
 
   it('keeps a failed first prompt available for a manual retry', async () => {
@@ -208,25 +291,203 @@ describe('Codex chat view', () => {
     expect(task().initialPrompt).toBeUndefined();
   });
 
-  it('opens the actual file for links containing line and column suffixes', async () => {
+  it('offers the published tour only while one is held', async () => {
+    const onOpenTour = vi.fn();
+    dispose = render(
+      () => <AgentChatView task={task()} agentId="agent-1" active onOpenTour={onOpenTour} />,
+      container,
+    );
+    const props = await tick();
+    expect(props.onOpenTour).toBeUndefined();
+    setStore('tasks', 'task-1', 'agentTour', {
+      revision: 1,
+      payload: { subject: 'Auth', gist: {}, cards: [] },
+    });
+    props.onOpenTour?.();
+    expect(onOpenTour).toHaveBeenCalledOnce();
+  });
+
+  it('opens source citations at the cited line in the configured editor', async () => {
+    setStore('editorCommand', 'code');
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
     const chat = await tick();
     chat.onOpenFile?.('/worktree/src/app.ts:12:3');
     chat.onOpenFile?.('src/app.ts:12');
+    chat.onOpenFile?.('src/app.ts');
     chat.onOpenFile?.('README.md:12');
     chat.onOpenFile?.('./README.md:12');
     chat.onOpenFile?.('/worktree/docs/design.md:10:2');
     chat.onOpenFile?.('/home/me/Downloads/report.csv:4');
     expect(mocks.revealItemInDir.mock.calls).toEqual([['/home/me/Downloads/report.csv']]);
     expect(mocks.openFileInEditor.mock.calls).toEqual([
-      ['/worktree', 'src/app.ts'],
-      ['/worktree', 'src/app.ts'],
+      ['/worktree', 'src/app.ts', { line: 12, editorCommand: 'code' }],
+      ['/worktree', 'src/app.ts', { line: 12, editorCommand: 'code' }],
+      ['/worktree', 'src/app.ts', { line: undefined, editorCommand: 'code' }],
     ]);
     expect(mocks.openCanvasDocument.mock.calls).toEqual([
       ['task-1', 'README.md'],
       ['task-1', 'README.md'],
       ['task-1', 'docs/design.md'],
     ]);
+  });
+
+  it('opens Markdown and HTML links in the document viewer when document workspaces are on', async () => {
+    setStore('documentWorkspacesEnabled', true);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    chat.onOpenFile?.('README.md:12');
+    chat.onOpenFile?.('docs/page.html');
+    chat.onOpenFile?.('/home/me/notes.md');
+    setStore('documentWorkspacesEnabled', false);
+    expect(mocks.editAsDocument.mock.calls).toEqual([
+      ['/worktree/README.md'],
+      ['/worktree/docs/page.html'],
+      ['/home/me/notes.md'],
+    ]);
+    expect(mocks.openCanvasDocument).not.toHaveBeenCalled();
+    expect(mocks.openFileInEditor).not.toHaveBeenCalled();
+  });
+
+  it('shows cited images in the in-app viewer, inside the worktree or not', async () => {
+    setStore('editorCommand', 'code');
+    mocks.invoke.mockImplementation(async (channel) =>
+      channel === IPC.ReadImageFile ? 'data:image/png;base64,AQID' : undefined,
+    );
+    const images = loadImagesAtOnce();
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    await chat.onOpenFile?.('/home/me/Downloads/mock.PNG');
+    await chat.onOpenFile?.('docs/shot.png:3');
+    await chat.onOpenFile?.('~/Pictures/plan.svg');
+    const reads = mocks.invoke.mock.calls.filter(([channel]) => channel === IPC.ReadImageFile);
+    expect(reads.map(([, args]) => args)).toEqual([
+      { filePath: '/home/me/Downloads/mock.PNG' },
+      { filePath: '/worktree/docs/shot.png' },
+      { filePath: '~/Pictures/plan.svg' },
+    ]);
+    expect(mocks.revealItemInDir).not.toHaveBeenCalled();
+    expect(mocks.openFileInEditor).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(imageCanvas('plan.svg')).not.toBeNull());
+    expect(images.lastSrc()).toBe('data:image/png;base64,AQID');
+  });
+
+  it('returns a cited image to this chat’s existing draft', async () => {
+    mocks.invoke.mockImplementation(async (channel) =>
+      channel === IPC.ReadImageFile ? 'data:image/png;base64,AQID' : undefined,
+    );
+    loadImagesAtOnce();
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    chat.onOpenFile?.('docs/shot.png');
+    const add = () =>
+      Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find(
+        (button) => button.textContent === 'Add to chat',
+      );
+    // Add stays disabled until the image has loaded.
+    await vi.waitFor(() => expect(add()?.disabled).toBe(false));
+    add()?.click();
+
+    await vi.waitFor(() => expect(add()).toBeUndefined());
+    expect(composerMemoryFor(chat.memoryScope, chat.agentName, 'thread-1').images()).toEqual([
+      { name: 'shot.png', mediaType: 'image/png', data: 'AQID' },
+    ]);
+    expect(chat.draft).toBe('Fix tests');
+    expect(mocks.sendPrompt).not.toHaveBeenCalled();
+  });
+
+  it('joins a relative image citation onto a Windows worktree for the viewer', async () => {
+    setStore('tasks', 'task-1', 'worktreePath', 'C:\\Repo\\');
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    await chat.onOpenFile?.('docs/shot.png');
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.ReadImageFile, {
+      filePath: 'C:\\Repo/docs/shot.png',
+    });
+  });
+
+  it('keeps Windows image citations in transcript order across folders', async () => {
+    setStore('tasks', 'task-1', 'worktreePath', 'C:\\Repo\\Worktree');
+    mocks.invoke.mockImplementation(async (channel) =>
+      channel === IPC.ReadImageFile ? 'data:image/png;base64,AQID' : undefined,
+    );
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    const before = 'C:\\Repo\\Worktree\\screens\\before.png';
+    const after = 'C:\\Downloads\\after.png';
+    const transcript = document.createElement('div');
+    transcript.className = 'chat-scroll';
+    for (const file of [before, after]) {
+      const link = document.createElement('a');
+      link.setAttribute('href', FILE_LINK_PREFIX + encodeURIComponent(file));
+      transcript.append(link);
+    }
+    container.querySelector('.mock-chat')?.append(transcript);
+    await chat.onOpenFile?.(before);
+    document.querySelector<HTMLButtonElement>('[title="Next image (→)"]')?.click();
+    await vi.waitFor(() => expect(imageCanvas('after.png')).not.toBeNull());
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.ReadImageFile, { filePath: after });
+    expect(mocks.invoke).not.toHaveBeenCalledWith(IPC.ListSiblingImages, expect.anything());
+  });
+
+  it('opens a changed source file at its cited line in the diff without a configured editor', async () => {
+    const review = vi.fn();
+    mocks.invoke.mockImplementation(async (channel) =>
+      channel === IPC.GetChangedFiles ? [{ path: 'src/app.ts', status: 'M' }] : undefined,
+    );
+    dispose = render(
+      () => <AgentChatView task={task()} agentId="agent-1" active onReview={review} />,
+      container,
+    );
+    const chat = await tick();
+    await chat.onOpenFile?.('/worktree/src/app.ts:8:2');
+    expect(review).toHaveBeenCalledWith('src/app.ts', 8);
+    expect(mocks.openFileInEditor).not.toHaveBeenCalled();
+    await chat.onOpenFile?.('src/other.ts:5');
+    expect(mocks.openFileInEditor).toHaveBeenCalledWith('/worktree', 'src/other.ts', {
+      line: 5,
+      editorCommand: '',
+    });
+  });
+
+  it('opens a case-mismatched Windows citation with Git’s spelling and prefers an exact match', async () => {
+    setStore('tasks', 'task-1', 'worktreePath', 'C:\\Repo');
+    const review = vi.fn();
+    mocks.invoke.mockImplementation(async (channel) =>
+      channel === IPC.GetChangedFiles
+        ? [
+            { path: 'src/App.ts', status: 'M' },
+            { path: 'src/other.ts', status: 'M' },
+            { path: 'src/Other.ts', status: 'M' },
+          ]
+        : undefined,
+    );
+    dispose = render(
+      () => <AgentChatView task={task()} agentId="agent-1" active onReview={review} />,
+      container,
+    );
+    const chat = await tick();
+    await chat.onOpenFile?.('c:/repo/SRC/app.ts:12');
+    await chat.onOpenFile?.('src/Other.ts:21');
+    expect(review.mock.calls).toEqual([
+      ['src/App.ts', 12],
+      ['src/Other.ts', 21],
+    ]);
+  });
+
+  it('routes Windows drive paths against the worktree using either separator', async () => {
+    setStore('editorCommand', 'code');
+    setStore('tasks', 'task-1', 'worktreePath', 'C:\\Repo');
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    const chat = await tick();
+    chat.onOpenFile?.('c:/Repo/src/App.ts:12');
+    chat.onOpenFile?.('C:\\Repo\\src\\App.ts:12:3');
+    chat.onOpenFile?.('C:\\Repo2\\outside.md:9');
+    expect(mocks.openFileInEditor.mock.calls).toEqual([
+      ['C:\\Repo', 'src/App.ts', { line: 12, editorCommand: 'code' }],
+      ['C:\\Repo', 'src/App.ts', { line: 12, editorCommand: 'code' }],
+    ]);
+    expect(mocks.revealItemInDir).toHaveBeenCalledWith('C:/Repo2/outside.md');
+    expect(mocks.openCanvasDocument).not.toHaveBeenCalled();
   });
 
   it('focuses a linked document after the enclosing pane handles the click', async () => {
@@ -294,6 +555,23 @@ describe('Codex chat view', () => {
     await vi.waitFor(() => expect(mocks.chatProps?.disabled).toBe(false));
   });
 
+  it('applies a streamed patch to the conversation it already shows', async () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    const question = { id: 'u', kind: 'user' as const, text: 'Why?' };
+    mocks.channel?.onmessage?.(state({ status: 'working', items: [question] }));
+    mocks.channel?.onmessage?.({
+      patch: true,
+      state: { status: 'working', threadId: 'thread-1', requests: [] },
+      items: [{ id: 'a', kind: 'assistant', text: 'Because' }],
+      itemIds: ['u', 'a'],
+    });
+    expect(mocks.chatProps?.state.items).toEqual([
+      question,
+      { id: 'a', kind: 'assistant', text: 'Because' },
+    ]);
+  });
+
   it('displays the effective permission mode even when the saved preference differs', async () => {
     setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
     setStore('tasks', 'task-1', 'chatPermissionMode', 'plan');
@@ -326,6 +604,106 @@ describe('Codex chat view', () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith(IPC.KillAgent, expect.anything());
   });
 
+  it('resumes a Claude chat on the same session with flags picked from its context menu', async () => {
+    setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
+    setStore('agents', 'agent-1', 'def', 'command', 'claude');
+    setStore('tasks', 'task-1', 'claudeChatSessionId', 'claude-saved');
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    await vi.waitFor(() => expect(mocks.chatProps?.disabled).toBe(false));
+    container
+      .querySelector('.mock-chat')
+      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 5, clientY: 5 }));
+    const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      (button) => button.textContent === 'Resume with flags…',
+    );
+    item?.click();
+    const field = await vi.waitFor(() => {
+      const input = document.querySelector<HTMLInputElement>('input[aria-label="Extra flags"]');
+      expect(input).not.toBeNull();
+      return input as HTMLInputElement;
+    });
+    field.value = '--chrome';
+    field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await vi.waitFor(() =>
+      expect(mocks.invoke).toHaveBeenLastCalledWith(
+        IPC.AgentChat,
+        expect.objectContaining({
+          action: 'start',
+          // The session the chat is running, which the fixture's live state names.
+          threadId: 'thread-1',
+          extraArgs: ['--chrome'],
+        }),
+      ),
+    );
+    expect(mocks.invoke).toHaveBeenCalledWith(IPC.AgentChat, {
+      action: 'stop',
+      agentId: 'agent-1',
+    });
+    expect(store.agents['agent-1'].def.extra_args).toEqual(['--chrome']);
+  });
+
+  it('offers a file link’s open, reveal and copy actions on right-click, as the terminal does', async () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    const link = document.createElement('a');
+    link.href = `#parallel-code-file=${encodeURIComponent('/home/me/tmp/work-recap.html')}`;
+    container.querySelector('.mock-chat')?.append(link);
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    link.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    const labels = [...document.querySelectorAll('[role="menuitem"]')].map(
+      (item) => item.textContent,
+    );
+    expect(labels).toEqual(['View page', 'Open in browser', 'Show in folder', 'Copy path']);
+    [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find((item) => item.textContent === 'Show in folder')
+      ?.click();
+    expect(mocks.revealItemInDir).toHaveBeenCalledWith('/home/me/tmp/work-recap.html');
+  });
+
+  it('offers a changed file’s diff and the side panel, as the terminal does', async () => {
+    const open = vi.fn();
+    const onOpenInSidePanel = vi.fn();
+    dispose = render(
+      () => (
+        <AgentChatView
+          task={task()}
+          agentId="agent-1"
+          active
+          changes={{ has: (path) => path === 'docs/plan.md', open }}
+          onOpenInSidePanel={onOpenInSidePanel}
+        />
+      ),
+      container,
+    );
+    await tick();
+    const link = document.createElement('a');
+    link.href = `#parallel-code-file=${encodeURIComponent(`${task().worktreePath}/docs/plan.md`)}`;
+    container.querySelector('.mock-chat')?.append(link);
+    link.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const item = (label: string) =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+        (button) => button.textContent === label,
+      );
+    expect(document.querySelector('[role="menuitem"]')?.textContent).toBe('Open in changes');
+    item('Open in side panel')?.click();
+    expect(onOpenInSidePanel).toHaveBeenCalledWith('docs/plan.md');
+    link.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    item('Open in changes')?.click();
+    expect(open).toHaveBeenCalledWith('docs/plan.md');
+  });
+
+  it('leaves text fields and Codex chats without a selection to their own right-click', async () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true });
+    container.querySelector('.mock-chat')?.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
   it('uses Claude labels and its own session id without replacing the Codex conversation', async () => {
     setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
     setStore('agents', 'agent-1', 'def', 'command', 'claude');
@@ -345,6 +723,66 @@ describe('Codex chat view', () => {
     );
     expect(task().claudeChatSessionId).toBe('claude-new');
     expect(task().codexChatThreadId).toBe('saved-thread');
+  });
+
+  it('starts Project chat on its front desk model and with consult; other chats on their own args', async () => {
+    setStore('agents', 'agent-1', 'def', 'id', 'claude-code');
+    setStore('agents', 'agent-1', 'def', 'command', 'claude');
+    setStore('agents', 'agent-1', 'def', 'args', ['--model', 'opus', '--effort', 'xhigh']);
+    setStore('tasks', 'kanban-agent-p1', { ...task(), id: 'kanban-agent-p1', projectId: 'p1' });
+    const start = () =>
+      mocks.invoke.mock.calls.find(
+        (call) => call[0] === IPC.AgentChat && (call[1] as { action: string }).action === 'start',
+      )?.[1];
+    dispose = render(
+      () => <AgentChatView task={store.tasks['kanban-agent-p1']} agentId="agent-1" active />,
+      container,
+    );
+    await tick();
+    expect(start()).toMatchObject({ model: 'sonnet', effort: 'low', consultTools: true });
+    dispose();
+    mocks.invoke.mockClear();
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    expect(start()).toMatchObject({ model: 'opus', effort: 'xhigh', consultTools: false });
+  });
+
+  it('starts a Codex chat, new or resumed, on the model and level chosen for the task', async () => {
+    // The New Task picker writes its choice into the agent's args (see reviewerWithModel).
+    setStore('agents', 'agent-1', 'def', 'args', [
+      '--model',
+      'gpt-5.5',
+      '-c',
+      'model_reasoning_effort="low"',
+    ]);
+    const start = () =>
+      mocks.invoke.mock.calls.find(
+        (call) => call[0] === IPC.AgentChat && (call[1] as { action: string }).action === 'start',
+      )?.[1];
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    expect(start()).toMatchObject({ threadId: 'saved-thread', model: 'gpt-5.5', effort: 'low' });
+    dispose();
+    mocks.invoke.mockClear();
+    setStore('tasks', 'task-1', 'codexChatThreadId', undefined);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    expect(start()).toMatchObject({ threadId: undefined, model: 'gpt-5.5', effort: 'low' });
+  });
+
+  it('starts on the CLI default when the agent args hold a model or level the chat cannot take', async () => {
+    setStore('agents', 'agent-1', 'def', 'args', [
+      '--model',
+      'openai/gpt-5',
+      '-c',
+      'model_reasoning_effort="ludicrous"',
+    ]);
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      IPC.AgentChat,
+      expect.objectContaining({ action: 'start', model: undefined, effort: undefined }),
+    );
   });
 
   it('remembers a Claude conversation that so far holds only ! commands', async () => {
@@ -462,7 +900,12 @@ describe('Codex chat view', () => {
     await tick();
     expect(mocks.invoke).toHaveBeenCalledWith(
       IPC.AgentChat,
-      expect.objectContaining({ action: 'respond', requestId: 4, decision: 'decline' }),
+      expect.objectContaining({
+        action: 'respond',
+        requestId: 4,
+        decision: 'decline',
+        note: 'Use pnpm',
+      }),
     );
   });
 
@@ -488,19 +931,44 @@ describe('Codex chat view', () => {
     expect(mocks.chatProps?.active).toBe(false);
   });
 
-  it('keeps drafts on failure and clears only the accepted unchanged draft', async () => {
+  it('takes appended text into the draft without leaving it marked as being typed', async () => {
+    // Only the terminal prompt clears this flag; left set, it would hold back
+    // staged notifications and show the task as waiting on a draft forever.
+    setStore('tasks', 'task-1', { prefillPrompt: 'Terminal output', promptDraftActive: true });
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+
+    expect(task().promptDraft).toBe('Terminal output');
+    expect(task().promptDraftActive).toBe(false);
+  });
+
+  it('leaves the next draft intact when a send receipt arrives, even with identical text', async () => {
     dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
     await tick();
     const images = [{ name: 'shot.png', mediaType: 'image/png' as const, data: 'AAAA' }];
     mocks.sendPrompt.mockRejectedValueOnce(new Error('Disconnected'));
     await expect(mocks.chatProps?.onSend('Fix tests', images)).rejects.toThrow('Disconnected');
     expect(task().promptDraft).toBe('Fix tests');
-    await mocks.chatProps?.onSend('Fix tests', images);
+    mocks.chatProps?.onDraft('');
+    const receipt = mocks.chatProps?.onSend('Fix tests', images);
+    mocks.chatProps?.onDraft('Fix tests');
+    await receipt;
     expect(mocks.sendPrompt).toHaveBeenCalledWith('task-1', 'agent-1', 'Fix tests', { images });
-    expect(task().promptDraft).toBe('');
+    expect(task().promptDraft).toBe('Fix tests');
     setStore('tasks', 'task-1', 'promptDraft', 'Newer typing');
     await mocks.chatProps?.onSend('Older message', []);
     expect(task().promptDraft).toBe('Newer typing');
+  });
+
+  it('hands a message the user sent from the composer to the memory, once it is sent', async () => {
+    dispose = render(() => <AgentChatView task={task()} agentId="agent-1" active />, container);
+    await tick();
+    mocks.rememberFromPrompt.mockClear();
+    mocks.sendPrompt.mockRejectedValueOnce(new Error('Disconnected'));
+    await expect(mocks.chatProps?.onSend('remember that we use pnpm', [])).rejects.toThrow();
+    expect(mocks.rememberFromPrompt).not.toHaveBeenCalled();
+    await mocks.chatProps?.onSend('remember that we use pnpm', []);
+    expect(mocks.rememberFromPrompt).toHaveBeenCalledWith('task-1', 'remember that we use pnpm');
   });
 
   it('routes model choices and catalog refreshes to the same conversation', async () => {
@@ -603,7 +1071,11 @@ describe('Codex chat view', () => {
     const chat = await tick();
     expect(chat.hideToolbar).toBe(true);
     const focusComposer = vi.fn();
-    chat.onActions({ focus: focusComposer, focusRequest: () => false, send: async () => {} });
+    chat.onActions({
+      focus: focusComposer,
+      focusRequest: () => false,
+      send: async () => {},
+    });
     mocks.channel?.onmessage?.(state({ items: [{ id: 'a', kind: 'assistant', text: 'Copy me' }] }));
     // A click anywhere in the pane re-focuses it, which must not move a focused control
     container.querySelector<HTMLButtonElement>('.mock-chat button')?.focus();
@@ -632,7 +1104,11 @@ describe('Codex chat view', () => {
     const chat = await tick();
     const focusComposer = vi.fn();
     const focusRequest = vi.fn(() => true);
-    chat.onActions({ focus: focusComposer, focusRequest, send: async () => {} });
+    chat.onActions({
+      focus: focusComposer,
+      focusRequest,
+      send: async () => {},
+    });
     mocks.channel?.onmessage?.(state({ items: [{ id: 'a', kind: 'assistant', text: 'Copy me' }] }));
     const text = container.querySelector('.mock-chat p');
     if (!text) throw new Error('Missing transcript');
@@ -651,7 +1127,11 @@ describe('Codex chat view', () => {
     const chat = await tick();
     const focusComposer = vi.fn();
     const focusRequest = vi.fn(() => true);
-    chat.onActions({ focus: focusComposer, focusRequest, send: async () => {} });
+    chat.onActions({
+      focus: focusComposer,
+      focusRequest,
+      send: async () => {},
+    });
     const focusPrompt = mocks.registerFocusFn.mock.calls.find(
       ([key]) => key === 'task-1:prompt',
     )?.[1];

@@ -9,11 +9,23 @@ import fs from 'node:fs';
 import { MCPClient } from './client.js';
 import { parseMindMapUpdate } from '../shared/mindmap.js';
 import { parseReasoningUpdate } from '../shared/reasoning-feed.js';
-import { parseCanvasView } from '../shared/canvas-view.js';
+import { parseCanvasRequest } from '../shared/canvas-view.js';
 import { parseAgentTourPayload } from '../shared/agent-tour.js';
 import { parseConfidencePayload } from '../shared/task-confidence.js';
+import { parseCardPublishRequest } from '../shared/card-publish.js';
+import { parseCardConfigChange } from '../shared/card-config.js';
+import { parsePrDraft } from '../shared/pr-draft.js';
+import { parseFinishItems } from '../shared/finish-items.js';
+import {
+  parseMemoryProposal,
+  parseMemoryReadInput,
+  selectMemoryEntries,
+} from '../shared/memory.js';
+import { parseLibraryReadInput, parseLibrarySearchInput } from '../shared/library.js';
+import { parseTaskSuggestionRequest } from '../shared/task-suggestion.js';
+import { parseVisualizationOffer } from '../shared/visualization.js';
+import { parseFinishRequest } from '../shared/finish-request.js';
 import { isGitHubAgentTaskId, parseGitHubList } from '../shared/github-list.js';
-import { parseEvidenceSubmission } from '../shared/evidence.js';
 import {
   LEGACY_WAIT_DEFAULT_MS,
   LEGACY_WAIT_MAX_MS,
@@ -26,6 +38,7 @@ import type { LandSelfInput } from './types.js';
 import type { SessionCapabilities, SessionProfile } from '../shared/delegation-types.js';
 import { parseSignalDoneInput } from '../shared/completion-report.js';
 import { toolOutputSchemas } from './tool-output-schemas.js';
+import { CONSULT_TOOLS, isConsultTool } from './consult-tools.js';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -92,13 +105,31 @@ export interface MCPToolHandlerContext {
   coordinatorId: string;
   canvasOnly?: boolean;
   sessionCapabilities?: SessionCapabilities;
+  /** Launched with --consult-tools: the user turned consults on for this session. */
+  consultTools?: boolean;
+  /** Aborted when the MCP client cancels this tool call. */
+  signal?: AbortSignal;
 }
 
 export async function handleMCPToolCall(
-  { client, taskId, coordinatorId, canvasOnly, sessionCapabilities }: MCPToolHandlerContext,
+  {
+    client,
+    taskId,
+    coordinatorId,
+    canvasOnly,
+    sessionCapabilities,
+    consultTools,
+    signal,
+  }: MCPToolHandlerContext,
   name: string,
   params: unknown,
 ) {
+  // Outside selectTools: consults depend on a user setting, not on the session's role.
+  if (isConsultTool(name)) {
+    if (!consultTools || !taskId)
+      return toolError(`Error: '${name}' is not available to this session.`);
+    return handleConsultTool(client, taskId, name, params);
+  }
   const canvasTool = [
     'mindmap_read',
     'mindmap_update',
@@ -107,9 +138,22 @@ export async function handleMCPToolCall(
     'canvas_open',
     'tour_publish',
     'confidence_publish',
+    'card_list',
+    'card_publish',
+    'card_config_read',
+    'card_config_save',
+    'card_config_remove',
+    'pr_draft_publish',
+    'finish_items_publish',
     'github_list_publish',
-    'submit_evidence',
-    'get_evidence',
+    'suggest_task',
+    'withdraw_task_suggestion',
+    'visualization_save',
+    'request_finish',
+    'memory_read',
+    'memory_propose',
+    'library_search',
+    'library_read',
   ].includes(name);
   if (
     sessionCapabilities &&
@@ -155,7 +199,7 @@ export async function handleMCPToolCall(
           throw new Error('timeoutMs must be a positive finite number.');
         scopedParams.timeoutMs = Math.min(typeof timeout === 'number' ? timeout : 30000, 60000);
       }
-      const result = await client.callSessionTool(name, scopedParams);
+      const result = await client.callSessionTool(name, scopedParams, signal);
       return formatToolResult(name, result);
     }
     // MCP tools/call may omit `arguments`; canvas parsers validate their own payloads.
@@ -176,7 +220,7 @@ export async function handleMCPToolCall(
       case 'canvas_open': {
         const id = taskId || coordinatorId;
         if (!id) throw new Error('A task-scoped MCP session is required.');
-        const result = await client.openCanvas(id, parseCanvasView(params));
+        const result = await client.openCanvas(id, parseCanvasRequest(params));
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       }
       case 'tour_publish': {
@@ -191,20 +235,95 @@ export async function handleMCPToolCall(
         const result = await client.publishConfidence(id, parseConfidencePayload(params));
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       }
+      case 'card_list': {
+        const id = taskId || coordinatorId;
+        if (!id) throw new Error('A task-scoped MCP session is required.');
+        const result = await client.listCards(id);
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'card_config_read': {
+        const id = taskId || coordinatorId;
+        if (!id) throw new Error('A task-scoped MCP session is required.');
+        const result = await client.readCardConfig(id);
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'card_config_save':
+      case 'card_config_remove': {
+        const id = taskId || coordinatorId;
+        if (!id) throw new Error('A task-scoped MCP session is required.');
+        const action = name === 'card_config_save' ? 'save' : 'remove';
+        const result = await client.changeCardConfig(id, parseCardConfigChange({ ...p, action }));
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'card_publish': {
+        const id = taskId || coordinatorId;
+        if (!id) throw new Error('A task-scoped MCP session is required.');
+        const request = parseCardPublishRequest(params);
+        // The app checks the values against the card, the Confidence card's classic payload included.
+        const result = await client.publishCard(id, request);
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'pr_draft_publish': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const result = await client.publishPrDraft(taskId, parsePrDraft(params));
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'finish_items_publish': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const result = await client.publishFinishItems(taskId, parseFinishItems(params));
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
       case 'github_list_publish': {
         const id = taskId || coordinatorId;
         if (!id) throw new Error('A task-scoped MCP session is required.');
         const result = await client.publishGitHubList(id, parseGitHubList(params).list);
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       }
-      case 'submit_evidence':
-      case 'get_evidence': {
-        const id = taskId || coordinatorId;
-        if (!id) throw new Error('A task-scoped MCP session is required.');
+      case 'suggest_task':
+      case 'withdraw_task_suggestion': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const request = parseTaskSuggestionRequest({
+          ...p,
+          action: name === 'suggest_task' ? 'suggest' : 'withdraw',
+        });
+        const result = await client.changeTaskSuggestions(taskId, request);
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'visualization_save': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const result = await client.offerVisualization(taskId, parseVisualizationOffer(p));
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'request_finish': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const result = await client.requestFinish(taskId, parseFinishRequest(params));
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'memory_read': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const { ids } = parseMemoryReadInput(params);
+        const result = await client.readMemory(taskId);
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(selectMemoryEntries(result.entries, ids), null, 2),
+            },
+          ],
+        };
+      }
+      case 'memory_propose': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
+        const result = await client.proposeMemory(taskId, parseMemoryProposal(params));
+        return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+      }
+      case 'library_search':
+      case 'library_read': {
+        if (!taskId) throw new Error('A task-scoped MCP session is required.');
         const result =
-          name === 'get_evidence'
-            ? await client.getEvidence(id)
-            : await client.submitEvidence(id, parseEvidenceSubmission(params));
+          name === 'library_search'
+            ? await client.searchLibrary(taskId, parseLibrarySearchInput(params))
+            : await client.readLibrary(taskId, parseLibraryReadInput(params).id);
         return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
       }
       case 'mindmap_read':
@@ -321,7 +440,7 @@ export async function handleMCPToolCall(
             isError: true,
           };
         }
-        const result = await client.waitForSignalDone(coordinatorId, legacyWaitTimeout(p));
+        const result = await client.waitForSignalDone(coordinatorId, legacyWaitTimeout(p), signal);
         return formatToolResult(name, result);
       }
 
@@ -373,11 +492,28 @@ export async function handleMCPToolCall(
   }
 }
 
+async function handleConsultTool(client: MCPClient, taskId: string, name: string, params: unknown) {
+  try {
+    if (!params || typeof params !== 'object' || Array.isArray(params))
+      throw new Error('Tool arguments must be an object.');
+    const p = params as Record<string, unknown>;
+    const body =
+      name === 'consult'
+        ? { action: 'start', agent: p.agent, question: p.question, requestId: p.requestId }
+        : { action: name === 'consult_result' ? 'result' : 'cancel', consultId: p.consultId };
+    const result = await client.consult(taskId, body);
+    return { content: [{ type: 'text' as const, text: JSON.stringify(result, null, 2) }] };
+  } catch (error) {
+    return toolError(`Error: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 export function parseArgs(argv: string[]): {
   url: string;
   taskId: string;
   coordinatorId: string;
   canvasOnly: boolean;
+  consultTools: boolean;
   tokenFile: string;
   sessionCapabilities?: SessionCapabilities;
 } {
@@ -385,6 +521,7 @@ export function parseArgs(argv: string[]): {
   let canCreate = false;
   let peers = false;
   let canvasOnly = false;
+  let consultTools = false;
   let url = '';
   let tokenFile = ''; // set for Codex: its inline config cannot carry the token privately
   let taskId = ''; // set for sub-tasks: enables signal_done
@@ -392,7 +529,12 @@ export function parseArgs(argv: string[]): {
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--session-profile') {
       const value = argv[++i];
-      if (value !== 'ordinary' && value !== 'child-review' && value !== 'child-automatic')
+      if (
+        value !== 'ordinary' &&
+        value !== 'child-review' &&
+        value !== 'child-automatic' &&
+        value !== 'page'
+      )
         throw new Error('Invalid --session-profile.');
       profile = value;
     } else if (argv[i] === '--allow-create') {
@@ -401,6 +543,8 @@ export function parseArgs(argv: string[]): {
       peers = true;
     } else if (argv[i] === '--canvas-only') {
       canvasOnly = true;
+    } else if (argv[i] === '--consult-tools') {
+      consultTools = true;
     } else if (argv[i] === '--url' && argv[i + 1]) {
       url = argv[++i];
     } else if (argv[i] === '--task-id' && argv[i + 1]) {
@@ -422,6 +566,7 @@ export function parseArgs(argv: string[]): {
     taskId,
     coordinatorId,
     canvasOnly,
+    consultTools,
     tokenFile,
     ...(profile ? { sessionCapabilities: { profile, canCreate, peers } } : {}),
   };
@@ -445,9 +590,8 @@ export function readTokenFile(file: string): string {
 }
 
 async function main(): Promise<void> {
-  const { url, taskId, coordinatorId, canvasOnly, tokenFile, sessionCapabilities } = parseArgs(
-    process.argv.slice(2),
-  );
+  const { url, taskId, coordinatorId, canvasOnly, consultTools, tokenFile, sessionCapabilities } =
+    parseArgs(process.argv.slice(2));
   const token = tokenFile ? readTokenFile(tokenFile) : (process.env.PARALLEL_CODE_MCP_TOKEN ?? '');
   const doneToken = process.env.PARALLEL_CODE_MCP_DONE_TOKEN || undefined;
 
@@ -482,13 +626,22 @@ async function main(): Promise<void> {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    return { tools: selectTools(taskId, coordinatorId, canvasOnly, sessionCapabilities) };
+    const tools = selectTools(taskId, coordinatorId, canvasOnly, sessionCapabilities);
+    return { tools: consultTools && taskId ? [...tools, ...CONSULT_TOOLS] : tools };
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
     const { name, arguments: params } = request.params;
     return handleMCPToolCall(
-      { client, taskId, coordinatorId, canvasOnly, sessionCapabilities },
+      {
+        client,
+        taskId,
+        coordinatorId,
+        canvasOnly,
+        sessionCapabilities,
+        consultTools,
+        signal: extra.signal,
+      },
       name,
       params,
     );

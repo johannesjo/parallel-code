@@ -1,12 +1,13 @@
 import { render } from 'solid-js/web';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { TaskAITerminal } from './TaskAITerminal';
 import { store, setStore } from '../store/core';
 import { clearAgentActivity, markAgentSpawned, markAgentOutput } from '../store/taskStatus';
 import { applyAgentHookEvent } from '../store/agentHookStatus';
 import { nextTerminalInputPending } from '../lib/terminalInputPending';
 import { IPC } from '../../electron/ipc/channels';
-import { closeAgentInTask } from '../store/agents';
+import { theme } from '../lib/theme';
+import { closeAgentInTask, resumeAgentWithFlags } from '../store/agents';
 import { resumeAgentSession } from '../store/sessions';
 import { sendPrompt } from '../store/tasks';
 import { triggerAction } from '../store/focus';
@@ -15,6 +16,7 @@ import { setTaskFocusedPanel } from '../store/focused-panel';
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn<(channel: unknown, args?: unknown) => Promise<unknown>>(async () => undefined),
   terminalMounts: vi.fn(),
+  editAsDocument: vi.fn(),
 }));
 
 vi.mock('../lib/ipc', () => ({
@@ -29,6 +31,10 @@ vi.mock('../lib/ipc', () => ({
 vi.mock('../store/persistence', async (original) => ({
   ...(await original<typeof import('../store/persistence')>()),
   saveState: vi.fn(async () => undefined),
+}));
+vi.mock('../documents/store', async (original) => ({
+  ...(await original<typeof import('../documents/store')>()),
+  editAsDocument: mocks.editAsDocument,
 }));
 vi.mock('./TerminalView', () => ({
   TerminalView: (props: unknown) => {
@@ -45,6 +51,7 @@ beforeEach(() => {
   mocks.invoke.mockImplementation(async (_channel?: unknown, _args?: unknown) => ({
     threadId: 'exact-thread',
   }));
+  setStore('disableClaudeUiMode', false);
   setStore('tasks', {
     task: {
       id: 'task',
@@ -158,6 +165,7 @@ it('shows both modes and hands off the exact terminal conversation before mounti
   );
   expect(chatButton?.getAttribute('aria-pressed')).toBe('false');
   expect(terminalButton?.getAttribute('aria-pressed')).toBe('true');
+  expect(terminalButton?.title).toBe('Terminal (current view)');
   clickChat();
   expect(store.tasks.task.mainAgentView).not.toBe('chat');
   await vi.waitFor(() => expect(store.tasks.task.mainAgentView).toBe('chat'));
@@ -170,6 +178,7 @@ it('shows both modes and hands off the exact terminal conversation before mounti
     expect.objectContaining({ action: 'start', threadId: 'exact-thread' }),
   );
   expect(chatButton?.getAttribute('aria-pressed')).toBe('true');
+  expect(chatButton?.title).toBe('Chat (current view)');
   expect(terminalButton?.getAttribute('aria-pressed')).toBe('false');
 });
 
@@ -515,23 +524,46 @@ it('waits for a busy Claude terminal before handing its conversation over', asyn
   expect(store.tasks.task.mainAgentView).not.toBe('chat');
 });
 
-it.each(['dockerMode', 'coordinatorMode', 'coordinatedBy'] as const)(
-  'keeps the Claude switcher visible and explains the %s restriction',
-  (mode) => {
-    setStore('agents', 'agent', 'def', { id: 'claude-code', command: 'claude' });
-    if (mode === 'coordinatedBy') setStore('tasks', 'task', mode, 'coordinator');
+it.each([
+  ['dockerMode', /Docker/],
+  ['coordinatorMode', /coordinator/],
+  ['coordinatedBy', /coordinator/],
+  ['disableClaudeUiMode', /turned off for Claude Code in Settings/],
+] as const)(
+  'keeps the Claude switcher visible and explains the %s restriction in its tooltip only',
+  (mode, reason) => {
+    useClaudeCode();
+    if (mode === 'disableClaudeUiMode') setStore(mode, true);
+    else if (mode === 'coordinatedBy') setStore('tasks', 'task', mode, 'coordinator');
     else setStore('tasks', 'task', mode, true);
     mount();
     const chat = host.querySelector<HTMLButtonElement>('[aria-label="Show main agent chat"]');
     expect(chat).not.toBeNull();
     expect(chat?.getAttribute('aria-disabled')).toBe('true');
-    expect(chat?.title).toContain(mode === 'dockerMode' ? 'Docker' : 'coordinator');
+    expect(chat?.classList.contains('unavailable')).toBe(true);
+    expect(chat?.title).toMatch(reason);
     clickChat();
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe(chat?.title);
+    // The restriction holds until Settings change, or for good: an alert
+    // would stand under the header with nothing the user can do about it.
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(store.tasks.task.mainAgentView).not.toBe('chat');
     expect(mocks.invoke).not.toHaveBeenCalled();
   },
 );
+
+it('drops a precondition alert once Chat is turned off in Settings', () => {
+  useClaudeCode();
+  setStore('tasks', 'task', 'agentSessionIds', { agent: claudeSession });
+  markAgentSpawned('agent');
+  mount();
+  clickChat();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Wait for Claude to finish');
+  const chat = host.querySelector<HTMLButtonElement>('[aria-label="Show main agent chat"]');
+  expect(chat?.classList.contains('unavailable')).toBe(false);
+  setStore('disableClaudeUiMode', true);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(chat?.classList.contains('unavailable')).toBe(true);
+});
 
 it('can return to Chat after the resumed terminal sends automatic replies and becomes idle', async () => {
   mount();
@@ -635,9 +667,9 @@ it('copies the raw Markdown of a file opened in the viewer', async () => {
   );
   mount();
   const terminalProps = mocks.terminalMounts.mock.calls[0]?.[0] as {
-    onFileLink?: (filePath: string) => void;
+    fileLinkMenu?: (filePath: string, line?: number) => { open: () => void };
   };
-  terminalProps.onFileLink?.('/worktree/NOTES.md');
+  terminalProps.fileLinkMenu?.('/worktree/NOTES.md').open();
 
   await vi.waitFor(() => {
     expect(document.querySelector('[role="dialog"] [title="Copy Markdown"]')).not.toBeNull();
@@ -648,6 +680,22 @@ it('copies the raw Markdown of a file opened in the viewer', async () => {
   await vi.waitFor(() => {
     expect(document.querySelector('[role="dialog"] [title="Copied"]')).not.toBeNull();
   });
+});
+
+it('opens a Markdown link in the document viewer when document workspaces are on', () => {
+  setStore('documentWorkspacesEnabled', true);
+  try {
+    mount();
+    const terminalProps = mocks.terminalMounts.mock.calls[0]?.[0] as {
+      fileLinkMenu?: (filePath: string, line?: number) => { open: () => void };
+    };
+    terminalProps.fileLinkMenu?.('/worktree/NOTES.md').open();
+
+    expect(mocks.editAsDocument).toHaveBeenCalledWith('/worktree/NOTES.md');
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  } finally {
+    setStore('documentWorkspacesEnabled', false);
+  }
 });
 
 it('logs why copying the Markdown failed', async () => {
@@ -662,9 +710,9 @@ it('logs why copying the Markdown failed', async () => {
   try {
     mount();
     const terminalProps = mocks.terminalMounts.mock.calls[0]?.[0] as {
-      onFileLink?: (filePath: string) => void;
+      fileLinkMenu?: (filePath: string, line?: number) => { open: () => void };
     };
-    terminalProps.onFileLink?.('/worktree/NOTES.md');
+    terminalProps.fileLinkMenu?.('/worktree/NOTES.md').open();
     await vi.waitFor(() => {
       expect(document.querySelector('[role="dialog"] [title="Copy Markdown"]')).not.toBeNull();
     });
@@ -692,37 +740,29 @@ it('starts a task in Chat without mounting a terminal and still allows switching
   expect(store.tasks.task.mainAgentView).toBe('terminal');
 });
 
-it('offers second opinion with one live agent and dismisses it per task without removing menu access', () => {
+it('offers second opinion through the terminal menu with one live agent', () => {
   setStore('mcpOrchestrationEnabled', true);
   setStore('agents', 'agent', 'sessionInstanceId', 'live-session');
   mount();
   const props = mocks.terminalMounts.mock.calls.at(-1)?.[0] as {
     onSecondOpinion?: () => void;
   };
-  expect(document.querySelector('.agent-header-controls .terminal-second-opinion')).not.toBeNull();
-  expect(props.onSecondOpinion).toBeTypeOf('function');
-  document
-    .querySelector<HTMLButtonElement>('[aria-label="Dismiss second opinion button for this task"]')
-    ?.click();
-  expect(store.tasks.task.secondOpinionDismissed).toBe(true);
-  expect(document.querySelector('.terminal-second-opinion')).toBeNull();
   expect(props.onSecondOpinion).toBeTypeOf('function');
 });
 
-it('opens second opinion by action after dismissing the button and preserves an open draft', () => {
+it('opens second opinion by action and preserves an open draft', () => {
   mocks.invoke.mockResolvedValue([]);
   setStore('mcpOrchestrationEnabled', true);
   setStore('agents', 'agent', 'sessionInstanceId', 'live-session');
-  setStore('tasks', 'task', 'secondOpinionDismissed', true);
   mount();
   triggerAction('task:second-opinion');
-  const instructions = document.querySelector<HTMLTextAreaElement>('[aria-label="Instructions"]');
+  const instructions = document.querySelector<HTMLTextAreaElement>('.agent-handoff textarea');
   expect(instructions).not.toBeNull();
-  if (!instructions) throw new Error('Missing instructions');
+  if (!instructions) throw new Error('Missing message');
   instructions.value = 'Keep my draft';
   instructions.dispatchEvent(new Event('input', { bubbles: true }));
   triggerAction('task:second-opinion');
-  expect(document.querySelector('[aria-label="Instructions"]')).toBe(instructions);
+  expect(document.querySelector('.agent-handoff textarea')).toBe(instructions);
   expect(instructions.value).toBe('Keep my draft');
 });
 
@@ -730,7 +770,7 @@ it('does not open a second opinion for an unavailable source', () => {
   setStore('mcpOrchestrationEnabled', false);
   mount();
   triggerAction('task:second-opinion');
-  expect(document.querySelector('[aria-label="Instructions"]')).toBeNull();
+  expect(document.querySelector('.agent-handoff textarea')).toBeNull();
 });
 
 it('hands a pending question the keyboard however focus reaches the chat', async () => {
@@ -779,4 +819,217 @@ it('hands a pending question the keyboard however focus reaches the chat', async
   } finally {
     outside.remove();
   }
+});
+
+/** An agent restored with "Resume agents on launch" off: no process, waiting for the user. */
+function suspend() {
+  setStore('agents', 'agent', { resumed: true, status: 'exited', signal: 'suspended' });
+}
+
+function badge() {
+  return host.querySelector<HTMLElement>('.exit-badge');
+}
+
+function badgeButton(label: string) {
+  return Array.from(badge()?.querySelectorAll('button') ?? []).find(
+    (button) => button.textContent?.trim() === label,
+  );
+}
+
+it('shows a suspended agent as suspended, starts nothing, and starts it on Resume', () => {
+  suspend();
+  mount();
+
+  expect(mocks.terminalMounts).not.toHaveBeenCalled();
+  expect(badge()?.textContent).toContain('Session suspended');
+  // The agent in this file has no resume args; a suspended one is resumable anyway.
+  badgeButton('Resume')?.click();
+
+  expect(store.agents.agent).toMatchObject({ status: 'running', signal: null, resumed: true });
+  expect(mocks.terminalMounts).toHaveBeenCalledTimes(1);
+  expect(badge()).toBeNull();
+});
+
+it('keeps the suspended badge neutral, unlike a failed exit', () => {
+  suspend();
+  mount();
+  expect(badge()?.style.color).not.toBe(theme.error);
+  expect(badge()?.style.color).not.toBe(theme.success);
+
+  setStore('agents', 'agent', { signal: null, exitCode: 1 });
+  expect(badge()?.textContent).toContain('Process exited (1)');
+  expect(badge()?.style.color).toBe(theme.error);
+  // An agent that really exited and cannot resume still offers only a restart.
+  expect(badgeButton('Resume')).toBeUndefined();
+});
+
+it('shows a suspended chat the same way and starts it on Resume', async () => {
+  setStore('tasks', 'task', 'mainAgentView', 'chat');
+  suspend();
+  mount();
+  const chatStart = [IPC.AgentChat, expect.objectContaining({ action: 'start' })];
+
+  expect(badge()?.textContent).toContain('Session suspended');
+  expect(mocks.terminalMounts).not.toHaveBeenCalled();
+  expect(mocks.invoke).not.toHaveBeenCalledWith(...chatStart);
+
+  badgeButton('Resume')?.click();
+
+  await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith(...chatStart));
+  expect(mocks.terminalMounts).not.toHaveBeenCalled();
+  expect(badge()).toBeNull();
+});
+
+it('says a queued prompt waits for Resume instead of reporting an exit', () => {
+  setStore('tasks', 'task', 'initialPrompt', 'Fix the build');
+  suspend();
+  mount();
+
+  expect(host.textContent).toContain('Resume the agent to send the queued prompt');
+  expect(host.textContent).not.toContain('Agent exited before prompt was sent');
+});
+
+it('starts a second tab fresh, keeping its flags, when its session was never written', async () => {
+  const claude = {
+    id: 'claude',
+    name: 'Claude Code',
+    command: 'claude',
+    args: [],
+    resume_args: ['--continue'],
+    skip_permissions_args: [],
+    description: '',
+  };
+  setStore('agents', 'agent', 'def', claude);
+  setStore('agents', 'second', { ...store.agents.agent, id: 'second', def: claude });
+  setStore('tasks', 'task', 'agentIds', ['agent', 'second']);
+  setStore('tasks', 'task', 'agentSessionIds', {
+    agent: '11111111-1111-4111-8111-111111111111',
+    second: '22222222-2222-4222-8222-222222222222',
+  });
+  dispose = render(
+    () => (
+      <TaskAITerminal
+        task={store.tasks.task}
+        selectedAgentId="second"
+        isActive
+        promptHandle={undefined}
+      />
+    ),
+    host,
+  );
+  resumeAgentWithFlags('second', ['--chrome']);
+  type Mount = { agentId: string; args: string[]; onExit: (code: unknown) => void };
+  const lastMount = () =>
+    mocks.terminalMounts.mock.calls
+      .map(([props]) => props as Mount)
+      .filter((props) => props.agentId === 'second')
+      .at(-1);
+  await vi.waitFor(() =>
+    expect(lastMount()?.args).toEqual(expect.arrayContaining(['--resume', '--chrome'])),
+  );
+
+  // Claude saves a conversation only once it has a message, so a tab nobody typed
+  // into yet has nothing behind its id. Its exit output, captured at 39 columns:
+  // a narrow pane wraps the message, and Claude draws its spaces as cursor moves.
+  lastMount()?.onExit({
+    exit_code: 1,
+    signal: null,
+    last_output: [
+      '\x1b[38;2;255;107;128mNo\x1b[4Gconversation\x1b[17Gfound\x1b[23Gwith\x1b[28Gsession\x1b[36GID:\x1b[39m',
+      '\x1b[38;2;255;107;128m22222222-2222-4222-8222-222222222222\x1b[39m',
+    ],
+  });
+
+  await vi.waitFor(() => expect(lastMount()?.args).not.toContain('--resume'));
+  expect(lastMount()?.args).toEqual(expect.arrayContaining(['--session-id', '--chrome']));
+  expect(store.agents.second.status).toBe('running');
+});
+
+it('opens the restart choices over the page, where the pane cannot clip them', () => {
+  const codex = store.agents.agent.def;
+  setStore('availableAgents', [codex, { ...codex, id: 'claude-code', name: 'Claude Code' }]);
+  onTestFinished(() => setStore('availableAgents', []));
+  setStore('agents', 'agent', 'status', 'exited');
+  mount();
+  host.querySelector<HTMLButtonElement>('[aria-label="More ways to restart"]')?.click();
+
+  const items = [...document.body.querySelectorAll('button')].filter((b) =>
+    b.textContent?.startsWith('Claude Code'),
+  );
+  expect(items).toHaveLength(1);
+  // The terminal pane clips its overflow, so a menu inside it was cut off at
+  // the pane's edge, under whatever sits beside it, such as the document.
+  expect(host.contains(items[0])).toBe(false);
+  // Pressing an item is not a press outside the menu: it must stay to be clicked.
+  items[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  expect(items[0].isConnected).toBe(true);
+});
+
+function openRestartChoices() {
+  const codex = store.agents.agent.def;
+  setStore('availableAgents', [codex, { ...codex, id: 'claude-code', name: 'Claude Code' }]);
+  onTestFinished(() => setStore('availableAgents', []));
+  setStore('agents', 'agent', 'status', 'exited');
+  mount();
+  const toggle = host.querySelector<HTMLButtonElement>('[aria-label="More ways to restart"]');
+  if (!toggle) throw new Error('No restart toggle');
+  toggle.click();
+  return toggle;
+}
+
+it('takes the keyboard into the floating restart choices and back out on Escape', async () => {
+  // Floating outside the pane, the menu no longer follows its toggle in tab order.
+  const toggle = openRestartChoices();
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'));
+  document.activeElement?.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+  );
+  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  expect(document.activeElement).toBe(toggle);
+});
+
+it('closes the restart choices when focus moves on, so they do not float over another pane', async () => {
+  openRestartChoices();
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute('role')).toBe('menuitem'));
+  const elsewhere = document.createElement('button');
+  document.body.append(elsewhere);
+  elsewhere.focus();
+  expect(document.body.querySelector('[role="menu"]')).toBeNull();
+  elsewhere.remove();
+});
+
+it('works the add-agent menu from the keyboard and hands focus back on Escape', async () => {
+  const before = store.availableAgents;
+  onTestFinished(() => setStore('availableAgents', before));
+  const agent = (id: string, name: string) => ({
+    id,
+    name,
+    command: id,
+    args: [],
+    resume_args: [],
+    skip_permissions_args: [],
+    description: '',
+  });
+  setStore('availableAgents', [agent('claude', 'Claude Code'), agent('codex', 'Codex')]);
+  mount();
+
+  const trigger = host.querySelector<HTMLButtonElement>('button[title="Add AI agent"]');
+  expect(trigger).not.toBeNull();
+  trigger?.click();
+  expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+  // The menu floats over the window, outside the pane.
+  const menu = document.querySelector<HTMLElement>('[role="menu"]');
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(document.activeElement?.textContent).toContain('Claude Code');
+
+  const press = (key: string) =>
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  press('ArrowDown');
+  expect(document.activeElement?.textContent).toContain('Codex');
+  press('ArrowDown');
+  expect(document.activeElement?.textContent).toContain('Claude Code');
+
+  press('Escape');
+  expect(menu?.isConnected).toBe(false);
+  expect(document.activeElement).toBe(trigger);
 });

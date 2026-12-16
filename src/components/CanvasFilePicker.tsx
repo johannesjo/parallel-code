@@ -67,6 +67,7 @@ export function CanvasFilePicker(props: CanvasFilePickerProps) {
   });
 
   function onKeyDown(e: KeyboardEvent): void {
+    if (e.isComposing) return;
     const count = flat().length;
     if (e.key === 'ArrowDown') {
       e.preventDefault();

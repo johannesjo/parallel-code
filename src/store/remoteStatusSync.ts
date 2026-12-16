@@ -14,18 +14,26 @@ import {
   getTaskAttentionState,
   getTaskOpenQuestion,
   getAgentOutputTail,
+  taskPrBoardStatus,
   stripAnsi,
 } from './taskStatus';
 import { taskUsesAgentChat } from './agent-chat';
+import { isAgentSuspended } from './agent-suspend';
 import { getPrChecks } from './pr-checks-state';
+import { hasOpenTaskPr } from './pr-babysit';
+import { taskLeadPr, taskLinkedPrUrl } from './task-prs';
 import { fireAndForget } from '../lib/ipc';
+import { kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
+import { boardLaneOf } from '../components/task-board-lanes';
 import { IPC } from '../../electron/ipc/channels';
 import type {
   RemoteAttentionState,
   RemoteAgent,
   RemoteCiStatus,
+  RemoteTaskPr,
 } from '../../electron/remote/protocol';
 import type { AgentChatState } from '../../electron/shared/agent-chat-types';
+import type { Task } from './types';
 
 /** Pick recent content rather than terminal UI chrome for the phone's task cards. */
 export function remoteOutputPreview(rawTail: string): string {
@@ -55,17 +63,45 @@ export function remoteOutputPreview(rawTail: string): string {
   return (content.at(-1) ?? '').slice(0, 300);
 }
 
+/** How long after its last message a Project chat stays listed on the phone. */
+const PROJECT_CHAT_PHONE_RECENT_MS = 24 * 60 * 60 * 1000;
+
+/** Whether a message went to this Project chat within the last day, typed or sent by the app. */
+function projectChatUsedRecently(chat: Task, now = Date.now()): boolean {
+  const sentAt = chat.promptHistory?.at(-1)?.sentAt ?? 0;
+  return now - sentAt < PROJECT_CHAT_PHONE_RECENT_MS;
+}
+
 /** The last line the agent wrote in a chat, as the phone's task card preview. */
 export function remoteChatPreview(state: AgentChatState | undefined): string {
   const reply = state?.items.findLast((item) => item.kind === 'assistant' && item.text.trim());
   return (reply?.text.trim().split('\n').at(-1) ?? '').trim().slice(0, 300);
 }
 
-/** A merged PR no longer gates anything, and 'none' means GitHub reported no checks. */
-function remoteCiStatus(taskId: string): RemoteCiStatus | undefined {
-  const checks = getPrChecks(taskId);
+/** A merged PR no longer gates anything, and 'none' means GitHub reported no checks.
+ *  The phone reads success as "Ready to merge", so green CI that GitHub would not
+ *  merge yet is left out; the PR row names what holds it back. */
+function remoteCiStatus(task: Task): RemoteCiStatus | undefined {
+  const lead = taskLeadPr(task);
+  const checks = lead && getPrChecks(lead.watchId);
   if (!checks || checks.merged || checks.overall === 'none') return undefined;
+  if (checks.overall === 'success' && taskPrBoardStatus(task.id, lead.watchId)?.kind !== 'ready')
+    return undefined;
   return checks.overall;
+}
+
+/** The board card's PR row: the PR, the checks' status line, and whether babysitting is on. */
+function remotePr(task: Task): RemoteTaskPr | undefined {
+  const url = taskLinkedPrUrl(task);
+  if (!url) return undefined;
+  const lead = taskLeadPr(task);
+  const status = lead && taskPrBoardStatus(task.id, lead.watchId);
+  return {
+    url,
+    ...(status && { label: status.label, kind: status.kind }),
+    // Babysit outlives a closed PR while the task's other PRs are not all known.
+    ...(task.prBabysit && hasOpenTaskPr(task.id) && { babysit: true }),
+  };
 }
 
 export function startRemoteStatusSync(): () => void {
@@ -93,11 +129,16 @@ export function startRemoteStatusSync(): () => void {
           RemoteAgent,
           | 'projectName'
           | 'projectColor'
+          | 'projectIcon'
           | 'agentName'
           | 'lastLine'
           | 'taskName'
           | 'collapsed'
+          | 'suspended'
           | 'ci'
+          | 'lane'
+          | 'pr'
+          | 'waiting'
         >
       > = {};
       for (const taskId of [...store.taskOrder, ...store.collapsedTaskOrder]) {
@@ -115,9 +156,13 @@ export function startRemoteStatusSync(): () => void {
         contexts[taskId] = {
           taskName: task.name,
           collapsed: Boolean(task.collapsed),
-          ci: remoteCiStatus(taskId),
+          suspended: isAgentSuspended(agent),
+          ci: remoteCiStatus(task),
+          lane: boardLaneOf(task),
           projectName: project?.name ?? '',
           projectColor: project?.color ?? '',
+          projectIcon: project?.icon ?? '',
+          pr: remotePr(task),
           agentName: agent?.def.name ?? task.savedAgentDef?.name ?? '',
           // Untracked like the terminal tail: a streaming reply changes every frame.
           lastLine: taskUsesAgentChat(task)
@@ -129,6 +174,33 @@ export function startRemoteStatusSync(): () => void {
             : agentId
               ? remoteOutputPreview(getAgentOutputTail(agentId))
               : '',
+        };
+      }
+
+      // Each project's Project chat, which phones pin above the tasks. It is not
+      // on the board, so it has no lane. Listed only while it is in use: it
+      // keeps running in every project it was ever opened in, which would pin
+      // one per project.
+      for (const project of store.projects) {
+        if (project.kind === 'document') continue;
+        const chatId = kanbanAgentTaskId(project.id);
+        const chat = store.tasks[chatId];
+        if (!chat) continue;
+        const agentId = chat.agentIds[0];
+        const agent = agentId ? store.agents[agentId] : undefined;
+        const waiting = project.projectChatOutbox?.length ?? 0;
+        const status = getTaskOpenQuestion(chatId) ? 'needs_input' : getTaskAttentionState(chatId);
+        if (waiting === 0 && status !== 'needs_input' && !projectChatUsedRecently(chat)) continue;
+        statuses[chatId] = status;
+        contexts[chatId] = {
+          taskName: 'Project chat',
+          projectName: project.name,
+          projectColor: project.color ?? '',
+          projectIcon: project.icon ?? '',
+          agentName: agent?.def.name ?? '',
+          suspended: isAgentSuspended(agent),
+          lastLine: agentId ? remoteOutputPreview(getAgentOutputTail(agentId)) : '',
+          ...(waiting > 0 && { waiting }),
         };
       }
 

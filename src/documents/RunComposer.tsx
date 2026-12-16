@@ -1,14 +1,25 @@
-import { For, Show, createEffect, createMemo, createSignal, on, untrack } from 'solid-js';
+import {
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  untrack,
+} from 'solid-js';
 import { store } from '../store/core';
 import {
   activeDocumentPath,
   addDocumentAnnotation,
+  saveDocumentNoteDraft,
   buildCandidateSpecs,
   dispatchDocumentRun,
   documentMainAgentId,
   documentModelChoices,
   documentStore,
   setDocumentMainAgent,
+  setDocumentComposerDraft,
   setDocumentModelChoice,
   withModelChoice,
   type ComposerMode,
@@ -16,18 +27,19 @@ import {
   type DocumentSelection,
 } from './store';
 import { createAnchor } from './annotation-anchor';
+import { afterPress, onScrollbar } from './press';
 import type { DocumentBlock } from './markdown-blocks';
 import { getProject } from '../store/projects';
 import { showNotification } from '../store/notification';
 import { errMessage } from '../lib/log';
+import { focusAnnotation, setRailTab } from './workspace-ui';
 import { MAX_DOCUMENT_CANDIDATES, documentAgentSupport } from '../../electron/documents/shared';
 import type { AgentDef } from '../ipc/types';
 import type { DocumentModelChoice } from '../store/types';
 import { ModelRows, type ChoiceSlot, type ModelSlot } from './ModelRows';
 import { buildInteractivePrompt } from './interactive-prompt';
 import { sendToDocumentAgent } from './agent-task';
-import { ActionIcon } from './BlockActions';
-import { SendIcon, SparkleIcon } from '../components/icons';
+import { CloseIcon, SendIcon, SparkleIcon } from '../components/icons';
 
 interface RunComposerProps {
   /** The picked passage; null means the whole document. */
@@ -52,24 +64,22 @@ function wholeDocumentSelection(blocks: DocumentBlock[]): DocumentSelection {
   };
 }
 
-/**
- * The popover that turns a passage into work: a task for the interactive
- * session or for one-shot candidates, a note, or a question. It opens over
- * the prose when a passage is picked or a task on the whole document is asked
- * for, and goes away once the work is handed off or dismissed. The main
- * session is preselected with one candidate so the fast path is select, type,
- * Enter.
- */
+/** Rewrites a passage or the document, with one proposal to review by default. */
 export function RunComposer(props: RunComposerProps) {
   let textareaRef: HTMLTextAreaElement | undefined;
   const draft = untrack(() => documentStore.composerDraft);
   const [instruction, setInstruction] = createSignal(draft?.text ?? '');
-  const [mode, setMode] = createSignal<ComposerMode>('proposals');
+  const [mode, setMode] = createSignal<ComposerMode>(draft?.mode ?? 'proposals');
+  const [compare, setCompare] = createSignal(false);
   // Task and proposals are one instruction with two destinations: the agent's
   // session, or headless candidates. They share the textarea and the placeholder.
   const isTask = () => mode() === 'task' || mode() === 'proposals';
   const oneshot = () => mode() === 'proposals';
   const [saving, setSaving] = createSignal(false);
+  const noteSaving = () =>
+    mode() === 'note' && documentStore.composerDraft?.noteSaveStatus === 'saving';
+  const noteSaveFailed = () =>
+    mode() === 'note' && documentStore.composerDraft?.noteSaveStatus === 'error';
   const [sending, setSending] = createSignal(false);
   // Just opened on a passage: shown at full strength until focus leaves it.
   const [fresh, setFresh] = createSignal(false);
@@ -105,12 +115,31 @@ export function RunComposer(props: RunComposerProps) {
     agents().filter((a) => a.available !== false && documentAgentSupport(a.id).resume),
   );
 
+  const [singleAgentId, setSingleAgentId] = createSignal(mainAgentId());
+  const singleAgent = () =>
+    agents().find(
+      (a) =>
+        a.id === singleAgentId() && a.available !== false && documentAgentSupport(a.id).headless,
+    ) ?? agents().find((a) => a.available !== false && documentAgentSupport(a.id).headless);
+
+  function singlePicks() {
+    const agent = singleAgent();
+    return agent ? [{ agent, count: 1 }] : [];
+  }
+
   // Agents and counts alone: the model rows key off this, so typing a model
   // name does not rebuild them.
   const layout = createMemo(() =>
-    agents()
-      .filter((a) => (counts()[a.id] ?? 0) > 0)
-      .map((agent) => ({ agent, count: counts()[agent.id] })),
+    compare()
+      ? agents()
+          .filter(
+            (a) =>
+              (counts()[a.id] ?? 0) > 0 &&
+              a.available !== false &&
+              documentAgentSupport(a.id).headless,
+          )
+          .map((agent) => ({ agent, count: counts()[agent.id] }))
+      : singlePicks(),
   );
   const picks = (): DispatchSelection[] =>
     layout().map((pick) => ({ ...pick, choices: choices()[pick.agent.id] ?? [] }));
@@ -126,44 +155,81 @@ export function RunComposer(props: RunComposerProps) {
     });
   });
   const total = createMemo(() => picks().reduce((n, p) => n + p.count, 0));
+  // The count on the control follows the real candidate total, so a tweak made
+  // in Options is reflected rather than contradicted.
+  const alternatives = () => (compare() ? Math.min(Math.max(total(), 1), 3) : 1);
   const canRun = () =>
     instruction().trim().length > 0 &&
     total() > 0 &&
     total() <= MAX_DOCUMENT_CANDIDATES &&
     !documentStore.dispatching;
-  const canAnnotate = () => instruction().trim().length > 0 && hasPassage() && !saving();
+  const canAsk = () => instruction().trim().length > 0 && hasPassage() && !saving() && !!askAgent();
   const installed = createMemo(() => agents().filter((a) => a.available !== false));
   const canSend = () =>
     instruction().trim().length > 0 && !!project() && installed().length > 0 && !sending();
-  const askAgent = () => agents().find((a) => a.id === askAgentId()) ?? resumable()[0];
+  const askAgents = createMemo(() =>
+    agents().filter((a) => a.available !== false && documentAgentSupport(a.id).headless),
+  );
+  const askAgent = () => askAgents().find((a) => a.id === askAgentId()) ?? askAgents()[0];
 
-  /** Notes and questions never touch the document: they are saved beside it. */
-  async function annotate() {
-    if (!canAnnotate()) return;
+  /**
+   * A question is saved beside the document, never into it, and answered by
+   * the chosen agent.
+   */
+  async function askAgentAbout() {
+    if (!canAsk()) return;
     setSaving(true);
     try {
-      const s = selection();
-      const anchor = createAnchor(
-        props.blocks,
-        s.startBlock,
-        s.endBlock,
-        activeDocumentPath() ?? project()?.documentPath ?? '',
-        documentStore.snapshot?.headSha ?? null,
-      );
-      const saved = await addDocumentAnnotation(
-        mode() === 'question' ? 'question' : 'note',
-        instruction().trim(),
-        anchor,
-        mode() === 'question' ? { askWith: askAgent() } : {},
-      );
-      if (saved) finish();
+      const saved = await addDocumentAnnotation('question', instruction().trim(), passageAnchor(), {
+        askWith: askAgent(),
+      });
+      if (saved) {
+        finish();
+        focusAnnotation(saved.id);
+      }
     } finally {
       setSaving(false);
     }
   }
 
+  function passageAnchor() {
+    const s = selection();
+    return createAnchor(
+      props.blocks,
+      s.startBlock,
+      s.endBlock,
+      activeDocumentPath() ?? project()?.documentPath ?? '',
+      documentStore.snapshot?.headSha ?? null,
+    );
+  }
+
+  async function saveNote(close = false) {
+    if (!hasPassage() || !instruction().trim()) return;
+    const projectId = documentStore.projectId;
+    const path = activeDocumentPath();
+    const saved = await saveDocumentNoteDraft(passageAnchor());
+    if (
+      close &&
+      saved &&
+      documentStore.projectId === projectId &&
+      documentStore.view === 'document' &&
+      activeDocumentPath() === path &&
+      !documentStore.composerDraft
+    )
+      props.onClose();
+  }
+
+  function close() {
+    // After a failed save the draft is already backed up; Close must not retry
+    // forever and trap the composer open.
+    if (noteSaveFailed()) props.onClose();
+    else if (mode() === 'note' && instruction().trim() && hasPassage()) void saveNote(true);
+    else props.onClose();
+  }
+
   function submit() {
-    if (!isTask()) void annotate();
+    if (mode() === 'note') void saveNote(true);
+    else if (mode() === 'question') void askAgentAbout();
     else if (oneshot()) void run();
     else void send();
   }
@@ -175,22 +241,80 @@ export function RunComposer(props: RunComposerProps) {
     props.selection ? `${props.selection.startBlock}-${props.selection.endBlock}` : null;
   createEffect(
     on(
-      () => [pickedRange(), documentStore.composerDraft] as const,
-      ([range, d]) => {
+      () =>
+        [
+          pickedRange(),
+          documentStore.composerDraft?.id,
+          documentStore.composerDraft?.mode,
+          documentStore.composerDraft?.annotationId,
+        ] as const,
+      ([range]) => {
+        const d = documentStore.composerDraft;
         if (!range && !d) {
           setFresh(false);
           return;
         }
-        if (d?.text) setInstruction(d.text);
+        if (d) setInstruction(d.text);
         if (d?.mode) setMode(d.mode);
         setFresh(true);
-        requestAnimationFrame(() => textareaRef?.focus({ preventScroll: true }));
+        requestAnimationFrame(() => afterPress(() => textareaRef?.focus({ preventScroll: true })));
       },
     ),
   );
 
+  // A comment is quick to reopen and saves on the way out, so a click anywhere
+  // else puts it away, like a comment box in a word processor. The other modes
+  // hold model choices and a longer draft, and stay up until closed.
+  createEffect(() => {
+    if (mode() !== 'note') return;
+    const outside = (e: MouseEvent) => {
+      if (e.target instanceof Node && rootRef?.contains(e.target)) return;
+      // A press that keeps focus here (the toolbar's mode buttons) is not
+      // leaving; nor is one on a scrollbar. Without a passage, the next click
+      // is how the reader picks one for the waiting draft.
+      if (e.defaultPrevented || onScrollbar(e) || !hasPassage()) return;
+      // The click is usually on the next passage to comment on, so the comment
+      // makes way at once and saves behind it. A failed save is reported, and
+      // its backup returns with the next comment.
+      if (!noteSaveFailed()) void saveNote();
+      props.onClose();
+    };
+    document.addEventListener('mousedown', outside);
+    onCleanup(() => document.removeEventListener('mousedown', outside));
+  });
+
+  // The field is disabled while saving, which drops its focus; after a failure
+  // the reader types on, so it gets the focus back unless they went elsewhere.
+  createEffect(
+    on(noteSaveFailed, (failed) => {
+      const active = document.activeElement;
+      if (failed && (!active || active === document.body)) textareaRef?.focus();
+    }),
+  );
+
+  function changeMode(next: ComposerMode) {
+    setMode(next);
+    setDocumentComposerDraft({ ...documentStore.composerDraft, text: instruction(), mode: next });
+  }
+
   function handleFocusOut(e: FocusEvent) {
     if (!rootRef?.contains(e.relatedTarget as Node | null)) setFresh(false);
+  }
+
+  /** 1 is a single proposal; more drafts spread over the main agent first, then the others. */
+  function setAlternatives(n: number) {
+    if (n <= 1) return setCompare(false);
+    const eligible = agents()
+      .filter((a) => a.available !== false && documentAgentSupport(a.id).headless)
+      .sort((a, b) => Number(b.id === mainAgentId()) - Number(a.id === mainAgentId()));
+    if (eligible.length === 0) return;
+    const next: Record<string, number> = {};
+    for (let i = 0; i < n; i++) {
+      const id = eligible[i % eligible.length].id;
+      next[id] = (next[id] ?? 0) + 1;
+    }
+    setCounts(next);
+    setCompare(true);
   }
 
   function without(counts: Record<string, number>, id: string): Record<string, number> {
@@ -223,6 +347,7 @@ export function RunComposer(props: RunComposerProps) {
     try {
       await dispatchDocumentRun(instruction().trim(), picks(), selection());
       finish();
+      setRailTab('runs');
     } catch (err) {
       showNotification(errMessage(err));
     }
@@ -243,6 +368,8 @@ export function RunComposer(props: RunComposerProps) {
     try {
       await sendToDocumentAgent(p, text);
       finish();
+      // The agent's reply lands in the panel, which may be collapsed.
+      setRailTab('agent');
     } catch (err) {
       showNotification(errMessage(err));
     } finally {
@@ -250,7 +377,7 @@ export function RunComposer(props: RunComposerProps) {
     }
   }
 
-  /** Work was handed off: clear the draft and the passage, keep the popover. */
+  /** Work was handed off: close the composer and clear its passage. */
   function finish() {
     setInstruction('');
     props.onClose();
@@ -262,11 +389,11 @@ export function RunComposer(props: RunComposerProps) {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      props.onClose();
-      textareaRef?.blur();
+      close();
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter') e.stopPropagation();
+    if (e.key === 'Enter' && !e.shiftKey && (mode() !== 'note' || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       // The task terminal underneath treats Enter as its send shortcut.
       e.stopPropagation();
@@ -274,27 +401,41 @@ export function RunComposer(props: RunComposerProps) {
     }
   }
 
-  const verb = () => {
-    if (mode() === 'note') return 'save';
-    if (mode() === 'question') return 'ask';
-    return oneshot() ? 'run' : 'send';
-  };
-  const keys = () => `Enter to ${verb()} · Esc to clear`;
-
   /** What the chosen mode does with the passage, said once beside the button. */
   const hint = () => {
-    if (!isTask()) return 'Saved beside the document, never into it';
-    if (!oneshot()) return 'The agent edits your document directly.';
-    const cap = total() > MAX_DOCUMENT_CANDIDATES ? ` · max ${MAX_DOCUMENT_CANDIDATES}` : '';
-    return `Your document changes only when you accept a proposal.${cap}`;
+    if (!isTask() && !hasPassage())
+      return 'Select a passage in the document to attach this draft. Your text is kept.';
+    if (!isTask()) return '';
+    if (!oneshot()) return 'Edits the document directly.';
+    return total() > MAX_DOCUMENT_CANDIDATES ? `Max ${MAX_DOCUMENT_CANDIDATES} candidates.` : '';
+  };
+
+  const passageLabel = () => {
+    const s = selection();
+    if (s.startBlock !== s.endBlock) return 'Selected passage';
+    return props.blocks[s.startBlock]?.type === 'paragraph'
+      ? 'Selected paragraph'
+      : 'Selected block';
   };
 
   const scopeLabel = () => {
     const s = selection();
-    if (s.wholeDocument) return 'Whole document';
+    if (s.wholeDocument) return 'Choose a passage';
     const lines =
       s.startLine === s.endLine ? `line ${s.startLine}` : `lines ${s.startLine}–${s.endLine}`;
-    return s.heading ? `${lines} · ${s.heading}` : lines;
+    return `${passageLabel()} · ${s.heading ?? lines}`;
+  };
+
+  const rewriteTitle = () => {
+    if (!hasPassage()) return 'Rewrite whole document';
+    const heading = selection().heading;
+    return heading ? `Rewrite “${heading}”` : `Rewrite ${passageLabel().toLowerCase()}`;
+  };
+
+  const rewriteAction = () => {
+    if (!oneshot()) return sending() ? 'Sending…' : 'Apply directly';
+    if (documentStore.dispatching) return 'Starting…';
+    return total() > 1 ? 'Generate proposals' : 'Generate proposal';
   };
 
   return (
@@ -302,253 +443,314 @@ export function RunComposer(props: RunComposerProps) {
       ref={rootRef}
       class="docws-composer"
       role="dialog"
-      aria-label="Work on the selected passage"
-      classList={{ 'is-scoped': hasPassage(), 'is-fresh': fresh() }}
+      aria-label={
+        mode() === 'note'
+          ? 'Add comment'
+          : mode() === 'question'
+            ? 'Ask about this passage'
+            : rewriteTitle()
+      }
+      classList={{
+        'is-scoped': hasPassage(),
+        'is-fresh': fresh(),
+        'is-note': mode() === 'note',
+        'is-rewrite': isTask(),
+        'has-note-status': mode() === 'note' && (noteSaving() || noteSaveFailed()),
+      }}
       onFocusOut={handleFocusOut}
+      onKeyDown={(e) => {
+        // The field handles its own keys. Escape from the comment's buttons
+        // closes it too; the other modes have pickers whose Escape is their own.
+        if (e.key !== 'Escape' || mode() !== 'note' || e.target === textareaRef) return;
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }}
     >
+      {/* A comment has no title row: its close button and save status sit over
+          the field's corner, so the box is little more than the field. */}
       <div class="docws-composer-head">
-        <span class="docws-mode-tabs" role="tablist" aria-label="What to do with the passage">
+        <Show when={isTask()}>
+          <span class="docws-composer-title" title={rewriteTitle()}>
+            {rewriteTitle()}
+          </span>
+        </Show>
+        <Show when={mode() === 'question'}>
+          <span class="docws-composer-title">Ask</span>
+          <Show when={!hasPassage()}>
+            <span class="docws-composer-scope">{scopeLabel()}</span>
+          </Show>
+        </Show>
+        <Show when={mode() === 'note'}>
+          <span class="docws-note-status" role="status">
+            {noteSaving() ? 'Saving…' : noteSaveFailed() ? 'Not saved' : ''}
+          </span>
+          {/* Kept in the layout so a failed save does not shift the header. */}
           <button
             type="button"
-            class="docws-tab"
-            role="tab"
-            aria-selected={mode() === 'task'}
-            title="The agent edits your document directly"
-            onClick={() => setMode('task')}
+            class="docws-btn docws-btn-sm"
+            style={{ visibility: noteSaveFailed() ? 'visible' : 'hidden' }}
+            onClick={() => void saveNote()}
           >
-            <ActionIcon kind="task" />
-            Edit with agent
+            Retry
           </button>
-          <button
-            type="button"
-            class="docws-tab"
-            role="tab"
-            aria-selected={mode() === 'proposals'}
-            title="Agents draft candidates; review them before accepting"
-            onClick={() => setMode('proposals')}
-          >
-            <ActionIcon kind="proposals" />
-            Proposals
-          </button>
-          <button
-            type="button"
-            class="docws-tab"
-            role="tab"
-            aria-selected={mode() === 'note'}
-            disabled={!hasPassage()}
-            title={
-              !hasPassage()
-                ? 'Notes attach to a passage: pick one first'
-                : 'Write a note beside this passage'
-            }
-            onClick={() => setMode('note')}
-          >
-            <ActionIcon kind="note" />
-            Note
-          </button>
-          <button
-            type="button"
-            class="docws-tab"
-            role="tab"
-            aria-selected={mode() === 'question'}
-            disabled={!hasPassage()}
-            title={
-              !hasPassage()
-                ? 'Questions attach to a passage: pick one first'
-                : 'Ask an agent about this passage; the answer goes into a bubble'
-            }
-            onClick={() => setMode('question')}
-          >
-            <ActionIcon kind="question" />
-            Ask
-          </button>
-        </span>
-        <span class="docws-composer-scope" title={scopeLabel()}>
-          {scopeLabel()}
-        </span>
+        </Show>
         <button
           type="button"
           class="docws-composer-close"
-          aria-label={hasPassage() ? 'Clear the passage' : 'Close'}
-          title={hasPassage() ? 'Let go of the passage and close · Esc' : 'Close · Esc'}
-          onClick={() => props.onClose()}
+          aria-label="Close"
+          title="Close · Esc"
+          onClick={close}
         >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-            <path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z" />
-          </svg>
+          <CloseIcon size={14} />
         </button>
       </div>
-      <Show when={hasPassage()}>
-        <div class="docws-composer-quote">{selection().quote.slice(0, 400)}</div>
+      <Show when={hasPassage() && mode() !== 'note'}>
+        <div class="docws-composer-quote" title={scopeLabel()}>
+          {selection().quote.slice(0, 400)}
+        </div>
       </Show>
       <textarea
         ref={textareaRef}
-        aria-label="Instruction"
+        aria-label={
+          mode() === 'note' ? 'Comment' : mode() === 'question' ? 'Question' : 'Instruction'
+        }
         onKeyDown={handleKeyDown}
+        disabled={noteSaving()}
+        onBlur={(e) => {
+          // Leaving the window (alt-tab, devtools) is not leaving the note.
+          if (!document.hasFocus()) return;
+          if (mode() === 'note' && !rootRef?.contains(e.relatedTarget as Node | null))
+            void saveNote();
+        }}
         placeholder={
           isTask()
             ? hasPassage()
-              ? 'What should change here? e.g. find a simpler architecture, challenge these assumptions…'
-              : 'What should change in this document? Pick a passage to narrow it down.'
-            : mode() === 'note'
-              ? 'A note to yourself about this passage. It never changes the document.'
-              : 'A question about this passage. The answer lands in a bubble, not in the document.'
+              ? 'What should change?'
+              : 'What should change in this document?'
+            : mode() === 'question'
+              ? 'What would you like to know?'
+              : // Close, Esc, a click away and Ctrl/Cmd+Enter all keep it; say so once.
+                'Add a comment… saved when you click away'
         }
         value={instruction()}
-        onInput={(e) => setInstruction(e.currentTarget.value)}
+        onInput={(e) => {
+          setInstruction(e.currentTarget.value);
+          setDocumentComposerDraft({
+            ...documentStore.composerDraft,
+            text: instruction(),
+            mode: mode(),
+          });
+        }}
       />
-      <Show when={mode() === 'question'}>
-        <div class="docws-agent-row" role="radiogroup" aria-label="Agent to ask">
-          <For each={agents().filter((a) => documentAgentSupport(a.id).headless)}>
-            {(agent) => (
+      <Show when={isTask()}>
+        <details class="docws-proposal-options">
+          <summary>Options</summary>
+          <div class="docws-composer-option-row">
+            <span class="docws-tabs" role="group" aria-label="After rewriting">
               <button
                 type="button"
-                class="docws-agent-chip"
-                role="radio"
-                aria-checked={askAgent()?.id === agent.id}
-                aria-pressed={askAgent()?.id === agent.id}
-                disabled={agent.available === false}
-                title={
-                  agent.available === false ? 'Not installed' : 'Reads the document, cannot edit it'
-                }
-                onClick={() => setAskAgentId(agent.id)}
+                class="docws-tab"
+                aria-pressed={oneshot()}
+                title="Draft proposals to review before anything changes"
+                onClick={() => changeMode('proposals')}
               >
-                {agent.name}
+                Review first
               </button>
-            )}
-          </For>
-        </div>
-      </Show>
-      {/* Proposals: who drafts them is the decision, so the agents are in
-          plain view; model and main-session tuning sits one click away. */}
-      <Show when={oneshot()}>
-        <div class="docws-proposal-panel">
-          <div class="docws-proposal-head">
-            <span
-              class="docws-proposal-count"
-              classList={{ 'is-over': total() > MAX_DOCUMENT_CANDIDATES }}
-            >
-              {total()} of {MAX_DOCUMENT_CANDIDATES} candidates
+              <button
+                type="button"
+                class="docws-tab"
+                aria-pressed={!oneshot()}
+                title="Send the instruction to the agent, which edits the document"
+                onClick={() => changeMode('task')}
+              >
+                Apply directly
+              </button>
             </span>
-            <span class="docws-composer-hint">
-              Click an agent to add or drop it, its count to draft more than once.
-            </span>
-          </div>
-          <div class="docws-agent-row" role="group" aria-label="Agents">
-            <For each={agents()}>
-              {(agent) => {
-                const support = documentAgentSupport(agent.id);
-                const enabled = () => support.headless && agent.available !== false;
-                const count = () => counts()[agent.id] ?? 0;
-                const title = () =>
-                  !support.headless
-                    ? 'No headless mode known for this agent'
-                    : agent.available === false
-                      ? 'Not installed'
-                      : agent.id === mainAgentId()
-                        ? 'Main session (resumes previous context)'
-                        : 'One-shot alternate';
-                return (
-                  <div class="docws-agent-pick" classList={{ 'is-on': count() > 0 }}>
-                    <button
-                      type="button"
-                      class="docws-agent-chip"
-                      aria-pressed={count() > 0}
-                      disabled={!enabled()}
-                      title={title()}
-                      onClick={() => toggleAgent(agent)}
-                    >
-                      {agent.name}
-                      <Show when={agent.id === mainAgentId() && support.resume}>
-                        <span class="docws-main-badge">main</span>
-                      </Show>
-                    </button>
-                    <Show when={count() > 0}>
+            <Show when={oneshot()}>
+              {/* Bare numbers beside "Review first" read as steps, not a count. */}
+              <span class="docws-option-group">
+                {/* The group below carries the same name for screen readers. */}
+                <span aria-hidden="true">Proposals</span>
+                <span class="docws-tabs" role="group" aria-label="Proposals">
+                  <For each={[1, 2, 3]}>
+                    {(n) => (
                       <button
                         type="button"
-                        class="docws-count-btn"
-                        aria-label={`Candidates from ${agent.name}: ${count()}`}
-                        title={`${count()} candidate${count() === 1 ? '' : 's'} from this agent · click for ${(count() % MAX_PER_AGENT) + 1}`}
-                        onClick={(e) => bump(agent, e)}
+                        class="docws-tab"
+                        aria-pressed={alternatives() === n}
+                        aria-label={n === 1 ? '1 proposal' : `Compare ${n} alternatives`}
+                        title={n === 1 ? 'One proposal' : `Compare ${n} alternatives`}
+                        onClick={() => setAlternatives(n)}
                       >
-                        ×{count()}
+                        {n}
                       </button>
-                    </Show>
-                  </div>
-                );
-              }}
-            </For>
+                    )}
+                  </For>
+                </span>
+              </span>
+            </Show>
           </div>
-          <details class="docws-proposal-options">
-            <summary>Models and main session</summary>
-            <label>
-              Main session{' '}
+          <Show when={oneshot()}>
+            <Show when={!compare()}>
+              <label class="docws-option-field">
+                Agent
+                <select
+                  class="docws-select"
+                  value={singleAgent()?.id ?? ''}
+                  onChange={(e) => setSingleAgentId(e.currentTarget.value)}
+                >
+                  <For
+                    each={agents().filter(
+                      (a) => a.available !== false && documentAgentSupport(a.id).headless,
+                    )}
+                  >
+                    {(agent) => <option value={agent.id}>{agent.name}</option>}
+                  </For>
+                </select>
+              </label>
+            </Show>
+            <Show when={compare()}>
+              <div class="docws-proposal-panel">
+                <div class="docws-proposal-head">
+                  <span
+                    class="docws-proposal-count"
+                    classList={{ 'is-over': total() > MAX_DOCUMENT_CANDIDATES }}
+                  >
+                    {total()} of {MAX_DOCUMENT_CANDIDATES} candidates
+                  </span>
+                  <span class="docws-composer-hint">
+                    Click an agent to add or drop it, its count to draft more than once.
+                  </span>
+                </div>
+                <div class="docws-agent-row" role="group" aria-label="Agents">
+                  <For each={agents()}>
+                    {(agent) => {
+                      const support = documentAgentSupport(agent.id);
+                      const enabled = () => support.headless && agent.available !== false;
+                      const count = () => counts()[agent.id] ?? 0;
+                      const title = () =>
+                        !support.headless
+                          ? 'No headless mode known for this agent'
+                          : agent.available === false
+                            ? 'Not installed'
+                            : agent.id === mainAgentId()
+                              ? 'Main session (resumes previous context)'
+                              : 'One-shot alternate';
+                      return (
+                        <div class="docws-agent-pick" classList={{ 'is-on': count() > 0 }}>
+                          <button
+                            type="button"
+                            class="docws-agent-chip"
+                            aria-pressed={count() > 0}
+                            disabled={!enabled()}
+                            title={title()}
+                            onClick={() => toggleAgent(agent)}
+                          >
+                            {agent.name}
+                            <Show when={agent.id === mainAgentId() && support.resume}>
+                              <span class="docws-main-badge">main</span>
+                            </Show>
+                          </button>
+                          <Show when={count() > 0}>
+                            <button
+                              type="button"
+                              class="docws-count-btn"
+                              aria-label={`Candidates from ${agent.name}: ${count()}`}
+                              title={`${count()} candidate${count() === 1 ? '' : 's'} from this agent · click for ${(count() % MAX_PER_AGENT) + 1}`}
+                              onClick={(e) => bump(agent, e)}
+                            >
+                              ×{count()}
+                            </button>
+                          </Show>
+                        </div>
+                      );
+                    }}
+                  </For>
+                </div>
+              </div>
+            </Show>
+            <details class="docws-proposal-options">
+              <summary>Model and session</summary>
+              <label>
+                Main session{' '}
+                <select
+                  class="docws-select"
+                  value={mainAgentId()}
+                  onChange={(e) => {
+                    const next = e.currentTarget.value;
+                    const prevMain = mainAgentId();
+                    setDocumentMainAgent(next);
+                    setCounts((prev) =>
+                      prev[prevMain] && !prev[next]
+                        ? { ...without(prev, prevMain), [next]: prev[prevMain] }
+                        : prev,
+                    );
+                  }}
+                >
+                  <For each={resumable()}>{(a) => <option value={a.id}>{a.name}</option>}</For>
+                </select>
+              </label>
+              <Show when={slots().length > 0}>
+                <ModelRows slots={slots()} choice={choice} onChoice={setChoice} />
+              </Show>
+            </details>
+          </Show>
+        </details>
+      </Show>
+      <Show when={!isTask() && (hint() || mode() === 'question')}>
+        <div class="docws-composer-footer">
+          <Show when={hint()}>
+            <span class="docws-composer-hint">{hint()}</span>
+          </Show>
+          <Show when={mode() === 'question'}>
+            <Show when={askAgents().length > 1}>
               <select
                 class="docws-select"
-                value={mainAgentId()}
-                onChange={(e) => {
-                  const next = e.currentTarget.value;
-                  const prevMain = mainAgentId();
-                  setDocumentMainAgent(next);
-                  setCounts((prev) =>
-                    prev[prevMain] && !prev[next]
-                      ? { ...without(prev, prevMain), [next]: prev[prevMain] }
-                      : prev,
-                  );
-                }}
+                aria-label="Agent to ask"
+                value={askAgent()?.id ?? ''}
+                onChange={(e) => setAskAgentId(e.currentTarget.value)}
               >
-                <For each={resumable()}>{(a) => <option value={a.id}>{a.name}</option>}</For>
+                <For each={askAgents()}>
+                  {(agent) => <option value={agent.id}>{agent.name}</option>}
+                </For>
               </select>
-            </label>
-            <Show when={slots().length > 0}>
-              <ModelRows slots={slots()} choice={choice} onChoice={setChoice} />
             </Show>
-          </details>
-        </div>
-      </Show>
-      <div class="docws-composer-footer">
-        <span class="docws-composer-hint">{hint()}</span>
-        <span>{keys()}</span>
-        <Show
-          when={isTask()}
-          fallback={
             <button
               type="button"
               class="docws-btn docws-btn-sm docws-btn-primary"
-              disabled={!canAnnotate()}
-              onClick={() => void annotate()}
+              disabled={!canAsk()}
+              title={
+                askAgent()
+                  ? `${askAgent()?.name} answers beside the passage`
+                  : 'No agent is available.'
+              }
+              onClick={() => void askAgentAbout()}
             >
-              {saving() ? 'Saving…' : mode() === 'note' ? 'Save note' : 'Ask'}
-            </button>
-          }
-        >
-          <Show
-            when={oneshot()}
-            fallback={
-              <button
-                type="button"
-                class="docws-btn docws-btn-sm docws-btn-primary"
-                disabled={!canSend()}
-                title={installed().length === 0 ? 'No agent is installed.' : undefined}
-                onClick={() => void send()}
-              >
-                <SendIcon size={12} />
-                Send to agent
-              </button>
-            }
-          >
-            <button
-              type="button"
-              class="docws-btn docws-btn-sm docws-btn-primary"
-              disabled={!canRun()}
-              onClick={() => void run()}
-            >
-              <SparkleIcon size={12} />
-              {documentStore.dispatching ? 'Starting…' : 'Generate proposals'}
+              {saving() ? 'Asking…' : 'Ask'}
             </button>
           </Show>
-        </Show>
-      </div>
+        </div>
+      </Show>
+      <Show when={isTask()}>
+        <div class="docws-composer-footer">
+          <Show when={hint()}>
+            <span class="docws-composer-hint">{hint()}</span>
+          </Show>
+          <button
+            type="button"
+            class="docws-btn docws-btn-sm docws-btn-primary"
+            disabled={oneshot() ? !canRun() : !canSend()}
+            title={!oneshot() && installed().length === 0 ? 'No agent is installed.' : undefined}
+            onClick={() => submit()}
+          >
+            <Show when={oneshot()} fallback={<SendIcon size={12} />}>
+              <SparkleIcon size={12} />
+            </Show>
+            {rewriteAction()}
+          </button>
+        </div>
+      </Show>
     </div>
   );
 }

@@ -23,16 +23,19 @@
   color: var(--fg);
 }
 
+/* Keep the reading actions on one line as the tile changes size. */
 .docws-header {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  position: relative;
+  z-index: 3;
+  container: docws-header / inline-size;
+  display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px 8px;
+  min-width: 0;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--border);
   background: var(--bg-elevated);
   flex-shrink: 0;
-  min-width: 0;
   user-select: none;
 }
 
@@ -40,10 +43,25 @@
   display: flex;
   align-items: center;
   gap: 2px;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
-.docws-header-actions .docws-btn {
-  width: 28px;
+.docws-header-tools {
+  position: relative;
+  flex: 1 0 auto;
+  min-width: 0;
+  width: max-content;
+}
+
+/* The path dims while the document loads instead of a chip pushing it over. */
+.docws-header[aria-busy='true'] .docws-file-path {
+  opacity: 0.6;
+}
+
+.docws-header .docws-open-editor,
+.docws-header .docws-popover-trigger,
+.docws-header .docws-history-toggle {
   height: 28px;
   padding: 5px;
   justify-content: center;
@@ -52,42 +70,46 @@
   color: var(--fg-muted);
 }
 
-.docws-header-actions .docws-btn:hover:not(:disabled),
-.docws-header-actions .docws-btn[aria-pressed='true'] {
+.docws-header .docws-history-toggle {
+  font-size: 12px;
+}
+
+.docws-header .docws-open-editor[aria-pressed='true'],
+.docws-header .docws-popover-trigger[aria-expanded='true'] {
   color: var(--fg);
   background: var(--bg-hover);
 }
 
-.docws-header-actions .docws-close:hover {
-  color: var(--error);
-}
-
 .docws-navigation {
-  grid-column: 1 / -1;
   display: flex;
+  flex: 0 1 auto;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-.docws-navigation .docws-tabs {
-  margin-left: 0;
-  flex-shrink: 0;
+.docws-files-anchor {
+  position: relative;
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 270px;
 }
 
 .docws-file-path {
   display: flex;
-  flex: 1;
+  flex: 0 1 auto;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 4px;
   min-width: 0;
   padding: 4px 0;
   border: none;
   background: transparent;
-  color: var(--fg-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-weight: 600;
+  font-size: 13px;
   cursor: pointer;
 }
 
@@ -102,7 +124,7 @@
 }
 
 .docws-file-path:hover {
-  color: var(--link);
+  background: var(--bg-hover);
 }
 
 .docws-back {
@@ -110,54 +132,17 @@
   flex-shrink: 0;
 }
 
-.docws-status {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
 /* The header itself is the window drag region. Carve out every possible
    control so the entire remaining background behaves consistently. These
    declarations also protect controls that overlap the native title strip. */
 .docws-header button,
+.docws-header label,
 .docws-header input,
 .docws-header select,
 .docws-header textarea,
-.docws-header a {
+.docws-header a,
+.docws-files-popover {
   -webkit-app-region: no-drag;
-}
-
-.docws-title {
-  display: flex;
-  min-width: 0;
-  max-width: 100%;
-  align-items: center;
-  gap: 8px;
-  font-weight: 600;
-  font-size: 14px;
-}
-
-/* The name gives way first, on one line; the buttons after it keep their
-   place instead of being painted over by the path that follows. */
-.docws-title > span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.docws-title svg {
-  color: var(--accent);
-  flex-shrink: 0;
-}
-
-/* File names remain available at every width; History carries branch details. */
-@container (max-width: 960px) {
-  .docws-navigation .docws-head-chip {
-    display: none;
-  }
 }
 
 .docws-open-editor {
@@ -175,7 +160,7 @@
   font-size: 11px;
   color: var(--fg-subtle);
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-subtle);
   white-space: nowrap;
   flex-shrink: 0;
@@ -253,9 +238,9 @@
   margin-left: 6px;
   font-size: 11px;
   padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--accent-text);
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  color: var(--fg-muted);
 }
 
 .docws-btn {
@@ -283,20 +268,18 @@
 }
 
 .docws-btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-text);
+  background: transparent;
+  border-color: var(--border);
+  color: var(--fg);
   font-weight: 600;
 }
 
 .docws-btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--bg-hover);
 }
 
-/* Dimming the accent alone still reads as a live button; take the colour away. */
+/* Keep disabled primary actions quieter than available actions. */
 .docws-btn-primary:disabled {
-  background: var(--bg-hover);
-  border-color: var(--border);
   color: var(--fg-muted);
 }
 
@@ -307,6 +290,39 @@
 .docws-btn-sm {
   padding: 3px 8px;
   font-size: 12px;
+}
+
+.docws-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+
+.docws-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+/* Reverting history is routine and asks before it acts, so it stays neutral
+   and shows its weight only on hover. */
+.docws-btn.docws-btn-quiet-danger:hover:not(:disabled) {
+  color: var(--error);
+}
+
+.docws-icon-btn.docws-btn-danger {
+  color: var(--fg-muted);
+}
+
+.docws-icon-btn.docws-btn-danger:hover {
+  color: var(--error);
 }
 
 .docws-dialog-title {
@@ -427,6 +443,81 @@
   white-space: nowrap;
 }
 
+/* Waiting for the reader, at the top of the document: plain text and a plain
+   button, since the panel's tabs already carry the loud flags. */
+/* In flow rather than overlaid, so it never hides the opening lines: it
+   arrives as new content, and scroll anchoring keeps the prose in view still
+   when the reader is further down. Sticky keeps it visible while scrolling. */
+.docws-attention {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--island-bg);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.docws-attention-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The project's files, dropped from the path button in the header. */
+.docws-files-popover {
+  position: absolute;
+  z-index: 20;
+  top: 100%;
+  left: 0;
+  width: min(360px, calc(100cqw - 50px));
+  max-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.3);
+}
+
+.docws-files-filter {
+  margin: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.docws-files-section {
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  overflow: auto;
+}
+
+.docws-files-section .docws-rail-title {
+  padding: 2px 10px;
+}
+
+.docws-files-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.docws-tree-row.is-active {
+  background: var(--bg-hover);
+}
+
 /* ── File tree ── */
 
 .docws-files {
@@ -511,7 +602,6 @@
    the composer can float over the column instead of pushing the prose down. */
 .docws-doc-main {
   container-type: inline-size;
-  container-name: document-pane;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -531,13 +621,19 @@
   position: relative;
   max-width: 800px;
   margin: 0 auto;
-  padding: 20px clamp(16px, 4cqi, 32px) 280px;
+  padding: 20px 40px 280px;
 }
 
 /* Full width is a choice, remembered across workspaces: wide tables and
    diagrams get the whole column instead of a reading measure. */
 .docws-doc.is-full-width {
   max-width: none;
+}
+
+.docws-content {
+  /* Keep authored stacking contexts below workspace controls. This wrapper is
+     outside the scope of the document's own styles. */
+  isolation: isolate;
 }
 
 /* The shared dialog prose style caps itself at 720px, which is hidden inside
@@ -569,6 +665,21 @@
 /* Kept mounted while previewing so blocks, annotations and scroll position
    survive the toggle; re-rendering them on every switch is wasted work. */
 .docws-scroll.is-hidden {
+  display: none;
+}
+
+/* A page its scripts build, shown as itself: it fills the pane the way a browser's viewport would. */
+.docws-live-page {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.docws-live-attention:has(.docws-attention) {
+  padding: 8px 8px 0;
+}
+
+.docws-live-page.is-hidden {
   display: none;
 }
 
@@ -607,6 +718,17 @@
   font-size: 12px;
 }
 
+/* Wraps rather than truncates: a save error has to be readable in full. */
+.docws-editor-notice {
+  flex: 1;
+  min-width: 0;
+  color: var(--warning);
+}
+
+.docws-editor-notice.is-error {
+  color: var(--error);
+}
+
 .docws-editor-pane .cm-editor {
   font-size: 16px;
 }
@@ -616,54 +738,49 @@
   background: var(--bg-input);
 }
 
-/* White canvas is what a browser gives a page by default; a page that sets its
-   own background paints over it. */
-.docws-html-viewport {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.docws-html-preview {
-  display: block;
-  border: 0;
-  background: #fff;
-  transform-origin: top left;
-}
-
 .docws-content:not(.docws-page) .doc-block {
   position: relative;
   border-radius: var(--radius-sm);
   margin: 0 -10px;
   padding: 2px 10px;
-  transition: background 0.1s ease;
+  transition: background var(--motion-fast) var(--ease-out);
 }
 
 .docws-content.docws-selectable:not(.docws-page) .doc-block:hover:not(.is-selected) {
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
-/* The picked passage is ringed on all four sides, not just barred on the left:
-   a tint alone is easy to lose next to a changed or scoped block. The blocks of
-   one passage sit edge to edge, so each shared edge drops out and the range
-   reads as a single outline instead of a stack of boxes. */
+/* The bar marks the passage an action will take; the tint stays at hover
+   strength so the text selection on top of it is the one highlight read.
+   Adjacent blocks share one highlight, with rounded ends only at its boundaries. */
 .docws-content:not(.docws-page) .doc-block.is-selected {
-  --sel-edge-top: inset 0 2px 0 var(--accent);
-  --sel-edge-bottom: inset 0 -2px 0 var(--accent);
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  box-shadow:
-    inset 3px 0 0 var(--accent),
-    inset -2px 0 0 var(--accent),
-    var(--sel-edge-top),
-    var(--sel-edge-bottom);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .docws-content:not(.docws-page) .doc-block.is-selected + .doc-block.is-selected {
-  --sel-edge-top: 0 0 transparent;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
 }
 
 .docws-content:not(.docws-page) .doc-block.is-selected:has(+ .doc-block.is-selected) {
-  --sel-edge-bottom: 0 0 transparent;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.docws-content ::selection {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.docws-content:not(.docws-page) .doc-block > div > :is(h1, h2) {
+  border-bottom: 0;
+  padding-bottom: 0;
+  line-height: 1.3;
+  margin-block-end: 0.3em;
+}
+
+.docws-content:not(.docws-page) .doc-block > div > p {
+  margin-block: 0.35em;
 }
 
 .docws-content:not(.docws-page) .doc-block.is-changed {
@@ -711,9 +828,28 @@
   line-height: normal;
 }
 
+/* A page's fixed and absolute elements, its body among them, are placed in
+   this box, which the viewer's scroll area clips: a page cannot lay anything
+   over the app. The frame is the body's parent, outside the page's scope, so
+   no rule of the page can lift the containment; and like a browser's root it
+   keeps the body's margin from collapsing out of the page. */
+.docws-page-frame {
+  contain: layout;
+}
+
 /* The body margin a browser starts from; the page's own body rules replace it. */
 .docws-page-body {
   margin: 8px;
+}
+
+/* A browser paints the body's background over the whole canvas; here it
+   covers the body's box, so the body grows to hold its floats. Clearing them
+   after its content, rather than making it a formatting context of its own,
+   leaves its margins collapsing with its children's as a browser's do. */
+.docws-page-body::after {
+  content: '';
+  display: block;
+  clear: both;
 }
 
 /* The page's own elements are the blocks, so nothing here may move them:
@@ -764,7 +900,7 @@
 }
 
 /* Inside a heading on a white page rather than in the app's gutter. */
-.docws-page .docws-section-btn {
+.docws-page :is(.docws-section-btn, .docws-passage-btn) {
   left: auto;
   right: 2px;
   top: 50%;
@@ -773,13 +909,14 @@
   color: #8a8a8a;
 }
 
-.docws-page .docws-section-btn:hover {
+.docws-page :is(.docws-section-btn, .docws-passage-btn):hover {
   color: #222;
   border-color: #ccc;
   background: #f0f0f0;
 }
 
-.docws-section-btn {
+.docws-section-btn,
+.docws-passage-btn {
   position: absolute;
   left: -30px;
   top: 0.55em;
@@ -791,18 +928,23 @@
   color: var(--fg-subtle);
   font-size: 13px;
   cursor: pointer;
+  user-select: none;
   opacity: 0;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.doc-block:hover .docws-section-btn,
-.docws-section-btn:focus-visible {
+.docws-passage-btn::before {
+  content: '⋮';
+}
+
+.doc-block:hover :is(.docws-section-btn, .docws-passage-btn),
+:is(.docws-section-btn, .docws-passage-btn):focus-visible {
   opacity: 1;
 }
 
-.docws-section-btn:hover {
+:is(.docws-section-btn, .docws-passage-btn):hover {
   color: var(--fg);
   border-color: var(--border);
   background: var(--bg-elevated);
@@ -831,7 +973,7 @@
   visibility: hidden;
   opacity: 0;
   transition:
-    opacity 0.1s ease,
+    opacity 0.1s var(--ease-out),
     visibility 0s linear 0.1s;
 }
 
@@ -841,14 +983,15 @@
   visibility: visible;
   opacity: 1;
   transition:
-    opacity 0.1s ease 0.12s,
+    opacity 0.1s var(--ease-out) 0.12s,
     visibility 0s;
 }
 
 .docws-block-action {
   position: relative;
-  width: 22px;
-  height: 22px;
+  height: 28px;
+  gap: 5px;
+  font: 12px var(--font-ui);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -857,7 +1000,22 @@
   background: transparent;
   color: var(--fg-muted);
   cursor: pointer;
+  padding: 0 7px;
+}
+
+.docws-block-actions.is-compact {
   padding: 0;
+  box-shadow: none;
+}
+
+.docws-block-actions.is-compact .docws-block-action {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
+.docws-block-actions.is-compact .docws-block-action > span {
+  display: none;
 }
 
 .docws-block-action:hover,
@@ -870,25 +1028,12 @@
   transform: translateY(1px);
 }
 
-/* Editing the source is a different kind of act from briefing an agent. */
-.docws-block-action[data-kind='edit'] {
-  margin-left: 5px;
-}
-
-.docws-block-action[data-kind='edit']::before {
-  content: '';
-  position: absolute;
-  left: -4px;
-  top: 4px;
-  bottom: 4px;
-  width: 1px;
-  background: var(--border);
-}
-
-/* The label as an instant tooltip: the native one takes a second, and the
-   glyphs alone do not tell task from note. Right-aligned so the long labels
-   grow into the column, never past its edge. */
-.docws-block-action::after {
+/* The label as an instant tooltip on the icon-only bar: the native one takes
+   a second, and the glyph alone does not say what it does. The labelled bar
+   already reads its labels, and a tooltip there would cover the selected
+   passage. Right-aligned so the long labels grow into the column, never past
+   its edge. */
+.docws-block-actions.is-compact .docws-block-action::after {
   content: attr(aria-label);
   position: absolute;
   right: 0;
@@ -902,13 +1047,15 @@
   white-space: nowrap;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.1s ease;
+  transition: opacity var(--motion-fast) var(--ease-out);
 }
 
-.docws-block-action:hover::after,
-.docws-block-action:focus-visible::after {
+.docws-block-actions.is-compact .docws-block-action:hover::after,
+.docws-block-actions.is-compact .docws-block-action:focus-visible::after {
   opacity: 1;
-  transition-delay: 0.3s;
+  /* A short beat so sweeping the pointer along the bar does not flash every
+     label, still within the ~100ms hover budget. */
+  transition-delay: 100ms;
 }
 
 .docws-page .docws-block-action::after {
@@ -957,6 +1104,13 @@
   max-width: 100%;
 }
 
+/* The shared prose style shouts table headers in capitals; a document keeps
+   the author's own case. */
+.docws-content.plan-markdown-dialog th {
+  text-transform: none;
+  letter-spacing: normal;
+}
+
 .docws-content .mermaid-block {
   padding: 8px;
   background: var(--bg-input);
@@ -974,100 +1128,140 @@
 }
 
 .docws-toolbar {
-  position: sticky;
-  top: 0;
-  z-index: 3;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
   align-items: center;
-  padding: 7px 10px;
-  min-height: 42px;
-  background: var(--island-bg);
-  border-bottom: 1px solid var(--border-subtle);
+  gap: 4px;
   font-size: 12px;
   color: var(--fg-muted);
 }
 
-/* The view tabs lead the toolbar and must not drift with what shows on the
-   right; Full width goes away in the page view. */
-.docws-toolbar .docws-tabs {
-  margin-left: 0;
-}
-
-/* The hint is the one thing in the toolbar that can give way: on one line,
-   cut short, so the buttons keep their row in a narrow column. */
 .docws-toolbar-label {
-  flex: 1 1 100px;
+  contain: inline-size;
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 11px;
 }
 
-.docws-toolbar-spacer {
-  margin-left: auto;
+.docws-tour-controls {
+  display: flex;
+  align-items: center;
 }
 
-.docws-width-toggle[aria-pressed='true'] {
-  background: var(--bg-selected);
-  border-color: var(--border-focus);
+.docws-tour-controls .docws-toolbar-task {
+  padding-right: 2px;
+  color: var(--fg-muted);
+  border-color: transparent;
+  background: transparent;
 }
 
-@container document-pane (max-width: 600px) {
-  .docws-toolbar-label {
-    display: none;
-  }
+.docws-header .docws-tour-controls .docws-popover-trigger {
+  min-width: 20px;
+  padding-inline: 2px;
 }
 
-@container document-pane (max-width: 380px) {
-  .docws-width-label {
-    display: none;
-  }
+/* Each popover finds only its own trigger. */
+.docws-popover-anchor {
+  anchor-scope: --docws-popover;
+}
 
-  .docws-toolbar {
-    gap: 5px;
-    padding-inline: 6px;
-  }
+.docws-popover-trigger {
+  anchor-name: --docws-popover;
+}
 
-  .docws-toolbar .docws-btn-sm {
-    padding-inline: 6px;
-  }
+/* Opens in the top layer and is held under its trigger from there. */
+.docws-options {
+  position: fixed;
+  position-anchor: --docws-popover;
+  inset: auto;
+  top: calc(anchor(bottom) + 4px);
+  right: anchor(right);
+  margin: 0;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-soft);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  font: 12px var(--font-ui);
+  -webkit-app-region: no-drag;
+}
+
+.docws-options > button,
+.docws-options > label,
+.docws-zoom-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 3px 8px;
+}
+
+.docws-options button {
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.docws-options button:not(:disabled):hover,
+.docws-options label:hover {
+  background: var(--bg-hover);
+}
+
+.docws-options button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.docws-zoom-row {
+  justify-content: space-between;
 }
 
 .docws-zoom {
   display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  font-variant-numeric: tabular-nums;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  overflow: hidden;
+  font-variant-numeric: tabular-nums;
 }
 
-.docws-zoom .docws-btn {
-  min-width: 28px;
-  height: 26px;
-  justify-content: center;
-  border: none;
-  border-radius: 0;
-  background: transparent;
+.docws-zoom button {
+  min-width: 24px;
+  height: 24px;
 }
 
-.docws-zoom .docws-btn + .docws-btn {
-  border-left: 1px solid var(--border-subtle);
+@container docws-header (max-width: 480px) {
+  .docws-secondary-label,
+  .docws-quick-edit .docws-quick-edit-label {
+    display: none;
+  }
+
+  .docws-header .docws-open-editor,
+  .docws-header .docws-history-toggle,
+  .docws-header .docws-popover-trigger {
+    padding-inline: 3px;
+  }
+
+  .docws-navigation,
+  .docws-toolbar {
+    gap: 2px;
+  }
 }
 
-.docws-zoom .docws-width-toggle[aria-pressed='true'] {
-  background: var(--bg-selected);
-}
-
-.docws-zoom .docws-btn:not(:disabled):hover {
-  background: var(--bg-hover);
-}
-
-.docws-zoom .docws-btn:focus-visible {
-  outline-offset: -2px;
+@container docws-header (max-width: 370px) {
+  .docws-primary-label {
+    display: none;
+  }
 }
 
 /* ── Composer ── */
@@ -1081,15 +1275,9 @@
   bottom: 0;
   display: flex;
   justify-content: center;
-  padding: 0 24px 18px;
+  padding: 0 24px 12px;
   pointer-events: none;
   z-index: 8;
-}
-
-/* Kept mounted while previewing, so a half-typed instruction survives the
-   toggle; the sandboxed render has no passage to act on. */
-.docws-composer-layer.is-hidden {
-  display: none;
 }
 
 /* Hung off the picked passage; the pane sets `top`. */
@@ -1099,18 +1287,18 @@
 
 .docws-composer {
   pointer-events: auto;
-  width: min(760px, 100%);
+  width: min(480px, 100%);
   max-height: min(60vh, 560px, calc(var(--docws-composer-space, 100vh) - 18px));
   overflow-y: auto;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-soft);
-  padding: 12px 14px;
+  padding: 6px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  transition: border-color 160ms ease;
+  gap: 6px;
+  transition: border-color var(--motion-fast) var(--ease-out);
 }
 
 /* Always present, so it steps back while the reader is in the prose and
@@ -1119,13 +1307,17 @@
   border-color: var(--border-subtle);
 }
 
+.docws-composer.is-rewrite {
+  padding: 10px;
+  gap: 8px;
+}
+
 /* In a short split pane, scroll the contents instead of squeezing controls. */
 .docws-composer > * {
   flex-shrink: 0;
 }
 
-/* What to do, and where: the tabs, the passage, and a way out. Never wraps;
-   a long heading in the scope gives way instead. */
+/* Keep the close button in place when a scope heading is long. */
 .docws-composer-head {
   display: flex;
   align-items: center;
@@ -1134,8 +1326,61 @@
   color: var(--fg-subtle);
 }
 
-/* What the instruction will act on. A shade louder than the rest of the
-   header: it is the one thing here that changes as you pick. */
+.docws-composer-title {
+  color: var(--fg);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.docws-composer.is-rewrite .docws-composer-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.docws-note-status {
+  flex: 1;
+  text-align: right;
+  color: var(--fg-muted);
+}
+
+.docws-composer.is-note {
+  position: relative;
+}
+
+/* Over the field's top-right corner; only its visible controls take clicks,
+   so the rest of the corner still reaches the field. */
+.docws-composer.is-note .docws-composer-head {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.docws-composer.is-note .docws-composer-head > * {
+  pointer-events: auto;
+}
+
+.docws-composer.is-note .docws-note-status:not(:empty) {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+}
+
+.docws-composer.is-note textarea {
+  padding-right: 34px;
+}
+
+/* "Saving…" or "Not saved" and Retry sit over the first line; the text makes
+   way for them while they show, rather than hide under them. */
+.docws-composer.is-note.has-note-status textarea {
+  padding-right: 160px;
+}
+
+/* The selected passage gives way to the action and close button. */
 .docws-composer-scope {
   flex: 1;
   min-width: 0;
@@ -1147,6 +1392,7 @@
 }
 
 .docws-composer-close {
+  margin-left: auto;
   flex: none;
   width: 24px;
   height: 24px;
@@ -1172,17 +1418,16 @@
 .docws-composer-quote {
   font-size: 12px;
   color: var(--fg-muted);
-  border-left: 3px solid var(--accent);
+  border-left: 2px solid var(--border);
   padding-left: 8px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-family: var(--font-mono);
 }
 
 .docws-composer textarea {
   width: 100%;
-  min-height: 64px;
+  min-height: 52px;
   resize: vertical;
   background: var(--bg-input);
   border: 1px solid var(--border);
@@ -1204,12 +1449,16 @@
   box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--border-focus) 38%, transparent);
 }
 
+.docws-composer.is-rewrite textarea {
+  min-height: 72px;
+}
+
 /* The proposals panel: the agents up front, tuning folded away below. */
 .docws-proposal-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 6px 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--bg-input) 60%, transparent);
@@ -1243,6 +1492,15 @@
   gap: 6px;
 }
 
+/* A task that is on, such as Edit or the tour, shows it on its own button, in
+   accent as the task title bar's toggles do: both change what clicks in the
+   document do, so the state must read at a glance. */
+.docws-toolbar-task[aria-pressed='true'] {
+  color: var(--accent);
+  background: var(--bg-selected-subtle);
+  border-color: var(--border-focus);
+}
+
 .docws-proposal-options {
   font-size: 12px;
   color: var(--fg-muted);
@@ -1250,19 +1508,46 @@
 
 .docws-proposal-options summary {
   cursor: pointer;
-  padding: 4px 0;
+  padding: 2px 0;
 }
 
 .docws-proposal-options[open] > :not(summary) {
-  margin-top: 10px;
+  margin-top: 6px;
 }
 
 .docws-proposal-options > label {
   display: block;
 }
 
+.docws-composer-option-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.docws-option-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.docws-composer-option-row .docws-tabs {
+  margin-left: 0;
+}
+
+.docws-composer-option-row .docws-tab {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+
+.docws-composer-option-row .docws-tab[aria-pressed='true'] {
+  background: var(--bg-selected);
+  color: var(--fg);
+}
+
 .docws-refinement {
-  margin-top: 8px;
+  margin-top: 6px;
 }
 
 .docws-refinement p {
@@ -1271,14 +1556,14 @@
 }
 
 .docws-refinement textarea {
-  min-height: 72px;
-  margin-bottom: 8px;
+  min-height: 56px;
+  margin-bottom: 6px;
 }
 
 .docws-block-editor {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   color: var(--fg);
 }
 
@@ -1296,10 +1581,10 @@
 }
 
 .docws-block-editor textarea {
-  min-height: 180px;
+  min-height: 120px;
   max-height: 55vh;
   resize: vertical;
-  padding: 12px;
+  padding: 8px 10px;
   background: var(--bg-input);
   color: var(--fg);
   border: 1px solid var(--border);
@@ -1307,6 +1592,28 @@
   font-family: var(--font-mono);
   font-size: 14px;
   line-height: 1.5;
+}
+
+/* In place of the block, the source takes the block's room and grows with it. */
+.docws-block-editor.is-inline {
+  margin: 4px 0;
+}
+
+.docws-block-live {
+  padding: 6px 0;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+/* Over the live editor's own padding, sized for a whole document. */
+.docws-block-live .cm-editor .cm-content {
+  min-height: 2lh;
+  padding: 0 10px;
+}
+
+.docws-block-live .cm-editor {
+  font-size: 16px;
 }
 
 .docws-agent-row {
@@ -1322,7 +1629,7 @@
   gap: 6px;
   background: var(--bg-input);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 4px 6px 4px 10px;
   color: var(--fg-muted);
   font-family: var(--font-ui);
@@ -1358,7 +1665,7 @@
 .docws-count-btn {
   min-width: 22px;
   height: 20px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--bg-elevated);
   color: var(--fg);
@@ -1436,8 +1743,16 @@
   text-overflow: ellipsis;
 }
 
+.docws-composer-footer .docws-composer-hint {
+  white-space: normal;
+}
+
 .docws-composer-footer > :not(.docws-composer-hint) {
   flex: none;
+}
+
+.docws-composer-footer > button {
+  margin-left: auto;
 }
 
 .docws-select {
@@ -1495,7 +1810,7 @@
   text-transform: uppercase;
   letter-spacing: 0.05em;
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   color: var(--fg-muted);
   white-space: nowrap;
@@ -1561,7 +1876,7 @@
 
 .docws-output-body {
   margin: 0;
-  min-height: 200px;
+  min-height: 120px;
   max-height: 60vh;
   overflow: auto;
   font-family: var(--font-mono);
@@ -1573,7 +1888,7 @@
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 10px;
+  padding: 8px;
 }
 
 .docws-candidate-head {
@@ -1675,15 +1990,19 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--border);
   user-select: none;
 }
 
 /* The head is the window drag region while the view fills the window; on
    macOS the traffic lights sit in its top-left corner, so it starts to their
-   right, as the workspace header does. */
+   right, as the workspace header does. Its 32px height matches
+   .mac-titlebar-spacer so the controls centre on the traffic lights. */
 .docws-compare-dialog.is-mac .docws-compare-dialog-head {
+  height: 32px;
+  padding-top: 0;
+  padding-bottom: 0;
   padding-left: 86px;
 }
 
@@ -1695,8 +2014,8 @@
 .docws-compare-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 18px;
+  gap: 10px;
+  padding: 5px 14px;
   border-bottom: 1px solid var(--border);
   font-size: 12px;
   color: var(--fg-muted);
@@ -1718,6 +2037,26 @@
   gap: 6px;
   cursor: pointer;
   user-select: none;
+}
+
+/* The tour's code check reads as one phrase beside its button; while it cannot
+   be changed it stops inviting a click. */
+.docws-tour-check {
+  white-space: nowrap;
+}
+
+.docws-tour-check:has(input:disabled) {
+  cursor: default;
+}
+
+/* One label column across the rows, so Model and Reasoning line up and share a width. */
+.docws-tour-model {
+  display: grid;
+  grid-template-columns: 5.5em 1fr;
+}
+
+.docws-tour-model > select {
+  width: 100%;
 }
 
 .docws-columns {
@@ -1861,7 +2200,9 @@
 }
 
 .docws-diff-hunk {
-  color: var(--info);
+  color: var(--fg-subtle);
+  font-family: var(--font-ui);
+  font-size: 11px;
   margin-top: 8px;
 }
 
@@ -1933,6 +2274,21 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* The files a commit changed; Revert undoes it in all of them. */
+.docws-history-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.docws-history-files .docws-tabs {
+  margin-left: 0;
+  flex-wrap: wrap;
 }
 
 .docws-history-body {
@@ -2015,15 +2371,15 @@
 
 .docws-bubble {
   margin: 6px 0 10px 12px;
-  padding: 10px 12px;
+  padding: 6px 8px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--task-panel-bg);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.45;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   position: relative;
   outline: none;
 }
@@ -2085,19 +2441,41 @@
   text-decoration: line-through;
 }
 
-.docws-bubble-head {
+/* The note and its actions share one row, so there is no header bar. */
+.docws-bubble-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.docws-bubble-main .docws-bubble-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.docws-bubble-actions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin: -2px -4px 0 0;
+  opacity: 0.55;
+}
+
+.docws-bubble:hover .docws-bubble-actions,
+.docws-bubble:focus-within .docws-bubble-actions {
+  opacity: 1;
+}
+
+/* Quiet footer for the badges and the stamp; the time is the one part that can
+   lose characters, so it gives way first and keeps the full stamp in its title. */
+.docws-bubble-meta {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 11px;
   color: var(--fg-subtle);
 }
-
-/* In a popover the head has to hold a badge, a time and three buttons on one
-   row: the time is the one part that can lose characters, so it gives way
-   first and keeps the full stamp in its title. */
 .docws-bubble-time {
-  font-family: var(--font-mono);
   flex: 0 1 auto;
   min-width: 0;
   white-space: nowrap;
@@ -2112,7 +2490,6 @@
 }
 
 .docws-bubble-quote {
-  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--fg-subtle);
   border-left: 2px solid var(--border);
@@ -2164,9 +2541,12 @@
   text-align: left;
 }
 
+/* Inside the column's padding, with a little slack for rounding: any further
+   and it widens the page, which gains a horizontal scrollbar in a pane
+   narrower than the column. */
 .docws-content:not(.docws-page) .docws-marker {
   top: 0.1em;
-  right: -34px;
+  right: -28px;
 }
 
 /* On a page the marker sits inside the block, like the § button: the page's
@@ -2176,7 +2556,7 @@
   right: 2px;
 }
 
-.docws-page .doc-block:has(.docws-section-btn) .docws-marker {
+.docws-page .doc-block:has(.docws-section-btn, .docws-passage-btn) .docws-marker {
   right: 26px;
 }
 
@@ -2192,14 +2572,16 @@
   pointer-events: auto;
 }
 
+/* Filled, where the hover button that adds a comment is outlined, so the
+   margin shows at a glance which passages already have one. */
 .docws-marker-btn {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   padding: 3px 5px;
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   border-radius: var(--radius-xs);
-  background: var(--bg-elevated);
+  background: color-mix(in srgb, currentColor 16%, var(--bg-elevated));
   color: var(--review);
   line-height: 1;
   cursor: pointer;
@@ -2238,10 +2620,11 @@
   width: min(440px, calc(100vw - 64px));
   max-height: 60vh;
   overflow-y: auto;
-  padding: 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  background: var(--island-bg);
+  /* The comment box's own surface, so a saved comment stands off the prose
+     the same way the one being written does. */
+  background: var(--bg-elevated);
   box-shadow: var(--shadow-pop);
   font-family: var(--font-ui);
   color: var(--fg);
@@ -2250,7 +2633,7 @@
   visibility: hidden;
   opacity: 0;
   transition:
-    opacity 0.1s ease 0.05s,
+    opacity 0.1s var(--ease-out) 0.05s,
     visibility 0s linear 0.15s;
 }
 
@@ -2258,16 +2641,21 @@
   visibility: visible;
   opacity: 1;
   transition:
-    opacity 0.1s ease,
+    opacity 0.1s var(--ease-out),
     visibility 0s;
 }
 
+/* The popover is the frame: its comments drop their own border and radius
+   instead of nesting a box in a box. */
 .docws-marker-pop .docws-bubble {
   margin: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
 }
 
 .docws-marker-pop .docws-bubble + .docws-bubble {
-  margin-top: 8px;
+  border-top: 1px solid var(--border-subtle);
 }
 
 /* The dot points at the passage from the margin; in the popover it has nothing
@@ -2276,13 +2664,21 @@
   display: none;
 }
 
+/* A passing offer, so it floats below the header instead of reflowing it,
+   under the document's actions rather than over the side panel. */
 .docws-undo {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 5;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-soft);
   color: var(--fg);
 }
 
@@ -2291,29 +2687,6 @@
   padding: 10px 12px;
   border: 1px dashed var(--border);
   border-radius: var(--radius-md);
-}
-
-.docws-mode-tabs {
-  display: inline-flex;
-  gap: 2px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 2px;
-  /* A narrow column scrolls the strip rather than wrapping a label onto
-     three lines; the scope text beside it has already given way. */
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.docws-mode-tabs .docws-tab {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 10px;
-  font-size: 12px;
 }
 
 /* --- Partial acceptance --------------------------------------------------
@@ -2342,6 +2715,44 @@
   cursor: pointer;
 }
 
+.docws-hunk-toggles.has-scope-note {
+  position: static;
+  margin-inline-start: -26px;
+  align-items: flex-start;
+}
+
+.docws-hunk-scope {
+  margin-inline-start: 12px;
+  font: 500 12px var(--font-ui);
+}
+
+.docws-compare .docws-warning,
+.docws-hunk-scope {
+  color: color-mix(in srgb, var(--warning) 70%, var(--fg));
+}
+
+.docws-content:not(.docws-page) .doc-block.is-changed:has(.docws-word-del, .docws-word-ins) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.docws-content .docws-word-del {
+  background: var(--diff-remove-bg);
+  text-decoration: line-through;
+  text-decoration-color: var(--error);
+}
+
+.docws-content .docws-word-ins {
+  background: var(--diff-add-bg);
+  text-decoration: underline;
+  text-decoration-color: var(--success);
+  text-underline-offset: 0.15em;
+}
+
+.docws-word-del + .docws-word-ins {
+  margin-inline-start: 0.2em;
+}
+
 .docws-hunk-toggle input {
   margin: 0;
   cursor: pointer;
@@ -2353,7 +2764,7 @@
 .docws-content:not(.docws-page) .doc-block.is-declined {
   background: transparent;
   box-shadow: inset 3px 0 0 var(--border);
-  opacity: 0.5;
+  color: var(--fg-muted);
 }
 
 .docws-page .doc-block.is-declined {
@@ -2368,8 +2779,8 @@
 .docws-merge-panel {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 18px;
+  gap: 6px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--border);
   font-size: 12px;
 }
@@ -2381,7 +2792,7 @@
 }
 
 .docws-merge-panel textarea {
-  min-height: 64px;
+  min-height: 48px;
 }
 
 .docws-merge-row {
@@ -2507,4 +2918,136 @@
 
 .doc-block[hidden] {
   display: none;
+}
+
+/* Hiding the rail preserves its terminal and the user's split sizes. */
+.docws-split.is-rail-collapsed > .rp-cell:last-child,
+.docws-split.is-rail-collapsed > .resize-handle {
+  display: none;
+}
+
+.docws-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.docws-history-actions > span:not(.docws-head-chip) {
+  flex: 1;
+}
+
+.docws-notes-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+}
+
+/* Right-aligned whether or not the filter sits beside it. */
+.docws-notes-send {
+  margin-left: auto;
+}
+
+.docws-note-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  font: 13px/1.5 var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.docws-note-entry:hover {
+  background: var(--bg-hover);
+}
+
+/* Shares the history's meta line, but names a kind, not a commit. */
+.docws-note-entry .docws-history-meta {
+  font-family: var(--font-ui);
+}
+
+.docws-note-entry-quote {
+  color: var(--fg-muted);
+  border-left: 2px solid var(--border);
+  padding-left: 8px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.docws-option-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 8px;
+}
+
+/* A single proposal read in the document: a plain bar, no attention colour. */
+.docws-inline-review-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+.docws-inline-review-summary {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+  font-size: 13px;
+}
+
+/* Neutral: a quick edit is routine, and the chip is how it moves to a project of its own. */
+.docws-head-chip.docws-quick-edit {
+  background: transparent;
+  font-family: var(--font-ui);
+  cursor: pointer;
+}
+
+.docws-head-chip.docws-quick-edit:hover {
+  color: var(--fg);
+  border-color: var(--border);
+}
+
+.docws-quick-edit-label {
+  display: inline-grid;
+  justify-items: start;
+}
+
+.docws-quick-edit-label > span {
+  grid-area: 1 / 1;
+}
+
+.docws-quick-edit-label > [aria-hidden='true'] {
+  visibility: hidden;
+}
+
+/* The action half (Keep, Move) reads at full strength; the state half stays quiet. */
+.docws-quick-edit-keep {
+  color: var(--fg);
 }

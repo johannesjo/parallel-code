@@ -87,15 +87,14 @@ export function MergeWithAgent(props: {
   function onKeyDown(e: KeyboardEvent) {
     if (e.key !== 'Escape') return;
     e.stopPropagation();
+    // An Escape that ends an IME conversion keeps the form.
+    if (e.isComposing) return;
     props.onClose();
   }
 
   return (
     <section class="docws-merge-panel" aria-label="Merge with agent" on:keydown={onKeyDown}>
-      <p>
-        One agent reads the proposals you pick, as diffs against the base, and drafts a single
-        merged proposal. It shows up in Runs for you to review; nothing is accepted for you.
-      </p>
+      <p>Drafts one merged proposal from the ones you pick. It appears in Runs for review.</p>
       <div class="docws-merge-row" role="group" aria-label="Proposals to merge">
         <For each={mergeable()}>
           {(candidate) => (
@@ -119,7 +118,7 @@ export function MergeWithAgent(props: {
               type="button"
               class="docws-agent-chip"
               aria-pressed={agent()?.id === a.id}
-              title={modelLabel(documentModelChoices(project(), a.id)[0] ?? {}) || 'CLI defaults'}
+              title={modelLabel(documentModelChoices(project(), a.id)[0] ?? {}) || undefined}
               onClick={() => setAgentId(a.id)}
               disabled={starting()}
             >

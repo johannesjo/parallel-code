@@ -1,9 +1,14 @@
 import { getLocalDateKey } from '../lib/date';
-import { reconcile } from 'solid-js/store';
+import { scheduleFingerprint } from '../lib/schedules';
+import { produce, reconcile } from 'solid-js/store';
 import { createMindMap } from '../graph/model';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_INDEPENDENT_TASKS_PER_CREATOR,
+  MAX_INDEPENDENT_TASKS_PER_CREATOR,
+} from '../lib/coordinator-limits';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentDef } from '../ipc/types';
-import type { PersistedTask } from './types';
+import type { PersistedTask, Project } from './types';
 import { emptyWorkspace, updateDraft } from '../investigation/editing';
 
 const { mockInvoke } = vi.hoisted(() => ({
@@ -88,9 +93,13 @@ beforeEach(async () => {
   setStore('availableAgents', []);
   setStore('customAgents', []);
   setStore('coordinatorControlHintDismissed', false);
+  setStore('keybindingMigrationDismissed', false);
+  setStore('featureHintsEnabled', true);
+  setStore('seenFeatureHints', []);
   setStore('autoStartRemoteAccess', false);
   setStore('terminalScreenReaderMode', false);
   setStore('preferUiMode', false);
+  setStore('showChatToolCalls', false);
 });
 
 describe('resolveIncomingPanelUserSize', () => {
@@ -197,6 +206,20 @@ describe('loadState agent definition migrations', () => {
     expect(restored.skip_permissions_args).toEqual(['--full-auto']);
   });
 
+  it('keeps the extra flags of a pane across a restart', async () => {
+    const restored = await loadPersistedAgent(agentDef({ extra_args: ['--chrome'] }));
+
+    expect(restored.extra_args).toEqual(['--chrome']);
+  });
+
+  it('drops malformed extra flags instead of passing them to the CLI', async () => {
+    const restored = await loadPersistedAgent(
+      agentDef({ extra_args: ['--chrome', 42] as unknown as string[] }),
+    );
+
+    expect(restored).not.toHaveProperty('extra_args');
+  });
+
   it('leaves current Codex skip-permissions args unchanged', async () => {
     const restored = await loadPersistedAgent(
       agentDef({
@@ -292,6 +315,379 @@ describe('landing state persistence', () => {
   });
 });
 
+describe('close suggestion persistence', () => {
+  it('restores a valid close suggestion and drops a malformed one', async () => {
+    const def = agentDef();
+    const closeSuggestion = { reason: 'Superseded by task B', at: '2026-11-06T10:00:00.000Z' };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        lastProjectId: 'project-1',
+        lastAgentId: null,
+        taskOrder: ['task-1', 'task-2'],
+        collapsedTaskOrder: [],
+        tasks: {
+          'task-1': { ...persistedTask(def), coordinatedBy: 'coord-1', closeSuggestion },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            coordinatedBy: 'coord-1',
+            closeSuggestion: { reason: 42 },
+          },
+        },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+
+    await loadState();
+
+    expect(store.tasks['task-1'].closeSuggestion).toEqual(closeSuggestion);
+    expect(store.tasks['task-2'].closeSuggestion).toBeUndefined();
+  });
+});
+
+describe('background verify persistence', () => {
+  function stateWith(project: Record<string, unknown>, tasks: Record<string, unknown>): string {
+    return JSON.stringify({
+      projects: [
+        { id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)', ...project },
+      ],
+      lastProjectId: 'project-1',
+      lastAgentId: null,
+      taskOrder: Object.keys(tasks),
+      collapsedTaskOrder: [],
+      tasks,
+      activeTaskId: 'task-1',
+      sidebarVisible: true,
+    });
+  }
+
+  it('round-trips the last verify pass and drops a malformed one', async () => {
+    const def = agentDef();
+    const pass = { command: 'npm test', headSha: 'abc123', finishedAt: '2026-09-03T10:01:00Z' };
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        {},
+        {
+          'task-1': { ...persistedTask(def), lastVerifyPass: pass },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            branchName: 'task/task-2',
+            worktreePath: '/repo/.worktrees/task-2',
+            lastVerifyPass: { command: 'npm test', headSha: 7 },
+          },
+        },
+      ),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].lastVerifyPass).toEqual(pass);
+    expect(store.tasks['task-2'].lastVerifyPass).toBeUndefined();
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).tasks['task-1'].lastVerifyPass).toEqual(pass);
+  });
+
+  it('round-trips the last visit and drops a malformed one', async () => {
+    const def = agentDef();
+    const visit = { at: 1_700_000_000_000, headSha: 'abc123', codeFingerprint: 'fp1' };
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        {},
+        {
+          'task-1': { ...persistedTask(def), lastVisit: visit },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            branchName: 'task/task-2',
+            worktreePath: '/repo/.worktrees/task-2',
+            lastVisit: { at: 'yesterday' },
+          },
+        },
+      ),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].lastVisit).toEqual(visit);
+    expect(store.tasks['task-2'].lastVisit).toBeUndefined();
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).tasks['task-1'].lastVisit).toEqual(visit);
+  });
+
+  it('round-trips review dismissals and drops malformed ones', async () => {
+    const def = agentDef();
+    const dismissed = { 'risk:no real provider.': { text: 'No real provider.', reason: 'CI' } };
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        {},
+        {
+          'task-1': { ...persistedTask(def), reviewDismissed: dismissed },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            branchName: 'task/task-2',
+            worktreePath: '/repo/.worktrees/task-2',
+            reviewDismissed: { 'risk:x': 'not an entry' },
+          },
+        },
+      ),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].reviewDismissed).toEqual(dismissed);
+    expect(store.tasks['task-2'].reviewDismissed).toBeUndefined();
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).tasks['task-1'].reviewDismissed).toEqual(dismissed);
+  });
+
+  it("round-trips the agent's plan and drops a malformed one", async () => {
+    const def = agentDef();
+    const plan = {
+      steps: [
+        { step: 'Read the scripts', status: 'completed' },
+        { step: 'Check the dev command', status: 'in_progress' },
+      ],
+      failedCommand: 'npm run dev',
+      updatedAt: 5,
+    };
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        {},
+        {
+          'task-1': { ...persistedTask(def), agentPlan: plan },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            branchName: 'task/task-2',
+            worktreePath: '/repo/.worktrees/task-2',
+            agentPlan: { steps: [{ step: 'x', status: 'done' }], updatedAt: 1 },
+          },
+        },
+      ),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].agentPlan).toEqual(plan);
+    expect(store.tasks['task-2'].agentPlan).toBeUndefined();
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).tasks['task-1'].agentPlan).toEqual(plan);
+  });
+
+  it('round-trips the planning session a plan was handed away from', async () => {
+    const def = agentDef();
+    const handoff = { sessionId: '11111111-2222-4333-8444-555555555555', command: 'claude' };
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        {},
+        {
+          'task-1': { ...persistedTask(def), planHandoff: handoff },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            branchName: 'task/task-2',
+            worktreePath: '/repo/.worktrees/task-2',
+            planHandoff: { sessionId: 'not-a-session', command: 'claude' },
+          },
+        },
+      ),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].planHandoff).toEqual(handoff);
+    expect(store.tasks['task-2'].planHandoff).toBeUndefined();
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).tasks['task-1'].planHandoff).toEqual(handoff);
+  });
+
+  // A pane without a known fresh session resumes the newest one on relaunch,
+  // which may be the planning session; the plan must not be typed into it.
+  it('keeps a queued plan only for a pane that will reopen its fresh session', async () => {
+    const def = agentDef();
+    const handoff = { sessionId: '11111111-2222-4333-8444-555555555555', command: 'codex' };
+    const fresh = '99999999-8888-4777-8666-555555555555';
+    const task = (id: string, sessionIds?: Record<string, string>) => ({
+      ...persistedTask(def),
+      id,
+      branchName: `task/${id}`,
+      worktreePath: `/repo/.worktrees/${id}`,
+      agentIds: [`${id}-agent`],
+      agentSessionIds: sessionIds,
+      planHandoff: handoff,
+      initialPrompt: 'Implement this approved plan.',
+      // The prompt box shows the queued prompt, and saves it as its draft.
+      promptDraft: 'Implement this approved plan.',
+    });
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        {},
+        {
+          'task-1': task('task-1', { 'task-1-agent': fresh }),
+          'task-2': task('task-2'),
+          'task-3': task('task-3', { 'task-3-agent': handoff.sessionId }),
+        },
+      ),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].initialPrompt).toBe('Implement this approved plan.');
+    expect(store.tasks['task-1'].promptDraft).toBe('Implement this approved plan.');
+    // The prompt box delivers the plan, so it shows even when turned off.
+    expect(store.tasks['task-1'].promptInputRevealed).toBe(true);
+    expect(store.tasks['task-2'].initialPrompt).toBeUndefined();
+    expect(store.tasks['task-2'].promptDraft).toBeUndefined();
+    expect(store.tasks['task-2'].promptInputRevealed).toBeUndefined();
+    expect(store.tasks['task-3'].initialPrompt).toBeUndefined();
+  });
+
+  it("round-trips the agent's finish items and drops a malformed list", async () => {
+    const def = agentDef();
+    const finishItems = { items: ['Remove the DEBUG_SYNC flag'], publishedAt: 5, sentAt: 6 };
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        {},
+        {
+          'task-1': { ...persistedTask(def), finishItems },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            branchName: 'task/task-2',
+            worktreePath: '/repo/.worktrees/task-2',
+            finishItems: { items: [42], publishedAt: 1 },
+          },
+        },
+      ),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].finishItems).toEqual(finishItems);
+    expect(store.tasks['task-2'].finishItems).toBeUndefined();
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).tasks['task-1'].finishItems).toEqual(finishItems);
+  });
+
+  it("keeps the agent's finish request across a restart and drops a malformed one", async () => {
+    const def = agentDef();
+    const finishRequest = {
+      closes: [12],
+      followUps: [],
+      userApproved: true,
+      headSha: 'abc1234def',
+      requestedAt: 5,
+    };
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        {},
+        {
+          'task-1': { ...persistedTask(def), finishRequest },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            branchName: 'task/task-2',
+            worktreePath: '/repo/.worktrees/task-2',
+            finishRequest: { ...finishRequest, headSha: 'not a sha' },
+          },
+        },
+      ),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].finishRequest).toEqual(finishRequest);
+    expect(store.tasks['task-2'].finishRequest).toBeUndefined();
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).tasks['task-1'].finishRequest).toEqual(finishRequest);
+  });
+
+  it.each([
+    [false, false],
+    [true, undefined],
+    ['yes', undefined],
+  ])('keeps verifyAutoRun only when it is off: %j', async (stored, loaded) => {
+    mockInvoke.mockResolvedValueOnce(stateWith({ verifyAutoRun: stored }, {}));
+    await loadState();
+    expect(store.projects[0].verifyAutoRun).toBe(loaded);
+  });
+
+  it('drops the removed autoMergeOnVerify setting on load', async () => {
+    mockInvoke.mockResolvedValueOnce(stateWith({ autoMergeOnVerify: true }, {}));
+    await loadState();
+    expect(store.projects[0]).not.toHaveProperty('autoMergeOnVerify');
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).projects[0]).not.toHaveProperty('autoMergeOnVerify');
+  });
+
+  it('loads a package saved with the removed claim, review and flag fields, then drops them', async () => {
+    const def = agentDef();
+    const run = {
+      checkId: 'verify',
+      name: 'Verify',
+      kind: 'custom',
+      command: 'npm test',
+      status: 'running',
+      exitCode: null,
+      headSha: 'a'.repeat(40),
+      dirty: false,
+      startedAt: '2026-09-03T10:00:00Z',
+      outputTail: 'ok',
+    };
+    const legacy = {
+      id: 'pkg-1',
+      createdAt: '2026-09-03T10:00:00Z',
+      trigger: 'agent',
+      assembling: true,
+      scan: { headSha: 'a'.repeat(40), baseSha: 'b'.repeat(40), dirty: false, files: [] },
+      checks: [run],
+      skipped: [],
+      claim: { summary: 'Done', submittedAt: '2026-09-03T10:00:00Z' },
+      review: { status: 'running', provider: 'claude', headSha: 'a'.repeat(40), findings: [] },
+      acceptedFlags: { 'flag-1': 'fine' },
+      dismissedFindings: ['f1'],
+      sentToAgent: ['r1'],
+    };
+    mockInvoke.mockResolvedValueOnce(
+      stateWith(
+        { evidenceAutoBuild: true, evidenceModel: { when: 'risky', provider: 'codex' } },
+        { 'task-1': { ...persistedTask(def), evidence: legacy } },
+      ),
+    );
+    await loadState();
+    const pkg = store.tasks['task-1'].evidence;
+    expect(pkg).toMatchObject({ id: 'pkg-1', assembling: false, skipped: [] });
+    expect(pkg?.checks[0]).toMatchObject({ checkId: 'verify', status: 'cancelled' });
+    expect(store.projects[0]).not.toHaveProperty('evidenceModel');
+    expect(store.projects[0]).not.toHaveProperty('evidenceAutoBuild');
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    const saved = JSON.parse(lastCall[1].json);
+    expect(Object.keys(saved.tasks['task-1'].evidence).sort()).toEqual([
+      'assembling',
+      'checks',
+      'id',
+      'scan',
+      'skipped',
+    ]);
+    expect(saved.projects[0]).not.toHaveProperty('evidenceAutoBuild');
+  });
+});
+
 describe('completion report persistence', () => {
   const completion = {
     id: '11111111-1111-4111-8111-111111111111',
@@ -349,6 +745,257 @@ describe('completion report persistence', () => {
     }
   });
 
+  it('keeps project schedules and the schedule that started a task across a restart', async () => {
+    const schedule = {
+      id: 'sched_0123abcd',
+      name: 'Nightly',
+      preset: { kind: 'daily', time: '02:00' },
+      prompt: 'Check the build',
+      agentId: 'claude',
+      skipPermissions: false,
+      closeIfUnchanged: true,
+      enabled: true,
+      activeSince: '2026-12-01T00:00:00.000Z',
+      confirmed: scheduleFingerprint({
+        prompt: 'Check the build',
+        agentId: 'claude',
+        skipPermissions: false,
+      }),
+    };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [
+          {
+            id: 'project-1',
+            name: 'Repo',
+            path: '/repo',
+            color: 'hsl(0, 70%, 75%)',
+            schedules: [schedule, { ...schedule, id: 'bad' }],
+          },
+        ],
+        taskOrder: ['task-1'],
+        collapsedTaskOrder: [],
+        tasks: { 'task-1': { ...persistedTask(agentDef()), scheduleId: 'sched_0123abcd' } },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    expect(store.projects[0].schedules).toEqual([schedule]);
+    expect(store.tasks['task-1'].scheduleId).toBe('sched_0123abcd');
+    await saveState();
+    const savedCall = [...mockInvoke.mock.calls]
+      .reverse()
+      .find(([channel]) => channel === IPC.SaveAppState);
+    const saved = JSON.parse(savedCall?.[1].json);
+    expect(saved.projects[0].schedules).toEqual([schedule]);
+    expect(saved.tasks['task-1'].scheduleId).toBe('sched_0123abcd');
+  });
+
+  it("keeps a project's Project chat choices across a restart, dropping malformed ones", async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [
+          {
+            id: 'project-1',
+            name: 'Repo',
+            path: '/repo',
+            color: 'hsl(0, 70%, 75%)',
+            projectChat: { closed: true, keepRunning: 'yes', confirmTasks: false, extra: true },
+          },
+          { id: 'project-2', name: 'Other', path: '/other', color: 'hsl(0, 70%, 75%)' },
+        ],
+        taskOrder: [],
+        collapsedTaskOrder: [],
+        tasks: {},
+        activeTaskId: null,
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    // Projects are kept sorted by name, so look them up by id.
+    const byId = (projects: Project[], id: string) => projects.find((p) => p.id === id);
+    expect(byId(store.projects, 'project-1')?.projectChat).toEqual({
+      closed: true,
+      confirmTasks: false,
+    });
+    expect(byId(store.projects, 'project-2')?.projectChat).toBeUndefined();
+    // Confirming Project chat's tasks is on unless the user turned it off.
+    for (const [projectId, confirmTasks] of [
+      ['project-1', false],
+      ['project-2', true],
+    ] as const)
+      expect(mockInvoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+        action: 'projectPolicy',
+        policy: expect.objectContaining({ projectId, confirmTasks }),
+      });
+    await saveState();
+    const savedCall = [...mockInvoke.mock.calls]
+      .reverse()
+      .find(([channel]) => channel === IPC.SaveAppState);
+    const saved = JSON.parse(savedCall?.[1].json);
+    expect(byId(saved.projects, 'project-1')?.projectChat).toEqual({
+      closed: true,
+      confirmTasks: false,
+    });
+  });
+
+  it("keeps what waits for a project's Project chat across a restart", async () => {
+    const at = '2026-12-08T10:00:00.000Z';
+    const scheduled = {
+      id: 's1',
+      kind: 'schedule',
+      scheduleId: 'sched_0123abcd',
+      name: 'Triage',
+      text: 'Triage new issues.',
+      createdAt: at,
+    };
+    const staged = {
+      createdAt: at,
+      reports: [{ key: 'task:a', taskId: 'a', name: 'Fix login', event: 'waiting', at }],
+    };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [
+          {
+            id: 'project-1',
+            name: 'Repo',
+            path: '/repo',
+            color: 'hsl(0, 70%, 75%)',
+            projectChatOutbox: [scheduled, { id: 'x', kind: 'nope', createdAt: at }],
+            projectChatReports: staged,
+            projectChatThreadTaskId: 'a',
+          },
+          {
+            id: 'project-2',
+            name: 'Other',
+            path: '/other',
+            color: 'hsl(0, 70%, 75%)',
+            projectChatOutbox: 'junk',
+            projectChatReports: { createdAt: at, reports: [] },
+            projectChatThreadTaskId: 42,
+          },
+        ],
+        taskOrder: [],
+        collapsedTaskOrder: [],
+        tasks: {},
+        activeTaskId: null,
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    const byId = (projects: Project[], id: string) => projects.find((p) => p.id === id);
+    expect(byId(store.projects, 'project-1')).toMatchObject({
+      projectChatOutbox: [scheduled],
+      projectChatReports: staged,
+      projectChatThreadTaskId: 'a',
+    });
+    expect(byId(store.projects, 'project-2')?.projectChatOutbox).toBeUndefined();
+    expect(byId(store.projects, 'project-2')?.projectChatThreadTaskId).toBeUndefined();
+    expect(byId(store.projects, 'project-2')?.projectChatReports).toBeUndefined();
+  });
+
+  it('registers a restored task without a malformed creator rather than not at all', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        taskOrder: ['task-1'],
+        tasks: { 'task-1': { ...persistedTask(agentDef()), createdByTaskId: '../not an id' } },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    const registered = mockInvoke.mock.calls.find(
+      ([channel, args]) =>
+        channel === IPC.DelegationRequest &&
+        (args as { action?: string } | undefined)?.action === 'register',
+    );
+    expect(registered?.[1]).toMatchObject({ task: { taskId: 'task-1' } });
+    expect(
+      (registered?.[1] as { task: { createdByTaskId?: string } }).task.createdByTaskId,
+    ).toBeUndefined();
+    expect(store.tasks['task-1'].createdByTaskId).toBeUndefined();
+  });
+
+  it('keeps who created a task across a restart, for active and collapsed tasks', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        taskOrder: ['task-1'],
+        collapsedTaskOrder: ['task-2'],
+        tasks: {
+          'task-1': {
+            ...persistedTask(agentDef()),
+            createdByTaskId: 'kanban-agent-project-1',
+            coordinatorMessagesHeld: true,
+          },
+          'task-2': {
+            ...persistedTask(agentDef()),
+            id: 'task-2',
+            collapsed: true,
+            createdByTaskId: 'kanban-agent-project-1',
+            coordinatorMessagesHeld: true,
+          },
+        },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    for (const taskId of ['task-1', 'task-2']) {
+      expect(store.tasks[taskId].createdByTaskId).toBe('kanban-agent-project-1');
+      expect(store.tasks[taskId].coordinatorMessagesHeld).toBe(true);
+    }
+    await saveState();
+    const savedCall = [...mockInvoke.mock.calls]
+      .reverse()
+      .find(([channel]) => channel === IPC.SaveAppState);
+    const saved = JSON.parse(savedCall?.[1].json);
+    for (const taskId of ['task-1', 'task-2']) {
+      expect(saved.tasks[taskId].createdByTaskId).toBe('kanban-agent-project-1');
+      expect(saved.tasks[taskId].coordinatorMessagesHeld).toBe(true);
+    }
+  });
+
+  // Cleanup deletes an instruction file left blank once the rules are out, unless it was there before.
+  it('keeps whether the instruction file was there before the rules, for active and collapsed tasks', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        taskOrder: ['task-1', 'task-3'],
+        collapsedTaskOrder: ['task-2'],
+        tasks: {
+          'task-1': { ...persistedTask(agentDef()), preambleFileExistedBefore: true },
+          'task-2': {
+            ...persistedTask(agentDef()),
+            id: 'task-2',
+            collapsed: true,
+            preambleFileExistedBefore: true,
+          },
+          'task-3': {
+            ...persistedTask(agentDef()),
+            id: 'task-3',
+            preambleFileExistedBefore: 'yes',
+          },
+        },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].preambleFileExistedBefore).toBe(true);
+    expect(store.tasks['task-2'].preambleFileExistedBefore).toBe(true);
+    expect(store.tasks['task-3'].preambleFileExistedBefore).toBeUndefined();
+    await saveState();
+    const saved = JSON.parse(
+      mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState)?.[1].json,
+    );
+    expect(saved.tasks['task-1'].preambleFileExistedBefore).toBe(true);
+    expect(saved.tasks['task-2'].preambleFileExistedBefore).toBe(true);
+    expect(saved.tasks['task-3']).not.toHaveProperty('preambleFileExistedBefore');
+  });
+
   it.each([
     undefined,
     null,
@@ -372,6 +1019,61 @@ describe('completion report persistence', () => {
       expect(saved.tasks['task-2']).not.toHaveProperty('completion');
     },
   );
+});
+
+describe('suspended worktree persistence', () => {
+  async function restore(suspended: unknown) {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [
+          {
+            id: 'project-1',
+            name: 'Repo',
+            path: '/repo',
+            color: 'hsl(0, 70%, 75%)',
+            worktreeSuspendScript: 'docker compose stop',
+            worktreeResumeScript: '  ',
+          },
+        ],
+        taskOrder: ['task-1'],
+        collapsedTaskOrder: ['task-2', 'task-3'],
+        tasks: {
+          'task-1': persistedTask(agentDef()),
+          'task-2': {
+            ...persistedTask(agentDef()),
+            id: 'task-2',
+            collapsed: true,
+            worktreeSuspended: suspended,
+          },
+          'task-3': { ...persistedTask(agentDef()), id: 'task-3', collapsed: true },
+        },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+    await loadState();
+  }
+
+  it('keeps which minimized tasks were suspended across a restart', async () => {
+    await restore(true);
+    expect(store.tasks['task-2'].worktreeSuspended).toBe(true);
+    expect(store.tasks['task-3'].worktreeSuspended).toBeUndefined();
+    expect(store.projects[0].worktreeSuspendScript).toBe('docker compose stop');
+    // A blank script is no script.
+    expect(store.projects[0].worktreeResumeScript).toBeUndefined();
+    await saveState();
+    const saved = JSON.parse(
+      mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState)?.[1].json,
+    );
+    expect(saved.tasks['task-2'].worktreeSuspended).toBe(true);
+    expect(saved.tasks['task-3']).not.toHaveProperty('worktreeSuspended');
+    expect(saved.projects[0].worktreeSuspendScript).toBe('docker compose stop');
+  });
+
+  it('ignores a mark that is not true', async () => {
+    await restore('yes');
+    expect(store.tasks['task-2'].worktreeSuspended).toBeUndefined();
+  });
 });
 
 describe('coordinator concurrency limit persistence', () => {
@@ -538,6 +1240,72 @@ describe('Super Productivity link persistence', () => {
     expect(saved.projects[0].superProductivityProjectId).toBe('INBOX_PROJECT');
   });
 
+  it('round-trips grouping: the setting, the group task and the link to it', async () => {
+    const def = agentDef();
+    const state = JSON.parse(
+      stateWith(
+        {
+          'task-1': {
+            ...persistedTask(def),
+            superProductivity: {
+              taskId: 'sp-1',
+              syncedTitle: 'Fix',
+              groupTaskId: 'sp-group',
+              offToday: true,
+            },
+          },
+        },
+        { superProductivityGroupTaskId: 'sp-group' },
+      ),
+    ) as Record<string, unknown>;
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({ ...state, superProductivityGroupTasks: true }),
+    );
+    await loadState();
+    expect(store.superProductivityGroupTasks).toBe(true);
+    expect(store.projects[0].superProductivityGroupTaskId).toBe('sp-group');
+    expect(store.tasks['task-1'].superProductivity?.groupTaskId).toBe('sp-group');
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    const saved = JSON.parse(lastCall[1].json);
+    expect(saved.superProductivityGroupTasks).toBe(true);
+    expect(saved.projects[0].superProductivityGroupTaskId).toBe('sp-group');
+    expect(saved.tasks['task-1'].superProductivity.groupTaskId).toBe('sp-group');
+    expect(saved.tasks['task-1'].superProductivity.offToday).toBe(true);
+
+    // Off by default, and a malformed group id is dropped.
+    mockInvoke.mockResolvedValueOnce(stateWith({}, { superProductivityGroupTaskId: '../x' }));
+    await loadState();
+    expect(store.superProductivityGroupTasks).toBe(false);
+    expect(store.projects[0].superProductivityGroupTaskId).toBeUndefined();
+  });
+
+  it('round-trips the minimum focus time and falls back to 1.5 s for other values', async () => {
+    const state = JSON.parse(stateWith({}, {})) as Record<string, unknown>;
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({ ...state, superProductivityMinFocusMs: 300_000 }),
+    );
+    await loadState();
+    expect(store.superProductivityMinFocusMs).toBe(300_000);
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[1].json).superProductivityMinFocusMs).toBe(300_000);
+
+    mockInvoke.mockResolvedValueOnce(JSON.stringify({ ...state, superProductivityMinFocusMs: 7 }));
+    await loadState();
+    expect(store.superProductivityMinFocusMs).toBe(1_500);
+
+    // The default is left out of the saved session.
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const defaultCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    expect(JSON.parse(defaultCall[1].json)).not.toHaveProperty('superProductivityMinFocusMs');
+  });
+
   it('drops malformed links from hand-edited state', async () => {
     const def = agentDef();
     mockInvoke.mockResolvedValueOnce(
@@ -592,6 +1360,40 @@ describe('collapsed session ownership persistence', () => {
   });
 });
 
+describe('collapsed coordinated child agent IDs', () => {
+  it.each([
+    { saved: ['agent-1'], expected: ['agent-1'] },
+    { saved: ['agent-1', 'agent-2'], expected: undefined },
+    { saved: [42], expected: undefined },
+  ])('restores and saves pane IDs $saved', async ({ saved, expected }) => {
+    const def = agentDef();
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'blue' }],
+        taskOrder: ['coord-1'],
+        collapsedTaskOrder: ['task-1'],
+        tasks: {
+          'coord-1': { ...persistedTask(def), id: 'coord-1' },
+          'task-1': {
+            ...persistedTask(def),
+            coordinatedBy: 'coord-1',
+            collapsed: true,
+            agentIds: saved,
+          },
+        },
+      }),
+    );
+    await loadState();
+    expect(store.tasks['task-1'].savedAgentIds).toEqual(expected);
+    mockInvoke.mockClear();
+    mockInvoke.mockResolvedValue(undefined);
+    await saveState();
+    const call = mockInvoke.mock.calls.find(([channel]) => channel === IPC.SaveAppState);
+    const persisted = JSON.parse(call?.[1].json);
+    expect(persisted.tasks['task-1'].agentIds).toEqual(expected);
+  });
+});
+
 describe('reasoning profile persistence', () => {
   it.each(['architecture', 'research', 'explanation', undefined, 'unknown'])(
     'restores and saves %s for active and collapsed tasks',
@@ -632,24 +1434,48 @@ describe('reasoning profile persistence', () => {
   );
 });
 
-it('never writes a tour the agent published: it is runtime state only', async () => {
-  mockInvoke.mockResolvedValueOnce(
-    JSON.stringify({
-      projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'blue' }],
-      taskOrder: ['task-1'],
-      tasks: { 'task-1': persistedTask(agentDef()) },
-    }),
+describe('agent tour persistence', () => {
+  const payload = {
+    subject: 'the retry bug',
+    gist: { title: 'Retries hide the failure' },
+    cards: [{ title: 'One idea' }],
+    context: 'The agent read the retry loop.',
+  };
+
+  it.each([false, true])(
+    'keeps the published tour across a restart without reopening it (collapsed: %s)',
+    async (collapsed) => {
+      mockInvoke.mockResolvedValueOnce(
+        JSON.stringify({
+          projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'blue' }],
+          taskOrder: collapsed ? [] : ['task-1'],
+          collapsedTaskOrder: collapsed ? ['task-1'] : [],
+          tasks: { 'task-1': { ...persistedTask(agentDef()), collapsed, agentTour: payload } },
+        }),
+      );
+      await loadState();
+      // Revision 0 marks a restored tour, so the panel does not pop it open at startup.
+      expect(store.tasks['task-1'].agentTour).toEqual({ revision: 0, payload });
+      mockInvoke.mockClear();
+      mockInvoke.mockResolvedValueOnce(undefined);
+      await saveState();
+      const call = mockInvoke.mock.calls.find(([channel]) => channel === IPC.SaveAppState);
+      expect(JSON.parse(call?.[1].json).tasks['task-1'].agentTour).toEqual(payload);
+    },
   );
-  await loadState();
-  setStore('tasks', 'task-1', 'agentTour', {
-    revision: 1,
-    payload: { subject: 'the retry bug', gist: {}, cards: [{}] },
+
+  it('drops a saved tour that fails validation', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'blue' }],
+        taskOrder: ['task-1'],
+        tasks: { 'task-1': { ...persistedTask(agentDef()), agentTour: { subject: '' } } },
+      }),
+    );
+    await loadState();
+    expect(store.tasks['task-1']).toBeDefined();
+    expect(store.tasks['task-1'].agentTour).toBeUndefined();
   });
-  mockInvoke.mockClear();
-  mockInvoke.mockResolvedValueOnce(undefined);
-  await saveState();
-  const call = mockInvoke.mock.calls.find(([channel]) => channel === IPC.SaveAppState);
-  expect(JSON.parse(call?.[1].json).tasks['task-1']).not.toHaveProperty('agentTour');
 });
 
 describe('mind map persistence', () => {
@@ -779,6 +1605,7 @@ describe('PR URL persistence', () => {
         lastPrompt: '',
         gitIsolation: 'worktree',
         prUrl: 'https://github.com/acme/app/pull/12',
+        cloudSessionId: 'session_abc',
       },
     });
     mockInvoke.mockResolvedValueOnce(undefined);
@@ -787,6 +1614,7 @@ describe('PR URL persistence', () => {
 
     const saved = JSON.parse(mockInvoke.mock.calls[0][1].json);
     expect(saved.tasks['task-1'].prUrl).toBe('https://github.com/acme/app/pull/12');
+    expect(saved.tasks['task-1'].cloudSessionId).toBe('session_abc');
   });
 
   it('restores canvas tabs, turning a pre-tabs canvasPath into one tab', async () => {
@@ -842,6 +1670,7 @@ describe('PR URL persistence', () => {
           'task-1': {
             ...persistedTask(def),
             prUrl: 'https://github.com/acme/app/pull/12',
+            cloudSessionId: 'session_abc',
           },
         },
         activeTaskId: 'task-1',
@@ -852,6 +1681,97 @@ describe('PR URL persistence', () => {
     await loadState();
 
     expect(store.tasks['task-1'].prUrl).toBe('https://github.com/acme/app/pull/12');
+    expect(store.tasks['task-1'].cloudSessionId).toBe('session_abc');
+  });
+
+  it('drops a cloud session id that could be read as a CLI flag', async () => {
+    const def = agentDef();
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        lastProjectId: 'project-1',
+        lastAgentId: null,
+        taskOrder: ['task-1'],
+        collapsedTaskOrder: [],
+        tasks: { 'task-1': { ...persistedTask(def), cloudSessionId: '--dangerously' } },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+
+    await loadState();
+
+    expect(store.tasks['task-1'].cloudSessionId).toBeUndefined();
+  });
+
+  it('restores PR babysitting progress and repairs malformed values', async () => {
+    const def = agentDef();
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        lastProjectId: 'project-1',
+        lastAgentId: null,
+        taskOrder: ['task-1', 'task-2', 'task-3'],
+        collapsedTaskOrder: [],
+        tasks: {
+          'task-1': {
+            ...persistedTask(def),
+            prBabysit: { attempts: 2, lastSentSha: 'abc', stalled: true },
+            autoBabysatPrs: ['https://github.com/a/b/pull/1', 7, ''],
+          },
+          'task-2': {
+            ...persistedTask(def),
+            id: 'task-2',
+            prBabysit: { attempts: 'x' },
+            autoBabysatPrs: 'nope',
+          },
+          'task-3': { ...persistedTask(def), id: 'task-3' },
+        },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+      }),
+    );
+
+    await loadState();
+
+    expect(store.tasks['task-1'].prBabysit).toEqual({
+      attempts: 2,
+      lastSentSha: 'abc',
+      stalled: true,
+    });
+    expect(store.tasks['task-2'].prBabysit).toEqual({ attempts: 0 });
+    expect(store.tasks['task-3'].prBabysit).toBeUndefined();
+    expect(store.tasks['task-1'].autoBabysatPrs).toEqual(['https://github.com/a/b/pull/1']);
+    expect(store.tasks['task-2'].autoBabysatPrs).toBeUndefined();
+  });
+
+  it('restores PR babysitting on a collapsed task', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        lastProjectId: 'project-1',
+        lastAgentId: null,
+        taskOrder: [],
+        collapsedTaskOrder: ['task-1'],
+        tasks: {
+          'task-1': {
+            ...persistedTask(agentDef()),
+            collapsed: true,
+            prBabysit: { attempts: 1, lastSentSha: 'abc' },
+            autoBabysatPrs: ['https://github.com/a/b/pull/1'],
+          },
+        },
+        activeTaskId: null,
+        sidebarVisible: true,
+      }),
+    );
+
+    await loadState();
+
+    expect(store.tasks['task-1'].collapsed).toBe(true);
+    expect(store.tasks['task-1'].prBabysit).toEqual({ attempts: 1, lastSentSha: 'abc' });
+    // Auto-babysitting must not start over on a PR it already looked after.
+    expect(store.tasks['task-1'].autoBabysatPrs).toEqual(['https://github.com/a/b/pull/1']);
   });
 });
 
@@ -905,6 +1825,8 @@ describe('prompt draft persistence', () => {
     await loadState();
 
     expect(store.tasks['task-1'].promptDraft).toBe('remember to check the migration');
+    // Visible even when the user keeps the prompt box turned off.
+    expect(store.tasks['task-1'].promptInputRevealed).toBe(true);
   });
 
   it('restores an unsent prompt draft on a collapsed task', async () => {
@@ -1059,12 +1981,12 @@ describe('loadState theme persistence', () => {
     setStore('customAgents', []);
   });
 
-  it('defaults to dark mode with obsidian/islands-light when no theme fields saved', async () => {
+  it('defaults to dark mode with parallel-code/islands-light when no theme fields saved', async () => {
     mockInvoke.mockResolvedValueOnce(basePayload());
     await loadState();
 
     expect(store.appearanceMode).toBe('dark');
-    expect(store.darkThemePreset).toBe('obsidian');
+    expect(store.darkThemePreset).toBe('parallel-code');
     expect(store.lightThemePreset).toBe('islands-light');
     expect(store.darkThemeCustomId).toBeNull();
     expect(store.lightThemeCustomId).toBeNull();
@@ -1092,12 +2014,12 @@ describe('loadState theme persistence', () => {
     expect(store.darkThemePreset).toBe('classic');
   });
 
-  it('falls back to obsidian for an invalid darkThemePreset', async () => {
+  it('falls back to parallel-code for an invalid darkThemePreset', async () => {
     mockInvoke.mockResolvedValueOnce(
       basePayload({ appearanceMode: 'dark', darkThemePreset: 'not-a-theme' }),
     );
     await loadState();
-    expect(store.darkThemePreset).toBe('obsidian');
+    expect(store.darkThemePreset).toBe('parallel-code');
   });
 
   it.each(['dark', 'light', 'system'])(
@@ -1109,7 +2031,7 @@ describe('loadState theme persistence', () => {
     },
   );
 
-  it('saves and restores Obsidian explicitly when using the new default', async () => {
+  it('keeps a saved Obsidian preference after the default changed', async () => {
     setStore('darkThemePreset', 'obsidian');
     setStore('themePreset', 'obsidian');
     setStore('appearanceMode', 'dark');
@@ -1176,11 +2098,11 @@ describe('loadState theme persistence', () => {
     expect(store.darkThemePreset).toBe('classic');
   });
 
-  it('backward compat: invalid old themePreset leaves dark mode with obsidian', async () => {
+  it('backward compat: invalid old themePreset leaves dark mode with parallel-code', async () => {
     mockInvoke.mockResolvedValueOnce(basePayload({ themePreset: 'legacy-unknown' }));
     await loadState();
     expect(store.appearanceMode).toBe('dark');
-    expect(store.darkThemePreset).toBe('obsidian');
+    expect(store.darkThemePreset).toBe('parallel-code');
   });
 });
 
@@ -1408,8 +2330,9 @@ describe('project task group collapsed persistence', () => {
 
     await loadState();
 
-    expect(store.projects[0].tasksCollapsed).toBe(true);
-    expect(store.projects[1].tasksCollapsed).toBeUndefined();
+    const byId = (id: string) => store.projects.find((p) => p.id === id);
+    expect(byId('p1')?.tasksCollapsed).toBe(true);
+    expect(byId('p2')?.tasksCollapsed).toBeUndefined();
   });
 
   it('persists collapsed task groups with their projects', async () => {
@@ -1422,6 +2345,24 @@ describe('project task group collapsed persistence', () => {
 
     const saved = JSON.parse(mockInvoke.mock.calls[0][1].json);
     expect(saved.projects[0].tasksCollapsed).toBe(true);
+  });
+});
+
+describe('chat tool call preference persistence', () => {
+  it.each([true, false, undefined, 'true'])('restores only boolean true (%s)', async (value) => {
+    setStore('showChatToolCalls', true);
+    mockInvoke.mockResolvedValueOnce(basePayload({ showChatToolCalls: value }));
+    await loadState();
+    expect(store.showChatToolCalls).toBe(value === true);
+  });
+
+  it('saves the preference only when on', async () => {
+    setStore('showChatToolCalls', true);
+    await saveState();
+    expect(JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json).showChatToolCalls).toBe(true);
+    setStore('showChatToolCalls', false);
+    await saveState();
+    expect(JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json).showChatToolCalls).toBeUndefined();
   });
 });
 
@@ -1450,6 +2391,59 @@ describe('UI mode preference persistence', () => {
       await loadState();
       expect(store.preferUiMode).toBe(enabled);
       expect(store.tasks['task-1'].mainAgentView).not.toBe('chat');
+    },
+  );
+});
+
+describe('Claude UI mode switch-off persistence', () => {
+  const claude = agentDef({ id: 'claude-code', name: 'Claude Code', command: 'claude' });
+  const sessionId = '11111111-2222-4333-8444-555555555555';
+
+  afterEach(() => setStore('disableClaudeUiMode', false));
+
+  it.each([true, false, undefined, 'true'])('restores only boolean true (%s)', async (value) => {
+    setStore('disableClaudeUiMode', true);
+    mockInvoke.mockResolvedValueOnce(basePayload({ disableClaudeUiMode: value }));
+    await loadState();
+    expect(store.disableClaudeUiMode).toBe(value === true);
+  });
+
+  it('saves the setting only when on', async () => {
+    setStore('disableClaudeUiMode', true);
+    await saveState();
+    expect(JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json).disableClaudeUiMode).toBe(true);
+    setStore('disableClaudeUiMode', false);
+    await saveState();
+    expect(JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json).disableClaudeUiMode).toBeUndefined();
+  });
+
+  it.each([
+    [true, claude, undefined],
+    [false, claude, 'chat'],
+    [true, agentDef(), 'chat'],
+  ] as const)(
+    'with chat off: %s, a %s task saved in chat restores to %s',
+    async (disabled, def, expected) => {
+      mockInvoke.mockResolvedValueOnce(
+        basePayload({
+          disableClaudeUiMode: disabled,
+          tasks: {
+            'task-1': {
+              ...persistedTask(def),
+              mainAgentView: 'chat',
+              claudeChatSessionId: sessionId,
+            },
+          },
+          taskOrder: ['task-1'],
+        }),
+      );
+      await loadState();
+      const task = store.tasks['task-1'];
+      expect(task.mainAgentView).toBe(expected);
+      if (expected === undefined) {
+        // The terminal resumes the conversation the chat had.
+        expect(task.agentSessionIds?.[task.agentIds[0]]).toBe(sessionId);
+      }
     },
   );
 });
@@ -1502,6 +2496,34 @@ describe('new task defaults persistence', () => {
     expect(store.defaultSkipPermissions).toBe(false);
   });
 
+  // --- maxIndependentTasksPerCreator ---
+
+  it('restores maxIndependentTasksPerCreator and clamps it into range', async () => {
+    mockInvoke.mockResolvedValueOnce(basePayload({ maxIndependentTasksPerCreator: 30 }));
+    await loadState();
+    expect(store.maxIndependentTasksPerCreator).toBe(30);
+    mockInvoke.mockResolvedValueOnce(basePayload({ maxIndependentTasksPerCreator: 1000 }));
+    await loadState();
+    expect(store.maxIndependentTasksPerCreator).toBe(MAX_INDEPENDENT_TASKS_PER_CREATOR);
+    mockInvoke.mockResolvedValueOnce(basePayload({ maxIndependentTasksPerCreator: 'many' }));
+    await loadState();
+    expect(store.maxIndependentTasksPerCreator).toBe(DEFAULT_INDEPENDENT_TASKS_PER_CREATOR);
+  });
+
+  it('persists maxIndependentTasksPerCreator only when changed from the default', async () => {
+    setStore('maxIndependentTasksPerCreator', DEFAULT_INDEPENDENT_TASKS_PER_CREATOR);
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    expect(JSON.parse(mockInvoke.mock.calls[0][1].json).maxIndependentTasksPerCreator).toBe(
+      undefined,
+    );
+    mockInvoke.mockClear();
+    setStore('maxIndependentTasksPerCreator', 25);
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    expect(JSON.parse(mockInvoke.mock.calls[0][1].json).maxIndependentTasksPerCreator).toBe(25);
+  });
+
   // --- defaultPropagateSkipPermissions ---
 
   it('defaults defaultPropagateSkipPermissions to false when absent from saved state', async () => {
@@ -1544,19 +2566,85 @@ describe('new task defaults persistence', () => {
   });
 });
 
-describe('task brief settings', () => {
+describe('task context, removed', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('keeps task briefs off unless they were turned on', async () => {
+  it('gives whoever had task context on the Plan card that replaced it, once', async () => {
+    const planCards = () => store.cardDefinitions.filter((card) => card.id === 'plan');
+    mockInvoke.mockResolvedValueOnce(basePayload({ taskContext: 'yes' }));
+    await loadState();
+    expect(planCards()).toEqual([]);
+    mockInvoke.mockResolvedValueOnce(basePayload({ taskContext: true }));
+    await loadState();
+    expect(planCards()).toMatchObject([{ enabled: true, source: { kind: 'app', fact: 'plan' } }]);
+    mockInvoke.mockResolvedValueOnce(
+      basePayload({ taskContext: true, cards: [{ ...planCards()[0], enabled: false }] }),
+    );
+    await loadState();
+    expect(planCards()).toMatchObject([{ enabled: false }]);
+  });
+});
+
+describe('finish review setting', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('keeps the review line on unless it was turned off', async () => {
     mockInvoke.mockResolvedValueOnce(basePayload());
     await loadState();
-    expect(store.taskBriefs).toBe(false);
-    mockInvoke.mockResolvedValueOnce(basePayload({ taskBriefs: true }));
+    expect(store.finishReview).toBe(true);
+    mockInvoke.mockResolvedValueOnce(basePayload({ finishReview: false }));
     await loadState();
-    expect(store.taskBriefs).toBe(true);
-    mockInvoke.mockResolvedValueOnce(basePayload({ taskBriefs: 'yes' }));
+    expect(store.finishReview).toBe(false);
+    mockInvoke.mockResolvedValueOnce(basePayload({ finishReview: 'no' }));
     await loadState();
-    expect(store.taskBriefs).toBe(false);
+    expect(store.finishReview).toBe(true);
+  });
+
+  it('restores the reviewer model and guidance, but not the old agent rating prompt', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      basePayload({
+        reviewModel: { provider: 'codex', model: 'gpt-5', effort: 'high' },
+        reviewGuidance: 'Weigh missing tests heavily.',
+        confidencePrompt: 'Run my /confidence skill',
+      }),
+    );
+    await loadState();
+    expect(store.reviewModel).toEqual({ provider: 'codex', model: 'gpt-5', effort: 'high' });
+    expect(store.reviewGuidance).toBe('Weigh missing tests heavily.');
+    mockInvoke.mockResolvedValueOnce(
+      basePayload({ reviewModel: 'opus', confidencePrompt: 'Run my /confidence skill' }),
+    );
+    await loadState();
+    expect(store.reviewModel).toEqual({ provider: 'claude', model: 'opus' });
+    expect(store.reviewGuidance).toBe('');
+  });
+});
+
+describe('resume agents on launch setting', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  const savedSetting = async (): Promise<unknown> => {
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const call = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
+    return JSON.parse(call?.[1].json).resumeAgentsOnLaunch;
+  };
+
+  it('stays on unless it was turned off, and stores only the opt-out', async () => {
+    // A state file written before the setting existed has no key.
+    mockInvoke.mockResolvedValueOnce(basePayload());
+    await loadState();
+    expect(store.resumeAgentsOnLaunch).toBe(true);
+    expect(await savedSetting()).toBeUndefined();
+
+    mockInvoke.mockResolvedValueOnce(basePayload({ resumeAgentsOnLaunch: false }));
+    await loadState();
+    expect(store.resumeAgentsOnLaunch).toBe(false);
+    expect(await savedSetting()).toBe(false);
+
+    mockInvoke.mockResolvedValueOnce(basePayload({ resumeAgentsOnLaunch: 'no' }));
+    await loadState();
+    expect(store.resumeAgentsOnLaunch).toBe(true);
   });
 });
 
@@ -1619,6 +2707,81 @@ describe('document full width persistence', () => {
   });
 });
 
+describe('feature tips persistence', () => {
+  function stateJson(extra: Record<string, unknown>): string {
+    return JSON.stringify({
+      projects: [],
+      taskOrder: [],
+      collapsedTaskOrder: [],
+      tasks: {},
+      ...extra,
+    });
+  }
+
+  async function lastSaved(): Promise<Record<string, unknown>> {
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const lastCall = mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1];
+    return JSON.parse(lastCall[1].json) as Record<string, unknown>;
+  }
+
+  it('keeps tips off for an install that predates them', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({}));
+    await loadState();
+    expect(store.featureHintsEnabled).toBe(false);
+    expect(store.seenFeatureHints).toEqual([]);
+    // Stored explicitly, so the next load does not mistake it for an older install.
+    expect((await lastSaved()).featureHintsEnabled).toBe(false);
+  });
+
+  it('round-trips seen tips and drops unknown ones', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      stateJson({ featureHintsEnabled: true, seenFeatureHints: ['change-tour', 'retired', 3] }),
+    );
+    await loadState();
+    expect(store.featureHintsEnabled).toBe(true);
+    expect(store.seenFeatureHints).toEqual(['change-tour']);
+    expect((await lastSaved()).seenFeatureHints).toEqual(['change-tour']);
+  });
+
+  it('round-trips board ideas and drops malformed ones', async () => {
+    const idea = { id: 'i1', text: 'Dark mode', projectId: null, createdAt: 1 };
+    mockInvoke.mockResolvedValueOnce(
+      stateJson({ taskIdeas: [idea, { id: 'i2' }], lastIdeaProjectId: 'p1' }),
+    );
+    await loadState();
+    expect(store.taskIdeas).toEqual([idea]);
+    expect(store.lastIdeaProjectId).toBe('p1');
+    const saved = await lastSaved();
+    expect(saved.taskIdeas).toEqual([idea]);
+    expect(saved.lastIdeaProjectId).toBe('p1');
+  });
+
+  it('round-trips the user’s visualizations with their permission, and drops malformed ones', async () => {
+    const page = { id: 'v1', name: 'Farm', html: '<p>farm</p>', grantedDigest: 'abc123' };
+    mockInvoke.mockResolvedValueOnce(
+      stateJson({
+        visualizations: [page, { id: 'v2', name: 'No page' }],
+        activeVisualizationId: 'v1',
+      }),
+    );
+    await loadState();
+    expect(store.visualizations).toEqual([page]);
+    expect(store.activeVisualizationId).toBe('v1');
+    const saved = await lastSaved();
+    expect(saved.visualizations).toEqual([page]);
+    expect(saved.activeVisualizationId).toBe('v1');
+  });
+
+  it('starts with no visualizations of the user’s own when none were saved', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({}));
+    await loadState();
+    expect(store.visualizations).toEqual([]);
+    expect(store.activeVisualizationId).toBeNull();
+    expect((await lastSaved()).visualizations).toBeUndefined();
+  });
+});
+
 describe('code Q&A model persistence', () => {
   function stateJson(extra: Record<string, unknown>): string {
     return JSON.stringify({
@@ -1653,6 +2816,33 @@ describe('code Q&A model persistence', () => {
     expect((await lastSaved()).askCodeModel).toBeUndefined();
   });
 
+  it.each(['MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M2.7', 'custom/model-v1'])(
+    'round-trips the explicit MiniMax model %s',
+    async (model) => {
+      mockInvoke.mockResolvedValueOnce(
+        stateJson({ askCodeProvider: 'minimax', askCodeModel: model }),
+      );
+      await loadState();
+      expect(store.askCodeModel).toBe(model);
+      expect((await lastSaved()).askCodeModel).toBe(model);
+    },
+  );
+
+  it('preserves the previous default for existing MiniMax users without a model', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({ askCodeProvider: 'minimax' }));
+    await loadState();
+    expect(store.askCodeModel).toBe('MiniMax-M2.7');
+    expect((await lastSaved()).askCodeModel).toBe('MiniMax-M2.7');
+  });
+
+  it('uses Flash when newly switching to MiniMax', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({ askCodeProvider: 'claude' }));
+    await loadState();
+    setAskCodeProvider('minimax');
+    expect(store.askCodeModel).toBe('MiniMax-M3.1-Flash');
+    expect((await lastSaved()).askCodeModel).toBe('MiniMax-M3.1-Flash');
+  });
+
   it('round-trips a Codex provider with its model slug', async () => {
     mockInvoke.mockResolvedValueOnce(
       stateJson({ askCodeProvider: 'codex', askCodeModel: 'gpt-5.6-luna' }),
@@ -1673,6 +2863,20 @@ describe('code Q&A model persistence', () => {
     expect(store.askCodeProvider).toBe('codex');
     expect(store.askCodeModel).toBe('');
     expect((await lastSaved()).askCodeModel).toBeUndefined();
+  });
+
+  it('round-trips a reasoning level per provider and drops one the CLI would reject', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      stateJson({ askCodeEffort: { claude: 'max', codex: 'minimal', minimax: 'high' } }),
+    );
+    await loadState();
+    expect(store.askCodeEffort).toEqual({ claude: 'max', codex: 'minimal' });
+    expect((await lastSaved()).askCodeEffort).toEqual({ claude: 'max', codex: 'minimal' });
+
+    mockInvoke.mockResolvedValueOnce(stateJson({ askCodeEffort: { claude: 'minimal' } }));
+    await loadState();
+    expect(store.askCodeEffort).toEqual({});
+    expect((await lastSaved()).askCodeEffort).toBeUndefined();
   });
 
   it('replaces a model the newly chosen provider cannot run', async () => {
@@ -1696,6 +2900,44 @@ describe('code Q&A model persistence', () => {
     expect((await lastSaved()).modelTaskNames).toBe(true);
   });
 
+  it('keeps auto-babysit off unless it was explicitly enabled', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({ autoBabysit: 'yes' }));
+    await loadState();
+    expect(store.autoBabysit).toBe(false);
+
+    mockInvoke.mockResolvedValueOnce(stateJson({ autoBabysit: true }));
+    await loadState();
+    expect(store.autoBabysit).toBe(true);
+    expect((await lastSaved()).autoBabysit).toBe(true);
+  });
+
+  it('remembers hidden plan card details and shows them otherwise', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({ kanbanHideDetails: 'yes' }));
+    await loadState();
+    expect(store.kanbanHideDetails).toBe(false);
+
+    mockInvoke.mockResolvedValueOnce(stateJson({ kanbanHideDetails: true }));
+    await loadState();
+    expect(store.kanbanHideDetails).toBe(true);
+    expect((await lastSaved()).kanbanHideDetails).toBe(true);
+  });
+
+  it('remembers which view each kind of tour was switched to', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({ docTourCards: 'yes', agentTourFocus: 'on' }));
+    await loadState();
+    // Unset or malformed, a plan plays on its text and an agent's tour as cards.
+    expect(store.docTourCards).toBe(false);
+    expect(store.agentTourFocus).toBe(false);
+
+    mockInvoke.mockResolvedValueOnce(stateJson({ docTourCards: true, agentTourFocus: true }));
+    await loadState();
+    expect(store.docTourCards).toBe(true);
+    expect(store.agentTourFocus).toBe(true);
+    const saved = await lastSaved();
+    expect(saved.docTourCards).toBe(true);
+    expect(saved.agentTourFocus).toBe(true);
+  });
+
   it('keeps a chosen naming model and falls back to Haiku for an unknown one', async () => {
     mockInvoke.mockResolvedValueOnce(stateJson({ taskNameModel: 'luna' }));
     await loadState();
@@ -1705,6 +2947,22 @@ describe('code Q&A model persistence', () => {
     mockInvoke.mockResolvedValueOnce(stateJson({ taskNameModel: 'gpt-4' }));
     await loadState();
     expect(store.taskNameModel).toBe('haiku');
+  });
+
+  it('keeps a chosen default AI model and otherwise follows what briefs used before', async () => {
+    mockInvoke.mockResolvedValueOnce(stateJson({ briefModel: 'terra', taskNameModel: 'luna' }));
+    await loadState();
+    expect(store.briefModel).toBe('terra');
+    expect((await lastSaved()).briefModel).toBe('terra');
+
+    // Before the setting, Codex naming meant Codex briefs and Claude naming meant Sonnet.
+    mockInvoke.mockResolvedValueOnce(stateJson({ taskNameModel: 'luna' }));
+    await loadState();
+    expect(store.briefModel).toBe('luna');
+
+    mockInvoke.mockResolvedValueOnce(stateJson({ briefModel: 'gpt-4', taskNameModel: 'haiku' }));
+    await loadState();
+    expect(store.briefModel).toBe('sonnet');
   });
 });
 
@@ -1896,6 +3154,51 @@ describe('browser preview persistence', () => {
   });
 });
 
+describe('run command persistence', () => {
+  it('keeps a task port block and the project run list, dropping malformed values', async () => {
+    const task = persistedTask(agentDef());
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [
+          {
+            id: 'project-1',
+            name: 'Repo',
+            path: '/repo',
+            color: 'blue',
+            runCommands: [
+              {
+                id: 'r1',
+                name: 'web',
+                command: 'npm run dev',
+                url: 'localhost:$PARALLEL_CODE_PORT',
+              },
+              { id: 'r2', name: '', command: 'npm run api' },
+              { id: 'r3', name: 'api', command: '   ' },
+            ],
+          },
+        ],
+        taskOrder: ['task-1', 'task-2'],
+        collapsedTaskOrder: [],
+        tasks: {
+          'task-1': { ...task, portBase: 20010 },
+          'task-2': { ...task, id: 'task-2', portBase: 20015 },
+        },
+      }),
+    );
+    await loadState();
+    expect(store.projects[0].runCommands).toEqual([
+      { id: 'r1', name: 'web', command: 'npm run dev', url: 'localhost:$PARALLEL_CODE_PORT' },
+    ]);
+    expect(store.tasks['task-1'].portBase).toBe(20010);
+    expect(store.tasks['task-2'].portBase).toBeUndefined();
+    mockInvoke.mockClear();
+    await saveState();
+    const saved = JSON.parse(mockInvoke.mock.calls[0][1].json);
+    expect(saved.tasks['task-1'].portBase).toBe(20010);
+    expect(saved.projects[0].runCommands).toHaveLength(1);
+  });
+});
+
 describe('prompt history persistence', () => {
   it.each([false, true])('restores and saves history for collapsed=%s', async (collapsed) => {
     const history = [
@@ -1990,15 +3293,16 @@ it('round-trips canvas task links for active and collapsed tasks without revivin
   for (const id of ['task-1', 'task-2']) expect(saved.tasks[id].canvasTaskLinks).toEqual(links);
 });
 
-it('does not register delegation authority for hidden agent tasks', async () => {
-  const hidden = { ...persistedTask(agentDef()), id: 'gh-agent-project-1' };
+it('registers delegation authority for page agents but not other hidden agents', async () => {
+  const hidden = { ...persistedTask(agentDef()), id: 'doc-agent-project-1' };
+  const page = { ...persistedTask(agentDef()), id: 'gh-agent-project-1' };
   const normal = { ...persistedTask(agentDef()), id: 'normal-authority' };
   mockInvoke.mockResolvedValueOnce(
     JSON.stringify({
       projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: '' }],
-      taskOrder: [hidden.id, normal.id],
+      taskOrder: [hidden.id, page.id, normal.id],
       collapsedTaskOrder: [],
-      tasks: { [hidden.id]: hidden, [normal.id]: normal },
+      tasks: { [hidden.id]: hidden, [page.id]: page, [normal.id]: normal },
     }),
   );
   await loadState();
@@ -2006,6 +3310,7 @@ it('does not register delegation authority for hidden agent tasks', async () => 
     .filter(([channel, args]) => channel === IPC.DelegationRequest && args?.action === 'register')
     .map(([, args]) => args.task.taskId);
   expect(registered).not.toContain(hidden.id);
+  expect(registered).toContain(page.id);
   expect(registered).toContain(normal.id);
 });
 
@@ -2036,6 +3341,45 @@ it('restores parent authority before its child and round-trips delegation policy
   await saveState();
   const save = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
   expect(JSON.parse(save?.[1].json).tasks[child.id].integrationPolicy).toBe('review');
+});
+
+it("gives a sub-task saved without them its Docker coordinator's container settings", async () => {
+  const parent = {
+    ...persistedTask(agentDef()),
+    dockerMode: true,
+    dockerImage: 'team/agent:1',
+    dockerSource: 'custom' as const,
+  };
+  const child = { ...persistedTask(agentDef()), id: 'docker-child', coordinatedBy: parent.id };
+  mockInvoke.mockResolvedValueOnce(
+    JSON.stringify({
+      projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: '' }],
+      taskOrder: [parent.id, child.id],
+      collapsedTaskOrder: [],
+      tasks: { [parent.id]: parent, [child.id]: child },
+    }),
+  );
+  await loadState();
+  // So it stays a Docker task, with the same mounts, once detached.
+  expect(store.tasks[child.id]).toMatchObject({
+    dockerMode: true,
+    dockerSubTask: true,
+    dockerImage: 'team/agent:1',
+    dockerSource: 'custom',
+  });
+  const registration = mockInvoke.mock.calls.find(
+    ([channel, args]) =>
+      channel === IPC.DelegationRequest &&
+      args?.action === 'register' &&
+      args.task.taskId === child.id,
+  );
+  expect(registration?.[1].task.dockerMode).toBe(true);
+  await saveState();
+  const save = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
+  expect(JSON.parse(save?.[1].json).tasks[child.id]).toMatchObject({
+    dockerMode: true,
+    dockerSubTask: true,
+  });
 });
 
 it('restores a child with a missing parent independently without losing its work', async () => {
@@ -2139,7 +3483,31 @@ describe('MCP orchestration policy persistence', () => {
     const actions = mockInvoke.mock.calls
       .filter(([channel]) => channel === IPC.DelegationRequest)
       .map(([, args]) => args.action);
-    expect(actions).toEqual(['orchestrationSetting', 'projectPolicy', 'register']);
+    expect(actions).toEqual([
+      'orchestrationSetting',
+      'crossProjectReadSetting',
+      'projectPolicy',
+      'register',
+    ]);
+  });
+
+  it.each([
+    [true, true],
+    [undefined, false],
+    ['yes', false],
+  ])('restores cross-project reads (%s) in the main process and store', async (saved, expected) => {
+    const state = JSON.parse(stateJson());
+    state.allowCrossProjectReads = saved;
+    mockInvoke.mockResolvedValueOnce(JSON.stringify(state));
+    await loadState();
+    expect(store.allowCrossProjectReads).toBe(expected);
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+      action: 'crossProjectReadSetting',
+      enabled: expected,
+    });
+    await saveState();
+    const persisted = mockInvoke.mock.calls.find(([channel]) => channel === IPC.SaveAppState);
+    expect(JSON.parse(persisted?.[1].json).allowCrossProjectReads).toBe(expected || undefined);
   });
 
   it.each([undefined, true, 'invalid'])(
@@ -2161,14 +3529,21 @@ describe('MCP orchestration policy persistence', () => {
       const saved = JSON.parse(stateJson(enabled));
       saved.projects[0].allowAgentTaskCreation = false;
       saved.projects[0].allowPeerAccess = true;
+      saved.projects[0].projectChat = { confirmTasks: false };
       mockInvoke.mockResolvedValueOnce(JSON.stringify(saved));
       await loadState();
       expect(store.mcpOrchestrationEnabled).toBe(enabled !== false);
       expect(store.projects[0]).not.toHaveProperty('allowAgentTaskCreation');
       expect(store.projects[0].allowPeerAccess).toBe(true);
+      // The whole policy, confirming Project chat's tasks included.
       expect(mockInvoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
         action: 'projectPolicy',
-        policy: { projectId: 'project-1', allowPeerAccess: true },
+        policy: {
+          projectId: 'project-1',
+          projectName: 'Repo',
+          allowPeerAccess: true,
+          confirmTasks: false,
+        },
       });
       await saveState();
       const persisted = mockInvoke.mock.calls.find(([channel]) => channel === IPC.SaveAppState);
@@ -2286,27 +3661,6 @@ describe('daily merge count persistence', () => {
   });
 });
 
-it.each([false, true])(
-  'preserves second-opinion dismissal across restore (collapsed=%s)',
-  async (collapsed) => {
-    const def = agentDef();
-    mockInvoke.mockResolvedValueOnce(
-      JSON.stringify({
-        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'red' }],
-        taskOrder: collapsed ? [] : ['task-1'],
-        collapsedTaskOrder: collapsed ? ['task-1'] : [],
-        tasks: { 'task-1': { ...persistedTask(def), secondOpinionDismissed: true } },
-      }),
-    );
-    await loadState();
-    expect(store.tasks['task-1'].secondOpinionDismissed).toBe(true);
-    mockInvoke.mockClear();
-    await saveState();
-    const saved = JSON.parse(mockInvoke.mock.calls[0][1].json);
-    expect(saved.tasks['task-1'].secondOpinionDismissed).toBe(true);
-  },
-);
-
 describe('timed snooze persistence', () => {
   function savedSnooze(snoozedUntil: unknown): string {
     return JSON.stringify({
@@ -2390,5 +3744,262 @@ describe('timed snooze persistence', () => {
     mockInvoke.mockResolvedValueOnce(savedSnooze(value));
     await loadState();
     expect(store.tasks['task-1'].snoozedUntil).toBeUndefined();
+  });
+});
+
+describe('board layout persistence', () => {
+  function stateWith(extra: Record<string, unknown>): string {
+    return JSON.stringify({
+      projects: [],
+      lastProjectId: null,
+      lastAgentId: null,
+      taskOrder: [],
+      collapsedTaskOrder: [],
+      tasks: {},
+      activeTaskId: null,
+      sidebarVisible: true,
+      ...extra,
+    });
+  }
+
+  it('round-trips the side panel side', async () => {
+    mockInvoke.mockResolvedValueOnce(stateWith({ boardSidePanelLeft: true }));
+    await loadState();
+    expect(store.boardSidePanelLeft).toBe(true);
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const saved = JSON.parse(mockInvoke.mock.calls.at(-1)?.[1].json);
+    expect(saved.boardSidePanelLeft).toBe(true);
+  });
+
+  it('defaults the side panel side for older state', async () => {
+    mockInvoke.mockResolvedValueOnce(stateWith({}));
+    await loadState();
+    expect(store.boardSidePanelLeft).toBe(false);
+  });
+});
+
+describe('project agent env persistence', () => {
+  function stateWith(project: Record<string, unknown>): string {
+    return JSON.stringify({
+      projects: [
+        { id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)', ...project },
+      ],
+      lastProjectId: 'project-1',
+      lastAgentId: null,
+      taskOrder: ['task-1'],
+      collapsedTaskOrder: [],
+      tasks: { 'task-1': persistedTask(agentDef()) },
+      activeTaskId: 'task-1',
+      sidebarVisible: true,
+    });
+  }
+
+  async function savedProject(): Promise<Record<string, unknown>> {
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const saved = mockInvoke.mock.calls.findLast(([channel]) => channel === IPC.SaveAppState);
+    return JSON.parse(saved?.[1].json).projects[0];
+  }
+
+  it('loads older state without the field unchanged and pushes an empty env', async () => {
+    mockInvoke.mockResolvedValueOnce(stateWith({}));
+    await loadState();
+    expect(store.projects[0].agentEnv).toBeUndefined();
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.SetProjectAgentEnv, {
+      projectId: 'project-1',
+      env: {},
+    });
+    expect(await savedProject()).not.toHaveProperty('agentEnv');
+  });
+
+  it('round-trips the env and drops invalid entries', async () => {
+    mockInvoke.mockResolvedValueOnce(
+      stateWith({ agentEnv: { CLAUDE_CONFIG_DIR: '~/.claude-work', 'BAD-KEY': 'x', NUM: 1 } }),
+    );
+    await loadState();
+    expect(store.projects[0].agentEnv).toEqual({ CLAUDE_CONFIG_DIR: '~/.claude-work' });
+    expect((await savedProject()).agentEnv).toEqual({ CLAUDE_CONFIG_DIR: '~/.claude-work' });
+  });
+
+  it('hands the env to the main process before tasks restore', async () => {
+    // setStore('tasks', {}) merges, so the shared reset leaves earlier tests' tasks behind.
+    setStore(
+      produce((s) => {
+        s.tasks = {};
+      }),
+    );
+    let tasksAtPush = -1;
+    mockInvoke.mockImplementation(async (channel) => {
+      if (channel === IPC.LoadAppState) return stateWith({ agentEnv: { A: '1' } });
+      if (channel === IPC.SetProjectAgentEnv) tasksAtPush = Object.keys(store.tasks).length;
+    });
+    await loadState();
+    expect(tasksAtPush).toBe(0);
+    expect(store.tasks['task-1']).toBeDefined();
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.SetProjectAgentEnv, {
+      projectId: 'project-1',
+      env: { A: '1' },
+    });
+  });
+
+  it('hands the worktree settings to the main process before tasks restore', async () => {
+    setStore(
+      produce((s) => {
+        s.tasks = {};
+      }),
+    );
+    let tasksAtPush = -1;
+    mockInvoke.mockImplementation(async (channel) => {
+      if (channel === IPC.LoadAppState)
+        return stateWith({
+          worktreeTeardownScript: 'docker compose down',
+          worktreeIncludes: [{ name: 'node_modules', mode: 'copy' }],
+        });
+      if (channel === IPC.SetProjectWorktreeSettings) tasksAtPush = Object.keys(store.tasks).length;
+    });
+    await loadState();
+    expect(tasksAtPush).toBe(0);
+    expect(mockInvoke).toHaveBeenCalledWith(IPC.SetProjectWorktreeSettings, {
+      projectId: 'project-1',
+      teardownScript: 'docker compose down',
+      includes: [{ name: 'node_modules', mode: 'copy' }],
+    });
+  });
+});
+
+describe('card persistence', () => {
+  it('round-trips card settings and task card values through load and save', async () => {
+    const def = agentDef();
+    const cards = {
+      notes: { at: 5, fingerprint: 'fp1', values: { note: { type: 'line', text: 'Ship' } } },
+    };
+    const notes = {
+      id: 'notes',
+      name: 'Notes',
+      description: '',
+      source: { kind: 'agent' },
+      slots: [{ id: 'note', type: 'line', label: 'Note' }],
+      enabled: true,
+    };
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({
+        projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+        lastProjectId: 'project-1',
+        lastAgentId: null,
+        taskOrder: ['task-1'],
+        collapsedTaskOrder: ['task-2'],
+        tasks: {
+          'task-1': { ...persistedTask(def), cards },
+          'task-2': { ...persistedTask(def), id: 'task-2', collapsed: true, cards },
+        },
+        activeTaskId: 'task-1',
+        sidebarVisible: true,
+        showCards: false,
+        linksCardAdded: true,
+        // A Brief entry saved before briefs were removed is dropped.
+        cards: [notes, { id: 'brief', builtIn: 'brief', projects: { 'project-1': true } }],
+      }),
+    );
+    await loadState();
+    expect(store.showCards).toBe(false);
+    // Confidence is added, switched off, for a save from before it existed.
+    expect(store.cardDefinitions.map((card) => [card.id, card.enabled])).toEqual([
+      ['confidence', false],
+      ['notes', true],
+    ]);
+    expect(store.tasks['task-1'].cards).toEqual(cards);
+    expect(store.tasks['task-2'].collapsed).toBe(true);
+    expect(store.tasks['task-2'].cards).toEqual(cards);
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const saved = JSON.parse(mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1][1].json);
+    expect(saved.showCards).toBe(false);
+    expect(saved.cards.map((card: { id: string }) => card.id)).toEqual(['confidence', 'notes']);
+    expect(saved.cards[1]).toEqual(notes);
+    expect(saved.tasks['task-1'].cards).toEqual(cards);
+    expect(saved.tasks['task-2'].cards).toEqual(cards);
+    expect(store.cardsOfferPending).toBe(false);
+    expect(saved.cardsOfferPending).toBeUndefined();
+  });
+
+  it('offers the free cards once to a save from before cards, until answered', async () => {
+    const before = {
+      projects: [{ id: 'project-1', name: 'Repo', path: '/repo', color: 'hsl(0, 70%, 75%)' }],
+      lastProjectId: 'project-1',
+      lastAgentId: null,
+      taskOrder: [],
+      tasks: {},
+      activeTaskId: null,
+      sidebarVisible: true,
+    };
+    mockInvoke.mockResolvedValueOnce(JSON.stringify(before));
+    await loadState();
+    expect(store.cardsOfferPending).toBe(true);
+    expect(store.cardDefinitions.map((card) => [card.id, card.enabled])).toEqual([
+      ['confidence', false],
+      ['branch-health', false],
+      ['diff-size', false],
+      // Not one of the offered cards: it shows nothing until the agent names a link.
+      ['links', true],
+    ]);
+
+    // Unanswered, it survives a save, though the save now has cards.
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const saved = JSON.parse(mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1][1].json);
+    expect(saved.cardsOfferPending).toBe(true);
+    mockInvoke.mockResolvedValueOnce(JSON.stringify(saved));
+    await loadState();
+    expect(store.cardsOfferPending).toBe(true);
+  });
+
+  it('adds the Links card once, on and hidden while empty, and keeps a removal', async () => {
+    const confidence = { id: 'confidence', builtIn: 'confidence', enabled: true };
+    const base = {
+      projects: [],
+      lastProjectId: null,
+      lastAgentId: null,
+      taskOrder: [],
+      tasks: {},
+      activeTaskId: null,
+      sidebarVisible: true,
+    };
+    mockInvoke.mockResolvedValueOnce(JSON.stringify({ ...base, cards: [confidence] }));
+    await loadState();
+    expect(store.cardDefinitions.find((card) => card.id === 'links')).toMatchObject({
+      enabled: true,
+      hideEmpty: true,
+      source: { kind: 'app', fact: 'links' },
+      slots: [{ id: 'links', type: 'items', addUp: true }],
+    });
+
+    mockInvoke.mockResolvedValueOnce(undefined);
+    await saveState();
+    const saved = JSON.parse(mockInvoke.mock.calls[mockInvoke.mock.calls.length - 1][1].json);
+    expect(saved.linksCardAdded).toBe(true);
+
+    // Removed by the user, it stays removed.
+    mockInvoke.mockResolvedValueOnce(
+      JSON.stringify({ ...base, cards: [confidence], linksCardAdded: true }),
+    );
+    await loadState();
+    expect(store.cardDefinitions.map((card) => card.id)).toEqual(['confidence']);
+
+    // A card of the user's own that took the id is left alone, not joined by a second "links".
+    const own = {
+      id: 'links',
+      name: 'Links',
+      description: '',
+      source: { kind: 'agent' },
+      slots: [{ id: 'notes', type: 'line', label: 'Notes' }],
+      enabled: true,
+    };
+    mockInvoke.mockResolvedValueOnce(JSON.stringify({ ...base, cards: [confidence, own] }));
+    await loadState();
+    expect(store.cardDefinitions.map((card) => card.id)).toEqual(['confidence', 'links']);
+    expect(store.cardDefinitions[1].source.kind).toBe('agent');
   });
 });

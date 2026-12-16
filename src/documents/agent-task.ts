@@ -9,6 +9,7 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
 import { effectiveAgentId } from '../store/agent-select';
+import { delegationRequest } from '../store/delegation';
 import { restartAgent } from '../store/agents';
 import { getAgentHookStatus } from '../store/agentHookStatus';
 import { setActiveTask } from '../store/navigation';
@@ -19,12 +20,23 @@ import {
   setInitialPrompt,
   setPrefillPrompt,
 } from '../store/tasks';
-import { isAgentAskingQuestion, isAgentIdle, markAgentSpawned } from '../store/taskStatus';
+import {
+  isAgentAskingQuestion,
+  isAgentHookWorking,
+  isAgentIdle,
+  markAgentSpawned,
+} from '../store/taskStatus';
 import type { AgentDef } from '../ipc/types';
 import type { Project, Task } from '../store/types';
 import { documentMainAgentId } from './store';
 import { setRailTab } from './workspace-ui';
-import { documentAgentTaskId, githubAgentTaskId, isDocumentAgentTaskId } from './task-id';
+import {
+  documentAgentTaskId,
+  githubAgentTaskId,
+  isDocumentAgentTaskId,
+  isProjectPageAgentTaskId,
+  kanbanAgentTaskId,
+} from './task-id';
 export { documentAgentTaskId, isDocumentAgentTaskId } from './task-id';
 
 function terminalAgentDef(project: Project): AgentDef | undefined {
@@ -74,6 +86,10 @@ export function ensureHiddenAgentTask(
   return store.tasks[id] ?? null;
 }
 
+/** Agent records whose terminal has mounted, i.e. whose process has been started.
+ *  Keyed by record, so a task forgotten and created again starts afresh. */
+const mountedAgents = new WeakSet<object>();
+
 /**
  * Readies the task's agents for a terminal about to mount. A live session is
  * attached to again: restart and switch clear the flag for the one spawn that
@@ -87,7 +103,20 @@ export function rearmDocumentAgents(task: Task): void {
     if (!agent) continue;
     if (agent.status === 'exited') restartAgent(id, true);
     else setStore('agents', id, 'attachExisting', true);
+    // The process starts with its terminal's first mount, which can come long
+    // after the task was created: until it has booted it is not idle, so a
+    // prompt sent meanwhile waits instead of being typed into a starting CLI.
+    if (!mountedAgents.has(agent)) markAgentSpawned(id);
+    mountedAgents.add(agent);
   }
+}
+
+/** The document agent waits for an answer: Claude says so through hooks, the rest through terminal output. */
+export function isDocumentAgentWaiting(projectId: string): boolean {
+  const agentIds = store.tasks[documentAgentTaskId(projectId)]?.agentIds ?? [];
+  return agentIds.some(
+    (id) => getAgentHookStatus(id)?.state === 'waiting' || isAgentAskingQuestion(id),
+  );
 }
 
 /**
@@ -124,11 +153,10 @@ export async function sendToDocumentAgent(project: Project, text: string): Promi
   setInitialPrompt(task.id, text);
 }
 
-/** Quiet output is the only sign for most agents; Claude's hooks say outright
+/** Quiet output is the only sign for most agents; Claude's and Codex's hooks say outright
  *  whether a turn is in flight or the agent waits on the user. */
 function looksIdle(agentId: string): boolean {
-  const hook = getAgentHookStatus(agentId)?.state;
-  if (hook === 'working' || hook === 'waiting') return false;
+  if (isAgentHookWorking(agentId) || getAgentHookStatus(agentId)?.state === 'waiting') return false;
   return isAgentIdle(agentId) && !isAgentAskingQuestion(agentId);
 }
 
@@ -157,7 +185,11 @@ export function releaseDocumentAgentTask(previousId: string | null): void {
  *  project is removed, since nothing else would ever kill these ptys. */
 export async function disposeHiddenAgentTasks(projectId: string): Promise<void> {
   await Promise.all(
-    [documentAgentTaskId(projectId), githubAgentTaskId(projectId)].map(disposeHiddenAgentTask),
+    [
+      documentAgentTaskId(projectId),
+      githubAgentTaskId(projectId),
+      kanbanAgentTaskId(projectId),
+    ].map(disposeHiddenAgentTask),
   );
 }
 
@@ -169,5 +201,8 @@ async function disposeHiddenAgentTask(taskId: string): Promise<void> {
   await Promise.allSettled(
     agentIds.map((id) => invoke(IPC.KillAgent, { agentId: id }).catch(console.error)),
   );
+  // Page agents hold task-creation authority; it must not outlive the removed project.
+  if (isProjectPageAgentTaskId(taskId))
+    await delegationRequest({ action: 'unregister', taskId }).catch(console.error);
   forgetTask(task.id, agentIds);
 }

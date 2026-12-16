@@ -1,9 +1,9 @@
 import fs from 'fs';
 import path from 'path';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import type { Notify } from './notify.js';
 import { IPC } from './channels.js';
+import { atomicWriteFileSync } from '../mcp/atomic.js';
+import { exec } from './git-exec.js';
 
 interface PlanWatcher {
   fsWatchers: fs.FSWatcher[];
@@ -15,7 +15,6 @@ interface PlanWatcher {
 }
 
 const watchers = new Map<string, PlanWatcher>();
-const exec = promisify(execFile);
 
 /** Plan directories to watch, relative to worktree root. */
 const PLAN_DIRS = ['.claude/plans', 'docs/plans', '.'];
@@ -32,18 +31,41 @@ const DIR_POLL_INTERVAL = 3_000;
  * `startPlanWatcher` monitors both locations.
  */
 export function ensurePlansDirectory(worktreePath: string): void {
-  const settingsPath = path.join(worktreePath, '.claude', 'settings.local.json');
-  const plansDir = path.join(worktreePath, '.claude', 'plans');
+  const claudeDir = path.join(worktreePath, '.claude');
+  const settingsPath = path.join(claudeDir, 'settings.local.json');
+  const plansDir = path.join(claudeDir, 'plans');
+
+  // A repository, or an agent in a Docker sandbox, decides what these paths are.
+  // Writing through a link would overwrite whatever file it points at on the host.
+  if (isSymbolicLink(claudeDir) || isSymbolicLink(settingsPath)) {
+    console.warn('[plans] .claude/settings.local.json is behind a symbolic link; leaving it alone');
+    return;
+  }
 
   let settings: Record<string, unknown> = {};
+  let raw: string | undefined;
   try {
-    const raw = fs.readFileSync(settingsPath, 'utf-8');
-    settings = JSON.parse(raw) as Record<string, unknown>;
+    raw = fs.readFileSync(settingsPath, 'utf-8');
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-      console.warn('[plans] settings.local.json is invalid, starting fresh:', e);
+      console.warn('[plans] Could not read settings.local.json; leaving it alone:', e);
+      return;
     }
-    // File doesn't exist or is invalid — start fresh
+  }
+  if (raw !== undefined) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = undefined;
+    }
+    // Replacing a file being edited, or one that is merely malformed, would drop the
+    // user's permissions and hooks; Claude then keeps its default plans directory.
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      console.warn('[plans] settings.local.json is not a JSON object; leaving it alone');
+      return;
+    }
+    settings = parsed as Record<string, unknown>;
   }
 
   if (settings.plansDirectory === './.claude/plans') {
@@ -52,9 +74,17 @@ export function ensurePlansDirectory(worktreePath: string): void {
   }
 
   settings.plansDirectory = './.claude/plans';
-  fs.mkdirSync(path.dirname(settingsPath), { recursive: true });
-  fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
+  fs.mkdirSync(claudeDir, { recursive: true });
+  atomicWriteFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n');
   fs.mkdirSync(plansDir, { recursive: true });
+}
+
+function isSymbolicLink(filePath: string): boolean {
+  try {
+    return fs.lstatSync(filePath).isSymbolicLink();
+  } catch {
+    return false;
+  }
 }
 
 /** A plan file: its text, its name, and where it sits under the worktree. */
@@ -160,6 +190,7 @@ async function readUncommittedPlan(
     'git',
     [
       '--literal-pathspecs',
+      '--no-optional-locks',
       'status',
       '--porcelain=v1',
       '-z',
@@ -221,38 +252,40 @@ function isPlanInDirs(
 /** Start watching a single directory. Returns the watcher or null on failure. */
 function watchDir(worktreePath: string, dir: string, onChange: () => void): fs.FSWatcher | null {
   try {
-    // Filesystem notifications may arrive after watch registration for writes
-    // that already happened. Only a change from the registration snapshot is
-    // live; otherwise startup recovery must retain its recovered semantics.
-    const snapshot = () => {
-      const files = new Map<string, string>();
-      for (const name of planFileNames(worktreePath, dir)) {
-        try {
-          const stat = fs.statSync(path.join(dir, name));
-          files.set(name, `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
-        } catch {
-          // A plan may disappear while the directory is being scanned.
-        }
+    // macOS may deliver events for writes that predate the watch. Only a
+    // change from the files seen on attachment is a live edit.
+    const versions = new Map<string, bigint>();
+    const version = (name: string) => {
+      try {
+        const stat = fs.lstatSync(path.join(dir, name), { bigint: true });
+        return stat.isFile() ? stat.ctimeNs : undefined;
+      } catch {
+        // A deleted or inaccessible file is no longer a plan candidate.
+        return undefined;
       }
-      return files;
     };
-    let previous = snapshot();
-    const reconcile = () => {
-      const current = snapshot();
-      const changed =
-        current.size !== previous.size ||
-        [...current].some(([name, state]) => previous.get(name) !== state);
-      previous = current;
-      if (changed) onChange();
+    for (const name of planFileNames(worktreePath, dir)) {
+      const current = version(name);
+      if (current !== undefined) versions.set(name, current);
+    }
+    const checkChanges = (fileName: string | null) => {
+      const names =
+        fileName === null
+          ? new Set([...versions.keys(), ...planFileNames(worktreePath, dir)])
+          : [fileName];
+      for (const name of names) {
+        if (!isPlanFile(worktreePath, dir, name)) continue;
+        const current = version(name);
+        if (versions.get(name) === current) continue;
+        if (current === undefined) versions.delete(name);
+        else versions.set(name, current);
+        onChange();
+      }
     };
-    const watcher = fs.watch(dir, (_event, fileName) => {
-      if (fileName === null || isPlanFile(worktreePath, dir, fileName.toString())) reconcile();
-    });
-    // Native watchers can miss a write immediately after a directory is created
-    // and registered (notably on macOS). Reconcile the same snapshot so a lost
-    // notification neither hides a new plan nor produces duplicate publishes.
-    const reconcileTimer = setInterval(reconcile, 250);
-    watcher.on('close', () => clearInterval(reconcileTimer));
+    const watcher = fs.watch(dir, (_event, name) => checkChanges(name));
+    // Reconcile writes made while the native watch was being attached.
+    const initialCheck = setImmediate(() => checkChanges(null));
+    watcher.once('close', () => clearImmediate(initialCheck));
     watcher.on('error', (err) => {
       console.warn(`Plan watcher error for ${dir}:`, err);
     });

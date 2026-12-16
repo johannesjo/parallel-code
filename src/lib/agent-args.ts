@@ -3,6 +3,7 @@ import type { Task } from '../store/types';
 import { resolveSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import { newSessionArgs, resumeSessionArgs } from '../../electron/shared/session-resume';
 import { isHiddenAgentTaskId } from '../documents/task-id';
+import { stripAnsi } from '../../electron/shared/prompt-detect';
 
 function isCodexCommand(command: string): boolean {
   return command.split('/').pop()?.includes('codex') === true;
@@ -43,7 +44,10 @@ export function isResumeArgsFailure(command: string, lastOutput: string[]): bool
   const base = command.split('/').pop() ?? command;
   const patterns = RESUME_FAILURE_PATTERNS[base];
   if (!patterns || lastOutput.length === 0) return false;
-  const text = lastOutput.join('\n');
+  // When the message is wider than the pane, Claude wraps it and draws its
+  // spaces as cursor-column moves (ESC [ n G), so compare words, not raw bytes.
+  // eslint-disable-next-line no-control-regex
+  const text = stripAnsi(lastOutput.join('\n').replace(/\x1b\[\d*G/g, ' ')).replace(/\s+/g, ' ');
   return patterns.some((pattern) => text.includes(pattern));
 }
 
@@ -110,8 +114,35 @@ function explicitSessionArgs(
 
 type AgentLaunchTask = Pick<Task, 'skipPermissions' | 'mcpConfigPath' | 'mcpLaunchArgs'> &
   Partial<
-    Pick<Task, 'id' | 'agentIds' | 'codexChatThreadId' | 'codexChatHandoff' | 'claudeChatSessionId'>
+    Pick<
+      Task,
+      | 'id'
+      | 'agentIds'
+      | 'codexChatThreadId'
+      | 'codexChatHandoff'
+      | 'claudeChatSessionId'
+      | 'teleport'
+    >
   >;
+
+/** `--teleport [id]` for the first fresh launch of a task created from a Claude
+ *  web session link, or from the sessions list (no id: the CLI's picker). The
+ *  pane has no PC-assigned session id then (see initTaskInStore), so a later
+ *  resume falls back to `--continue`, which in a fresh worktree is the
+ *  teleported conversation; a fresh restart mints an id and starts a new
+ *  session instead of teleporting twice. */
+function teleportArgs(
+  agentDef: AgentDef,
+  task: AgentLaunchTask,
+  launch: { resumed: boolean; agentId?: string; sessionId?: string },
+): string[] | null {
+  const teleport = task.teleport;
+  if (!teleport || launch.resumed || launch.sessionId) return null;
+  if (launch.agentId !== task.agentIds?.[0]) return null;
+  if (agentDef.command.split('/').pop() !== 'claude') return null;
+  const id = teleport.sessionId ? [teleport.sessionId] : [];
+  return ['--teleport', ...id, ...agentDef.args];
+}
 
 function positionalAgentArgs(
   agentDef: AgentDef,
@@ -176,6 +207,7 @@ export function buildTaskAgentArgs(
   sessionId?: string,
 ): string[] {
   let args =
+    teleportArgs(agentDef, task, { resumed, agentId, sessionId }) ??
     explicitSessionArgs(agentDef, resumed, sessionId) ??
     positionalAgentArgs(agentDef, task, resumed);
   const session = task.codexChatHandoff;
@@ -197,6 +229,7 @@ export function buildTaskAgentArgs(
   }
   return [
     ...args,
+    ...(agentDef.extra_args ?? []),
     // Resolved, not read straight off the def: a def restored from an older
     // profile or synthesised from a bare command carries no skip args, and
     // reading the field directly downgrades an explicit opt-in to a launch
@@ -204,6 +237,62 @@ export function buildTaskAgentArgs(
     ...(task.skipPermissions ? resolveSkipPermissionsArgs(agentDef) : []),
     ...(task.mcpLaunchArgs ?? legacyMcpConfigArgs(agentDef.command, task.mcpConfigPath)),
   ];
+}
+
+const MODEL_FLAGS = ['--model', '-m'];
+
+/** Whether `args[index]` is part of a model flag (`--model x`, `-m x`, `--model=x`). */
+export function isModelArg(args: readonly string[], index: number): boolean {
+  const arg = args[index];
+  return (
+    MODEL_FLAGS.includes(arg) ||
+    MODEL_FLAGS.includes(args[index - 1] ?? '') ||
+    /^(?:--model|-m)=/.test(arg)
+  );
+}
+
+/** Whether `args[index]` sets a reasoning level: Claude's `--effort`, Codex's config key. */
+export function isEffortArg(args: readonly string[], index: number): boolean {
+  const arg = args[index];
+  const prev = args[index - 1] ?? '';
+  const isConfig = (flag: string) => flag === '-c' || flag === '--config';
+  const isEffortKey = (value = '') => value.startsWith('model_reasoning_effort=');
+  return (
+    arg === '--effort' ||
+    prev === '--effort' ||
+    arg.startsWith('--effort=') ||
+    (isConfig(arg) && isEffortKey(args[index + 1])) ||
+    (isConfig(prev) && isEffortKey(arg))
+  );
+}
+
+/** Claude Code and Codex take a model and reasoning level; other agents keep their own args. */
+export function modelProvider(agent: AgentDef): 'claude' | 'codex' | undefined {
+  const name = agent.command.split('/').pop();
+  return name === 'claude' || name === 'codex' ? name : undefined;
+}
+
+/** The model a launch's own args set, if any; the last flag wins, as in the CLIs. */
+export function modelInArgs(args: readonly string[]): string {
+  let model = '';
+  args.forEach((arg, index) => {
+    if (MODEL_FLAGS.includes(args[index - 1] ?? '')) model = arg;
+    else model = /^(?:--model|-m)=(.+)$/.exec(arg)?.[1] ?? model;
+  });
+  return model;
+}
+
+/** The reasoning level a launch's own args set: Claude's flag or Codex's config key. */
+export function effortInArgs(args: readonly string[]): string {
+  let effort = '';
+  args.forEach((arg, index) => {
+    const prev = args[index - 1] ?? '';
+    const key = /^model_reasoning_effort="?([^"]*)"?$/.exec(arg)?.[1];
+    if (prev === '--effort') effort = arg;
+    else if (arg.startsWith('--effort=')) effort = arg.slice('--effort='.length);
+    else if ((prev === '-c' || prev === '--config') && key !== undefined) effort = key;
+  });
+  return effort;
 }
 
 /** Recognize the built-in picker launches without interpreting custom CLI options. */
@@ -218,9 +307,9 @@ export function taskAgentOpensSessionPicker(
       ? '--resume'
       : undefined;
   const configuredArgs = agentDef.resume_args?.length ? agentDef.resume_args : agentDef.args;
-  // Reviewer model overrides do not change whether the resume command opens a picker.
+  // Reviewer model and reasoning overrides do not change whether the resume command opens a picker.
   const configured = configuredArgs
-    .filter((arg, index) => arg !== '--model' && configuredArgs[index - 1] !== '--model')
+    .filter((_, index) => !isModelArg(configuredArgs, index) && !isEffortArg(configuredArgs, index))
     .join(' ');
   if (
     !selector ||

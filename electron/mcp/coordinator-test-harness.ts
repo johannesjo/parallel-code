@@ -25,7 +25,7 @@ const enoent = () => Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
 
 const mocks = vi.hoisted(() => {
   const mockExecFile = vi.fn();
-  const mockSpawnSync = vi.fn();
+  const mockIsTracked = vi.fn();
   const mockWriteFileSync = vi.fn();
   const mockReadFileSync = vi.fn();
   const mockExistsSync = vi.fn();
@@ -51,13 +51,18 @@ const mocks = vi.hoisted(() => {
   const mockSubscribeToAgent = vi.fn();
   const mockUnsubscribeFromAgent = vi.fn();
   const mockGetAgentScrollback = vi.fn();
+  const mockGetAgentPromptSnapshot = vi.fn();
   const mockGetActiveAgentIds = vi.fn();
   const mockGetAgentMeta = vi.fn();
+  const mockGetAgentInputBlocker = vi.fn();
+  const mockGetAgentContainerName = vi.fn();
   const mockGetChangedFiles = vi.fn();
   const mockGetAllFileDiffs = vi.fn();
   const mockGetDiffBaseSha = vi.fn();
   const mockGitMergeTask = vi.fn();
+  const mockRebaseTask = vi.fn();
   const mockCreateBackendTask = vi.fn();
+  const mockMemoryForFirstPrompt = vi.fn(async (): Promise<string> => '');
   const mockDeleteBackendTask = vi.fn();
   const mockFsLstat = vi.fn();
   const mockVerifyStart = vi.fn();
@@ -65,7 +70,7 @@ const mocks = vi.hoisted(() => {
 
   return {
     mockExecFile,
-    mockSpawnSync,
+    mockIsTracked,
     mockWriteFileSync,
     mockReadFileSync,
     mockExistsSync,
@@ -92,14 +97,19 @@ const mocks = vi.hoisted(() => {
     mockSubscribeToAgent,
     mockUnsubscribeFromAgent,
     mockGetAgentScrollback,
+    mockGetAgentPromptSnapshot,
     mockGetActiveAgentIds,
     mockGetAgentMeta,
+    mockGetAgentInputBlocker,
+    mockGetAgentContainerName,
     mockGetChangedFiles,
     mockGetAllFileDiffs,
     mockGetDiffBaseSha,
     mockGitMergeTask,
+    mockRebaseTask,
     mockCreateBackendTask,
     mockDeleteBackendTask,
+    mockMemoryForFirstPrompt,
     mockVerifyStart,
     mockVerifyCancel,
   };
@@ -107,10 +117,10 @@ const mocks = vi.hoisted(() => {
 
 vi.mock('child_process', () => ({
   execFile: mocks.mockExecFile,
-  spawnSync: mocks.mockSpawnSync,
 }));
 
-vi.mock('fs', () => ({
+vi.mock('fs', async () => ({
+  lstatSync: (await vi.importActual<typeof import('fs')>('fs')).lstatSync,
   writeFileSync: mocks.mockWriteFileSync,
   readFileSync: mocks.mockReadFileSync,
   existsSync: mocks.mockExistsSync,
@@ -135,67 +145,78 @@ vi.mock('./atomic.js', () => ({
 
 vi.mock('../ipc/git-exclude.js', () => ({
   appendGitInfoExcludeBlocks: mocks.mockAppendGitInfoExcludeBlocks,
+  isTrackedByGit: mocks.mockIsTracked,
 }));
 
-vi.mock('../shared/prompt-detect.js', () => ({
-  stripAnsi: (s: string) =>
-    s.replace(
-      // eslint-disable-next-line no-control-regex
-      /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nq-uy=><~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g,
-      '',
-    ),
-  AGENT_READY_TAIL_CHARS: 1000,
-  getAgentPromptReadiness: (s: string) => {
-    const tail = s.slice(-1000);
-    if (
-      /\bDo\s+you\s+trust\b|\bPress\s+enter\s+to\s+continue\b|\bBooting\s+MCP\s+server\b|\bStarting\s+MCP\s+servers?\b/i.test(
-        tail,
-      )
-    ) {
-      return { ready: false, reason: 'startup_or_dialog', tail };
-    }
-    if (
-      /\bq*Working\s*\(|\bbackground\s+terminal\s+running\b|\besc\s+to\s+interrupt\b|\/stop\s+to\s+close\b/i.test(
-        tail,
-      )
-    ) {
-      return { ready: false, reason: 'busy', tail };
-    }
-    const ready = tail
-      .slice(-1000)
-      .split(/\r\n?|\n/)
-      .some((line) =>
-        /(?:^|\s)❯\s*$|^\s*❯\s+Try\s+"[^"]*(?:"|…)\s*$|^\s*--\s*INSERT\s*--\s*$|^\s*[›>]\s*(?:Type your message|Ask Codex to do anything|$)/i.test(
-          line.trim(),
-        ),
-      );
-    return { ready, reason: ready ? 'ready' : 'no_prompt', tail };
-  },
-  chunkContainsAgentPrompt: (s: string) => {
-    const tail = s.slice(-1000);
-    if (
-      /\bDo\s+you\s+trust\b|\bPress\s+enter\s+to\s+continue\b|\bBooting\s+MCP\s+server\b|\bStarting\s+MCP\s+servers?\b/i.test(
-        tail,
-      )
-    ) {
-      return false;
-    }
-    if (
-      /\bq*Working\s*\(|\bbackground\s+terminal\s+running\b|\besc\s+to\s+interrupt\b|\/stop\s+to\s+close\b/i.test(
-        tail,
-      )
-    ) {
-      return false;
-    }
-    return tail
-      .split(/\r\n?|\n/)
-      .some((line) =>
-        /(?:^|\s)❯\s*$|^\s*❯\s+Try\s+"[^"]*(?:"|…)\s*$|^\s*--\s*INSERT\s*--\s*$|^\s*[›>]\s*(?:Type your message|Ask Codex to do anything|$)/i.test(
-          line.trim(),
-        ),
-      );
-  },
-}));
+vi.mock('../shared/prompt-detect.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../shared/prompt-detect.js')>();
+  // A simplified detector the coordinator tests are written against (it
+  // accepts e.g. `Done ❯`), except for menus: those use the real check, so
+  // the tests see what the coordinator does when a menu covers the prompt.
+  const blockedByMenu = (tail: string): boolean => real.showsSelectionMenu(tail);
+  return {
+    cursorRowsToLines: real.cursorRowsToLines,
+    stripAnsi: (s: string) =>
+      s.replace(
+        // eslint-disable-next-line no-control-regex
+        /[\u001b\u009b][[()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nq-uy=><~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?/g,
+        '',
+      ),
+    AGENT_READY_TAIL_CHARS: 1000,
+    getAgentPromptReadiness: (s: string) => {
+      const tail = s.slice(-1000);
+      if (
+        blockedByMenu(tail.slice(-500)) ||
+        /\bDo\s+you\s+trust\b|\bPress\s+enter\s+to\s+continue\b|\bBooting\s+MCP\s+server\b|\bStarting\s+MCP\s+servers?\b/i.test(
+          tail,
+        )
+      ) {
+        return { ready: false, reason: 'startup_or_dialog', tail };
+      }
+      if (
+        /\bq*Working\s*\(|\bbackground\s+terminal\s+running\b|\besc\s+to\s+interrupt\b|\/stop\s+to\s+close\b/i.test(
+          tail,
+        )
+      ) {
+        return { ready: false, reason: 'busy', tail };
+      }
+      const ready = tail
+        .slice(-1000)
+        .split(/\r\n?|\n/)
+        .some((line) =>
+          /(?:^|\s)❯\s*$|^\s*❯\s+Try\s+"[^"]*(?:"|…)\s*$|^\s*--\s*INSERT\s*--\s*$|^\s*[›>]\s*(?:Type your message|Ask Codex to do anything|$)/i.test(
+            line.trim(),
+          ),
+        );
+      return { ready, reason: ready ? 'ready' : 'no_prompt', tail };
+    },
+    chunkContainsAgentPrompt: (s: string) => {
+      const tail = s.slice(-1000);
+      if (
+        blockedByMenu(tail.slice(-500)) ||
+        /\bDo\s+you\s+trust\b|\bPress\s+enter\s+to\s+continue\b|\bBooting\s+MCP\s+server\b|\bStarting\s+MCP\s+servers?\b/i.test(
+          tail,
+        )
+      ) {
+        return false;
+      }
+      if (
+        /\bq*Working\s*\(|\bbackground\s+terminal\s+running\b|\besc\s+to\s+interrupt\b|\/stop\s+to\s+close\b/i.test(
+          tail,
+        )
+      ) {
+        return false;
+      }
+      return tail
+        .split(/\r\n?|\n/)
+        .some((line) =>
+          /(?:^|\s)❯\s*$|^\s*❯\s+Try\s+"[^"]*(?:"|…)\s*$|^\s*--\s*INSERT\s*--\s*$|^\s*[›>]\s*(?:Type your message|Ask Codex to do anything|$)/i.test(
+            line.trim(),
+          ),
+        );
+    },
+  };
+});
 
 vi.mock('../ipc/pty.js', () => ({
   spawnAgent: mocks.mockSpawnAgent,
@@ -204,8 +225,11 @@ vi.mock('../ipc/pty.js', () => ({
   subscribeToAgent: mocks.mockSubscribeToAgent,
   unsubscribeFromAgent: mocks.mockUnsubscribeFromAgent,
   getAgentScrollback: mocks.mockGetAgentScrollback,
+  getAgentPromptSnapshot: mocks.mockGetAgentPromptSnapshot,
   getActiveAgentIds: mocks.mockGetActiveAgentIds,
   getAgentMeta: mocks.mockGetAgentMeta,
+  getAgentInputBlocker: mocks.mockGetAgentInputBlocker,
+  getAgentContainerName: mocks.mockGetAgentContainerName,
   onPtyEvent: mocks.mockOnPtyEvent,
 }));
 
@@ -219,6 +243,14 @@ vi.mock('../ipc/git.js', () => ({
   getDiffBaseSha: mocks.mockGetDiffBaseSha,
   getMainBranch: async () => 'main',
   mergeTask: mocks.mockGitMergeTask,
+  rebaseTask: mocks.mockRebaseTask,
+}));
+
+// Stands in for "local main is behind origin/main" without real git.
+export const FRESH_UPSTREAM_SHA = 'f'.repeat(40);
+vi.mock('../ipc/git-start-point.js', () => ({
+  // Literal, not the constant: vi.mock factories are hoisted above it.
+  resolveFreshStartPoint: async () => 'f'.repeat(40),
 }));
 
 vi.mock('../ipc/tasks.js', () => ({
@@ -226,10 +258,16 @@ vi.mock('../ipc/tasks.js', () => ({
   deleteTask: mocks.mockDeleteBackendTask,
 }));
 
+// Reads project memory from user data and runs git; sub-tasks get none unless a test says so.
+vi.mock('../projects/memory-service.js', () => ({
+  memoryForFirstPrompt: mocks.mockMemoryForFirstPrompt,
+}));
+
 vi.mock('../ipc/verify.js', () => ({
   verificationRunner: {
     start: mocks.mockVerifyStart,
     cancel: mocks.mockVerifyCancel,
+    cancelPrefix: () => false,
     isRunning: () => false,
   },
   buildVerifyEnv: (args: { taskId: string; branchName?: string; worktreePath: string }) => ({
@@ -254,13 +292,15 @@ vi.mock('../ipc/channels.js', () => ({
 }));
 
 vi.mock('../log.js', () => ({
+  // The shared git runner traces each command.
+  debug: vi.fn(),
   info: mocks.mockLogInfo,
   warn: mocks.mockLogWarn,
 }));
 
 export const {
   mockExecFile,
-  mockSpawnSync,
+  mockIsTracked,
   mockWriteFileSync,
   mockReadFileSync,
   mockExistsSync,
@@ -287,14 +327,19 @@ export const {
   mockSubscribeToAgent,
   mockUnsubscribeFromAgent,
   mockGetAgentScrollback,
+  mockGetAgentPromptSnapshot,
   mockGetActiveAgentIds,
   mockGetAgentMeta,
+  mockGetAgentInputBlocker,
+  mockGetAgentContainerName,
   mockGetChangedFiles,
   mockGetAllFileDiffs,
   mockGetDiffBaseSha,
   mockGitMergeTask,
+  mockRebaseTask,
   mockCreateBackendTask,
   mockDeleteBackendTask,
+  mockMemoryForFirstPrompt,
   mockVerifyStart,
   mockVerifyCancel,
 } = mocks;
@@ -328,8 +373,8 @@ export function resetCoordinatorMocks(): void {
       return { on: vi.fn() };
     },
   );
-  mockSpawnSync.mockReset();
-  mockSpawnSync.mockReturnValue({ status: 1, error: undefined, stderr: Buffer.alloc(0) });
+  mockIsTracked.mockReset();
+  mockIsTracked.mockReturnValue(false);
 
   mockWriteFileSync.mockReset();
   mockReadFileSync.mockReset();
@@ -374,8 +419,11 @@ export function resetCoordinatorMocks(): void {
   mockUnsubscribeFromAgent.mockReset();
   mockGetActiveAgentIds.mockReset().mockReturnValue([]);
   mockGetAgentMeta.mockReset().mockReturnValue(null);
+  mockGetAgentInputBlocker.mockReset().mockReturnValue(null);
+  mockGetAgentContainerName.mockReset().mockReturnValue(null);
   mockGetAgentScrollback.mockReset();
   mockGetAgentScrollback.mockReturnValue(null);
+  mockGetAgentPromptSnapshot.mockReset().mockReturnValue(null);
 
   mockGetChangedFiles.mockReset();
   mockGetChangedFiles.mockResolvedValue([]);
@@ -384,12 +432,15 @@ export function resetCoordinatorMocks(): void {
   mockGetDiffBaseSha.mockReset();
   mockGetDiffBaseSha.mockResolvedValue('abc123sha');
   mockGitMergeTask.mockReset();
+  mockRebaseTask.mockReset();
+  mockRebaseTask.mockResolvedValue(undefined);
   mockGitMergeTask.mockResolvedValue({ main_branch: 'main', lines_added: 10, lines_removed: 5 });
 
   mockCreateBackendTask.mockReset();
   mockCreateBackendTask.mockResolvedValue(defaultBackendTask());
   mockDeleteBackendTask.mockReset();
   mockDeleteBackendTask.mockResolvedValue(undefined);
+  mockMemoryForFirstPrompt.mockReset();
 }
 
 export async function setupCoordinatorHarness(options: CoordinatorHarnessOptions = {}) {

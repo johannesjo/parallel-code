@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { promisify } from 'util';
 
 const { mockStat } = vi.hoisted(() => ({
@@ -42,13 +42,14 @@ import {
   rollupBucket,
   isPrUrl,
   fetchPrStatus,
-  detectPrUrlForBranch,
+  listOpenPrUrlsForBranch,
   __resetForTests,
   __getStateForTests,
   __runTickForTests,
   initPrChecks,
   refreshPrChecksWatcher,
   startPrChecksWatcher,
+  stopPrChecksWatcher,
   type PrCheckRun,
 } from './pr-checks.js';
 
@@ -199,6 +200,7 @@ describe('fetchPrStatus', () => {
     const payload = {
       state: 'OPEN',
       headRefOid: 'abc123',
+      headRefName: 'feature',
       isDraft: true,
       reviewDecision: 'CHANGES_REQUESTED',
       mergeable: 'CONFLICTING',
@@ -218,10 +220,11 @@ describe('fetchPrStatus', () => {
     expect(calls[0][0]).toBe('pr');
     expect(calls[0][1]).toBe('view');
     expect(calls[0]).toContain(
-      'state,mergedAt,headRefOid,isDraft,reviewDecision,mergeable,statusCheckRollup',
+      'state,mergedAt,headRefOid,headRefName,isDraft,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup',
     );
     expect(out.state).toBe('OPEN');
     expect(out.headRefOid).toBe('abc123');
+    expect(out.headRefName).toBe('feature');
     expect(out.isDraft).toBe(true);
     expect(out.reviewDecision).toBe('CHANGES_REQUESTED');
     expect(out.mergeable).toBe('CONFLICTING');
@@ -244,6 +247,7 @@ describe('fetchPrStatus', () => {
       isDraft: false,
       reviewDecision: null,
       mergeable: 'UNKNOWN',
+      mergeStateStatus: 'UNKNOWN',
       checks: [],
     });
   });
@@ -270,7 +274,7 @@ describe('fetchPrStatus', () => {
   });
 });
 
-describe('detectPrUrlForBranch', () => {
+describe('listOpenPrUrlsForBranch', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     __resetForTests();
@@ -297,14 +301,32 @@ describe('detectPrUrlForBranch', () => {
     };
     vi.mocked(execFile).mockImplementation(impl as unknown as typeof execFile);
 
-    await expect(detectPrUrlForBranch('/repo/worktree', 'task/my-branch')).resolves.toBe(null);
+    await expect(listOpenPrUrlsForBranch('/repo/worktree', 'task/my-branch')).resolves.toEqual([]);
     expect(commands).toEqual(['git']);
 
     remote = 'origin\n';
-    await expect(detectPrUrlForBranch('/repo/worktree', 'task/my-branch')).resolves.toBe(
+    await expect(listOpenPrUrlsForBranch('/repo/worktree', 'task/my-branch')).resolves.toEqual([
       'https://github.com/a/b/pull/11',
-    );
+    ]);
     expect(commands).toEqual(['git', 'git', 'gh']);
+  });
+
+  it('finds no PR, rather than failing, when no remote is on a GitHub host', async () => {
+    stubGh((_args, cb) => {
+      const stderr =
+        'none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`';
+      cb(Object.assign(new Error('gh failed'), { stderr }), '', stderr);
+    });
+    await expect(listOpenPrUrlsForBranch('/repo/worktree', 'task/my-branch')).resolves.toEqual([]);
+  });
+
+  it('still fails when gh fails for another reason', async () => {
+    stubGh((_args, cb) => {
+      cb(Object.assign(new Error('gh failed'), { stderr: 'HTTP 502' }), '', 'HTTP 502');
+    });
+    await expect(listOpenPrUrlsForBranch('/repo/worktree', 'task/my-branch')).rejects.toThrow(
+      'gh failed',
+    );
   });
 
   it.each(['github.com', 'code.acme.test'])('finds an open PR for a branch on %s', async (host) => {
@@ -320,9 +342,9 @@ describe('detectPrUrlForBranch', () => {
         '',
       );
     });
-    await expect(detectPrUrlForBranch('/repo/worktree', 'task/my-branch')).resolves.toBe(
+    await expect(listOpenPrUrlsForBranch('/repo/worktree', 'task/my-branch')).resolves.toEqual([
       `https://${host}/a/b/pull/11`,
-    );
+    ]);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toEqual([
       'pr',
@@ -332,7 +354,7 @@ describe('detectPrUrlForBranch', () => {
       '--head',
       'task/my-branch',
       '--json',
-      'url,headRefName',
+      'url,headRefName,isCrossRepository,headRepositoryOwner',
       '--limit',
       '20',
     ]);
@@ -352,25 +374,45 @@ describe('detectPrUrlForBranch', () => {
         '',
       ),
     );
-    await expect(detectPrUrlForBranch('/repo/worktree', 'task/ahead-locally')).resolves.toBe(
+    await expect(listOpenPrUrlsForBranch('/repo/worktree', 'task/ahead-locally')).resolves.toEqual([
       'https://github.com/a/b/pull/12',
-    );
+    ]);
   });
 
-  it('returns null when the branch has no open PR', async () => {
+  it('returns nothing when the branch has no open PR', async () => {
     stubGh((_args, cb) => cb(null, JSON.stringify([]), ''));
-    await expect(detectPrUrlForBranch('/repo/worktree', 'task/no-pr')).resolves.toBe(null);
+    await expect(listOpenPrUrlsForBranch('/repo/worktree', 'task/no-pr')).resolves.toEqual([]);
   });
 
-  it('returns null without invoking gh when the worktree path is gone', async () => {
+  it('returns nothing without invoking gh when the worktree path is gone', async () => {
     const err = new Error('missing worktree') as NodeJS.ErrnoException;
     err.code = 'ENOENT';
     mockStat.mockRejectedValueOnce(err);
     const calls = stubGh((_args, cb) => cb(null, JSON.stringify([]), ''));
 
-    await expect(detectPrUrlForBranch('/repo/missing-worktree', 'task/no-pr')).resolves.toBe(null);
+    await expect(listOpenPrUrlsForBranch('/repo/missing-worktree', 'task/no-pr')).resolves.toEqual(
+      [],
+    );
 
     expect(calls).toHaveLength(0);
+  });
+
+  it('lists every open PR of the branch', async () => {
+    stubGh((_args, cb) =>
+      cb(
+        null,
+        JSON.stringify([
+          { url: 'https://github.com/a/b/pull/11', headRefName: 'task/two-bases' },
+          { url: 'https://github.com/a/b/pull/12', headRefName: 'task/two-bases' },
+          { url: 'https://github.com/a/b/pull/13', headRefName: 'task/other' },
+        ]),
+        '',
+      ),
+    );
+    await expect(listOpenPrUrlsForBranch('/repo/worktree', 'task/two-bases')).resolves.toEqual([
+      'https://github.com/a/b/pull/11',
+      'https://github.com/a/b/pull/12',
+    ]);
   });
 
   it('rejects malformed PR URLs from gh output', async () => {
@@ -386,7 +428,44 @@ describe('detectPrUrlForBranch', () => {
         '',
       ),
     );
-    await expect(detectPrUrlForBranch('/repo/worktree', 'task/issue')).resolves.toBe(null);
+    await expect(listOpenPrUrlsForBranch('/repo/worktree', 'task/issue')).resolves.toEqual([]);
+  });
+
+  it('ignores fork PRs from owners none of the local remotes belong to', async () => {
+    const impl = (cmd: string, _args: string[], _opts: unknown, cb: ExecCb) => {
+      if (cmd === 'git') {
+        cb(
+          null,
+          [
+            'origin\tgit@github.com:Acme/api.git (fetch)',
+            'origin\tgit@github.com:Acme/api.git (push)',
+            'mine\thttps://github.com/me/api/ (fetch)',
+          ].join('\n'),
+          '',
+        );
+        return;
+      }
+      const fork = (login: string) => ({ isCrossRepository: true, headRepositoryOwner: { login } });
+      cb(
+        null,
+        JSON.stringify([
+          { url: 'https://github.com/acme/api/pull/1', headRefName: 'develop' },
+          { url: 'https://github.com/acme/api/pull/2', headRefName: 'develop', ...fork('ME') },
+          {
+            url: 'https://github.com/acme/api/pull/3',
+            headRefName: 'develop',
+            ...fork('stranger'),
+          },
+        ]),
+        '',
+      );
+    };
+    vi.mocked(execFile).mockImplementation(impl as unknown as typeof execFile);
+
+    await expect(listOpenPrUrlsForBranch('/repo/worktree', 'develop')).resolves.toEqual([
+      'https://github.com/acme/api/pull/1',
+      'https://github.com/acme/api/pull/2',
+    ]);
   });
 });
 
@@ -414,8 +493,11 @@ describe('refreshPrChecksWatcher', () => {
       );
       startPrChecksWatcher({
         taskId: 't1',
+        watchId: 't1',
         prUrl: 'https://github.com/a/b/pull/1',
         taskName: 'test',
+        babysit: false,
+        branch: null,
       });
       await flushPromises();
       expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({
@@ -458,10 +540,13 @@ describe('refreshPrChecksWatcher', () => {
 
     startPrChecksWatcher({
       taskId: 't1',
+      watchId: 't1',
       prUrl: 'https://github.com/a/b/pull/1',
       taskName: 'test',
+      babysit: false,
+      branch: null,
     });
-    refreshPrChecksWatcher('t1');
+    refreshPrChecksWatcher('t1', true);
     await flushPromises();
 
     expect(send).toHaveBeenCalledTimes(2);
@@ -502,17 +587,21 @@ describe('refreshPrChecksWatcher', () => {
 
     startPrChecksWatcher({
       taskId: 't1',
+      watchId: 't1',
       prUrl: 'https://github.com/a/b/pull/1',
       taskName: 'test',
+      babysit: false,
+      branch: null,
     });
     await flushPromises();
     expect(send).toHaveBeenCalledTimes(1);
 
-    refreshPrChecksWatcher('t1');
+    refreshPrChecksWatcher('t1', true);
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls[1][1]).toMatchObject({ taskId: 't1', overall: 'pending' });
 
-    await __runTickForTests();
+    // The refresh polls at once; GitHub still reports the old head, which stays hidden.
+    await flushPromises();
     expect(send).toHaveBeenCalledTimes(2);
 
     await __runTickForTests();
@@ -554,11 +643,14 @@ describe('refreshPrChecksWatcher', () => {
 
       startPrChecksWatcher({
         taskId: 't1',
+        watchId: 't1',
         prUrl: 'https://github.com/a/b/pull/1',
         taskName: 'test',
+        babysit: false,
+        branch: null,
       });
       await flushPromises();
-      refreshPrChecksWatcher('t1');
+      refreshPrChecksWatcher('t1', true);
 
       now.mockReturnValue(30_000);
       await __runTickForTests();
@@ -599,8 +691,11 @@ describe('refreshPrChecksWatcher', () => {
 
       startPrChecksWatcher({
         taskId: 't1',
+        watchId: 't1',
         prUrl: 'https://github.com/a/b/pull/1',
         taskName: 'test',
+        babysit: false,
+        branch: null,
       });
       await flushPromises();
       expect(send).toHaveBeenCalledTimes(1);
@@ -637,8 +732,11 @@ describe('refreshPrChecksWatcher', () => {
 
     startPrChecksWatcher({
       taskId: 't1',
+      watchId: 't1',
       prUrl: 'https://github.com/a/b/pull/1',
       taskName: 'test',
+      babysit: false,
+      branch: null,
     });
     await flushPromises();
 
@@ -652,6 +750,778 @@ describe('refreshPrChecksWatcher', () => {
     });
     expect(__getStateForTests().taskIds).toEqual([]);
   });
+
+  it('polls GitHub right away instead of waiting for the next tick', async () => {
+    const send = vi.fn();
+    initPrChecks(fakeWindow(send));
+    let state = 'OPEN';
+    const calls = stubGh((_args, cb) =>
+      cb(null, JSON.stringify({ state, headRefOid: 'sha', statusCheckRollup: [] }), ''),
+    );
+    startPrChecksWatcher({
+      taskId: 't1',
+      watchId: 't1',
+      prUrl: 'https://github.com/a/b/pull/1',
+      taskName: 'test',
+      babysit: false,
+      branch: null,
+    });
+    await flushPromises();
+    state = 'MERGED';
+
+    refreshPrChecksWatcher('t1', false);
+    await flushPromises();
+
+    expect(calls).toHaveLength(2);
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({ merged: true });
+  });
+});
+
+describe('a merged PR', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetForTests();
+  });
+
+  it('reports the head it merged, even on the first poll after a restart', async () => {
+    const send = vi.fn();
+    initPrChecks(fakeWindow(send));
+    stubGh((_args, cb) =>
+      cb(
+        null,
+        JSON.stringify({ state: 'MERGED', headRefOid: 'merged-sha', statusCheckRollup: [] }),
+        '',
+      ),
+    );
+    startPrChecksWatcher({
+      taskId: 't1',
+      watchId: 't1',
+      prUrl: 'https://github.com/a/b/pull/1',
+      taskName: 'test',
+      babysit: false,
+      branch: null,
+    });
+    await flushPromises();
+
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({
+      merged: true,
+      headSha: 'merged-sha',
+    });
+  });
+
+  it('re-checks the other open PRs of its repository at once', async () => {
+    initPrChecks(fakeWindow(vi.fn()));
+    const merged = new Set<string>();
+    const calls = stubGh((args, cb) => {
+      const url = args[2] ?? '';
+      const status = {
+        state: merged.has(url) ? 'MERGED' : 'OPEN',
+        headRefOid: 'sha',
+        mergeable: 'MERGEABLE',
+        mergeStateStatus: 'CLEAN',
+        statusCheckRollup: [{ name: 'build', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+      };
+      cb(null, JSON.stringify(status), '');
+    });
+    const prs = {
+      t1: 'https://github.com/a/b/pull/1',
+      t2: 'https://github.com/a/b/pull/2',
+      t3: 'https://github.com/a/c/pull/3',
+    };
+    for (const [taskId, prUrl] of Object.entries(prs)) {
+      startPrChecksWatcher({
+        taskId,
+        watchId: taskId,
+        prUrl,
+        taskName: taskId,
+        babysit: false,
+        branch: null,
+      });
+    }
+    await flushPromises();
+    calls.length = 0;
+
+    // Landing #1 moves a/b's base, which can put #2 in conflict; a/c's base stays.
+    merged.add(prs.t1);
+    refreshPrChecksWatcher('t1', false);
+    await flushPromises();
+    await flushPromises();
+
+    expect(calls.map((args) => args[2])).toEqual([prs.t1, prs.t2]);
+
+    // GitHub recomputes lazily, so a first answer of CLEAN may predate the new base.
+    calls.length = 0;
+    await __runTickForTests();
+    expect(calls.map((args) => args[2])).toEqual([prs.t2]);
+  });
+
+  it('shows a settled PR merged on GitHub once the window regains focus', async () => {
+    const send = vi.fn();
+    const window = fakeWindow(send);
+    initPrChecks(window);
+    let state = 'OPEN';
+    const calls = stubGh((_args, cb) =>
+      cb(
+        null,
+        JSON.stringify({
+          state,
+          mergedAt: '2026-11-11T10:00:00Z',
+          headRefOid: 'sha',
+          mergeable: 'MERGEABLE',
+          mergeStateStatus: 'CLEAN',
+          statusCheckRollup: [{ name: 'build', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+        }),
+        '',
+      ),
+    );
+    startPrChecksWatcher({
+      taskId: 't1',
+      watchId: 't1',
+      prUrl: 'https://github.com/a/b/pull/1',
+      taskName: 'T',
+      babysit: false,
+      branch: null,
+    });
+    await flushPromises();
+    const on = window.on as unknown as ReturnType<typeof vi.fn>;
+    const focus = on.mock.calls.find(([event]) => event === 'focus')?.[1] as
+      | (() => void)
+      | undefined;
+    calls.length = 0;
+
+    // Checked moments ago: switching windows back and forth must not poll GitHub each time.
+    focus?.();
+    await flushPromises();
+    expect(calls).toHaveLength(0);
+
+    // Merged in the browser; a settled PR would otherwise wait for the 5-minute refresh.
+    state = 'MERGED';
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    try {
+      focus?.();
+      await flushPromises();
+    } finally {
+      now.mockRestore();
+    }
+
+    expect(calls).toHaveLength(1);
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({
+      cleared: true,
+      merged: true,
+    });
+  });
+
+  it('polls on focus at most once per window while GitHub keeps failing', async () => {
+    const window = fakeWindow(vi.fn());
+    initPrChecks(window);
+    const calls = stubGh((_args, cb) => cb(new Error('connect ETIMEDOUT'), '', ''));
+    startPrChecksWatcher({
+      taskId: 't1',
+      watchId: 't1',
+      prUrl: 'https://github.com/a/b/pull/1',
+      taskName: 'T',
+      babysit: false,
+      branch: null,
+    });
+    await flushPromises();
+    const on = window.on as unknown as ReturnType<typeof vi.fn>;
+    const focus = on.mock.calls.find(([event]) => event === 'focus')?.[1] as
+      | (() => void)
+      | undefined;
+    calls.length = 0;
+
+    // A failed poll leaves the PR unrefreshed, so only the focus throttle stops a stampede.
+    focus?.();
+    focus?.();
+    await flushPromises();
+
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe('startPrChecksWatcher — pushes made outside the app', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetForTests();
+  });
+
+  const success = [{ name: 'build', status: 'COMPLETED', conclusion: 'SUCCESS' }];
+  const pending = [{ name: 'build', status: 'IN_PROGRESS', conclusion: '' }];
+
+  /** A tick once the settled refresh interval has passed. */
+  async function settledTick(): Promise<void> {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10 * 60_000);
+    try {
+      await __runTickForTests();
+    } finally {
+      now.mockRestore();
+    }
+  }
+
+  async function watchSettledPr(
+    send: ReturnType<typeof vi.fn>,
+    rollup: unknown[] = success,
+    mergeable = 'MERGEABLE',
+  ) {
+    initPrChecks(fakeWindow(send));
+    // GitHub reports a merge state beside `mergeable`; CLEAN is an unprotected, mergeable PR.
+    const github = {
+      head: 'old-sha',
+      rollup,
+      mergeable,
+      mergeStateStatus: 'CLEAN',
+      isDraft: false,
+    };
+    const local: { origin: string; error: (Error & { code?: unknown }) | null } = {
+      origin: 'old-sha',
+      error: null,
+    };
+    const calls = stubGh((args, cb, cmd) => {
+      if (cmd === 'git') {
+        cb(local.error, local.error ? '' : `${local.origin}\n`, '');
+        return;
+      }
+      cb(
+        null,
+        JSON.stringify({
+          state: 'OPEN',
+          headRefOid: github.head,
+          mergeable: github.mergeable,
+          mergeStateStatus: github.mergeStateStatus,
+          isDraft: github.isDraft,
+          statusCheckRollup: github.rollup,
+        }),
+        '',
+      );
+    });
+    startPrChecksWatcher({
+      taskId: 't1',
+      watchId: 't1',
+      prUrl: 'https://github.com/a/b/pull/1',
+      taskName: 'test',
+      babysit: false,
+      branch: { worktreePath: '/wt', branchName: 'feature' },
+    });
+    await flushPromises();
+    await __runTickForTests();
+    return { github, local, ghCalls: () => calls.filter((a) => a[0] !== 'rev-parse') };
+  }
+
+  it('re-polls a settled PR on the next tick after its branch is pushed', async () => {
+    const send = vi.fn();
+    const { github, local, ghCalls } = await watchSettledPr(send);
+    expect(ghCalls()).toHaveLength(1);
+
+    local.origin = 'new-sha';
+    github.head = 'new-sha';
+    github.rollup = pending;
+    await __runTickForTests();
+
+    expect(ghCalls()).toHaveLength(2);
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({
+      overall: 'pending',
+      headSha: 'new-sha',
+    });
+  });
+
+  it('re-polls without hiding the status when nothing was pushed', async () => {
+    const send = vi.fn();
+    const { github, ghCalls } = await watchSettledPr(send);
+    github.isDraft = true;
+    await settledTick();
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({ isDraft: true });
+    send.mockClear();
+
+    // "Ready for review": the head stays, so CI must not read as running again.
+    github.isDraft = false;
+    refreshPrChecksWatcher('t1', false);
+    await flushPromises();
+
+    expect(ghCalls()).toHaveLength(3);
+    expect(send.mock.calls.map(([, p]) => (p as { overall: string }).overall)).toEqual(['success']);
+    expect(send.mock.calls[0]?.[1]).toMatchObject({ isDraft: false, passing: 1 });
+  });
+
+  it('reports a refresh asked for even when nothing changed, with the time it looked', async () => {
+    const send = vi.fn();
+    const { ghCalls } = await watchSettledPr(send);
+    const before = ghCalls().length;
+    const lastSent = (): { checkedAt: string } => send.mock.calls[send.mock.calls.length - 1]?.[1];
+    const firstLook = lastSent().checkedAt;
+    send.mockClear();
+
+    // A merge confirming green checks needs to see the later look, unchanged or not.
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(firstLook) + 60_000);
+    try {
+      refreshPrChecksWatcher('t1', false);
+      await flushPromises();
+    } finally {
+      now.mockRestore();
+    }
+
+    expect(ghCalls()).toHaveLength(before + 1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(lastSent()).toMatchObject({ overall: 'success', passing: 1 });
+    expect(Date.parse(lastSent().checkedAt) - Date.parse(firstLook)).toBe(60_000);
+  });
+
+  it('keeps polling while GitHub has not settled whether the PR can merge', async () => {
+    const send = vi.fn();
+    const { ghCalls } = await watchSettledPr(send, success, 'UNKNOWN');
+    const before = ghCalls().length;
+
+    await __runTickForTests();
+
+    expect(ghCalls()).toHaveLength(before + 1);
+  });
+
+  it('falls back to the settled cadence when GitHub never settles the merge state', async () => {
+    const send = vi.fn();
+    const { ghCalls } = await watchSettledPr(send, success, 'UNKNOWN');
+    const before = ghCalls().length;
+
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3 * 60_000);
+    try {
+      await __runTickForTests();
+    } finally {
+      now.mockRestore();
+    }
+
+    expect(ghCalls()).toHaveLength(before);
+  });
+
+  it('keeps polling while GitHub is still computing the merge state', async () => {
+    const send = vi.fn();
+    const { github, ghCalls } = await watchSettledPr(send);
+    github.mergeStateStatus = 'UNKNOWN';
+    await settledTick();
+    const before = ghCalls().length;
+
+    await __runTickForTests();
+
+    expect(ghCalls()).toHaveLength(before + 1);
+  });
+
+  it('reports the merge state GitHub gates the merge on', async () => {
+    const send = vi.fn();
+    const { github } = await watchSettledPr(send);
+    github.mergeStateStatus = 'BEHIND';
+    refreshPrChecksWatcher('t1', false);
+    await flushPromises();
+
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({
+      overall: 'success',
+      mergeStateStatus: 'BEHIND',
+    });
+  });
+
+  it('leaves a settled PR alone while its branch has not moved', async () => {
+    const send = vi.fn();
+    const { ghCalls } = await watchSettledPr(send);
+
+    await __runTickForTests();
+
+    expect(ghCalls()).toHaveLength(1);
+  });
+
+  it('notices a failed run re-run on the same head on the next tick', async () => {
+    const send = vi.fn();
+    const failure = [{ name: 'build', status: 'COMPLETED', conclusion: 'FAILURE' }];
+    const { github, ghCalls } = await watchSettledPr(send, failure);
+    send.mockClear();
+    const before = ghCalls().length;
+
+    // "Re-run failed jobs" on GitHub: no push, same head, the job runs again.
+    github.rollup = pending;
+    await __runTickForTests();
+
+    expect(ghCalls().length).toBe(before + 1);
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({
+      overall: 'pending',
+      headSha: 'old-sha',
+    });
+  });
+
+  // The conflict is the only failure, and only a push resolves it.
+  it('leaves a PR failing only on conflicts on the settled cadence', async () => {
+    const send = vi.fn();
+    const { ghCalls } = await watchSettledPr(send, success, 'CONFLICTING');
+    const before = ghCalls().length;
+
+    await __runTickForTests();
+
+    expect(ghCalls().length).toBe(before);
+  });
+
+  it('keeps polling a conflicted PR whose CI failed as well', async () => {
+    const send = vi.fn();
+    const failure = [{ name: 'build', status: 'COMPLETED', conclusion: 'FAILURE' }];
+    const { ghCalls } = await watchSettledPr(send, failure, 'CONFLICTING');
+    const before = ghCalls().length;
+
+    await __runTickForTests();
+
+    expect(ghCalls().length).toBe(before + 1);
+  });
+
+  it('does not mark a push the app already reported a second time', async () => {
+    const send = vi.fn();
+    const { local } = await watchSettledPr(send);
+    // The app pushed and refreshed; GitHub still reports the old head.
+    refreshPrChecksWatcher('t1', true);
+    await flushPromises();
+    local.origin = 'new-sha';
+    send.mockClear();
+
+    await __runTickForTests();
+
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('logs a failed ref read, but not a branch that was never pushed', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const send = vi.fn();
+      const { local } = await watchSettledPr(send);
+
+      local.error = Object.assign(new Error('exit 1'), { code: 1 });
+      await __runTickForTests();
+      expect(warn).not.toHaveBeenCalled();
+
+      local.error = Object.assign(new Error('spawn git ENOENT'), { code: 'ENOENT' });
+      await __runTickForTests();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[pr-checks]'), expect.anything());
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('keeps polling a pushed head until GitHub has created its checks', async () => {
+    const send = vi.fn();
+    const { github, ghCalls } = await watchSettledPr(send);
+    github.head = 'new-sha';
+    github.rollup = [];
+    refreshPrChecksWatcher('t1', true);
+    await flushPromises();
+    expect(ghCalls()).toHaveLength(2);
+
+    github.rollup = pending;
+    await __runTickForTests();
+
+    expect(ghCalls()).toHaveLength(3);
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({
+      overall: 'pending',
+      headSha: 'new-sha',
+    });
+  });
+
+  it('shows a pushed head without checks as running, not as having no CI', async () => {
+    const send = vi.fn();
+    const { github } = await watchSettledPr(send);
+    github.head = 'new-sha';
+    github.rollup = [];
+    send.mockClear();
+
+    refreshPrChecksWatcher('t1', true);
+    await flushPromises();
+    await __runTickForTests();
+    expect(send.mock.calls.map(([, p]) => (p as { overall: string }).overall)).not.toContain(
+      'none',
+    );
+
+    // A head that still has no checks after the wait really has no CI.
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3 * 60_000);
+    try {
+      await __runTickForTests();
+    } finally {
+      now.mockRestore();
+    }
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({ overall: 'none' });
+  });
+
+  it('starts a new baseline when the PR’s branch changes', async () => {
+    const send = vi.fn();
+    const { local } = await watchSettledPr(send);
+    startPrChecksWatcher({
+      taskId: 't1',
+      watchId: 't1',
+      prUrl: 'https://github.com/a/b/pull/1',
+      taskName: 'test',
+      babysit: false,
+      branch: { worktreePath: '/wt', branchName: 'other' },
+    });
+    local.origin = 'other-sha';
+    send.mockClear();
+
+    await __runTickForTests();
+
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
+describe('refreshPrChecksWatcher — replies arriving out of order', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetForTests();
+  });
+
+  it('polls at once after a push even while a tick’s poll is running', async () => {
+    initPrChecks(fakeWindow(vi.fn()));
+    const held: ExecCb[] = [];
+    stubGh((_args, cb) => held.push(cb));
+    startPrChecksWatcher({
+      taskId: 't1',
+      watchId: 't1',
+      prUrl: 'https://github.com/a/b/pull/1',
+      taskName: 'test',
+      babysit: false,
+      branch: null,
+    });
+    held.shift()?.(
+      null,
+      JSON.stringify({
+        state: 'OPEN',
+        headRefOid: 'old-sha',
+        statusCheckRollup: [{ name: 'build', status: 'IN_PROGRESS', conclusion: '' }],
+      }),
+      '',
+    );
+    await flushPromises();
+    void __runTickForTests();
+    await flushPromises();
+    expect(held).toHaveLength(1);
+
+    refreshPrChecksWatcher('t1', true);
+    await flushPromises();
+
+    expect(held).toHaveLength(2);
+  });
+
+  it('never lets an older reply replace a newer head', async () => {
+    const send = vi.fn();
+    initPrChecks(fakeWindow(send));
+    const held: ExecCb[] = [];
+    stubGh((_args, cb) => held.push(cb));
+    const reply = (cb: ExecCb | undefined, headRefOid: string, rollup: unknown[]) =>
+      cb?.(null, JSON.stringify({ state: 'OPEN', headRefOid, statusCheckRollup: rollup }), '');
+    const success = [{ name: 'build', status: 'COMPLETED', conclusion: 'SUCCESS' }];
+    const running = [{ name: 'build', status: 'IN_PROGRESS', conclusion: '' }];
+    startPrChecksWatcher({
+      taskId: 't1',
+      watchId: 't1',
+      prUrl: 'https://github.com/a/b/pull/1',
+      taskName: 'test',
+      babysit: false,
+      branch: null,
+    });
+    reply(held.shift(), 'old-sha', success);
+    await flushPromises();
+
+    refreshPrChecksWatcher('t1', true);
+    const tick = __runTickForTests();
+    await flushPromises();
+    // Newest first: the last poll sees the pushed head, earlier ones the old head.
+    const inFlight = held.splice(0);
+
+    reply(inFlight.pop(), 'new-sha', running);
+    await flushPromises();
+    for (const cb of inFlight.reverse()) reply(cb, 'old-sha', success);
+    await tick;
+    await flushPromises();
+
+    expect(send.mock.calls[send.mock.calls.length - 1]?.[1]).toMatchObject({
+      headSha: 'new-sha',
+      overall: 'pending',
+    });
+  });
+});
+
+describe('startPrChecksWatcher — several PRs per task', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetForTests();
+  });
+
+  it("watches a task's additional PR beside its primary one", async () => {
+    const send = vi.fn();
+    initPrChecks(fakeWindow(send));
+    stubGh((args, cb) =>
+      cb(
+        null,
+        JSON.stringify({
+          state: 'OPEN',
+          headRefOid: `sha-${args[2]}`,
+          statusCheckRollup: [{ name: 'build', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+        }),
+        '',
+      ),
+    );
+    startPrChecksWatcher({
+      taskId: 't1',
+      watchId: 't1',
+      prUrl: 'https://github.com/a/b/pull/1',
+      taskName: 'T',
+      babysit: false,
+      branch: null,
+    });
+    startPrChecksWatcher({
+      taskId: 't1',
+      prUrl: 'https://github.com/a/api/pull/2',
+      taskName: 'T · api #2',
+      watchId: 't1:api',
+      babysit: false,
+      branch: null,
+    });
+    await flushPromises();
+
+    expect(__getStateForTests().taskIds.sort()).toEqual(['t1', 't1:api']);
+    const payloads = send.mock.calls.map(([, payload]) => payload as Record<string, unknown>);
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          taskId: 't1',
+          watchId: 't1',
+          prUrl: 'https://github.com/a/b/pull/1',
+        }),
+        expect.objectContaining({
+          taskId: 't1',
+          watchId: 't1:api',
+          prUrl: 'https://github.com/a/api/pull/2',
+        }),
+      ]),
+    );
+
+    stopPrChecksWatcher('t1:api');
+    expect(__getStateForTests().taskIds).toEqual(['t1']);
+  });
+
+  it('marks the PRs that share the pushed head as freshly pushed', async () => {
+    const send = vi.fn();
+    initPrChecks(fakeWindow(send));
+    stubGh((args, cb) =>
+      cb(
+        null,
+        JSON.stringify({
+          state: 'OPEN',
+          headRefOid: args[2]?.includes('/api/') ? 'sha-api' : 'sha-task',
+          statusCheckRollup: [{ name: 'build', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+        }),
+        '',
+      ),
+    );
+    const watch = (watchId: string, prUrl: string) =>
+      startPrChecksWatcher({
+        taskId: 't1',
+        watchId,
+        prUrl,
+        taskName: 'T',
+        babysit: false,
+        branch: null,
+      });
+    watch('t1', 'https://github.com/a/b/pull/1');
+    watch('t1:b', 'https://github.com/a/b/pull/3');
+    watch('t1:api', 'https://github.com/a/api/pull/2');
+    await flushPromises();
+    send.mockClear();
+
+    refreshPrChecksWatcher('t1', true);
+
+    const refreshed = send.mock.calls.map(([, payload]) => payload as Record<string, unknown>);
+    expect(refreshed.map((p) => [p.watchId, p.overall])).toEqual([
+      ['t1', 'pending'],
+      ['t1:b', 'pending'],
+    ]);
+  });
+});
+
+describe('startPrChecksWatcher — hidden window', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    __resetForTests();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  });
+
+  afterEach(() => {
+    __resetForTests();
+    vi.useRealTimers();
+  });
+
+  it('keeps polling only babysat PRs while the window is hidden', async () => {
+    initPrChecks(fakeWindow(vi.fn()));
+    const calls = stubGh((_args, cb) =>
+      cb(
+        null,
+        JSON.stringify({
+          state: 'OPEN',
+          headRefOid: 'sha',
+          statusCheckRollup: [{ name: 'build', status: 'IN_PROGRESS' }],
+        }),
+        '',
+      ),
+    );
+    const watch = (watchId: string, babysit: boolean) =>
+      startPrChecksWatcher({
+        taskId: watchId,
+        watchId,
+        prUrl: `https://github.com/a/b/pull/${watchId === 'babysat' ? 1 : 2}`,
+        taskName: 'T',
+        babysit,
+        branch: null,
+      });
+    watch('plain', false);
+    watch('babysat', true);
+    await flushPromises();
+    calls.length = 0;
+
+    vi.advanceTimersByTime(30_000);
+    await flushPromises();
+
+    expect(calls.map((args) => args[2])).toEqual(['https://github.com/a/b/pull/1']);
+  });
+
+  it('notices a push to a babysat PR’s branch while the window is hidden', async () => {
+    initPrChecks(fakeWindow(vi.fn()));
+    let origin = 'old-sha';
+    let head = 'old-sha';
+    const calls = stubGh((_args, cb, cmd) => {
+      if (cmd === 'git') {
+        cb(null, `${origin}\n`, '');
+        return;
+      }
+      cb(
+        null,
+        JSON.stringify({
+          state: 'OPEN',
+          headRefOid: head,
+          // Settled: an unknown merge state would keep it polling on its own.
+          mergeable: 'MERGEABLE',
+          mergeStateStatus: 'CLEAN',
+          statusCheckRollup: [{ name: 'build', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+        }),
+        '',
+      );
+    });
+    startPrChecksWatcher({
+      taskId: 't1',
+      watchId: 't1',
+      prUrl: 'https://github.com/a/b/pull/1',
+      taskName: 'T',
+      babysit: true,
+      branch: { worktreePath: '/wt', branchName: 'feature' },
+    });
+    await flushPromises();
+    vi.advanceTimersByTime(30_000);
+    await flushPromises();
+    const ghCalls = () => calls.filter((args) => args[0] !== 'rev-parse');
+    expect(ghCalls()).toHaveLength(1);
+
+    origin = 'new-sha';
+    head = 'new-sha';
+    vi.advanceTimersByTime(30_000);
+    await flushPromises();
+
+    expect(ghCalls()).toHaveLength(2);
+  });
 });
 
 describe('startPrChecksWatcher — graceful degradation', () => {
@@ -663,8 +1533,11 @@ describe('startPrChecksWatcher — graceful degradation', () => {
   it('ignores non-PR URLs (no task registered)', () => {
     startPrChecksWatcher({
       taskId: 't1',
+      watchId: 't1',
       prUrl: 'https://github.com/a/b/issues/1',
       taskName: 'test',
+      babysit: false,
+      branch: null,
     });
     expect(__getStateForTests().taskIds).toEqual([]);
   });
@@ -677,8 +1550,11 @@ describe('startPrChecksWatcher — graceful degradation', () => {
     });
     startPrChecksWatcher({
       taskId: 't1',
+      watchId: 't1',
       prUrl: 'https://github.com/a/b/pull/1',
       taskName: 'test',
+      babysit: false,
+      branch: null,
     });
     // Allow the fire-and-forget refresh to settle.
     await new Promise((resolve) => setImmediate(resolve));
@@ -686,16 +1562,23 @@ describe('startPrChecksWatcher — graceful degradation', () => {
     expect(__getStateForTests().disabledReason).toBe('missing');
   });
 
-  it('disables session when gh reports not authenticated', async () => {
+  it.each([
+    'You are not logged into any GitHub hosts.',
+    // gh 2.101 with no account at all.
+    'To get started with GitHub CLI, please run:  gh auth login',
+  ])('disables session when gh reports not authenticated: %s', async (stderr) => {
     stubGh((_args, cb) => {
       const e = new Error('auth') as Error & { stderr?: string };
-      e.stderr = 'You are not logged into any GitHub hosts.';
-      cb(e, '', 'You are not logged into any GitHub hosts.');
+      e.stderr = stderr;
+      cb(e, '', stderr);
     });
     startPrChecksWatcher({
       taskId: 't1',
+      watchId: 't1',
       prUrl: 'https://github.com/a/b/pull/1',
       taskName: 'test',
+      babysit: false,
+      branch: null,
     });
     await new Promise((resolve) => setImmediate(resolve));
     expect(__getStateForTests().disabled).toBe(true);

@@ -13,11 +13,18 @@
 // zsh) and CLI agents that parse paths from prompt text. Backslash escaping
 // matches macOS Terminal / iTerm2 / VS Code muscle memory and renders
 // cleanly inside agent prompts (no quote walls).
+//
+// Windows has no backslash escaping: a backslash is its path separator, and
+// cmd.exe and PowerShell take `\ ` literally. There a path that needs it is
+// put in double quotes, as Windows Terminal does with a dropped file; a
+// Windows file name cannot contain a double quote.
 
 import { invoke } from './ipc';
+import { osPlatform } from './platform';
 import { IPC } from '../../electron/ipc/channels';
 
 const SAFE_PATH = /^[A-Za-z0-9_./@:+,%=-]+$/;
+const SAFE_WINDOWS_PATH = /^[A-Za-z0-9_.\\/@:+,=-]+$/;
 // Conservative metaset: every byte that has special meaning in any common
 // POSIX shell. Backslash-escaping a non-special character is harmless, so
 // over-escaping is preferred to under-escaping.
@@ -30,11 +37,13 @@ const META_CHAR = /[\s'"\\$`!()<>;&|*?\[\]{}~#]/g;
 
 /**
  * Backslash-escape a path so it survives insertion into a terminal that may
- * be hosting either a POSIX shell or a CLI agent. The empty string renders
- * as `""` so a real shell receives an explicit empty argument.
+ * be hosting either a POSIX shell or a CLI agent; on Windows, quote it. The
+ * empty string renders as `""` so a real shell receives an explicit empty
+ * argument.
  */
-export function escapePath(p: string): string {
+export function escapePath(p: string, os: string = osPlatform): string {
   if (p === '') return '""';
+  if (os === 'win32') return SAFE_WINDOWS_PATH.test(p) ? p : `"${p}"`;
   if (SAFE_PATH.test(p)) return p;
   return p.replace(META_CHAR, '\\$&');
 }
@@ -74,7 +83,7 @@ export async function dataTransferToShellArgs(dt: DataTransfer): Promise<string>
   const paths = await Promise.all(files.map(pathForDroppedItem));
   return paths
     .filter((p): p is string => Boolean(p))
-    .map(escapePath)
+    .map((p) => escapePath(p))
     .join(' ');
 }
 

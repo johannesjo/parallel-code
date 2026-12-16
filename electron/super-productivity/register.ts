@@ -100,8 +100,16 @@ export function registerSuperProductivityHandlers(): void {
   ipcMain.handle(IPC.SuperProductivityCompleteTask, (_e, args: IpcArgs) =>
     client.completeTask(
       spId(args?.taskId, 'taskId'),
-      boundedText(args?.note, 'note', MAX_NOTE_LENGTH),
+      args?.note === undefined ? undefined : boundedText(args.note, 'note', MAX_NOTE_LENGTH),
     ),
+  );
+
+  ipcMain.handle(IPC.SuperProductivityRemoveFromToday, (_e, args: IpcArgs) =>
+    client.removeFromToday(spId(args?.taskId, 'taskId')),
+  );
+
+  ipcMain.handle(IPC.SuperProductivityPlanForToday, (_e, args: IpcArgs) =>
+    client.planForToday(spId(args?.taskId, 'taskId'), args?.onlyIfUnplanned === true),
   );
 
   ipcMain.handle(IPC.SuperProductivityConsumePendingOpen, () => consumePendingSpOpen());

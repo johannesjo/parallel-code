@@ -9,14 +9,48 @@
 import { describe, expect, it } from 'vitest';
 import {
   stripAnsi,
+  cursorRowsToLines,
   chunkContainsAgentPrompt,
   getAgentPromptReadiness,
   PROMPT_PATTERNS,
+  showsSelectionMenu,
 } from './prompt-detect.js';
 import {
   NOT_READY_AGENT_FRAME_FIXTURES,
   READY_AGENT_FRAME_FIXTURES,
 } from './agent-frame-fixtures.js';
+
+// ── cursorRowsToLines ─────────────────────────────────────────────────────────
+
+describe('cursorRowsToLines', () => {
+  it('starts a line on a row change and joins jumps within a row', () => {
+    expect(stripAnsi(cursorRowsToLines('\x1b[2;3Hlogo\x1b[37;1H›\x1b[37;3HAsk Codex'))).toBe(
+      '\nlogo\n› Ask Codex',
+    );
+  });
+
+  it('treats a bare cursor home as row 1', () => {
+    expect(cursorRowsToLines('a\x1b[Hb\x1b[1;5Hc')).toBe('a\nb c');
+  });
+
+  // Trimmed Codex 0.163 first frame: no newlines, composer on row 37.
+  it('lets a cursor-positioned Codex composer read as ready', () => {
+    const frame =
+      '\x1b[2;3H>_ \x1b[1mOpenAI Codex\x1b[22m (v0.163.0)\x1b[3;6Hloading\x1b[12;56H⣀⣤⣤⣤⣀⣀' +
+      '\x1b[37;1H\x1b[1m›\x1b[37;3H\x1b[2mAsk Codex to do anything\x1b[40;3H?\x1b[40;5Hfor\x1b[40;9Hshortcuts';
+    expect(getAgentPromptReadiness(stripAnsi(frame)).ready).toBe(false);
+    expect(getAgentPromptReadiness(stripAnsi(cursorRowsToLines(frame))).reason).toBe('ready');
+  });
+
+  it('keeps a selection cursor on its option row, so a trust dialog stays blocked', () => {
+    const frame =
+      '\x1b[2;1HDo you trust the contents of this directory?' +
+      '\x1b[4;1H›\x1b[4;3H1. Yes, continue\x1b[5;3H2. No, quit\x1b[7;1HPress enter to continue';
+    expect(getAgentPromptReadiness(stripAnsi(cursorRowsToLines(frame))).reason).toBe(
+      'startup_or_dialog',
+    );
+  });
+});
 
 // ── stripAnsi ─────────────────────────────────────────────────────────────────
 
@@ -46,6 +80,13 @@ describe('stripAnsi', () => {
   it('handles multiple sequential escape sequences', () => {
     const raw = '\x1b[1m\x1b[33mbold yellow\x1b[0m\x1b[m';
     expect(stripAnsi(raw)).toBe('bold yellow');
+  });
+
+  it('removes CSI sequences with intermediate or private-marker bytes', () => {
+    // Shells set the cursor shape (`ESC [ 5 SP q`) and keyboard modes (`ESC [ > 4 ; 1 m`)
+    // after drawing the prompt; leftovers would hide that the line ends in `❯`.
+    expect(stripAnsi('❯ \x1b[5 q')).toBe('❯ ');
+    expect(stripAnsi('❯ \x1b[>4;1m')).toBe('❯ ');
   });
 
   it('returns empty string for input that is only escape sequences', () => {
@@ -148,6 +189,25 @@ describe('chunkContainsAgentPrompt', () => {
       ['Starting MCP servers (0/1): parallel-code', 'Starting MCP servers complete', '>'].join(
         '\n',
       ),
+    ],
+    [
+      'Codex composer below an answered numbered menu',
+      ['› 1. Yes, continue', '2. No, quit', '› Ask Codex to do anything'].join('\n'),
+    ],
+    [
+      'Codex composer redrawn below its answered update menu',
+      [
+        '› 1. Update now (runs `npm install -g @openai/codex`)',
+        '2. Skip',
+        '╭──────────────────────────────╮',
+        '│ >_ OpenAI Codex (v0.166.0)   │',
+        '╰──────────────────────────────╯',
+        '› Ask Codex to do anything',
+      ].join('\n'),
+    ],
+    [
+      'Codex history line that starts with a number, composer below',
+      ['› 1. fix the failing test', 'Done.', '›'].join('\n'),
     ],
   ])('classifies ready agent fixture: %s', (_name, fixture) => {
     expect(getAgentPromptReadiness(fixture)).toMatchObject({ ready: true, reason: 'ready' });
@@ -330,5 +390,33 @@ describe('chunkContainsAgentPrompt', () => {
     const stale = '\x1b[?1049l'; // alternate-screen exit — no ❯ in plain text
     const stripped = stripAnsi(stale);
     expect(chunkContainsAgentPrompt(stripped)).toBe(false);
+  });
+});
+
+describe('showsSelectionMenu', () => {
+  it('sees a numbered menu drawn over a ready composer', () => {
+    const visible = [
+      '› Ask Codex to do anything',
+      'Select a model',
+      '› 1. gpt-a',
+      '  2. gpt-b',
+    ].join('\n');
+    expect(showsSelectionMenu(visible)).toBe(true);
+    expect(getAgentPromptReadiness(visible)).toMatchObject({
+      ready: false,
+      reason: 'startup_or_dialog',
+    });
+  });
+
+  it('sees the cursor on a later option', () => {
+    expect(showsSelectionMenu(['  1. Update now', '› 2. Skip'].join('\n'))).toBe(true);
+  });
+
+  it('treats a prompt drawn below the menu as answered', () => {
+    expect(showsSelectionMenu(['❯ 1. Yes', '  2. No', '❯'].join('\n'))).toBe(false);
+  });
+
+  it('needs line breaks: a cursor mid-line is not a menu row', () => {
+    expect(showsSelectionMenu('logo › 1. Update now')).toBe(false);
   });
 });

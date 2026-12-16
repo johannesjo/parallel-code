@@ -1,23 +1,38 @@
 import { For, Show, createEffect, createMemo, createSignal, createUniqueId, on } from 'solid-js';
 import type { ChatCommand } from '../../../electron/shared/agent-chat-types';
+import { wordStartIndex, type MatchRange } from './fuzzy-match';
+import { Highlighted } from './Highlighted';
 
 /**
- * The command name being typed, while the draft is a lone `/word`. The agent runs
+ * The command name being typed, while the draft is a lone `/word` or `$word`. The agent runs
  * a command only from the start of a message, so completion opens only there.
  */
 function commandQuery(draft: string): string | undefined {
-  return /^\/(\S*)$/.exec(draft)?.[1];
+  return /^[/$](\S*)$/.exec(draft)?.[1];
 }
 
-/** Names, or a plugin skill's own name after its `plugin:`, starting with the query;
- *  an exact name first, so Enter on a fully typed command sends that command. */
-function matchCommands(commands: ChatCommand[], query: string): ChatCommand[] {
+interface CommandMatch {
+  command: ChatCommand;
+  /** The typed letters within the name. */
+  ranges: MatchRange[];
+}
+
+/** Names with a word (after `-`, `_` or a plugin's `:`) starting with the query: an exact
+ *  name first, so Enter on a fully typed command sends that command, then name prefixes. */
+function matchCommands(commands: ChatCommand[], query: string): CommandMatch[] {
   const needle = query.toLocaleLowerCase();
-  const name = (command: ChatCommand) => command.name.toLocaleLowerCase();
-  // Prefixes only: a path such as /src/app.ts should not turn Enter into a completion.
-  return commands
-    .filter((command) => name(command).startsWith(needle) || name(command).includes(`:${needle}`))
-    .sort((a, b) => Number(name(b) === needle) - Number(name(a) === needle));
+  // Word starts only, never mid-word or scattered letters: a path such as /src/app.ts
+  // should not turn Enter into a completion.
+  const found = commands.map((command) => ({
+    command,
+    at: wordStartIndex(command.name, needle, '-_:'),
+    exact: command.name.toLocaleLowerCase() === needle,
+  }));
+  const rank = (match: (typeof found)[number]) => (match.exact ? 0 : match.at === 0 ? 1 : 2);
+  return found
+    .filter((match) => match.at !== -1)
+    .sort((a, b) => rank(a) - rank(b))
+    .map(({ command, at }) => ({ command, ranges: [[at, at + needle.length]] }));
 }
 
 /** Terminal-style completion for slash commands and skills in the composer. */
@@ -33,20 +48,26 @@ export function createCommandComplete(input: {
   const matches = createMemo(() => {
     const query = commandQuery(input.draft());
     if (query === undefined || input.draft() === dismissed()) return [];
-    return matchCommands(input.commands() ?? [], query);
+    return matchCommands(
+      (input.commands() ?? []).filter(
+        (command) => !input.draft().startsWith('$') || command.prefix === '$',
+      ),
+      query,
+    );
   });
   createEffect(on(matches, () => setActive(0)));
   createEffect(on(input.draft, (draft) => draft !== dismissed() && setDismissed(undefined)));
   const optionId = (index: number) => `${id}-${index}`;
 
   // A new draft value moves the caret to the end, which is where an argument goes.
-  const choose = (command: ChatCommand) => input.onDraft(`/${command.name} `);
+  const choose = (command: ChatCommand) =>
+    input.onDraft(`${command.prefix ?? '/'}${command.name} `);
 
   /** Handles a key while the list is open; true when the key was used. */
   function onKeyDown(event: KeyboardEvent): boolean {
     const list = matches();
     if (!list.length || event.isComposing) return false;
-    const command = list[active()] ?? list[0];
+    const { command } = list[active()] ?? list[0];
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       const step = event.key === 'ArrowDown' ? 1 : -1;
       setActive((active() + step + list.length) % list.length);
@@ -58,7 +79,11 @@ export function createCommandComplete(input: {
     )
       choose(command);
     // A command typed out in full sends, as it would in a terminal.
-    else if (event.key === 'Enter' && !event.shiftKey && input.draft() !== `/${command.name}`)
+    else if (
+      event.key === 'Enter' &&
+      !event.shiftKey &&
+      input.draft() !== `${command.prefix ?? '/'}${command.name}`
+    )
       choose(command);
     else return false;
     event.preventDefault();
@@ -87,7 +112,7 @@ export function CommandList(props: { complete: CommandComplete }) {
     <Show when={props.complete.matches().length}>
       <ul id={props.complete.listId} role="listbox" aria-label="Commands" class="chat-command-list">
         <For each={props.complete.matches()}>
-          {(command, index) => (
+          {({ command, ranges }, index) => (
             <li
               id={props.complete.optionId(index())}
               role="option"
@@ -97,7 +122,8 @@ export function CommandList(props: { complete: CommandComplete }) {
               onClick={() => props.complete.choose(command)}
             >
               <span>
-                /{command.name}
+                {command.prefix ?? '/'}
+                <Highlighted text={command.name} ranges={ranges} />
                 <Show when={command.argumentHint}> {command.argumentHint}</Show>
               </span>
               <small title={command.description}>{command.description}</small>

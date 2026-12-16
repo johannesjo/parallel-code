@@ -11,10 +11,14 @@ import { MCPClient } from '../mcp/client.js';
 import { getAgentMeta } from '../ipc/pty.js';
 import { startRemoteServer } from './server.js';
 import type { AgentTourPayload } from '../shared/agent-tour.js';
+import type { FinishRequestInput } from '../shared/finish-request.js';
 import { appendReasoningUpdate, readReasoningFeed } from '../ipc/reasoning.js';
 import { parseReasoningFeed } from '../shared/reasoning-feed.js';
 import type { ReasoningDocument } from '../shared/reasoning.js';
 import type { ReasoningUpdate } from '../shared/reasoning-state.js';
+import type { CanvasRequest } from '../shared/canvas-view.js';
+import type { TaskSuggestionRequest, TaskSuggestionResult } from '../shared/task-suggestion.js';
+import type { VisualizationOffer } from '../shared/visualization.js';
 
 vi.mock('../ipc/git-exclude.js', () => ({ appendGitInfoExcludeBlock: () => 'appended' }));
 
@@ -65,14 +69,40 @@ const updateReasoning = vi.fn(async (taskId: string, update: ReasoningUpdate) =>
   appendReasoningUpdate(reportDirectory, taskId, 'agent', update);
   return readReasoning(taskId);
 });
-const openCanvas = vi.fn(async (_taskId: string, _view: 'mindmap' | 'reasoning') => {});
+const openCanvas = vi.fn(async (_taskId: string, _request: CanvasRequest) => {});
 const publishTour = vi.fn(async (_taskId: string, _payload: AgentTourPayload) => ({ ok: true }));
 const publishConfidence = vi.fn(async (_taskId: string, _payload: unknown) => ({ ok: true }));
-const publishGitHubList = vi.fn(async (_taskId: string, _list: unknown) => ({ ok: true }));
-const submitEvidence = vi.fn(async (_taskId: string, _submission: unknown) => ({
-  status: 'building',
+const listCards = vi.fn(async (_taskId: string) => ({ cards: [{ card: 'confidence' }] }));
+const publishCard = vi.fn(async (_taskId: string, _request: unknown) => ({ ok: true }));
+const readCardConfig = vi.fn(async (_taskId: string) => ({ cards: [{ id: 'confidence' }] }));
+const changeCardConfig = vi.fn(async (_taskId: string, _change: unknown) => ({
+  status: 'saved',
 }));
-const getEvidence = vi.fn(async (_taskId: string) => ({ status: 'none', checks: [] }));
+const publishPrDraft = vi.fn(async (_taskId: string, _draft: unknown) => ({ ok: true }));
+const publishFinishItems = vi.fn(async (_taskId: string, _items: string[]) => ({ ok: true }));
+const changeTaskSuggestions = vi.fn(
+  async (_taskId: string, _request: TaskSuggestionRequest): Promise<TaskSuggestionResult> => ({
+    action: 'suggest',
+    suggestionId: 'suggestion_ab12cd34',
+    status: 'pending',
+  }),
+);
+const publishGitHubList = vi.fn(async (_taskId: string, _list: unknown) => ({ ok: true }));
+const offerVisualization = vi.fn(async (_taskId: string, offer: VisualizationOffer) => ({
+  status: 'waiting' as const,
+  name: offer.name,
+  message: 'Nothing was added yet.',
+}));
+const consult = vi.fn(
+  async (_taskId: string, _agentId: string, _body: unknown): Promise<unknown> => ({
+    consultId: 'c1',
+    state: 'running',
+  }),
+);
+const requestFinish = vi.fn(async (_taskId: string, _input: FinishRequestInput) => ({
+  status: 'waiting' as const,
+  message: 'Nothing is merged yet.',
+}));
 const read = vi.fn(async (_taskId: string) => structuredClone(map));
 const update = vi.fn(
   async (
@@ -89,7 +119,12 @@ beforeEach(async () => {
   coordinator = null;
   vi.clearAllMocks();
   reportDirectory = mkdtempSync(join(tmpdir(), 'reasoning-route-'));
-  vi.mocked(getAgentMeta).mockReturnValue({ taskId: 'task-1', agentId: 'agent-1', isShell: false });
+  vi.mocked(getAgentMeta).mockReturnValue({
+    taskId: 'task-1',
+    agentId: 'agent-1',
+    command: 'claude',
+    isShell: false,
+  });
   server = await startRemoteServer({
     port: 0,
     host: '127.0.0.1',
@@ -104,9 +139,17 @@ beforeEach(async () => {
     openCanvas,
     publishTour,
     publishConfidence,
+    listCards,
+    publishCard,
+    readCardConfig,
+    changeCardConfig,
+    publishPrDraft,
+    publishFinishItems,
+    changeTaskSuggestions,
     publishGitHubList,
-    submitEvidence,
-    getEvidence,
+    offerVisualization,
+    requestFinish,
+    consult,
   });
   token = server.registerCanvasAgent('task-1', 'agent-1');
   client = new MCPClient(`http://127.0.0.1:${server.port}`, token);
@@ -177,12 +220,18 @@ it('scopes chat canvas credentials to their live session independently of termin
 });
 
 it('opens canvas views for the owning task only and validates the view', async () => {
-  await expect(client.openCanvas('task-1', 'reasoning')).resolves.toEqual({
+  await expect(client.openCanvas('task-1', { view: 'reasoning' })).resolves.toEqual({
     ok: true,
     view: 'reasoning',
   });
-  expect(openCanvas).toHaveBeenCalledWith('task-1', 'reasoning');
-  await expect(client.openCanvas('task-2', 'mindmap')).rejects.toThrow('403');
+  expect(openCanvas).toHaveBeenCalledWith('task-1', { view: 'reasoning' });
+  await expect(client.openCanvas('task-1', { view: 'mindmap', focusId: 'n2' })).resolves.toEqual({
+    ok: true,
+    view: 'mindmap',
+    focusId: 'n2',
+  });
+  expect(openCanvas).toHaveBeenLastCalledWith('task-1', { view: 'mindmap', focusId: 'n2' });
+  await expect(client.openCanvas('task-2', { view: 'mindmap' })).rejects.toThrow('403');
   const endpoint = `http://127.0.0.1:${server.port}/api/canvas/task-1`;
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   const unknown = await fetch(endpoint, {
@@ -191,8 +240,14 @@ it('opens canvas views for the owning task only and validates the view', async (
     body: JSON.stringify({ view: 'browser' }),
   });
   expect(unknown.status).toBe(400);
+  const longId = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ view: 'mindmap', focusId: 'x'.repeat(129) }),
+  });
+  expect(longId.status).toBe(400);
   expect((await fetch(endpoint, { headers })).status).toBe(405);
-  expect(openCanvas).toHaveBeenCalledTimes(1);
+  expect(openCanvas).toHaveBeenCalledTimes(2);
 });
 
 it('publishes a confidence rating for the owning task only and validates it', async () => {
@@ -212,6 +267,185 @@ it('publishes a confidence rating for the owning task only and validates it', as
   });
   expect(malformed.status).toBe(400);
   expect(publishConfidence).toHaveBeenCalledTimes(1);
+});
+
+it('lists and publishes cards for the owning task only and rejects an oversized payload', async () => {
+  await expect(client.listCards('task-1')).resolves.toEqual({ cards: [{ card: 'confidence' }] });
+  expect(listCards).toHaveBeenCalledWith('task-1');
+  const notes = { card: 'notes', values: { note: 'Ready' } };
+  await expect(client.publishCard('task-1', notes)).resolves.toEqual({ ok: true, card: 'notes' });
+  expect(publishCard).toHaveBeenCalledWith('task-1', notes);
+  await expect(client.publishCard('task-2', notes)).rejects.toThrow('403');
+  const oversized = await fetch(`http://127.0.0.1:${server.port}/api/cards/task-1`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ card: 'notes', values: { note: 'x'.repeat(40 * 1024) } }),
+  });
+  expect(oversized.status).toBe(413);
+  expect(publishCard).toHaveBeenCalledTimes(1);
+});
+
+it('reads and changes card definitions for the owning task only and validates the change', async () => {
+  await expect(client.readCardConfig('task-1')).resolves.toEqual({ cards: [{ id: 'confidence' }] });
+  expect(readCardConfig).toHaveBeenCalledWith('task-1');
+  const save = { action: 'save' as const, card: { id: 'risks' }, position: 1 };
+  await expect(client.changeCardConfig('task-1', save)).resolves.toEqual({ status: 'saved' });
+  expect(changeCardConfig).toHaveBeenCalledWith('task-1', save);
+  await expect(client.changeCardConfig('task-2', save)).rejects.toThrow('403');
+  const post = (body: unknown) =>
+    fetch(`http://127.0.0.1:${server.port}/api/card-config/task-1`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  expect((await post({ action: 'rename', card: 'risks' })).status).toBe(400);
+  expect(
+    (await post({ ...save, card: { id: 'risks', prompt: 'x'.repeat(80 * 1024) } })).status,
+  ).toBe(413);
+  expect(changeCardConfig).toHaveBeenCalledTimes(1);
+});
+
+it('publishes a pull request draft for the owning task only and validates it', async () => {
+  const draft = { title: 'fix(git): keep the base', body: '## Why\n\nIt moved.' };
+  await expect(client.publishPrDraft('task-1', draft)).resolves.toEqual({
+    ok: true,
+    title: draft.title,
+  });
+  expect(publishPrDraft).toHaveBeenCalledWith('task-1', draft);
+  await expect(client.publishPrDraft('task-2', draft)).rejects.toThrow('403');
+  const untitled = await fetch(`http://127.0.0.1:${server.port}/api/pr-drafts/task-1`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: '  ', body: 'x' }),
+  });
+  expect(untitled.status).toBe(400);
+  expect(publishPrDraft).toHaveBeenCalledTimes(1);
+});
+
+it('publishes finish items for the owning task only and validates them', async () => {
+  await expect(client.publishFinishItems('task-1', ['Drop the flag'])).resolves.toEqual({
+    ok: true,
+    items: 1,
+  });
+  expect(publishFinishItems).toHaveBeenCalledWith('task-1', ['Drop the flag']);
+  await expect(client.publishFinishItems('task-2', ['Drop the flag'])).rejects.toThrow('403');
+  const tooLong = await fetch(`http://127.0.0.1:${server.port}/api/finish-items/task-1`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ items: ['x'.repeat(201)] }),
+  });
+  expect(tooLong.status).toBe(400);
+  expect(publishFinishItems).toHaveBeenCalledTimes(1);
+});
+
+it('queues task suggestions for the owning task only and validates them', async () => {
+  const request = {
+    action: 'suggest' as const,
+    title: 'Fix stale README badge',
+    tldr: 'The badge points at a removed workflow.',
+    prompt: 'Update README.md to use the ci.yml badge.',
+  };
+  await expect(client.changeTaskSuggestions('task-1', request)).resolves.toEqual({
+    action: 'suggest',
+    suggestionId: 'suggestion_ab12cd34',
+    status: 'pending',
+  });
+  expect(changeTaskSuggestions).toHaveBeenCalledWith('task-1', request);
+  await expect(client.changeTaskSuggestions('task-2', request)).rejects.toThrow('403');
+  const untitled = await fetch(`http://127.0.0.1:${server.port}/api/task-suggestions/task-1`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...request, title: ' ' }),
+  });
+  expect(untitled.status).toBe(400);
+  expect(changeTaskSuggestions).toHaveBeenCalledTimes(1);
+});
+
+it('offers a visualization for the owning task only and validates it', async () => {
+  const offer = { name: 'Rain radar', html: '<p>rain</p>' };
+  await expect(client.offerVisualization('task-1', offer)).resolves.toMatchObject({
+    status: 'waiting',
+    name: 'Rain radar',
+  });
+  expect(offerVisualization).toHaveBeenCalledWith('task-1', offer);
+  await expect(client.offerVisualization('task-2', offer)).rejects.toThrow('403');
+  const empty = await fetch(`http://127.0.0.1:${server.port}/api/visualizations/task-1`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...offer, html: '' }),
+  });
+  expect(empty.status).toBe(400);
+  expect(offerVisualization).toHaveBeenCalledTimes(1);
+});
+
+it('requests a finish only for the calling top-level task, without a target', async () => {
+  const input = { closes: [12], followUps: [], userApproved: false };
+  await expect(client.requestFinish('task-1', input)).resolves.toMatchObject({
+    status: 'waiting',
+  });
+  expect(requestFinish).toHaveBeenCalledWith('task-1', input);
+  await expect(client.requestFinish('task-2', input)).rejects.toThrow('403');
+  const endpoint = `http://127.0.0.1:${server.port}/api/finish-requests/task-1`;
+  const withBranch = await fetch(endpoint, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ branch: 'main' }),
+  });
+  expect(withBranch.status).toBe(400);
+  const get = await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } });
+  expect(get.status).toBe(405);
+  // A child session reaches its own canvas, but integrates through its parent.
+  const childToken = server.registerCanvasAgent('task-1', 'child-agent', undefined, {
+    sessionInstanceId: 'child-session',
+    capabilities: { profile: 'child-automatic', canCreate: false, peers: false },
+  });
+  const url = `http://127.0.0.1:${server.port}`;
+  await expect(new MCPClient(url, childToken).requestFinish('task-1', input)).rejects.toThrow(
+    '403',
+  );
+  coordinator = {
+    isRegisteredCoordinator: (id: string) => id === 'coordinator-1',
+    getTaskDoneToken: (id: string) => (id === 'child-1' ? 'child-secret' : undefined),
+  } as unknown as Coordinator;
+  const parent = new MCPClient(url, server.token, 'coordinator-1');
+  await expect(parent.requestFinish('coordinator-1', input)).rejects.toThrow('403');
+  const child = new MCPClient(url, server.subtaskToken, undefined, 'child-secret');
+  await expect(child.requestFinish('child-1', input)).rejects.toThrow('403');
+  expect(requestFinish).toHaveBeenCalledTimes(1);
+});
+
+it("consults only for the calling agent's own task, and passes on the service's status", async () => {
+  const body = { action: 'start', agent: 'codex', question: 'Sound?', requestId: 'r1' };
+  await expect(client.consult('task-1', body)).resolves.toEqual({
+    consultId: 'c1',
+    state: 'running',
+  });
+  // The caller is the token's own agent, never one named in the request.
+  expect(consult).toHaveBeenCalledWith('task-1', 'agent-1', body);
+  await expect(client.consult('task-2', body)).rejects.toThrow('403');
+  const endpoint = `http://127.0.0.1:${server.port}/api/consults/task-1`;
+  const get = await fetch(endpoint, { headers: { Authorization: `Bearer ${token}` } });
+  expect(get.status).toBe(405);
+  // Coordinator and sub-task tokens are shared across tasks: no terminal to notify.
+  coordinator = {
+    isRegisteredCoordinator: (id: string) => id === 'coordinator-1',
+    getTaskDoneToken: (id: string) => (id === 'child-1' ? 'child-secret' : undefined),
+  } as unknown as Coordinator;
+  const url = `http://127.0.0.1:${server.port}`;
+  const parent = new MCPClient(url, server.token, 'coordinator-1');
+  await expect(parent.consult('coordinator-1', body)).rejects.toThrow('403');
+  const child = new MCPClient(url, server.subtaskToken, undefined, 'child-secret');
+  await expect(child.consult('child-1', body)).rejects.toThrow('403');
+  expect(consult).toHaveBeenCalledTimes(1);
+  consult.mockRejectedValueOnce(
+    Object.assign(new Error('This task already has 2 consults running.'), { status: 429 }),
+  );
+  const busy = await fetch(endpoint, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  expect(busy.status).toBe(429);
 });
 
 it('publishes a tour for the owning task only and validates the payload', async () => {
@@ -263,26 +497,6 @@ it('publishes a GitHub list for the owning task only and validates it', async ()
   expect(foreign.status).toBe(400);
   expect((await fetch(endpoint, { headers })).status).toBe(405);
   expect(publishGitHubList).toHaveBeenCalledTimes(1);
-});
-
-it('accepts evidence for the owning task only and rejects app-owned fields', async () => {
-  const submission = { summary: 'Adds retries', notVerified: ['Safari'] };
-  await expect(client.submitEvidence('task-1', submission)).resolves.toEqual({
-    status: 'building',
-  });
-  expect(submitEvidence).toHaveBeenCalledWith('task-1', submission);
-  await expect(client.getEvidence('task-1')).resolves.toEqual({ status: 'none', checks: [] });
-  await expect(client.submitEvidence('task-2', submission)).rejects.toThrow('403');
-  await expect(client.getEvidence('task-2')).rejects.toThrow('403');
-  const endpoint = `http://127.0.0.1:${server.port}/api/evidence/task-1`;
-  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
-  const forged = await fetch(endpoint, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ confidence: 'high' }),
-  });
-  expect(forged.status).toBe(400);
-  expect(submitEvidence).toHaveBeenCalledTimes(1);
 });
 
 it('rejects access to other tasks, terminals, task control and device pairing', async () => {
@@ -371,12 +585,25 @@ it('serves discoverable tools over real MCP stdio and reflects subsequent manual
       'canvas_open',
       'tour_publish',
       'confidence_publish',
-      'submit_evidence',
-      'get_evidence',
+      'card_list',
+      'card_publish',
+      'card_config_read',
+      'card_config_save',
+      'card_config_remove',
+      'pr_draft_publish',
+      'finish_items_publish',
+      'suggest_task',
+      'withdraw_task_suggestion',
+      'visualization_save',
+      'request_finish',
+      'memory_read',
+      'memory_propose',
+      'library_search',
+      'library_read',
     ]);
     const opened = await mcp.callTool({ name: 'canvas_open', arguments: { view: 'mindmap' } });
     expect(opened.isError).not.toBe(true);
-    expect(openCanvas).toHaveBeenCalledWith('task-1', 'mindmap');
+    expect(openCanvas).toHaveBeenCalledWith('task-1', { view: 'mindmap' });
     const read = await mcp.callTool({ name: 'mindmap_read', arguments: {} });
     expect(read.isError).not.toBe(true);
     const changed = await mcp.callTool({

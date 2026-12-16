@@ -1,5 +1,14 @@
 import { For, Show } from 'solid-js';
-import { parseUnifiedDiff } from '../lib/unified-diff-parser';
+import { parseUnifiedDiff, type Hunk } from '../lib/unified-diff-parser';
+
+/**
+ * Where a hunk's first change sits in the new text. A hunk opens with unchanged
+ * context lines, and a deleted file or a deletion at the very top starts at 0.
+ */
+function firstChangedLine(hunk: Hunk): number {
+  const lead = hunk.lines.findIndex((line) => line.type !== 'context');
+  return Math.max(hunk.newStart + Math.max(lead, 0), 1);
+}
 
 /** Compact unified-diff renderer for the source toggle in compare and history. */
 export function SourceDiff(props: { raw: string }) {
@@ -15,9 +24,9 @@ export function SourceDiff(props: { raw: string }) {
             <For each={file.hunks}>
               {(hunk) => (
                 <div>
-                  <div class="docws-diff-line docws-diff-hunk">
-                    @@ -{hunk.oldStart},{hunk.oldCount} +{hunk.newStart},{hunk.newCount} @@
-                  </div>
+                  {/* Writers read this, not git: the line a change starts on says
+                      where it is; hunk ranges and counts say nothing more to them. */}
+                  <div class="docws-diff-line docws-diff-hunk">Line {firstChangedLine(hunk)}</div>
                   <For each={hunk.lines}>
                     {(line) => (
                       <div

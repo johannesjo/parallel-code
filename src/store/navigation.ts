@@ -1,7 +1,9 @@
+import { claudeSessionUrl } from '../lib/claude-session-url';
 import { matchesTaskProjectFilter } from './task-project-filter';
 import { batch } from 'solid-js';
-import { documentAgentTaskId, isGitHubAgentTaskId } from '../documents/task-id';
+import { documentAgentTaskId, isProjectPageAgentTaskId } from '../documents/task-id';
 import { store, setStore } from './core';
+import { markTaskOpened } from './opened-tasks';
 import { info as logInfo } from '../lib/log';
 import {
   getTaskFocusedPanel,
@@ -10,8 +12,11 @@ import {
   triggerFocus,
 } from './focused-panel';
 import { showNotification } from './notification';
-import { pickAndAddProject } from './projects';
-import { reorderTask } from './tasks';
+import { isPlannableProject, pickAndAddProject } from './projects';
+import { matchProject, reorderTaskInTileOrder } from './tasks';
+import { closeProjectPages } from './project-pages';
+import { restoreFailedDraft } from './task-creation';
+import { computeTileOrder, reorderBlock } from './sidebar-order';
 
 const AI_TERMINAL_PREFIX = 'ai-terminal:';
 
@@ -33,29 +38,47 @@ function selectedAgentIdForTask(task: {
 
 /** Visible tile order; the single document workspace follows coding tasks. */
 export function openPanelOrder(): string[] {
-  const taskOrder = store.taskOrder.filter(matchesTaskProjectFilter);
+  const taskOrder = computeTileOrder();
   return store.activeDocumentProjectId
     ? [...taskOrder, documentAgentTaskId(store.activeDocumentProjectId)]
     : taskOrder;
 }
 
-export function setActiveTask(id: string): void {
-  // Its panel lives on the GitHub page, which an active task would close.
-  if (isGitHubAgentTaskId(id)) return;
+/** Display name of an open item: a task, a terminal or the document workspace. */
+export function openItemName(id: string): string {
+  const documentProjectId = store.activeDocumentProjectId;
+  return (
+    (documentProjectId && id === documentAgentTaskId(documentProjectId)
+      ? store.projects.find((p) => p.id === documentProjectId)?.name
+      : undefined) ??
+    store.tasks[id]?.name ??
+    store.terminals[id]?.name ??
+    'Open item'
+  );
+}
+
+/** `keepBoard` keeps the all-tasks board showing; see `closeProjectPages`.
+ *  `besidePage` keeps Plan or the project page too: the task shows to its right. */
+export function setActiveTask(
+  id: string,
+  opts: { keepBoard?: boolean; besidePage?: boolean } = {},
+): void {
+  // Its panel lives on the GitHub page or the board, which an active task would close.
+  if (isProjectPageAgentTaskId(id)) return;
   const task = store.tasks[id];
   const terminal = store.terminals[id];
   const isDocument =
     store.activeDocumentProjectId && id === documentAgentTaskId(store.activeDocumentProjectId);
   if (!task && !terminal && !isDocument) return;
-  // Activating a CI-snoozed task returns it; the stack says which path did it.
-  if (task?.snoozedUntilCi && store.activeTaskId !== id) {
+  // Activating a snoozed task returns it; the stack says which path did it.
+  if ((task?.snoozedUntilCi || task?.snoozedUntil !== undefined) && store.activeTaskId !== id) {
     logInfo('background-tasks', 'activating snoozed task', {
       taskId: id,
       stack: new Error().stack,
     });
   }
   if (!isDocument && !matchesTaskProjectFilter(id)) setStore('taskProjectFilter', null);
-  setStore('githubIssuesProjectId', null);
+  if (!opts.besidePage) closeProjectPages(opts);
   setStore('newTaskPanelFocused', false);
   setStore('placeholderFocused', false);
   let activeAgentId: string | null = null;
@@ -70,6 +93,7 @@ export function setActiveTask(id: string): void {
   }
   setStore('activeTaskId', id);
   setStore('activeAgentId', activeAgentId);
+  markTaskOpened(id);
 }
 
 /** Activate a task from a click or tap into its column. Unlike `setActiveTask`,
@@ -100,21 +124,33 @@ export function setActiveAgent(agentId: string): void {
 
 export function moveActiveTask(direction: 'left' | 'right'): void {
   if (store.newTaskPanelFocused) return;
-  const { taskOrder, activeTaskId } = store;
-  if (!activeTaskId || taskOrder.length < 2) return;
-  const visibleOrder = taskOrder.filter(matchesTaskProjectFilter);
-  const idx = visibleOrder.indexOf(activeTaskId);
-  if (idx === -1) return;
-  const target = direction === 'left' ? idx - 1 : idx + 1;
-  if (target < 0 || target >= visibleOrder.length) return;
-  reorderTask(taskOrder.indexOf(activeTaskId), taskOrder.indexOf(visibleOrder[target]));
+  const { activeTaskId } = store;
+  if (!activeTaskId) return;
+  const visibleOrder = computeTileOrder();
+  if (visibleOrder.length < 2) return;
+  if (!visibleOrder.includes(activeTaskId)) return;
+  // A coordinator moves with its children, so step past the whole block.
+  const block = new Set(reorderBlock(activeTaskId));
+  const members = visibleOrder.filter((id) => block.has(id));
+  const neighbor =
+    direction === 'left'
+      ? visibleOrder[visibleOrder.indexOf(members[0] ?? activeTaskId) - 1]
+      : visibleOrder[visibleOrder.indexOf(members.at(-1) ?? activeTaskId) + 1];
+  if (!neighbor) return;
+  // Step past the neighbour's whole block too, not into it.
+  const neighborBlock = new Set(reorderBlock(neighbor));
+  const span = visibleOrder.filter((id) => neighborBlock.has(id));
+  const anchor = (direction === 'left' ? span[0] : span.at(-1)) ?? neighbor;
+  const withoutMoved = visibleOrder.filter((id) => id !== activeTaskId);
+  const target = withoutMoved.indexOf(anchor) + (direction === 'left' ? 0 : 1);
+  reorderTaskInTileOrder(activeTaskId, target);
   // Re-focus the moved task and scroll it into view (DOM node move loses focus)
   setTaskFocusedPanel(activeTaskId, getTaskFocusedPanel(activeTaskId));
 }
 
 export function jumpToTask(index: number): void {
   // Index against visible panels so Cmd+N matches the left-to-right tile order
-  // shown in the main area (and the order Cmd+Left/Right cycles through).
+  // shown in the main area. Unlike Cmd+Left/Right, it can pick a snoozed tile.
   const id = openPanelOrder()[index];
   if (!id) return;
   setActiveTask(id);
@@ -132,7 +168,9 @@ export function toggleNewTaskPanel(show?: boolean): void {
     return;
   }
   if (shouldShow) {
-    setStore('githubIssuesProjectId', null);
+    if (!store.showNewTaskPanel) restoreFailedDraft();
+    // On the board the draft opens in its side panel.
+    closeProjectPages({ keepBoard: true });
     setStore('sidebarFocused', false);
     setStore('placeholderFocused', false);
   } else {
@@ -144,13 +182,69 @@ export function toggleNewTaskPanel(show?: boolean): void {
   if (shouldShow) triggerFocus('new-task');
 }
 
+/**
+ * Reopens the new-task form for a web session that `claude --teleport` refused
+ * because it belongs to another repository. Preselects the project whose folder
+ * matches that repository, or none so the user picks one.
+ */
+export function retryTeleportInRepo(sessionId: string, repo: string): void {
+  openTeleportTask(sessionId, matchProject(repo));
+}
+
+/**
+ * Opens the new-task form to continue a web session in a task of its own, on
+ * `projectId` (null lets the user pick): the new worktree teleports it
+ * (`claude --teleport`), so the session's branch is never checked out under an
+ * agent that is still running.
+ */
+export function openTeleportTask(sessionId: string, projectId: string | null): void {
+  // Cleared first so an open panel still holding this link applies the project.
+  setStore({ lastTeleportProjectId: projectId, newTaskDropUrl: null });
+  setStore('newTaskDropUrl', claudeSessionUrl(sessionId));
+  toggleNewTaskPanel(true);
+}
+
+/** What a start that would replace an open task draft tells the user instead. */
+export const DRAFT_OPEN_MESSAGE = 'Finish or dismiss your open task draft before starting another';
+
+/**
+ * Opens the new-task form filled in with `prompt`, on `projectId` or, with
+ * null, the form's usual project. A form that is already open is shown with
+ * its own draft and project, as with the other prefilled starts, and the
+ * result is false.
+ */
+export function openNewTaskDraft(draft: { prompt: string; projectId: string | null }): boolean {
+  const fresh = !store.showNewTaskPanel;
+  // Without a project no form opens, and a prefill left behind would fill the next one.
+  if (fresh && store.projects.length > 0) {
+    setStore('newTaskDropUrl', null);
+    // An empty name lets the model name the task from the prompt.
+    setStore('newTaskPrefillPrompt', { ...draft, name: '' });
+  }
+  toggleNewTaskPanel(true);
+  return fresh;
+}
+
+/** Opens a blank new-task form for the project. */
+export function startProjectTask(projectId: string): void {
+  openNewTaskDraft({ prompt: '', projectId });
+}
+
+/**
+ * Selects the project whose tasks show. On a plan this switches to the new
+ * project's plan; all projects, or one without a plan, show the running tasks.
+ */
 export function setTaskProjectFilter(projectId: string | null): void {
   batch(() => {
     setStore('taskProjectFilter', projectId);
+    if (store.kanbanProjectId && store.kanbanProjectId !== projectId) {
+      setStore('kanbanProjectId', isPlannableProject(projectId) ? projectId : null);
+    }
     setStore('sidebarFocusedTaskId', null);
     if (!store.activeTaskId || !openPanelOrder().includes(store.activeTaskId)) {
       const nextId = openPanelOrder()[0];
-      if (nextId) setActiveTask(nextId);
+      // Narrowing the board's cards must not close the board.
+      if (nextId) setActiveTask(nextId, { keepBoard: true });
       else {
         setStore('activeTaskId', null);
         setStore('activeAgentId', null);

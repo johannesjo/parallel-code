@@ -1,14 +1,15 @@
-import { createEffect, createResource, createSignal, on } from 'solid-js';
+import { createEffect, createResource, createSignal, on, untrack } from 'solid-js';
 import { parseGitHubUrl } from '../lib/github-url';
 import { errMessage } from '../lib/log';
 import {
   getPullRequestDetails,
   markPullRequestReadyForTask,
   mergePullRequestForTask,
+  refreshPrChecks,
   stageFailedChecksPrompt,
   stageReviewFeedbackPrompt,
 } from '../store/github';
-import { getPrChecks } from '../store/store';
+import { getPrChecks, searchTaskPrs, type TaskPrSearch } from '../store/store';
 import type { PrMergeMethod, PullRequestDetails } from '../ipc/types';
 import type { Task } from '../store/types';
 
@@ -41,12 +42,17 @@ export const prIsBlocked = (pr: PullRequestDetails): boolean => pr.mergeStateSta
 
 /**
  * Why merging is not offered, or null when GitHub may accept it. With
- * `bypass`, branch protection is left for GitHub to waive (`--admin`).
+ * `bypass`, branch protection is left for GitHub to waive (`--admin`); with
+ * `allowDraft`, the merge marks a draft ready for review first.
  */
-export function prMergeBlocker(pr: PullRequestDetails, bypass = false): string | null {
+export function prMergeBlocker(
+  pr: PullRequestDetails,
+  { bypass = false, allowDraft = false } = {},
+): string | null {
   if (pr.state === 'MERGED') return 'Already merged.';
   if (pr.state === 'CLOSED') return 'The pull request is closed.';
-  if (pr.isDraft) return 'Draft pull requests cannot be merged. Mark it ready for review first.';
+  if (pr.isDraft && !allowDraft)
+    return 'Draft pull requests cannot be merged. Mark it ready for review first.';
   if (pr.mergeable === 'CONFLICTING') return 'The branch has conflicts with its base branch.';
   if (pr.mergeStateStatus === 'BEHIND')
     return 'The branch must be updated with its base branch first.';
@@ -114,12 +120,28 @@ export function createPrActions(props: PrActionsProps) {
     return false;
   }
 
+  /** Why the PR, now out of draft, still cannot merge; draft state can hide a block. */
+  async function markReadyForMerge(url: string, admin: boolean): Promise<string | null> {
+    await markPullRequestReadyForTask(props.task.id, url);
+    // A failed fetch resolves with the resource in error, so `pr()` is undefined.
+    await refetch();
+    const ready = pr();
+    return ready ? prMergeBlocker(ready, { bypass: admin }) : 'Reopen to retry.';
+  }
+
   async function merge(admin = false): Promise<PrMergeOutcome> {
     const chosen = chosenMethod();
     const current = pr();
     if (!chosen || !current || !props.prUrl) return 'failed';
     begin('merge');
+    let markedReady = false;
     try {
+      // GitHub refuses to merge drafts, so a merge of one takes it out of draft first.
+      if (current.isDraft) {
+        const blocker = await markReadyForMerge(props.prUrl, admin);
+        markedReady = true;
+        if (blocker) throw new Error(blocker);
+      }
       const merged = await mergePullRequestForTask(props.task.id, {
         prUrl: props.prUrl,
         method: chosen,
@@ -128,7 +150,10 @@ export function createPrActions(props: PrActionsProps) {
       });
       return merged ? 'merged' : 'queued';
     } catch (err) {
-      setError(errMessage(err));
+      const message = errMessage(err);
+      setError(markedReady ? `Marked ready for review, but not merged: ${message}` : message);
+      // The merge state right after `gh pr ready` may be stale; show the block that stopped it.
+      if (markedReady) await refetch();
       return 'failed';
     } finally {
       setBusy(null);
@@ -174,8 +199,10 @@ interface FinishPrProps {
 
 /**
  * Decides whether Finish merges locally or through the task's open PR, and
- * why the PR merge is unavailable. A PR the task has is the default path, so
- * a local merge never silently bypasses it.
+ * why the PR merge is unavailable. An open PR on the task's branch is the only
+ * path: a local merge would leave it open with its review bypassed. So Finish
+ * also looks the branch's PR up before offering a local merge. A PR on another
+ * branch, which Push cannot update, offers a local merge as a choice.
  */
 export function createFinishPr(props: FinishPrProps) {
   const actions = createPrActions({
@@ -189,7 +216,19 @@ export function createFinishPr(props: FinishPrProps) {
       return taskPrUrl(props.task);
     },
   });
+  // Opts out of a merged PR that misses local commits, another branch's PR, a PR
+  // that failed to load, or a PR search that failed.
   const [mergeLocally, setMergeLocally] = createSignal(false);
+  // 'checking' until this opening's PR search answers.
+  const [prSearch, setPrSearch] = createSignal<TaskPrSearch | 'checking'>('checking');
+  let searchRun = 0;
+  const searchPrs = (): void => {
+    const run = ++searchRun;
+    setPrSearch('checking');
+    void searchTaskPrs(props.task.id).then((result) => {
+      if (run === searchRun) setPrSearch(result);
+    });
+  };
   // GitHub confirmed the merge; a refetch that fails or lags must not reopen
   // the local merge path for an already merged branch.
   const [mergedHere, setMergedHere] = createSignal(false);
@@ -200,6 +239,12 @@ export function createFinishPr(props: FinishPrProps) {
     setMergeLocally(false);
     setMergedHere(false);
     setBypassProtection(false);
+    untrack(searchPrs);
+    // The dialog fetches its own details; this poll lets the board learn of a
+    // merge made in the browser too, instead of at the next settled refresh.
+    untrack(() => {
+      if (taskPrUrl(props.task)) refreshPrChecks(props.task.id);
+    });
   });
   // A new head is unseen code, and a block that lifts and returns may be a
   // different rule; either way the bypass must be confirmed again.
@@ -224,20 +269,33 @@ export function createFinishPr(props: FinishPrProps) {
   const localReason = (): string | undefined => {
     const pr = actions.pr();
     if (pr?.state === 'CLOSED') return `PR #${pr.number} is closed, so this merges locally.`;
-    // A task started from someone else's PR does not push to it.
-    if (pr?.headRefName && pr.headRefName !== props.task.branchName) {
-      return `PR #${pr.number} is on ${pr.headRefName}, not this task's branch, so this merges locally.`;
-    }
     return undefined;
   };
-  /** Which flow the Finish footer runs. */
+  /**
+   * The PR is on another branch than the task's, such as a contributor's PR the
+   * task started from. Push updates only the task's branch, so it cannot add
+   * commits to this PR; merging locally stays on offer instead.
+   */
+  const otherBranch = (): boolean => {
+    const pr = actions.pr();
+    return !!pr?.headRefName && pr.headRefName !== props.task.branchName;
+  };
+  /** Which flow the Finish footer runs. A PR that fails to load stays the flow, never a local merge. */
   const mode = (): 'local' | 'pr' | 'merged' => {
     if (!taskPrUrl(props.task)) return 'local';
-    // Another branch's PR merging says nothing about this task's own commits.
-    if (localReason() || mergeLocally()) return 'local';
-    if (merged()) return 'merged';
-    if (actions.details.error) return 'local';
+    if (localReason()) return 'local';
+    if (merged()) return mergeLocally() ? 'local' : 'merged';
+    // An unloadable PR cannot merge on GitHub either; going local takes an explicit choice.
+    if (mergeLocally() && (actions.details.error || otherBranch())) return 'local';
     return 'pr';
+  };
+
+  /** Why a local merge waits: the branch may have a PR the app does not know of yet. */
+  const localBlocker = (): string | undefined => {
+    if (mode() !== 'local' || mergeLocally()) return undefined;
+    if (prSearch() === 'checking') return 'Checking GitHub for a pull request…';
+    if (prSearch() === 'failed') return 'Could not check GitHub for a pull request.';
+    return undefined;
   };
 
   /** The PR head is not the worktree HEAD, so CI and a merge would miss local commits. */
@@ -253,15 +311,23 @@ export function createFinishPr(props: FinishPrProps) {
     return bypassProtection() && !!pr && prIsBlocked(pr);
   };
 
-  const blocker = (): string | undefined => {
+  /** Why merging is unavailable; `asIs` merges the PR at its own head, local commits aside. */
+  const blocker = (asIs = false): string | undefined => {
     const pr = actions.pr();
-    if (!pr) return 'Checking the pull request…';
-    const github = prMergeBlocker(pr, bypassing());
+    if (!pr) {
+      return actions.details.error
+        ? 'Could not load the pull request.'
+        : 'Checking the pull request…';
+    }
+    const github = prMergeBlocker(pr, { bypass: bypassing(), allowDraft: true });
     if (github) return github;
+    if (asIs) return undefined;
     if (props.headSha() === undefined) return 'Checking the branch…';
     // Merging is pinned to the PR head, so local commits would be left behind.
     if (headDiffers()) {
-      return "The PR is not at this worktree's latest commit. Push the branch first.";
+      return otherBranch()
+        ? `PR #${pr.number} is missing your latest commits; Push updates ${props.task.branchName}, not ${pr.headRefName}.`
+        : "The PR is not at this worktree's latest commit. Push the branch first.";
     }
     return undefined;
   };
@@ -278,6 +344,10 @@ export function createFinishPr(props: FinishPrProps) {
     number,
     mode,
     localReason,
+    otherBranch,
+    localBlocker,
+    prSearch,
+    searchPrs,
     headDiffers,
     blocker,
     mergeLocally,

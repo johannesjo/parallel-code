@@ -1,5 +1,6 @@
 package com.parallelcode.phone
 
+import android.content.ActivityNotFoundException
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,7 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,8 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,7 +59,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -64,7 +66,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.core.tween
@@ -77,10 +82,16 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.FastOutSlowInEasing
 import kotlinx.coroutines.launch
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.rememberMarkdownState
 import org.json.JSONObject
 
 /** Tool output past this is cut on the phone; the desktop shows all of it. */
 private const val MAX_TOOL_OUTPUT = 4000
+
+/** Enough of a proposed change to judge it at a glance, as on the desktop; the rest is one tap away. */
+private const val DIFF_PREVIEW_LINES = 40
 
 /** A task whose agent runs in the desktop's built-in chat, as in the phone web UI's ChatDetail. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -89,7 +100,7 @@ fun ChatScreen(
     agent: RemoteAgent?,
     agentId: String,
     state: ConnectionState,
-    client: RemoteClient,
+    client: PhoneClient,
     quickReplies: List<String>,
     sendQuickReplies: Boolean = false,
     promptHistory: PromptHistoryStore? = null,
@@ -159,16 +170,13 @@ fun ChatScreen(
                         }
                     },
                     actions = {
-                        if (agent != null && state.canControl && agent.ci == "failure") {
-                            // Red like the desktop's Fix CI button: a failed check is urgent.
-                            TextButton(onClick = { fixingCiTask = agent.taskId }) {
-                                Text("Fix CI", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
                         if (agent != null && state.canControl) {
-                            TextButton(onClick = { closing = true }) {
-                                Text("Close", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
-                            }
+                            TaskActionsMenu(
+                                onFixCi = if (agent.ci == "failure") ({ fixingCiTask = agent.taskId }) else null,
+                                onMerge = null,
+                                onContinueInCloud = null,
+                                onClose = { closing = true },
+                            )
                         }
                     },
                 )
@@ -248,7 +256,7 @@ private fun Banner(text: String, error: Boolean = false) {
 }
 
 @Composable
-private fun ChatTranscript(
+internal fun ChatTranscript(
     agentId: String,
     chat: ChatState,
     agentName: String,
@@ -293,9 +301,8 @@ private fun ChatTranscript(
                 when (item.kind) {
                     "user" -> UserMessage(item.text)
                     "tool" -> ToolItem(item)
-                    else -> SelectionContainer {
-                        Text(item.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                    }
+                    "thinking" -> ThinkingItem(item)
+                    else -> AssistantMessage(item.text)
                 }
             }
         }
@@ -370,6 +377,51 @@ private fun TypingIndicator(modifier: Modifier) {
 }
 
 @Composable
+private fun AssistantMessage(text: String) {
+    val uriHandler = LocalUriHandler.current
+    val messageLinks = remember(uriHandler) {
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                // Desktop file references and arbitrary app schemes cannot open on the phone.
+                if (!uri.startsWith("https://", ignoreCase = true) &&
+                    !uri.startsWith("http://", ignoreCase = true) &&
+                    !uri.startsWith("mailto:", ignoreCase = true)) return
+                try {
+                    uriHandler.openUri(uri)
+                } catch (_: IllegalArgumentException) {
+                    // Malformed links or a missing URL handler must not close the conversation.
+                } catch (_: ActivityNotFoundException) {
+                    // No installed app can handle this link.
+                }
+            }
+        }
+    }
+    CompositionLocalProvider(LocalUriHandler provides messageLinks) {
+        SelectionContainer {
+            Markdown(
+                // Keep the previous rendering visible while a streamed update parses.
+                markdownState = rememberMarkdownState(text, retainState = true),
+                modifier = Modifier.fillMaxWidth(),
+                typography = markdownTypography(
+                    h1 = MaterialTheme.typography.headlineSmall,
+                    h2 = MaterialTheme.typography.titleLarge,
+                    h3 = MaterialTheme.typography.titleMedium,
+                    h4 = MaterialTheme.typography.titleSmall,
+                    h5 = MaterialTheme.typography.titleSmall,
+                    h6 = MaterialTheme.typography.titleSmall,
+                    text = MaterialTheme.typography.bodyMedium,
+                    paragraph = MaterialTheme.typography.bodyMedium,
+                    ordered = MaterialTheme.typography.bodyMedium,
+                    bullet = MaterialTheme.typography.bodyMedium,
+                    list = MaterialTheme.typography.bodyMedium,
+                ),
+                error = { Text(text, style = MaterialTheme.typography.bodyMedium) },
+            )
+        }
+    }
+}
+
+@Composable
 private fun UserMessage(text: String) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         SelectionContainer {
@@ -408,7 +460,7 @@ private fun ToolItem(item: ChatItem) {
             Text(mark, color = color, fontWeight = FontWeight.Bold)
             Text(
                 activity?.command ?: activity?.label ?: "Tool",
-                fontFamily = if (activity?.command != null) FontFamily.Monospace else null,
+                fontFamily = if (activity?.command != null) AppFonts.mono else null,
                 style = MaterialTheme.typography.bodySmall,
                 color = AppTheme.extra.textMuted,
                 maxLines = if (open) Int.MAX_VALUE else 1,
@@ -421,7 +473,7 @@ private fun ToolItem(item: ChatItem) {
                 Modifier
                     .padding(top = 6.dp)
                     .horizontalScroll(rememberScrollState()),
-                fontFamily = FontFamily.Monospace,
+                fontFamily = AppFonts.mono,
                 fontSize = 11.sp,
                 lineHeight = 14.sp,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -429,6 +481,72 @@ private fun ToolItem(item: ChatItem) {
             )
         }
     }
+}
+
+/** What the agent shared of its reasoning, folded to its first line until tapped, as on the desktop. */
+@Composable
+private fun ThinkingItem(item: ChatItem) {
+    var open by rememberSaveable(item.id) { mutableStateOf(false) }
+    Text(
+        if (open) item.text else "Thinking · ${item.text.trim().lineSequence().first().replace("**", "")}",
+        Modifier
+            .fillMaxWidth()
+            .clickable { open = !open }
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = AppTheme.extra.textMuted,
+        maxLines = if (open) Int.MAX_VALUE else 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** The desktop's DiffView for a proposed edit: the file, its line counts, and its lines tinted by kind. */
+@Composable
+private fun RequestDiff(diff: ChatDiff) {
+    var expanded by remember(diff) { mutableStateOf(false) }
+    val lines = remember(diff.diff) { diff.diff.lines() }
+    val small = MaterialTheme.typography.bodySmall
+    Column(Modifier.fillMaxWidth().border(BorderStroke(1.dp, AppTheme.extra.borderSubtle), MaterialTheme.shapes.small)) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(diff.path, Modifier.weight(1f, fill = false), fontFamily = AppFonts.mono, style = small, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("+${diff.added}", color = AppTheme.extra.success, style = small)
+            Text("−${diff.removed}", color = MaterialTheme.colorScheme.error, style = small)
+        }
+        // Long lines scroll sideways, and every line's tint still spans the whole card.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Column(Modifier.horizontalScroll(rememberScrollState()).widthIn(min = maxWidth).width(IntrinsicSize.Max)) {
+                (if (expanded) lines else lines.take(DIFF_PREVIEW_LINES)).forEach { DiffLine(it) }
+            }
+        }
+        if (lines.size > DIFF_PREVIEW_LINES) {
+            Text(
+                if (expanded) "Show less" else "Show all ${lines.size} lines",
+                Modifier.clickable { expanded = !expanded }.padding(8.dp),
+                color = MaterialTheme.colorScheme.primary,
+                style = small,
+            )
+        }
+    }
+}
+
+/** One unified-diff line; the +/- prefix stays so the kind does not rest on colour alone. */
+@Composable
+private fun DiffLine(line: String) {
+    val hunk = line.startsWith("@@")
+    val tint = when {
+        line.startsWith("+") -> AppTheme.extra.diffAddBg
+        line.startsWith("-") -> AppTheme.extra.diffRemoveBg
+        else -> Color.Transparent
+    }
+    Text(
+        if (hunk) "⋯" else line,
+        Modifier.fillMaxWidth().background(tint).padding(horizontal = 8.dp),
+        fontFamily = AppFonts.mono,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        color = if (hunk) AppTheme.extra.textMuted else MaterialTheme.colorScheme.onSurface,
+        softWrap = false,
+    )
 }
 
 /** The desktop's RequestCard: an approval to allow or decline, or questions to answer. */
@@ -486,6 +604,7 @@ private fun RequestCard(
         )
         if (!isQuestion) {
             Text(request.text, style = MaterialTheme.typography.bodyMedium)
+            request.diffs.forEach { RequestDiff(it) }
             request.details?.let { details ->
                 Text(
                     if (showDetails) "Hide details" else "Details",
@@ -494,7 +613,7 @@ private fun RequestCard(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (showDetails) {
-                    Text(details, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 14.sp)
+                    Text(details, fontFamily = AppFonts.mono, fontSize = 11.sp, lineHeight = 14.sp)
                 }
             }
         }
@@ -598,50 +717,43 @@ private fun ChatComposer(
         Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         QuickReplies(quickReplies, enabled = enabled && !busy) {
             if (sendQuickReplies) run({ send(it) }, clearDraft = false)
             else draft = appendToDraft(draft, it)
         }
-        OutlinedTextField(
-            value = draft,
-            onValueChange = { draft = it },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Message the agent") },
-            minLines = 2,
-            maxLines = 6,
-            enabled = enabled,
-        )
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End,
-        ) {
-            VoiceInputButton(enabled = enabled && !busy) { draft = appendToDraft(draft, it) }
-            if (promptHistory != null) {
-                OutlinedButton(
-                    onClick = { showHistory = true },
-                    enabled = enabled && !busy && promptHistory.history(draftKey).isNotEmpty(),
-                    shape = MaterialTheme.shapes.large,
-                ) {
-                    Icon(Icons.Filled.History, contentDescription = "Recent messages")
-                }
-            }
-            if (working && draft.isBlank()) {
-                OutlinedButton(onClick = { run(stop, clearDraft = false) }, enabled = enabled && !busy) {
-                    Icon(Icons.Filled.Stop, contentDescription = "Stop")
-                }
-            } else {
-                Button(
-                    onClick = {
-                        val text = draft.trim()
-                        run({ send(text); promptHistory?.record(draftKey, text) }, clearDraft = true)
-                    },
-                    enabled = enabled && !busy && draft.isNotBlank(),
-                ) { Text("Send") }
-            }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Message the agent") },
+                trailingIcon = {
+                    Row {
+                        if (promptHistory != null) {
+                            PromptHistoryButton(
+                                enabled = enabled && !busy && promptHistory.history(draftKey).isNotEmpty(),
+                            ) { showHistory = true }
+                        }
+                        VoiceInputButton(enabled = enabled && !busy) { draft = appendToDraft(draft, it) }
+                    }
+                },
+                maxLines = 6,
+                enabled = enabled,
+            )
+            ComposerSendButton(
+                stop = working && draft.isBlank(),
+                enabled = enabled && !busy && (draft.isNotBlank() || working),
+                onStop = { run(stop, clearDraft = false) },
+                onSend = {
+                    val text = draft.trim()
+                    run({ send(text); promptHistory?.record(draftKey, text) }, clearDraft = true)
+                },
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
         }
         if (showHistory) {
             val history = remember(showHistory) { promptHistory?.history(draftKey).orEmpty() }

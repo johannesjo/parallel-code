@@ -1,8 +1,16 @@
-import { Show, createEffect, createUniqueId, onCleanup, type JSX } from 'solid-js';
+import {
+  Show,
+  createEffect,
+  createMemo,
+  createUniqueId,
+  onCleanup,
+  useContext,
+  type JSX,
+} from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { createFocusRestore } from '../lib/focus-restore';
 import { createFocusTrap } from '../lib/focus-trap';
-import { isTopmost, popDialog, pushDialog } from '../lib/dialog-stack';
+import { DialogsHiddenContext, isTopmost, popDialog, pushDialog } from '../lib/dialog-stack';
 import { theme } from '../lib/theme';
 
 interface DialogProps {
@@ -15,21 +23,36 @@ interface DialogProps {
   overlayStyle?: JSX.CSSProperties;
   /** Element id whose text labels this dialog (sets aria-labelledby). */
   labelledBy?: string;
+  /** Accessible name for dialogs without a visible title. */
+  ariaLabel?: string;
   /** Element id (or space-separated list) describing this dialog (aria-describedby). */
   describedBy?: string;
+  /** False for dialogs holding work a stray click must not throw away; Escape and Cancel still close. */
+  closeOnBackdrop?: boolean;
   children: JSX.Element;
 }
 
 export function Dialog(props: DialogProps) {
   let panelRef: HTMLDivElement | undefined;
   const dialogId = createUniqueId();
+  const hidden = useContext(DialogsHiddenContext);
+  const shown = () => props.open && !hidden();
 
-  createFocusRestore(() => props.open);
+  // Armed by a dialog opened in view, so focus saved and restored is this
+  // task's. Hiding must not send focus back into the task being left; a dialog
+  // closed in the background restores focus once its task returns. One opened
+  // in the background skips it: on return, focus is still the other task's.
+  const restore = createMemo<'off' | 'armed' | 'skip'>((was) => {
+    if (!props.open) return was === 'armed' && hidden() ? 'armed' : 'off';
+    if (was !== 'off') return was;
+    return hidden() ? 'skip' : 'armed';
+  }, 'off');
+  createFocusRestore(() => restore() === 'armed');
   // Only the topmost dialog traps Tab. Two live traps fight over every press:
   // the lower one moves focus into its own panel, then the upper one sees focus
   // outside itself and resets to its first control, so Tab never advances.
   createFocusTrap(
-    () => props.open && isTopmost(dialogId),
+    () => shown() && isTopmost(dialogId),
     () => panelRef,
   );
 
@@ -37,16 +60,38 @@ export function Dialog(props: DialogProps) {
   // topmost panel claims aria-modal.
   createEffect(() => {
     if (!props.open) return;
-    pushDialog(dialogId);
+    pushDialog(dialogId, hidden);
     onCleanup(() => popDialog(dialogId));
+  });
+
+  // Hiding drops focus, so the field last focused gets it back on return.
+  let lastFocused: HTMLElement | undefined;
+
+  // Opened from a shortcut, focus would stay in the terminal behind the
+  // overlay and keystrokes would reach the agent. A frame later, so a child
+  // that focuses its own field on mount keeps it.
+  createEffect(() => {
+    if (!shown()) return;
+    const frame = requestAnimationFrame(() => {
+      if (!panelRef || panelRef.contains(document.activeElement)) return;
+      const target =
+        lastFocused?.isConnected && panelRef.contains(lastFocused) ? lastFocused : panelRef;
+      target.focus();
+    });
+    onCleanup(() => cancelAnimationFrame(frame));
   });
 
   // Escape closes only the topmost dialog.
   createEffect(() => {
-    if (!props.open) return;
+    if (!shown()) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      // An Escape during IME composition cancels the conversion, not the dialog.
+      if (e.key !== 'Escape' || e.isComposing) return;
       if (!isTopmost(dialogId)) return;
+      // Solid delegates its handlers to document too, where stopPropagation
+      // cannot reach this listener: an Escape a control inside already took
+      // (e.g. cancelling a rename) is marked handled instead.
+      if (e.defaultPrevented) return;
       e.stopPropagation();
       props.onClose();
     };
@@ -87,6 +132,8 @@ export function Dialog(props: DialogProps) {
     onCleanup(() => el.removeEventListener('keydown', handler));
   });
 
+  let pressedBackdrop = false;
+
   return (
     <Portal>
       <Show when={props.open}>
@@ -95,23 +142,37 @@ export function Dialog(props: DialogProps) {
           style={{
             position: 'fixed',
             inset: '0',
-            display: 'flex',
+            display: hidden() ? 'none' : 'flex',
             'align-items': 'center',
             'justify-content': 'center',
             background: 'rgba(0,0,0,0.55)',
-            'z-index': String(props.zIndex ?? 1000),
+            'z-index': props.zIndex === undefined ? 'var(--z-modal)' : String(props.zIndex),
             ...props.overlayStyle,
           }}
+          // Shortcuts treat any visible .dialog-overlay as modal (see shortcuts.ts).
+          hidden={hidden()}
+          // A drag between the panel and the backdrop, either way, clicks the
+          // backdrop too (their common ancestor); only a press that began and
+          // ended there closes.
+          onMouseDown={(e) => (pressedBackdrop = e.target === e.currentTarget)}
+          onMouseUp={(e) => {
+            if (e.target !== e.currentTarget) pressedBackdrop = false;
+          }}
           onClick={(e) => {
-            if (e.target === e.currentTarget) props.onClose();
+            const closes =
+              e.target === e.currentTarget && pressedBackdrop && props.closeOnBackdrop !== false;
+            pressedBackdrop = false;
+            if (closes) props.onClose();
           }}
         >
           <div
             ref={panelRef}
             tabIndex={0}
             role="dialog"
+            data-dialog-id={dialogId}
             aria-modal={isTopmost(dialogId) ? 'true' : undefined}
             aria-labelledby={props.labelledBy}
+            aria-label={props.labelledBy ? undefined : props.ariaLabel}
             aria-describedby={props.describedBy}
             class="dialog-panel"
             style={{
@@ -131,6 +192,9 @@ export function Dialog(props: DialogProps) {
               ...props.panelStyle,
             }}
             onClick={(e) => e.stopPropagation()}
+            onFocusIn={(e) => {
+              if (e.target instanceof HTMLElement) lastFocused = e.target;
+            }}
           >
             {props.children}
           </div>

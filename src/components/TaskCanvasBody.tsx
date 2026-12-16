@@ -15,6 +15,8 @@ export interface TaskCanvasBodyProps {
   onDirty: (dirty: boolean) => void;
   onSave: (write: CanvasWrite) => Promise<boolean>;
   editorRef: (api: CanvasEditorApi) => void;
+  /** See TaskCanvasEditor. */
+  saveOnClose?: () => boolean;
   /** False while the agent cannot take a prompt (asking a question, gone). */
   canSend: boolean;
   onSend: (instruction: string, selection: CanvasSelection) => Promise<boolean>;
@@ -67,6 +69,7 @@ export function TaskCanvasBody(props: TaskCanvasBodyProps) {
           onSave={props.onSave}
           onSelect={setSelection}
           ref={props.editorRef}
+          saveOnClose={props.saveOnClose}
         />
         <Show when={selection()}>
           {(passage) => (
@@ -79,8 +82,8 @@ export function TaskCanvasBody(props: TaskCanvasBodyProps) {
                 'flex-direction': 'column',
                 gap: '6px',
                 padding: '6px 8px 8px',
-                'border-top': `1px solid color-mix(in srgb, ${theme.accent} 40%, ${theme.border})`,
-                background: `color-mix(in srgb, ${theme.accent} 7%, ${theme.taskPanelBg})`,
+                'border-top': `1px solid ${theme.border}`,
+                background: theme.bgElevated,
               }}
             >
               <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
@@ -88,7 +91,7 @@ export function TaskCanvasBody(props: TaskCanvasBodyProps) {
                   style={{
                     ...sectionLabelStyle,
                     'font-size': sf(10),
-                    color: theme.accent,
+                    color: theme.fgMuted,
                     'flex-shrink': '0',
                   }}
                 >
@@ -125,13 +128,13 @@ export function TaskCanvasBody(props: TaskCanvasBodyProps) {
                   disabled={sending()}
                   onInput={(e) => setInstruction(e.currentTarget.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape') setSelection(null);
+                    if (e.key === 'Escape' && !e.isComposing) setSelection(null);
                   }}
                   style={{
                     flex: '1',
                     'min-width': '0',
                     background: theme.bgInput,
-                    border: `1px solid color-mix(in srgb, ${theme.accent} 45%, ${theme.border})`,
+                    border: `1px solid ${theme.border}`,
                     'border-radius': 'var(--radius-sm)',
                     padding: '5px 8px',
                     color: theme.fg,
@@ -154,9 +157,9 @@ export function TaskCanvasBody(props: TaskCanvasBodyProps) {
                     'font-size': sf(12),
                     'font-family': 'var(--font-ui)',
                     'font-weight': '500',
-                    background: `color-mix(in srgb, ${theme.accent} 22%, ${theme.bgInput})`,
+                    background: theme.bgInput,
                     color: theme.fg,
-                    border: `1px solid color-mix(in srgb, ${theme.accent} 45%, ${theme.border})`,
+                    border: `1px solid ${theme.border}`,
                     'border-radius': 'var(--radius-sm)',
                     cursor: props.canSend ? 'pointer' : 'default',
                     opacity: props.canSend ? '1' : '0.5',

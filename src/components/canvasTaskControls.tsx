@@ -122,6 +122,7 @@ export function createCanvasTaskControls(context: Accessor<Omit<CanvasTaskSource
         <button
           type="button"
           class="graph-task-badge"
+          data-keeps-task-in-background
           disabled={!task() || !!task()?.closingStatus}
           title={task()?.name ?? link()?.taskName ?? 'Creating task'}
           aria-label={`${status(nodeId)}: ${task()?.name ?? link()?.taskName ?? 'task'}`}

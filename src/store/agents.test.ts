@@ -22,6 +22,8 @@ interface TaskLike {
   mainAgentView?: 'terminal' | 'chat';
   claudeChatSessionId?: string;
   selectedAgentId?: string;
+  worktreePath?: string;
+  agentSessionIds?: Record<string, string>;
 }
 
 interface AgentLike {
@@ -46,6 +48,7 @@ interface AgentDefLike {
   resume_args: string[];
   skip_permissions_args: string[];
   description: string;
+  extra_args?: string[];
 }
 
 vi.mock('./core', async () => {
@@ -74,13 +77,25 @@ vi.mock('./taskStatus', () => ({
 }));
 
 vi.mock('./persistence', () => ({ saveState: vi.fn() }));
+vi.mock('./task-column', () => ({ widenTaskColumnForAgentPanes: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(() => Promise.resolve()) }));
 vi.mock('./usage', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./usage')>()),
   refreshUsage: mockRefreshUsage,
 }));
 
-import { closeAgentInTask, markAgentExited, restartAgent, switchAgent } from './agents';
+import { invoke } from '../lib/ipc';
+import {
+  addAgentToTask,
+  closeAgentInTask,
+  markAgentExited,
+  restartAgent,
+  resumeAgentWithFlags,
+  switchAgent,
+  updateCustomAgent,
+} from './agents';
+import { store } from './core';
+import { isAgentSuspended } from './agent-suspend';
 
 const codexDef: AgentDefLike = {
   id: 'codex',
@@ -163,6 +178,69 @@ describe('restartAgent', () => {
   });
 });
 
+describe('a suspended agent', () => {
+  // The state loadState gives an agent it restores without starting.
+  const suspended = () =>
+    exitedAgent({ exitCode: null, signal: 'suspended', lastOutput: [], generation: 0 });
+
+  it('is told apart from one that exited or failed to start', () => {
+    expect(isAgentSuspended(suspended())).toBe(true);
+    expect(isAgentSuspended(exitedAgent())).toBe(false);
+    expect(isAgentSuspended(exitedAgent({ signal: 'spawn_failed' }))).toBe(false);
+    expect(isAgentSuspended({ ...suspended(), status: 'running', signal: null })).toBe(false);
+    expect(isAgentSuspended(undefined)).toBe(false);
+  });
+
+  it('continues its conversation on Resume', () => {
+    mockAgents = { 'agent-1': suspended() };
+    restartAgent('agent-1', true);
+    expect(isAgentSuspended(mockAgents['agent-1'])).toBe(false);
+    expect(mockAgents['agent-1']).toMatchObject({ status: 'running', signal: null, resumed: true });
+    expect(mockMarkAgentSpawned).toHaveBeenCalledWith('agent-1');
+  });
+
+  it('starts over on Restart', () => {
+    mockAgents = { 'agent-1': suspended() };
+    restartAgent('agent-1', false);
+    expect(isAgentSuspended(mockAgents['agent-1'])).toBe(false);
+    expect(mockAgents['agent-1']).toMatchObject({
+      status: 'running',
+      signal: null,
+      resumed: false,
+    });
+  });
+
+  it('starts when switched to another agent', () => {
+    mockAgents = { 'agent-1': suspended() };
+    switchAgent('agent-1', { ...codexDef, id: 'claude', command: 'claude' });
+    expect(isAgentSuspended(mockAgents['agent-1'])).toBe(false);
+    expect(mockAgents['agent-1']).toMatchObject({ status: 'running', signal: null });
+  });
+});
+
+describe('resumeAgentWithFlags', () => {
+  it('resumes the pane with the flags on its own def copy', () => {
+    resumeAgentWithFlags('agent-1', ['--chrome']);
+
+    expect(mockAgents['agent-1']).toMatchObject({
+      def: { ...codexDef, extra_args: ['--chrome'] },
+      status: 'running',
+      resumed: true,
+      generation: 3,
+    });
+    expect(codexDef.extra_args).toBeUndefined();
+    expect(mockMarkAgentSpawned).toHaveBeenCalledWith('agent-1');
+  });
+
+  it('removes the flags when given none', () => {
+    resumeAgentWithFlags('agent-1', ['--chrome']);
+    resumeAgentWithFlags('agent-1', []);
+
+    expect(mockAgents['agent-1'].def).not.toHaveProperty('extra_args');
+    expect(mockAgents['agent-1'].resumed).toBe(true);
+  });
+});
+
 describe('switchAgent', () => {
   it('marks the next terminal mount as an explicit process replacement', () => {
     const claudeDef: AgentDefLike = {
@@ -235,6 +313,39 @@ describe('prompt history on a new conversation', () => {
   });
 });
 
+describe('addAgentToTask', () => {
+  const claudeDef: AgentDefLike = { ...codexDef, id: 'claude', command: 'claude', resume_args: [] };
+
+  it('pins an id-less first pane to its session before a second pane can take over', async () => {
+    mockAgents = { 'agent-1': exitedAgent({ def: claudeDef }) };
+    mockTasks = { 'task-1': { id: 'task-1', agentIds: ['agent-1'], worktreePath: '/wt' } };
+    vi.mocked(invoke).mockResolvedValueOnce([
+      { id: 'codex-thread', agent: 'codex', cwd: '/wt', updatedAt: 3 },
+      { id: 'teleported', agent: 'claude', cwd: '/wt', updatedAt: 2 },
+    ]);
+    const added = await addAgentToTask('task-1', claudeDef);
+    expect(mockTasks['task-1'].agentSessionIds?.['agent-1']).toBe('teleported');
+    // The new pane gets a fresh id of its own, not the pinned one.
+    const addedId = expectDefined(added, 'added agent id');
+    expect(mockTasks['task-1'].agentSessionIds?.[addedId]).not.toBe('teleported');
+  });
+
+  it('leaves a first pane that already has its id alone', async () => {
+    mockAgents = { 'agent-1': exitedAgent({ def: claudeDef }) };
+    mockTasks = {
+      'task-1': {
+        id: 'task-1',
+        agentIds: ['agent-1'],
+        worktreePath: '/wt',
+        agentSessionIds: { 'agent-1': 'own' },
+      },
+    };
+    await addAgentToTask('task-1', claudeDef);
+    expect(invoke).not.toHaveBeenCalled();
+    expect(mockTasks['task-1'].agentSessionIds?.['agent-1']).toBe('own');
+  });
+});
+
 describe('markAgentExited', () => {
   const exitInfo = { exit_code: 0, signal: null, last_output: ['bye'] };
 
@@ -271,5 +382,71 @@ describe('markAgentExited', () => {
 
     expect(mockAgents['agent-1'].status).toBe('exited');
     expect(mockRefreshUsage).not.toHaveBeenCalled();
+  });
+});
+
+describe('updateCustomAgent', () => {
+  const kimi: AgentDefLike = {
+    id: 'custom-kimi',
+    name: 'Kimi',
+    command: 'kimi',
+    args: [],
+    resume_args: [],
+    skip_permissions_args: [],
+    description: 'Custom agent: Kimi',
+  };
+  const edited = {
+    name: 'Kimi K2',
+    command: '/opt/bin/kimi',
+    args: ['--model', 'k2'],
+    resume_args: ['--continue'],
+    skip_permissions_args: ['--yolo'],
+  };
+
+  beforeEach(() => {
+    vi.mocked(invoke).mockResolvedValue([]);
+    Object.assign(store, { customAgents: [kimi], availableAgents: [] });
+  });
+
+  it('keeps the id and updates the saved custom agent', () => {
+    updateCustomAgent('custom-kimi', edited);
+    expect(store.customAgents).toEqual([
+      { ...edited, id: 'custom-kimi', description: 'Custom agent: Kimi K2' },
+    ]);
+  });
+
+  it("updates every pane's copy but keeps the flags a pane added itself", () => {
+    mockAgents = {
+      'agent-1': exitedAgent({ def: { ...kimi, extra_args: ['--verbose'] } }),
+      'agent-2': exitedAgent({ id: 'agent-2' }),
+    };
+    updateCustomAgent('custom-kimi', edited);
+    expect(mockAgents['agent-1'].def).toMatchObject({ ...edited, extra_args: ['--verbose'] });
+    expect(mockAgents['agent-2'].def).toBe(codexDef);
+  });
+
+  it('updates the copies collapsed tasks saved', () => {
+    mockTasks = {
+      'task-1': {
+        id: 'task-1',
+        agentIds: [],
+        savedAgentDef: kimi,
+        savedAgentDefs: [kimi, codexDef],
+      } as TaskLike,
+    };
+    updateCustomAgent('custom-kimi', edited);
+    const task = mockTasks['task-1'] as TaskLike & {
+      savedAgentDef: AgentDefLike;
+      savedAgentDefs: AgentDefLike[];
+    };
+    expect(task.savedAgentDef).toMatchObject(edited);
+    expect(task.savedAgentDefs[0]).toMatchObject(edited);
+    expect(task.savedAgentDefs[1]).toBe(codexDef);
+  });
+
+  it('ignores an id that is not a custom agent', () => {
+    updateCustomAgent('codex', edited);
+    expect(store.customAgents).toEqual([kimi]);
+    expect(mockAgents['agent-1'].def).toBe(codexDef);
   });
 });

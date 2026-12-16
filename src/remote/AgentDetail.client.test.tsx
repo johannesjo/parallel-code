@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { AgentDetail } from './AgentDetail';
-import { fetchMergeReadiness, fetchNotes, fetchTaskDiff, mergeTask, closeTask } from './api';
+import type { FinishStep } from './TaskActionsDialog';
+import {
+  fetchMergeReadiness,
+  fetchNotes,
+  fetchTaskDiff,
+  mergeTask,
+  closeTask,
+  sendProjectChatMessage,
+} from './api';
 import { agents, scrollAgent, sendInput } from './ws';
 import type { RemoteAgent } from '../../electron/remote/protocol';
 
@@ -12,8 +20,17 @@ const terminalMocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   options: { fontSize: 14 },
   scrollback: undefined as ((data: string, cols: number, rows: number) => void) | undefined,
+  terminalSize: undefined as ((cols: number, rows: number) => void) | undefined,
   bufferType: 'normal' as 'normal' | 'alternate',
   element: undefined as HTMLElement | undefined,
+  lines: [] as string[],
+  viewportY: 100,
+  baseY: 100,
+  bufferChange: undefined as (() => void) | undefined,
+  scrolled: undefined as (() => void) | undefined,
+  rendered: undefined as (() => void) | undefined,
+  // xterm draws scrolled rows on its next frame; hold the draw to see what shows meanwhile.
+  holdRender: false,
 }));
 
 vi.mock('@xterm/xterm', () => ({
@@ -27,10 +44,25 @@ vi.mock('@xterm/xterm', () => ({
         get type() {
           return terminalMocks.bufferType;
         },
-        length: 0,
-        viewportY: 0,
-        baseY: 0,
-        getLine: () => undefined,
+        get length() {
+          return terminalMocks.lines.length;
+        },
+        get viewportY() {
+          return terminalMocks.viewportY;
+        },
+        get baseY() {
+          return terminalMocks.baseY;
+        },
+        getLine: (i: number) => {
+          const text = terminalMocks.lines[i];
+          return text === undefined
+            ? undefined
+            : { isWrapped: false, translateToString: () => text };
+        },
+      },
+      onBufferChange: (listener: () => void) => {
+        terminalMocks.bufferChange = listener;
+        return { dispose() {} };
       },
     };
     get element() {
@@ -44,7 +76,12 @@ vi.mock('@xterm/xterm', () => ({
       this.cols = cols;
       this.rows = rows;
     }
-    onScroll() {
+    onScroll(listener: () => void) {
+      terminalMocks.scrolled = listener;
+      return { dispose() {} };
+    }
+    onRender(listener: () => void) {
+      terminalMocks.rendered = listener;
       return { dispose() {} };
     }
     onWriteParsed() {
@@ -57,9 +94,16 @@ vi.mock('@xterm/xterm', () => ({
     }
     scrollLines(lines: number) {
       terminalMocks.scrollLines(lines);
+      terminalMocks.viewportY = Math.max(
+        0,
+        Math.min(terminalMocks.baseY, terminalMocks.viewportY + lines),
+      );
+      terminalMocks.scrolled?.();
+      if (!terminalMocks.holdRender) terminalMocks.rendered?.();
     }
     scrollToBottom() {
       terminalMocks.scrollToBottom();
+      terminalMocks.viewportY = terminalMocks.baseY;
     }
   },
 }));
@@ -86,6 +130,10 @@ vi.mock('./ws', () => ({
     terminalMocks.scrollback = callback;
     return () => {};
   },
+  onTerminalSize: (_id: string, callback: (cols: number, rows: number) => void) => {
+    terminalMocks.terminalSize = callback;
+    return () => {};
+  },
 }));
 vi.mock('./api', () => ({
   fetchNotes: vi.fn().mockResolvedValue('Notes from desktop'),
@@ -101,6 +149,7 @@ vi.mock('./api', () => ({
   closeTask: vi.fn().mockResolvedValue(undefined),
   fetchFixCiPrompt: vi.fn().mockResolvedValue('CI failed on pull request #7.'),
   sendFixCiPrompt: vi.fn(),
+  sendProjectChatMessage: vi.fn(),
   ApiError: class extends Error {},
 }));
 
@@ -133,6 +182,10 @@ beforeEach(() => {
   terminalMocks.options.fontSize = 14;
   terminalMocks.bufferType = 'normal';
   terminalMocks.element = undefined;
+  terminalMocks.lines = [];
+  terminalMocks.viewportY = 100;
+  terminalMocks.baseY = 100;
+  terminalMocks.holdRender = false;
   localStorage.clear();
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   host = document.createElement('div');
@@ -143,7 +196,7 @@ afterEach(() => {
   host.remove();
   vi.restoreAllMocks();
 });
-function mount(agentId = 'a1', onBack: () => void = () => {}) {
+function mount(agentId = 'a1', onBack: () => void = () => {}, startOnFinish?: FinishStep) {
   dispose = render(
     () => (
       <AgentDetail
@@ -152,6 +205,7 @@ function mount(agentId = 'a1', onBack: () => void = () => {}) {
         onBack={onBack}
         onNeedsPairing={() => {}}
         onNextTask={onNextTask}
+        takeStartOnFinish={() => startOnFinish}
       />
     ),
     host,
@@ -180,6 +234,11 @@ function dialogButton(label: string) {
   ].find((b) => b.textContent === label);
   if (!button) throw new Error(`Missing dialog button: ${label}`);
   return button;
+}
+function headerFinish() {
+  return [...host.querySelectorAll<HTMLButtonElement>('.mobile-task-header button')].find(
+    (b) => b.textContent?.trim() === 'Finish',
+  );
 }
 async function openMergeDialog() {
   host.querySelector<HTMLButtonElement>('.mobile-diff-actions')?.click();
@@ -232,6 +291,12 @@ describe('phone reply composer', () => {
     await vi.waitFor(() => expect(composer().value).toBe(''));
     expect(localStorage.getItem('parallel-mobile:reply:a1')).toBeNull();
     expect(host.textContent).toContain('Accepted by terminal');
+    // The confirmation lives on the Send button rather than a line that grows the composer.
+    const labels = () => [...host.querySelectorAll('button')].map((b) => b.textContent);
+    expect(labels()).toContain('Sent');
+    type('Next');
+    expect(labels()).toContain('Send');
+    expect(host.textContent).not.toContain('Accepted by terminal');
   });
   it('sends a shell command as one request the server can keep ordered', async () => {
     vi.mocked(sendInput).mockResolvedValue(undefined);
@@ -404,6 +469,19 @@ describe('phone terminal viewport', () => {
     });
     return { scroller, content };
   }
+  function xtermScreen() {
+    const element = document.createElement('div');
+    const screen = document.createElement('div');
+    screen.className = 'xterm-screen';
+    element.append(screen);
+    terminalMocks.element = element;
+    return screen;
+  }
+  /** The drawn rows' vertical shift in pixels; negative moves them up. */
+  function shift(screen: HTMLElement) {
+    const match = /translateY\((-?[\d.e-]+)px\)/.exec(screen.style.transform);
+    return match ? Number(match[1]) : 0;
+  }
   function touch(target: HTMLElement, type: string, x: number, y: number, count = 1) {
     const event = new Event(type, { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'touches', {
@@ -438,6 +516,41 @@ describe('phone terminal viewport', () => {
     await vi.waitFor(() => expect(terminalMocks.refresh).toHaveBeenCalledWith(0, 39));
   });
 
+  it('takes the PTY size when the desktop resizes, so later lines wrap like the desktop', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(360);
+    mount();
+    terminalMocks.scrollback?.('', 120, 40);
+    await vi.waitFor(() => expect(terminalMocks.refresh).toHaveBeenCalledWith(0, 39));
+    const wideFontSize = terminalMocks.options.fontSize;
+    terminalMocks.refresh.mockClear();
+    terminalMocks.terminalSize?.(60, 30);
+    await vi.waitFor(() => expect(terminalMocks.refresh).toHaveBeenCalledWith(0, 29));
+    // Half the columns fit the same width at a larger font.
+    expect(terminalMocks.options.fontSize).toBeGreaterThan(wideFontSize);
+  });
+
+  it('fits a tall grid to the pane height so vertical swipes go straight to history', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(360);
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+    // Real xterm rows are taller than fontSize * lineHeight and snap to whole pixels.
+    const element = document.createElement('div');
+    const screen = document.createElement('div');
+    screen.className = 'xterm-screen';
+    element.append(screen);
+    Object.defineProperties(screen, {
+      offsetWidth: { get: () => Math.ceil(120 * terminalMocks.options.fontSize * 0.6) },
+      offsetHeight: { get: () => 40 * Math.ceil(terminalMocks.options.fontSize * 1.4) },
+    });
+    terminalMocks.element = element;
+    mount();
+    const { content } = viewport();
+    terminalMocks.scrollback?.('', 120, 40);
+    await vi.waitFor(() => expect(terminalMocks.refresh).toHaveBeenCalledWith(0, 39));
+    expect(parseFloat(content.style.height)).toBeLessThanOrEqual(600);
+    // Still fills the pane: within one pixel per row of the limit.
+    expect(parseFloat(content.style.height)).toBeGreaterThan(600 - 40);
+  });
+
   it('keeps a wide grid readable and overflowing so a full-screen agent UI can be panned', async () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(360);
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
@@ -450,6 +563,25 @@ describe('phone terminal viewport', () => {
     expect(parseFloat(content.style.width)).toBeGreaterThan(360);
   });
 
+  it('shows terminal output as selectable text until Select is turned off', () => {
+    terminalMocks.lines = ['$ npm test', 'All 12 tests passed'];
+    mount();
+    const select = host.querySelector<HTMLButtonElement>('[aria-label="Select terminal text"]');
+    if (!select) throw new Error('Missing Select button');
+    expect(select.getAttribute('aria-pressed')).toBe('false');
+    select.click();
+    expect(select.getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelector('.mobile-terminal-text')?.textContent).toBe(
+      '$ npm test\nAll 12 tests passed',
+    );
+    expect(host.querySelector('.mobile-terminal-scroll')?.classList).toContain(
+      'mobile-terminal-hidden',
+    );
+    select.click();
+    expect(host.querySelector('.mobile-terminal-text')).toBeNull();
+    expect(host.querySelector('.mobile-terminal-hidden')).toBeNull();
+  });
+
   it('opens Terminal with immediately usable keys even with the old Read preference', async () => {
     localStorage.setItem('parallel-mobile:output-view', 'output');
     vi.mocked(sendInput).mockResolvedValue(undefined);
@@ -460,17 +592,28 @@ describe('phone terminal viewport', () => {
       'Terminal',
       'Notes',
       'Diff',
+      'Images',
     ]);
     expect(host.querySelector('.mobile-tabs [aria-label="Smaller terminal text"]')).not.toBeNull();
     expect(host.querySelector('.mobile-tabs [aria-label="Larger terminal text"]')).not.toBeNull();
     expect(
       [...host.querySelectorAll('.mobile-keys button')].map((button) => button.textContent),
-    ).toEqual(['Enter', '/', 'Tab', '↑', '↓', 'Esc', 'Ctrl+C']);
+    ).toEqual(['Enter', '/', 'Tab', '⇧Tab', '↑', '↓', 'Esc', 'Ctrl+C', '←', '→']);
     click('Enter');
     expect(sendInput).toHaveBeenCalledWith('a1', '\r');
     await vi.waitFor(() => expect(composer().disabled).toBe(false));
     click('/');
     expect(sendInput).toHaveBeenCalledWith('a1', '/');
+    await vi.waitFor(() => expect(composer().disabled).toBe(false));
+    // Agents such as Claude Code switch modes on Shift+Tab, which xterm sends as CSI Z.
+    click('⇧Tab');
+    expect(sendInput).toHaveBeenCalledWith('a1', '\x1b[Z');
+    await vi.waitFor(() => expect(composer().disabled).toBe(false));
+    host.querySelector<HTMLButtonElement>('.mobile-keys [aria-label="Arrow left"]')?.click();
+    expect(sendInput).toHaveBeenCalledWith('a1', '\x1b[D');
+    await vi.waitFor(() => expect(composer().disabled).toBe(false));
+    host.querySelector<HTMLButtonElement>('.mobile-keys [aria-label="Arrow right"]')?.click();
+    expect(sendInput).toHaveBeenCalledWith('a1', '\x1b[C');
     await vi.waitFor(() => expect(composer().disabled).toBe(false));
     click('Notes');
     expect(host.querySelector('[aria-label="Smaller terminal text"]')).toBeNull();
@@ -595,11 +738,9 @@ describe('phone terminal viewport', () => {
     mount('a1', back);
     await openTab('Diff');
     await openMergeDialog();
-    // First tap opens the confirm step; the option checkboxes live there.
-    dialogButton('Merge').click();
-    await vi.waitFor(() =>
-      expect(host.querySelectorAll('.mobile-dialog-option input').length).toBe(2),
-    );
+    // The options sit beside Merge, so one tap merges with them.
+    await vi.waitFor(() => expect(dialogButton('Merge').disabled).toBe(false));
+    expect(mergeTask).not.toHaveBeenCalled();
     for (const box of host.querySelectorAll<HTMLInputElement>('.mobile-dialog-option input')) {
       box.checked = true;
       box.dispatchEvent(new Event('change', { bubbles: true }));
@@ -617,7 +758,7 @@ describe('phone terminal viewport', () => {
     mount();
     await openTab('Diff');
     await openMergeDialog();
-    dialogButton('Merge').click();
+    await vi.waitFor(() => expect(dialogButton('Merge').disabled).toBe(false));
     dialogButton('Merge').click();
     await vi.waitFor(() => expect(host.textContent).toContain('Only worktree tasks can be merged'));
     expect(host.querySelector('.mobile-dialog')).not.toBeNull();
@@ -627,7 +768,7 @@ describe('phone terminal viewport', () => {
     mount();
     await openTab('Diff');
     await openMergeDialog();
-    dialogButton('Close').click();
+    dialogButton('Close task…').click();
     await vi.waitFor(() => expect(host.textContent).toContain('Close task'));
     // The first Close only opens the confirmation; nothing is destroyed yet.
     expect(closeTask).not.toHaveBeenCalled();
@@ -642,7 +783,7 @@ describe('phone terminal viewport', () => {
     mount();
     await openTab('Diff');
     await openMergeDialog();
-    dialogButton('Close').click();
+    dialogButton('Close task…').click();
     await vi.waitFor(() => expect(host.textContent).toContain('Close task'));
     dialogButton('Close task').click();
     // The desktop refused; each reason is listed above the force option.
@@ -666,7 +807,7 @@ describe('phone terminal viewport', () => {
     mount();
     await openTab('Diff');
     await openMergeDialog();
-    dialogButton('Close').click();
+    dialogButton('Close task…').click();
     await vi.waitFor(() => expect(host.textContent).toContain(copy));
     expect(host.textContent).not.toContain('stays on the branch');
   });
@@ -678,7 +819,7 @@ describe('phone terminal viewport', () => {
     mount();
     await openTab('Diff');
     await openMergeDialog();
-    dialogButton('Close').click();
+    dialogButton('Close task…').click();
     await vi.waitFor(() => expect(host.textContent).toContain('Close task'));
     dialogButton('Close task').click();
     await vi.waitFor(() => expect(host.textContent).toContain('uncommitted changes'));
@@ -692,6 +833,32 @@ describe('phone terminal viewport', () => {
     await vi.waitFor(() => expect(closeTask).toHaveBeenLastCalledWith('t1', true));
   });
 
+  it('opens Finish from the task header on any tab', async () => {
+    mount();
+    expect(host.querySelector('.mobile-dialog')).toBeNull();
+    headerFinish()?.click();
+    await vi.waitFor(() =>
+      expect(host.querySelector('.mobile-dialog')?.getAttribute('aria-label')).toBe('Finish task'),
+    );
+  });
+
+  it('starts on Finish when a board card asked for it', async () => {
+    mount('a1', () => {}, 'finish');
+    await vi.waitFor(() => expect(host.textContent).toContain('Finish First task'));
+  });
+
+  it("starts on the close confirmation for a Done card's Close, but only once", async () => {
+    mount('a1', () => {}, 'close');
+    await vi.waitFor(() => expect(host.textContent).toContain('Close First task?'));
+    dialogButton('Cancel').click();
+    await vi.waitFor(() => expect(host.textContent).toContain('Finish First task'));
+    dialogButton('Cancel').click();
+    await vi.waitFor(() => expect(host.querySelector('.mobile-dialog')).toBeNull());
+    headerFinish()?.click();
+    await vi.waitFor(() => expect(host.textContent).toContain('Finish First task'));
+    expect(closeTask).not.toHaveBeenCalled();
+  });
+
   it('hides merge and close for a view-only device', async () => {
     wsMocks.canControl = false;
     mount();
@@ -702,10 +869,10 @@ describe('phone terminal viewport', () => {
       (b) => b.textContent,
     );
     expect(labels).not.toContain('Merge');
-    expect(labels).not.toContain('Close');
+    expect(labels).not.toContain('Close task…');
   });
 
-  it('pans the desktop grid before scrolling history and shields gestures from xterm', () => {
+  it('scrolls the desktop grid before history and shields gestures from xterm', () => {
     localStorage.setItem('parallel-mobile:output-view', 'terminal');
     mount();
     const { scroller, content } = viewport();
@@ -713,18 +880,237 @@ describe('phone terminal viewport', () => {
     document.addEventListener('touchmove', xtermGesture);
     try {
       touch(content, 'touchstart', 100, 100);
-      const move = touch(content, 'touchmove', 50, 50);
-      expect(scroller.scrollLeft).toBe(50);
+      const move = touch(content, 'touchmove', 90, 50);
       expect(scroller.scrollTop).toBe(50);
       expect(terminalMocks.scrollLines).not.toHaveBeenCalled();
       expect(move.defaultPrevented).toBe(true);
       expect(xtermGesture).not.toHaveBeenCalled();
+      touch(content, 'touchend', 0, 0, 0);
       scroller.scrollTop = 900;
-      touch(content, 'touchmove', 50, 0);
-      expect(terminalMocks.scrollLines).toHaveBeenCalledWith(2);
+      terminalMocks.viewportY = 50;
+      touch(content, 'touchstart', 100, 100);
+      touch(content, 'touchmove', 90, 50);
+      // 50px of 16.8px rows: the third row is sliding in at the bottom.
+      expect(terminalMocks.scrollLines).toHaveBeenCalledWith(3);
       expect(touch(content, 'touchmove', 50, 0, 2).defaultPrevented).toBe(false);
     } finally {
       document.removeEventListener('touchmove', xtermGesture);
+    }
+  });
+
+  it('carries a swipe that reaches the grid edge on into history, as one scroller', () => {
+    mount();
+    const { scroller } = viewport();
+    const screen = xtermScreen();
+    scroller.scrollTop = 40;
+    touch(scroller, 'touchstart', 100, 100);
+    touch(scroller, 'touchmove', 100, 300);
+    expect(scroller.scrollTop).toBe(0);
+    // The 160px the grid had no room for: 9 rows and 8.8px of the tenth, drawn from its top.
+    expect(terminalMocks.scrollLines).toHaveBeenCalledWith(-10);
+    expect(shift(screen)).toBeCloseTo(-8);
+  });
+
+  it('moves history with the finger by the pixel, not a row at a time', () => {
+    mount();
+    const { scroller } = viewport(300);
+    const screen = xtermScreen();
+    touch(scroller, 'touchstart', 100, 100);
+    // 10px down reveals 10px of the row above; xterm draws from that row.
+    touch(scroller, 'touchmove', 100, 110);
+    expect(terminalMocks.scrollLines).toHaveBeenCalledWith(-1);
+    expect(shift(screen)).toBeCloseTo(-6.8);
+    touch(scroller, 'touchmove', 100, 115);
+    expect(terminalMocks.scrollLines).toHaveBeenCalledTimes(1);
+    expect(shift(screen)).toBeCloseTo(-1.8);
+    // Turning back draws from the row below, so the rows coming in at the bottom slide in whole.
+    touch(scroller, 'touchmove', 100, 105);
+    expect(terminalMocks.scrollLines).toHaveBeenLastCalledWith(1);
+    expect(shift(screen)).toBeCloseTo(5);
+    touch(scroller, 'touchmove', 100, 100);
+    expect(shift(screen)).toBe(0);
+  });
+
+  it('shifts the rows only once xterm has drawn the rows a swipe moved to', () => {
+    mount();
+    const { scroller } = viewport(300);
+    const screen = xtermScreen();
+    terminalMocks.holdRender = true;
+    touch(scroller, 'touchstart', 100, 100);
+    touch(scroller, 'touchmove', 100, 110);
+    expect(terminalMocks.scrollLines).toHaveBeenCalledWith(-1);
+    // The old rows are still on screen: shifting them now would show them a row off.
+    expect(shift(screen)).toBe(0);
+    touch(scroller, 'touchmove', 100, 112);
+    expect(shift(screen)).toBe(0);
+    terminalMocks.rendered?.();
+    expect(shift(screen)).toBeCloseTo(-4.8);
+    // Within the drawn row, the shift follows at once.
+    touch(scroller, 'touchmove', 100, 114);
+    expect(shift(screen)).toBeCloseTo(-2.8);
+  });
+
+  it('shows the latest row whole once output arrives after a swipe stopped just short of it', () => {
+    mount();
+    const { scroller } = viewport(300);
+    const screen = xtermScreen();
+    terminalMocks.viewportY = 98;
+    touch(scroller, 'touchstart', 100, 100);
+    touch(scroller, 'touchmove', 100, 70);
+    touch(scroller, 'touchend', 0, 0, 0);
+    expect(terminalMocks.viewportY).toBe(100);
+    expect(shift(screen)).toBeCloseTo(3.6);
+    // The agent prints a line; xterm follows it down a row.
+    terminalMocks.baseY = 101;
+    terminalMocks.viewportY = 101;
+    terminalMocks.scrolled?.();
+    terminalMocks.rendered?.();
+    expect(shift(screen)).toBe(0);
+  });
+
+  it('keeps the drawn rows in place while the grid takes the whole move', () => {
+    mount();
+    const { scroller } = viewport();
+    const screen = xtermScreen();
+    scroller.scrollTop = 900;
+    terminalMocks.viewportY = 50;
+    touch(scroller, 'touchstart', 100, 100);
+    touch(scroller, 'touchmove', 100, 90);
+    expect(shift(screen)).toBeCloseTo(6.8);
+    // Back down: the grid has room above, so history gets nothing to move.
+    touch(scroller, 'touchmove', 100, 95);
+    expect(scroller.scrollTop).toBe(895);
+    expect(shift(screen)).toBeCloseTo(6.8);
+  });
+
+  it('drops a part-row shift when the view jumps or the screen is replaced', async () => {
+    vi.mocked(sendInput).mockResolvedValue(undefined);
+    localStorage.setItem('parallel-mobile:output-view', 'terminal');
+    mount();
+    const { scroller } = viewport(300);
+    const screen = xtermScreen();
+    // Let the open-at-latest fit settle, so only the jumps under test clear the shift.
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const scrollMidRow = () => {
+      touch(scroller, 'touchstart', 100, 100);
+      touch(scroller, 'touchmove', 100, 110);
+      touch(scroller, 'touchend', 0, 0, 0);
+      expect(shift(screen)).not.toBe(0);
+    };
+    scrollMidRow();
+    // A full-screen agent draws its own screen, which must not inherit the shift.
+    terminalMocks.bufferChange?.();
+    expect(shift(screen)).toBe(0);
+    scrollMidRow();
+    terminalMocks.scrollback?.('', 80, 24);
+    expect(shift(screen)).toBe(0);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    scrollMidRow();
+    // The desktop resized: rows refit to a new height, so the old shift no longer fits them.
+    terminalMocks.terminalSize?.(100, 30);
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    expect(shift(screen)).toBe(0);
+    scrollMidRow();
+    type('Looks good');
+    click('Send');
+    await vi.waitFor(() => expect(terminalMocks.scrollToBottom).toHaveBeenCalled());
+    expect(shift(screen)).toBe(0);
+  });
+
+  it('coasts a flick from the grid edge on into history', () => {
+    vi.useFakeTimers();
+    try {
+      mount();
+      const { scroller } = viewport();
+      // Let the open-at-latest fit settle before placing the grid near its top.
+      vi.advanceTimersByTime(16);
+      scroller.scrollTop = 85;
+      touch(scroller, 'touchstart', 100, 100);
+      vi.advanceTimersByTime(16);
+      touch(scroller, 'touchmove', 100, 140);
+      vi.advanceTimersByTime(16);
+      touch(scroller, 'touchmove', 100, 180);
+      touch(scroller, 'touchend', 0, 0, 0);
+      vi.advanceTimersByTime(1000);
+      expect(scroller.scrollTop).toBe(0);
+      expect(terminalMocks.scrollLines).toHaveBeenCalled();
+      expect(terminalMocks.scrollLines.mock.calls.every(([lines]) => lines < 0)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps each swipe on one axis so scrolling history never pans sideways', () => {
+    mount();
+    const { scroller } = viewport(300);
+    touch(scroller, 'touchstart', 100, 100);
+    touch(scroller, 'touchmove', 90, 160);
+    touch(scroller, 'touchmove', 60, 170);
+    expect(scroller.scrollLeft).toBe(0);
+    expect(terminalMocks.scrollLines).toHaveBeenCalled();
+    terminalMocks.scrollLines.mockClear();
+    touch(scroller, 'touchend', 0, 0, 0);
+    touch(scroller, 'touchstart', 100, 100);
+    touch(scroller, 'touchmove', 40, 90);
+    touch(scroller, 'touchmove', 20, 140);
+    expect(scroller.scrollLeft).toBe(80);
+    expect(terminalMocks.scrollLines).not.toHaveBeenCalled();
+  });
+
+  it('waits for a clear direction before locking a swipe to an axis', () => {
+    mount();
+    const { scroller } = viewport(300);
+    touch(scroller, 'touchstart', 100, 100);
+    // Touch-down jitter leans sideways; the swipe itself is vertical.
+    touch(scroller, 'touchmove', 97, 101);
+    touch(scroller, 'touchmove', 95, 160);
+    expect(scroller.scrollLeft).toBe(0);
+    expect(terminalMocks.scrollLines).toHaveBeenCalled();
+  });
+
+  it('coasts after a flick, like native scrolling, until the next touch', () => {
+    vi.useFakeTimers();
+    try {
+      mount();
+      const { scroller } = viewport(300);
+      // Let the open-at-latest fit settle before scrolling the reader back.
+      vi.advanceTimersByTime(16);
+      terminalMocks.viewportY = 50;
+      touch(scroller, 'touchstart', 100, 300);
+      vi.advanceTimersByTime(16);
+      touch(scroller, 'touchmove', 100, 240);
+      vi.advanceTimersByTime(16);
+      touch(scroller, 'touchmove', 100, 180);
+      touch(scroller, 'touchend', 0, 0, 0);
+      terminalMocks.scrollLines.mockClear();
+      vi.advanceTimersByTime(100);
+      // The finger moved up, so history keeps moving toward the latest lines.
+      expect(terminalMocks.scrollLines).toHaveBeenCalled();
+      expect(terminalMocks.scrollLines.mock.calls.every(([lines]) => lines > 0)).toBe(true);
+      touch(scroller, 'touchstart', 100, 100);
+      terminalMocks.scrollLines.mockClear();
+      vi.advanceTimersByTime(500);
+      expect(terminalMocks.scrollLines).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops where the finger rested before lifting', () => {
+    vi.useFakeTimers();
+    try {
+      mount();
+      const { scroller } = viewport(300);
+      touch(scroller, 'touchstart', 100, 300);
+      vi.advanceTimersByTime(16);
+      touch(scroller, 'touchmove', 100, 180);
+      vi.advanceTimersByTime(300);
+      touch(scroller, 'touchend', 0, 0, 0);
+      terminalMocks.scrollLines.mockClear();
+      vi.advanceTimersByTime(500);
+      expect(terminalMocks.scrollLines).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
     }
   });
 
@@ -733,7 +1119,8 @@ describe('phone terminal viewport', () => {
     const { scroller } = viewport(300);
     touch(scroller, 'touchstart', 100, 200);
     const move = touch(scroller, 'touchmove', 100, 260);
-    expect(terminalMocks.scrollLines).toHaveBeenCalledWith(-3);
+    // 60px is 3 rows and part of the fourth, which xterm now draws.
+    expect(terminalMocks.scrollLines).toHaveBeenCalledWith(-4);
     expect(move.defaultPrevented).toBe(true);
     expect(sendInput).not.toHaveBeenCalled();
   });
@@ -752,8 +1139,11 @@ describe('phone terminal viewport', () => {
     mount();
     const { scroller } = viewport(300);
     touch(scroller, 'touchstart', 100, 200);
+    // Under three rows of swipe is less than one wheel notch.
+    touch(scroller, 'touchmove', 100, 240);
+    expect(scrollAgent).not.toHaveBeenCalled();
     touch(scroller, 'touchmove', 100, 260);
-    expect(scrollAgent).toHaveBeenCalledWith('a1', -3, 11, 17);
+    expect(scrollAgent).toHaveBeenCalledWith('a1', -1, 11, 17);
     // Past the grid, the nearest edge cell still gets the wheel.
     touch(scroller, 'touchmove', 900, 1100);
     expect(scrollAgent).toHaveBeenLastCalledWith('a1', expect.any(Number), 80, 24);
@@ -798,7 +1188,7 @@ describe('phone terminal viewport', () => {
     touch(scroller, 'touchmove', 100, 500);
     expect(terminalMocks.scrollLines).not.toHaveBeenCalled();
     touch(scroller, 'touchmove', 100, 560);
-    expect(terminalMocks.scrollLines).toHaveBeenCalledWith(-3);
+    expect(terminalMocks.scrollLines).toHaveBeenCalledWith(-4);
   });
 
   it('opens a task at the latest rows without yanking a scrolled reader on reconnect', async () => {
@@ -884,5 +1274,93 @@ describe('failed PR checks', () => {
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Fix CI')).toBe(
       false,
     );
+  });
+});
+
+describe('Project chat', () => {
+  const chat: RemoteAgent = {
+    agentId: 'pty-chat',
+    taskId: 'kanban-agent-p1',
+    taskName: 'Project chat',
+    projectName: 'Acme',
+    status: 'running',
+    attention: 'idle',
+    exitCode: null,
+    lastLine: '',
+    projectChat: 'p1',
+  };
+  const waitingTask: RemoteAgent = {
+    agentId: 'a2',
+    taskId: 't2',
+    taskName: 'Second task',
+    status: 'running',
+    attention: 'needs_input',
+    exitCode: null,
+    lastLine: '',
+  };
+  function mountChat(agentId = 'pty-chat') {
+    dispose = render(
+      () => (
+        <AgentDetail
+          agentId={agentId}
+          taskName="Project chat"
+          projectChat="p1"
+          onBack={() => {}}
+          onNeedsPairing={() => {}}
+          onNextTask={onNextTask}
+          takeStartOnFinish={() => undefined}
+        />
+      ),
+      host,
+    );
+  }
+
+  it('hands messages to Project chat instead of typing them into its terminal', async () => {
+    vi.mocked(agents).mockReturnValue([chat, waitingTask]);
+    vi.mocked(sendProjectChatMessage).mockResolvedValueOnce({
+      status: 'waiting',
+      reason: 'Project chat is working.',
+    });
+    mountChat();
+    // A task's own views and moves are left out.
+    expect(headerFinish()).toBeUndefined();
+    expect(host.querySelector('nav[aria-label="Task views"]')).toBeNull();
+    expect(host.querySelector('.mobile-next-task')?.textContent).toBe('Next task →');
+    expect(composer().placeholder).toBe('Message Project chat…');
+
+    // No shell mode: a typed bang is text.
+    type('!');
+    expect(host.querySelector('[aria-label="Shell command mode"]')).toBeNull();
+    type('First line\nSecond line');
+    expect(host.textContent).not.toContain('sends line breaks as spaces');
+    click('Send');
+    await vi.waitFor(() => expect(composer().value).toBe(''));
+    expect(sendProjectChatMessage).toHaveBeenCalledWith('p1', 'First line\nSecond line');
+    expect(sendInput).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Your message waits. Project chat is working.');
+    expect(host.textContent).toContain('Queued');
+    expect(localStorage.getItem('parallel-mobile:reply:project-chat:p1') ?? '').toBe('');
+
+    // Typing again clears the note; a message it takes now just says Sent.
+    vi.mocked(sendProjectChatMessage).mockResolvedValueOnce({ status: 'sending' });
+    type('Thanks');
+    expect(host.textContent).not.toContain('Your message waits.');
+    click('Send');
+    await vi.waitFor(() => expect(host.textContent).toContain('Sent to Project chat'));
+
+    // Keys still reach its terminal, to answer what it asks.
+    click('Enter');
+    expect(sendInput).toHaveBeenCalledWith('pty-chat', '\r');
+  });
+
+  it('says when Project chat is not running, keeps the keys off and the draft for later', () => {
+    localStorage.setItem('parallel-mobile:reply:project-chat:p1', 'Saved for later');
+    vi.mocked(agents).mockReturnValue([
+      { ...chat, agentId: 'project-chat:kanban-agent-p1', status: 'exited' },
+    ]);
+    mountChat('project-chat:kanban-agent-p1');
+    expect(host.textContent).toContain('Project chat is not running');
+    expect(composer().value).toBe('Saved for later');
+    expect(host.querySelector<HTMLButtonElement>('[aria-label="Enter"]')?.disabled).toBe(true);
   });
 });

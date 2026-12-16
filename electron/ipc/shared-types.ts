@@ -29,6 +29,9 @@ export interface AgentDef {
   prompt_ready_delay_ms?: number;
   /** CLI flag used to pass an MCP config path to this agent. Omit when unsupported. */
   mcp_config_flag?: string;
+  /** Flags one pane adds to every launch, set by "Resume with flags…". Only
+   *  ever set on a pane's own copy of the def, never on the shared defaults. */
+  extra_args?: string[];
 }
 
 export interface CreateTaskResult {
@@ -71,6 +74,8 @@ export interface CoverageFileSummary {
 }
 
 export interface CoverageSummary {
+  /** Identifies a parsed report, including its checkout-relative source paths, for polling. */
+  revision?: string;
   format: 'istanbul-summary' | 'lcov';
   generatedAt: string;
   reportPath: string;
@@ -79,6 +84,8 @@ export interface CoverageSummary {
 }
 
 export interface WorktreeStatus {
+  /** Actual commits ahead of the requested base, including merges. Absent when unchecked or unreadable. */
+  has_commits_ahead?: boolean;
   has_committed_changes: boolean;
   has_uncommitted_changes: boolean;
   current_branch: string | null;
@@ -88,6 +95,15 @@ export interface WorktreeStatus {
   /** HEAD commit sha; lets consumers tell whether a verification run still
    *  describes the current tree. Absent from older senders, null when unreadable. */
   head_sha?: string | null;
+  /** Lines added/removed by the branch's commits since the merge base.
+   *  Absent from older senders and when unreadable. */
+  lines_added?: number;
+  lines_removed?: number;
+  /** The checked-out branch on origin as of the last fetch or push. Absent
+   *  without an origin, on a detached HEAD, and from older senders. */
+  remote?: RemoteBranchState;
+  /** With `remote: 'differs'`: commits only the branch has, and only origin has. */
+  remote_divergence?: RemoteDivergence;
 }
 
 export type VerificationRunStatus =
@@ -119,23 +135,130 @@ export interface VerificationRun {
   message?: string;
 }
 
+/** A check card's run: the verify run, plus what a JSON-mode check wrote. */
+export interface CardCheckResult {
+  run: VerificationRun;
+  /** The object a JSON-mode check wrote, still to be checked against the card's slots. */
+  output?: Record<string, unknown>;
+  /** Why a passed JSON-mode run gave no usable output. */
+  error?: string;
+}
+
 export interface ImportableWorktree {
   path: string;
   branch_name: string;
   has_committed_changes: boolean;
   has_uncommitted_changes: boolean;
+  /** Sits where Parallel Code puts the worktrees it creates, so it is likely a
+   *  lost task's; the import dialog then offers cleanup on close by default. */
+  app_created: boolean;
 }
 
 export interface MergeStatus {
+  /** 0 when `already_landed`: nothing the base gained needs bringing in. */
   main_ahead_count: number;
   conflicting_files: string[];
+  /** Why conflicts with the base could not be checked, such as git older than
+   *  2.38; `conflicting_files` is then empty and proves nothing. Absent when
+   *  the check ran and from older senders. */
+  conflicts_unknown?: string;
   base_branch: string;
+  /** Every commit of the branch is on the base already, e.g. cherry-picked
+   *  there, so there is nothing left to merge. Absent otherwise and from
+   *  older senders. */
+  already_landed?: boolean;
+  /** Files both this branch and the base's newer commits changed, without a
+   *  conflict. The branch's checks never ran against those base changes.
+   *  Absent from older senders. */
+  overlapping_files?: string[];
+  /** The task branch on origin as of the last fetch or push: never pushed,
+   *  at another commit than HEAD, or at HEAD. Absent without an origin, on a
+   *  detached HEAD, and from older senders. */
+  remote?: RemoteBranchState;
+  /** With `remote: 'differs'`: commits only the branch has, and commits only
+   *  origin's copy has. Absent otherwise, when they could not be counted, and
+   *  from older senders. */
+  remote_divergence?: RemoteDivergence;
+  /** When the local copy of origin's branch was last fetched or pushed to,
+   *  in ms. Absent when it never was, without an origin, and from older senders. */
+  remote_seen_at?: number;
+  /** The task's uncommitted files the base's newer commits changed too.
+   *  Bringing the base in could not put them back cleanly. Absent when there
+   *  are none and from older senders. */
+  uncommitted_overlap?: string[];
+  /** Uncommitted changes in the checkout the merge runs in, and those of them
+   *  the merge changes too. A merge sets the first aside and refuses the
+   *  second. Absent when that checkout is clean or was not asked about. */
+  target_uncommitted?: MergeTargetChanges;
+  /** The base has commits on neither its upstream nor this branch, and is
+   *  behind its upstream. Absent otherwise and from older senders. */
+  base_upstream?: BaseUpstreamDivergence;
+}
+
+/** What merging a task does to another open task on the same base. */
+export interface MergeImpact {
+  taskId: string;
+  /** Files that would conflict only once this task merged; existing conflicts are left out. */
+  newConflicts: string[];
+  /** The other task's uncommitted files this task changes; merge-tree cannot see them. */
+  uncommittedOverlap: string[];
+  /** Why this task's conflicts could not be checked. */
+  unknown?: string;
+}
+
+export interface MergeImpactResult {
+  /** `unknown` when the check could not run at all, e.g. this task conflicts with its base. */
+  status: 'ok' | 'unknown';
+  reason?: string;
+  /** Only tasks something happens to; the rest are left out. */
+  impacts: MergeImpact[];
+}
+
+export interface BaseUpstreamDivergence {
+  /** e.g. `origin/main`, as of the last fetch. */
+  upstream: string;
+  /** The base's commit when checked; a reset refuses if it moved since. */
+  head: string;
+  behind: number;
+  local_count: number;
+  /** The newest of the local commits, at most ten. */
+  local_commits: { hash: string; subject: string }[];
+  /** Files those commits touched whose content differs on the upstream. */
+  differing_files: string[];
+}
+
+export interface MergeTargetChanges {
+  path: string;
+  files: string[];
+  overlap: string[];
+}
+
+export type RemoteBranchState = 'unpushed' | 'differs' | 'pushed';
+
+export interface RemoteDivergence {
+  ahead: number;
+  behind: number;
+}
+
+export interface DeleteTaskResult {
+  /** Set when the project's teardown script did not pass; the worktree was removed anyway. */
+  teardownWarning?: string;
 }
 
 export interface MergeResult {
   main_branch: string;
   lines_added: number;
   lines_removed: number;
+  /** Set when the merge went through but something around it did not. */
+  warning?: string;
+}
+
+/** A Git repository inside a task's worktree that the task's own repository does not track. */
+export interface NestedRepo {
+  /** Top-level folder name in the worktree. */
+  name: string;
+  /** Checked-out branch, or `HEAD` when detached. */
+  branch: string;
 }
 
 export interface FileDiffResult {
@@ -163,6 +286,9 @@ export interface PrCheckRun {
 
 export interface PrChecksUpdatePayload {
   taskId: string;
+  /** Watcher the update belongs to: the task ID for the task's primary PR,
+   *  another ID for an additional PR. */
+  watchId: string;
   prUrl?: string;
   /** Actual GitHub merge time, not the time the watcher noticed it. */
   mergedAt?: string;
@@ -172,10 +298,15 @@ export interface PrChecksUpdatePayload {
   isDraft?: boolean;
   reviewDecision?: PrReviewDecision | null;
   mergeable?: PrMergeable;
+  /** GitHub's mergeStateStatus, as in PullRequestDetails. */
+  mergeStateStatus?: string;
   passing: number;
   pending: number;
   failing: number;
   checks: PrCheckRun[];
+  /** PR head commit the checks belong to. Absent before the first fetch. */
+  headSha?: string;
+  headRefName?: string;
   checkedAt: string;
   /** True when the main process has stopped watching this task (PR merged or
    *  closed). The renderer should drop its bookkeeping so a later restart of
@@ -186,8 +317,19 @@ export interface PrChecksUpdatePayload {
   merged?: boolean;
 }
 
+/** An open PR of a task besides its primary one. */
+export interface TaskExtraPr {
+  url: string;
+  /** Folder of the nested repository the PR belongs to; absent for the task's own repository. */
+  repo?: string;
+}
+
 export interface BranchPrDetectionResult {
   url: string | null;
+  /** The task's other open PRs: further PRs of its branch and PRs of its nested repositories. */
+  extras?: TaskExtraPr[];
+  /** Repositories whose PRs could not be listed: nested folder names, `.` for the task's own. */
+  failedRepos?: string[];
   unavailable?: 'missing' | 'auth';
 }
 
@@ -290,6 +432,8 @@ export interface PullRequestDetails {
   headRefOid: string;
   /** Repo-allowed merge methods, the viewer's default first. */
   mergeMethods: PrMergeMethod[];
+  /** Whether the account gh is signed in as opened the PR; null when that is unknown. */
+  authoredByViewer: boolean | null;
 }
 
 export interface PrFailedCheck {
@@ -385,9 +529,16 @@ export interface ResourceGroup {
   kind: 'agent' | 'shell' | 'app' | 'other';
   agentId: string | null;
   taskId: string | null;
+  /** Includes `exitedCpuPercent`. */
   cpuPercent: number;
   memoryBytes: number;
   processes: ResourceProcess[];
+  /**
+   * Percent of one core used by commands in this group that exited since the
+   * previous sample (hooks, short shell and test runs). Absent where the
+   * platform cannot measure it (macOS).
+   */
+  exitedCpuPercent?: number;
 }
 
 export interface ResourceSnapshot {
@@ -395,6 +546,12 @@ export interface ResourceSnapshot {
   cpuCount: number;
   totalMemoryBytes: number;
   sampledAt: number;
+}
+
+export interface TaskCpuLimitStatus {
+  enabled: boolean;
+  percent: number;
+  error?: string;
 }
 
 export type UpdatePhase =
@@ -418,3 +575,13 @@ export interface UpdateStatus {
   /** Human-readable message when `phase` is `error`. */
   error: string | null;
 }
+
+/** This computer's Tailscale state, as Connect Phone explains it. */
+export type TailscaleState =
+  | { state: 'running' }
+  | { state: 'needs-login'; loginUrl: string | null }
+  | { state: 'needs-approval' }
+  | { state: 'stopped' }
+  | { state: 'not-running' }
+  | { state: 'not-installed' }
+  | { state: 'unknown' };

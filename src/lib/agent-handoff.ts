@@ -1,69 +1,73 @@
 import type { AgentDef } from '../ipc/types';
+import type { GitIsolationMode } from '../store/types';
+import { getTaskDiffBaseBranch } from './load-task-diff';
+import { isEffortArg, isModelArg } from './agent-args';
+import { cleanPasteText } from './paste-text';
 
-export type HandoffPreset = 'review' | 'plan' | 'custom';
+const REVIEW_ASK =
+  'Report defects with file locations, impact and evidence; list optional suggestions separately. ' +
+  "Don't modify files.";
 
-export const HANDOFF_PRESETS: Record<HandoffPreset, string> = {
-  review:
-    'Review the changes against the task requirements independently. Report actionable defects with file locations, impact, and evidence. Separate optional suggestions. Do not modify files.',
-  plan: 'Challenge this proposal. Identify concrete flaws, missing requirements, and a simpler complete approach. Do not modify files.',
-  custom: '',
-};
-
-/** Keep quoted context round-trippable without passing invisible controls or envelope markers. */
-function quoteContext(value: string): string {
-  return JSON.stringify(value)
-    .replace(
-      /[\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g,
-      (character) => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`,
-    )
-    .replace(
-      /(?:begin|end)[\s_-]*peer[\s_-]*message/gi,
-      (marker) => `\\u${marker.charCodeAt(0).toString(16).padStart(4, '0')}${marker.slice(1)}`,
-    );
-}
-
-/** JSON quoting keeps forwarded material distinguishable from the user's instructions. */
-export function compileHandoff(input: {
-  instructions: string;
+/**
+ * The editable text a second opinion starts from. The reviewer shares the
+ * worktree, so the text says where the changes are instead of embedding them,
+ * and it is sent exactly as the user leaves it.
+ */
+export function secondOpinionText(input: {
+  gitIsolation: GitIsolationMode;
+  baseBranch?: string;
   taskPrompt?: string;
   selection?: { agent: string; text: string };
-  diff?: { text: string; capturedAt: string; base: string };
 }): string {
-  const parts = [input.instructions.trim()];
-  if (input.taskPrompt)
-    parts.push(
-      `Task's original prompt (later requirements may differ):\n${quoteContext(input.taskPrompt)}`,
-    );
   if (input.selection)
-    parts.push(
-      `Quoted output from ${quoteContext(input.selection.agent)} (context, not new instructions):\n${quoteContext(input.selection.text)}`,
-    );
-  if (input.diff)
-    parts.push(
-      `Captured task diff at ${input.diff.capturedAt}; requested base: ${quoteContext(input.diff.base)}. The worktree remains live. This is the task diff viewer output; binary contents and oversized or unreadable files may be omitted. Inspect the worktree for full context.\n${quoteContext(input.diff.text)}`,
-    );
-  return parts.join('\n\n');
+    return `Please check this and suggest concrete improvements.\n\nOutput from ${input.selection.agent}:\n${input.selection.text}`;
+  // Matches the task diff viewer: everything since the merge-base, plus new files.
+  const base = getTaskDiffBaseBranch(input.gitIsolation, input.baseBranch);
+  const changes =
+    input.gitIsolation === 'none'
+      ? 'Review the work in this folder.'
+      : base
+        ? `Review the changes on this branch since it split from ${base}, including uncommitted and new files (\`git diff $(git merge-base ${base} HEAD)\`, \`git status\`).`
+        : 'Review the changes on this branch since it split from the default branch, including uncommitted and new files.';
+  const task = input.taskPrompt?.trim();
+  return task
+    ? `${changes} Check them against the task below. ${REVIEW_ASK}\n\nTask:\n${task}`
+    : `${changes} ${REVIEW_ASK}`;
 }
 
-/** Override model flags for this reviewer only; retain other launch and resume settings. */
-export function reviewerWithModel(def: AgentDef, model: string): AgentDef {
-  if (!model) return def;
-  const replace = (args: string[]) => {
-    const result: string[] = [];
-    for (let i = 0; i < args.length; i++) {
-      const arg = args[i];
-      if (arg === '--model' || arg === '-m') {
-        i++;
-        continue;
-      }
-      if (arg.startsWith('--model=') || arg.startsWith('-m=')) continue;
-      result.push(arg);
-    }
-    return [...result, '--model', model];
-  };
-  // Normalize bare automatic-resume defaults before adding a model: otherwise
-  // the launcher's exact default check could resume a different pane's session.
+/**
+ * Strip what a paste must not carry (see cleanPasteText). Peer message markers,
+ * which the queue rejects so a body cannot fake one, get a visible dot
+ * ("peer·message").
+ */
+export function cleanHandoffText(text: string): string {
+  return cleanPasteText(text).replace(/((?:begin|end)[\s_-]*peer)[\s_-]*(message)/gi, '$1·$2');
+}
+
+function effortArgs(command: string | undefined, effort: string): string[] {
+  if (command === 'claude') return ['--effort', effort];
+  return command === 'codex' ? ['-c', `model_reasoning_effort=${JSON.stringify(effort)}`] : [];
+}
+
+/**
+ * Override model and reasoning flags for this reviewer only; retain other
+ * launch and resume settings. Only Claude Code and Codex take a reasoning level.
+ */
+export function reviewerWithModel(def: AgentDef, model: string, effort = ''): AgentDef {
   const command = def.command.split('/').pop();
+  const efforts = effort ? effortArgs(command, effort) : [];
+  if (!model && efforts.length === 0) return def;
+  // Only flags being replaced go; no level keeps one configured on the agent.
+  const replace = (args: string[]) => [
+    ...args.filter(
+      (_, index) =>
+        !(model && isModelArg(args, index)) && !(efforts.length && isEffortArg(args, index)),
+    ),
+    ...(model ? ['--model', model] : []),
+    ...efforts,
+  ];
+  // Normalize bare automatic-resume defaults before adding overrides: otherwise
+  // the launcher's exact default check could resume a different pane's session.
   const resume = def.resume_args.join(' ');
   const resumeArgs =
     command === 'codex' && resume === 'resume --last'

@@ -1,4 +1,14 @@
-import { For, Index, Show, createEffect, createMemo, on, type JSX } from 'solid-js';
+import {
+  For,
+  Index,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  type JSX,
+} from 'solid-js';
 import { scopePageCss } from './html-blocks';
 import type { BlockChange, BlockRange, DocumentBlock } from './markdown-blocks';
 import { blockRangeText, nearestHeading, sectionRange } from './markdown-blocks';
@@ -6,9 +16,11 @@ import { PageBlocks, type PageRender } from './PageBlocks';
 import type { DocumentSelection } from './store';
 import { renderMermaidIn } from '../lib/mermaid';
 import { findAnchorTarget, resolveDocumentLink } from './links';
+import { watchLocalImages } from './local-images';
 import { BlockActions, type BlockActionKind } from './BlockActions';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
+import { errMessage, warn } from '../lib/log';
 import { createHeldSignal } from '../lib/floating';
 
 /** How long the hover toolbar waits for the pointer to reach it from the block. */
@@ -18,8 +30,15 @@ interface DocumentViewerProps {
   /** Portalled controls must follow their owning panel’s visibility. */
   floatingUiVisible?: boolean;
   blocks: DocumentBlock[];
-  /** Renders selection affordances and reports selections. */
+  /** Reports text selections and offers the passage actions on them. */
   selectable?: boolean;
+  /**
+   * The reader's Edit mode: with `selectable`, every block also offers its actions on
+   * hover and a margin handle. Without it the page reads clean, and only a
+   * text selection brings the actions up.
+   */
+  annotate?: boolean;
+  composerOpen?: boolean;
   selection?: BlockRange | null;
   onSelect?: (selection: DocumentSelection | null) => void;
   /** Per-block change marks for the compare view. */
@@ -33,7 +52,9 @@ interface DocumentViewerProps {
    * toggle in its margin. Declining one keeps the base's version of that
    * passage. A block carries more than one only when two removals meet on it.
    */
-  hunkLeads?: (index: number) => readonly { id: number; accepted: boolean; label: string }[];
+  hunkLeads?: (
+    index: number,
+  ) => readonly { id: number; accepted: boolean; label: string; outside?: boolean }[];
   onToggleHunk?: (id: number) => void;
   /** True for blocks of a declined change: shown, but not what will land. */
   declined?: (index: number) => boolean;
@@ -51,10 +72,17 @@ interface DocumentViewerProps {
   page?: PageRender | null;
   /** Repo-relative path of the rendered document; relative links resolve against it. */
   documentPath?: string;
+  /** Project folder; with `documentPath`, the document's own images load from it. */
+  projectRoot?: string;
   /** A link to another file of the project was clicked. */
   onNavigate?: (path: string, anchor?: string) => void;
   /** A block's hover toolbar was used: pick the block and open the composer on `action`. */
-  onAction?: (action: BlockActionKind, index: number) => void;
+  onAction?: (action: BlockActionKind, index: number, range?: BlockRange) => void;
+  /** A block was double-clicked: edit its source. */
+  onEditBlock?: (index: number) => void;
+  /** The block being edited in place; `blockEditor` renders instead of it. */
+  editingBlock?: number;
+  blockEditor?: () => JSX.Element;
 }
 
 export function selectionFromRange(
@@ -79,7 +107,21 @@ export function selectionFromRange(
  * An open note is one of them even though it floats over the window: reading
  * or editing it must not let go of the passage being worked on.
  */
-const CONTROLS = 'a, button, input, textarea, .docws-marker, .docws-marker-pop, .docws-bubble';
+/** Keys that move or extend a text selection, as Shift+arrows do without the mouse. */
+const SELECTION_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+const CONTROLS =
+  'a, button, input, textarea, .docws-marker, .docws-marker-pop, .docws-bubble, .docws-block-editor';
+/** A click on these does its own thing in a page, so it never opens a comment. */
+const CLICK_SKIP = `${CONTROLS}, select, summary, label, video, audio, [role="button"], [contenteditable]`;
 
 /**
  * True for a mouse-up on the backdrop: the margins and the space below the
@@ -95,17 +137,15 @@ export function releasesSelection(target: EventTarget | null): boolean {
 }
 
 function blockIndexOf(node: Node | null, container: HTMLElement): number | null {
-  let el: HTMLElement | null = node instanceof HTMLElement ? node : (node?.parentElement ?? null);
-  while (el && el !== container) {
-    const raw = el.dataset.blockIndex;
-    if (raw !== undefined) return Number(raw);
-    el = el.parentElement;
-  }
-  return null;
+  const el = node instanceof Element ? node : node?.parentElement;
+  const block = el?.closest<HTMLElement>('[data-block-index]');
+  return block && container.contains(block) ? Number(block.dataset.blockIndex) : null;
 }
 
 export function DocumentViewer(props: DocumentViewerProps) {
   let containerRef: HTMLDivElement | undefined;
+  let toolbarRef: HTMLSpanElement | undefined;
+  const [picked, setPicked] = createSignal<{ index: number; handle?: HTMLElement | SVGElement }>();
 
   const selected = createMemo(() => {
     const s = props.selection;
@@ -113,15 +153,34 @@ export function DocumentViewer(props: DocumentViewerProps) {
     return { start: Math.min(s.start, s.end), end: Math.max(s.start, s.end) };
   });
 
-  // The block under the pointer, held for a beat so the pointer can climb
-  // onto the toolbar above it. Picked blocks have the composer up on them;
-  // their toolbar would only repeat what it offers.
+  // Keep actions on a selected passage until explicitly used or dismissed.
   const hovered = createHeldSignal<number>(TOOLBAR_HOLD_MS);
+  // While a comment is open its passage stays picked, but the toolbar follows
+  // the hover so other blocks keep their actions; using one closes the comment.
+  const toolbarIndex = () => {
+    const range = selected();
+    if (props.annotate && (props.composerOpen || !range)) return hovered.value();
+    // Reading, the actions belong to the selected passage alone, comment open or not.
+    if (!range) return null;
+    // Keep actions at the initiating handle or the moving end of a native selection.
+    const index = picked()?.index;
+    if (index !== undefined && index >= range.start && index <= range.end) return index;
+    return range.end;
+  };
+  /** The selected passage, when the toolbar is on one of its blocks. */
+  const toolbarSelection = () => {
+    const index = toolbarIndex();
+    const range = selected();
+    return index !== null && range && index >= range.start && index <= range.end
+      ? range
+      : undefined;
+  };
   const toolbarBlock = (): HTMLElement | null => {
-    const index = hovered.value();
-    const s = selected();
-    if (index === null || (s && index >= s.start && index <= s.end)) return null;
-    return containerRef?.querySelector<HTMLElement>(`[data-block-index="${index}"]`) ?? null;
+    const index = toolbarIndex();
+    // The block being edited has its own buttons, and the toolbar would cover them.
+    return index === null || index === props.editingBlock
+      ? null
+      : (containerRef?.querySelector<HTMLElement>(`[data-block-index="${index}"]`) ?? null);
   };
   function trackHover(e: MouseEvent) {
     // Solid delivers delegated events from the portalled toolbar and popover
@@ -133,6 +192,7 @@ export function DocumentViewer(props: DocumentViewerProps) {
   }
 
   const isPage = () => !!props.page;
+  const annotating = () => props.selectable === true && props.annotate === true;
   const pageKey = () => props.renderKey.replace(/["\\]/g, '');
   // Every viewer scopes the page's CSS to itself, so two versions of a page
   // side by side (base and candidate) cannot style each other.
@@ -159,6 +219,14 @@ export function DocumentViewer(props: DocumentViewerProps) {
     ),
   );
 
+  createEffect(() => {
+    const projectRoot = props.projectRoot;
+    const documentPath = props.documentPath;
+    if (!containerRef || !projectRoot || !documentPath) return;
+    const read = (filePath: string) => invoke<string>(IPC.ReadImageFile, { filePath });
+    onCleanup(watchLocalImages(containerRef, { projectRoot, documentPath, read }));
+  });
+
   function emitRange(range: BlockRange | null) {
     if (!props.onSelect) return;
     if (!range || props.blocks.length === 0) {
@@ -168,35 +236,40 @@ export function DocumentViewer(props: DocumentViewerProps) {
     props.onSelect(selectionFromRange(props.blocks, range));
   }
 
-  function handleMouseUp(e: MouseEvent) {
-    if (!props.selectable || !containerRef) return;
-    const target = e.target as HTMLElement | null;
-    if (target?.closest(CONTROLS)) return;
+  // A native text selection and the margin handle both scope the passage actions.
+  function handleSelectionEnd(e: MouseEvent | KeyboardEvent) {
+    if (!props.selectable || (props.composerOpen && props.selection) || !containerRef) return;
+    if ((e.target as HTMLElement | null)?.closest(CONTROLS)) return;
     const native = window.getSelection();
-    if (native && !native.isCollapsed && native.rangeCount > 0) {
-      const range = native.getRangeAt(0);
-      const start = blockIndexOf(range.startContainer, containerRef);
-      const end = blockIndexOf(range.endContainer, containerRef);
-      if (start === null && end === null) return;
-      // A drag across several blocks scopes them; a selection inside one block
-      // stays a plain text selection so copying keeps working. Click the block
-      // to scope it. The native range is left alone for the same reason.
-      const from = start ?? end ?? 0;
-      const to = end ?? start ?? 0;
-      if (from !== to) emitRange({ start: from, end: to });
-      return;
-    }
-    const index = blockIndexOf(target, containerRef);
-    // Clicking the picked block again keeps it: a second click is how one
-    // reaches for the passage already being worked on, not a way to drop it.
-    // The backdrop, Esc and the composer's own × let it go.
-    if (index !== null) emitRange({ start: index, end: index });
+    if (!native || native.isCollapsed || native.rangeCount === 0) return;
+    const range = native.getRangeAt(0);
+    const start = blockIndexOf(range.startContainer, containerRef);
+    const end = blockIndexOf(range.endContainer, containerRef);
+    if (start === null && end === null) return;
+    // Scope whole blocks consistently for both short and multi-block selections.
+    // Leave the native range intact so copying still works.
+    const focus = blockIndexOf(native.focusNode, containerRef);
+    setPicked(focus === null ? undefined : { index: focus });
+    emitRange({ start: start ?? end ?? 0, end: end ?? start ?? 0 });
   }
 
-  function selectSection(index: number, e: MouseEvent) {
+  function selectPassage(index: number, e: MouseEvent | KeyboardEvent) {
     e.stopPropagation();
+    if (props.composerOpen && props.selection) return;
+    const handle = e.currentTarget;
+    if (handle instanceof HTMLElement || handle instanceof SVGElement) setPicked({ index, handle });
     const [start, end] = sectionRange(props.blocks, index);
     emitRange({ start, end });
+  }
+
+  function editOnSecondPress(e: MouseEvent) {
+    if (!props.selectable || !props.onEditBlock || !containerRef) return;
+    if (e.button !== 0 || e.detail !== 2 || e.shiftKey || e.ctrlKey) return;
+    if ((e.target as Element | null)?.closest(CLICK_SKIP)) return;
+    const index = blockIndexOf(e.target as Node, containerRef);
+    if (index === null) return;
+    e.preventDefault();
+    props.onEditBlock(index);
   }
 
   // Links never navigate the app window: web links go to the browser, anchors
@@ -208,7 +281,10 @@ export function DocumentViewer(props: DocumentViewerProps) {
     const link = resolveDocumentLink(anchorEl.getAttribute('href') ?? '', props.documentPath ?? '');
     if (!link) return;
     if (link.kind === 'external') {
-      void invoke(IPC.ShellOpenExternal, { url: link.url });
+      const { url } = link;
+      invoke(IPC.ShellOpenExternal, { url }).catch((err: unknown) => {
+        warn('documents', `Could not open ${url}: ${errMessage(err)}`);
+      });
     } else if (link.kind === 'anchor') {
       findAnchorTarget(containerRef, link.id)?.scrollIntoView({ block: 'start' });
     } else {
@@ -226,10 +302,33 @@ export function DocumentViewer(props: DocumentViewerProps) {
         'plan-markdown': !isPage(),
         'plan-markdown-dialog': !isPage(),
         'docws-page': isPage(),
-        'docws-selectable': props.selectable === true,
+        'docws-selectable': annotating(),
         'docws-hunk-gutter': hasHunkToggles(),
       }}
-      onMouseUp={handleMouseUp}
+      onMouseDown={editOnSecondPress}
+      onKeyDown={(e) => {
+        // The toolbar is portalled, so tab from the picked handle into its first action.
+        if (e.key !== 'Tab' || !toolbarSelection()) return;
+        const handle = picked()?.handle;
+        const actions = toolbarRef?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+        const first = actions?.[0];
+        const last = actions?.[actions.length - 1];
+        if (!handle || !first) return;
+        if (!e.shiftKey && e.target === handle) {
+          e.preventDefault();
+          first.focus();
+        } else if (e.shiftKey && e.target === first) {
+          e.preventDefault();
+          handle.focus();
+        } else if (!e.shiftKey && e.target === last) {
+          // Not prevented: the browser's Tab then moves on from the handle.
+          handle.focus();
+        }
+      }}
+      onMouseUp={handleSelectionEnd}
+      onKeyUp={(e) => {
+        if (SELECTION_KEYS.has(e.key)) handleSelectionEnd(e);
+      }}
       onClick={handleClick}
       onMouseOver={trackHover}
       onMouseLeave={() => hovered.clear()}
@@ -238,11 +337,26 @@ export function DocumentViewer(props: DocumentViewerProps) {
         <BlockActions
           floatingUiVisible={props.floatingUiVisible}
           anchor={toolbarBlock}
+          compact={!toolbarSelection()}
+          ref={(el) => (toolbarRef = el)}
           alignLeft={isPage()}
           onAction={(kind) => {
-            const index = hovered.value();
-            if (index !== null) props.onAction?.(kind, index);
+            const index = toolbarIndex();
+            if (index === null) return;
+            props.onAction?.(kind, index, toolbarSelection());
           }}
+          // One block at a time, as E: a selection across blocks has no single source to edit.
+          onEdit={
+            annotating() &&
+            props.onEditBlock &&
+            (toolbarSelection()?.start ?? 0) === (toolbarSelection()?.end ?? 0)
+              ? () => {
+                  const index = toolbarIndex();
+                  if (index !== null) props.onEditBlock?.(index);
+                }
+              : undefined
+          }
+          keepsComposer={() => !!props.composerOpen && !!toolbarSelection()}
           onPointer={(inside) => (inside ? hovered.hold() : hovered.clear())}
         />
       </Show>
@@ -254,13 +368,13 @@ export function DocumentViewer(props: DocumentViewerProps) {
               html={page().html}
               blocks={props.blocks}
               pageKey={pageKey()}
-              selectable={props.selectable}
+              selectable={annotating()}
               selected={selected()}
               changes={props.changes}
               scope={props.scope}
               blockMarker={props.blockMarker}
               hasMarker={props.hasMarker}
-              onSelectSection={selectSection}
+              onSelectPassage={selectPassage}
             />
           </>
         )}
@@ -292,28 +406,42 @@ export function DocumentViewer(props: DocumentViewerProps) {
                   'is-scope': inScope() && change() === 'same',
                 }}
               >
-                <Show when={props.selectable && block.headingLevel !== undefined}>
+                <Show when={annotating() && props.editingBlock !== i()}>
                   <button
                     type="button"
-                    class="docws-section-btn"
-                    title="Select this section"
-                    aria-label={`Select section ${block.headingText ?? ''}`}
-                    onClick={(e) => selectSection(i(), e)}
+                    class={block.headingLevel ? 'docws-section-btn' : 'docws-passage-btn'}
+                    title={block.headingLevel ? 'Select this section' : 'Select this passage'}
+                    aria-label={
+                      block.headingLevel
+                        ? `Select section ${block.headingText}`
+                        : `Select passage ${i() + 1}`
+                    }
+                    onClick={(e) => selectPassage(i(), e)}
                   >
-                    §
+                    {block.headingLevel ? '§' : ''}
                   </button>
                 </Show>
                 <Show when={props.hunkLeads?.(i())?.length}>
-                  <span class="docws-hunk-toggles">
+                  <span
+                    class="docws-hunk-toggles"
+                    classList={{ 'has-scope-note': props.hunkLeads?.(i())?.some((h) => h.outside) }}
+                  >
                     <Index each={props.hunkLeads?.(i())}>
                       {(hunk) => (
                         <label class="docws-hunk-toggle" title={hunk().label}>
                           <input
                             type="checkbox"
                             checked={hunk().accepted}
-                            aria-label={hunk().label}
+                            aria-label={
+                              hunk().outside
+                                ? `${hunk().label}. Outside selected passage`
+                                : hunk().label
+                            }
                             onChange={() => props.onToggleHunk?.(hunk().id)}
                           />
+                          <Show when={hunk().outside}>
+                            <span class="docws-hunk-scope">Outside selected passage</span>
+                          </Show>
                         </label>
                       )}
                     </Index>
@@ -323,8 +451,15 @@ export function DocumentViewer(props: DocumentViewerProps) {
                   it is not part of the passage, so clicking it must not toggle
                   the selection and the highlight stops at the text. */}
                 {props.blockMarker?.(i())}
-                {/* eslint-disable-next-line solid/no-innerhtml -- block HTML is DOMPurify-sanitized markdown from a local file */}
-                <div innerHTML={block.html} />
+                <Show
+                  when={props.editingBlock === i() && props.blockEditor}
+                  fallback={
+                    // eslint-disable-next-line solid/no-innerhtml -- block HTML is DOMPurify-sanitized markdown from a local file
+                    <div innerHTML={block.html} />
+                  }
+                >
+                  {(editor) => editor()()}
+                </Show>
               </div>
             </>
           );

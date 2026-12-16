@@ -1,3 +1,4 @@
+import { Lexer } from 'marked';
 import type { AgentTourPayload } from '../../electron/shared/agent-tour';
 import {
   TOUR_CARD_LIMITS,
@@ -32,6 +33,26 @@ export interface TourRef {
   endLine?: number;
 }
 
+/** A passage of the document the code contradicts, and the place in the code that shows it. */
+export interface TourOutdated {
+  /** The passage, word for word as the document has it. */
+  quote: string;
+  /** What the code says instead. */
+  actual: string;
+  filePath: string;
+  line: number;
+  /** That line as it read when it was checked. */
+  code: string;
+}
+
+/** A place in the code a card rests on. */
+export interface TourCited {
+  filePath: string;
+  line: number;
+  /** That line as it read when it was checked, so the place can be checked again later. */
+  code: string;
+}
+
 /** One side of a comparison card, such as "Before" or "Option A". */
 export interface TourSide {
   label: string;
@@ -42,8 +63,17 @@ export interface TourCard {
   /** Short uppercase label such as "KEY DECISION" or "BOTTOM LINE". */
   label: string;
   title: string;
-  /** Markdown, kept short by TOUR_CARD_LIMITS.body. */
+  /**
+   * Markdown, kept short by TOUR_CARD_LIMITS.body. Empty on a slide card, whose
+   * points carry it, and only a caption under a comparison or flow.
+   */
   body: string;
+  /** Slide cards: short bullet fragments that back the title's claim. */
+  points?: string[];
+  /** Slide cards: the speaker notes, Markdown the reader opens on demand. */
+  notes?: string;
+  /** Narrated tours: plain sentences the voice reads aloud for this card. */
+  say?: string;
   whyItMatters?: string;
   tone: TourTone;
   /** Layout; parsing drops it when the card lacks the evidence the form needs. */
@@ -57,6 +87,12 @@ export interface TourCard {
    * after groundTour() found it in that text; other tours never carry one.
    */
   source?: string;
+  /**
+   * The line of code an answer rests on. Never read from a response: only
+   * withVerifiedCitations() sets it, after the real file was found to hold
+   * the code the answer quoted.
+   */
+  cited?: TourCited;
   refs: TourRef[];
 }
 
@@ -66,6 +102,14 @@ export interface TourCard {
  * published through MCP.
  */
 export type UnderstandingTourKind = 'plan' | 'file' | 'document' | 'agent';
+
+/**
+ * Doc and concept tours: their cards are slides, a claim plus a few bullet
+ * points, with the prose moved to notes. Code tours keep prose bodies.
+ */
+export function isSlideTourKind(kind: string): kind is 'plan' | 'document' | 'agent' {
+  return kind === 'plan' || kind === 'document' || kind === 'agent';
+}
 
 /** Tours built from one Markdown text, which their quotes are checked against. */
 export function isTextTourKind(kind: string): kind is 'plan' | 'document' {
@@ -79,6 +123,14 @@ export interface UnderstandingTour {
   cards: TourCard[];
   /** Headings of the source a plan or document tour left out on purpose. */
   omitted?: string[];
+  /**
+   * What a tour that read the repository found the code to contradict. Present,
+   * if empty, on every tour that made the check, and only ever filled by
+   * verifiedOutdated(): each entry's file was found to hold the cited code.
+   */
+  outdated?: TourOutdated[];
+  /** How many more such findings the tour reported and the check left out: the document or the file did not bear them out. */
+  unconfirmed?: number;
 }
 
 export interface TourBranch {
@@ -131,6 +183,11 @@ function parseDiagram(value: unknown, where: string): TourDiagram | undefined {
   return { kind, source };
 }
 
+/** Whether a path a model named stays inside the worktree: relative, with no way up. */
+export function isWorktreePath(path: string): boolean {
+  return path !== '' && !path.startsWith('/') && !/(^|\/)\.\.(\/|$)/.test(path);
+}
+
 /** Refs are hints that only open a file, so a bad ref is dropped, never fatal (D4). */
 function parseRefs(value: unknown): TourRef[] {
   if (!Array.isArray(value)) return [];
@@ -139,9 +196,8 @@ function parseRefs(value: unknown): TourRef[] {
     if (refs.length >= TOUR_CARD_LIMITS.refs) break;
     const record = asRecord(entry);
     const filePath = record?.filePath;
-    if (typeof filePath !== 'string' || !filePath.trim()) continue;
+    if (typeof filePath !== 'string' || !isWorktreePath(filePath.trim())) continue;
     const path = filePath.trim();
-    if (path.startsWith('/') || /(^|\/)\.\.(\/|$)/.test(path)) continue;
     const line = record?.line;
     if (line === undefined || line === null) {
       refs.push({ filePath: path });
@@ -201,14 +257,6 @@ function parseForm(
   return form;
 }
 
-function parseWhyItMatters(value: unknown, where: string): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== 'string') throw new Error(`${where} why-it-matters is invalid.`);
-  // An empty string is the model omitting the field, not a validation failure.
-  if (!value.trim()) return undefined;
-  return requireText(value, TOUR_CARD_LIMITS.whyItMatters, `${where} why-it-matters`);
-}
-
 /** A quote is evidence, not content: a bad one is dropped, never fatal. */
 function parseSource(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -216,6 +264,21 @@ function parseSource(value: unknown): string | undefined {
   const text = value.replace(/\s+/g, ' ').trim();
   if (!text || text.length > toleratedCap(TOUR_CARD_LIMITS.source)) return undefined;
   return text;
+}
+
+/**
+ * A narration script. A missing or broken one never fails the tour: the card
+ * is narrated from its title and points instead. One that runs long is cut at
+ * a sentence end, since a model that overshoots still wrote usable speech.
+ */
+function parseSay(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value.replace(/\s+/g, ' ').trim();
+  const cap = toleratedCap(TOUR_CARD_LIMITS.say);
+  if (text.length <= cap) return text || undefined;
+  const cut = text.slice(0, cap);
+  const sentenceEnd = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+  return sentenceEnd > 0 ? cut.slice(0, sentenceEnd + 1) : `${cut.slice(0, cut.lastIndexOf(' '))}.`;
 }
 
 /** Raw omitted headings; groundTour() keeps only those the outline contains. */
@@ -229,30 +292,76 @@ function parseOmitted(value: unknown): string[] | undefined {
   return omitted.length ? omitted : undefined;
 }
 
+/**
+ * A slide's bullets. One line each, so a point can never open a block of its
+ * own; empty entries are the model padding the list and are dropped. The prompt
+ * asks for at most TOUR_CARD_LIMITS.points, and one extra is tolerated like an
+ * overlong field (D3).
+ */
+function parsePoints(value: unknown, where: string): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw new Error(`${where} points must be a list.`);
+  const points = value.map((entry, index) => {
+    if (typeof entry !== 'string') throw new Error(`${where} point ${index + 1} is invalid.`);
+    const text = entry.replace(/\s+/g, ' ').trim();
+    if (text.length > toleratedCap(TOUR_CARD_LIMITS.point))
+      throw new Error(`${where} point ${index + 1} is too long.`);
+    return text;
+  });
+  const kept = points.filter(Boolean);
+  if (kept.length > TOUR_CARD_LIMITS.points + 1) throw new Error(`${where} has too many points.`);
+  return kept.length ? kept : undefined;
+}
+
+/** Optional Markdown; an empty string is the model omitting the field. */
+function parseOptionalText(value: unknown, cap: number, what: string): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== 'string') throw new Error(`${what} is invalid.`);
+  if (!value.trim()) return undefined;
+  return requireText(value, cap, what);
+}
+
 function parseCard(value: unknown, where: string): TourCard {
   const record = asRecord(value);
   if (!record) throw new Error(`${where} is not a card.`);
+  const diagram = parseDiagram(record.diagram, where);
+  const comparison = parseComparison(record.comparison, where);
+  const points = parsePoints(record.points, where);
+  const notes = parseOptionalText(record.notes, TOUR_CARD_LIMITS.notes, `${where} notes`);
+  // A slide says it in points, a comparison or flow in its evidence, and a
+  // takeaway in its title alone, with notes for whoever wants more. Only a
+  // card with none of them needs a body to say anything at all.
+  const body =
+    points || diagram || comparison || notes || record.form === 'takeaway'
+      ? (parseOptionalText(record.body, TOUR_CARD_LIMITS.body, `${where} body`) ?? '')
+      : requireText(record.body, TOUR_CARD_LIMITS.body, `${where} body`);
   const base = {
     label: requireText(record.label, TOUR_CARD_LIMITS.label, `${where} label`),
     title: requireText(record.title, TOUR_CARD_LIMITS.title, `${where} title`),
-    body: requireText(record.body, TOUR_CARD_LIMITS.body, `${where} body`),
+    body,
     tone: parseTone(record.tone, where),
     refs: parseRefs(record.refs),
   };
-  const diagram = parseDiagram(record.diagram, where);
-  const comparison = parseComparison(record.comparison, where);
   const form = parseForm(record.form, { diagram, comparison });
-  const whyItMatters = parseWhyItMatters(record.whyItMatters, where);
+  const whyItMatters = parseOptionalText(
+    record.whyItMatters,
+    TOUR_CARD_LIMITS.whyItMatters,
+    `${where} why-it-matters`,
+  );
   const questions = parseTourQuestions(record.questions);
   const source = parseSource(record.source);
+  const say = parseSay(record.say);
   return {
     ...base,
+    ...(points && { points }),
+    ...(notes && { notes }),
     ...(form && { form }),
     ...(diagram && { diagram }),
     ...(comparison && { comparison }),
     ...(whyItMatters && { whyItMatters }),
     ...(questions && { questions }),
     ...(source && { source }),
+    ...(say && { say }),
   };
 }
 
@@ -295,9 +404,21 @@ function withoutSource(card: TourCard): TourCard {
 }
 
 /** Keeps each card's quote only when it appears in the normalised source text. */
-function groundCards(cards: TourCard[], normalizedSource: string): TourCard[] {
+function groundCards(cards: TourCard[], text: string): TourCard[] {
+  const normalizedSource = normalizeForMatch(text);
+  // A complete Mermaid line such as "A --> B" is meaningful even below the prose quote minimum.
+  const diagramLines = new Set<string>();
+  if (text.includes('mermaid')) {
+    for (const token of Lexer.lex(text)) {
+      if (token.type === 'code' && token.lang === 'mermaid') {
+        for (const line of token.text.split('\n')) diagramLines.add(line.trim());
+      }
+    }
+  }
   return cards.map((card) =>
-    card.source === undefined || quoteAppearsIn(card.source, normalizedSource)
+    card.source === undefined ||
+    diagramLines.has(card.source.trim()) ||
+    quoteAppearsIn(card.source, normalizedSource)
       ? card
       : withoutSource(card),
   );
@@ -314,7 +435,7 @@ export function groundTour(tour: UnderstandingTour, text: string): Understanding
     const { omitted: _omitted, ...rest } = tour;
     return { ...rest, cards: tour.cards.map(withoutSource) };
   }
-  const cards = groundCards(tour.cards, normalizeForMatch(text));
+  const cards = groundCards(tour.cards, text);
   const headings = new Set(markdownOutline(text).map((heading) => normalizeForMatch(heading.text)));
   const omitted = tour.omitted?.filter((entry) => headings.has(normalizeForMatch(entry)));
   const { omitted: _omitted, ...rest } = tour;
@@ -356,7 +477,7 @@ export function parseTourBranch(response: string, fromIndex: number, question: s
  */
 export function groundBranch(branch: TourBranch, kind: string, text: string): TourBranch {
   const cards = isTextTourKind(kind)
-    ? groundCards(branch.cards, normalizeForMatch(text))
+    ? groundCards(branch.cards, text)
     : branch.cards.map(withoutSource);
   return { ...branch, cards };
 }

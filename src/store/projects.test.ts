@@ -13,13 +13,79 @@ vi.mock('./tasks', () => ({
   closeTask: vi.fn(),
 }));
 
+vi.mock('./github-list-storage', () => ({
+  forgetGitHubLists: vi.fn(),
+}));
+
 import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from './core';
-import { relinkProject, updateProject, updateProjectCoordination } from './projects';
+import {
+  addDocumentProject,
+  addProject,
+  addQuickEditProject,
+  delegationPolicy,
+  isProjectMissing,
+  markQuickEditOpened,
+  openedFiles,
+  relinkProject,
+  removeProject,
+  sidebarProjects,
+  pickAndAddProject,
+  updateProject,
+  updateProjectCoordination,
+} from './projects';
 import { openDialog } from '../lib/dialog';
 import type { Task } from './types';
+import { blockEditIn, startBlockEdit } from '../documents/block-edit-state';
+import type { DocumentBlock } from '../documents/markdown-blocks';
+
+describe('pickAndAddProject', () => {
+  afterEach(() => {
+    setStore({ projects: [] });
+    vi.resetAllMocks();
+  });
+
+  it('opens one folder dialog however often it is asked while one is open', async () => {
+    let choose: (path: string | null) => void = () => undefined;
+    vi.mocked(openDialog).mockReturnValueOnce(new Promise((r) => (choose = r)));
+    const first = pickAndAddProject();
+    expect(await pickAndAddProject()).toBeNull();
+    choose(null);
+    expect(await first).toBeNull();
+    expect(openDialog).toHaveBeenCalledTimes(1);
+
+    vi.mocked(openDialog).mockResolvedValueOnce(null);
+    await pickAndAddProject();
+    expect(openDialog).toHaveBeenCalledTimes(2);
+  });
+
+  it('names a Windows folder after its last part', async () => {
+    vi.mocked(openDialog).mockResolvedValueOnce('C:\\Users\\me\\weather-app');
+    vi.mocked(invoke).mockResolvedValue(true);
+    const id = await pickAndAddProject();
+    expect(store.projects.find((p) => p.id === id)?.name).toBe('weather-app');
+  });
+});
+
+describe('relinkProject', () => {
+  afterEach(() => {
+    setStore({ projects: [], missingProjectIds: {} });
+    vi.clearAllMocks();
+  });
+
+  it('clears the missing mark once the project points at a folder that exists', async () => {
+    setStore('projects', [{ id: 'app', name: 'App', path: '/moved', color: '' }]);
+    setStore('missingProjectIds', { app: true, other: true });
+    vi.mocked(openDialog).mockResolvedValue('/found');
+    vi.mocked(invoke).mockResolvedValue(true);
+
+    expect(await relinkProject('app')).toBe(true);
+    expect(isProjectMissing('app')).toBe(false);
+    expect(isProjectMissing('other')).toBe(true);
+  });
+});
 
 describe('relinkProject document terminals', () => {
   afterEach(() => {
@@ -218,6 +284,7 @@ describe('relinkProject session ids', () => {
 describe('updateProject', () => {
   afterEach(() => {
     setStore('projects', []);
+    vi.mocked(invoke).mockReset();
   });
 
   it('clears the configured coverage report path when undefined is provided', () => {
@@ -250,6 +317,78 @@ describe('updateProject', () => {
     updateProject('p1', { defaultBaseBranch: undefined });
 
     expect(store.projects[0]?.defaultBaseBranch).toBeUndefined();
+  });
+
+  it('sets an icon and clears it when undefined is provided', () => {
+    setStore('projects', [{ id: 'p1', name: 'Project', path: '/repo', color: 'hsl(0, 70%, 75%)' }]);
+
+    updateProject('p1', { icon: 'terminal' });
+    expect(store.projects[0]?.icon).toBe('terminal');
+
+    updateProject('p1', { icon: undefined });
+    expect(store.projects[0]?.icon).toBeUndefined();
+  });
+
+  it('hands saved or cleared worktree settings to the main process', () => {
+    setStore('projects', [{ id: 'p1', name: 'Project', path: '/repo', color: 'hsl(0, 70%, 75%)' }]);
+    vi.mocked(invoke).mockResolvedValue(undefined);
+
+    updateProject('p1', { worktreeTeardownScript: 'docker compose down' });
+    expect(invoke).toHaveBeenCalledWith(IPC.SetProjectWorktreeSettings, {
+      projectId: 'p1',
+      teardownScript: 'docker compose down',
+      includes: undefined,
+    });
+
+    updateProject('p1', { worktreeIncludes: [{ name: 'node_modules', mode: 'copy' }] });
+    expect(invoke).toHaveBeenLastCalledWith(IPC.SetProjectWorktreeSettings, {
+      projectId: 'p1',
+      teardownScript: 'docker compose down',
+      includes: [{ name: 'node_modules', mode: 'copy' }],
+    });
+
+    // Whitespace-only is stored as no script, and that is what is pushed.
+    updateProject('p1', { worktreeTeardownScript: '   ' });
+    expect(invoke).toHaveBeenLastCalledWith(IPC.SetProjectWorktreeSettings, {
+      projectId: 'p1',
+      teardownScript: undefined,
+      includes: [{ name: 'node_modules', mode: 'copy' }],
+    });
+  });
+
+  it('hands a changed branch pattern to the main process, which names sub-tasks', () => {
+    setStore('projects', [{ id: 'p1', name: 'Project', path: '/repo', color: 'hsl(0, 70%, 75%)' }]);
+    vi.mocked(invoke).mockClear().mockResolvedValue(undefined);
+
+    updateProject('p1', { branchPrefix: 'Feature/{name}' });
+    expect(invoke).toHaveBeenLastCalledWith(IPC.SetProjectWorktreeSettings, {
+      projectId: 'p1',
+      teardownScript: undefined,
+      includes: undefined,
+      branchPrefix: 'feature/{name}',
+    });
+  });
+});
+
+describe('updateProject suspend and resume scripts', () => {
+  it('stores them, a blank one as none, and leaves the main process settings alone', () => {
+    setStore('projects', [{ id: 'p1', name: 'Project', path: '/repo', color: 'hsl(0, 70%, 75%)' }]);
+    vi.mocked(invoke).mockClear().mockResolvedValue(undefined);
+
+    updateProject('p1', {
+      worktreeSuspendScript: 'docker compose stop',
+      worktreeResumeScript: 'docker compose start',
+    });
+    expect(store.projects[0]).toMatchObject({
+      worktreeSuspendScript: 'docker compose stop',
+      worktreeResumeScript: 'docker compose start',
+    });
+    // The renderer sends them with each minimize and restore.
+    expect(invoke).not.toHaveBeenCalledWith(IPC.SetProjectWorktreeSettings, expect.anything());
+
+    updateProject('p1', { worktreeSuspendScript: '   ' });
+    expect(store.projects[0].worktreeSuspendScript).toBeUndefined();
+    expect(store.projects[0].worktreeResumeScript).toBe('docker compose start');
   });
 });
 
@@ -327,6 +466,7 @@ it('changes project peer permission only after backend acknowledgment', async ()
       path: '/repo',
       color: '',
       allowPeerAccess: false,
+      projectChat: { confirmTasks: false },
     },
   ]);
   vi.mocked(invoke).mockRejectedValueOnce(new Error('Permission update failed'));
@@ -336,9 +476,238 @@ it('changes project peer permission only after backend acknowledgment', async ()
   expect(store.projects[0].allowPeerAccess).toBe(false);
   vi.mocked(invoke).mockResolvedValueOnce({});
   await updateProjectCoordination('consent', true);
+  // The whole policy: a peer change must not undo the user turning confirming Project chat's tasks off.
   expect(invoke).toHaveBeenLastCalledWith(IPC.DelegationRequest, {
     action: 'projectPolicy',
-    policy: { projectId: 'consent', allowPeerAccess: true },
+    policy: {
+      projectId: 'consent',
+      projectName: 'Consent',
+      allowPeerAccess: true,
+      confirmTasks: false,
+    },
   });
   expect(store.projects[0].allowPeerAccess).toBe(true);
+});
+
+it("confirms Project chat's tasks unless the user turned that off", () => {
+  const project = { id: 'p', name: 'P', path: '/repo', color: '' };
+  expect(delegationPolicy(project)).toMatchObject({ confirmTasks: true });
+  expect(delegationPolicy({ ...project, projectChat: { closed: true } })).toMatchObject({
+    confirmTasks: true,
+  });
+  expect(delegationPolicy({ ...project, projectChat: { confirmTasks: false } })).toMatchObject({
+    confirmTasks: false,
+  });
+});
+
+it("tells the main process a new project's name, with peer access off", () => {
+  vi.mocked(invoke).mockResolvedValueOnce({});
+  const id = addProject('Shop', '/work/shop-repo', true);
+  expect(invoke).toHaveBeenCalledWith(IPC.DelegationRequest, {
+    action: 'projectPolicy',
+    policy: { projectId: id, projectName: 'Shop', allowPeerAccess: false },
+  });
+});
+
+describe('quick edit projects', () => {
+  afterEach(() => {
+    setStore({ projects: [], tasks: {}, taskOrder: [], collapsedTaskOrder: [] });
+    vi.clearAllMocks();
+  });
+
+  it('names a quick edit after its file and folder, and stops its sync on removal', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    const id = addQuickEditProject(
+      {
+        projectRoot: '/data/quick-edits/abc',
+        documentPath: 'spec.md',
+        sourcePath: '/work/app/docs/spec.md',
+      },
+      false,
+    );
+    expect(store.projects.find((p) => p.id === id)).toMatchObject({
+      name: 'spec.md · docs',
+      quickEditSource: '/work/app/docs/spec.md',
+    });
+
+    const windows = addQuickEditProject(
+      {
+        projectRoot: 'C:\\data\\quick-edits\\def',
+        documentPath: 'plan.md',
+        sourcePath: 'C:\\work\\app\\notes\\plan.md',
+      },
+      false,
+    );
+    expect(store.projects.find((p) => p.id === windows)?.name).toBe('plan.md · notes');
+
+    removeProject(id);
+    expect(invoke).toHaveBeenCalledWith(IPC.StopQuickEdit, {
+      projectRoot: '/data/quick-edits/abc',
+    });
+    expect(store.projects.some((p) => p.id === id)).toBe(false);
+  });
+
+  it('removes a project whose last task only waits for its exit animation', () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    setStore('projects', [{ id: 'gone', name: 'Gone', path: '/gone', color: '#000' }]);
+    setStore('tasks', {
+      t: { id: 't', projectId: 'gone', closingStatus: 'removing' } as Task,
+      u: { id: 'u', projectId: 'kept' } as Task,
+    });
+    setStore('taskOrder', ['t', 'u']);
+
+    removeProject('gone');
+    expect(store.projects.some((p) => p.id === 'gone')).toBe(false);
+
+    setStore('projects', [{ id: 'kept', name: 'Kept', path: '/kept', color: '#000' }]);
+    removeProject('kept');
+    expect(store.projects.some((p) => p.id === 'kept')).toBe(true);
+    setStore(
+      produce((st) => {
+        st.tasks = {};
+        st.taskOrder = [];
+      }),
+    );
+  });
+
+  it("keeps a removed project's ideas, no longer tied to it", () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    setStore('projects', [{ id: 'gone', name: 'Gone', path: '/gone', color: '#000' }]);
+    setStore('taskIdeas', [{ id: 'i1', text: 'Dark mode', projectId: 'gone', createdAt: 1 }]);
+
+    removeProject('gone');
+
+    expect(store.taskIdeas).toEqual([
+      { id: 'i1', text: 'Dark mode', projectId: null, createdAt: 1 },
+    ]);
+  });
+
+  it("forgets a removed project's block edits, so a re-added one starts clean", () => {
+    vi.mocked(invoke).mockResolvedValue(undefined);
+    const id = addQuickEditProject(
+      {
+        projectRoot: '/data/quick-edits/def',
+        documentPath: 'spec.md',
+        sourcePath: '/work/app/docs/spec.md',
+      },
+      false,
+    );
+    startBlockEdit({
+      projectRoot: '/data/quick-edits/def',
+      documentPath: 'spec.md',
+      source: 'Text.\n',
+      block: { index: 0, raw: 'Text.\n' } as DocumentBlock,
+    });
+
+    removeProject(id);
+
+    expect(blockEditIn('/data/quick-edits/def', 'spec.md')).toBeNull();
+  });
+
+  it("forgets the block edits left at a relinked project's old path", async () => {
+    const id = addDocumentProject('spec', '/work/before', 'spec.md');
+    startBlockEdit({
+      projectRoot: '/work/before',
+      documentPath: 'spec.md',
+      source: 'Text.\n',
+      block: { index: 0, raw: 'Text.\n' } as DocumentBlock,
+    });
+    vi.mocked(openDialog).mockResolvedValue('/work/after');
+    vi.mocked(invoke).mockResolvedValue(true);
+
+    expect(await relinkProject(id)).toBe(true);
+
+    expect(blockEditIn('/work/before', 'spec.md')).toBeNull();
+  });
+
+  it('forgets the block edits of a document project removed beside a code project', () => {
+    addProject('app', '/work/repo', true);
+    const docs = addDocumentProject('spec', '/work/repo', 'spec.md');
+    startBlockEdit({
+      projectRoot: '/work/repo',
+      documentPath: 'spec.md',
+      source: 'Text.\n',
+      block: { index: 0, raw: 'Text.\n' } as DocumentBlock,
+    });
+
+    removeProject(docs);
+
+    // A code project never shows them; only a document project could.
+    expect(blockEditIn('/work/repo', 'spec.md')).toBeNull();
+  });
+
+  it('keeps the block edits of a path another project still opens', () => {
+    const code = addProject('app', '/work/shared', true);
+    addDocumentProject('spec', '/work/shared', 'spec.md');
+    startBlockEdit({
+      projectRoot: '/work/shared',
+      documentPath: 'spec.md',
+      source: 'Text.\n',
+      block: { index: 0, raw: 'Text.\n' } as DocumentBlock,
+    });
+
+    removeProject(code);
+
+    expect(blockEditIn('/work/shared', 'spec.md')).not.toBeNull();
+  });
+});
+
+describe('project order', () => {
+  afterEach(() => {
+    setStore({ projects: [] });
+  });
+
+  const names = () => store.projects.map((p) => p.name);
+
+  it('keeps projects sorted by name, ignoring case, when added or renamed', () => {
+    addProject('zeta', '/z');
+    const beta = addProject('Beta', '/b');
+    addProject('alpha', '/a');
+    addProject('project10', '/p10');
+    addProject('project9', '/p9');
+    expect(names()).toEqual(['alpha', 'Beta', 'project9', 'project10', 'zeta']);
+
+    updateProject(beta, { name: 'omega' });
+    expect(names()).toEqual(['alpha', 'omega', 'project9', 'project10', 'zeta']);
+  });
+});
+
+describe('opened files', () => {
+  afterEach(() => {
+    setStore('projects', []);
+    vi.restoreAllMocks();
+  });
+
+  function quickEdit(file: string, transient = false): string {
+    return addQuickEditProject(
+      { projectRoot: `/data/quick-edits/${file}`, documentPath: file, sourcePath: `/work/${file}` },
+      transient,
+    );
+  }
+
+  it('keeps opened files out of the sidebar and lists the kept ones apart', () => {
+    addProject('app', '/work/app');
+    addDocumentProject('notes', '/docs/notes', 'notes.md');
+    const kept = quickEdit('report.html');
+    quickEdit('draft.html', true);
+
+    expect(
+      sidebarProjects()
+        .map((p) => p.name)
+        .sort(),
+    ).toEqual(['app', 'notes']);
+    expect(openedFiles().map((p) => p.id)).toEqual([kept]);
+  });
+
+  it('lists the most recently opened file first, never-reopened ones last by name', () => {
+    const b = quickEdit('b.html');
+    const a = quickEdit('a.html');
+    const old = quickEdit('old.html');
+    const recent = quickEdit('recent.html');
+    vi.spyOn(Date, 'now').mockReturnValueOnce(1_000).mockReturnValueOnce(2_000);
+    markQuickEditOpened(old);
+    markQuickEditOpened(recent);
+
+    expect(openedFiles().map((p) => p.id)).toEqual([recent, old, a, b]);
+  });
 });

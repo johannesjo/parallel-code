@@ -28,24 +28,28 @@ const NEVER_SAFE: ReadonlySet<string> = new Set<string>([
   IPC.AskAboutCode,
   IPC.SaveAppState,
   IPC.LoadAppState,
-  IPC.SaveArenaData,
-  IPC.LoadArenaData,
   IPC.SaveKeybindings,
   IPC.LoadKeybindings,
   IPC.ShellOpenInEditor,
   IPC.ShellOpenFile,
+  // Carry the content of KANBAN.md.
+  IPC.ReadKanbanBoard,
+  IPC.WriteKanbanBoard,
   IPC.ShellReveal,
   IPC.ShellOpenExternal,
   IPC.DialogOpen,
   IPC.OpenPath,
   IPC.ReadFileText,
+  IPC.ReadImageFile,
+  IPC.ListSiblingImages,
   IPC.ResolveClipboardPaste,
   IPC.SaveDroppedImage,
-  IPC.CreateArenaWorktree,
-  IPC.RemoveArenaWorktree,
   IPC.CheckPathExists,
   IPC.ResolveProjectDockerfile,
   IPC.BuildDockerImage,
+  // Narration text and recordings of the user's voice.
+  IPC.VoiceSpeak,
+  IPC.VoiceTranscribe,
 ]);
 
 for (const ch of NEVER_SAFE) {

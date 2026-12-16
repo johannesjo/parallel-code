@@ -95,6 +95,54 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     action: 'navigateTask:right',
     global: true,
   },
+  // The board's lanes run top to bottom: a whole card up or down, past the
+  // side panel's panes. Ctrl+Alt+Up/Down works on Linux desktops that leave it
+  // free (KDE); GNOME takes it for workspaces, so Linux also gets
+  // Alt+PageUp/PageDown.
+  {
+    id: 'app.nav.board-task-up',
+    layer: 'app',
+    category: 'Navigation',
+    description: 'Switch to task above on board',
+    platform: 'both',
+    key: 'ArrowUp',
+    modifiers: { cmdOrCtrl: true, alt: true },
+    action: 'navigateBoardTask:up',
+    global: true,
+  },
+  {
+    id: 'app.nav.board-task-down',
+    layer: 'app',
+    category: 'Navigation',
+    description: 'Switch to task below on board',
+    platform: 'both',
+    key: 'ArrowDown',
+    modifiers: { cmdOrCtrl: true, alt: true },
+    action: 'navigateBoardTask:down',
+    global: true,
+  },
+  {
+    id: 'app.nav.board-task-up-linux',
+    layer: 'app',
+    category: 'Navigation',
+    description: 'Switch to task above on board (GNOME-safe)',
+    platform: 'linux',
+    key: 'PageUp',
+    modifiers: { alt: true },
+    action: 'navigateBoardTask:up',
+    global: true,
+  },
+  {
+    id: 'app.nav.board-task-down-linux',
+    layer: 'app',
+    category: 'Navigation',
+    description: 'Switch to task below on board (GNOME-safe)',
+    platform: 'linux',
+    key: 'PageDown',
+    modifiers: { alt: true },
+    action: 'navigateBoardTask:down',
+    global: true,
+  },
 
   // -------------------------------------------------------------------------
   // App layer — Task reordering
@@ -170,6 +218,31 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     global: true,
   })),
 
+  {
+    id: 'app.nav.task-switcher',
+    layer: 'app',
+    category: 'Navigation',
+    description: 'Switch to task or run an action',
+    platform: 'mac',
+    key: 'k',
+    modifiers: { meta: true },
+    action: 'openTaskSwitcher',
+    global: true,
+  },
+  {
+    // Not Ctrl+K: a global binding would swallow kill-line in shells and
+    // agent prompts.
+    id: 'app.nav.task-switcher-linux',
+    layer: 'app',
+    category: 'Navigation',
+    description: 'Switch to task or run an action',
+    platform: 'linux',
+    key: 'J',
+    modifiers: { ctrl: true, shift: true },
+    action: 'openTaskSwitcher',
+    global: true,
+  },
+
   // -------------------------------------------------------------------------
   // App layer — Task actions
   // -------------------------------------------------------------------------
@@ -205,6 +278,20 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     key: 'M',
     modifiers: { cmdOrCtrl: true, shift: true },
     action: 'finishTask',
+    global: true,
+  },
+  {
+    // H for GitHub. Not R: Ctrl/Cmd+Shift+R is reload in every browser and Electron's
+    // stock menu, so muscle memory would fire a PR. Not S (save), P (switchDocument),
+    // B (sidebar in a preset) or U (IBus unicode input on Linux).
+    id: 'app.task.createPr',
+    layer: 'app',
+    category: 'Tasks',
+    description: 'Create pull request',
+    platform: 'both',
+    key: 'H',
+    modifiers: { cmdOrCtrl: true, shift: true },
+    action: 'createPullRequest',
     global: true,
   },
   {
@@ -278,6 +365,17 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     global: true,
   },
   {
+    id: 'app.add-idea',
+    layer: 'app',
+    category: 'App',
+    description: 'Add an idea: a task to start later',
+    platform: 'both',
+    key: 'N',
+    modifiers: { cmdOrCtrl: true, shift: true },
+    action: 'addIdea',
+    global: true,
+  },
+  {
     id: 'app.toggle-sidebar',
     layer: 'app',
     category: 'App',
@@ -297,6 +395,79 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     key: 'F',
     modifiers: { cmdOrCtrl: true, shift: true },
     action: 'toggleFocusMode',
+    global: true,
+  },
+  {
+    id: 'app.toggle-board-view',
+    layer: 'app',
+    category: 'App',
+    description: 'Toggle the board of running tasks',
+    platform: 'both',
+    key: 'G',
+    modifiers: { cmdOrCtrl: true, shift: true },
+    action: 'toggleBoardView',
+    global: true,
+  },
+  {
+    id: 'app.toggle-github-issues',
+    layer: 'app',
+    category: 'App',
+    description: 'Toggle GitHub issues of the current project',
+    platform: 'both',
+    // I is taken by the developer tools; E as in issuEs.
+    key: 'E',
+    modifiers: { cmdOrCtrl: true, shift: true },
+    action: 'toggleGitHubIssues',
+    global: true,
+  },
+  {
+    id: 'app.toggle-project-chat',
+    layer: 'app',
+    category: 'App',
+    description: 'Toggle Project chat of the current project',
+    platform: 'both',
+    // Free on every platform and in the agents' TUIs; nothing nearer is.
+    key: 'Y',
+    modifiers: { cmdOrCtrl: true, shift: true },
+    action: 'toggleProjectChat',
+    global: true,
+  },
+  {
+    id: 'app.nav.next-attention',
+    layer: 'app',
+    category: 'Navigation',
+    description: 'Go to next task that needs you, then stopped ones; hold to pick any task',
+    platform: 'both',
+    // One hand, and Ctrl on macOS too: Cmd+Tab is the system app switcher.
+    key: 'Tab',
+    modifiers: { ctrl: true },
+    action: 'openNextAttentionTask',
+    global: true,
+  },
+  {
+    id: 'app.nav.previous-attention',
+    layer: 'app',
+    category: 'Navigation',
+    description: 'Go back to the previous task',
+    platform: 'both',
+    // Returns from where Ctrl+Tab took you, so Ctrl on macOS too. The id
+    // predates this meaning; user overrides are stored under it.
+    key: 'Tab',
+    modifiers: { ctrl: true, shift: true },
+    action: 'openPreviousTask',
+    global: true,
+  },
+  {
+    id: 'app.switch-document',
+    layer: 'app',
+    category: 'App',
+    description: 'Switch document (document workspace)',
+    platform: 'both',
+    key: 'P',
+    modifiers: { cmdOrCtrl: true, shift: true },
+    action: 'switchDocument',
+    // Global so it works from the editor and composer. Plain Ctrl+P is not
+    // used: a global binding swallows it, which would break shell history.
     global: true,
   },
   {
@@ -324,6 +495,18 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     dialogSafe: true,
   },
   {
+    id: 'app.new-thinking-tour',
+    layer: 'app',
+    category: 'App',
+    description: 'New thinking tour',
+    platform: 'both',
+    key: 'K',
+    modifiers: { cmdOrCtrl: true, shift: true },
+    action: 'newThinkingTour',
+    global: true,
+    dialogSafe: true,
+  },
+  {
     id: 'app.toggle-settings',
     layer: 'app',
     category: 'App',
@@ -339,13 +522,38 @@ export const DEFAULT_BINDINGS: KeyBinding[] = [
     id: 'app.close-dialogs',
     layer: 'app',
     category: 'App',
-    description: 'Close dialogs',
+    description: 'Close dialogs or leave focus mode',
     platform: 'both',
     key: 'Escape',
     modifiers: {},
     action: 'closeDialogs',
     dialogSafe: true,
     // NOT global
+  },
+  {
+    // Shift and numpad '+' variants live in shortcuts.ts (registerZoomShortcuts).
+    id: 'app.zoom-in',
+    layer: 'app',
+    category: 'App',
+    description: 'Zoom in',
+    platform: 'both',
+    key: '=',
+    modifiers: { cmdOrCtrl: true },
+    action: 'zoomIn',
+    global: true,
+    dialogSafe: true,
+  },
+  {
+    id: 'app.zoom-out',
+    layer: 'app',
+    category: 'App',
+    description: 'Zoom out',
+    platform: 'both',
+    key: '-',
+    modifiers: { cmdOrCtrl: true },
+    action: 'zoomOut',
+    global: true,
+    dialogSafe: true,
   },
   {
     id: 'app.reset-zoom',

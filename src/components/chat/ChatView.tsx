@@ -1,24 +1,28 @@
-import { Show, createEffect, createMemo, on, onCleanup, onMount } from 'solid-js';
+import { Show, createEffect, createMemo, mergeProps, on, onCleanup, onMount } from 'solid-js';
 import type {
   AgentChatState,
   ChatImage,
+  ChatItem,
   ChatPermissionMode,
 } from '../../../electron/shared/agent-chat-types';
+import type { ChatThread } from './ActivityGroup';
 import { ChatScroll } from './ChatScroll';
 import { Composer, type ChatHistoryEntry } from './Composer';
-import { createComposer, type ComposerMemory } from './composer-state';
+import { createComposer } from './composer-state';
+import { composerMemoryFor } from './composer-memory';
 import { enableCopyOnSelect } from './copy-on-select';
-import { FILE_LINK_PREFIX } from './chat-markdown';
+import { linkedFile } from './chat-markdown';
 import { focusRequestCard, type RespondToRequest } from './RequestCard';
-import { Transcript } from './Transcript';
+import { Transcript, type ChatEmptyState } from './Transcript';
 import { TranscriptSearch } from './TranscriptSearch';
+import { SideQuestionPanel, createSideQuestions, type AskSideQuestion } from './SideQuestions';
 import { DiffIcon } from '../icons';
 import './chat.css';
 
 export interface ChatActions {
   focus: () => void;
   /** Gives the keyboard to the first pending request; false when there is none, or when
-   *  the composer holds unsent text, since Enter there means "send my message". */
+   *  the composer holds an unsent message, since Enter there means "send my message". */
   focusRequest: () => boolean;
   send: () => Promise<void>;
 }
@@ -38,11 +42,22 @@ export interface ChatProps {
   onSend: (text: string, images: ChatImage[]) => Promise<void>;
   /** Runs a `!` draft as a shell command; omitted where the agent cannot record one. */
   onShell?: (command: string) => Promise<void>;
+  /** Answers `/btw` questions in a side panel; omitted where the agent cannot. */
+  onSideQuestion?: AskSideQuestion;
   onStop: () => Promise<void>;
   onRespond: RespondToRequest;
   onActions: (actions: ChatActions) => void;
   onReview?: (path?: string) => void;
   onOpenFile?: (path: string) => void;
+  /** Which files `onOpenFile` can open; omitted where it opens any. */
+  canOpenFile?: (path: string) => boolean;
+  onOpenTour?: () => void;
+  /** Links the tasks the agent started where it started them; omitted on the phone. */
+  threadsIn?: (items: readonly ChatItem[]) => ChatThread[];
+  /** Shows what the agent says and what its tool calls produced; see ActivityActions. */
+  quiet?: boolean;
+  /** Lets the reader switch `quiet` from the More menu; the host keeps the choice. */
+  onQuiet?: (quiet: boolean) => void;
   onListFiles?: () => Promise<string[]>;
   /** Path to reference for a dropped file — worktree-relative when inside it — or
    *  undefined when it has no path on disk, such as an image dragged from a browser. */
@@ -56,43 +71,24 @@ export interface ChatProps {
   onNewChat?: () => void;
   /** Earlier conversations offered in the same menu as New chat. */
   history?: ChatHistoryEntry[];
-}
-
-// Task objects are weak keys, so closing a task also releases its unsent image data.
-const composerMemories = new WeakMap<object, Map<string, ComposerMemory>>();
-
-function memoryFor(scope: object, key: string) {
-  const memories = composerMemories.get(scope) ?? new Map<string, ComposerMemory>();
-  composerMemories.set(scope, memories);
-  return {
-    get saved() {
-      return memories.get(key);
-    },
-    save: (memory: ComposerMemory) => memories.set(key, memory),
-  };
-}
-
-/** The file an agent-written link names, or undefined for web and in-page links,
- *  which keep their default behaviour. */
-function linkedFile(href: string): string | undefined {
-  const fileLink = href.startsWith(FILE_LINK_PREFIX);
-  if (
-    !fileLink &&
-    (href.startsWith('#') || href.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(href))
-  )
-    return undefined;
-  const target = fileLink ? decodeURIComponent(href.slice(FILE_LINK_PREFIX.length)) : href;
-  return decodeURIComponent(target.split('#')[0]);
+  /** Replaces the default invitation shown before the first message. */
+  empty?: ChatEmptyState;
 }
 
 function Conversation(props: { chat: ChatProps; threadId: string }) {
   // A keyed Show mounts one Conversation per thread, so both props are fixed here.
   // eslint-disable-next-line solid/reactivity -- see above
   const chat = props.chat;
+  const side = createSideQuestions(() => chat.onSideQuestion);
+  const composerInput = mergeProps(chat, {
+    get onAside() {
+      return chat.onSideQuestion ? (question: string) => void side.ask(question) : undefined;
+    },
+  });
   const composer = createComposer(
-    chat,
+    composerInput,
     // eslint-disable-next-line solid/reactivity -- see above
-    memoryFor(chat.memoryScope, `${chat.agentName}:${props.threadId}`),
+    composerMemoryFor(chat.memoryScope, chat.agentName, props.threadId),
   );
   let root: HTMLDivElement | undefined;
   let textarea: HTMLTextAreaElement | undefined;
@@ -122,9 +118,11 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
   onMount(() =>
     chat.onActions({
       focus,
-      // The field hides a shell draft's `!`, so an empty field there is still a draft.
+      // Attachments can be the whole message and a shell draft can hide its `!`.
       focusRequest: () =>
         !textarea?.value.trim() &&
+        !composer.images().length &&
+        !composer.files().length &&
         !composer.shellMode() &&
         focusRequestCard(root?.querySelector('.chat-request')),
       send: () => composer.send(),
@@ -174,51 +172,68 @@ function Conversation(props: { chat: ChatProps; threadId: string }) {
     }
   }
   return (
-    <div ref={root} class="chat-conversation" onClick={openLink} onKeyDown={findShortcut}>
-      <Show when={!chat.hideToolbar} fallback={search(true)}>
-        <div class="chat-toolbar">
-          {search(false)}
-          <Show when={chat.onReview}>
-            <button class="btn-with-icon" onClick={() => chat.onReview?.()}>
-              <DiffIcon size={12} />
-              Review changes ↗
-            </button>
-          </Show>
-        </div>
-      </Show>
-      <ChatScroll
-        onControls={(controls) => {
-          toLatest = controls.toLatest;
-          hold = controls.hold;
-        }}
-      >
-        <Transcript
+    // Answers in the side panel link to files too.
+    <div class="chat-body" onClick={openLink}>
+      <div ref={root} class="chat-conversation" onKeyDown={findShortcut}>
+        <Show when={!chat.hideToolbar} fallback={search(true)}>
+          <div class="chat-toolbar">
+            {search(false)}
+            <Show when={chat.onReview}>
+              <button class="btn-with-icon" onClick={() => chat.onReview?.()}>
+                <DiffIcon size={12} />
+                Review changes ↗
+              </button>
+            </Show>
+          </div>
+        </Show>
+        <ChatScroll
+          onControls={(controls) => {
+            toLatest = controls.toLatest;
+            hold = controls.hold;
+          }}
+        >
+          <Transcript
+            state={chat.state}
+            pending={composer.pendingMessage()}
+            onReview={chat.onReview}
+            onOpenFile={chat.onOpenFile}
+            canOpenFile={chat.canOpenFile}
+            onOpenTour={chat.onOpenTour}
+            threadsIn={chat.threadsIn}
+            quiet={chat.quiet}
+            empty={chat.empty}
+          />
+        </ChatScroll>
+        <Composer
+          composer={composer}
+          agentName={chat.agentName}
           state={chat.state}
-          pending={composer.pendingMessage()}
-          onReview={chat.onReview}
-          onOpenFile={chat.onOpenFile}
+          draft={chat.draft}
+          disabled={chat.disabled}
+          active={chat.active}
+          onDraft={chat.onDraft}
+          onRespond={chat.onRespond}
+          onSelectModel={chat.onSelectModel}
+          onReloadModels={chat.onReloadModels}
+          onListFiles={chat.onListFiles}
+          permissionMode={chat.permissionMode}
+          permissionsDisabled={chat.permissionsDisabled}
+          onPermissionMode={chat.onPermissionMode}
+          onNewChat={chat.onNewChat}
+          quiet={chat.quiet}
+          onQuiet={chat.onQuiet}
+          history={chat.history}
+          onSearch={chat.hideToolbar ? () => openSearch?.() : undefined}
+          textarea={(element) => (textarea = element)}
+          focus={focus}
         />
-      </ChatScroll>
-      <Composer
-        composer={composer}
-        agentName={chat.agentName}
-        state={chat.state}
-        draft={chat.draft}
-        disabled={chat.disabled}
-        active={chat.active}
-        onDraft={chat.onDraft}
-        onRespond={chat.onRespond}
-        onSelectModel={chat.onSelectModel}
-        onReloadModels={chat.onReloadModels}
-        onListFiles={chat.onListFiles}
-        permissionMode={chat.permissionMode}
-        permissionsDisabled={chat.permissionsDisabled}
-        onPermissionMode={chat.onPermissionMode}
-        onNewChat={chat.onNewChat}
-        history={chat.history}
-        onSearch={chat.hideToolbar ? () => openSearch?.() : undefined}
-        textarea={(element) => (textarea = element)}
-        focus={focus}
+      </div>
+      <SideQuestionPanel
+        side={side}
+        onClose={() => {
+          side.close();
+          focus();
+        }}
       />
     </div>
   );

@@ -1,0 +1,875 @@
+/* The Kanban board page. Visual intensity is reserved for urgency (a task that
+   needs input or failed); everything routine stays neutral. Elements that come
+   and go reserve their space so the board never jumps. Colours, shadows and
+   radii come from the look's tokens, so every look (light, flat, islands)
+   renders the board in its own style. */
+
+.kanban {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  color: var(--fg);
+  /* Controls inherit this, so buttons and inputs share one size. */
+  font-size: 13px;
+  outline: none;
+  /* Columns sit a step off the page in every look, including those whose
+     task-container colour equals the page. */
+  --kanban-surface: color-mix(in srgb, var(--fg) 4%, var(--island-bg));
+  --kanban-control-height: 30px;
+}
+/* The board's own chrome; the lanes and cards are the all-tasks board's. */
+:is(.kanban-heading, .kanban-empty, .kanban-undo, .kanban-card-editor)
+  :is(button, input, select, textarea),
+.kanban-inline-field {
+  font: inherit;
+  color: var(--fg);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 6px 9px;
+}
+:is(.kanban-heading, .kanban-empty, .kanban-undo, .kanban-card-editor) button {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out);
+}
+.kanban button > svg {
+  flex-shrink: 0;
+}
+:is(.kanban-heading, .kanban-empty, .kanban-undo, .kanban-card-editor) button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.kanban button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+/* A pressed toggle may show state with the accent (the documented exception). */
+.kanban button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--fg);
+  background: var(--bg-selected-subtle);
+}
+:is(.kanban-heading, .kanban-empty, .kanban-undo, .kanban-card-editor)
+  :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+.kanban small {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.kanban code {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.92em;
+}
+.kanban-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* --- Header --- */
+
+.kanban-heading {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 8px 20px 4px;
+}
+/* The plan's view switch and its planning agent. */
+.kanban-heading-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.kanban-save-state {
+  display: inline-block;
+  min-width: 17ch;
+  margin-left: 10px;
+  color: var(--fg-muted);
+}
+.kanban-save-state.error {
+  color: var(--error);
+}
+.kanban-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.kanban-heading button {
+  height: var(--kanban-control-height);
+  padding-block: 0;
+}
+.kanban .kanban-icon-button {
+  width: var(--kanban-control-height);
+  padding: 0;
+}
+/* A dialog's or form's primary action: full-strength text, not colour. */
+.kanban .kanban-primary {
+  font-weight: 600;
+}
+
+/* --- Needs you --- */
+
+.kanban .kanban-summary {
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.kanban .kanban-summary.urgent {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
+  font-weight: 600;
+}
+.kanban .kanban-summary.urgent[aria-pressed='true'] {
+  background: var(--bg-elevated);
+  border-color: var(--warning);
+}
+
+.kanban-error {
+  margin: 0;
+  padding: 8px 20px;
+  color: var(--error);
+  border-bottom: 1px solid var(--border);
+}
+
+/* --- Popovers (keyboard help, Add from GitHub) --- */
+
+.kanban-help,
+.kanban-picker {
+  position: absolute;
+  z-index: 4;
+  right: 20px;
+  top: calc(100% + 4px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  max-height: min(70vh, 560px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-soft);
+}
+.kanban-help {
+  width: min(340px, calc(100% - 40px));
+}
+.kanban-picker {
+  width: min(520px, calc(100% - 40px));
+}
+.kanban-popover-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.kanban-help dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+.kanban-help dt {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  white-space: nowrap;
+  color: var(--fg-muted);
+}
+.kanban-help dd {
+  margin: 0;
+  color: var(--fg-muted);
+}
+.kanban kbd {
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-xs);
+  background: var(--kanban-surface);
+  color: var(--fg);
+}
+
+/* --- Loading and empty states --- */
+
+.kanban-loading {
+  display: flex;
+  gap: 12px;
+  padding: 16px 20px;
+}
+.kanban-skeleton {
+  flex: 0 0 280px;
+  height: 220px;
+  border-radius: var(--radius-lg);
+  background: var(--kanban-surface);
+  border: 1px solid var(--border);
+  animation: kanban-pulse 1.2s ease-in-out infinite alternate;
+}
+@keyframes kanban-pulse {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 0.9;
+  }
+}
+.kanban-empty {
+  max-width: 560px;
+  margin: 48px auto;
+  padding: 0 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kanban-empty h3 {
+  margin: 0;
+  font-size: 17px;
+}
+.kanban-empty p {
+  margin: 0;
+  color: var(--fg-muted);
+  line-height: 1.5;
+}
+.kanban-sample {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--kanban-surface);
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--fg-muted);
+  white-space: pre;
+  overflow-x: auto;
+}
+.kanban-empty-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* --- Lanes: the all-tasks board's lanes (task-board.css), plus a plan's tools --- */
+
+/* Room below the last card for the undo bar that floats there. */
+.plan-board .task-board-lanes {
+  padding-bottom: 76px;
+  scroll-padding-inline: 20px;
+}
+.plan-lane {
+  position: relative;
+}
+.plan-lane-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: grab;
+}
+.plan-lane .task-board-lane-title .kanban-inline-field {
+  flex: 1;
+  min-width: 0;
+}
+/* Overlaid at the end of the title row and revealed on hover or focus, so
+   they never move it; hidden tools take no clicks. */
+.task-board-lane-tools {
+  position: absolute;
+  top: -3px;
+  right: 0;
+  display: flex;
+  visibility: hidden;
+}
+.plan-lane:hover .task-board-lane-tools,
+.task-board-lane-tools:focus-within {
+  visibility: visible;
+}
+.plan-lane-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.plan-lane-tool:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+  color: var(--fg);
+}
+.plan-lane-tool:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+/* A card dragged over a lane or a folded one: a plain outline, no colour. */
+.plan-lane[data-drag-over],
+.task-board-rail[data-drag-over] {
+  outline: 1px dashed var(--border-focus);
+  outline-offset: 4px;
+  border-radius: var(--radius-md);
+}
+.kanban-notes {
+  margin: 0 0 8px;
+  padding: 0 2px;
+  display: flex;
+  flex-direction: column;
+  color: var(--fg-muted);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.kanban-notes-heading {
+  color: var(--fg);
+  font-weight: 600;
+}
+.plan-lane-empty {
+  margin: 0;
+  padding: 10px 2px;
+  font-size: 12px;
+  color: var(--fg-subtle, var(--fg-muted));
+}
+.kanban-add-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.kanban-add-card:hover {
+  background: color-mix(in srgb, var(--fg) 6%, transparent);
+  color: var(--fg);
+}
+.kanban-add-column {
+  flex: 0 0 32px;
+  display: flex;
+  flex-direction: column;
+}
+.kanban-add-column.open {
+  flex-basis: 220px;
+}
+.kanban .kanban-add-column-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  cursor: pointer;
+  padding: 0;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--fg-muted);
+}
+.kanban .kanban-add-column-button:hover {
+  color: var(--fg);
+}
+.kanban-inline-field {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* --- Cards: task cards (task-board.css) holding a plan --- */
+
+/* The title stretches over the card; what else is on it sits above. */
+.plan-card :is(label, input) {
+  position: relative;
+  z-index: 1;
+}
+.plan-card {
+  cursor: grab;
+}
+.plan-card.drop-before::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -4px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--border-focus);
+}
+.plan-card.dragging {
+  opacity: 0.4;
+}
+.plan-card.flash {
+  animation: kanban-flash 1.6s ease-out;
+}
+@keyframes kanban-flash {
+  from {
+    box-shadow: 0 0 0 2px var(--border-focus);
+  }
+  to {
+    box-shadow: 0 0 0 2px transparent;
+  }
+}
+.plan-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+.plan-card .untitled {
+  color: var(--fg-muted);
+  font-style: italic;
+}
+/* A done card reads done by colour and strike-through; opacity would cut contrast. */
+.plan-card.done .task-board-name,
+.plan-card.blocked .task-board-name {
+  color: var(--fg-muted);
+}
+.plan-card.done .task-board-name {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--fg-muted) 60%, transparent);
+}
+/* The card's own done mark is round, so it never reads as a checklist item.
+   The native checkbox stays for keyboard and screen readers but is invisible:
+   some looks force a radius on every input, so the mark is drawn on a span. */
+.kanban-done {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+/* A 24px target around the mark, without changing the layout. */
+.kanban-done::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+.kanban-done input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.kanban-done-mark {
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid var(--fg-subtle, var(--fg-muted));
+  border-radius: 50%;
+  display: grid;
+  place-content: center;
+  pointer-events: none;
+}
+.kanban-done-mark::after {
+  content: '';
+  width: 6px;
+  height: 3px;
+  margin-top: -2px;
+  border: solid var(--island-bg);
+  border-width: 0 0 1.5px 1.5px;
+  transform: rotate(-45deg) scale(0);
+}
+.kanban-done:hover .kanban-done-mark {
+  border-color: var(--fg);
+}
+.kanban-done input:checked + .kanban-done-mark {
+  background: var(--fg-muted);
+  border-color: var(--fg-muted);
+}
+.kanban-done input:checked + .kanban-done-mark::after {
+  transform: rotate(-45deg) scale(1);
+}
+.kanban-done input:focus-visible + .kanban-done-mark {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+}
+.plan-card-body,
+.kanban-checklist,
+.kanban-blocked,
+.plan-tasks,
+.plan-card-footer {
+  margin: 0;
+  padding-left: 21px;
+  min-width: 0;
+}
+.plan-card-body {
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.kanban-checklist {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.kanban-checklist label {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.kanban-checklist input {
+  margin: 2px 0 0;
+  flex-shrink: 0;
+  accent-color: var(--fg-muted);
+  cursor: pointer;
+}
+.kanban-checklist li.done span {
+  color: var(--fg-muted);
+  text-decoration: line-through;
+}
+.kanban-more {
+  color: var(--fg-muted);
+  padding-left: 20px;
+}
+.kanban-blocked {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+/* Linked tasks read like task cards' rows, inset under the card's title. */
+.plan-tasks {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.plan-task {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.plan-tasks :is(.task-board-line, .task-board-row, .task-board-ask) {
+  padding-left: 0;
+}
+/* A branch with no open task is one line: the name, then its copy button. */
+.plan-task.task-board-row {
+  flex-direction: row;
+}
+.plan-task-open {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.plan-task-open .task-board-glyph {
+  margin-top: 0;
+}
+.plan-task-open:hover {
+  color: var(--fg);
+}
+.plan-task-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--fg);
+}
+.plan-task-state {
+  flex-shrink: 0;
+  margin-left: auto;
+  white-space: nowrap;
+}
+.kanban-branch {
+  min-width: 0;
+  font-family: var(--font-mono, monospace);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-board-chip.kanban-issue {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.task-board-chip.kanban-issue.closed {
+  text-decoration: line-through;
+}
+.plan-card-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+/* A routine action: a plain border, at full strength on the hovered or focused card. */
+.kanban-start {
+  position: absolute;
+  z-index: 1;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--island-bg);
+  color: var(--fg);
+  cursor: pointer;
+}
+.kanban-start:hover {
+  background: color-mix(in srgb, var(--fg) 7%, var(--island-bg));
+}
+/* Start waits in the card's corner until the card is hovered or focused; room
+   is kept for it, so the title never runs under it. */
+.plan-card-head:has(.kanban-start) {
+  padding-right: 24px;
+}
+.plan-card:not(:hover, :focus-within) .kanban-start {
+  opacity: 0;
+}
+.kanban-progress {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.task-board-chip + .kanban-progress {
+  margin-left: 0;
+}
+.plan-card-footer .task-board-chip {
+  margin-left: auto;
+}
+.plan-card-editing {
+  list-style: none;
+}
+
+/* --- Card editor --- */
+
+/* Close buttons in the popovers and the editor's chips. */
+.kanban .kanban-icon {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-muted);
+  padding: 4px;
+  line-height: 1;
+}
+.kanban .kanban-icon:hover:not(:disabled) {
+  color: var(--fg);
+}
+.kanban .kanban-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  height: 18px;
+  font-size: 11px;
+  border-radius: var(--radius-xs) !important;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.kanban .kanban-chip-remove {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.kanban-card-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border-focus);
+  border-radius: var(--radius-md);
+  background: var(--island-bg);
+  box-shadow: var(--shadow-soft);
+}
+.kanban .kanban-editor-title {
+  font-weight: 600;
+}
+.kanban-card-editor textarea {
+  resize: vertical;
+  min-height: 84px;
+  line-height: 1.45;
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+}
+.kanban-editor-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.kanban-editor-label {
+  flex: 0 0 64px;
+  color: var(--fg-muted);
+}
+.kanban-editor-row :is(select, input) {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+}
+.kanban-depends {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.kanban-editor-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kanban-editor-actions.secondary {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.kanban .kanban-quiet {
+  background: transparent;
+  border-color: transparent;
+  color: var(--fg-muted);
+  padding-inline: 6px;
+}
+
+/* --- Undo bar --- */
+
+.kanban-undo {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  z-index: 3;
+  max-width: min(560px, calc(100% - 40px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--island-bg);
+  box-shadow: var(--shadow-soft);
+  transform: translate(-50%, 8px);
+  opacity: 0;
+  visibility: hidden;
+  /* Base rule times the exit; .shown times the slightly longer entrance. */
+  transition:
+    opacity var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out),
+    visibility var(--motion-fast);
+}
+.kanban-undo.shown {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+  transition-duration: var(--motion-enter);
+}
+.kanban-undo-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kanban-undo button {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kanban *,
+  .kanban *::before,
+  .kanban *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* --- Map view --- */
+
+.kanban-view-toggle {
+  display: inline-flex;
+}
+.kanban .kanban-view-toggle button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.kanban .kanban-view-toggle button:last-child {
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+/* The pressed button's accent border stays whole next to its neighbour. */
+.kanban .kanban-view-toggle button[aria-pressed='true'] {
+  position: relative;
+}
+.kanban .kanban-map {
+  flex: 1;
+  /* Fills the page below the heading instead of the editor's own full height. */
+  height: auto;
+  margin: 8px 20px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+/* Tasks that wait on the user or failed stand out, as on the board's cards. */
+/* The map toolbar's flat buttons would leave the toggle without its outline. */
+.kanban-map .kanban-view-toggle button:not([aria-pressed='true']) {
+  border-color: var(--border);
+}
+.kanban-map .graph-task-badge[data-state='needs_input'] {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
+}
+.kanban-map .graph-task-badge[data-state='error'] {
+  color: var(--error);
+  border-color: color-mix(in srgb, var(--error) 55%, var(--border));
+}
+/* Fits "99 waiting", so the save state after it stays put as the count changes. */
+.kanban-chat-waiting {
+  display: inline-block;
+  min-width: 9ch;
+  margin-left: 6px;
+  color: var(--fg-muted);
+}

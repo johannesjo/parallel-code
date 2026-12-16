@@ -1,7 +1,10 @@
 import { documentAgentSupport } from '../documents/shared.js';
 
 /** Shared with the renderer so tour help describes the actual requested model. */
-export const ASK_CODE_MODELS = { claude: 'sonnet', minimax: 'MiniMax-M2.7' } as const;
+export const ASK_CODE_MODELS = { claude: 'sonnet', minimax: 'MiniMax-M3.1-Flash' } as const;
+
+/** Ordinary MiniMax choices; saved legacy/custom API model ids remain valid. */
+export const ASK_CODE_MINIMAX_MODELS = ['MiniMax-M3.1-Flash', 'MiniMax-M3', 'MiniMax-M4'] as const;
 
 /** Which CLI or API answers code questions and generates tours. */
 export type AskCodeProvider = 'claude' | 'minimax' | 'codex';
@@ -19,13 +22,23 @@ export const CODEX_MODEL_PATTERN = /^[a-z0-9][a-z0-9.-]{0,63}$/;
 export interface CodexModelChoice {
   slug: string;
   displayName: string;
+  /** Reasoning levels the model takes, when the cache lists them. */
+  efforts?: string[];
+  /** The model the CLI runs when the app names none; requests pass it explicitly. */
+  isDefault?: true;
+  /** The level the CLI runs this model at when the app names none. */
+  defaultEffort?: string;
 }
 
 /** Guards a model before it becomes a `--model` or `-m` argument to a CLI. */
 export function isAskCodeModel(provider: AskCodeProvider, value: unknown): value is string {
   if (typeof value !== 'string') return false;
   if (provider === 'codex') return CODEX_MODEL_PATTERN.test(value);
-  if (provider === 'minimax') return value === ASK_CODE_MODELS.minimax;
+  // This is a JSON API field, not a CLI argument. Keep explicit saved/custom
+  // model ids without putting them in the ordinary model picker.
+  if (provider === 'minimax') {
+    return value === value.trim() && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,199}$/.test(value);
+  }
   return (ASK_CODE_CLAUDE_MODELS as readonly string[]).includes(value);
 }
 
@@ -50,6 +63,14 @@ export function askCodeEnvFile(
 }
 
 /**
+ * The level Claude tours and answers run at when none is chosen; reviews name
+ * their own (see `withReviewEffort` in src/lib/task-review.ts).
+ * shortcut: fixed level — the CLI keeps its own default per full model id,
+ * which the aliases sent here do not name; read it if the CLI ever reports it.
+ */
+export const ASK_CODE_CLAUDE_EFFORT = 'medium';
+
+/**
  * Reasoning levels each CLI accepts, mirrored from the document runner so the
  * two never disagree. MiniMax is an HTTP call with no such setting.
  */
@@ -61,4 +82,9 @@ export function askCodeEfforts(provider: AskCodeProvider): readonly string[] {
 /** Guards an effort before it becomes a CLI argument. */
 export function isAskCodeEffort(provider: AskCodeProvider, value: unknown): value is string {
   return typeof value === 'string' && askCodeEfforts(provider).includes(value);
+}
+
+/** Guards a chat model id before it becomes a CLI argument; full ids come from agents' own args. */
+export function isChatModelId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9][\w.[\]-]{0,99}$/.test(value);
 }

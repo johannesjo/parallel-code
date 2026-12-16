@@ -6,8 +6,9 @@ import { AGENT_HOOK_STALE_MS, getAgentHookStatus, type AgentHookStatus } from '.
 import { scrollTaskIntoView } from './focused-panel';
 import { setActiveTask } from './navigation';
 import { collapseTask, uncollapseTask } from './tasks';
+import { closeVizSidePanel } from './visualizations';
 import { getPrChecks } from './pr-checks-state';
-import { getCoordinatorChildren } from './sidebar-order';
+import { getCoordinatorChildren, sortByProjectGroup } from './sidebar-order';
 import { getTaskOpenQuestions, isAgentIdle, type TaskOpenQuestion } from './taskStatus';
 
 // Activity baselines are session-only. Timed snoozes are also saved on the task.
@@ -59,7 +60,7 @@ interface AgentActivity {
   /** Facts derived from the hook status or, once it is gone, from output heuristics. */
   activity: string;
   hooked: boolean;
-  /** When the working/waiting claim was reported; only such claims expire. */
+  /** When the working claim was reported; only such claims expire. */
   claimAt?: number;
 }
 
@@ -87,7 +88,7 @@ function agentActivity(agentId: string, questions: readonly TaskOpenQuestion[]):
       hookMarker(hook),
     ]),
     hooked: hook !== null,
-    claimAt: hook && hook.state !== 'done' ? hook.updatedAt : undefined,
+    claimAt: hook?.state === 'working' ? hook.updatedAt : undefined,
   };
 }
 
@@ -139,11 +140,9 @@ function activityChange(
 
 /** Nearest foreground task, preferring the left neighbor as closing a task does. */
 function foregroundNeighbor(taskId: string, block: readonly string[]): string | undefined {
-  const index = store.taskOrder.indexOf(taskId);
-  const candidates = [
-    ...store.taskOrder.slice(0, index).reverse(),
-    ...store.taskOrder.slice(index + 1),
-  ];
+  const order = sortByProjectGroup(store.taskOrder);
+  const index = order.indexOf(taskId);
+  const candidates = [...order.slice(0, index).reverse(), ...order.slice(index + 1)];
   return candidates.find(
     (id) => !block.includes(id) && !isTaskBackgrounded(id) && matchesTaskProjectFilter(id),
   );
@@ -223,8 +222,17 @@ function moveTaskToBack(
     });
     setStore('tasks', taskId, 'snoozedUntil', snapshot.snoozedUntil);
     setStore('tasks', taskId, 'snoozedUntilCi', snapshot.untilCi);
+    // Shown beside Project chat again, it would count as opened and wake.
+    setStore(
+      'projects',
+      (p) => !!p.projectChatThreadTaskId && block.includes(p.projectChatThreadTaskId),
+      'projectChatThreadTaskId',
+      undefined,
+    );
     setStore('taskOrder', [...remaining, ...block]);
     if (store.activeTaskId && block.includes(store.activeTaskId)) {
+      // As on close: the neighbour is not what the user put beside the page.
+      closeVizSidePanel();
       if (neighbor) setActiveTask(neighbor);
       else {
         setStore('activeTaskId', null);
@@ -317,6 +325,15 @@ export function startBackgroundTaskWatcher(): () => void {
           setStore('focusMode', false);
         }
       }
+    });
+    // New, resumed and spawned tasks are appended to the order, which would land
+    // them behind waiting tiles. Keep the waiting tiles last instead.
+    createEffect(() => {
+      const order = store.taskOrder;
+      const back = order.filter(isTaskBackgrounded);
+      if (order.slice(order.length - back.length).every(isTaskBackgrounded)) return;
+      const front = order.filter((id) => !isTaskBackgrounded(id));
+      untrack(() => setStore('taskOrder', [...front, ...back]));
     });
     createEffect(() => {
       const deadlines = [...backgroundTasks().values()].flatMap((task) =>

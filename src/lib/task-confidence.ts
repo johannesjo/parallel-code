@@ -2,16 +2,27 @@ import {
   parseConfidencePayload,
   type ConfidencePayload,
 } from '../../electron/shared/task-confidence';
-import type { TaskBriefRecord } from './task-brief';
 
-/** A published rating plus when it arrived and which code it rated. */
+/**
+ * A rating plus when it arrived and which code it rated. The Confidence card
+ * holds it as card values; `cardConfidence` reads it back in this shape.
+ */
 export interface TaskConfidence extends ConfidencePayload {
   publishedAt: number;
   /** Fingerprint of the diff at publish time; unset until it has been read. */
   fingerprint?: string;
+  /** `review`: the app's own reviewer wrote it, not the task's agent rating itself. */
+  origin?: 'review';
+  /** The commit a review read, set only when the worktree had no uncommitted changes. */
+  headSha?: string;
+  /** Scores below this need attention; the card's own bar, else LOW_CONFIDENCE_SCORE. */
+  warnBelow?: number;
 }
 
-/** Restores a persisted rating; a malformed one is dropped rather than shown. */
+/**
+ * Restores a rating saved as `task.confidence`, before the Confidence card
+ * held it; a malformed one is dropped rather than shown.
+ */
 export function restoreTaskConfidence(value: unknown): TaskConfidence | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
@@ -21,36 +32,55 @@ export function restoreTaskConfidence(value: unknown): TaskConfidence | undefine
     if (typeof publishedAt !== 'number' || !Number.isFinite(publishedAt)) return undefined;
     const fingerprint =
       typeof record.fingerprint === 'string' ? record.fingerprint.slice(0, 64) : undefined;
-    return { ...payload, publishedAt, ...(fingerprint && { fingerprint }) };
+    return {
+      ...payload,
+      publishedAt,
+      ...(fingerprint && { fingerprint }),
+      ...(record.origin === 'review' && { origin: 'review' as const }),
+      ...(typeof record.headSha === 'string' && { headSha: record.headSha.slice(0, 64) }),
+    };
   } catch {
     return undefined;
   }
 }
 
+/** Scores below this are the ones worth reading; the rest need no attention. */
+export const LOW_CONFIDENCE_SCORE = 60;
+
 /**
- * A rating is out of date once a brief written after it saw different code.
- * Without both fingerprints there is nothing to compare, so it counts as current.
+ * The bar a rating's scores must reach for Finish and the merge check. The
+ * Confidence card's own bar can raise it, never lower it.
  */
-export function isConfidenceStale(
-  confidence: Pick<TaskConfidence, 'publishedAt' | 'fingerprint'>,
-  brief: Pick<TaskBriefRecord, 'generatedAt' | 'fingerprint'> | undefined,
-): boolean {
-  if (!brief?.fingerprint || !confidence.fingerprint) return false;
-  return brief.generatedAt > confidence.publishedAt && brief.fingerprint !== confidence.fingerprint;
+export function confidenceBar(rating: Pick<TaskConfidence, 'warnBelow'>): number {
+  return Math.max(LOW_CONFIDENCE_SCORE, rating.warnBelow ?? LOW_CONFIDENCE_SCORE);
 }
 
-// An agent rating its own work from memory scores high, so the default asks for
-// an audit by a fresh sub-agent where the agent supports one, and for scores
-// grounded in the diff and test runs either way.
-export const DEFAULT_CONFIDENCE_PROMPT =
-  'Rate the current changes on this task without changing any code. ' +
-  'Judge the diff against what I asked for, not against your own account of the work. ' +
-  'The diff is everything on this branch since it left the base branch, committed or not. ' +
-  'If you can start a sub-agent, have one that cannot see this conversation do the audit: ' +
-  'quote it every request I made verbatim, later corrections included, and have it read the diff and run the tests covering the changed files. ' +
-  'Otherwise re-read my requests, read the full diff and run those tests yourself. Do not update snapshots. ' +
-  'Score Correct, Complete and Minimal from 0 to 100, each with a one-line reason naming what keeps it from being higher; ' +
-  'count only what was verified. Add findings for gaps, changes I did not ask for, and risks. ' +
-  'Publish the rating with the confidence_publish tool of the parallel-code MCP server, ' +
-  'with source "sub-agent audit" or "self-check" for whichever ran. ' +
-  'If that tool is not available, say so and give the rating here instead.';
+/**
+ * The order the Confidence card shows scores in: correctness first, so the
+ * score that matters most is always in the same place; then the lowest, which
+ * stands for the whole; then the rest as published.
+ */
+export function inConfidenceOrder<T extends { label: string; score: number }>(scores: T[]): T[] {
+  const lowest = scores.reduce<T | undefined>(
+    (low, entry) => (!low || entry.score < low.score ? entry : low),
+    undefined,
+  );
+  const rank = (entry: T) => (/^correct/i.test(entry.label) ? 0 : entry === lowest ? 1 : 2);
+  return [...scores].sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * Whether the code moved on since the rating: the newest diff fingerprint was
+ * read after it and differs. Without both fingerprints there is nothing to
+ * compare, so it counts as current.
+ */
+export function isConfidenceOutdated(
+  confidence: Pick<TaskConfidence, 'publishedAt' | 'fingerprint'>,
+  codeFingerprint: { fingerprint: string; at: number } | undefined,
+): boolean {
+  if (!codeFingerprint || !confidence.fingerprint) return false;
+  return (
+    codeFingerprint.at > confidence.publishedAt &&
+    codeFingerprint.fingerprint !== confidence.fingerprint
+  );
+}

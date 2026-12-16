@@ -1,15 +1,12 @@
 import { randomUUID } from 'crypto';
-import { execFile } from 'child_process';
-import { promisify } from 'util';
 import { writeFileSync, readFileSync, existsSync, unlinkSync } from 'fs';
 import { readFile as fsReadFile, unlink as fsUnlink, lstat as fsLstat } from 'fs/promises';
 import { atomicWriteFile } from './atomic.js';
 import { isKimiCommand } from './agent-args.js';
 import { info as logInfo, warn as logWarn } from '../log.js';
+import { exec, plainPatchArgs } from '../ipc/git-exec.js';
 import { join } from 'path';
 import os from 'os';
-
-const execAsync = promisify(execFile);
 
 const PREAMBLE_MD_FILES = ['AGENTS.md', 'GEMINI.md', '.agent.md'] as const;
 
@@ -33,6 +30,7 @@ export type PreambleWriteQueue = Map<string, Promise<void>>;
 
 export interface InjectedSubTaskPreamble {
   filePath?: string;
+  /** The file's bytes, one character each (see RAW). */
   originalContent: string | null;
   existedBefore: boolean;
   restoreOnFailure: boolean;
@@ -81,6 +79,14 @@ async function skipIfSymlink(filePath: string, action: string): Promise<boolean>
   return true;
 }
 
+/**
+ * Instruction files are read and written byte for byte: `latin1` turns each
+ * byte into one character and back, so a file in an encoding other than UTF-8
+ * keeps its bytes around the block, whose markers are ASCII. Decoding it as
+ * UTF-8 would replace them, and the cleanup commit would land the damage.
+ */
+const RAW = 'latin1';
+
 const START_LINE = /^<sub-task-mode>[ \t]*\r?$/m;
 const END_LINE = /^<\/sub-task-mode>[ \t]*\r?$/m;
 
@@ -108,7 +114,7 @@ async function injectMarkdownPreamble(
       return;
     }
     try {
-      originalContent = await fsReadFile(filePath, 'utf8');
+      originalContent = await fsReadFile(filePath, RAW);
     } catch (err) {
       if (errorCode(err) !== 'ENOENT') throw err;
       originalContent = null;
@@ -119,7 +125,9 @@ async function injectMarkdownPreamble(
     const block = eol === '\n' ? preamble : preamble.replace(/\n/g, eol);
     await atomicWriteFile(
       filePath,
-      originalContent ? `${originalContent}${eol}${eol}${block}` : block,
+      originalContent
+        ? Buffer.concat([Buffer.from(originalContent, RAW), Buffer.from(`${eol}${eol}${block}`)])
+        : block,
     );
   });
   if (skipped) {
@@ -175,7 +183,7 @@ export async function restoreSubTaskPreambleInjection(
   if (!injection || !filePath || !injection.restoreOnFailure) return;
   const restore = async (): Promise<void> => {
     if (injection.originalContent !== null) {
-      await atomicWriteFile(filePath, injection.originalContent);
+      await atomicWriteFile(filePath, Buffer.from(injection.originalContent, RAW));
       return;
     }
     try {
@@ -272,15 +280,18 @@ export async function buildNormalizedPreambleFileDiff(
 ): Promise<string> {
   const filePath = join(worktreePath, filename);
   if (!existsSync(filePath)) return '';
+  // JSON is UTF-8 text; an instruction file is compared byte for byte (see RAW).
+  const isSettings = filename === '.claude/settings.local.json';
+  const encoding = isSettings ? 'utf8' : RAW;
   let worktreeContent: string;
   try {
-    worktreeContent = readFileSync(filePath, 'utf8');
+    worktreeContent = readFileSync(filePath, encoding);
   } catch {
     return '';
   }
 
   let normalizedContent: string;
-  if (filename === '.claude/settings.local.json') {
+  if (isSettings) {
     try {
       const s = JSON.parse(worktreeContent) as Record<string, unknown>;
       if (typeof s.systemPrompt === 'string') {
@@ -301,10 +312,11 @@ export async function buildNormalizedPreambleFileDiff(
 
   let baseContent = '';
   try {
-    const { stdout } = await execAsync('git', ['show', `${baseSha}:${filename}`], {
+    const { stdout } = await exec('git', ['show', `${baseSha}:${filename}`], {
       cwd: worktreePath,
+      encoding: 'buffer',
     });
-    baseContent = stdout;
+    baseContent = stdout.toString(encoding);
   } catch {
     baseContent = '';
   }
@@ -315,11 +327,18 @@ export async function buildNormalizedPreambleFileDiff(
   const tmpBase = join(os.tmpdir(), `parallel-code-base-${id}`);
   const tmpNorm = join(os.tmpdir(), `parallel-code-norm-${id}`);
   try {
-    writeFileSync(tmpBase, baseContent);
-    writeFileSync(tmpNorm, normalizedContent);
+    writeFileSync(tmpBase, baseContent, encoding);
+    writeFileSync(tmpNorm, normalizedContent, encoding);
     let diffOut = '';
     try {
-      const { stdout } = await execAsync('git', ['diff', '--no-index', '-U3', tmpBase, tmpNorm]);
+      const { stdout } = await exec('git', [
+        'diff',
+        '--no-index',
+        '-U3',
+        ...plainPatchArgs(),
+        tmpBase,
+        tmpNorm,
+      ]);
       diffOut = stdout;
     } catch (e: unknown) {
       const err = e as { stdout?: string; code?: number };
@@ -363,14 +382,14 @@ export async function stripPreambleFromBranch(task: StripPreambleTask): Promise<
       if (await skipIfSymlink(filePath, 'strip')) return;
       let content: string;
       try {
-        content = await fsReadFile(filePath, 'utf8');
+        content = await fsReadFile(filePath, RAW);
       } catch {
         return;
       }
       if (!hasPreambleBlock(content)) return;
       const stripped = removePreambleBlock(content);
       if (stripped.trim() || task.preambleFileExistedBefore) {
-        await atomicWriteFile(filePath, stripped);
+        await atomicWriteFile(filePath, Buffer.from(stripped, RAW));
       } else {
         await fsUnlink(filePath);
       }

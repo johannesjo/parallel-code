@@ -1,13 +1,18 @@
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { lastPrintedPrUrl } from '../shared/printed-pr-url.js';
 import { readContextUsage } from '../shared/agent-chat-types.js';
 import { unifiedDiff, wholeFileDiff } from '../shared/chat-diffs.js';
+import { elicitationResult, readElicitation } from './codex-elicitation.js';
+import { markTurnTook } from '../shared/chat-turn-time.js';
+import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import type {
-  ChatDecision,
   ChatDiff,
   ChatItem,
   ChatImage,
   ChatModel,
+  ChatCommand,
+  ChatReply,
   AgentChatState,
 } from '../shared/agent-chat-types.js';
 
@@ -15,6 +20,9 @@ type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as RecordValue) : {};
 const string = (value: unknown): string => (typeof value === 'string' ? value : '');
+/** Codex times are whole seconds since the epoch; chat items count milliseconds. */
+const seconds = (value: unknown): number | undefined =>
+  typeof value === 'number' && value > 0 ? value * 1000 : undefined;
 
 /** Codex sends a whole file for an add or delete and a unified diff for an update. */
 function changeDiff(value: unknown): ChatDiff | undefined {
@@ -28,11 +36,18 @@ function changeDiff(value: unknown): ChatDiff | undefined {
   return unifiedDiff(path, text);
 }
 
-function chatItem(value: unknown, completed = true): ChatItem | undefined {
-  const item = record(value);
+const paragraphs = (value: unknown): string =>
+  (Array.isArray(value) ? value : []).map(string).filter(Boolean).join('\n\n');
+
+function chatItem(item: RecordValue, completed: boolean): ChatItem | undefined {
   const id = string(item.id);
   if (!id) return;
   if (item.type === 'agentMessage') return { id, kind: 'assistant', text: string(item.text) };
+  if (item.type === 'reasoning') {
+    // The summary is what Codex means to show; raw reasoning comes only when configured.
+    const text = paragraphs(item.summary) || paragraphs(item.content);
+    return text ? { id, kind: 'thinking', text } : undefined;
+  }
   if (item.type === 'userMessage') {
     const content = Array.isArray(item.content) ? item.content : [];
     const images = content.flatMap<ChatImage>((part) => {
@@ -72,6 +87,10 @@ function chatItem(value: unknown, completed = true): ChatItem | undefined {
     status = 'failed';
   if (item.status === 'declined') status = 'declined';
   if (item.type === 'commandExecution') {
+    const userShell = item.source === 'userShell';
+    // Codex reports an aborted shell as a failed command with a synthetic exit code.
+    const aborted =
+      userShell && item.exitCode === -1 && item.aggregatedOutput === 'command aborted by user';
     const files = (Array.isArray(item.commandActions) ? item.commandActions : []).flatMap(
       (action) =>
         record(action).type === 'read' && typeof record(action).path === 'string'
@@ -80,15 +99,15 @@ function chatItem(value: unknown, completed = true): ChatItem | undefined {
     );
     return {
       id,
-      kind: 'tool',
+      kind: userShell ? 'shell' : 'tool',
       text: string(item.aggregatedOutput),
       activity: {
         type: 'command',
         command: string(item.command),
         ...(files.length ? { files } : {}),
         label: string(item.command) || 'Shell command',
-        status,
-        ...(typeof item.exitCode === 'number' ? { exitCode: item.exitCode } : {}),
+        status: aborted ? 'interrupted' : status,
+        ...(!aborted && typeof item.exitCode === 'number' ? { exitCode: item.exitCode } : {}),
       },
     };
   }
@@ -127,13 +146,40 @@ function chatItem(value: unknown, completed = true): ChatItem | undefined {
   }
 }
 
+/** Read tool results without scanning their arguments, which may cite unrelated PRs. */
+function toolResultPrUrl(item: RecordValue): string | undefined {
+  let content: unknown;
+  if (item.type === 'functionCallOutput') content = item.output;
+  else if (item.type === 'dynamicToolCall') content = item.contentItems;
+  else if (item.type === 'mcpToolCall') {
+    const result = record(item.result);
+    const structured = record(result.structuredContent);
+    const url =
+      lastPrintedPrUrl(string(structured.html_url)) ?? lastPrintedPrUrl(string(structured.url));
+    if (url) return url;
+    content = result.content;
+  }
+  if (typeof content === 'string') return lastPrintedPrUrl(content);
+  if (Array.isArray(content)) {
+    for (let index = content.length - 1; index >= 0; index--) {
+      const part = record(content[index]);
+      const url = lastPrintedPrUrl(string(part.type === 'resource_link' ? part.uri : part.text));
+      if (url) return url;
+    }
+  }
+}
+
 /** One official Codex app-server process per chat. No credentials leave that process. */
 export class CodexChat {
   readonly state: AgentChatState = { status: 'starting', items: [], requests: [] };
+  private cwd?: string;
+  private skills = new Map<string, string>();
   private sequence = 0;
   private turnId?: string;
   private interruptRequested = false;
   private stopped = false;
+  /** Ids of pending MCP elicitations, which take a different answer shape. */
+  private elicitations = new Set<string | number>();
   private pending = new Map<
     number,
     {
@@ -143,12 +189,14 @@ export class CodexChat {
     }
   >();
   private publishTimer?: ReturnType<typeof setTimeout>;
-  private sendState: (state: AgentChatState) => void;
+  /** Items streamed into since the last state sent; a streaming tick sends only these. */
+  private changedItems = new Set<string>();
+  private sendState: (state: ChatStateMessage) => void;
   private observers = new Set<(state: AgentChatState) => void>();
 
   constructor(
     private proc: ChildProcessWithoutNullStreams,
-    publish: (state: AgentChatState) => void,
+    publish: (state: ChatStateMessage) => void,
   ) {
     this.sendState = publish;
     const lines = createInterface({ input: proc.stdout });
@@ -177,7 +225,7 @@ export class CodexChat {
     });
   }
 
-  subscribe(publish: (state: AgentChatState) => void): void {
+  subscribe(publish: (state: ChatStateMessage) => void): void {
     this.sendState = publish;
     this.publish();
   }
@@ -187,7 +235,13 @@ export class CodexChat {
     return () => this.observers.delete(listener);
   }
 
-  async start(cwd: string, threadId?: string, skipPermissions = false): Promise<void> {
+  async start(
+    cwd: string,
+    threadId?: string,
+    skipPermissions = false,
+    launch: { model?: string; effort?: string } = {},
+  ): Promise<void> {
+    this.cwd = cwd;
     await this.rpc('initialize', {
       clientInfo: { name: 'parallel_code', title: 'Parallel Code', version: '2.0.0' },
       capabilities: { experimentalApi: true },
@@ -206,22 +260,59 @@ export class CodexChat {
       }),
     );
     const thread = record(result.thread);
-    this.state.model = string(result.model) || undefined;
-    this.state.reasoningEffort = string(result.reasoningEffort) || undefined;
+    // Each turn sends the state's model and level, so a launch choice applies from the first.
+    this.state.model = launch.model || string(result.model) || undefined;
+    this.state.reasoningEffort = launch.effort || string(result.reasoningEffort) || undefined;
     if (this.stopped) throw new Error('Codex chat stopped while connecting.');
     this.state.threadId = string(thread.id);
     if (!this.state.threadId) throw new Error('Codex did not return a conversation ID.');
-    for (const turn of Array.isArray(thread.turns) ? thread.turns : []) {
-      for (const item of Array.isArray(record(turn).items)
-        ? (record(turn).items as unknown[])
-        : []) {
-        this.upsert(chatItem(item));
-      }
+    for (const value of Array.isArray(thread.turns) ? thread.turns : []) {
+      const turn = record(value);
+      // History keeps times per turn, in seconds, not per item.
+      const startedAt = seconds(turn.startedAt);
+      for (const item of Array.isArray(turn.items) ? (turn.items as unknown[]) : [])
+        this.upsert(item, true, startedAt);
+      const endedAt = seconds(turn.completedAt);
+      if (endedAt) markTurnTook(this.state.items, endedAt);
     }
     this.interruptActivities();
     this.state.status = 'ready';
     this.publish();
     await this.loadModels();
+    await this.loadSkills();
+  }
+
+  private async loadSkills(): Promise<void> {
+    try {
+      const result = record(await this.rpc('skills/list', { cwds: [this.cwd] }));
+      if (!Array.isArray(result.data)) throw new Error('Invalid skill list.');
+      const skills = new Map<string, string>();
+      const commands: ChatCommand[] = [];
+      for (const entry of result.data) {
+        const group = record(entry);
+        if (group.cwd !== this.cwd || !Array.isArray(group.skills)) continue;
+        for (const value of group.skills) {
+          const skill = record(value);
+          const name = string(skill.name);
+          const path = string(skill.path);
+          if (!name || !path || skill.enabled === false || skills.has(name)) continue;
+          skills.set(name, path);
+          commands.push({
+            name,
+            description: string(skill.description),
+            argumentHint: '',
+            prefix: '$',
+          });
+        }
+      }
+      this.skills = skills;
+      this.state.commands = commands;
+    } catch {
+      // Older app-servers may not support discovery; chat remains usable.
+      this.skills.clear();
+      this.state.commands = undefined;
+    }
+    this.publish();
   }
 
   async loadModels(): Promise<void> {
@@ -288,7 +379,29 @@ export class CodexChat {
     this.publish();
   }
 
-  async send(text: string, images: ChatImage[] = []): Promise<void> {
+  send(text: string, images: ChatImage[] = []): Promise<void> {
+    return this.startTurn('turn/start', {
+      ...(this.state.model ? { model: this.state.model } : {}),
+      ...(this.state.reasoningEffort ? { effort: this.state.reasoningEffort } : {}),
+      input: [
+        { type: 'text', text },
+        ...this.skillInput(text),
+        ...images.map((image) => ({
+          type: 'image',
+          url: `data:${image.mediaType};base64,${image.data}`,
+        })),
+      ],
+    });
+  }
+
+  runShell(command: string): Promise<void> {
+    return this.startTurn('thread/shellCommand', { command });
+  }
+
+  private async startTurn(
+    method: 'turn/start' | 'thread/shellCommand',
+    params: RecordValue,
+  ): Promise<void> {
     if (this.state.status !== 'ready')
       throw new Error('Wait for Codex to finish or stop the current response.');
     this.state.status = 'working';
@@ -299,34 +412,31 @@ export class CodexChat {
     this.state.error = undefined;
     this.publish();
     try {
-      const result = record(
-        await this.rpc('turn/start', {
-          threadId: this.state.threadId,
-          ...(this.state.model ? { model: this.state.model } : {}),
-          ...(this.state.reasoningEffort ? { effort: this.state.reasoningEffort } : {}),
-          input: [
-            { type: 'text', text },
-            ...images.map((image) => ({
-              type: 'image',
-              url: `data:${image.mediaType};base64,${image.data}`,
-            })),
-          ],
-        }),
-      );
-      if (this.state.status === 'working') {
-        this.turnId = string(record(result.turn).id);
-        if (this.interruptRequested)
-          void this.interrupt().catch((err: unknown) => {
-            this.state.error = err instanceof Error ? err.message : String(err);
-            this.publish();
-          });
-      }
+      const result = record(await this.rpc(method, { threadId: this.state.threadId, ...params }));
+      // Shell commands acknowledge with {} and deliver their turn ID in turn/started.
+      const id = string(record(result.turn).id);
+      if (id && this.state.status === 'working') this.trackTurn(id);
     } catch (err) {
       if (!this.stopped) this.state.status = 'ready';
       this.state.error = err instanceof Error ? err.message : String(err);
       this.publish();
       throw err;
     }
+  }
+
+  private skillInput(text: string): { type: 'skill'; name: string; path: string }[] {
+    const name = /^\$(\S+)(?:\s|$)/.exec(text)?.[1];
+    const path = name ? this.skills.get(name) : undefined;
+    return name && path ? [{ type: 'skill', name, path }] : [];
+  }
+
+  private trackTurn(id: string): void {
+    this.turnId = id;
+    if (this.interruptRequested)
+      void this.interrupt().catch((err: unknown) => {
+        this.state.error = err instanceof Error ? err.message : String(err);
+        this.publish();
+      });
   }
 
   async interrupt(): Promise<void> {
@@ -339,15 +449,16 @@ export class CodexChat {
     await this.rpc('turn/interrupt', { threadId: this.state.threadId, turnId: this.turnId });
   }
 
-  respond(id: string | number, decision: ChatDecision, answers?: Record<string, string>): void {
+  respond(id: string | number, { decision, answers, note }: ChatReply): void {
     const request = this.state.requests.find((r) => r.id === id);
     if (!request) throw new Error('This request is no longer pending.');
     // Codex requests never offer to be remembered, so an "always" can only reach here
     // from a stale card; answer the one ask rather than send the app-server a word it
     // does not know.
     const answer = decision === 'decline' ? 'decline' : 'accept';
-    const result =
-      request.kind === 'question'
+    const result = this.elicitations.has(id)
+      ? elicitationResult(decision)
+      : request.kind === 'question'
         ? {
             answers: Object.fromEntries(
               (request.questions ?? []).map((q) => [q.id, { answers: [answers?.[q.id] ?? ''] }]),
@@ -355,8 +466,32 @@ export class CodexChat {
           }
         : { decision: answer };
     this.write({ id, result });
+    this.elicitations.delete(id);
     this.state.requests = this.state.requests.filter((r) => r.id !== id);
     this.publish();
+    if (decision === 'decline' && note) void this.steer(note);
+  }
+
+  /**
+   * Codex's approval answer has no room for words, so a decline's note joins the
+   * running turn as user input, which the agent reads before its next step.
+   */
+  private async steer(text: string): Promise<void> {
+    try {
+      if (!this.turnId) throw new Error('The response has already finished.');
+      await this.rpc('turn/steer', {
+        threadId: this.state.threadId,
+        expectedTurnId: this.turnId,
+        input: [{ type: 'text', text }],
+      });
+    } catch (err) {
+      // The turn can end on the decline before the note arrives; the note then
+      // starts the next one, as if the user had sent it.
+      // startTurn shows its own failure in the chat, so nothing is left to report.
+      if (this.state.status === 'ready') return this.send(text).catch(() => undefined);
+      this.state.error = `Codex did not get your note: ${err instanceof Error ? err.message : String(err)}`;
+      this.publish();
+    }
   }
 
   async release(): Promise<Pick<AgentChatState, 'threadId' | 'model' | 'reasoningEffort'>> {
@@ -419,6 +554,7 @@ export class CodexChat {
     this.state.status = 'closed';
     this.state.error = message;
     this.state.requests = [];
+    this.elicitations.clear();
     this.interruptActivities();
     for (const p of this.pending.values()) {
       clearTimeout(p.timer);
@@ -455,15 +591,45 @@ export class CodexChat {
   private publish(): void {
     if (this.publishTimer) clearTimeout(this.publishTimer);
     this.publishTimer = undefined;
+    this.changedItems.clear();
     this.sendState(this.state);
     for (const observer of this.observers) observer(this.state);
   }
 
-  private upsert(item: ChatItem | undefined): void {
-    if (!item) return;
-    const index = this.state.items.findIndex((i) => i.id === item.id);
-    if (index === -1) this.state.items.push(item);
-    else this.state.items[index] = item;
+  /** Coalesces streamed text; the renderer gets only the items that changed. */
+  private schedulePatch(id: string): void {
+    this.changedItems.add(id);
+    this.publishTimer ??= setTimeout(() => {
+      this.publishTimer = undefined;
+      const patch = chatStatePatch(this.state, this.changedItems);
+      this.changedItems.clear();
+      this.sendState(patch);
+      for (const observer of this.observers) observer(this.state);
+    }, 50);
+  }
+
+  /** `at` is when the turn the item belongs to started, which dates the user's message. */
+  private upsert(value: unknown, completed: boolean, at: number | undefined): void {
+    const raw = record(value);
+    const item = chatItem(raw, completed);
+    const index = item ? this.state.items.findIndex((i) => i.id === item.id) : -1;
+    const previous = this.state.items[index];
+    if (item) {
+      const sentAt = previous?.at ?? at;
+      if ((item.kind === 'user' || item.kind === 'shell') && sentAt) item.at = sentAt;
+      // On Stop, Codex replaces the command's output with an abort notice.
+      if (item.kind === 'shell' && item.activity?.status === 'interrupted')
+        item.text = previous?.text || item.text;
+      if (previous) this.state.items[index] = item;
+      else this.state.items.push(item);
+    }
+    if (completed && raw.status !== 'inProgress') {
+      const url =
+        item?.kind === 'assistant' || item?.activity?.type === 'command'
+          ? lastPrintedPrUrl(item.text || previous?.text || '')
+          : toolResultPrUrl(raw);
+      if (url) this.state.printedPrUrl = url;
+    }
   }
 
   private interruptActivities(): void {
@@ -510,6 +676,8 @@ export class CodexChat {
             ]
               .filter(Boolean)
               .join('\n') || 'Allow these file changes?',
+          diffs: item?.activity?.diffs,
+          callId: string(params.itemId) || undefined,
         });
       } else if (method === 'item/tool/requestUserInput') {
         const questions = Array.isArray(params.questions) ? params.questions : [];
@@ -531,6 +699,17 @@ export class CodexChat {
             };
           }),
         });
+      } else if (method === 'mcpServer/elicitation/request') {
+        const request = readElicitation(id, params);
+        if (!request) {
+          // Cancel rather than error: the MCP server gets a normal "user dismissed" answer.
+          this.write({ id, result: { action: 'cancel' } });
+          this.state.error = `Codex relayed an MCP request Parallel Code chat cannot show (${string(params.serverName) || 'unknown server'}); it was cancelled.`;
+          this.publish();
+          return;
+        }
+        this.elicitations.add(id);
+        this.state.requests.push(request);
       } else {
         // Never leave an unsupported server request hanging or silently approve it.
         this.write({
@@ -541,8 +720,17 @@ export class CodexChat {
         this.publish();
         return;
       }
+    } else if (method === 'serverRequest/resolved') {
+      // Requests from child threads are shown too; resolve them by request ID
+      // before filtering conversation-specific notifications.
+      this.state.requests = this.state.requests.filter((r) => r.id !== params.requestId);
+      this.elicitations.delete(params.requestId as string | number);
+    } else if (params.threadId && params.threadId !== this.state.threadId) {
+      // Notifications for another thread must not change this conversation's
+      // transcript or make its working indicator start or stop.
+      return;
     } else if (method === 'item/started' || method === 'item/completed') {
-      this.upsert(chatItem(params.item, method === 'item/completed'));
+      this.upsert(params.item, method === 'item/completed', Date.now());
     } else if (
       method === 'item/agentMessage/delta' ||
       method === 'item/commandExecution/outputDelta'
@@ -554,7 +742,7 @@ export class CodexChat {
         this.state.items.push(item);
       }
       item.text += string(params.delta);
-      if (!this.publishTimer) this.publishTimer = setTimeout(() => this.publish(), 50);
+      this.schedulePatch(id);
       return;
     } else if (method === 'thread/tokenUsage/updated') {
       if (params.threadId !== this.state.threadId) return;
@@ -592,19 +780,25 @@ export class CodexChat {
         };
       });
     } else if (method === 'turn/started') {
-      this.turnId = string(record(params.turn).id);
       this.state.status = 'working';
+      this.trackTurn(string(record(params.turn).id));
     } else if (method === 'turn/completed') {
+      const completedId = string(record(params.turn).id);
+      if (this.turnId && completedId && completedId !== this.turnId) return;
       this.state.interrupted = record(params.turn).status === 'interrupted';
+      markTurnTook(this.state.items, Date.now());
       this.interruptActivities();
       this.turnId = undefined;
       this.state.status = 'ready';
       this.state.requests = [];
+      this.elicitations.clear();
       const error = record(record(params.turn).error);
       if (error.message) this.state.error = string(error.message);
-    } else if (method === 'serverRequest/resolved') {
-      this.state.requests = this.state.requests.filter((r) => r.id !== params.requestId);
+    } else if (method === 'skills/changed') {
+      void this.loadSkills();
+      return;
     } else if (method === 'error') {
+      if (params.willRetry === true) return;
       this.state.error = string(record(params.error).message) || 'Codex encountered an error.';
     } else return;
     this.publish();

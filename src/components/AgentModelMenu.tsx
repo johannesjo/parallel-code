@@ -2,25 +2,27 @@ import type { JSX } from 'solid-js';
 import { ModelMenu } from './ModelMenu';
 import {
   ASK_CODE_CLAUDE_MODELS,
-  ASK_CODE_MODELS,
+  ASK_CODE_MINIMAX_MODELS,
   type AskCodeProvider,
 } from '../../electron/shared/ask-code-models';
+import { reasoningEffortLabel } from '../../electron/shared/chat-messages';
+import { chosenEffort, effortChoices, modelToRun } from '../lib/ask-code-model';
 import { codexModels, loadCodexModels } from '../lib/codex-models';
 import { store } from '../store/core';
-import { setAskCodeModel, setAskCodeProvider } from '../store/store';
+import { setAskCodeEffort, setAskCodeModel, setAskCodeProvider } from '../store/store';
 import { askCodeLabel } from './understanding/ask-code-label';
 import { defaultAskCodeModel } from '../../electron/shared/ask-code-models';
 
 interface ModelChoice {
   provider: AskCodeProvider;
-  /** Undefined for MiniMax, which offers a single model. */
-  model?: string;
+  model: string;
   label: string;
   /** Shown on hover where the label is a display name, not the slug sent to the CLI. */
   title?: string;
 }
 
 interface ModelGroup {
+  provider: AskCodeProvider;
   heading: string;
   choices: ModelChoice[];
   /** Shown in place of the rows when a provider offers nothing. */
@@ -31,9 +33,10 @@ interface ModelGroup {
  * The providers in one flat list, so arrow keys walk them in the order shown.
  * Codex models come from its CLI cache, so that group can be empty.
  */
-function groups(): ModelGroup[] {
+export function modelGroups(): ModelGroup[] {
   return [
     {
+      provider: 'claude',
       heading: 'Claude Code',
       choices: ASK_CODE_CLAUDE_MODELS.map((model) => ({
         provider: 'claude' as const,
@@ -42,6 +45,7 @@ function groups(): ModelGroup[] {
       })),
     },
     {
+      provider: 'codex',
       heading: 'Codex',
       choices: codexModels().map((model) => ({
         provider: 'codex' as const,
@@ -52,15 +56,31 @@ function groups(): ModelGroup[] {
       empty: 'No Codex models found',
     },
     {
+      provider: 'minimax',
       heading: 'MiniMax',
-      choices: [{ provider: 'minimax', label: ASK_CODE_MODELS.minimax }],
+      choices: ASK_CODE_MINIMAX_MODELS.map((model) => ({
+        provider: 'minimax' as const,
+        model,
+        label: model,
+      })),
     },
   ];
 }
 
-function pick(choice: ModelChoice): void {
+/** Identifies a choice across providers, whose model names can collide. */
+export function modelKey(choice: ModelChoice): string {
+  return `${choice.provider}:${choice.model ?? ''}`;
+}
+
+/** Makes the choice under `key` the shared preference; undefined when none matches. */
+export function pickModel(key: string): ModelChoice | undefined {
+  const choice = modelGroups()
+    .flatMap((group) => group.choices)
+    .find((candidate) => modelKey(candidate) === key);
+  if (!choice) return undefined;
   setAskCodeProvider(choice.provider);
   if (choice.model) setAskCodeModel(choice.model);
+  return choice;
 }
 
 /** Shared model choices and preference for tours, code questions, and new reviewers. */
@@ -68,39 +88,63 @@ export function AgentModelMenu(props: {
   style?: JSX.CSSProperties;
   class?: string;
   label?: string;
+  /** Show the chosen model on the trigger instead of a bare chevron. */
+  showModel?: boolean;
+  /** Offer the provider's reasoning levels below the models, remembered per provider. */
+  showEffort?: boolean;
   disabled?: boolean;
   providers?: AskCodeProvider[];
   provider?: AskCodeProvider;
+  /** What the launch's own args set, shown where the app has no choice of its own. */
+  configured?: { model: string; effort: string };
   onSelect?: (provider: AskCodeProvider) => void;
 }) {
   const availableGroups = () =>
-    groups().filter(
-      (group) =>
-        !props.providers ||
-        group.choices.some((choice) => props.providers?.includes(choice.provider)),
-    );
+    // By provider, so Codex keeps its group while its models are still loading.
+    modelGroups().filter((group) => !props.providers || props.providers.includes(group.provider));
   const choices = () => availableGroups().flatMap((group) => group.choices);
   const provider = () => props.provider ?? store.askCodeProvider;
   const model = () =>
-    provider() === store.askCodeProvider ? store.askCodeModel : defaultAskCodeModel(provider());
-  const key = (choice: ModelChoice) => `${choice.provider}:${choice.model ?? ''}`;
+    modelToRun(
+      provider(),
+      (provider() === store.askCodeProvider
+        ? store.askCodeModel
+        : defaultAskCodeModel(provider())) ||
+        (props.configured?.model ?? ''),
+    );
+  const modelText = () =>
+    choices().find((choice) => choice.provider === provider() && choice.model === model())?.label ||
+    model() ||
+    askCodeLabel(provider(), '');
+  const efforts = () => (props.showEffort ? effortChoices(provider(), model()) : []);
+  const effort = () =>
+    props.showEffort ? chosenEffort(provider(), model(), props.configured?.effort) : '';
+  const effortText = () => (effort() ? ` · ${reasoningEffortLabel(effort())}` : '');
   return (
     <ModelMenu
       {...props}
       label={props.label ?? 'Model'}
-      title={`Model: ${askCodeLabel(provider(), model())}`}
-      value={`${provider()}:${provider() === 'minimax' ? '' : model()}`}
+      text={props.showModel ? `${modelText()}${effortText()}` : undefined}
+      title={`Model: ${askCodeLabel(provider(), model())}${effortText()}`}
+      value={`${provider()}:${model()}`}
       groups={availableGroups().map((group) => ({
         ...group,
-        choices: group.choices.map((choice) => ({ ...choice, value: key(choice) })),
+        choices: group.choices.map((choice) => ({ ...choice, value: modelKey(choice) })),
       }))}
+      section={
+        efforts().length > 0
+          ? {
+              heading: 'Reasoning',
+              choices: efforts().map((value) => ({ value, label: reasoningEffortLabel(value) })),
+              value: effort(),
+              onSelect: (value) => setAskCodeEffort(provider(), value),
+            }
+          : undefined
+      }
       onOpen={loadCodexModels}
       onSelect={(value) => {
-        const choice = choices().find((choice) => key(choice) === value);
-        if (choice) {
-          pick(choice);
-          props.onSelect?.(choice.provider);
-        }
+        const choice = pickModel(value);
+        if (choice) props.onSelect?.(choice.provider);
       }}
     />
   );

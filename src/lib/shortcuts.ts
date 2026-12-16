@@ -54,24 +54,16 @@ export function registerShortcut(shortcut: ShortcutRegistration): () => void {
 
 interface ZoomShortcutHandlers {
   zoomIn: () => void;
-  zoomOut: () => void;
   resetZoom: () => void;
 }
 
 export function registerZoomShortcuts(handlers: ZoomShortcutHandlers): () => void {
   const cleanups = [
-    // Zoom in/out: variants for keyboard layouts where matches() needs an
-    // exact shift-state match (so each case needs its own registration).
-    //   key '=' no shift  — Ctrl+= on US/UK keyboards
+    // Zoom in variants for keyboard layouts where matches() needs an exact
+    // shift-state match (so each case needs its own registration). The
+    // canonical Cmd+= and Cmd+- live in the keybindings registry.
     //   key '+' shift     — Ctrl+Shift+= on US/UK keyboards
     //   key '+' no shift  — Ctrl++ on European keyboards and NumPad+
-    registerShortcut({
-      key: '=',
-      modifiers: { cmdOrCtrl: true },
-      global: true,
-      dialogSafe: true,
-      handler: () => handlers.zoomIn(),
-    }),
     registerShortcut({
       key: '+',
       modifiers: { cmdOrCtrl: true, shift: true },
@@ -85,13 +77,6 @@ export function registerZoomShortcuts(handlers: ZoomShortcutHandlers): () => voi
       global: true,
       dialogSafe: true,
       handler: () => handlers.zoomIn(),
-    }),
-    registerShortcut({
-      key: '-',
-      modifiers: { cmdOrCtrl: true },
-      global: true,
-      dialogSafe: true,
-      handler: () => handlers.zoomOut(),
     }),
     // Some layouts require Shift to produce the digit 0, so Ctrl+0 would miss
     // the registry binding's exact shift-state match without this variant.
@@ -128,9 +113,17 @@ export function registerJumpToTaskShortcuts(handler: (index: number) => void): (
   return () => cleanups.forEach((cleanup) => cleanup());
 }
 
-/** Whether a dialog overlay is currently mounted in the DOM. */
+/** Whether a dialog overlay is currently shown. The Visualizations
+ *  view counts as one: it covers the workspace, so nothing should act behind it.
+ *  Not while focus is in the task it shows beside its page: that is the workspace,
+ *  and its terminal must get Escape and the keys it always gets. */
 function isDialogOpen(): boolean {
-  return document.querySelector('.dialog-overlay') !== null;
+  // A background task's dialogs stay mounted but hidden; they must not block keys.
+  if (document.querySelector('.dialog-overlay:not([hidden])') !== null) return true;
+  return (
+    document.querySelector('.viz-overlay') !== null &&
+    !document.activeElement?.closest('.viz-side-panel')
+  );
 }
 
 /** Returns true if the event matches any shortcut that should bypass terminal input. */
@@ -144,8 +137,18 @@ export function matchesGlobalShortcut(e: KeyboardEvent): boolean {
 export function initShortcuts(): () => void {
   const handler = (e: KeyboardEvent) => {
     // Don't intercept when typing in input/textarea — unless the shortcut is global
-    const tag = (e.composedPath()[0] as HTMLElement)?.tagName;
-    const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    const origin = e.composedPath()[0] as HTMLElement | undefined;
+    const tag = origin?.tagName;
+    // Rich editors (canvas notes, document blocks) are contenteditable divs.
+    const inInput =
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      origin?.isContentEditable === true;
+    // A menu or popover that already took this Escape marks it handled (the
+    // same convention Dialog.tsx honours); one press should not also close
+    // dialogs or leave focus mode behind it.
+    if (e.key === 'Escape' && e.defaultPrevented) return;
 
     // Suppress non-dialog-safe shortcuts when a dialog overlay is open
     const dialogOpen = isDialogOpen();

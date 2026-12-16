@@ -16,6 +16,7 @@ interface Extra {
   showOwnership?: boolean;
   sendChanges?: ChangeDelivery;
   orientation?: 'vertical' | 'horizontal';
+  focusRequest?: { nodeId: string; seq: number };
 }
 
 let container: HTMLDivElement;
@@ -1177,6 +1178,20 @@ it('offers to send manual changes when provided, respecting blockers and reporti
   ).not.toContain('Send changes');
 });
 
+it('sends a change set once when Send changes is clicked again while sending', async () => {
+  let finish: () => void = () => undefined;
+  const send = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+  mount(twoBranches(), undefined, 1, undefined, { sendChanges: { send } });
+  button('Send changes').click();
+  button('Send changes').click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send).toHaveBeenCalledTimes(1);
+  finish();
+  await vi.advanceTimersByTimeAsync(0);
+  button('Send changes').click();
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 it('keeps focus on Send changes while the map keeps changing', () => {
   const send = vi.fn(async () => undefined);
   const { state, setState, setExtra } = mount(twoBranches(), undefined, 1, undefined, {
@@ -1196,4 +1211,27 @@ it('describes the map with one hint instead of a key legend on every idea', () =
   const hint = document.getElementById(section.getAttribute('aria-describedby') ?? '');
   expect(hint?.textContent).toBe('Right-click for actions · F2 rename · Ctrl+wheel zoom');
   expect(idea('a').getAttribute('aria-label')).not.toContain('Enter or Tab');
+});
+
+it('shows an idea the agent points at without taking keyboard focus, once per request', () => {
+  const { setExtra } = mount(twoBranches());
+  container.querySelector<HTMLButtonElement>('[aria-label="Collapse A"]')?.click();
+  vi.advanceTimersByTime(400);
+  expect(container.querySelector('[data-record-id="a1"]')).toBeNull();
+  const chat = document.createElement('textarea');
+  document.body.append(chat);
+  chat.focus();
+  setExtra({ focusRequest: { nodeId: 'a1', seq: 1 } });
+  vi.advanceTimersByTime(400);
+  expect(idea('a1').getAttribute('aria-current')).toBe('true');
+  expect(document.activeElement).toBe(chat);
+  // The same request again is not a new pointer; the user's own selection stays.
+  idea('b').click();
+  setExtra({ focusRequest: { nodeId: 'a1', seq: 1 } });
+  vi.advanceTimersByTime(400);
+  expect(idea('b').getAttribute('aria-current')).toBe('true');
+  setExtra({ focusRequest: { nodeId: 'a1', seq: 2 } });
+  vi.advanceTimersByTime(400);
+  expect(idea('a1').getAttribute('aria-current')).toBe('true');
+  chat.remove();
 });

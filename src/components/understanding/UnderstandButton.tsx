@@ -16,9 +16,9 @@ export const tourButtonStyle: JSX.CSSProperties = {
   'font-size': sf(11),
   'font-family': "'JetBrains Mono', monospace",
   'line-height': '1',
-  background: `color-mix(in srgb, ${theme.accent} 12%, ${theme.bgInput})`,
+  background: theme.bgInput,
   color: theme.fg,
-  border: `1px solid color-mix(in srgb, ${theme.accent} 25%, ${theme.border})`,
+  border: `1px solid ${theme.border}`,
   'border-radius': 'var(--radius-sm)',
   cursor: 'pointer',
 };

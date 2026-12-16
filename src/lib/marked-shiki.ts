@@ -1,6 +1,5 @@
-import DOMPurify from 'dompurify';
-import { SANITIZE_UNTRUSTED } from './sanitize';
-import { Marked, type RendererObject, type Tokens } from 'marked';
+import { sanitizeUntrustedMarkdown } from './sanitize';
+import { Marked, type MarkedExtension, type Tokens } from 'marked';
 import { createSignal, createEffect } from 'solid-js';
 import { highlightLines } from './shiki-highlighter';
 import { tableScrollRenderer } from './marked-table';
@@ -14,10 +13,10 @@ import { tableScrollRenderer } from './marked-table';
  */
 export async function renderMarkdownWithHighlighting(
   markdown: string,
-  /** Further overrides; they must not replace `code` or `table`, which this owns. */
-  extraRenderer: RendererObject = {},
+  /** Further renderers and inline syntax; they must not replace `code` or `table`, which this owns. */
+  extension: MarkedExtension = {},
 ): Promise<string> {
-  const marked = new Marked();
+  const marked = new Marked(extension);
 
   // First pass — collect code blocks
   const codeBlocks: { lang: string; text: string }[] = [];
@@ -32,7 +31,6 @@ export async function renderMarkdownWithHighlighting(
   // Second pass — render with a custom renderer that swaps in highlighted HTML
   let blockIndex = 0;
   const renderer = {
-    ...extraRenderer,
     ...tableScrollRenderer,
     code(token: Tokens.Code): string {
       // Mermaid blocks → render as placeholder for client-side rendering
@@ -52,7 +50,7 @@ export async function renderMarkdownWithHighlighting(
 
   marked.use({ renderer });
   const raw = marked.parser(tokens);
-  return DOMPurify.sanitize(raw, SANITIZE_UNTRUSTED);
+  return sanitizeUntrustedMarkdown(raw);
 }
 
 interface TokenLike {
@@ -110,6 +108,8 @@ export function createHighlightedMarkdown(source: () => string | undefined): () 
   createEffect(() => {
     const content = source();
     if (!content) {
+      // Also outdates a render still running, which would put the old text back.
+      generation++;
       setHtml('');
       return;
     }
@@ -122,12 +122,7 @@ export function createHighlightedMarkdown(source: () => string | undefined): () 
         if (thisGen === generation) {
           const plain = new Marked();
           plain.use({ renderer: tableScrollRenderer });
-          setHtml(
-            DOMPurify.sanitize(
-              plain.parse(content, { async: false }) as string,
-              SANITIZE_UNTRUSTED,
-            ),
-          );
+          setHtml(sanitizeUntrustedMarkdown(plain.parse(content, { async: false }) as string));
         }
       });
   });

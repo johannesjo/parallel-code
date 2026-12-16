@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { reviewerWithModel } from './agent-handoff';
 
-import { buildTaskAgentArgs, isResumeArgsFailure, taskAgentOpensSessionPicker } from './agent-args';
+import {
+  buildTaskAgentArgs,
+  effortInArgs,
+  isResumeArgsFailure,
+  modelInArgs,
+  taskAgentOpensSessionPicker,
+} from './agent-args';
 
 const codexAgent = {
   id: 'codex',
@@ -52,6 +58,25 @@ const copilotAgent = {
   resume_args: ['--continue'],
   skip_permissions_args: ['--yolo'],
 };
+
+describe('buildTaskAgentArgs with pane flags', () => {
+  const SESSION = 'fb4f2bc6-62d9-4b29-a795-240caf2fc459';
+  const claudeWithFlags = { ...claudeAgent, extra_args: ['--chrome'] };
+
+  it('adds the flags when resuming the pane session', () => {
+    expect(
+      buildTaskAgentArgs(claudeWithFlags, { skipPermissions: true }, true, undefined, SESSION),
+    ).toEqual(['--resume', SESSION, '--chrome', '--dangerously-skip-permissions']);
+  });
+
+  it('keeps the flags on a fresh launch', () => {
+    expect(buildTaskAgentArgs(claudeWithFlags, {}, false, undefined, SESSION)).toEqual([
+      '--session-id',
+      SESSION,
+      '--chrome',
+    ]);
+  });
+});
 
 describe('buildTaskAgentArgs with a session id', () => {
   const SESSION = 'fb4f2bc6-62d9-4b29-a795-240caf2fc459';
@@ -136,6 +161,36 @@ describe('buildTaskAgentArgs with a session id', () => {
     expect(buildTaskAgentArgs(claude, chats, true)).toEqual(['--resume', '--model', 'opus']);
     expect(taskAgentOpensSessionPicker(codex, chats, true)).toBe(true);
     expect(taskAgentOpensSessionPicker(claude, chats, true)).toBe(true);
+  });
+
+  it('replaces a configured reasoning level for a reviewer and keeps the session picker', () => {
+    const codex = reviewerWithModel(
+      { ...codexAgent, args: ['-c', 'model_reasoning_effort="low"', '-c', 'x=1'] },
+      '',
+      'high',
+    );
+    const claude = reviewerWithModel(
+      { ...claudeAgent, args: ['--effort', 'low', '--effort=low'], resume_args: ['--continue'] },
+      'opus',
+      'max',
+    );
+    expect(codex.args).toEqual(['-c', 'x=1', '-c', 'model_reasoning_effort="high"']);
+    expect(claude.args).toEqual(['--model', 'opus', '--effort', 'max']);
+    const chats = { codexChatThreadId: 'chat-thread', claudeChatSessionId: 'chat' };
+    expect(buildTaskAgentArgs(codex, chats, true)).toEqual([
+      'resume',
+      '-c',
+      'model_reasoning_effort="high"',
+    ]);
+    expect(taskAgentOpensSessionPicker(codex, chats, true)).toBe(true);
+    expect(taskAgentOpensSessionPicker(claude, chats, true)).toBe(true);
+  });
+
+  it('keeps a configured reasoning level when the reviewer uses the default', () => {
+    const claude = reviewerWithModel({ ...claudeAgent, args: ['--effort', 'high'] }, 'opus');
+    expect(claude.args).toEqual(['--effort', 'high', '--model', 'opus']);
+    const gemini = { ...codexAgent, command: 'gemini', args: ['--effort', 'low'] };
+    expect(reviewerWithModel(gemini, '', 'high')).toBe(gemini);
   });
 
   it('restores the latest Codex session after restart when no session id was saved', () => {
@@ -478,6 +533,26 @@ describe('isResumeArgsFailure', () => {
       ).toBe(true);
     });
 
+    // Captured from claude in a 39-column PTY, as in a side-by-side agent tab:
+    // when the message wraps, Claude draws its spaces as cursor-column moves.
+    it('returns true when a narrow pane wraps the message with cursor moves', () => {
+      expect(
+        isResumeArgsFailure('claude', [
+          '\x1b7\x1b[r\x1b8\x1b[?25h\x1b[38;2;255;107;128mNo\x1b[4Gconversation\x1b[17Gfound\x1b[23Gwith\x1b[28Gsession\x1b[36GID:\x1b[39m',
+          '\x1b[38;2;255;107;128m5fb1b21d-5ddf-4195-a741-e52e1502ef24\x1b[39m',
+        ]),
+      ).toBe(true);
+    });
+
+    it('returns true when the message is split across wrapped lines', () => {
+      expect(
+        isResumeArgsFailure('claude', [
+          'No\x1b[4Gconversation\x1b[17Gfound',
+          'with\x1b[6Gsession ID:',
+        ]),
+      ).toBe(true);
+    });
+
     it('returns true for a Claude command with a full path', () => {
       expect(
         isResumeArgsFailure('/usr/local/bin/claude', ['No conversation found to continue']),
@@ -591,4 +666,58 @@ it('resumes the handed-off Codex session with its selected model and reasoning',
   ]);
   expect(buildTaskAgentArgs(agent, task, false, 'primary')).toEqual([]);
   expect(buildTaskAgentArgs(agent, task, true, 'secondary')).toEqual(['resume']);
+});
+
+describe('the model and level a launch sets itself', () => {
+  it('reads each spelling of the model flag, the last one winning as in the CLIs', () => {
+    expect(modelInArgs(['--model', 'opus'])).toBe('opus');
+    expect(modelInArgs(['-m', 'gpt-6-sol', '--model=gpt-6-luna'])).toBe('gpt-6-luna');
+    expect(modelInArgs(['--resume'])).toBe('');
+  });
+
+  it("reads Claude's effort flag and Codex's config key", () => {
+    expect(effortInArgs(['--effort', 'high'])).toBe('high');
+    expect(effortInArgs(['--effort=low'])).toBe('low');
+    expect(effortInArgs(['-c', 'model_reasoning_effort="xhigh"'])).toBe('xhigh');
+    expect(effortInArgs(['-c', 'model=gpt-6-sol'])).toBe('');
+  });
+});
+
+describe('buildTaskAgentArgs for a teleported web session', () => {
+  const TELEPORT = 'session_011CUabcXYZ';
+  const task = { teleport: { sessionId: TELEPORT }, agentIds: ['a1'] };
+
+  it('teleports the first launch of the first pane', () => {
+    expect(buildTaskAgentArgs(claudeAgent, task, false, 'a1')).toEqual(['--teleport', TELEPORT]);
+  });
+
+  it("opens the CLI's session picker when no session was named", () => {
+    expect(buildTaskAgentArgs(claudeAgent, { ...task, teleport: {} }, false, 'a1')).toEqual([
+      '--teleport',
+    ]);
+  });
+
+  it('keeps permissions flags alongside the teleport', () => {
+    expect(
+      buildTaskAgentArgs(claudeAgent, { ...task, skipPermissions: true }, false, 'a1'),
+    ).toEqual(['--teleport', TELEPORT, '--dangerously-skip-permissions']);
+  });
+
+  it('resumes positionally instead of teleporting again', () => {
+    const claudeWithContinue = { ...claudeAgent, resume_args: ['--continue'] };
+    expect(buildTaskAgentArgs(claudeWithContinue, task, true, 'a1')).toEqual(['--continue']);
+  });
+
+  it('starts a fresh session once the pane has its own id', () => {
+    const SESSION = 'fb4f2bc6-62d9-4b29-a795-240caf2fc459';
+    expect(buildTaskAgentArgs(claudeAgent, task, false, 'a1', SESSION)).toEqual([
+      '--session-id',
+      SESSION,
+    ]);
+  });
+
+  it('ignores the teleport for other panes and other CLIs', () => {
+    expect(buildTaskAgentArgs(claudeAgent, task, false, 'a2')).toEqual([]);
+    expect(buildTaskAgentArgs(codexAgent, task, false, 'a1')).toEqual([]);
+  });
 });

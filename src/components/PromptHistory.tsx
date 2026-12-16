@@ -1,25 +1,22 @@
 import { For, Show, createEffect, createSignal, createUniqueId, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
-import { createAnchorEffect, createHeldSignal, placeBelow } from '../lib/floating';
+import { createAnchorEffect, placeBelow } from '../lib/floating';
 import type { BelowAnchor } from '../lib/floating';
 import type { Task } from '../store/types';
 import { promptHistoryOf } from '../lib/prompt-history';
+import { HistoryAltIcon } from './icons';
 
 export function PromptHistory(props: { task: Task; emptyLabel: string }) {
   const id = createUniqueId();
-  const held = createHeldSignal<boolean>(150);
-  const open = () => held.value() === true;
+  const [open, setOpen] = createSignal(false);
   const history = () => promptHistoryOf(props.task);
   const [position, setPosition] = createSignal<BelowAnchor>({ top: 0, right: 0, maxHeight: 360 });
   let anchor: HTMLButtonElement | undefined;
   let popover: HTMLDivElement | undefined;
   const contains = (node: Node | null) =>
     !!node && (anchor?.contains(node) || popover?.contains(node));
-  const leave = () => {
-    if (!contains(document.activeElement)) held.clear();
-  };
   const blur = (event: FocusEvent) => {
-    if (!(event.relatedTarget instanceof Node) || !contains(event.relatedTarget)) held.set(false);
+    if (!(event.relatedTarget instanceof Node) || !contains(event.relatedTarget)) setOpen(false);
   };
 
   createAnchorEffect(open, () => {
@@ -48,10 +45,10 @@ export function PromptHistory(props: { task: Task; emptyLabel: string }) {
       if (event.key !== 'Escape') return;
       event.stopPropagation();
       if (popover?.contains(document.activeElement)) anchor?.focus();
-      held.set(false);
+      setOpen(false);
     };
     const onPointer = (event: PointerEvent) => {
-      if (event.target instanceof Node && !contains(event.target)) held.set(false);
+      if (event.target instanceof Node && !contains(event.target)) setOpen(false);
     };
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('pointerdown', onPointer, true);
@@ -70,35 +67,20 @@ export function PromptHistory(props: { task: Task; emptyLabel: string }) {
         aria-label="Prompt history"
         aria-expanded={open()}
         aria-controls={open() ? id : undefined}
-        onMouseEnter={() => held.set(true)}
-        onMouseLeave={leave}
-        onFocus={() => held.set(true)}
         onBlur={blur}
         onClick={(event) => {
           event.stopPropagation();
-          held.set(true);
+          setOpen(!open());
         }}
         onKeyDown={(event) => {
           if (event.key === 'ArrowDown') {
             event.preventDefault();
-            held.set(true);
+            setOpen(true);
             popover?.focus();
           }
         }}
       >
-        <svg
-          width="14"
-          height="14"
-          viewBox="0 0 16 16"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M2 7a6 6 0 1 1 1.5 5M2 3v4h4M8 4.5V8l2.5 1.5" />
-        </svg>
+        <HistoryAltIcon size={14} />
         <span>{props.task.lastPrompt || props.emptyLabel}</span>
       </button>
       <Show when={open()}>
@@ -111,9 +93,6 @@ export function PromptHistory(props: { task: Task; emptyLabel: string }) {
             tabIndex={0}
             class="prompt-history-popover"
             onClick={(event) => event.stopPropagation()}
-            onMouseEnter={() => held.hold()}
-            onMouseLeave={leave}
-            onFocusIn={() => held.hold()}
             onFocusOut={blur}
             style={{
               top: `${position().top}px`,
@@ -145,9 +124,6 @@ export function PromptHistory(props: { task: Task; emptyLabel: string }) {
                 </For>
               </ol>
             </Show>
-            <p class="prompt-history-note">
-              Sent prompts only. Earlier prompts may not have been saved.
-            </p>
           </div>
         </Portal>
       </Show>

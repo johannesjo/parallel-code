@@ -8,8 +8,11 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { defaultCards, linksCard } from '../../src/lib/app-facts';
+import { persistCardDefinitions } from '../../src/lib/cards';
 import { PLAN_MAP, planMapLinks } from './canvases';
 import {
+  CLAUDE_CODE_AGENT,
   DATES_CHAT,
   DATES_SOURCE,
   type DemoChat,
@@ -21,11 +24,22 @@ import {
   writeChatScript,
   writeChatSession,
 } from './chats';
-import { type DemoSession, README_SESSION } from './transcripts';
+import {
+  AIR_QUALITY_SESSION,
+  CITY_SEARCH_SESSION,
+  CONTRAST_SESSION,
+  type DemoSession,
+  HOURLY_SESSION,
+  OFFLINE_SESSION,
+  RAIN_SESSION,
+  README_SESSION,
+  UNITS_SESSION,
+} from './transcripts';
+import { seedProjectPlan } from './project-plan-seed';
 
 const FAKE_AGENT = path.resolve(import.meta.dirname, '..', 'fake-agent.mjs');
 
-const DEMO_AGENT = {
+export const DEMO_AGENT = {
   id: 'demo-agent',
   name: 'Demo agent',
   command: FAKE_AGENT,
@@ -52,6 +66,8 @@ type DemoAgent =
       agentName: string;
       /** Spinner label; the agent keeps printing and reads as working. */
       busy?: string;
+      /** Bytes per second of steady log output after the transcript (benchmarks). */
+      flood?: number;
     };
 
 export type DemoTask = DemoAgent & {
@@ -77,22 +93,40 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: 'demo@example.com',
 };
 
-const git = (cwd: string, args: string[]): void => {
+export const git = (cwd: string, args: string[]): void => {
   // stderr piped, not ignored: a failure's message then says why.
   execFileSync('git', args, { cwd, env: GIT_ENV, stdio: ['ignore', 'ignore', 'pipe'] });
 };
 
-const commit = (cwd: string, message: string): void => {
+export const commit = (cwd: string, message: string): void => {
   git(cwd, ['add', '.']);
   git(cwd, ['commit', '-qm', message]);
 };
 
-const writeFiles = (root: string, files: Record<string, string>): void => {
+export const writeFiles = (root: string, files: Record<string, string>): void => {
   for (const [file, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), content);
   }
 };
+
+/**
+ * The Confidence card's values, as an agent's rating would leave them. Without
+ * values the card line under the title reads "Cards fill in as you work".
+ */
+const confidenceCards = (
+  scores: [label: string, score: number, why: string][],
+): Record<string, unknown> => ({
+  confidence: {
+    at: Date.now(),
+    values: {
+      scores: {
+        type: 'scores',
+        scores: scores.map(([label, score, why]) => ({ label, score, why })),
+      },
+    },
+  },
+});
 
 const DEMO_TASKS: DemoTask[] = [
   {
@@ -106,6 +140,12 @@ const DEMO_TASKS: DemoTask[] = [
         'src/components/FiveDay.tsx': FIVE_DAY_VIEW,
         'src/forecast.ts': FORECAST_SOURCE + FIVE_DAY_HELPER,
       }),
+    state: {
+      cards: confidenceCards([
+        ['Correct', 88, 'Five days render from the existing forecast'],
+        ['Complete', 76, 'Min/max and rain icon still to do'],
+      ]),
+    },
   },
   {
     slug: 'sydney-dates',
@@ -116,6 +156,12 @@ const DEMO_TASKS: DemoTask[] = [
         'test/dates.test.ts':
           "import { dayKey } from '../src/dates';\n\ntest('keeps the local day', () => {\n  expect(dayKey(new Date('2026-09-25T22:00:00+10:00'))).toBe('2026-09-25');\n});\n",
       }),
+    state: {
+      cards: confidenceCards([
+        ['Correct', 91, 'dayKey now formats in the city time zone'],
+        ['Complete', 84, 'Other UTC conversions not checked yet'],
+      ]),
+    },
   },
   {
     slug: 'readme-setup',
@@ -128,6 +174,95 @@ const DEMO_TASKS: DemoTask[] = [
       });
       commit(worktree, 'docs: add setup');
     },
+    state: {
+      cards: confidenceCards([
+        ['Correct', 95, 'Steps match package.json and .env usage'],
+        ['Complete', 92, 'Install, API key and dev server covered'],
+      ]),
+    },
+  },
+];
+
+const commitFiles = (worktree: string, files: Record<string, string>, message: string): void => {
+  writeFiles(worktree, files);
+  commit(worktree, message);
+};
+
+/**
+ * Seven more tasks for the board scene, so with the three above every lane
+ * fills: ten agents across Needs you, Stopped, Working, In pull request,
+ * Ready to merge, Done and Snoozed.
+ */
+const BOARD_TASKS: DemoTask[] = [
+  {
+    slug: 'units-toggle',
+    name: 'Add a °C/°F toggle',
+    session: UNITS_SESSION,
+    agentName: 'Codex CLI',
+    prepare: () => {},
+  },
+  {
+    slug: 'offline-cache',
+    name: 'Cache forecasts offline',
+    session: OFFLINE_SESSION,
+    agentName: 'Gemini CLI',
+    busy: 'Writing src/cache.ts',
+    prepare: (worktree) =>
+      writeFiles(worktree, {
+        'src/cache.ts': 'export const cache = new Map<string, unknown>();\n',
+      }),
+  },
+  {
+    slug: 'air-quality',
+    name: 'Show the air quality index',
+    session: AIR_QUALITY_SESSION,
+    agentName: 'Codex CLI',
+    busy: 'Running tests',
+    prepare: (worktree) =>
+      writeFiles(worktree, {
+        'src/api/air.ts': 'export const fetchAir = (city: string) => fetch(`/api/air/${city}`);\n',
+      }),
+  },
+  {
+    slug: 'dark-contrast',
+    name: 'Fix contrast in the dark theme',
+    session: CONTRAST_SESSION,
+    agentName: 'Copilot CLI',
+    busy: 'Checking contrast ratios',
+    prepare: () => {},
+  },
+  {
+    slug: 'rain-alerts',
+    name: 'Rain alerts at 8 am',
+    session: RAIN_SESSION,
+    agentName: 'Copilot CLI',
+    prepare: (worktree) =>
+      commitFiles(
+        worktree,
+        { 'src/alerts.ts': 'export const ALERT_HOUR = 8;\n' },
+        'feat: rain alerts',
+      ),
+  },
+  {
+    slug: 'hourly-chart',
+    name: 'Hourly temperature chart',
+    session: HOURLY_SESSION,
+    agentName: 'Codex CLI',
+    prepare: (worktree) =>
+      commitFiles(
+        worktree,
+        { 'src/components/Hourly.tsx': 'export const Hourly = () => <canvas />;\n' },
+        'feat: hourly chart',
+      ),
+    state: { prUrl: 'https://github.com/example/weather-app/pull/42' },
+  },
+  {
+    slug: 'city-search',
+    name: 'Fuzzy city search',
+    session: CITY_SEARCH_SESSION,
+    agentName: 'Gemini CLI',
+    prepare: () => {},
+    state: { collapsed: true },
   },
 ];
 
@@ -142,6 +277,10 @@ const PLANNER_TASK: DemoTask = {
     canvasTabs: [{ kind: 'mindmap' }],
     canvasActiveTab: 'mindmap',
     canvasTaskLinks: planMapLinks(),
+    cards: confidenceCards([
+      ['Correct', 90, 'Every branch maps to a real task or a clear next step'],
+      ['Complete', 78, 'Push service scope still open'],
+    ]),
   },
 };
 
@@ -156,6 +295,7 @@ const createRepo = (repo: string): void => {
 
 /**
  * - `withTasks`: restore the three demo tasks.
+ * - `board`: restore ten tasks, one lane's worth each, and open the board.
  * - `tasks`: restore these tasks instead, e.g. a benchmark's.
  * - `planner`: add the planning task with the v2 mind map, first in line.
  * - `focus`: the slug of the task to open in focus mode.
@@ -163,21 +303,17 @@ const createRepo = (repo: string): void => {
  */
 export type DemoWorkspaceOptions = {
   withTasks?: boolean;
+  board?: boolean;
   tasks?: DemoTask[];
   planner?: boolean;
   focus?: string;
   shell?: boolean;
-};
-
-/** Claude Code as the app ships it, so the task can open in chat view. */
-const CLAUDE_CODE_AGENT = {
-  id: 'claude-code',
-  name: 'Claude Code',
-  command: 'claude',
-  args: [],
-  resume_args: ['--continue'],
-  skip_permissions_args: ['--dangerously-skip-permissions'],
-  description: "Anthropic's Claude Code CLI agent",
+  /** Pins Diff size and Branch health summaries in the row under the task header. */
+  miniCards?: boolean;
+  /** Extra persisted task fields by slug, e.g. a pull request URL. */
+  taskState?: Record<string, Record<string, unknown>>;
+  /** Adds KANBAN.md and Project chat, see project-plan-seed.ts. */
+  projectPlan?: boolean;
 };
 
 type SeedContext = { dir: string; repo: string; home: string };
@@ -201,6 +337,7 @@ const agentFields = (
   const transcript = path.join(dir, 'transcripts', `${task.slug}.ansi`);
   writeFiles(path.dirname(transcript), { [path.basename(transcript)]: task.session.transcript });
   const busyArgs = task.busy ? ['--busy', task.busy] : [];
+  const floodArgs = task.flood ? ['--flood', String(task.flood)] : [];
   return {
     prompt: task.session.prompt,
     agentDef: {
@@ -208,7 +345,7 @@ const agentFields = (
       // Its own id, so the app never swaps in a real agent's settings.
       id: `demo-${task.slug}`,
       name: task.agentName,
-      args: ['--transcript', transcript, ...busyArgs],
+      args: ['--transcript', transcript, ...busyArgs, ...floodArgs],
     },
   };
 };
@@ -256,39 +393,76 @@ export const seedDemoWorkspace = (
 ): string => {
   const repo = path.join(dir, 'weather-app');
   createRepo(repo);
+  const seeded = options.withTasks || options.board;
   const demoTasks =
     options.tasks ??
-    (options.withTasks ? [...(options.planner ? [PLANNER_TASK] : []), ...DEMO_TASKS] : []);
+    (seeded
+      ? [
+          ...(options.planner ? [PLANNER_TASK] : []),
+          ...DEMO_TASKS,
+          ...(options.board ? BOARD_TASKS : []),
+        ]
+      : []);
   const tasks = demoTasks.map((task) =>
-    createTask({ dir, repo, home }, task, options.shell && task.slug === options.focus ? 1 : 0),
+    createTask(
+      { dir, repo, home },
+      options.taskState?.[task.slug]
+        ? { ...task, state: { ...task.state, ...options.taskState[task.slug] } }
+        : task,
+      options.shell && task.slug === options.focus ? 1 : 0,
+    ),
   );
   const focusId = options.focus ? `task-${options.focus}` : undefined;
+  const isCollapsed = ([, task]: [string, unknown]): boolean =>
+    (task as { collapsed?: boolean }).collapsed === true;
+  const openTasks = tasks.filter((entry) => !isCollapsed(entry));
   const state = {
     projects: [{ id: 'demo', name: 'weather-app', path: repo, color: 'hsl(200, 70%, 75%)' }],
     lastProjectId: 'demo',
     lastAgentId: DEMO_AGENT.id,
-    taskOrder: tasks.map(([id]) => id),
-    collapsedTaskOrder: [],
+    taskOrder: openTasks.map(([id]) => id),
+    collapsedTaskOrder: tasks.filter(isCollapsed).map(([id]) => id),
     tasks: Object.fromEntries(tasks),
-    activeTaskId: focusId ?? tasks[0]?.[0] ?? null,
+    activeTaskId: focusId ?? openTasks[0]?.[0] ?? null,
+    boardView: options.board || undefined,
     // Three columns at the agent pane's minimum width fit the showcase window
     // beside a slightly narrower sidebar (default 240).
     panelUserSize: {
       'sidebar:width': 220,
       ...Object.fromEntries(tasks.map(([id]) => [`tiling:${id}`, 420])),
+      // Narrow enough that every board lane still fits beside the open task.
+      ...(options.board ? { 'board:side-panel': 560 } : {}),
     },
     panelUserSizeMigratedV2: true,
-    sidebarVisible: true,
+    // The board shows what needs you; the sidebar would list it twice.
+    sidebarVisible: !options.board,
     keybindingMigrationDismissed: true,
     focusMode: Boolean(focusId && tasks.length > 0),
     // One theme for every shot, so stills and videos cut together.
     appearanceMode: 'dark',
-    darkThemePreset: 'noir',
+    darkThemePreset: 'parallel-code',
     // Delegation needs a real agent connected to the app's MCP server; without
     // one, chat tasks show a "start a new task session" banner.
     mcpOrchestrationEnabled: false,
     customAgents: [DEMO_AGENT],
+    // A new install's cards, switched on. Without `cards` the app takes the
+    // profile for one from before cards and covers the window with its offer.
+    // hideEmpty: facts are read once an agent has settled, so a working task would show "Nothing yet".
+    cards: persistCardDefinitions(
+      [...defaultCards(true), linksCard()].map((card) => ({
+        ...card,
+        hideEmpty: true,
+        ...(options.miniCards && card.source.kind === 'app' && card.source.fact !== 'links'
+          ? { mini: true }
+          : {}),
+      })),
+    ),
   };
+  if (options.projectPlan) {
+    seedProjectPlan(dir, home, repo, state.tasks);
+    // The plan opens from the project row's menu, so the sidebar the board hides is needed.
+    state.sidebarVisible = true;
+  }
   // Electron names the profile after the entry script's package ("Electron"),
   // and an unpackaged run appends "-dev"; see electron/user-data-dir.ts.
   writeFiles(path.join(home, '.config', 'Electron-dev'), { 'state.json': JSON.stringify(state) });

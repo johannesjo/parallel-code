@@ -7,6 +7,35 @@ import org.junit.Test
 
 class ProtocolTest {
     @Test
+    fun parsesTheDesktopAddresses() {
+        assertEquals(
+            ServerMessage.Addresses("http://192.168.1.20:7777", "http://100.101.102.103:7777", emptyList()),
+            parseServerMessage(
+                """{"type":"addresses","wifi":"http://192.168.1.20:7777","tailscale":"http://100.101.102.103:7777"}""",
+            ),
+        )
+        assertEquals(
+            ServerMessage.Addresses(null, null, emptyList()),
+            parseServerMessage("""{"type":"addresses","wifi":null,"tailscale":null}"""),
+        )
+    }
+
+    @Test
+    fun parsesEveryLocalAddressOfADesktopOnWifiAndEthernet() {
+        assertEquals(
+            ServerMessage.Addresses(
+                "http://192.168.178.37:7777",
+                null,
+                listOf("http://192.168.178.37:7777", "http://192.168.178.29:7777"),
+            ),
+            parseServerMessage(
+                """{"type":"addresses","wifi":"http://192.168.178.37:7777","tailscale":null,""" +
+                    """"lan":["http://192.168.178.37:7777","http://192.168.178.29:7777"]}""",
+            ),
+        )
+    }
+
+    @Test
     fun parsesTheAgentList() {
         val msg = parseServerMessage(
             """{"type":"agents","list":[{"agentId":"a1","taskId":"t1","taskName":"Fix login",
@@ -49,6 +78,28 @@ class ProtocolTest {
         ) as ServerMessage.Agents
         assertEquals("failure", msg.list[0].ci)
         assertNull(msg.list[1].ci)
+    }
+
+    @Test
+    fun parsesTheBoardCardFields() {
+        val msg = parseServerMessage(
+            """{"type":"agents","list":[
+            {"agentId":"a1","taskId":"t1","taskName":"A","status":"running","exitCode":null,"lastLine":"","attention":"idle",
+            "lane":"pr","projectColor":"hsl(220, 70%, 62%)","projectIcon":"rocket",
+            "pr":{"url":"https://github.com/o/r/pull/42","label":"CI failed","kind":"failed","babysit":true}},
+            {"agentId":"a2","taskId":"t2","taskName":"B","status":"running","exitCode":null,"lastLine":"","attention":"idle",
+            "projectColor":""}]}""",
+        ) as ServerMessage.Agents
+        val (card, plain) = msg.list
+        assertEquals("pr", card.lane)
+        assertEquals("hsl(220, 70%, 62%)", card.projectColor)
+        assertEquals("rocket", card.projectIcon)
+        assertEquals(RemotePr("https://github.com/o/r/pull/42", "CI failed", "failed", babysit = true), card.pr)
+        assertEquals("42", card.pr?.number)
+        assertNull(plain.lane)
+        assertNull(plain.projectColor)
+        assertNull(plain.projectIcon)
+        assertNull(plain.pr)
     }
 
     @Test

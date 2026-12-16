@@ -1,4 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+// First: its module mocks must be in place before the imports below load what
+// they replace (project-worktree.js loads the git runner, which uses child_process).
+import './coordinator-test-harness.js';
 import os from 'os';
 import { join, dirname } from 'path';
 import {
@@ -6,6 +9,7 @@ import {
   READY_AGENT_FRAME_FIXTURES,
 } from './agent-frame-fixtures.js';
 import { handleMCPToolCall } from './server.js';
+import { setProjectWorktreeSettings } from '../ipc/project-worktree.js';
 import type { MCPClient } from './client.js';
 import {
   getAgentActivitySnapshot,
@@ -16,7 +20,7 @@ import {
 import {
   setupCoordinatorHarness,
   mockExecFile,
-  mockSpawnSync,
+  mockIsTracked,
   mockReadFileSync,
   mockExistsSync,
   mockStatSync,
@@ -40,8 +44,11 @@ import {
   mockGetAllFileDiffs,
   mockGetDiffBaseSha,
   mockGitMergeTask,
+  mockRebaseTask,
   mockCreateBackendTask,
+  mockMemoryForFirstPrompt,
   mockVerifyStart,
+  mockGetAgentContainerName,
   mockVerifyCancel,
   mockOnAgentHookEvent,
   mockNotify,
@@ -54,7 +61,13 @@ import {
   encodeAgentOutput as encode,
   encodeAgentBytes as encodeBytes,
   emitWorkThenIdle,
+  FRESH_UPSTREAM_SHA,
 } from './coordinator-test-harness.js';
+
+const mockWriteAntigravityMcpConfig = vi.hoisted(() => vi.fn());
+vi.mock('./antigravity-config.js', () => ({
+  writeAntigravityMcpConfig: mockWriteAntigravityMcpConfig,
+}));
 
 const { Coordinator } = await setupCoordinatorHarness();
 const { removePreambleBlock } = await import('./preamble.js');
@@ -99,6 +112,42 @@ describe('Coordinator registerCoordinator — idempotency', () => {
       coordinator.createTask({ name: 'restore-task', prompt: 'do', coordinatorTaskId: 'coord-1' }),
     ).resolves.toBeDefined();
     expect(mockNotifyRenderer).toHaveBeenCalledWith('mcp_task_created', expect.anything());
+  });
+
+  it("adds the project's accepted memory to a sub-task's first prompt unless it is turned off", async () => {
+    coordinator.registerCoordinator('coord-1', 'proj-1');
+    mockMemoryForFirstPrompt.mockResolvedValue('Project notes\n- (fact) Tokens last 5 minutes.');
+    await coordinator.createTask({ name: 'child', prompt: 'do one', coordinatorTaskId: 'coord-1' });
+    expect(mockMemoryForFirstPrompt).toHaveBeenCalledWith({
+      projectId: 'proj-1',
+      projectPath: '/tmp/project',
+      baseBranch: 'main',
+    });
+    const prompt = coordinator.getTask('task-1')?.initialPrompt ?? '';
+    expect(prompt.indexOf('do one')).toBeGreaterThan(-1);
+    expect(prompt.indexOf('do one')).toBeLessThan(prompt.indexOf('Tokens last 5 minutes.'));
+    // The renderer's copy, used for display, the Library and issue linking, has no memory.
+    const created = mockNotifyRenderer.mock.calls.find(
+      ([channel]) => channel === 'mcp_task_created',
+    );
+    const payload = (created?.[1] ?? {}) as { prompt?: string };
+    expect(payload.prompt).toContain('do one');
+    expect(payload.prompt).not.toContain('Tokens last');
+
+    setProjectWorktreeSettings('proj-1', { memoryInPrompts: false });
+    try {
+      mockMemoryForFirstPrompt.mockClear();
+      mockCreateBackendTask.mockResolvedValue({
+        id: 'task-2',
+        branch_name: 'task/two',
+        worktree_path: '/tmp/two',
+      });
+      await coordinator.createTask({ name: 'two', prompt: 'do two', coordinatorTaskId: 'coord-1' });
+      expect(mockMemoryForFirstPrompt).not.toHaveBeenCalled();
+      expect(coordinator.getTask('task-2')?.initialPrompt).not.toContain('Tokens last');
+    } finally {
+      setProjectWorktreeSettings('proj-1', {});
+    }
   });
 
   it('delivers prompts created through the MCP create_task handler', async () => {
@@ -392,6 +441,42 @@ describe('Coordinator registerCoordinator — idempotency', () => {
     }
   });
 
+  // Codex 0.163 draws its whole screen with cursor moves and no newlines, so the
+  // composer row ends up after the logo once ANSI is stripped. Trimmed recording.
+  it('delivers coordinated initial prompts when Codex positions its composer with cursor moves', async () => {
+    vi.useFakeTimers();
+    try {
+      coordinator.registerCoordinator('coord-1', 'proj-1');
+
+      const task = await coordinator.createTask({
+        name: 'one',
+        prompt: 'do one',
+        coordinatorTaskId: 'coord-1',
+      });
+      const output = mockSubscribeToAgent.mock.calls[0]?.[1] as (encoded: string) => void;
+
+      output(
+        encode(
+          '\x1b[?1049h\x1b[>4;0m\x1b[>7u\x1b[1;1H\x1b[J\x1b[2;3H>_ \x1b[1mOpenAI Codex\x1b[22m\x1b[2m (v0.163.0)' +
+            '\x1b[3;6Hloading\x1b[12;56H⣀⣤⣤⣤⣀⣀\x1b[13;53H⣠⣶⣿⣿⣿⣿' +
+            '\x1b[37;1H\x1b[22m\x1b[1m›\x1b[37;3H\x1b[22m\x1b[2mAsk Codex to do anything' +
+            '\x1b[40;3H\x1b[22m\x1b[1m?\x1b[40;5H\x1b[22mfor\x1b[40;9Hshortcuts\x1b[0m' +
+            '\x1b[1;1H\x1b[0 q\x1b[1;1H \x1b[37;3H\x1b[?25h',
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(1_500);
+      await vi.advanceTimersByTimeAsync(500);
+
+      expect(mockWriteToAgent).toHaveBeenCalledWith(
+        task.agentId,
+        expect.stringContaining('do one'),
+      );
+      expect(mockWriteToAgent).toHaveBeenCalledWith(task.agentId, '\r');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('detects an initial prompt-ready agent from scrollback after renderer reattach', async () => {
     vi.useFakeTimers();
     try {
@@ -593,9 +678,9 @@ describe('Coordinator registerCoordinator — idempotency', () => {
       output(encode(frame));
       await (
         coordinator as unknown as {
-          tryDeliverInitialPrompt(taskId: string): Promise<void>;
+          prompts: { tryDeliverInitialPrompt(taskId: string): Promise<void> };
         }
-      ).tryDeliverInitialPrompt(task.id);
+      ).prompts.tryDeliverInitialPrompt(task.id);
 
       expect(mockWriteToAgent).not.toHaveBeenCalledWith(
         task.agentId,
@@ -761,9 +846,9 @@ describe('Coordinator registerCoordinator — idempotency', () => {
         output(encode(frame));
         await (
           coordinator as unknown as {
-            tryDeliverInitialPrompt(taskId: string): Promise<void>;
+            prompts: { tryDeliverInitialPrompt(taskId: string): Promise<void> };
           }
-        ).tryDeliverInitialPrompt(task.id);
+        ).prompts.tryDeliverInitialPrompt(task.id);
         expect(mockWriteToAgent).not.toHaveBeenCalledWith(
           task.agentId,
           expect.stringContaining('do one'),
@@ -1049,6 +1134,49 @@ describe('Coordinator registerCoordinator — idempotency', () => {
     );
   });
 
+  it("brings in the project's saved ignored entries, so a copied node_modules stays isolated", async () => {
+    setProjectWorktreeSettings('proj-1', {
+      includes: [
+        { name: 'node_modules', mode: 'copy' },
+        { name: '.env', mode: 'symlink' },
+      ],
+    });
+    try {
+      coordinator.registerCoordinator('coord-1', 'proj-1');
+      await coordinator.createTask({ name: 'child', prompt: 'do', coordinatorTaskId: 'coord-1' });
+      expect(mockCreateBackendTask).toHaveBeenCalledWith(
+        'child',
+        '/tmp/project',
+        ['.env'],
+        'task',
+        'main',
+        FRESH_UPSTREAM_SHA,
+        ['node_modules'],
+      );
+    } finally {
+      setProjectWorktreeSettings('proj-1', {});
+    }
+  });
+
+  it("names the sub-task branch with the project's branch pattern", async () => {
+    setProjectWorktreeSettings('proj-1', { branchPrefix: 'feature/{name}' });
+    try {
+      coordinator.registerCoordinator('coord-1', 'proj-1');
+      await coordinator.createTask({ name: 'child', prompt: 'do', coordinatorTaskId: 'coord-1' });
+      expect(mockCreateBackendTask).toHaveBeenCalledWith(
+        'child',
+        '/tmp/project',
+        ['node_modules'],
+        'feature/{name}',
+        'main',
+        FRESH_UPSTREAM_SHA,
+        [],
+      );
+    } finally {
+      setProjectWorktreeSettings('proj-1', {});
+    }
+  });
+
   it('defaults sub-task baseBranch to the main branch, not the coordinator branch', async () => {
     coordinator.registerCoordinator('coord-1', 'proj-1', {
       branchName: 'task/coordinator-work',
@@ -1060,9 +1188,11 @@ describe('Coordinator registerCoordinator — idempotency', () => {
     expect(mockCreateBackendTask).toHaveBeenCalledWith(
       'child',
       '/tmp/project',
-      ['.claude', 'node_modules'],
+      ['node_modules'],
       'task',
       'main',
+      FRESH_UPSTREAM_SHA,
+      [],
     );
     expect(coordinator.getTask('task-1')?.baseBranch).toBe('main');
 
@@ -1506,7 +1636,7 @@ describe('Coordinator land_self', () => {
           cb(null, 'task/test\n', '');
           return;
         }
-        if (args[0] === 'status') {
+        if (args.includes('status')) {
           cb(null, statusOut, '');
           return;
         }
@@ -1535,7 +1665,7 @@ describe('Coordinator land_self', () => {
       lines_removed: 1,
     });
     const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
-    vi.mocked(mockDeleteTask).mockResolvedValue(undefined);
+    vi.mocked(mockDeleteTask).mockResolvedValue({});
     mockGit();
     coordinator = new Coordinator();
     coordinator.setNotify(mockNotify);
@@ -1572,6 +1702,27 @@ describe('Coordinator land_self', () => {
     expect(mockNotifyRenderer).toHaveBeenCalledWith('mcp_task_closed', {
       taskId: 'task-1',
       merged: { linesAdded: expect.any(Number), linesRemoved: expect.any(Number) },
+    });
+  });
+
+  it("runs the project's teardown script and passes its warning on with the landing", async () => {
+    const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+    vi.mocked(mockDeleteTask).mockResolvedValueOnce({ teardownWarning: 'Teardown timed out.' });
+    const projectId = coordinator.getTask('task-1')?.projectId ?? '';
+    expect(projectId).not.toBe('');
+    setProjectWorktreeSettings(projectId, { teardownScript: 'docker compose down' });
+    try {
+      await coordinator.landSelf('task-1', { verification, summary: 'done' });
+    } finally {
+      setProjectWorktreeSettings(projectId, {});
+    }
+    expect(vi.mocked(mockDeleteTask)).toHaveBeenCalledWith(
+      expect.objectContaining({ teardownScript: 'docker compose down' }),
+    );
+    expect(mockNotifyRenderer).toHaveBeenCalledWith('mcp_task_closed', {
+      taskId: 'task-1',
+      merged: { linesAdded: expect.any(Number), linesRemoved: expect.any(Number) },
+      teardownWarning: 'Teardown timed out.',
     });
   });
 
@@ -2137,6 +2288,96 @@ describe('Coordinator land_self', () => {
       expect(syncedStatuses.slice(0, 2)).toEqual(['running', 'passed']);
     });
 
+    /** Answers `merge-base --is-ancestor` with the given results in turn: false = base moved. */
+    function mockBaseContained(...results: boolean[]) {
+      const base = mockExecFile.getMockImplementation();
+      mockExecFile.mockImplementation(
+        (
+          cmd: string,
+          args: string[],
+          opts: unknown,
+          cb: (err: Error | null, stdout: string, stderr: string) => void,
+        ) => {
+          if (args[0] === 'merge-base' && args[1] === '--is-ancestor') {
+            const contained = results.length > 1 ? results.shift() : results[0];
+            cb(contained ? null : Object.assign(new Error('not ancestor'), { code: 1 }), '', '');
+            return;
+          }
+          base?.(cmd, args, opts, cb);
+        },
+      );
+    }
+
+    it('verifies the task rebased onto its base, not the branch alone', async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      mockVerifyStart.mockResolvedValueOnce(passedRun);
+
+      await coordinator.landSelf('task-1', { verification, summary: 'done' });
+
+      expect(mockRebaseTask).toHaveBeenCalledWith('/tmp/test', 'main', { mergeIfMerged: true });
+      expect(mockRebaseTask.mock.invocationCallOrder[0]).toBeLessThan(
+        mockVerifyStart.mock.invocationCallOrder[0] ?? 0,
+      );
+      expect(vi.mocked(mergeTask)).toHaveBeenCalled();
+    });
+
+    it('rebases and verifies again when the base moves during the run', async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      mockVerifyStart.mockResolvedValue(passedRun);
+      mockBaseContained(false, true);
+
+      await coordinator.landSelf('task-1', { verification, summary: 'done' });
+
+      expect(mockRebaseTask).toHaveBeenCalledTimes(2);
+      expect(mockVerifyStart).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(mergeTask)).toHaveBeenCalled();
+    });
+
+    it('escalates instead of landing untested code when the base keeps moving', async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      mockVerifyStart.mockResolvedValue(passedRun);
+      mockBaseContained(false);
+
+      await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow('kept moving');
+
+      expect(mockVerifyStart).toHaveBeenCalledTimes(3);
+      expect(vi.mocked(mergeTask)).not.toHaveBeenCalled();
+      expect(coordinator.getTask('task-1')?.landingState).toBe('landing_escalated');
+    });
+
+    it('stops re-verifying once orchestration is disabled mid-run', async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      mockVerifyStart.mockImplementation(async () => {
+        coordinator.setOrchestrationEnabled(false);
+        return passedRun;
+      });
+      mockBaseContained(false);
+
+      await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+        'operation was canceled',
+      );
+
+      expect(mockRebaseTask).toHaveBeenCalledTimes(1);
+      expect(mockVerifyStart).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(mergeTask)).not.toHaveBeenCalled();
+    });
+
+    it('escalates without running the command when the rebase conflicts', async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      mockRebaseTask.mockRejectedValueOnce(new Error('Rebase stopped on conflicts in a.ts'));
+
+      await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+        'Rebase stopped on conflicts in a.ts',
+      );
+
+      expect(mockVerifyStart).not.toHaveBeenCalled();
+      expect(vi.mocked(mergeTask)).not.toHaveBeenCalled();
+      expect(coordinator.getTask('task-1')).toMatchObject({
+        landingState: 'landing_escalated',
+        landingReason: expect.stringContaining('conflicts in a.ts'),
+      });
+    });
+
     it('escalates with the output tail and refuses to merge when it fails', async () => {
       coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
       mockVerifyStart.mockResolvedValueOnce({
@@ -2157,6 +2398,35 @@ describe('Coordinator land_self', () => {
         landingReason: expect.stringContaining('1 failed: adds numbers'),
         verificationRun: expect.objectContaining({ status: 'failed', exitCode: 1 }),
       });
+    });
+
+    it("runs a Docker child's check in its own container", async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      coordinator.setDockerContainerName('coord-1', 'coordinator-container');
+      mockGetAgentContainerName.mockReturnValueOnce('parallel-code-child');
+      mockVerifyStart.mockResolvedValueOnce(passedRun);
+      const agentId = coordinator.getTask('task-1')?.agentId;
+
+      await coordinator.landSelf('task-1', { verification, summary: 'done' });
+
+      expect(mockGetAgentContainerName).toHaveBeenCalledWith(agentId);
+      expect(mockVerifyStart).toHaveBeenCalledWith(
+        expect.objectContaining({ command: 'npm test', container: 'parallel-code-child' }),
+      );
+      expect(vi.mocked(mergeTask)).toHaveBeenCalled();
+    });
+
+    it("never runs a Docker child's check on the host", async () => {
+      coordinator.registerCoordinator('coord-1', 'proj-1', { verifyCommand: 'npm test' });
+      coordinator.setDockerContainerName('coord-1', 'coordinator-container');
+
+      await expect(coordinator.landSelf('task-1', { verification })).rejects.toThrow(
+        "runs in this task's Docker container, which is not running",
+      );
+
+      expect(mockVerifyStart).not.toHaveBeenCalled();
+      expect(vi.mocked(mergeTask)).not.toHaveBeenCalled();
+      expect(coordinator.getTask('task-1')?.landingState).toBe('landing_escalated');
     });
 
     it('restores the managed Kimi MCP entry when verification fails', async () => {
@@ -2319,7 +2589,7 @@ describe('Coordinator land_self', () => {
           cb(null, 'task/test\n', '');
           return;
         }
-        if (args[0] === 'status') {
+        if (args.includes('status')) {
           cb(null, ' M AGENTS.md\n', '');
           return;
         }
@@ -2370,7 +2640,7 @@ describe('Coordinator land_self', () => {
           cb(null, 'task/test\n', '');
           return;
         }
-        if (args[0] === 'status') {
+        if (args.includes('status')) {
           statusCalls += 1;
           cb(null, statusCalls <= 2 ? ' M .claude/settings.local.json\n' : '', '');
           return;
@@ -2453,7 +2723,7 @@ describe('Coordinator land_self', () => {
           cb(null, 'task/test\n', '');
           return;
         }
-        if (args[0] === 'status') {
+        if (args.includes('status')) {
           cb(null, '', '');
           return;
         }
@@ -3012,6 +3282,43 @@ describe('Coordinator sendPrompt', () => {
     });
   });
 
+  it('withdraws a close suggestion when the child gets new work', async () => {
+    await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+    coordinator.markPromptDelivered('task-1');
+    coordinator.suggestClose('task-1', 'Superseded');
+
+    await coordinator.sendPrompt('task-1', 'Actually, continue');
+
+    expect(coordinator.getTaskStatus('task-1')?.closeSuggestion).toBeUndefined();
+  });
+
+  it('withdraws a close suggestion even while the new prompt waits in the queue', async () => {
+    await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+    coordinator.markPromptDelivered('task-1');
+    coordinator.suggestClose('task-1', 'Superseded');
+    coordinator.setTaskControl('task-1', 'human');
+    mockNotifyRenderer.mockClear();
+
+    await expect(coordinator.sendPrompt('task-1', 'Actually, continue')).resolves.toEqual({
+      queued: true,
+    });
+
+    expect(coordinator.getTaskStatus('task-1')?.closeSuggestion).toBeUndefined();
+    expect(mockNotifyRenderer).toHaveBeenCalledWith('mcp_task_state_sync', {
+      taskId: 'task-1',
+      closeSuggestion: null,
+    });
+  });
+
+  it('withdraws a close suggestion when the child reports a newer completion', async () => {
+    await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+    coordinator.suggestClose('task-1', 'Superseded');
+
+    await coordinator.signalDone('task-1');
+
+    expect(coordinator.getTaskStatus('task-1')?.closeSuggestion).toBeUndefined();
+  });
+
   it('enforces the prompt size limit in UTF-8 bytes', async () => {
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
     coordinator.markPromptDelivered('task-1');
@@ -3403,6 +3710,18 @@ describe('Coordinator mergeTask active ownership guard', () => {
       taskId: 'task-1',
       merged: { linesAdded: 1, linesRemoved: 0 },
     });
+  });
+
+  it('reports a merge whose cleanup failed as merged, not closed', async () => {
+    const { deleteTask: mockDeleteTask } = await import('../ipc/tasks.js');
+    vi.mocked(mockDeleteTask).mockRejectedValueOnce(new Error('delete failed'));
+    await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+    await coordinator.signalDone('task-1');
+
+    await expect(coordinator.mergeTask('task-1', { cleanup: true })).rejects.toThrow(
+      'Merged into main, but cleanup failed: delete failed. Call close_task to retry the cleanup.',
+    );
+    expect(coordinator.getTask('task-1')).toBeDefined();
   });
 
   it('runs the verify command before a coordinator-driven merge and escalates on failure', async () => {
@@ -3849,8 +4168,8 @@ describe('Coordinator sub-task MCP config isolation', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockSpawnSync.mockReset();
-    mockSpawnSync.mockReturnValue({ status: 1, error: undefined, stderr: Buffer.alloc(0) });
+    mockIsTracked.mockReset();
+    mockIsTracked.mockReturnValue(false);
     mockExistsSync.mockReturnValue(false);
     coordinator = new Coordinator();
     coordinator.setNotify(mockNotify);
@@ -3978,11 +4297,9 @@ describe('Coordinator sub-task MCP config isolation', () => {
   });
 
   it('uses the alternate Kimi discovery path when the preferred path is tracked', async () => {
-    mockSpawnSync.mockImplementation((_command: string, args: string[]) => ({
-      status: args[args.length - 1] === '.kimi-code/mcp.json' ? 0 : 1,
-      error: undefined,
-      stderr: Buffer.alloc(0),
-    }));
+    mockIsTracked.mockImplementation(
+      (_workspace: string, file: string) => file === '.kimi-code/mcp.json',
+    );
     coordinator.setCoordinatorSpawnDefaults('coord-1', 'kimi', []);
     coordinator.setMCPServerInfo(
       'coord-1',
@@ -4021,11 +4338,9 @@ describe('Coordinator sub-task MCP config isolation', () => {
 
   it('rejects a tracked preferred Kimi config that would override the fallback server', async () => {
     const preferredPath = '/tmp/test/.kimi-code/mcp.json';
-    mockSpawnSync.mockImplementation((_command: string, args: string[]) => ({
-      status: args[args.length - 1] === '.kimi-code/mcp.json' ? 0 : 1,
-      error: undefined,
-      stderr: Buffer.alloc(0),
-    }));
+    mockIsTracked.mockImplementation(
+      (_workspace: string, file: string) => file === '.kimi-code/mcp.json',
+    );
     mockExistsSync.mockImplementation((path) => path === preferredPath);
     mockReadFileSync.mockImplementation((path) =>
       path === preferredPath
@@ -4053,11 +4368,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
   });
 
   it('only parses the selected Kimi discovery path', async () => {
-    mockSpawnSync.mockImplementation((_command: string, args: string[]) => ({
-      status: args[args.length - 1] === '.mcp.json' ? 0 : 1,
-      error: undefined,
-      stderr: Buffer.alloc(0),
-    }));
+    mockIsTracked.mockImplementation((_workspace: string, file: string) => file === '.mcp.json');
     mockExistsSync.mockImplementation((path) => path === '/tmp/test/.mcp.json');
     mockReadFileSync.mockImplementation((path) => {
       if (path === '/tmp/test/.mcp.json') throw new Error('unused candidate must not be parsed');
@@ -4088,11 +4399,9 @@ describe('Coordinator sub-task MCP config isolation', () => {
       '/path/server.js',
     );
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
-    mockSpawnSync.mockImplementation(() => ({
-      status: null,
-      error: new Error('worktree disappeared'),
-      stderr: Buffer.alloc(0),
-    }));
+    mockIsTracked.mockImplementation(() => {
+      throw new Error('worktree disappeared');
+    });
 
     expect(() =>
       coordinator.setMCPServerInfo(
@@ -4111,7 +4420,7 @@ describe('Coordinator sub-task MCP config isolation', () => {
   });
 
   it('fails task creation when both Kimi discovery paths are tracked', async () => {
-    mockSpawnSync.mockReturnValue({ status: 0, error: undefined, stderr: Buffer.alloc(0) });
+    mockIsTracked.mockReturnValue(true);
     coordinator.setCoordinatorSpawnDefaults('coord-1', 'kimi', []);
     coordinator.setMCPServerInfo(
       'coord-1',
@@ -4445,6 +4754,142 @@ describe('Coordinator MCP config restart rewrite', () => {
     coordinator.setNotify(mockNotify);
     coordinator.setDefaultProject('proj-1', '/tmp/project');
     coordinator.registerCoordinator('coord-1', 'proj-1');
+  });
+
+  it('gives an Antigravity child its server in the worktree, and refreshes it on restart', async () => {
+    coordinator.setMCPServerInfo('coord-1', 'http://localhost:3001', 'old', 'old', '/srv.js');
+    await coordinator.createTask({
+      name: 'test',
+      prompt: 'do',
+      coordinatorTaskId: 'coord-1',
+      agentCommand: 'agy',
+    });
+
+    expect(mockWriteAntigravityMcpConfig).toHaveBeenCalledWith(
+      '/tmp/test',
+      expect.objectContaining({ mcpServers: { 'parallel-code': expect.anything() } }),
+    );
+
+    mockWriteAntigravityMcpConfig.mockClear();
+    mockExistsSync.mockReturnValue(true);
+    coordinator.setMCPServerInfo('coord-1', 'http://localhost:3002', 'new', 'new', '/srv.js');
+
+    const rewritten = mockWriteAntigravityMcpConfig.mock.calls[0]?.[1] as {
+      mcpServers: { 'parallel-code': { args: string[] } };
+    };
+    expect(rewritten.mcpServers['parallel-code'].args).toContain('http://localhost:3002');
+  });
+
+  it('refreshes a restored Antigravity child once the server starts after hydration', () => {
+    const taskId = 'agy-restored';
+    coordinator.hydrateTask({
+      id: taskId,
+      name: 'restored',
+      projectId: 'proj-1',
+      projectRoot: '/tmp/project',
+      branchName: 'task/restored',
+      worktreePath: '/tmp/restored',
+      agentId: 'agent-agy-restored',
+      coordinatorTaskId: 'coord-1',
+      mcpConfigPath: join(os.tmpdir(), `parallel-code-subtask-${taskId}.json`),
+      agentCommand: 'agy',
+    });
+    expect(mockWriteAntigravityMcpConfig).not.toHaveBeenCalled();
+
+    mockExistsSync.mockReturnValue(true);
+    coordinator.setMCPServerInfo('coord-1', 'http://localhost:3002', 'new', 'new', '/srv.js');
+
+    expect(mockWriteAntigravityMcpConfig).toHaveBeenCalledWith('/tmp/restored', expect.anything());
+  });
+
+  it('deletes the temp token file when an Antigravity child cannot get its worktree config', async () => {
+    coordinator.setMCPServerInfo('coord-1', 'http://localhost:3001', 'old', 'old', '/srv.js');
+    mockWriteAntigravityMcpConfig.mockImplementationOnce(() => {
+      throw new Error('.agents/mcp_config.json is tracked by Git');
+    });
+
+    await expect(
+      coordinator.createTask({
+        name: 'test',
+        prompt: 'do',
+        coordinatorTaskId: 'coord-1',
+        agentCommand: 'agy',
+      }),
+    ).rejects.toThrow(/tracked/);
+
+    const configPath = join(os.tmpdir(), 'parallel-code-subtask-task-1.json');
+    await vi.waitFor(() => expect(mockUnlinkSync).toHaveBeenCalledWith(configPath));
+  });
+
+  it('keeps refreshing tokens when one Antigravity worktree cannot be written', async () => {
+    coordinator.setMCPServerInfo('coord-1', 'http://localhost:3001', 'old', 'old', '/srv.js');
+    await coordinator.createTask({
+      name: 'test',
+      prompt: 'do',
+      coordinatorTaskId: 'coord-1',
+      agentCommand: 'agy',
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockWriteAntigravityMcpConfig.mockImplementationOnce(() => {
+      throw new Error('.agents must not be a symbolic link.');
+    });
+
+    expect(() =>
+      coordinator.setMCPServerInfo('coord-1', 'http://localhost:3002', 'new', 'new', '/srv.js'),
+    ).not.toThrow();
+  });
+
+  it('refreshes a restored Antigravity child that has no temp config path', () => {
+    coordinator.setMCPServerInfo('coord-1', 'http://localhost:3001', 'old', 'old', '/srv.js');
+    mockExistsSync.mockReturnValue(true);
+    coordinator.hydrateTask({
+      id: 'agy-no-path',
+      name: 'restored',
+      projectId: 'proj-1',
+      projectRoot: '/tmp/project',
+      branchName: 'task/restored',
+      worktreePath: '/tmp/restored',
+      agentId: 'agent-agy-no-path',
+      coordinatorTaskId: 'coord-1',
+      agentCommand: 'agy',
+    });
+    mockWriteAntigravityMcpConfig.mockClear();
+
+    coordinator.setMCPServerInfo('coord-1', 'http://localhost:3002', 'new', 'new', '/srv.js');
+
+    const rewritten = mockWriteAntigravityMcpConfig.mock.calls[0]?.[1] as
+      | { mcpServers: { 'parallel-code': { args: string[] } } }
+      | undefined;
+    expect(rewritten?.mcpServers['parallel-code'].args).toContain('http://localhost:3002');
+  });
+
+  it('restores an Antigravity child even when its worktree config cannot be written', () => {
+    coordinator.setMCPServerInfo('coord-1', 'http://localhost:3002', 'new', 'new', '/srv.js');
+    mockExistsSync.mockReturnValue(true);
+    mockWriteAntigravityMcpConfig.mockImplementationOnce(() => {
+      throw new Error('.agents must not be a symbolic link.');
+    });
+
+    coordinator.hydrateTask({
+      id: 'agy-broken',
+      name: 'restored',
+      projectId: 'proj-1',
+      projectRoot: '/tmp/project',
+      branchName: 'task/restored',
+      worktreePath: '/tmp/restored',
+      agentId: 'agent-agy-broken',
+      coordinatorTaskId: 'coord-1',
+      agentCommand: 'agy',
+    });
+
+    expect(coordinator.getTask('agy-broken')).toBeDefined();
+  });
+
+  it('leaves the worktree alone for agents that take MCP launch args', async () => {
+    coordinator.setMCPServerInfo('coord-1', 'http://localhost:3001', 'old', 'old', '/srv.js');
+    await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
+
+    expect(mockWriteAntigravityMcpConfig).not.toHaveBeenCalled();
   });
 
   it('rewrites MCP config for existing task when server info changes (restart)', async () => {
@@ -5319,13 +5764,13 @@ describe('Coordinator cleanupTask — failure resilience', () => {
     coordinator.registerCoordinator('coord-1', 'proj-1');
   });
 
-  it('deleteTask failure retains task in map and emits MCP_TaskCleanupFailed, not MCP_TaskClosed', async () => {
+  it('deleteTask failure rejects, retains task in map and emits MCP_TaskCleanupFailed, not MCP_TaskClosed', async () => {
     const { deleteTask: mockDeleteTask } =
       await vi.importMock<typeof import('../ipc/tasks.js')>('../ipc/tasks.js');
     vi.mocked(mockDeleteTask).mockRejectedValueOnce(new Error('delete failed'));
 
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
-    await coordinator.closeTask('task-1');
+    await expect(coordinator.closeTask('task-1')).rejects.toThrow('delete failed');
 
     // Task must remain in backend map so retry is possible
     expect(coordinator.getTask('task-1')).toBeDefined();
@@ -5346,7 +5791,7 @@ describe('Coordinator cleanupTask — failure resilience', () => {
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
     // Simulate the task being under coordinator control
     coordinator.setTaskControl('task-1', 'coordinator');
-    await coordinator.closeTask('task-1');
+    await expect(coordinator.closeTask('task-1')).rejects.toThrow('delete failed');
 
     // Backend task still findable — retry via closeTask should work
     expect(coordinator.getTask('task-1')).toBeDefined();
@@ -5367,7 +5812,7 @@ describe('Coordinator cleanupTask — failure resilience', () => {
       };
       expect(c.initialPromptTimers.has('task-1')).toBe(true);
 
-      await coordinator.closeTask('task-1');
+      await expect(coordinator.closeTask('task-1')).rejects.toThrow('delete failed');
 
       expect(c.initialPromptTimers.has('task-1')).toBe(false);
       await vi.advanceTimersByTimeAsync(2_000);
@@ -5402,7 +5847,7 @@ describe('Coordinator cleanupTask — failure resilience', () => {
       };
       expect(c.queuedPromptFlushTimers.has(task.id)).toBe(true);
 
-      await coordinator.closeTask(task.id);
+      await expect(coordinator.closeTask(task.id)).rejects.toThrow('delete failed');
 
       expect(c.queuedPromptFlushTimers.has(task.id)).toBe(false);
       await vi.advanceTimersByTimeAsync(100);
@@ -5599,7 +6044,7 @@ describe('Coordinator cleanupTask — Docker sub-task container stop', () => {
   it('deleteTask is called immediately after killAgent (no waiting for docker exec)', async () => {
     const { deleteTask: mockDeleteTask } =
       await vi.importMock<typeof import('../ipc/tasks.js')>('../ipc/tasks.js');
-    vi.mocked(mockDeleteTask).mockResolvedValue(undefined);
+    vi.mocked(mockDeleteTask).mockResolvedValue({});
 
     await coordinator.createTask({ name: 'test', prompt: 'do', coordinatorTaskId: 'coord-1' });
     await coordinator.closeTask('task-1');
@@ -6667,6 +7112,31 @@ describe('Coordinator Docker mode — per-container sub-tasks', () => {
     expect(spawnCall.dockerMountWorktreeParent).toBe(true);
   });
 
+  it('createTask mounts the coordinator MCP dir when its worktree is outside the child parent', async () => {
+    coordinator.registerCoordinator('coord-feat', 'proj-1', {
+      worktreePath: '/tmp/project/.worktrees/feat/coord',
+    });
+    coordinator.setDockerContainerName('coord-feat', 'parallel-code-feat123456');
+    coordinator.setCoordinatorSpawnDefaults('coord-feat', 'claude', []);
+    coordinator.setMCPServerInfo(
+      'coord-feat',
+      'http://127.0.0.1:1',
+      'coord-token',
+      'sub-token',
+      '/tmp/project/.worktrees/feat/coord/.parallel-code/mcp-server.cjs',
+    );
+
+    await coordinator.createTask({ name: 'docker-sub-task', coordinatorTaskId: 'coord-feat' });
+
+    const spawnCall = mockSpawnAgent.mock.calls[0][1];
+    expect(spawnCall.dockerReadOnlyMounts).toEqual([
+      '/tmp/project/.worktrees/feat/coord/.parallel-code',
+    ]);
+    expect(coordinator.getDockerMcpMounts('task-docker-1')).toEqual([
+      '/tmp/project/.worktrees/feat/coord/.parallel-code',
+    ]);
+  });
+
   it('createTask in non-Docker mode does not set dockerMode on spawnAgent', async () => {
     coordinator.registerCoordinator('coord-host', 'proj-1');
     coordinator.setCoordinatorSpawnDefaults('coord-host', 'claude', []);
@@ -6750,12 +7220,12 @@ describe('Coordinator waitForSignalDone — requestId replay after transport fai
 
     const requestId = 'replay-test-id-1';
     // First call: consumes the signal
-    const result1 = await coordinator.waitForSignalDone('coord-1', 500, requestId);
+    const result1 = await coordinator.waitForSignalDone('coord-1', 500, { requestId });
     expect(result1.taskId).toBe('task-1');
     expect(task.signalDoneConsumed).toBe(true);
 
     // Second call with same requestId: signal consumed, but result is replayed from cache
-    const result2 = await coordinator.waitForSignalDone('coord-1', 100, requestId);
+    const result2 = await coordinator.waitForSignalDone('coord-1', 100, { requestId });
     expect(result2).toEqual(result1);
   });
 
@@ -6767,11 +7237,11 @@ describe('Coordinator waitForSignalDone — requestId replay after transport fai
     task.signalDoneConsumed = false;
 
     // First call with requestId A consumes the signal
-    await coordinator.waitForSignalDone('coord-1', 500, 'id-A');
+    await coordinator.waitForSignalDone('coord-1', 500, { requestId: 'id-A' });
     expect(task.signalDoneConsumed).toBe(true);
 
     // Second call with a new requestId: no unconsumed signal, no cache hit → times out
-    const result2 = await coordinator.waitForSignalDone('coord-1', 50, 'id-B');
+    const result2 = await coordinator.waitForSignalDone('coord-1', 50, { requestId: 'id-B' });
     expect(result2.timedOut).toBe(true);
   });
 
@@ -6792,14 +7262,14 @@ describe('Coordinator waitForSignalDone — requestId replay after transport fai
 
     const requestId = 'replay-timeout-id';
     // First call times out — no unconsumed signal, short timeout.
-    const result1 = await coordinator.waitForSignalDone('coord-1', 25, requestId);
+    const result1 = await coordinator.waitForSignalDone('coord-1', 25, { requestId });
     expect(result1.timedOut).toBe(true);
 
     // Retry with the same requestId must replay the cached timed-out result
     // instead of registering a fresh waiter — otherwise a stale HTTP retry
     // would inflate activeSignalWaitCounts and re-block the coordinator.
     const beforeRetry = Date.now();
-    const result2 = await coordinator.waitForSignalDone('coord-1', 10_000, requestId);
+    const result2 = await coordinator.waitForSignalDone('coord-1', 10_000, { requestId });
     const elapsed = Date.now() - beforeRetry;
     expect(result2).toEqual(result1);
     expect(elapsed).toBeLessThan(100);
@@ -6816,11 +7286,11 @@ describe('Coordinator waitForSignalDone — requestId replay after transport fai
 
     const requestId = 'shared-id';
     // coord-A consumes the signal and caches with key `coord-1:shared-id`
-    const result1 = await coordinator.waitForSignalDone('coord-1', 500, requestId);
+    const result1 = await coordinator.waitForSignalDone('coord-1', 500, { requestId });
     expect(result1.taskId).toBe('task-1');
 
     // coord-B with same requestId must not replay coord-A's cached result
-    const result2 = await coordinator.waitForSignalDone('coord-2', 50, requestId);
+    const result2 = await coordinator.waitForSignalDone('coord-2', 50, { requestId });
     expect(result2.timedOut).toBe(true);
   });
 });
@@ -7195,17 +7665,8 @@ describe('preload.cjs MCP channel allowlist', () => {
   it('contains all MCP coordinator IPC channels', async () => {
     const { readFileSync } = await vi.importActual<typeof import('fs')>('fs');
     const path = await import('node:path');
-    const preloadPath = path.join(
-      path.dirname(new URL(import.meta.url).pathname),
-      '..',
-      'preload.cjs',
-    );
-    const manifestPath = path.join(
-      path.dirname(new URL(import.meta.url).pathname),
-      '..',
-      'ipc',
-      'channel-manifest.json',
-    );
+    const preloadPath = path.join(import.meta.dirname, '..', 'preload.cjs');
+    const manifestPath = path.join(import.meta.dirname, '..', 'ipc', 'channel-manifest.json');
     const preload = readFileSync(preloadPath, 'utf8') as string;
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8') as string) as Record<
       string,
@@ -7432,6 +7893,24 @@ describe('Coordinator createTask — concurrency enforcement', () => {
     expect(() => coordinator.reserveChildRestart(child.id)).toThrow(/concurrency limit/);
     release();
   });
+
+  it('keeps counting a running child the coordinator suggested closing', async () => {
+    coordinator.setMaxConcurrentSubTasks('coord-1', 1);
+    const child = await coordinator.createTask({ name: 'a', coordinatorTaskId: 'coord-1' });
+    coordinator.suggestClose(child.id, 'Superseded');
+    await expect(
+      coordinator.createTask({ name: 'b', coordinatorTaskId: 'coord-1' }),
+    ).rejects.toThrow(/concurrency limit/);
+  });
+
+  it('restarts a child marked to close even when every slot is taken', async () => {
+    coordinator.setMaxConcurrentSubTasks('coord-1', 1);
+    const child = await coordinator.createTask({ name: 'a', coordinatorTaskId: 'coord-1' });
+    coordinator.suggestClose(child.id, 'Superseded');
+    getExitHandler()(child.agentId, { exitCode: 0 });
+    await coordinator.createTask({ name: 'b', coordinatorTaskId: 'coord-1' });
+    expect(() => coordinator.reserveChildRestart(child.id)).not.toThrow();
+  });
 });
 
 // ─── Hook events — authoritative sub-task state ───────────────────────────────
@@ -7610,6 +8089,17 @@ describe('Coordinator hook-driven task state', () => {
     expect(task.status).toBe('running');
     emitWorkThenIdle(getOutputCb());
     expect(task.status).toBe('running');
+  });
+
+  it('ignores tool hooks after a hook-reported interrupt', async () => {
+    const task = await coordinator.createTask({ name: 'a', coordinatorTaskId: 'coord-1' });
+    getHookEventHandler()(hookEvent(task.agentId, { event: 'PreToolUse', toolName: 'Bash' }));
+    getHookEventHandler()(hookEvent(task.agentId, { event: 'Interrupt', state: 'done' }));
+    expect(task.status).toBe('idle');
+
+    // A parallel sibling's result from the dead turn; no Stop will follow it.
+    getHookEventHandler()(hookEvent(task.agentId, { event: 'PostToolUse', toolName: 'Read' }));
+    expect(task.status).toBe('idle');
   });
 
   it('does not treat a hook done as ❯-ready for the initial prompt', async () => {

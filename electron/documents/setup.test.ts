@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
@@ -40,6 +40,7 @@ describe('inspectDocumentFolder', () => {
       isRepo: false,
       enclosingRepo: null,
       hasCommits: false,
+      looksLikeCode: false,
       files: [
         { path: 'notes/plan.md', committed: false },
         { path: 'page.html', committed: false },
@@ -60,6 +61,7 @@ describe('inspectDocumentFolder', () => {
       isRepo: true,
       enclosingRepo: null,
       hasCommits: true,
+      looksLikeCode: false,
       files: [
         { path: 'committed.md', committed: true },
         { path: 'loose.md', committed: false },
@@ -75,8 +77,62 @@ describe('inspectDocumentFolder', () => {
       isRepo: false,
       enclosingRepo: null,
       hasCommits: false,
+      looksLikeCode: false,
       files: [],
     });
+  });
+
+  it('tells a code repository from a folder of writing', async () => {
+    const repo = tmpFolder();
+    initRepo(repo);
+    fs.writeFileSync(path.join(repo, 'README.md'), '# Readme\n');
+    fs.mkdirSync(path.join(repo, 'src'));
+    fs.writeFileSync(path.join(repo, 'src', 'main.ts'), 'export {};\n');
+    const plain = tmpFolder();
+    fs.writeFileSync(path.join(plain, 'notes.md'), '# Notes\n');
+    fs.writeFileSync(path.join(plain, 'package.json'), '{}\n');
+
+    expect((await inspectDocumentFolder(repo)).looksLikeCode).toBe(true);
+    expect((await inspectDocumentFolder(plain)).looksLikeCode).toBe(true);
+    fs.rmSync(path.join(plain, 'package.json'));
+    expect((await inspectDocumentFolder(plain)).looksLikeCode).toBe(false);
+  });
+
+  it('finds code deep in a repository but not in what it ignores', async () => {
+    const repo = tmpFolder();
+    initRepo(repo);
+    fs.mkdirSync(path.join(repo, 'tools', 'gen'), { recursive: true });
+    fs.writeFileSync(path.join(repo, '.gitignore'), 'build/\n');
+    fs.mkdirSync(path.join(repo, 'build'));
+    fs.writeFileSync(path.join(repo, 'build', 'out.js'), '\n');
+    expect((await inspectDocumentFolder(repo)).looksLikeCode).toBe(false);
+
+    fs.writeFileSync(path.join(repo, 'tools', 'gen', 'Makefile'), 'all:\n');
+    expect((await inspectDocumentFolder(repo)).looksLikeCode).toBe(true);
+    fs.rmSync(path.join(repo, 'tools', 'gen', 'Makefile'));
+    fs.writeFileSync(path.join(repo, 'tools', 'Main.PY'), '\n');
+    expect((await inspectDocumentFolder(repo)).looksLikeCode).toBe(true);
+  });
+
+  it('still notices code past the first thousand documents', async () => {
+    const plain = tmpFolder();
+    for (let i = 0; i < 1001; i++) fs.writeFileSync(path.join(plain, `${i}.md`), '');
+    fs.mkdirSync(path.join(plain, 'z'));
+    fs.writeFileSync(path.join(plain, 'z', 'main.go'), '\n');
+
+    const info = await inspectDocumentFolder(plain);
+    expect(info.files).toHaveLength(1000);
+    expect(info.looksLikeCode).toBe(true);
+  });
+
+  it('reads a notes vault whose app settings hold scripts as writing', async () => {
+    const vault = tmpFolder();
+    initRepo(vault);
+    fs.writeFileSync(path.join(vault, 'Daily.md'), '# Daily\n');
+    fs.mkdirSync(path.join(vault, '.obsidian', 'plugins', 'git'), { recursive: true });
+    fs.writeFileSync(path.join(vault, '.obsidian', 'plugins', 'git', 'main.js'), '\n');
+    git(vault, 'add', '.');
+    expect((await inspectDocumentFolder(vault)).looksLikeCode).toBe(false);
   });
 
   it('names the enclosing repository instead of claiming a subfolder is one', async () => {
@@ -193,6 +249,39 @@ describe('prepareDocumentProject', () => {
     );
   });
 
+  it('commits only the document when git could read its name as a pattern', async () => {
+    const dir = tmpFolder();
+    initRepo(dir);
+    fs.writeFileSync(path.join(dir, 'notes 2.md'), '# Two\n');
+    git(dir, 'add', 'notes 2.md');
+    git(dir, 'commit', '-q', '-m', 'initial');
+    fs.appendFileSync(path.join(dir, 'notes 2.md'), 'changed\n');
+    fs.writeFileSync(path.join(dir, 'notes [2024].md'), '# 2024\n');
+
+    // As a pattern, `[2024]` matches the single character `2`.
+    expect((await prepareDocumentProject(dir, 'notes [2024].md')).actions).toEqual([
+      'Committed notes [2024].md',
+    ]);
+    expect(git(dir, 'show', '--format=', '--name-only', '-z', 'HEAD')).toBe('notes [2024].md\0');
+    expect(git(dir, 'status', '--porcelain', '-z')).toBe(' M notes 2.md\0');
+  });
+
+  // Windows file names cannot contain `:`.
+  it.skipIf(process.platform === 'win32')(
+    'commits only the document when its name reads as pathspec magic',
+    async () => {
+      const dir = tmpFolder();
+      initRepo(dir);
+      fs.writeFileSync(path.join(dir, ':!x.md'), '# X\n');
+      fs.writeFileSync(path.join(dir, 'other.md'), '# Other\n');
+
+      // As magic, `:!x.md` means every file except `x.md`.
+      expect((await prepareDocumentProject(dir, ':!x.md')).actions).toEqual(['Committed :!x.md']);
+      expect(git(dir, 'show', '--format=', '--name-only', '-z', 'HEAD')).toBe(':!x.md\0');
+      expect(git(dir, 'status', '--porcelain', '-z')).toBe('?? other.md\0');
+    },
+  );
+
   it('refuses to nest a new repository inside an existing one', async () => {
     const dir = tmpFolder();
     initRepo(dir);
@@ -201,5 +290,89 @@ describe('prepareDocumentProject', () => {
 
     await expect(prepareDocumentProject(sub, 'plan.md')).rejects.toThrow(/sits inside/);
     expect(fs.existsSync(path.join(sub, '.git'))).toBe(false);
+  });
+});
+
+describe('prepareDocumentProject on a machine without a Git identity', () => {
+  let home: string;
+
+  // A fresh machine: no system config, nothing in the environment, and a
+  // global config that turns off Git's guess from the OS user and hostname so
+  // the result does not depend on the machine running the test.
+  beforeEach(() => {
+    home = tmpFolder();
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    vi.stubEnv('XDG_CONFIG_HOME', home);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', path.join(home, 'gitconfig'));
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    for (const name of [
+      'EMAIL',
+      'GIT_AUTHOR_NAME',
+      'GIT_AUTHOR_EMAIL',
+      'GIT_COMMITTER_NAME',
+      'GIT_COMMITTER_EMAIL',
+    ])
+      vi.stubEnv(name, undefined);
+    globalConfig('useConfigOnly = true');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  function globalConfig(...lines: string[]): void {
+    fs.writeFileSync(
+      path.join(home, 'gitconfig'),
+      `[user]\n${lines.map((l) => `\t${l}\n`).join('')}`,
+    );
+  }
+
+  function identities(dir: string): string {
+    return git(dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>').trim();
+  }
+
+  it('commits the document as Parallel Code', async () => {
+    const dir = tmpFolder();
+    fs.writeFileSync(path.join(dir, 'plan.md'), '# Plan\n');
+
+    const result = await prepareDocumentProject(dir, 'plan.md');
+
+    expect(result.actions).toEqual(['Initialised a Git repository', 'Committed plan.md']);
+    expect(git(dir, 'show', '--format=', '--name-only', 'HEAD').trim()).toBe('plan.md');
+    expect(identities(dir)).toBe(
+      'Parallel Code <parallel-code@localhost>|Parallel Code <parallel-code@localhost>',
+    );
+  });
+
+  it('commits as the identity the user configured', async () => {
+    globalConfig('name = Ada', 'email = ada@example.com');
+    const dir = tmpFolder();
+
+    await prepareDocumentProject(dir, 'plan.md');
+
+    expect(identities(dir)).toBe('Ada <ada@example.com>|Ada <ada@example.com>');
+  });
+
+  it('keeps a name configured in the repository when only the email is missing', async () => {
+    const dir = tmpFolder();
+    git(dir, 'init', '-q', '-b', 'main');
+    git(dir, 'config', 'user.name', 'Repo Name');
+
+    await prepareDocumentProject(dir, 'plan.md');
+
+    expect(identities(dir)).toBe(
+      'Repo Name <parallel-code@localhost>|Repo Name <parallel-code@localhost>',
+    );
+  });
+
+  it('fills an empty name but keeps the email Git found in the environment', async () => {
+    globalConfig('name =');
+    vi.stubEnv('EMAIL', 'me@example.com');
+    const dir = tmpFolder();
+
+    await prepareDocumentProject(dir, 'plan.md');
+
+    expect(identities(dir)).toBe('Parallel Code <me@example.com>|Parallel Code <me@example.com>');
   });
 });

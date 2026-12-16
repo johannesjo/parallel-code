@@ -1,0 +1,939 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Skyline</title>
+    <style>
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #050812;
+        color: #d9e0f2;
+        font:
+          13px/1.4 system-ui,
+          sans-serif;
+      }
+      /* `hidden` loses to any `display` set below, so it is given the last word. */
+      [hidden] {
+        display: none !important;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+      }
+      canvas:focus-visible {
+        outline: 2px solid #6f7fa8;
+        outline-offset: -2px;
+      }
+      nav,
+      aside {
+        position: fixed;
+        top: 12px;
+        width: 240px;
+        padding: 10px 12px;
+        background: #0e1424e6;
+        border: 1px solid #26304a;
+        border-radius: 8px;
+        overflow-wrap: anywhere;
+      }
+      nav {
+        left: 12px;
+        /* Room for a card's project, agent and age on one line. */
+        width: 280px;
+      }
+      /* An empty list keeps its box, unseen: the city leaves room for it either way. */
+      nav[hidden] {
+        display: block !important;
+        visibility: hidden;
+      }
+      aside {
+        right: 12px;
+      }
+      h2 {
+        margin: 0 0 6px;
+        font-size: 13px;
+      }
+      p,
+      ul {
+        margin: 0 0 8px;
+        padding: 0;
+        list-style: none;
+        color: #8f9bb8;
+      }
+      ul {
+        max-height: 40vh;
+        overflow-y: auto;
+      }
+      form {
+        display: flex;
+        gap: 6px;
+        margin-top: 8px;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+      }
+      footer {
+        position: fixed;
+        right: 12px;
+        bottom: 10px;
+        left: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 2px 16px;
+        color: #5f6b88;
+        /* Written over the street: a drag that starts on it still moves the street. */
+        pointer-events: none;
+      }
+      /* The app's cards and controls (pc.ui), in the city's colours rather than the app's theme. */
+      :root {
+        --pc-fg: #d9e0f2;
+        --pc-fg-muted: #8f9bb8;
+        --pc-focus: #6f7fa8;
+        --pc-input-bg: #141c31;
+        --pc-border: #33405f;
+        --pc-hover: #1d2742;
+        --pc-working: #5ec8ff;
+        --pc-needs-you: #ffb347;
+        --pc-idle: #8a93ad;
+        --pc-done: #6fdc8c;
+        --pc-failed: #ff6b6b;
+      }
+      /* The 1px leaves room for a focused card's ring, which the scrolling list would cut. */
+      #attention-list {
+        display: grid;
+        /* Lets a card narrow below its one-line meta, which then ends in an ellipsis. */
+        grid-template-columns: minmax(0, 1fr);
+        gap: 6px;
+        padding: 1px;
+      }
+      #draft {
+        margin-top: 6px;
+      }
+      /* A narrow window keeps the key on one line, clear of the names under the street. */
+      @media (max-width: 760px) {
+        #hint {
+          display: none;
+        }
+      }
+      #legend i {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        margin: 0 5px 0 10px;
+        border-radius: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas
+      id="city"
+      tabindex="0"
+      role="application"
+      aria-label="Skyline: projects are districts, tasks are buildings. Arrow keys step through them."
+    ></canvas>
+    <nav id="attention" aria-label="Tasks that need you" hidden>
+      <h2>Needs you</h2>
+      <ul id="attention-list"></ul>
+    </nav>
+    <aside id="panel" hidden>
+      <div aria-live="polite">
+        <h2 id="title"></h2>
+        <p id="facts"></p>
+      </div>
+      <div id="task-actions">
+        <button id="answer" class="pc-button pc-button-primary" type="button" hidden>
+          Answer…
+        </button>
+        <button id="open" class="pc-button pc-button-primary" type="button">Open task</button>
+        <button id="stop" class="pc-button" type="button">Stop agent</button>
+        <button id="finish" class="pc-button" type="button">Finish…</button>
+        <form id="message">
+          <input
+            class="pc-input"
+            name="text"
+            aria-label="Message the agent"
+            placeholder="Message the agent"
+            required
+          />
+          <button class="pc-button">Send</button>
+        </form>
+      </div>
+      <form id="new-task">
+        <input
+          class="pc-input"
+          name="prompt"
+          aria-label="New task"
+          placeholder="New task in this project"
+          required
+        />
+        <button class="pc-button pc-button-primary">Start</button>
+      </form>
+      <button id="draft" class="pc-button" type="button">More options…</button>
+      <p id="status" role="status"></p>
+    </aside>
+    <footer>
+      <span id="hint"
+        >Click or use the arrow keys to pick · drag or scroll to walk along the street</span
+      >
+      <span id="legend"></span>
+    </footer>
+    <script>
+      // The app injects `window.parallelCode` before this script runs. It is the
+      // whole API: onData() for live data, and a handful of actions.
+      const pc = window.parallelCode;
+      const $ = (id) => document.getElementById(id);
+      const canvas = $('city');
+      const ctx = canvas.getContext('2d');
+      const STATUS_COLOR = {
+        working: '#5ec8ff',
+        'needs-you': '#ffb347',
+        idle: '#8a93ad',
+        done: '#6fdc8c',
+        failed: '#ff6b6b',
+      };
+      // Lit windows: a shade lighter than the key, so they glow against the dark walls.
+      const WINDOW_COLOR = {
+        working: '#a8e2ff',
+        'needs-you': '#ffd08a',
+        idle: '#8a93ad',
+        done: '#a6f0bb',
+        failed: '#ff8f8f',
+      };
+      // How many of a building's windows are lit: a busy or finished one is bright, an idle one dark.
+      const LIT = { working: 0.6, 'needs-you': 0.5, done: 0.75, failed: 0.3, idle: 0.15 };
+      const words = (status) => status.replace('-', ' ');
+      const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // The city in world units. The street is at y 0 and buildings rise into negative y.
+      const TOWER = 30; // a task's width
+      const ANNEX = 18; // a subtask's, built onto its parent's side
+      const BRIDGE = 4; // between a building and its annex
+      const GAP = 10; // between neighbours on a street
+      const SIDEWALK = 12; // at either end of a district
+      const LOT = 44; // a district with nothing open: an empty lot
+      const BLOCK = 44; // between districts
+      const STOREY = 12;
+      const ROOF = 34; // how far a crane and the drones above it reach over a roof
+      const TALLEST = 240 + ROOF; // the view always makes room for this
+      const BELOW = 170; // screen pixels under the street: its band, the names and the hints
+
+      let data = { projects: [], tasks: [] };
+      let bodies = []; // districts and buildings as last drawn, for hit testing
+      let cam = { zoom: 1, x: 0, ground: 0, fits: true, max: 0 }; // how the city sits in the window
+      let scroll = 0; // world x at the window's left edge, for a city wider than the window
+      let glide = null; // { from, to, start }: the street on its way to a building picked by keyboard
+      let selected = null; // { kind: 'project' | 'task', id }
+      let hovered = null;
+      let pointer = null; // where the mouse is over the city
+      let easing = false; // something is still rising or sliding into place
+      let ease = 1; // how much of the way there this frame takes it
+      let running = false;
+      let lastTime = null; // none after a rest, so the frame that wakes a quiet city is a normal one
+      const shown = new Map(); // kind:id → { x, w, h } as last drawn
+
+      // Stable 32-bit number from an id, so a building's lights are the same on every update.
+      function hash(text) {
+        let h = 2166136261;
+        for (const ch of text) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+        return h >>> 0;
+      }
+
+      // 0..1 from a building's number and a window's: which windows are lit, which flicker.
+      function noise(seed, n) {
+        let h = Math.imul(seed ^ Math.imul(n + 1, 0x9e3779b1), 0x85ebca6b);
+        h ^= h >>> 13;
+        h = Math.imul(h, 0xc2b2ae35);
+        h ^= h >>> 16;
+        return (h >>> 0) / 4294967296;
+      }
+
+      // 0..1: how much a task's branch changed, on a log scale that tops out at 3000 lines,
+      // so a one-line fix and a rewrite differ at a glance without the rewrite filling the sky.
+      // A page's data is documented for anyone to send: odd numbers count as none.
+      const lineCount = (n) => (Number.isFinite(n) && n > 0 ? n : 0);
+      function weight(task) {
+        const lines = lineCount(task.lines?.added) + lineCount(task.lines?.removed);
+        return Math.min(Math.log10(1 + lines) / Math.log10(3001), 1);
+      }
+      // Two storeys while nothing is committed, nineteen from 3000 lines; an annex about half that.
+      const height = (task, annex) => (annex ? 24 + weight(task) * 96 : 36 + weight(task) * 204);
+
+      // Districts left to right in the projects' order, each building in its task's place in
+      // the list: a new task is built at the end of its district, never between others.
+      function layout() {
+        const out = [];
+        let x = 0;
+        for (const project of data.projects) {
+          const tasks = data.tasks.filter((task) => task.projectId === project.id);
+          const ids = new Set(tasks.map((task) => task.id));
+          const district = { kind: 'project', id: project.id, item: project, x, w: LOT };
+          out.push(district);
+          let at = x + SIDEWALK;
+          const build = (task, annex) => {
+            const w = annex ? ANNEX : TOWER;
+            const h = height(task, annex);
+            out.push({ kind: 'task', id: task.id, item: task, project, x: at, w, h, annex });
+            at += w;
+          };
+          // Subtasks are one level deep in Parallel Code: each is an annex on its parent's side.
+          for (const task of tasks.filter((task) => !ids.has(task.parentId))) {
+            build(task, false);
+            for (const child of tasks.filter((other) => other.parentId === task.id)) {
+              at += BRIDGE;
+              build(child, true);
+            }
+            at += GAP;
+          }
+          if (tasks.length) district.w = at - GAP + SIDEWALK - x;
+          x += district.w + BLOCK;
+        }
+        return out;
+      }
+
+      // Part of the way from `from` to `to`, easing out: there in about 200ms.
+      function toward(from, to) {
+        const value = from + (to - from) * ease;
+        if (Math.abs(to - value) < 0.3) return to;
+        easing = true;
+        return value;
+      }
+
+      // Moves each body part of the way to where it belongs: a building that grew rises,
+      // one a new neighbour pushed along slides over, and a new one rises from the street,
+      // all in about 200ms. The first delivery and reduced motion place everything at once.
+      function settle(targets) {
+        const first = shown.size === 0;
+        const next = targets.map((body) => {
+          const key = `${body.kind}:${body.id}`;
+          const was = shown.get(key) ?? (first ? body : { ...body, h: 0 });
+          if (!motion) return body;
+          const at = { ...body, x: toward(was.x, body.x), w: toward(was.w, body.w) };
+          if (body.kind === 'task') at.h = toward(was.h, body.h);
+          return at;
+        });
+        shown.clear();
+        for (const body of next) shown.set(`${body.kind}:${body.id}`, body);
+        return next;
+      }
+
+      const isTask = (body) => body.kind === 'task';
+      const isSelected = (body) => selected?.kind === body.kind && selected.id === body.id;
+
+      // How the city sits in the window: as large as fits, but never so small that a building
+      // is a sliver. A city wider than that is walked along its street.
+      function camera({ width, height }) {
+        const ground = height - BELOW;
+        // The list of what needs you lies over the sky on the left. The city keeps clear of
+        // it whether or not anything is listed, so it stays put when the list comes or goes;
+        // a narrow window spares the list at most a third of its width.
+        const list = $('attention').getBoundingClientRect();
+        const margin = Math.max(40, Math.min(list.right + 24, width / 3));
+        const span = Math.max(width - margin - 40, 100);
+        const city = Math.max(0, ...bodies.filter((body) => !isTask(body)).map((d) => d.x + d.w));
+        const zoom = Math.max(
+          0.05,
+          Math.min((ground - 40) / TALLEST, Math.max(span / city, 0.6), 2.2),
+        );
+        const room = span / zoom;
+        const max = Math.max(0, city - room);
+        scroll = Math.min(Math.max(scroll, 0), max);
+        const fits = city <= room + 0.5; // a city zoomed to fit exactly fits, rounding aside
+        const x = margin + (fits ? (span - city * zoom) / 2 : -scroll * zoom);
+        return { zoom, x, ground, fits, max, room };
+      }
+
+      // Brings a building picked by keyboard into sight when it is off along the street.
+      function reveal(body) {
+        if (cam.fits) return;
+        const from = glide?.to ?? scroll;
+        if (body.x >= from && body.x + body.w <= from + cam.room) return;
+        const to = Math.min(Math.max(body.x + body.w / 2 - cam.room / 2, 0), cam.max);
+        glide = motion ? { from: scroll, to, start: performance.now() } : null;
+        if (!glide) scroll = to;
+        kick();
+      }
+
+      // 180ms, easing out: the app's pace for something that moves into place.
+      function walk(time) {
+        if (!glide) return;
+        const t = Math.min(Math.max((time - glide.start) / 180, 0), 1);
+        scroll = t === 1 ? glide.to : glide.from + (glide.to - glide.from) * (1 - (1 - t) ** 3);
+        if (t === 1) glide = null;
+      }
+
+      // The night sky, its stars sliding a little against the street as it scrolls, and a moon.
+      function drawSky({ width, height }) {
+        const { ground } = cam;
+        const sky = ctx.createLinearGradient(0, 0, 0, ground);
+        sky.addColorStop(0, '#03050c');
+        sky.addColorStop(1, '#111b38');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, width, ground);
+        const wrap = (value, size) => ((value % size) + size) % size;
+        let seed = 11;
+        ctx.fillStyle = '#ffffff';
+        for (let i = 0; i < 120; i++) {
+          seed = (seed * 16807) % 2147483647;
+          const x = ((seed % 10000) / 10000) * width;
+          seed = (seed * 16807) % 2147483647;
+          const y = ((seed % 10000) / 10000) * ground * 0.8;
+          ctx.globalAlpha = 0.12 + (i % 5) * 0.08;
+          const depth = 0.03 + (i % 3) * 0.03;
+          ctx.fillRect(wrap(x - scroll * cam.zoom * depth, width), y, 1.2, 1.2);
+        }
+        const moon = { x: width * 0.6, y: Math.min(72, ground * 0.25) };
+        const glow = ctx.createRadialGradient(moon.x, moon.y, 10, moon.x, moon.y, 60);
+        glow.addColorStop(0, '#f3efdc33');
+        glow.addColorStop(1, '#f3efdc00');
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = glow;
+        ctx.fillRect(moon.x - 60, moon.y - 60, 120, 120);
+        ctx.fillStyle = '#efe9d2';
+        ctx.beginPath();
+        ctx.arc(moon.x, moon.y, 14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#080b14';
+        ctx.fillRect(0, ground, width, height - ground);
+        ctx.fillStyle = '#26304a';
+        ctx.fillRect(0, ground, width, 1);
+      }
+
+      // The one loud signal in the city: a searchlight that sweeps the sky until you look.
+      function drawBeam(building, time) {
+        const color = STATUS_COLOR['needs-you'];
+        const x = building.x + building.w / 2;
+        const y = -building.h - 4;
+        const swing = motion ? Math.sin(time / 900 + noise(hash(building.id), 3) * 6) * 0.35 : 0.2;
+        const angle = -Math.PI / 2 + swing;
+        const far = 340;
+        const end = (turn) => [x + Math.cos(angle + turn) * far, y + Math.sin(angle + turn) * far];
+        const light = ctx.createLinearGradient(x, y, ...end(0));
+        light.addColorStop(0, color + '80');
+        light.addColorStop(1, color + '00');
+        ctx.fillStyle = light;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(...end(-0.09));
+        ctx.lineTo(...end(0.09));
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      function dot(x, y, r, color) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Whether a window is lit. In a working building a few switch on and off, each to a slow
+      // beat of its own, as its agent works.
+      function lit(seed, n, status, time) {
+        const on = noise(seed, n) < (LIT[status] ?? LIT.idle);
+        const flicker = noise(seed, n + 1000);
+        if (status !== 'working' || !motion || flicker < 0.85) return on;
+        const beat = Math.floor(time / (900 + flicker * 4000) + flicker * 10);
+        return beat % 2 === 0 ? on : !on;
+      }
+
+      // Storeys count up from the street: a growing building gains floors on top, and the
+      // ones below keep their lights.
+      function drawWindows(building, time) {
+        const status = building.item.status;
+        const seed = hash(building.id);
+        const columns = building.annex ? 2 : 3;
+        const space = (building.w - columns * 5) / (columns + 1);
+        const storeys = Math.floor((building.h - 8) / STOREY);
+        for (let storey = 0; storey < storeys; storey++) {
+          const y = -8 - (storey + 1) * STOREY + 3;
+          for (let column = 0; column < columns; column++) {
+            const on = lit(seed, storey * 8 + column, status, time);
+            ctx.fillStyle = on ? WINDOW_COLOR[status] || WINDOW_COLOR.idle : '#1c2338';
+            ctx.fillRect(building.x + space + column * (5 + space), y, 5, 6);
+          }
+        }
+      }
+
+      // A working building is still going up: its crane swings round. Seen from the side,
+      // the jib grows and shrinks as it turns.
+      function drawCrane(building, time, color) {
+        const mast = building.x + building.w * (building.annex ? 0.5 : 0.7);
+        const roof = -building.h;
+        const top = roof - (building.annex ? 16 : 24);
+        const turn = motion ? time / 1600 + noise(hash(building.id), 7) * 6 : 0.6;
+        const jib = (building.annex ? 14 : 22) * Math.cos(turn);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(mast, roof);
+        ctx.lineTo(mast, top);
+        ctx.moveTo(mast - jib * 0.35, top);
+        ctx.lineTo(mast + jib, top);
+        ctx.moveTo(mast + jib * 0.9, top);
+        ctx.lineTo(mast + jib * 0.9, top + 9);
+        ctx.stroke();
+      }
+
+      // What a roof says of its task: a crane while it works, a searchlight's lamp while it
+      // needs you, a flag once done and a steady red light when it failed.
+      function drawRoof(building, time) {
+        const status = building.item.status;
+        const color = STATUS_COLOR[status] || STATUS_COLOR.idle;
+        const mid = building.x + building.w / 2;
+        const roof = -building.h;
+        if (status === 'working') drawCrane(building, time, color);
+        if (status === 'needs-you') dot(mid, roof - 3, 2.4, color);
+        if (status === 'failed') dot(mid, roof - 2, 2, color);
+        if (status === 'done') {
+          ctx.strokeStyle = '#8f9bb8';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(mid, roof);
+          ctx.lineTo(mid, roof - 12);
+          ctx.stroke();
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.moveTo(mid, roof - 12);
+          ctx.lineTo(mid + 8, roof - 9.5);
+          ctx.lineTo(mid, roof - 7);
+          ctx.fill();
+        }
+      }
+
+      // Each agent is a drone: it circles above its building while it works and rests on
+      // the roof otherwise, dimmed once the agent has exited.
+      function drawDrones(building, time) {
+        const agents = building.item.agents || [];
+        agents.forEach((agent, index) => {
+          let x = building.x + 4 + index * 5;
+          let y = -building.h - 2;
+          if (agent.status === 'working') {
+            const angle = (motion ? time * 0.0018 : 0) + (index / agents.length) * Math.PI * 2;
+            x = building.x + building.w / 2 + Math.cos(angle) * (building.w / 2 + 6);
+            y = -building.h - ROOF + 4 + Math.sin(angle) * 4;
+          }
+          ctx.globalAlpha = agent.status === 'exited' ? 0.45 : 1;
+          dot(x, y, 1.8, STATUS_COLOR[agent.status] || STATUS_COLOR.idle);
+        });
+        ctx.globalAlpha = 1;
+      }
+
+      // Shows what is picked, and what a click would pick, round `box`; `pixel` is one screen
+      // pixel where it is drawn, so the line is as thin among the buildings as on the street.
+      function outline(body, { x, y, w, h }, pixel) {
+        const alpha = isSelected(body) ? 0.9 : body === hovered ? 0.35 : 0;
+        if (!alpha) return;
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5 * pixel;
+        ctx.strokeRect(x, y, w, h);
+        ctx.globalAlpha = 1;
+      }
+
+      function drawBuilding(building, time) {
+        const { x, w, h } = building;
+        ctx.fillStyle = '#121829';
+        ctx.fillRect(x, -h, w, h);
+        // A wash of the project's colour ties a district together; the windows tell the state.
+        ctx.fillStyle = building.project.color || STATUS_COLOR.idle;
+        ctx.globalAlpha = 0.14;
+        ctx.fillRect(x, -h, w, h);
+        ctx.globalAlpha = 0.6;
+        ctx.fillRect(x, -h, w, 1.5);
+        ctx.globalAlpha = 1;
+        drawWindows(building, time);
+        drawRoof(building, time);
+        drawDrones(building, time);
+      }
+
+      // A walkway from the building before an annex, low enough to meet both.
+      function drawBridge(from, annex) {
+        const y = -Math.min(from.h, annex.h) * 0.6;
+        ctx.fillStyle = '#1e263b';
+        ctx.fillRect(from.x + from.w, y - 3, annex.x - from.x - from.w, 3);
+      }
+
+      // `text`, cut short with an ellipsis to fit `room` pixels; nothing when even that does not.
+      function fitText(text, room) {
+        for (let n = text.length; n > 0; n--) {
+          const cut = n === text.length ? text : text.slice(0, n) + '…';
+          if (ctx.measureText(cut).width <= room) return cut;
+        }
+        return '';
+      }
+
+      // A district's band along the street, in its project's colour, with its name.
+      function drawDistrict(district) {
+        const left = cam.x + district.x * cam.zoom;
+        const width = district.w * cam.zoom;
+        const top = cam.ground + 1;
+        ctx.fillStyle = district.item.color || STATUS_COLOR.idle;
+        ctx.globalAlpha = 0.28;
+        ctx.fillRect(left, top, width, 20);
+        ctx.globalAlpha = 1;
+        ctx.fillRect(left, top, width, 2);
+        outline(district, { x: left, y: top, w: width, h: 20 }, 1);
+        ctx.font = '600 12px system-ui, sans-serif';
+        ctx.fillStyle = '#e6ebf7';
+        ctx.fillText(fitText(district.item.name, width - 12), left + 6, top + 11);
+      }
+
+      // How much a name matters: the lower, the earlier it claims its place.
+      function rank(body) {
+        if (isSelected(body) || body === hovered) return 0;
+        return { 'needs-you': 1, working: 2 }[body.item.status] ?? 3;
+      }
+
+      // Names go under the street, slanted so that neighbours fit. The ones that matter most
+      // are written first; one that would run into a name already written is left out.
+      function drawLabels({ width }) {
+        ctx.font = '12px system-ui, sans-serif';
+        const written = [];
+        for (const building of bodies.filter(isTask).sort((a, b) => rank(a) - rank(b))) {
+          const x = cam.x + (building.x + building.w / 2) * cam.zoom;
+          if (x < -20 || x > width) continue;
+          // Slanted at 45°, two names are their distance along the street × 0.7 apart:
+          // 14 pixels clear a line of text.
+          if (written.some((other) => Math.abs(other - x) * Math.SQRT1_2 < 14)) continue;
+          written.push(x);
+          const name = building.item.name;
+          const text = name.length > 22 ? name.slice(0, 21) + '…' : name;
+          ctx.save();
+          ctx.translate(x - 3, cam.ground + 32);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = rank(building) === 0 ? '#ffffff' : '#b9c3dd';
+          ctx.fillText(text, 0, 0);
+          ctx.restore();
+        }
+      }
+
+      // Sized to the screen's own pixels, so nothing is drawn blurred. Text starts at its
+      // point; both are set here because resizing a canvas resets them.
+      function clear() {
+        const dpr = devicePixelRatio || 1;
+        const size = { width: canvas.clientWidth, height: canvas.clientHeight, dpr };
+        if (canvas.width !== Math.round(size.width * dpr))
+          canvas.width = Math.round(size.width * dpr);
+        if (canvas.height !== Math.round(size.height * dpr))
+          canvas.height = Math.round(size.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, size.width, size.height);
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        return size;
+      }
+
+      function draw(size, time) {
+        drawSky(size);
+        if (!bodies.length) {
+          ctx.fillStyle = '#8f9bb8';
+          ctx.font = '14px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          const empty =
+            'No projects yet. Add one in Parallel Code and it appears here as a district.';
+          ctx.fillText(empty, size.width / 2, cam.ground / 2);
+          return;
+        }
+        ctx.translate(cam.x, cam.ground);
+        ctx.scale(cam.zoom, cam.zoom);
+        // Searchlights first, so they shine from behind every building.
+        for (const building of bodies.filter(isTask))
+          if (building.item.status === 'needs-you') drawBeam(building, time);
+        bodies.forEach((body, index) => {
+          if (!isTask(body)) return;
+          if (body.annex) drawBridge(bodies[index - 1], body);
+          drawBuilding(body, time);
+          const pad = 2 / cam.zoom;
+          const box = { x: body.x - pad, y: -body.h - pad, w: body.w + pad * 2, h: body.h + pad };
+          outline(body, box, 1 / cam.zoom);
+        });
+        ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
+        for (const district of bodies.filter((body) => !isTask(body))) drawDistrict(district);
+        drawLabels(size);
+      }
+
+      // Redraw only while something moves; a quiet city costs nothing.
+      const busy = () =>
+        motion &&
+        (glide !== null ||
+          easing ||
+          data.tasks.some((task) => task.status === 'working' || task.status === 'needs-you'));
+
+      function frame(time) {
+        const elapsed = lastTime === null ? 16 : Math.max(0, Math.min(time - lastTime, 100));
+        lastTime = time;
+        try {
+          const size = clear();
+          ease = 1 - Math.exp(-elapsed / 28);
+          easing = false;
+          bodies = settle(layout());
+          walk(time);
+          cam = camera(size);
+          // Asked again each frame: buildings rise and slide, and the mouse may rest while they do.
+          hovered = pointer && bodyAt(pointer);
+          canvas.style.cursor = hovered ? 'pointer' : cam.fits ? 'default' : 'grab';
+          draw(size, time);
+          placePanel();
+        } finally {
+          // Also after a frame that failed, or the city would wait for a next one for good.
+          running = false;
+        }
+        if (busy()) kick();
+        else lastTime = null;
+      }
+
+      function kick() {
+        if (running) return;
+        running = true;
+        requestAnimationFrame(frame);
+      }
+
+      // A building with the sky just over its roof, where its crane and drones are, or a
+      // district by its band. Of two buildings within reach, the nearer one.
+      function bodyAt(event) {
+        const x = (event.clientX - cam.x) / cam.zoom;
+        const y = (event.clientY - cam.ground) / cam.zoom;
+        const off = (body) => Math.max(body.x - x, x - body.x - body.w, 0);
+        const reach = 4 / cam.zoom;
+        let best = null;
+        for (const body of bodies) {
+          if (isTask(body) ? y > 0 || y < -body.h - ROOF : y < 0 || y > 22 / cam.zoom) continue;
+          if (off(body) <= reach && (!best || off(body) < off(best))) best = body;
+        }
+        return best;
+      }
+
+      // Written only when it changes, so a screen reader hears a new pick once.
+      function write(id, text) {
+        if ($(id).textContent !== text) $(id).textContent = text;
+      }
+
+      function renderPanel() {
+        const body = selected && bodies.find(isSelected);
+        $('panel').hidden = !body;
+        if (!body) return;
+        const task = isTask(body);
+        write('title', body.item.name);
+        $('task-actions').hidden = !task;
+        $('new-task').hidden = task;
+        $('draft').hidden = task;
+        if (task) {
+          const agents = (body.item.agents || []).map((agent) => `${agent.name}: ${agent.status}`);
+          const { lines } = body.item;
+          // Nothing yet says nothing, as on the task board; odd numbers from a page count as 0.
+          const changed =
+            lineCount(lines?.added) || lineCount(lines?.removed)
+              ? [`+${lineCount(lines.added)} −${lineCount(lines.removed)} lines`]
+              : [];
+          write('facts', [words(body.item.status), ...changed, ...agents].join(' · '));
+          $('stop').hidden = body.item.status !== 'working';
+          // One main action: the answer while an agent waits, the task otherwise.
+          const asks = body.item.attention?.kind === 'question';
+          $('answer').hidden = !asks;
+          $('open').classList.toggle('pc-button-primary', !asks);
+        } else {
+          const count = data.tasks.filter((task) => task.projectId === body.id).length;
+          write('facts', count === 1 ? '1 open task' : `${count || 'No'} open tasks`);
+        }
+        placePanel();
+      }
+
+      // Where a body is in the window, outline included: a building with its 2px of air round
+      // it, a district as its band.
+      function boxOf(body) {
+        const { zoom, x, ground } = cam;
+        if (!isTask(body))
+          return { left: x + body.x * zoom, top: ground + 1, width: body.w * zoom, height: 20 };
+        return {
+          left: x + body.x * zoom - 2,
+          top: ground - body.h * zoom - 2,
+          width: body.w * zoom + 4,
+          height: body.h * zoom + 2,
+        };
+      }
+
+      // The details beside what is picked, following it as the street moves.
+      function placePanel() {
+        const body = selected && bodies.find(isSelected);
+        if (body && !$('panel').hidden) pc.ui.place($('panel'), boxOf(body));
+      }
+
+      // The app's own task cards: they answer a waiting agent over this page, or
+      // open the task, and say there if they cannot.
+      function renderAttention() {
+        const tasks = data.tasks.filter((task) => task.status === 'needs-you');
+        // By what the cards show, not their text: the age on a card counts up by itself.
+        const key = JSON.stringify([tasks, data.projects]);
+        if ($('attention').dataset.key === key) return; // keep focus on an unchanged list
+        $('attention').dataset.key = key;
+        $('attention').hidden = tasks.length === 0;
+        $('attention-list').replaceChildren(
+          ...tasks.map((task) => {
+            const item = document.createElement('li');
+            item.append(pc.ui.taskCard(task));
+            return item;
+          }),
+        );
+      }
+
+      // Every action returns a promise; it rejects when the user said no or the task is gone.
+      function run(promise, done, input) {
+        $('status').textContent = '';
+        promise.then(
+          () => {
+            $('status').textContent = done;
+            // Only now: what the app refused stays in the field, to send again.
+            if (input) input.value = '';
+          },
+          (error) => ($('status').textContent = error.message),
+        );
+      }
+
+      function select(body) {
+        // What was typed for one task or project must not be sent to the next one picked.
+        if (body?.id !== selected?.id)
+          for (const field of document.querySelectorAll('input')) field.value = '';
+        selected = body && { kind: body.kind, id: body.id };
+        $('status').textContent = '';
+        renderPanel();
+        kick();
+      }
+
+      // A task clicked opens beside the city in full, which its details would only
+      // repeat. Should the app refuse, the details open to say why.
+      function pick(body) {
+        if (body?.kind !== 'task') return select(body);
+        select(null);
+        pc.openTask(body.id).catch((error) => {
+          select(body);
+          $('status').textContent = error.message;
+        });
+      }
+
+      // Arrow keys walk the street in drawing order: a district, its buildings, the next district.
+      function step(direction) {
+        if (!bodies.length) return;
+        const at = bodies.findIndex(isSelected);
+        const from = at < 0 && direction > 0 ? -1 : Math.max(at, 0); // nothing picked: start at an end
+        const next = bodies[(from + direction + bodies.length) % bodies.length];
+        select(next);
+        reveal(next);
+      }
+
+      const KEYS = {
+        ArrowRight: () => step(1),
+        ArrowDown: () => step(1),
+        ArrowLeft: () => step(-1),
+        ArrowUp: () => step(-1),
+      };
+      // Anywhere in the page (tabbing into it leaves focus on none of its parts), short
+      // of a field of the details: there these keys move the caret.
+      addEventListener('keydown', (event) => {
+        const typing = event.target instanceof HTMLInputElement;
+        const held = event.ctrlKey || event.metaKey || event.altKey;
+        if (typing || held || !Object.hasOwn(KEYS, event.key)) return;
+        event.preventDefault();
+        KEYS[event.key]();
+      });
+      addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape' || $('panel').hidden) return;
+        // Kept: the app closes the view on an Escape press the page did not keep.
+        event.preventDefault();
+        select(null);
+        canvas.focus();
+      });
+
+      // Walks the street by a number of screen pixels. The camera keeps the street in view,
+      // so a city that fits the window stays put.
+      function walkBy(pixels) {
+        glide = null;
+        scroll += pixels / cam.zoom;
+        kick();
+      }
+
+      let drag = null;
+      canvas.addEventListener('pointerdown', (event) => {
+        drag = { x: event.clientX, y: event.clientY, moved: false };
+        canvas.setPointerCapture(event.pointerId);
+      });
+      canvas.addEventListener('pointermove', (event) => {
+        pointer = { clientX: event.clientX, clientY: event.clientY };
+        if (drag) {
+          const dx = event.clientX - drag.x;
+          if (!drag.moved && Math.hypot(dx, event.clientY - drag.y) < 4) return;
+          drag = { x: event.clientX, y: event.clientY, moved: true };
+          walkBy(-dx);
+        }
+        kick();
+      });
+      canvas.addEventListener('pointerup', (event) => {
+        if (drag && !drag.moved) pick(bodyAt(event));
+        drag = null;
+      });
+      // A press the system took over, as a touch can be: the street must not stay held.
+      canvas.addEventListener('pointercancel', () => (drag = null));
+      canvas.addEventListener('pointerleave', () => {
+        pointer = null;
+        kick();
+      });
+      // Either wheel walks the street: most mice only scroll up and down.
+      canvas.addEventListener(
+        'wheel',
+        (event) => {
+          event.preventDefault();
+          const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+          walkBy(sideways ? event.deltaX : event.deltaY);
+        },
+        { passive: false },
+      );
+      addEventListener('resize', kick);
+
+      // Kept inside the window as a line is added to or taken from the details.
+      new ResizeObserver(placePanel).observe($('panel'));
+
+      // The question opens beside the building, over its details.
+      $('answer').onclick = () => {
+        const body = bodies.find(isSelected);
+        run(pc.answerTask(selected.id, body ? { near: boxOf(body) } : {}), '');
+      };
+      $('open').onclick = () => run(pc.openTask(selected.id), '');
+      $('stop').onclick = () => run(pc.stopAgent(selected.id), 'Stopped.');
+      $('finish').onclick = () => run(pc.finishTask(selected.id), '');
+      $('message').onsubmit = (event) => {
+        event.preventDefault();
+        const input = event.target.elements.text;
+        run(pc.sendMessage(selected.id, input.value), 'Sent.', input);
+      };
+      $('new-task').onsubmit = (event) => {
+        event.preventDefault();
+        const input = event.target.elements.prompt;
+        run(pc.newTask({ projectId: selected.id, prompt: input.value }), 'Task started.', input);
+      };
+      // The app's New Task panel, for an agent, a branch or anything else to pick first.
+      $('draft').onclick = () => {
+        const input = $('new-task').elements.prompt;
+        run(pc.openNewTask({ projectId: selected.id, prompt: input.value }), '', input);
+      };
+
+      for (const [status, color] of Object.entries(STATUS_COLOR)) {
+        const swatch = document.createElement('i');
+        swatch.style.background = color;
+        $('legend').append(swatch, words(status));
+      }
+
+      pc.onData((next) => {
+        data = next;
+        renderAttention();
+        kick();
+        // The panel reads positions from `bodies`, which the next frame rebuilds.
+        requestAnimationFrame(renderPanel);
+      });
+    </script>
+  </body>
+</html>

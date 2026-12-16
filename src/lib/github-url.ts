@@ -68,7 +68,12 @@ export function isGitHubUrl(text: string): boolean {
 /** Find the first GitHub URL embedded in a string (e.g. a prompt). */
 export function extractGitHubUrl(text: string): string | null {
   const matches = text.match(/https?:\/\/[^\s)>\]"']+/gi) ?? [];
-  return matches.find((url) => parseGitHubUrl(url) !== null) ?? null;
+  return (
+    matches
+      // Punctuation after a URL ends the sentence, not the URL: "Fix …/issues/42."
+      .map((url) => url.replace(/[.,;:!?]+$/, ''))
+      .find((url) => parseGitHubUrl(url) !== null) ?? null
+  );
 }
 
 /** Issue numbers are only unique within a repository; ignore URL decoration when linking. */
@@ -87,4 +92,19 @@ export function sameGitHubIssue(left: string | undefined, right: string): boolea
     a.org.toLowerCase() === b.org.toLowerCase() &&
     a.repo.toLowerCase() === b.repo.toLowerCase()
   );
+}
+
+// `#123` not glued to a word, `&` (HTML entity) or `/` (URL fragment), nor after
+// a colon (CSS `color: #333`) or before "priority" (an ordinal); or "issue 123".
+const ISSUE_REFERENCE_RE = /(?<!:\s*)(?:^|[^\w&/:])#(\d+)\b(?!\s+priority\b)|\bissue\s+#?(\d+)\b/gi;
+
+/**
+ * The one issue number a prompt refers to in shorthand (`#123`, "issue 123"),
+ * or null when it names none or several: the task can link to a single issue only.
+ */
+export function extractIssueReference(text: string): number | null {
+  const numbers = new Set(
+    [...text.matchAll(ISSUE_REFERENCE_RE)].map((m) => Number(m[1] ?? m[2])).filter((n) => n > 0),
+  );
+  return numbers.size === 1 ? [...numbers][0] : null;
 }

@@ -1,5 +1,5 @@
 import './Delegation.css';
-import { createEffect, createSignal, For, Show } from 'solid-js';
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js';
 import { canResumeSessionId } from '../../electron/shared/session-resume';
 import type { PeerMessage } from '../../electron/shared/delegation-types';
 import { IPC } from '../../electron/ipc/channels';
@@ -17,13 +17,25 @@ import { clearStagedNotification } from '../store/tasks';
 import {
   delegationRequest,
   delegationStates,
+  peerDeliveryBlocker,
   refreshDelegationState,
   hasUserMcpConfiguration,
   isSupportedDelegationAgent,
 } from '../store/delegation';
 import type { Task } from '../store/types';
 import { getCoordinatorChildren } from '../store/sidebar-order';
-import { CheckIcon, CloseIcon, CommentIcon, CopyIcon, PlayIcon, StopIcon, SyncIcon } from './icons';
+import { coordinatorFollows, kanbanAgentTaskId } from '../../electron/shared/project-page-agents';
+import {
+  CheckIcon,
+  CloseIcon,
+  CommentIcon,
+  CopyIcon,
+  PlayIcon,
+  StopIcon,
+  SyncIcon,
+  UndoIcon,
+} from './icons';
+import { handedToProjectChat, takeTaskBack } from '../store/project-chat-handover';
 
 export function DelegationPanel(props: {
   task: Task;
@@ -42,17 +54,57 @@ export function DelegationPanel(props: {
   };
   const attempts = () => state()?.attempts.filter((a) => a.status !== 'created') ?? [];
   const messages = () => state()?.messages.filter((m) => m.state === 'waiting') ?? [];
+  // A handoff seen leaving the queue is confirmed briefly, then dropped: the
+  // recipient's terminal already shows the prompt, and a lasting line would
+  // keep the task's terminals pushed down.
+  const [recentHandoffs, setRecentHandoffs] = createSignal<readonly string[]>([]);
+  const seenWaiting = new Set<string>();
+  const confirmTimers = new Set<ReturnType<typeof setTimeout>>();
+  onCleanup(() => confirmTimers.forEach(clearTimeout));
+  createEffect(() => {
+    for (const m of state()?.messages ?? []) {
+      if (m.origin !== 'user') continue;
+      if (m.state === 'waiting') seenWaiting.add(m.deliveryId);
+      else if (seenWaiting.delete(m.deliveryId) && !m.deliveryFailed) {
+        const id = m.deliveryId;
+        setRecentHandoffs((ids) => [...ids, id]);
+        const timer = setTimeout(() => {
+          confirmTimers.delete(timer);
+          setRecentHandoffs((ids) => ids.filter((entry) => entry !== id));
+        }, 4_000);
+        confirmTimers.add(timer);
+      }
+    }
+  });
   const handoffs = () =>
-    state()
-      ?.messages.filter((m) => m.origin === 'user' && m.state !== 'waiting' && !m.deliveryFailed)
-      .slice(-5) ?? [];
+    state()?.messages.filter((m) => recentHandoffs().includes(m.deliveryId)) ?? [];
   const agentLabel = (id: string, fallback: string) => store.agents[id]?.def.name ?? fallback;
+  // The typing hold expires without a store change; tick so its reason clears.
+  const [nowMs, setNowMs] = createSignal(Date.now());
+  createEffect(() => {
+    if (messages().length === 0) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1_000);
+    onCleanup(() => clearInterval(id));
+  });
+  const waitingReason = (message: PeerMessage) =>
+    peerDeliveryBlocker(
+      message,
+      state() ?? { paused: false, coordinatorMessagesHeld: false },
+      nowMs(),
+    ) ??
+    message.reason ??
+    'Waiting for the recipient to be ready';
   const failures = () => state()?.messages.filter((m) => m.deliveryFailed) ?? [];
+  // Started by the project coordinator, which may message it until the user stops that.
+  const followed = () => coordinatorFollows(kanbanAgentTaskId(props.task.projectId), props.task);
+  const handed = () => handedToProjectChat(props.task);
+  const paused = () => props.task.delegationPaused === true || state()?.paused === true;
+  const held = () =>
+    props.task.coordinatorMessagesHeld === true || state()?.coordinatorMessagesHeld === true;
   const coordinating = () =>
     props.task.delegationParent ||
     props.task.coordinatorMode ||
-    props.task.delegationPaused ||
-    state()?.paused ||
+    paused() ||
     children().length > 0 ||
     attempts().length > 0;
   createEffect(() => {
@@ -143,6 +195,7 @@ export function DelegationPanel(props: {
     <Show
       when={
         coordinating() ||
+        followed() ||
         props.task.coordinatedBy ||
         props.task.stagedNotification ||
         messages().length > 0 ||
@@ -187,6 +240,50 @@ export function DelegationPanel(props: {
             </div>
           )}
         </For>
+        <Show when={followed()}>
+          <details class="delegation-coordinator">
+            <summary>Project chat{held() ? ' · Messages stopped' : ''}</summary>
+            <div style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
+              <span>
+                {`${handed() ? 'You handed this task to Project chat' : 'Project chat started this task'}${
+                  held()
+                    ? '; its messages are held until you allow them.'
+                    : ' and may send it follow-up messages.'
+                }`}
+              </span>
+              <button
+                class="btn-with-icon"
+                disabled={busy()}
+                onClick={() => {
+                  const taskId = props.task.id;
+                  const next = !held();
+                  void act(() =>
+                    delegationRequest({ action: 'holdCoordinatorMessages', taskId, held: next }),
+                  );
+                }}
+              >
+                <Show when={held()} fallback={<StopIcon size={12} />}>
+                  <PlayIcon size={12} />
+                </Show>
+                {held() ? 'Allow Project chat messages' : 'Stop Project chat messages'}
+              </button>
+              <Show when={handed()}>
+                <button
+                  class="btn-with-icon"
+                  disabled={busy()}
+                  title="Project chat stops following this task; messages it queued for it are dropped."
+                  onClick={() => {
+                    const taskId = props.task.id;
+                    void act(() => takeTaskBack(taskId));
+                  }}
+                >
+                  <UndoIcon size={12} />
+                  Take back
+                </button>
+              </Show>
+            </div>
+          </details>
+        </Show>
         <Show when={coordinating()}>
           <details>
             <summary>
@@ -306,28 +403,45 @@ export function DelegationPanel(props: {
         </Show>
         <For each={handoffs()}>
           {(message) => (
-            <details>
-              <summary>
-                {message.state === 'delivered'
-                  ? 'Delivered to '
-                  : message.state === 'handled'
-                    ? 'Moved to composer for '
-                    : 'Canceled for '}
-                {agentLabel(message.recipient.agentId, message.recipient.agentLabel)}
-              </summary>
-              <p>
-                {message.state === 'delivered'
-                  ? 'Prompt submitted; this does not mean the review is complete.'
-                  : (message.reason ?? 'The user took responsibility for this message.')}
-              </p>
-              <pre style={{ 'white-space': 'pre-wrap', 'overflow-wrap': 'anywhere' }}>
-                {message.prompt}
-              </pre>
-            </details>
+            <div
+              role="status"
+              style={{
+                display: 'flex',
+                'align-items': 'center',
+                gap: '6px',
+                padding: '4px 0',
+                color: message.state === 'delivered' ? theme.success : undefined,
+              }}
+            >
+              <Show when={message.state === 'delivered'}>
+                <CheckIcon size={12} />
+              </Show>
+              {message.state === 'delivered'
+                ? 'Delivered to '
+                : message.state === 'handled'
+                  ? 'Moved to composer for '
+                  : 'Canceled for '}
+              {agentLabel(message.recipient.agentId, message.recipient.agentLabel)}
+              <Show when={message.state === 'closed' && message.reason}>: {message.reason}</Show>
+            </div>
           )}
         </For>
         <Show when={messages().length > 0}>
-          <details>
+          {/* A queued handoff is something you just sent; keep its status in view.
+              Open once per new handoff, so a section the reader collapsed stays
+              collapsed while reasons and other messages change. */}
+          <details
+            ref={(el) => {
+              const shown = new Set<string>();
+              createEffect(() => {
+                for (const m of messages()) {
+                  if (m.origin !== 'user' || shown.has(m.deliveryId)) continue;
+                  shown.add(m.deliveryId);
+                  el.open = true;
+                }
+              });
+            }}
+          >
             <summary>Queued messages ({messages().length})</summary>
             <p>
               Messages send automatically when the recipient is ready and your drafts and terminal
@@ -353,6 +467,7 @@ export function DelegationPanel(props: {
                     {agentLabel(message.recipient.agentId, message.recipient.agentLabel)} ·{' '}
                     {new Date(message.createdAt).toLocaleTimeString()}
                   </div>
+                  <div class="delegation-message-meta">{waitingReason(message)}</div>
                   <p style={{ 'white-space': 'pre-wrap', 'overflow-wrap': 'anywhere' }}>
                     {preview() === message.deliveryId
                       ? message.prompt

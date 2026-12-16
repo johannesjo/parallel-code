@@ -7,13 +7,14 @@ import { setStore, store } from '../store/core';
 import {
   browseGitHubIssues,
   openGitHubIssues,
+  openGitHubIssuesWithLabel,
   readGitHubIssue,
   readGitHubIssueActivity,
   resolveGitHubRepository,
   startGitHubIssueTask,
   updateGitHubIssue,
 } from '../store/github';
-import { ensureGitHubAgentTask, prefillGitHubAgentPrompt } from '../store/github-agent';
+import { ensureProjectAgentTask, prefillGitHubAgentPrompt } from '../store/github-agent';
 import { triggerFocus } from '../store/focused-panel';
 import { publishGitHubList, showGitHubList } from '../store/github-lists';
 import type { GitHubIssueSummary, GitHubIssuePage } from '../ipc/types';
@@ -26,6 +27,7 @@ vi.mock('../store/core', async () => {
     tasks: {},
     showNewTaskPanel: false,
     githubIssuesProjectId: null,
+    githubIssuesLabel: null,
     newTaskPrefillPrompt: null,
     panelUserSize: {},
   });
@@ -46,7 +48,7 @@ vi.mock('../store/tasks', () => ({
 vi.mock('../store/focused-panel', () => ({ setTaskFocusedPanel: vi.fn(), triggerFocus: vi.fn() }));
 const agentState = vi.hoisted(() => ({ loaded: true, failed: false, installed: true }));
 vi.mock('../store/github-agent', () => ({
-  ensureGitHubAgentTask: vi.fn(() => null),
+  ensureProjectAgentTask: vi.fn(() => null),
   prefillGitHubAgentPrompt: vi.fn(() => true),
   githubAgentAvailability: () =>
     !agentState.loaded
@@ -174,7 +176,7 @@ describe('GitHub issue workflow', () => {
     expect(store.showNewTaskPanel).toBe(true);
     expect(store.newTaskPrefillPrompt).toMatchObject({
       projectId: 'p1',
-      name: '#7 Fix broken save',
+      name: 'Issue 7: Fix broken save',
       githubUrl: issue.url,
     });
     expect(store.newTaskPrefillPrompt?.prompt).toContain('Repro steps');
@@ -185,6 +187,31 @@ describe('GitHub issue workflow', () => {
     expect(document.body.textContent).toContain('Page 2');
     expect(document.body.textContent).toContain('Repro steps');
     expect(document.querySelector('.github-issues-rows')?.scrollTop).toBe(120);
+  });
+  it('restarts an open browser filtered to a requested label', async () => {
+    mount();
+    await flush();
+    button('Next').click();
+    await flush();
+    openGitHubIssuesWithLabel('p1', 'help wanted');
+    await flush();
+    expect(vi.mocked(browseGitHubIssues).mock.lastCall).toEqual([
+      '/repo',
+      expect.objectContaining({ label: 'help wanted', page: 1, state: 'open' }),
+    ]);
+    expect(store.githubIssuesLabel).toBeNull();
+    // The select shows the filter even though this repository's label list lacks it.
+    const select = document.querySelector<HTMLSelectElement>(
+      'select[aria-label="Filter by label"]',
+    );
+    expect(select?.value).toBe('help wanted');
+    // The label belongs to that session; reopening the page keeps it.
+    openGitHubIssues(null);
+    openGitHubIssues('p1');
+    await flush();
+    expect(vi.mocked(browseGitHubIssues).mock.lastCall?.[1]).toMatchObject({
+      label: 'help wanted',
+    });
   });
   it('never overwrites an existing task draft', async () => {
     setStore('showNewTaskPanel', true);
@@ -220,6 +247,19 @@ describe('GitHub issue workflow', () => {
     expect(document.body.textContent).toContain('Other issue');
     expect(document.body.textContent).not.toContain('Fix broken save');
   });
+  it('shows the gh error without the IPC wrapper', async () => {
+    vi.mocked(browseGitHubIssues).mockRejectedValue(
+      new Error(
+        "Error invoking remote method 'browse_github_issues': Error: GitHub CLI is not logged in.",
+      ),
+    );
+    mount();
+    await flush();
+    expect(host.querySelector('[role="alert"] span')?.textContent).toBe(
+      'GitHub CLI is not logged in.',
+    );
+  });
+
   it('keeps failed metadata edits available for retry', async () => {
     vi.mocked(updateGitHubIssue).mockRejectedValue(new Error('Permission denied'));
     mount();
@@ -281,6 +321,64 @@ describe('GitHub issue workflow', () => {
     expect(document.body.textContent).toContain('Rate limit reached');
     expect(button('Retry activity')).toBeDefined();
   });
+  it('appends activity pages with Load more', async () => {
+    const activityItem = (author: string) => ({
+      id: author,
+      author,
+      event: 'commented',
+      body: `Comment by ${author}`,
+      createdAt: '2026-10-02T10:00:00Z',
+    });
+    vi.mocked(readGitHubIssueActivity)
+      .mockResolvedValueOnce({ items: [activityItem('bob')], hasMore: true })
+      .mockResolvedValueOnce({ items: [activityItem('carol')], hasMore: false });
+    mount();
+    await flush();
+    selectIssue();
+    await flush();
+    button('Load more activity').click();
+    await flush();
+    expect(readGitHubIssueActivity).toHaveBeenLastCalledWith(issue.url, 2);
+    expect(document.body.textContent).toContain('Comment by bob');
+    expect(document.body.textContent).toContain('Comment by carol');
+    expect(() => button('Load more activity')).toThrow();
+  });
+  it('starts activity again from page 1 when the page is refreshed', async () => {
+    const activityItem = (author: string) => ({
+      id: author,
+      author,
+      event: 'commented',
+      body: `Comment by ${author}`,
+      createdAt: '2026-10-02T10:00:00Z',
+    });
+    vi.mocked(readGitHubIssueActivity)
+      .mockResolvedValueOnce({ items: [activityItem('bob')], hasMore: true })
+      .mockResolvedValueOnce({ items: [activityItem('carol')], hasMore: false })
+      .mockResolvedValueOnce({ items: [activityItem('dave')], hasMore: true });
+    mount();
+    await flush();
+    selectIssue();
+    await flush();
+    button('Load more activity').click();
+    await flush();
+    button('Refresh').click();
+    await flush();
+    expect(readGitHubIssueActivity).toHaveBeenLastCalledWith(issue.url, 1);
+    expect(document.body.textContent).toContain('Comment by dave');
+    expect(document.body.textContent).not.toContain('Comment by bob');
+    expect(document.body.textContent).not.toContain('Comment by carol');
+  });
+  it('reloads the open item when the page is refreshed', async () => {
+    mount();
+    await flush();
+    selectIssue();
+    await flush();
+    const reads = vi.mocked(readGitHubIssue).mock.calls.length;
+    button('Refresh').click();
+    await flush();
+    expect(readGitHubIssue).toHaveBeenCalledTimes(reads + 1);
+    expect(readGitHubIssueActivity).toHaveBeenLastCalledWith(issue.url, 1);
+  });
   it('shows an unreadable issue inline and recovers on retry', async () => {
     vi.mocked(readGitHubIssue).mockRejectedValueOnce(new Error('Issue not found'));
     mount();
@@ -340,6 +438,18 @@ it('filters and sorts the repository immediately, resets pagination, and debounc
     '/repo',
     expect.objectContaining({ kind: 'all', search: '', sort: 'updated-desc', page: 1 }),
   );
+});
+
+it('offers Reset only once a filter is set', async () => {
+  mount();
+  await flush();
+  expect(button('Reset').style.visibility).toBe('hidden');
+  const state = document.querySelector<HTMLSelectElement>('[aria-label="Issue state"]');
+  if (!state) throw new Error('Missing state filter');
+  state.value = 'closed';
+  state.dispatchEvent(new Event('change', { bubbles: true }));
+  await flush();
+  expect(button('Reset').style.visibility).toBe('');
 });
 
 it('shows distinct classifications and keeps a selection across pages for agent triage', async () => {
@@ -433,20 +543,23 @@ it('keeps the agent pane closed and starts no session until opened, then starts 
   mount();
   await flush();
   expect(host.querySelector('.github-agent')).toBeNull();
-  expect(ensureGitHubAgentTask).not.toHaveBeenCalled();
-  vi.mocked(ensureGitHubAgentTask).mockImplementationOnce(() => {
+  expect(ensureProjectAgentTask).not.toHaveBeenCalled();
+  vi.mocked(ensureProjectAgentTask).mockImplementationOnce(() => {
     const task = { id: 'gh-agent-p1', projectId: 'p1' } as Task;
     setStore('tasks', task.id, task);
     return task;
   });
   button('Agent').click();
-  expect(ensureGitHubAgentTask).toHaveBeenCalledTimes(1);
-  expect(ensureGitHubAgentTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'p1' }));
+  expect(ensureProjectAgentTask).toHaveBeenCalledTimes(1);
+  expect(ensureProjectAgentTask).toHaveBeenCalledWith(
+    'gh-agent-p1',
+    expect.objectContaining({ id: 'p1' }),
+  );
   expect(host.querySelector('.github-agent')?.textContent).toContain('Agent pane for gh-agent-p1');
   expect(host.querySelector('.github-agent')?.textContent).not.toContain('Start agent');
   await flush();
   expect(triggerFocus).toHaveBeenCalledWith('gh-agent-p1:prompt');
-  expect(ensureGitHubAgentTask).toHaveBeenCalledTimes(1);
+  expect(ensureProjectAgentTask).toHaveBeenCalledTimes(1);
   button('Agent').click();
   expect(host.querySelector('.github-agent')).toBeNull();
   expect(store.githubIssuesProjectId).toBe('p1');
@@ -499,7 +612,7 @@ it('explains in the opened pane that no agent is installed instead of starting o
   await flush();
   button('Agent').click();
   expect(host.querySelector('.github-agent')?.textContent).toContain('No agent is installed');
-  expect(ensureGitHubAgentTask).not.toHaveBeenCalled();
+  expect(ensureProjectAgentTask).not.toHaveBeenCalled();
 });
 
 it('disables "List with agent" and says why when no agent is installed', async () => {

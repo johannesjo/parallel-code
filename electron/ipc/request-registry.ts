@@ -97,6 +97,10 @@ export class RequestRegistry<T> {
     entry.onCancel?.(entry.handle.request);
     return true;
   }
+
+  cancelAll(): void {
+    for (const requestId of [...this.entries.keys()]) this.cancel(requestId);
+  }
 }
 
 /**

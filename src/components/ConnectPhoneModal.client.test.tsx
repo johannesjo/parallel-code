@@ -142,6 +142,39 @@ describe('automatic phone pairing setup', () => {
   });
 });
 
+it('explains a logged-out Tailscale and opens its login page', async () => {
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.GetTailscaleState
+      ? { state: 'needs-login', loginUrl: 'https://login.tailscale.com/a/abc' }
+      : undefined,
+  );
+  mount();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(document.body.textContent).toContain('Logged out');
+  const link = [...document.querySelectorAll('a')].find((a) => a.textContent === 'Log in');
+  if (!link) throw new Error('Missing Tailscale login link');
+  link.click();
+  expect(invoke).toHaveBeenCalledWith(IPC.ShellOpenExternal, {
+    url: 'https://login.tailscale.com/a/abc',
+  });
+});
+
+it('hides the Tailscale hint until its state is known, and rereads it on focus', async () => {
+  let state: unknown = new Promise(() => undefined);
+  vi.mocked(invoke).mockImplementation(async (channel) =>
+    channel === IPC.GetTailscaleState ? state : undefined,
+  );
+  mount();
+  await vi.advanceTimersByTimeAsync(0);
+  const hint = [...document.querySelectorAll('span')].find((s) => s.textContent === 'Not detected');
+  expect(hint?.style.visibility).toBe('hidden');
+
+  state = { state: 'stopped' };
+  window.dispatchEvent(new Event('focus'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(document.body.textContent).toContain('Turned off');
+});
+
 it('opens the Android app guide in the browser', async () => {
   mount();
   await vi.advanceTimersByTimeAsync(0);
@@ -153,4 +186,25 @@ it('opens the Android app guide in the browser', async () => {
   expect(invoke).toHaveBeenCalledWith(IPC.ShellOpenExternal, {
     url: 'https://github.com/johannesjo/parallel-code#android-app',
   });
+});
+
+it('exposes the connection link and reports a failed clipboard copy', async () => {
+  const writeText = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockRejectedValue(new Error('Unavailable'));
+  try {
+    mount();
+    await vi.advanceTimersByTimeAsync(0);
+    const copy = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Copy connection link"]',
+    );
+    expect(copy).not.toBeNull();
+    const descriptionId = copy?.getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(descriptionId)?.textContent).toContain('http://localhost:7777');
+    copy?.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.body.textContent).toContain('Could not copy the link. Please try again.');
+  } finally {
+    writeText.mockRestore();
+  }
 });

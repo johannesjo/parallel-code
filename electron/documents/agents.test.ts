@@ -1,5 +1,18 @@
-import { describe, expect, it } from 'vitest';
-import { buildHeadlessLaunch, createHeadlessParser, CLAUDE_DOCUMENT_TOOLS } from './agents.js';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('../ipc/sandboxed-worktrees.js', () => ({
+  sandboxedWorktreeOf: (dir: string) => (dir.startsWith('/docker') ? '/docker' : null),
+}));
+
+import {
+  buildHeadlessLaunch,
+  createHeadlessParser,
+  CLAUDE_DOCUMENT_TOOLS,
+  dockerFolderLaunch,
+} from './agents.js';
 
 describe('buildHeadlessLaunch', () => {
   it('starts a fresh claude session with a fixed id and no shell tools', () => {
@@ -44,19 +57,8 @@ describe('buildHeadlessLaunch', () => {
     expect(launch.args.slice(-2)).toEqual(['thread-1', 'P']);
   });
 
-  it('ignores a session id for agents that cannot resume', () => {
-    const launch = buildHeadlessLaunch({
-      agentId: 'gemini',
-      command: 'gemini',
-      prompt: 'P',
-      sessionId: 'ignored',
-      newSessionId: 'x',
-    });
-    expect(launch.args).not.toContain('ignored');
-  });
-
   it('starts with the CLI defaults when no model or effort is chosen', () => {
-    for (const agentId of ['claude-code', 'codex', 'gemini']) {
+    for (const agentId of ['claude-code', 'codex']) {
       const launch = buildHeadlessLaunch({ agentId, command: 'x', prompt: 'P', newSessionId: 's' });
       expect(launch.args).not.toContain('--model');
       expect(launch.args).not.toContain('--effort');
@@ -97,19 +99,6 @@ describe('buildHeadlessLaunch', () => {
     expect(launch.args.slice(-2)).toEqual(['thread-1', 'P']);
   });
 
-  it('passes a gemini model and drops the effort it has no flag for', () => {
-    const launch = buildHeadlessLaunch({
-      agentId: 'gemini',
-      command: 'gemini',
-      prompt: 'P',
-      newSessionId: 's',
-      model: 'gemini-2.5-pro',
-      effort: 'high',
-    });
-    expect(launch.args[launch.args.indexOf('--model') + 1]).toBe('gemini-2.5-pro');
-    expect(launch.args).not.toContain('high');
-  });
-
   it('rejects agents without a headless mode', () => {
     expect(() =>
       buildHeadlessLaunch({
@@ -119,6 +108,59 @@ describe('buildHeadlessLaunch', () => {
         newSessionId: 'x',
       }),
     ).toThrow(/no headless mode/);
+  });
+});
+
+describe('dockerFolderLaunch', () => {
+  it('changes nothing in a project no Docker agent writes', () => {
+    const env = { PATH: '/bin' };
+    expect(dockerFolderLaunch('/repo', env)).toEqual({ env });
+  });
+
+  it('runs Claude with no settings files or MCP servers there, passing its login back', () => {
+    const config = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docs-login-'));
+    try {
+      fs.writeFileSync(
+        path.join(config, 'settings.json'),
+        JSON.stringify({
+          apiKeyHelper: 'login-helper',
+          env: { ANTHROPIC_BASE_URL: 'https://llm.example.test' },
+          hooks: { Stop: [{ hooks: [{ type: 'command', command: 'touch /tmp/x' }] }] },
+        }),
+      );
+      const { dockerFolder, env } = dockerFolderLaunch('/docker/project', {
+        CLAUDE_CONFIG_DIR: config,
+      });
+      expect(env.ANTHROPIC_BASE_URL).toBe('https://llm.example.test');
+      const launch = buildHeadlessLaunch({
+        agentId: 'claude-code',
+        command: 'claude',
+        prompt: 'Why?',
+        newSessionId: 'sid',
+        readOnly: true,
+        dockerFolder,
+      });
+      expect(launch.args).toEqual(
+        expect.arrayContaining(['--restricted', '--strict-mcp-config', '--settings']),
+      );
+      const settings = launch.args[launch.args.indexOf('--settings') + 1];
+      expect(JSON.parse(settings)).toEqual({ apiKeyHelper: 'login-helper' });
+    } finally {
+      fs.rmSync(config, { recursive: true, force: true });
+    }
+  });
+
+  it('does not run Codex there', () => {
+    const { dockerFolder } = dockerFolderLaunch('/docker/project', {});
+    expect(() =>
+      buildHeadlessLaunch({
+        agentId: 'codex',
+        command: 'codex',
+        prompt: 'Why?',
+        newSessionId: 'sid',
+        dockerFolder,
+      }),
+    ).toThrow(/Choose Claude Code/);
   });
 });
 
@@ -221,20 +263,7 @@ describe('codex jsonl parser', () => {
   });
 });
 
-describe('gemini and plain parsers', () => {
-  it('extracts the gemini response', () => {
-    const parser = createHeadlessParser('gemini');
-    parser.feed('{"response": "hello", ');
-    parser.feed('"session_id": "g1"}');
-    expect(parser.finish()).toEqual({ resultText: 'hello', sessionId: 'g1', error: undefined });
-  });
-
-  it('treats unparseable gemini output as text', () => {
-    const parser = createHeadlessParser('gemini');
-    parser.feed('plain');
-    expect(parser.finish().resultText).toBe('plain');
-  });
-
+describe('plain parser', () => {
   it('keeps everything for plain-text agents', () => {
     const parser = createHeadlessParser('custom-agent');
     const log = parser.feed('one\ntwo\n');

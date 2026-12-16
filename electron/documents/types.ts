@@ -18,7 +18,21 @@ export interface DocumentFolderInfo {
   /** Set when the folder is inside someone else's repository, which setup refuses to nest in. */
   enclosingRepo: string | null;
   hasCommits: boolean;
+  /** Source files or build manifests sit in the folder: it reads as a code project. */
+  looksLikeCode: boolean;
   files: DocumentFileInfo[];
+}
+
+/** A quick edit's private copy: the workspace runs against `projectRoot`, edits sync to `sourcePath`. */
+export interface QuickEditTarget {
+  projectRoot: string;
+  documentPath: string;
+  /** The original file, resolved through symlinks. */
+  sourcePath: string;
+  /** True when this open set the copy up; a copy that existed may hold saved versions. */
+  created: boolean;
+  /** Set when opening found both sides changed and set the copy's version aside. */
+  warning?: string;
 }
 
 /** What `prepareDocumentProject` did, in order, so the app can say so. */
@@ -215,6 +229,40 @@ export interface DocumentAnnotation {
 export interface DocumentAnnotationsFile {
   version: 1;
   annotations: DocumentAnnotation[];
+}
+
+/**
+ * A note a document tour left about the document, as it is kept for the next
+ * tour of the same text. What it is about names it, so it carries no id.
+ */
+export interface SavedTourNote {
+  kind: 'outdated' | 'missing' | 'elsewhere' | 'unclear';
+  /** Heading the note was raised under. */
+  heading?: string;
+  /** The reader's question; absent on an unclear mark and on what the guide found. */
+  question?: string;
+  claim: string;
+  /** The passage the note is about. */
+  quote?: string;
+  /** Where the code shows it, with the line as it read when checked, to check it again later. */
+  cite?: { filePath: string; line: number; code: string };
+  /** The document block the note was raised at; a later tour has other stops. */
+  block?: number;
+  /** Whether the reader left it in the brief for a revision. */
+  ticked: boolean;
+}
+
+/** One document's notes, with the fingerprint of the text they were made on. */
+export interface SavedTourNotes {
+  textHash: string;
+  notes: SavedTourNote[];
+}
+
+/** Persisted as `.parallel/tour-notes.json` inside the document project. */
+export interface TourNotesFile {
+  version: 1;
+  /** By document path, relative to the project. */
+  documents: Record<string, SavedTourNotes>;
 }
 
 export interface DocumentAnnotationEvent {

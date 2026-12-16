@@ -5,6 +5,7 @@ export {
   addProject,
   removeProject,
   updateProject,
+  getProjectBaseBranch,
   getProjectPath,
   getProjectBranchPrefix,
   pickAndAddProject,
@@ -15,9 +16,11 @@ export {
   relinkProject,
   isProjectMissing,
   projectIsGitRepo,
-  PASTEL_HUES,
+  PROJECT_COLORS,
 } from './projects';
 export { removeProjectWithTasks } from './project-cleanup';
+export { dockerImageOf, dockerMountsWorktreeParent, runsInDocker } from './docker-task';
+export { setAutoBabysit } from './pr-auto-babysit';
 export {
   loadAgents,
   addAgentToTask,
@@ -26,13 +29,17 @@ export {
   restartAgent,
   switchAgent,
   addCustomAgent,
+  updateCustomAgent,
   removeCustomAgent,
   setAgentEnvFile,
 } from './agents';
-export { publishAgentTour } from './agent-tour';
+export type { CustomAgentFields } from './agents';
+export { publishAgentTour, referenceTourCard } from './agent-tour';
 export {
   openCanvasDocument,
   openCanvasBrowser,
+  openCanvasBrowserAt,
+  browserNavigateRequest,
   setTaskBrowserUrl,
   appendBrowserReference,
   markBrowserFocused,
@@ -63,17 +70,18 @@ export {
   clearPrefillPrompt,
   clearTaskLandingReview,
   setPrefillPrompt,
-  reorderTask,
   reorderTaskVisually,
+  reorderTaskInTileOrder,
   spawnShellForTask,
   runBookmarkInTask,
+  startRunInTask,
+  stopRunInTask,
   closeShell,
   hasDirectTask,
   collapseTask,
   uncollapseTask,
   getGitHubDropDefaults,
   setNewTaskDropUrl,
-  setNewTaskPrefillPrompt,
   setPlanContent,
   toggleAITerminalLayout,
   setTaskLastInputAt,
@@ -99,6 +107,8 @@ export {
   moveActiveTask,
   jumpToTask,
   toggleNewTaskPanel,
+  retryTeleportInRepo,
+  startProjectTask,
 } from './navigation';
 export {
   registerFocusFn,
@@ -117,6 +127,9 @@ export {
   focusSidebar,
   unfocusSidebar,
   unfocusPlaceholder,
+  focusBoardSidePanel,
+  samePanelKindIn,
+  switchTaskKeepingPanel,
   navigateRow,
   navigateColumn,
   navigateTask,
@@ -124,11 +137,13 @@ export {
   clearPendingAction,
   toggleHelpDialog,
   toggleSettingsDialog,
+  openSettingsTab,
+  clearSettingsTabRequest,
   sendActivePrompt,
   scrollTaskElementIntoView,
 } from './focus';
 export type { PanelId, PendingAction, TaskViewportVisibility } from './types';
-export { saveState, loadState, loadCustomThemes } from './persistence';
+export { saveState, loadState, isStateLoaded, loadCustomThemes } from './persistence';
 export {
   adjustGlobalScale,
   resetGlobalScale,
@@ -138,10 +153,16 @@ export {
   getTaskViewportVisibility,
   setTaskViewportVisibility,
   toggleSidebar,
-  toggleArena,
+  openThinkingSpace,
   setDocumentWorkspacesEnabled,
+  setVoiceToursEnabled,
+  setVoiceSpeed,
   toggleFocusMode,
   toggleTaskFocusMode,
+  workspaceView,
+  setWorkspaceView,
+  workspaceViewTransitionTypes,
+  toggleBoardView,
   setTaskSplitMode,
   setTerminalFont,
   setTerminalScreenReaderMode,
@@ -154,34 +175,47 @@ export {
   deleteCustomTheme,
   setAutoTrustFolders,
   setShowPlans,
+  setKanbanHideDetails,
+  setDocTourCards,
+  setAgentTourFocus,
   setShowPromptInput,
   setModelTaskNames,
   setTaskNameModel,
-  setTaskBriefs,
-  setConfidencePrompt,
+  setBriefModel,
+  setReviewGuidance,
   setShowSidebarTips,
   setShowSidebarProgress,
   setSidebarNeedsInputFirst,
+  setArchivedChildrenShown,
   setProjectTasksCollapsed,
   setProjectsCollapsed,
   setFontSmoothing,
   setDesktopNotificationsEnabled,
   setVerboseLogging,
   setCoordinatorNotificationDelayMs,
+  setMaxIndependentTasksPerCreator,
   setInactiveColumnOpacity,
   setEditorCommand,
   setDockerImage,
   setDockerAvailable,
   setShareDockerAgentAuth,
+  setConsultEnabled,
   setAskCodeProvider,
   setAskCodeModel,
+  setAskCodeEffort,
   setMinimaxApiKey,
   setWindowState,
   setPreferUiMode,
+  setDisableClaudeUiMode,
+  setShowChatToolCalls,
   setDefaultSkipPermissions,
   setCanvasOwnershipBadges,
+  setFinishReview,
+  setResumeAgentsOnLaunch,
+  setReviewModel,
   setDefaultPropagateSkipPermissions,
 } from './ui';
+export { concealTaskPromptInput, isTaskPromptInputShown } from './prompt-input-visibility';
 export {
   getTaskDotStatus,
   getTaskAttentionState,
@@ -199,6 +233,7 @@ export {
   isAgentTrustQuestionAutoHandled,
   isAutoTrustSettling,
   isAgentAskingQuestion,
+  isAgentBlockedOnInput,
   isAgentIdle,
   getBranchDivergence,
   refreshTaskStatus,
@@ -207,37 +242,37 @@ export {
   rescheduleTaskStatusPolling,
 } from './taskStatus';
 export type { TaskAttentionState, TaskDotStatus } from './taskStatus';
-export { getTaskAgentHookStatus, isTaskUnread, noteAgentTerminalInput } from './agentHookStatus';
+export type { WorkspaceView } from './ui';
+export { setShellLayoutOverride, setTaskShellAutoLayout, getTaskShellLayout } from './shell-layout';
+export { isTaskUnread, noteAgentTerminalInput } from './agentHookStatus';
 export type { TaskAgentHookStatus } from './agentHookStatus';
-export { showNotification, clearNotification } from './notification';
-export { startPrChecksSubscription, getPrChecks, type PrChecksState } from './pr-checks';
+export { showNotification, clearNotification, notificationAction } from './notification';
 export {
+  startPrChecksSubscription,
+  getPrChecks,
+  searchTaskPrs,
+  type PrChecksState,
+  type TaskPrSearch,
+} from './pr-checks';
+export {
+  backgroundVerifyEnabled,
   cancelTaskVerification,
+  getBackgroundVerifyHold,
   getVerificationOutput,
   getVerifyCommand,
+  runBackgroundVerify,
   runTaskVerification,
   sendVerificationFailureToAgent,
+  stageVerificationFailurePrompt,
 } from './verification';
+export type { BackgroundVerifyHold } from './verification';
+export { stageCheckFailurePrompt } from './check-suite';
 export {
-  buildEvidence,
-  cancelEvidenceChecks,
-  getEvidenceForAgent,
-  runEvidenceCheck,
-  sendEvidenceToAgent,
-  stopEvidence,
-  submitEvidence,
-} from './evidence';
-export { runEvidenceReview } from './evidence-review';
-export {
-  acceptEvidenceFlag,
-  dismissEvidenceFinding,
-  restoreEvidenceFinding,
-  reopenEvidenceFlag,
-  getEvidenceConfidence,
-  getEvidenceUiState,
+  getCheckSuiteUiState,
+  getProjectChecks,
   getTaskChecks,
-  isEvidenceBusy,
-} from './evidence-state';
+  isCheckSuiteBusy,
+} from './check-suite-state';
 export { getMergedTasksTodayCount } from './completion';
 export {
   createTerminal,
@@ -277,7 +312,7 @@ export {
 } from './mcpStatus';
 export { refreshUsage, startUsagePolling, stopUsagePolling, USAGE_PROVIDERS } from './usage';
 
-export { setMcpOrchestrationEnabled } from './delegation';
+export { setMcpOrchestrationEnabled, setAllowCrossProjectReads } from './delegation';
 export {
   spConnection,
   spBanner,
@@ -286,9 +321,47 @@ export {
   disconnectSuperProductivity,
   listSpProjects,
   setProjectSpMapping,
+  setSpGroupTasks,
+  setSpMinFocusMs,
   trackTaskInSp,
   dismissSpBanner,
   armSpCompletion,
   startSuperProductivitySync,
 } from './superProductivity';
 export { startSpOpenListener } from './superProductivityOpen';
+export {
+  remoteControlAgent,
+  remoteControlBlocker,
+  remoteControlStarted,
+  runRemoteControl,
+  bringBackCloudSession,
+  bringBackCloudSessionId,
+  cloudHandoffCommand,
+  type CloudHandoffFacts,
+  cloudHandoffPrompt,
+  cloudHandoffPromptFor,
+  commitForCloudHandoff,
+  commitsByDefault,
+  loadCloudHandoffFacts,
+  NewFilesSinceShownError,
+  startCloudSession,
+} from './claude-cloud';
+export { answerCardChange, waitingCardChanges } from './card-config';
+export {
+  answerCardsOffer,
+  enabledCards,
+  modelCallsPerTurn,
+  moveCard,
+  setCardEnabled,
+  setCardMini,
+  setShowCards,
+  setSlotPinned,
+  addCard,
+  removeCard,
+  saveCard,
+} from './cards';
+export { allProjectChecks, draftCard } from './card-layout';
+export { cardTaskState, refreshBranchFacts } from './app-facts';
+export { cardCheck, getCheckCardRun, runCheckCard, runFinishCheckCards } from './card-checks';
+export { getModelCardRun, runFinishCards, runModelCard, updateModelCards } from './card-models';
+export { removeCardItem } from './card-values';

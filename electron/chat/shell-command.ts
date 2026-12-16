@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawnTask } from '../task-cpu/controller.js';
 
 /** Output kept per stream. The CLI cuts its own `!` output near this size, which
  *  is also what goes into the conversation for the model to read. */
@@ -40,7 +40,7 @@ export function runShellCommand(opts: {
   let finished = false;
   let closed = false;
   // Its own process group, so Stop also ends whatever the command started.
-  const child = spawn(opts.env.SHELL || '/bin/sh', ['-c', opts.command], {
+  const child = spawnTask(opts.env.SHELL || '/bin/sh', ['-c', opts.command], {
     cwd: opts.cwd,
     env: opts.env,
     stdio: ['ignore', 'pipe', 'pipe'],

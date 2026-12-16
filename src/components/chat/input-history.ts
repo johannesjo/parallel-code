@@ -19,12 +19,56 @@ interface Browsing {
   shown: string;
   /** A send grows the list, which would leave `index` pointing at the wrong entry. */
   count: number;
+  /** Where we put the caret; once the user moves it, the edge step applies again. */
+  caret: number;
+}
+
+/** Measure soft wraps using the same text layout as the textarea. */
+function onVisualEdge(area: HTMLTextAreaElement, up: boolean): boolean {
+  const caret = area.selectionStart;
+  const edge = up ? 0 : area.value.length;
+  if (caret === edge || !area.clientWidth || area.wrap === 'off') return true;
+  const style = getComputedStyle(area);
+  const mirror = document.createElement('div');
+  for (const property of [
+    'font',
+    'letter-spacing',
+    'word-spacing',
+    'text-indent',
+    'text-transform',
+    'tab-size',
+    'word-break',
+    'overflow-wrap',
+    'direction',
+  ]) {
+    mirror.style.setProperty(property, style.getPropertyValue(property));
+  }
+  mirror.style.position = 'fixed';
+  mirror.style.visibility = 'hidden';
+  mirror.style.whiteSpace = 'pre-wrap';
+  mirror.style.width = `${area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)}px`;
+  // Keep a final empty line measurable without changing the text before it.
+  const text = document.createTextNode(`${area.value}\u200b`);
+  mirror.append(text);
+  document.body.append(mirror);
+  try {
+    const range = document.createRange();
+    range.setStart(text, caret);
+    range.collapse(true);
+    const caretTop = range.getBoundingClientRect().top;
+    range.setStart(text, edge);
+    range.collapse(true);
+    return Math.abs(caretTop - range.getBoundingClientRect().top) < 1;
+  } finally {
+    mirror.remove();
+  }
 }
 
 /**
  * Shell-style recall of earlier messages with ArrowUp / ArrowDown. Arrows only
  * recall while the caret is on the first / last line, so multi-line drafts
- * still move the caret normally.
+ * still move the caret normally; on that line the first press moves the caret
+ * to the start / end of the text.
  */
 export function createInputHistory(options: InputHistoryOptions): InputHistory {
   let browsing: Browsing | undefined;
@@ -38,6 +82,7 @@ export function createInputHistory(options: InputHistoryOptions): InputHistory {
         stash: options.draft(),
         shown: '',
         count: entries.length,
+        caret: 0,
       };
     }
     const next = browsing.index + direction;
@@ -69,7 +114,18 @@ export function createInputHistory(options: InputHistoryOptions): InputHistory {
     const onEdge = up
       ? !area.value.slice(0, caret).includes('\n')
       : !area.value.slice(caret).includes('\n');
-    if (!onEdge || (up && !entries.length)) return false;
+    if (!onEdge || !onVisualEdge(area, up)) return false;
+    // Reach the start / end of the text before leaving it. A caret we placed
+    // while browsing keeps stepping, so changing direction needs no extra press.
+    const edge = up ? 0 : area.value.length;
+    if (caret !== edge && caret !== browsing?.caret) {
+      event.preventDefault();
+      event.stopPropagation();
+      area.setSelectionRange(edge, edge);
+      if (browsing) browsing.caret = edge;
+      return true;
+    }
+    if (up && !entries.length) return false;
     const text = step(up ? -1 : 1, entries);
     if (text === undefined) return false;
     event.preventDefault();
@@ -77,6 +133,7 @@ export function createInputHistory(options: InputHistoryOptions): InputHistory {
     // Up leaves the caret on the first line so the next Up keeps recalling,
     // even after a multi-line message; the textarea takes its new value first.
     const position = up ? 0 : text.length;
+    if (browsing) browsing.caret = position;
     queueMicrotask(() => area.setSelectionRange(position, position));
     return true;
   }
