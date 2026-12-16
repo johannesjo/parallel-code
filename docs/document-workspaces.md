@@ -475,7 +475,9 @@ workspace-write` (the sandbox blocks writes outside the worktree). Process exit 
   Markdown; marks are outlines and markers hang out of the page's flow, so nothing the
   app adds moves the page's own elements. A comment's marker stands just past the end of
   its block's text, level with the block's first line, and keeps inside the block when
-  the text runs to its edge. Scripts and external stylesheets do not run
+  the text runs to its edge. Its comments open on hover or a click; moving onto another
+  marker shuts them at once, pinned or not, so one marker's comments show at a time,
+  unless a comment in them is being edited. Scripts and external stylesheets do not run
   in this view; a page with scripts reads as the real page instead (`LivePage.tsx`), and
   a tour or review shows this view over it.
 - **It lives in two folders.** `electron/documents/` holds the runs, agents, prompts,

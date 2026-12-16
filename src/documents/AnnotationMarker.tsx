@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import {
   createAnchorEffect,
@@ -30,6 +30,18 @@ export const HOVER_HOLD_MS = 150;
 export function placePopover(anchor: DOMRect, height?: number): BelowAnchor {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   return placeBelow(anchor, Math.min(POP_WIDTH, viewport.width - 64), viewport, EDGE, height);
+}
+
+/**
+ * The symbol the pointer entered last. One note shows at a time: entering
+ * another symbol shuts the note before it at once, not after its hover hold.
+ */
+const [pointedMarker, setPointedMarker] = createSignal<symbol | null>(null);
+
+/** Whether focus is in a text field inside `root`, such as a comment being edited. */
+function typingIn(root: HTMLElement | undefined): boolean {
+  const el = document.activeElement;
+  return !!el && !!root?.contains(el) && el.matches('input, textarea');
 }
 
 /** Numbers the marker shows before it folds the rest into "+k". */
@@ -85,9 +97,25 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
     onCleanup(() => cancelAnimationFrame(frame));
   });
   const [focused, setFocused] = createSignal(false);
-  const hover = createHeldSignal<true>(HOVER_HOLD_MS);
+  const hover = createHeldSignal<boolean>(HOVER_HOLD_MS);
+  const self = Symbol('marker');
+  const replaced = () => pointedMarker() !== null && pointedMarker() !== self;
   const open = () =>
     props.floatingUiVisible !== false && (pinned() || focused() || hover.value() === true);
+  function enter() {
+    hover.set(true);
+    setPointedMarker(self);
+  }
+  // Released on the way out, so another note closing later still fades.
+  const release = () => {
+    if (pointedMarker() === self) setPointedMarker(null);
+  };
+  function leave() {
+    hover.clear();
+    release();
+  }
+  // Deleting its last note under the pointer removes it without a mouseleave.
+  onCleanup(release);
   const [pos, setPos] = createSignal<BelowAnchor | null>(null);
   const awaiting = () => props.annotations.some(isAwaitingAnswer);
   const label = () =>
@@ -135,6 +163,20 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
     hover.clear();
   }
 
+  // A pinned or focused note gives way too, unless the reader is typing in it.
+  createEffect(
+    on(
+      pointedMarker,
+      () => {
+        if (!replaced() || typingIn(pop)) return;
+        if (pinned() || focused()) close();
+        // Off now, not after the hold: the pointer may leave the other symbol first.
+        hover.set(false);
+      },
+      { defer: true },
+    ),
+  );
+
   // Escape anywhere in the workspace closes a pinned bubble before anything
   // else does; with the focus elsewhere, the handler below never sees the key.
   createEffect(() => {
@@ -164,8 +206,8 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
         'is-question': props.annotations.some((a) => a.kind === 'question'),
       }}
       on:keydown={onKeyDown}
-      onMouseEnter={() => hover.set(true)}
-      onMouseLeave={() => hover.clear()}
+      onMouseEnter={enter}
+      onMouseLeave={leave}
       onFocusIn={() => setFocused(true)}
       onFocusOut={onFocusOut}
     >
@@ -202,7 +244,7 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
           ref={pop}
           class="docws-marker-pop"
           inert={props.floatingUiVisible === false}
-          classList={{ 'is-open': open() && pos() !== null }}
+          classList={{ 'is-open': open() && pos() !== null, 'is-replaced': replaced() }}
           role="group"
           aria-label={label()}
           style={{
@@ -213,8 +255,8 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
             'max-height': `min(60vh, ${pos()?.maxHeight ?? 0}px)`,
           }}
           on:keydown={onKeyDown}
-          onMouseEnter={() => hover.set(true)}
-          onMouseLeave={() => hover.clear()}
+          onMouseEnter={enter}
+          onMouseLeave={leave}
           onFocusIn={() => setFocused(true)}
           onFocusOut={onFocusOut}
         >

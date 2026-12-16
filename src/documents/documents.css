@@ -2418,6 +2418,12 @@
     visibility 0s;
 }
 
+/* Gone at once when the pointer moves on to another symbol, so two notes
+   never show together while this one fades. */
+.docws-marker-pop.is-replaced:not(.is-open) {
+  transition: none;
+}
+
 /* The popover is the frame: its comments drop their own border and radius
    instead of nesting a box in a box. */
 .docws-marker-pop .docws-bubble {

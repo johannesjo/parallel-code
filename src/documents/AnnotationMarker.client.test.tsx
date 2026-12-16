@@ -151,6 +151,100 @@ describe('AnnotationMarker', () => {
     expect(pop?.classList.contains('is-open')).toBe(false);
   });
 
+  it('shuts the note it came from at once, with no fade, when the pointer enters another', () => {
+    const first = mount([annotation('a', 'A thought', 'note')]);
+    const second = mount([annotation('b', 'Another', 'note')]);
+    const [firstPop, secondPop] = document.querySelectorAll<HTMLElement>('.docws-marker-pop');
+
+    first.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(firstPop?.classList.contains('is-open')).toBe(true);
+
+    first.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseleave'));
+    second.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseenter'));
+
+    expect(firstPop?.classList.contains('is-open')).toBe(false);
+    expect(firstPop?.classList.contains('is-replaced')).toBe(true);
+    expect(secondPop?.classList.contains('is-open')).toBe(true);
+    expect(secondPop?.classList.contains('is-replaced')).toBe(false);
+  });
+
+  it('fades as usual once the pointer has left the other symbol, or it is gone', () => {
+    const first = mount([annotation('a', 'A thought', 'note')]);
+    const second = mount([annotation('b', 'Another', 'note')]);
+    const [firstPop] = document.querySelectorAll<HTMLElement>('.docws-marker-pop');
+    const secondMarker = second.querySelector('.docws-marker');
+
+    secondMarker?.dispatchEvent(new MouseEvent('mouseenter'));
+    expect(firstPop?.classList.contains('is-replaced')).toBe(true);
+    secondMarker?.dispatchEvent(new MouseEvent('mouseleave'));
+    expect(firstPop?.classList.contains('is-replaced')).toBe(false);
+
+    // Its last note deleted under the pointer: no mouseleave comes.
+    secondMarker?.dispatchEvent(new MouseEvent('mouseenter'));
+    disposers.pop()?.();
+    expect(firstPop?.classList.contains('is-replaced')).toBe(false);
+    expect(first.querySelector('.docws-marker')).not.toBeNull();
+  });
+
+  it('keeps the note it came from shut when the pointer leaves the other symbol within the hold', () => {
+    const first = mount([annotation('a', 'A thought', 'note')]);
+    const second = mount([annotation('b', 'Another', 'note')]);
+    const [firstPop] = document.querySelectorAll<HTMLElement>('.docws-marker-pop');
+    const firstMarker = first.querySelector('.docws-marker');
+    const secondMarker = second.querySelector('.docws-marker');
+    // Quicker than the hover hold: the first symbol's timer is still running.
+    const passOverSecond = () => {
+      firstMarker?.dispatchEvent(new MouseEvent('mouseleave'));
+      secondMarker?.dispatchEvent(new MouseEvent('mouseenter'));
+      secondMarker?.dispatchEvent(new MouseEvent('mouseleave'));
+    };
+
+    firstMarker?.dispatchEvent(new MouseEvent('mouseenter'));
+    passOverSecond();
+    expect(firstPop?.classList.contains('is-open')).toBe(false);
+
+    firstMarker?.dispatchEvent(new MouseEvent('mouseenter'));
+    first.querySelector<HTMLButtonElement>('.docws-marker-btn')?.click();
+    passOverSecond();
+    expect(firstPop?.classList.contains('is-open')).toBe(false);
+  });
+
+  it('lets a pinned note give way to the one the pointer enters, unless typing in it', () => {
+    const first = mount([annotation('a', 'A thought', 'note')]);
+    const second = mount([annotation('b', 'Another', 'note')]);
+    const [firstPop] = document.querySelectorAll<HTMLElement>('.docws-marker-pop');
+    const pin = first.querySelector<HTMLButtonElement>('.docws-marker-btn');
+    const enterSecond = () => {
+      second.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseleave'));
+      second.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseenter'));
+    };
+
+    pin?.click();
+    enterSecond();
+    expect(firstPop?.classList.contains('is-open')).toBe(false);
+    expect(pin?.getAttribute('aria-expanded')).toBe('false');
+
+    // Focus on one of its buttons is no reason to keep two notes up.
+    first.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseenter'));
+    pin?.click();
+    firstPop?.querySelector<HTMLButtonElement>('[aria-label="Edit comment"]')?.focus();
+    enterSecond();
+    expect(firstPop?.classList.contains('is-open')).toBe(false);
+
+    // Editing a comment in it must not be cut off by the pointer passing over a symbol.
+    first.querySelector('.docws-marker')?.dispatchEvent(new MouseEvent('mouseenter'));
+    pin?.click();
+    firstPop?.querySelector<HTMLButtonElement>('[aria-label="Edit comment"]')?.click();
+    firstPop?.querySelector<HTMLTextAreaElement>('textarea')?.focus();
+    enterSecond();
+    expect(firstPop?.classList.contains('is-open')).toBe(true);
+
+    // The edit lives in the document store, past this test's markers.
+    [...(firstPop?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .find((b) => b.textContent === 'Cancel')
+      ?.click();
+  });
+
   it('shortens the time in the popover but keeps the exact stamp reachable', () => {
     mount([annotation('a', 'A thought', 'note')]);
     const time = document.querySelector<HTMLElement>('.docws-marker-pop .docws-bubble-time');
