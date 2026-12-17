@@ -23,11 +23,12 @@ const MAX_RESPONSE_CHARS = 40_000;
 const DEADLINE_SLACK_MS = 5000;
 
 /**
- * Whether a change tour may read the code around its diff. MiniMax answers
- * from the prompt alone, and Codex does not read a Docker task's files (its
- * shell could read the whole computer), so those tour the diff alone.
+ * Whether a tour of a task may read its code. MiniMax answers from the prompt
+ * alone, and Codex does not read a Docker task's files (its shell could read
+ * the whole computer): a change tour then tours the diff alone, and an area
+ * tour cannot start.
  */
-export function changeTourReadsCode(provider: string, dockerMode: boolean | undefined): boolean {
+export function canReadTaskCode(provider: string, dockerMode: boolean | undefined): boolean {
   return provider === 'claude' || (provider === 'codex' && !dockerMode);
 }
 

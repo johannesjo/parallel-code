@@ -1,5 +1,6 @@
 import { createStore } from 'solid-js/store';
 import { store } from '../store/store';
+import { setStore as setCoreStore } from '../store/core';
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Task } from '../store/types';
@@ -397,6 +398,50 @@ describe('TaskNotesBody plan button', () => {
       input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
 
       expect(onAreaTour).toHaveBeenCalledExactlyOnceWith('How do retries work?');
+    });
+
+    it('does not start a tour the chosen model cannot read the code for', () => {
+      const onAreaTour = vi.fn();
+      setCoreStore('askCodeProvider', 'minimax');
+      try {
+        renderPlan({ task, onAreaTour, areaQuestion: question });
+        buttonLabelled(document.body, 'Tour an Area').click();
+        expect(buttonLabelled(document.body, 'Start Tour').disabled).toBe(true);
+        expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+          'needs Claude Code or Codex',
+        );
+        field()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        expect(onAreaTour).not.toHaveBeenCalled();
+        document.body.replaceChildren();
+
+        // A finished tour opens without reading anything.
+        renderPlan({
+          task,
+          onAreaTour,
+          areaQuestion: question,
+          understanding: { isReady: (kind, subject) => kind === 'area' && subject === question },
+        });
+        buttonLabelled(document.body, 'Tour an Area').click();
+        buttonLabelled(document.body, 'Open Tour').click();
+        expect(onAreaTour).toHaveBeenCalledExactlyOnceWith(question);
+        onAreaTour.mockClear();
+        document.body.replaceChildren();
+
+        // Codex reads a task's files only outside Docker.
+        setCoreStore('askCodeProvider', 'codex');
+        renderPlan({ task: { ...task, dockerMode: true }, onAreaTour, areaQuestion: question });
+        buttonLabelled(document.body, 'Tour an Area').click();
+        expect(buttonLabelled(document.body, 'Start Tour').disabled).toBe(true);
+        expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Docker');
+        document.body.replaceChildren();
+
+        renderPlan({ task, onAreaTour, areaQuestion: question });
+        buttonLabelled(document.body, 'Tour an Area').click();
+        buttonLabelled(document.body, 'Start Tour').click();
+        expect(onAreaTour).toHaveBeenCalledExactlyOnceWith(question);
+      } finally {
+        setCoreStore('askCodeProvider', 'claude');
+      }
     });
 
     it('cancels the tour being generated instead of asking again', () => {

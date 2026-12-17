@@ -236,6 +236,7 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
           <AreaTourButton
             tour={props.understanding}
             question={props.areaQuestion}
+            dockerMode={props.task.dockerMode}
             onAsk={props.onAreaTour}
           />
         </div>

@@ -15,7 +15,7 @@ import {
 import type { ChangeIntent } from './change-intent';
 import { buildChangeOverviewPrompt, parseChangeOverview } from './change-tour-overview';
 import {
-  changeTourReadsCode,
+  canReadTaskCode,
   startChangeTourRequest,
   type ChangeTourRequest,
 } from './change-tour-request';
@@ -202,7 +202,7 @@ export function createChangeTour() {
       // Narration costs output, so only a reader who turned voice tours on pays for it.
       narrated: store.voiceToursEnabled,
       intent: input.intent,
-      readsCode: changeTourReadsCode(store.askCodeProvider, input.dockerMode),
+      readsCode: canReadTaskCode(store.askCodeProvider, input.dockerMode),
     };
     let prompts: string[];
     try {
