@@ -1,10 +1,9 @@
-import { For, Show, createMemo, createResource, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createMemo, createResource, createSignal } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { confirm } from '../lib/dialog';
 import { errMessage } from '../lib/log';
-import { formatRelativeAge } from '../lib/relativeAge';
-import { activeDocumentPath, documentStore, revertDocumentCommit } from './store';
+import { documentStore, revertDocumentCommit } from './store';
 import { getProject } from '../store/projects';
 import type { DocumentHistoryEntry } from './types';
 import { DocumentViewer } from './DocumentViewer';
@@ -17,7 +16,8 @@ function project() {
   return documentStore.projectId ? getProject(documentStore.projectId) : undefined;
 }
 
-function EntryDetail(props: {
+/** One saved version's changes, shown in the main area in place of the document. */
+export function VersionDetail(props: {
   entry: DocumentHistoryEntry;
   documentPath: string;
   onReverted: () => void;
@@ -172,7 +172,8 @@ function EntryDetail(props: {
       </div>
       <Show when={mode() === 'version'}>
         <div class="docws-older-banner">
-          Older version from {when()}. The current document is on the Document tab.
+          Older version from {when()}. Select the version again, or press Esc, to return to the
+          document.
         </div>
       </Show>
       <div class="docws-column-body">
@@ -213,100 +214,4 @@ function revertQuestion(subject: string, files: string[]): string {
   if (files.length === 0) return `${ask} it.`;
   if (files.length === 1) return `${ask} its change to ${files[0]}.`;
   return `${ask} its changes to all ${files.length} files:\n\n${files.join('\n')}`;
-}
-
-/** `git log` for the document with the Parallel trailers parsed into prose. */
-export function HistoryView() {
-  const [wholeProject, setWholeProject] = createSignal(false);
-  const [selectedSha, setSelectedSha] = createSignal<string | null>(null);
-  const [version, setVersion] = createSignal(0);
-  const documentPath = () => activeDocumentPath() ?? project()?.documentPath ?? '';
-  const [entries] = createResource(
-    () => ({
-      root: project()?.path,
-      documentPath: documentPath(),
-      whole: wholeProject(),
-      head: documentStore.snapshot?.headSha,
-      version: version(),
-    }),
-    async ({ root, documentPath: docPath, whole }) => {
-      if (!root || !docPath) return [] as DocumentHistoryEntry[];
-      return invoke<DocumentHistoryEntry[]>(IPC.GetDocumentHistory, {
-        projectRoot: root,
-        documentPath: docPath,
-        wholeProject: whole,
-      });
-    },
-  );
-  // Reading a resource that failed throws; the error line in the list reports it.
-  const list = () => (entries.error ? [] : (entries() ?? []));
-  const selected = () => list().find((e) => e.sha === selectedSha()) ?? list()[0] ?? null;
-  const count = () => list().length;
-  const [nowMs, setNowMs] = createSignal(Date.now());
-  const clock = setInterval(() => setNowMs(Date.now()), 30_000);
-  onCleanup(() => clearInterval(clock));
-
-  return (
-    <div class="docws-history">
-      <div class="docws-history-list" role="listbox" aria-label="History">
-        <div class="docws-compare-bar">
-          <label
-            class="docws-toggle"
-            title="Include versions that changed only other files of the project"
-          >
-            <input
-              type="checkbox"
-              checked={wholeProject()}
-              onChange={(e) => setWholeProject(e.currentTarget.checked)}
-            />
-            All files
-          </label>
-          <span style={{ 'margin-left': 'auto' }}>
-            {count()} {count() === 1 ? 'version' : 'versions'}
-          </span>
-        </div>
-        <Show when={entries.error}>
-          <div class="docws-error" style={{ padding: '12px 14px', 'font-size': '12px' }}>
-            {errMessage(entries.error)}
-          </div>
-        </Show>
-        <Show when={!entries.error && entries()?.length === 0}>
-          <div class="docws-empty" style={{ padding: '12px 14px' }}>
-            No saved versions of this document yet.
-          </div>
-        </Show>
-        <For each={list()}>
-          {(entry) => (
-            <button
-              type="button"
-              role="option"
-              class="docws-history-entry"
-              aria-selected={selected()?.sha === entry.sha}
-              onClick={() => setSelectedSha(entry.sha)}
-            >
-              <span class="docws-history-subject">{entry.subject}</span>
-              <span class="docws-history-meta">
-                <span>{formatRelativeAge(entry.timestamp * 1000, nowMs())}</span>
-                <span class="docws-badge">{entry.manual ? 'manual' : entry.trailers.Agent}</span>
-                <Show when={entry.trailers.Candidate}>
-                  <span>candidate {entry.trailers.Candidate}</span>
-                </Show>
-              </span>
-            </button>
-          )}
-        </For>
-      </div>
-      <Show when={selected()} keyed>
-        {(entry) => (
-          <EntryDetail
-            entry={entry}
-            documentPath={documentPath()}
-            // The version is one of the resource's own inputs, so bumping it
-            // is the refetch; asking for one as well runs `git log` twice.
-            onReverted={() => setVersion((v) => v + 1)}
-          />
-        )}
-      </Show>
-    </div>
-  );
 }

@@ -42,6 +42,7 @@ import {
 } from '../store/store';
 import { getAgentHookStatus } from '../store/agentHookStatus';
 import { setAgentCanvasTools } from '../store/agents';
+import { markAgentBusy } from '../store/taskStatus';
 import { clearTerminalInputPendingFromQuestion } from '../store/tasks';
 import { isLandedTaskState } from '../store/landing';
 import { taskPortEnv } from '../store/task-ports';
@@ -58,7 +59,11 @@ import {
 import { dataTransferToShellArgs, escapePath } from '../lib/terminalDrop';
 import { cleanCopiedTerminalText } from '../lib/copy-text';
 import { terminalBufferText } from '../remote/terminalText';
-import { hasTerminalUserActivity, nextTerminalInputPending } from '../lib/terminalInputPending';
+import {
+  followTerminalDraft,
+  hasTerminalUserActivity,
+  type TerminalDraft,
+} from '../lib/terminalInputPending';
 import { isEditableDocumentPath } from '../lib/document-path';
 import {
   computeTerminalLinks,
@@ -76,6 +81,7 @@ import {
 import { agentThreads, openThread } from '../store/agent-threads';
 import { trackPrintWidths } from '../lib/terminalPrintWidths';
 import { recordSharedWebglContextLoss, WEBGL_REATTACH_DELAY_MS } from '../lib/webglContextLoss';
+import { isTaskTerminalBorrowed } from '../lib/task-terminal-host';
 import { isTerminalPaneOnScreen, WEBGL_DETACH_DELAY_MS } from '../lib/terminalPaneVisibility';
 import type { PtyOutput } from '../ipc/types';
 import { SyncIcon, SendIcon } from './icons';
@@ -1144,20 +1150,41 @@ export function TerminalView(props: TerminalViewProps) {
       }, 8);
     }
 
+    // The store holds whether a draft is pending; whether Ctrl+U clears all of
+    // it is this terminal's own record. A draft it did not see typed (an
+    // interrupted paste, a remount) may span lines, so Ctrl+U keeps it.
+    let seenDraft: TerminalDraft = { pending: false, partialKill: false };
+
     function noteUserTerminalInput(data: string, inDialog: boolean) {
       const task = store.tasks[taskId];
       if (props.isShell || !task) return;
       const hadActivity = hasTerminalUserActivity(data);
       if (hadActivity) markTaskUserActivity(taskId);
-      // The task composer targets the primary terminal, which owns this draft flag.
-      if (inDialog || task.agentIds[0] !== agentId) return;
+      if (inDialog) return;
+      const primary = task.agentIds[0] === agentId;
+      const agent = store.agents[agentId];
+      const wasPending = !!(primary ? task.terminalInputPending : agent?.terminalInputPending);
+      const { pending, partialKill, submitted } = followTerminalDraft(
+        {
+          pending: wasPending,
+          partialKill: wasPending && (!seenDraft.pending || seenDraft.partialKill),
+        },
+        data,
+      );
+      seenDraft = { pending, partialKill };
+      // Forward Enter or the clear key before releasing any waiting document prompt.
+      if (wasPending && !pending) flushPendingInput();
+      if (submitted && agent) markAgentBusy(agentId);
+      if (!primary) {
+        if (agent) setStore('agents', agentId, 'terminalInputPending', pending || undefined);
+        return;
+      }
       if (hadActivity) {
         // Real typing overrides the synthetic question-handoff pending flag so
         // that a false-positive/self-resolving question doesn't clear pending
         // while the user still has unsubmitted input in the terminal.
         clearTerminalInputPendingFromQuestion(taskId);
       }
-      const pending = nextTerminalInputPending(task.terminalInputPending === true, data);
       setTaskTerminalInputPending(taskId, pending);
     }
 
@@ -1176,6 +1203,7 @@ export function TerminalView(props: TerminalViewProps) {
       if (!canForwardInput()) return;
       // Input in a reported dialog leaves the underlying prompt draft alone.
       const inDialog = !props.isShell && getAgentHookStatus(agentId)?.state === 'waiting';
+      enqueueInput(data, inDialog);
       noteUserTerminalInput(data, inDialog);
       if (!props.isShell) noteAgentTerminalInput(agentId, data, readScreen);
       if (!inDialog && props.onPromptDetected) {
@@ -1196,7 +1224,6 @@ export function TerminalView(props: TerminalViewProps) {
           }
         }
       }
-      enqueueInput(data, inDialog);
     });
 
     let resizeFlushTimer: number | undefined;
@@ -1253,6 +1280,7 @@ export function TerminalView(props: TerminalViewProps) {
         taskId,
         viewportVisibility: store.taskViewportVisibility[taskId],
         paneVisible: props.visible,
+        borrowed: !props.isShell && isTaskTerminalBorrowed(taskId),
       }),
     );
 

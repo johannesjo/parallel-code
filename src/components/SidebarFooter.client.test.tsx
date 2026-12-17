@@ -7,7 +7,6 @@ import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { getLocalDateKey } from '../lib/date';
 import { setStore, store } from '../store/core';
-import { addQuickEditProject } from '../store/projects';
 import { SidebarFooter } from './SidebarFooter';
 
 const disposers: (() => void)[] = [];
@@ -86,30 +85,5 @@ describe('SidebarFooter contribute entry', () => {
     expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe(
       'Contribute to Parallel Code',
     );
-  });
-});
-
-describe('SidebarFooter Files entry', () => {
-  const target = { projectRoot: '/copies/a', documentPath: 'a.html', sourcePath: '/work/a.html' };
-
-  beforeEach(() => setStore('documentWorkspacesEnabled', true));
-  afterEach(() => {
-    setStore('projects', []);
-    setStore('documentWorkspacesEnabled', false);
-  });
-
-  it('stays hidden while no file opened from a task was kept', () => {
-    addQuickEditProject(target, true);
-    mountWithMergesToday(0);
-    expect(button('Files')).toBeUndefined();
-  });
-
-  it('opens the list once a file is kept', () => {
-    addQuickEditProject(target, false);
-    mountWithMergesToday(0);
-
-    button('Files')?.click();
-
-    expect(document.querySelector('[role="dialog"] h2')?.textContent?.trim()).toBe('Files');
   });
 });

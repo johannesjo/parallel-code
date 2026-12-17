@@ -37,6 +37,8 @@ import {
   runsInDocker,
 } from '../store/store';
 import { markFeatureHintSeen } from '../store/onboarding';
+import { registerTaskTerminal } from '../lib/task-terminal-host';
+import { BorrowedTerminalNotice } from './BorrowedTerminalNotice';
 import { useFocusRegistration } from '../lib/focus-registration';
 import {
   isSoloTaskColumn,
@@ -771,8 +773,19 @@ function TaskPanelBody(props: TaskPanelProps) {
   // reparented instead of destroyed+recreated. That avoids the expensive
   // xterm.js teardown/reinit and scrollback replay on every layout flip.
   // Suggested tasks sit under the terminal, next to the agent that proposed them.
+  let aiTerminalNode: HTMLDivElement | undefined;
+  let aiTerminalHome: HTMLDivElement | undefined;
+  // The document workspace can borrow the terminal node; the slot is where it
+  // goes back to, and shows a notice while it is away.
+  onMount(() => {
+    if (!aiTerminalNode || !aiTerminalHome) return;
+    onCleanup(registerTaskTerminal(props.task.id, aiTerminalNode, aiTerminalHome));
+  });
   const aiTerminalEl = (
-    <div style={{ height: '100%', display: 'flex', 'flex-direction': 'column' }}>
+    <div
+      ref={aiTerminalNode}
+      style={{ height: '100%', display: 'flex', 'flex-direction': 'column' }}
+    >
       <div style={{ position: 'relative', flex: '1', 'min-height': '0' }}>
         <TaskAITerminal
           onReview={
@@ -799,6 +812,12 @@ function TaskPanelBody(props: TaskPanelProps) {
       <TaskSuggestionCards task={props.task} />
       <VisualizationOfferCard task={props.task} />
       <FinishRequestCard task={props.task} />
+    </div>
+  );
+  const aiTerminalSlot = (
+    <div ref={aiTerminalHome} style={{ height: '100%' }}>
+      {aiTerminalEl}
+      <BorrowedTerminalNotice taskId={props.task.id} />
     </div>
   );
   const shellSectionEl = (
@@ -947,7 +966,7 @@ function TaskPanelBody(props: TaskPanelProps) {
   const aiTerminalChild: PanelChild = {
     id: 'ai-terminal',
     minSize: 80,
-    content: () => aiTerminalEl,
+    content: () => aiTerminalSlot,
   };
 
   const promptInputChild: PanelChild = {

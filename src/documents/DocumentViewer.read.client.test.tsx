@@ -1,5 +1,6 @@
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { BlockActionKind } from './BlockActions';
 import { DocumentViewer } from './DocumentViewer';
 import type { BlockRange, DocumentBlock } from './markdown-blocks';
 
@@ -31,10 +32,12 @@ const blocks: DocumentBlock[] = [
   },
 ];
 
+type OnAction = (kind: BlockActionKind, index: number, range?: BlockRange) => void;
+
 function mount(
   selection: BlockRange | null = null,
   page = false,
-  edit?: { onEditBlock: (index: number) => void },
+  onAction: OnAction = () => {},
 ): HTMLElement {
   const host = document.createElement('div');
   document.body.append(host);
@@ -45,10 +48,8 @@ function mount(
           blocks={blocks}
           renderKey="read"
           selectable
-          annotate={!!edit}
-          onEditBlock={edit?.onEditBlock}
           selection={selection}
-          onAction={() => {}}
+          onAction={onAction}
           page={
             page
               ? {
@@ -68,47 +69,73 @@ function mount(
 const toolbarOpen = () =>
   document.querySelector('.docws-block-actions')?.classList.contains('is-open') === true;
 
-describe('reading, before Edit is on', () => {
-  it.each([false, true])('shows no handles or hover outline (HTML %s)', (page) => {
+const hover = (host: HTMLElement, index: number, init: MouseEventInit = {}) =>
+  host
+    .querySelector(`[data-block-index="${index}"]`)
+    ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, ...init }));
+
+const toolbar = () => document.querySelector<HTMLElement>('.docws-block-actions');
+
+describe('reading', () => {
+  it.each([false, true])('shows no section or passage handles (HTML %s)', (page) => {
     const host = mount(null, page);
     expect(host.querySelectorAll('.docws-section-btn, .docws-passage-btn')).toHaveLength(0);
-    expect(host.querySelector('.docws-content')?.classList.contains('docws-selectable')).toBe(
-      false,
-    );
-    host
-      .querySelector('[data-block-index="1"]')
-      ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+  });
+
+  // Markdown opens in the editor, whose own bar follows the pointer; this view is for tours.
+  it('offers nothing on the Markdown block under the pointer', () => {
+    hover(mount(null, false), 1);
     expect(toolbarOpen()).toBe(false);
   });
 
-  it('offers the full actions on a selected passage', () => {
-    mount({ start: 1, end: 1 });
+  it('offers Comment and Ask on the block of an HTML page under the pointer', () => {
+    const onAction = vi.fn<OnAction>();
+    const host = mount(null, true, onAction);
+    hover(host, 1);
+    expect(toolbarOpen()).toBe(true);
+    toolbar()?.querySelector<HTMLElement>('[data-kind="note"]')?.click();
+    expect(onAction).toHaveBeenLastCalledWith('note', 1, undefined);
+    hover(host, 0);
+    toolbar()?.querySelector<HTMLElement>('[data-kind="ask"]')?.click();
+    expect(onAction).toHaveBeenLastCalledWith('ask', 0, undefined);
+  });
+
+  it('keeps the bar while the pointer crosses onto it, and lets it go after', () => {
+    vi.useFakeTimers();
+    try {
+      const host = mount(null, true);
+      hover(host, 1);
+      host.firstElementChild?.dispatchEvent(new MouseEvent('mouseleave'));
+      toolbar()?.dispatchEvent(new MouseEvent('mouseenter'));
+      vi.advanceTimersByTime(500);
+      expect(toolbarOpen()).toBe(true);
+      toolbar()?.dispatchEvent(new MouseEvent('mouseleave'));
+      vi.advanceTimersByTime(500);
+      expect(toolbarOpen()).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves a drag to the selection it makes', () => {
+    hover(mount(null, true), 1, { buttons: 1 });
+    expect(toolbarOpen()).toBe(false);
+  });
+
+  it('keeps a selection\u2019s bar on the selection while another block is under the pointer', () => {
+    const onAction = vi.fn<OnAction>();
+    hover(mount({ start: 1, end: 1 }, true, onAction), 0);
+    toolbar()?.querySelector<HTMLElement>('[data-kind="ask"]')?.click();
+    expect(onAction).toHaveBeenLastCalledWith('ask', 1, { start: 1, end: 1 });
+  });
+
+  it.each([false, true])('offers Comment and Ask on a selected passage (HTML %s)', (page) => {
+    mount({ start: 1, end: 1 }, page);
     expect(toolbarOpen()).toBe(true);
     const kinds = [...document.querySelectorAll<HTMLElement>('.docws-block-action')].map(
       (b) => b.dataset.kind,
     );
-    expect(kinds).toEqual(['proposals', 'note', 'question']);
+    expect(kinds).toEqual(['note', 'ask']);
+    expect(document.querySelector('[aria-label="Edit passage"]')).toBeNull();
   });
-});
-
-describe('with Edit on', () => {
-  it.each([false, true])('offers Edit beside a hovered passage (HTML %s)', (page) => {
-    const onEditBlock = vi.fn();
-    const host = mount(null, page, { onEditBlock });
-    host
-      .querySelector('[data-block-index="1"]')
-      ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    const kinds = [...document.querySelectorAll<HTMLElement>('.docws-block-action')].map(
-      (b) => b.dataset.kind,
-    );
-    expect(kinds).toEqual(['note', 'edit']);
-    document.querySelector<HTMLButtonElement>('[aria-label="Edit passage"]')?.click();
-    expect(onEditBlock).toHaveBeenCalledWith(1);
-  });
-});
-
-it('offers no Edit for a selection across blocks', () => {
-  mount({ start: 0, end: 1 }, false, { onEditBlock: vi.fn() });
-  expect(document.querySelector('[aria-label="Edit passage"]')).toBeNull();
-  expect(document.querySelector('[aria-label="Add comment"]')).not.toBeNull();
 });

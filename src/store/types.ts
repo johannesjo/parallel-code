@@ -195,7 +195,7 @@ export interface Project {
   /** Quick edit: the original file this document project's private copy syncs
    *  to. The project path is then the copy's folder under the app's data. */
   quickEditSource?: string;
-  /** A quick edit opened just to read or tweak a file: not listed under Files
+  /** A quick edit opened just to read or tweak a file: not listed under Documents
    *  and, once closed, deleted unless it holds work of its own. */
   quickEditTransient?: boolean;
   /** When the quick edit was last opened (epoch ms); orders the opened-files list. */
@@ -208,6 +208,7 @@ export interface Project {
   documentZoom?: number;
   /** Keep the agent, notes and files panel out of the reading area until needed. */
   documentPanelCollapsed?: boolean;
+  documentPanelTab?: 'comments' | 'terminal' | 'history';
   /** Agent that owns the project's warm main session. */
   documentMainAgentId?: string;
   /** Resumable main sessions per agent id, with the base sha each last saw. */
@@ -217,6 +218,9 @@ export interface Project {
   documentModels?: Record<string, DocumentModelChoice[]>;
   /** Agent running in the workspace's interactive terminal. */
   documentTerminalAgentId?: string;
+  /** The task whose terminal this document borrows and whose agent receives
+   *  what it sends. The task a document is opened from replaces it. */
+  documentTaskId?: string;
   /** False: new tasks' first prompts leave out the project memory. Unset means on. */
   memoryInPrompts?: boolean;
   /** Project chat (the Plan page's coordinator); unset when every choice is the default. */
@@ -280,6 +284,8 @@ export interface DocumentSessionRef {
 }
 
 export interface Agent {
+  /** Unsubmitted raw input in a secondary pane. The primary uses the task's draft flag. */
+  terminalInputPending?: boolean;
   capabilities?: SessionCapabilities;
   sessionInstanceId?: string;
   requireResumeSuccess?: boolean;
@@ -980,6 +986,8 @@ export interface AppStore {
     kanban?: KanbanNewTaskSource;
     /** Set when the form was opened from a board idea; the idea goes once the task exists. */
     ideaId?: string;
+    /** Set when the form was opened from a document's task picker; the document uses the task once it exists. */
+    documentProjectId?: string;
     /** Set when the form was opened from an agent's task suggestion; it counts as started once the task exists. */
     taskSuggestion?: { taskId: string; suggestionId: string };
     /** Settings of a draft offered again after its creation failed. */
@@ -1049,7 +1057,7 @@ export interface AppStore {
   /** Opt-in: top-level agents may read (never prompt) tasks in other projects, confirmed per session. */
   allowCrossProjectReads: boolean;
   documentWorkspacesEnabled: boolean;
-  /** Experimental: on-page tours can be narrated aloud and asked by voice. */
+  /** Tours can be narrated aloud and, on the page, asked by voice. On unless turned off. */
   voiceToursEnabled: boolean;
   /** Narration speed, one of VOICE_SPEEDS; 1 is the voice's natural pace. */
   voiceSpeed: number;

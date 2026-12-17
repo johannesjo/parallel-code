@@ -163,6 +163,13 @@ describe('renderFileTourContext', () => {
 describe('buildFileTourPrompt', () => {
   const prompt = buildFileTourPrompt({ taskName: 'Buffering', context });
 
+  it('asks for a spoken script only for a narrated tour', () => {
+    expect(prompt).not.toContain('"say"');
+    const narrated = buildFileTourPrompt({ taskName: 'Buffering', context, narrated: true });
+    expect(narrated).toContain('Give every card a "say"');
+    expect(narrated).toContain('always in English');
+  });
+
   it('embeds the rendered bundle as a JSON string and names the subject file', () => {
     expect(prompt).toContain(JSON.stringify(renderFileTourContext(context)));
     expect(prompt).toContain('"electron/ipc/pty.ts"');

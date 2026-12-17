@@ -47,6 +47,7 @@ import { openDocumentWorkspace } from '../documents/store';
 import { codeProjects, isDocumentProject, sidebarProjects } from '../store/projects';
 import { openLibrary } from '../store/library-page';
 import { ImportWorktreesDialog } from './ImportWorktreesDialog';
+import { SidebarDocuments } from './SidebarDocuments';
 import { SidebarFooter } from './SidebarFooter';
 import { ArchivedChildrenGroup } from './ArchivedChildrenGroup';
 import { IconButton } from './IconButton';
@@ -993,6 +994,8 @@ export function Sidebar() {
             <div class="drop-indicator" />
           </Show>
         </div>
+
+        <SidebarDocuments />
 
         <SidebarFooter onConnectPhone={() => setShowConnectPhone(true)} />
 

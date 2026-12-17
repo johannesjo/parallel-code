@@ -9,6 +9,7 @@
 import { batch, createMemo, createSignal, onCleanup } from 'solid-js';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from './ipc';
+import { store } from '../store/store';
 import { errMessage, warn as logWarn } from './log';
 import { startUnderstandingRequest, type UnderstandingRequestKind } from './understanding-request';
 import {
@@ -499,7 +500,13 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
       filePath: input.filePath,
     });
     return {
-      prompt: buildFileTourPrompt({ taskName: input.taskName, context: bundle, instructions }),
+      prompt: buildFileTourPrompt({
+        taskName: input.taskName,
+        context: bundle,
+        instructions,
+        // Narration costs output, so only a reader who turned voice tours on pays for it.
+        narrated: store.voiceToursEnabled,
+      }),
       context: renderFileTourContext(bundle),
     };
   }

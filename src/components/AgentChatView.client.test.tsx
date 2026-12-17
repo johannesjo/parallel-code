@@ -340,9 +340,9 @@ describe('Codex chat view', () => {
     chat.onOpenFile?.('/home/me/notes.md');
     setStore('documentWorkspacesEnabled', false);
     expect(mocks.editAsDocument.mock.calls).toEqual([
-      ['/worktree/README.md'],
-      ['/worktree/docs/page.html'],
-      ['/home/me/notes.md'],
+      ['/worktree/README.md', 'task-1'],
+      ['/worktree/docs/page.html', 'task-1'],
+      ['/home/me/notes.md', 'task-1'],
     ]);
     expect(mocks.openCanvasDocument).not.toHaveBeenCalled();
     expect(mocks.openFileInEditor).not.toHaveBeenCalled();

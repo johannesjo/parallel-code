@@ -1038,7 +1038,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
   createEffect(() => props.onTotalsChange?.({ added: totalAdded(), removed: totalRemoved() }));
 
   const [menuRow, setMenuRow] = createSignal<FlatTreeRow>();
-  const markdownViewer = createMarkdownViewer();
+  const markdownViewer = createMarkdownViewer(() => props.taskId);
   const imageViewer = createImageViewer();
   const rowMenu = createCardMenu({
     label: () => menuRow()?.node.path ?? '',
@@ -1050,6 +1050,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
       const onMarkdown = props.onOpenMarkdownClick;
       return changedFileMenuItems({
         worktreePath: props.worktreePath,
+        taskId: props.taskId,
         path: row.node.path,
         isDir: row.isDir,
         status: file?.status,

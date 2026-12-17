@@ -13,10 +13,8 @@ import { invoke } from '../lib/ipc';
 import { theme } from '../lib/theme';
 import { alt, mod } from '../lib/platform';
 import { ContributeDialog } from './ContributeDialog';
-import { OpenedFilesDialog } from '../documents/OpenedFilesDialog';
-import { openedFiles } from '../store/projects';
 import { FeatureHint } from './FeatureHint';
-import { DocumentIcon, GitPullRequestIcon, IdeaIcon, KeyboardIcon, PhoneIcon } from './icons';
+import { GitPullRequestIcon, IdeaIcon, KeyboardIcon, PhoneIcon } from './icons';
 
 const REPO_URL = 'https://github.com/johannesjo/parallel-code';
 /** Merges in a day that show the app is earning its keep, so asking for a star is fair. */
@@ -26,7 +24,6 @@ const STAR_HINT_MIN_MERGES = 3;
 export function SidebarFooter(props: { onConnectPhone: () => void }) {
   const [clock, setClock] = createSignal(Date.now());
   const [showContribute, setShowContribute] = createSignal(false);
-  const [showOpenedFiles, setShowOpenedFiles] = createSignal(false);
   const dayTimer = setInterval(() => setClock(Date.now()), 60_000);
   onCleanup(() => clearInterval(dayTimer));
   const mergedTasksToday = createMemo(() => {
@@ -98,17 +95,6 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
             <IdeaIcon size={14} />
             Thinking
           </button>
-          <Show when={store.documentWorkspacesEnabled && openedFiles().length > 0}>
-            <button
-              onClick={() => setShowOpenedFiles(true)}
-              title="Files: Markdown and HTML files you opened from a task and kept"
-              type="button"
-              class="sidebar-footer-action"
-            >
-              <DocumentIcon size={14} />
-              Files
-            </button>
-          </Show>
           <button
             onClick={() => setShowContribute(true)}
             title="Contribute to Parallel Code: pick an upstream issue and work on it as a task"
@@ -165,7 +151,6 @@ export function SidebarFooter(props: { onConnectPhone: () => void }) {
         If Parallel Code is saving you time, a star on GitHub helps other developers find it.
       </FeatureHint>
       <ContributeDialog open={showContribute()} onClose={() => setShowContribute(false)} />
-      <OpenedFilesDialog open={showOpenedFiles()} onClose={() => setShowOpenedFiles(false)} />
     </div>
   );
 }

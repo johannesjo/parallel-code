@@ -37,6 +37,8 @@ import {
   type CardTaskState,
 } from './board/task-state';
 import { ASK_ACTION, AskRow, TaskGlyph, TaskLine, TaskPr, openBeside } from './board/TaskStatus';
+import { CardAnswers, createCardQuestion, questionText } from './board/CardAnswers';
+import { openPromptPeek } from './PromptPeek';
 import { taskLeadPr, taskLinkedPrUrl } from '../store/task-prs';
 import { createTaskContextMenu } from './task-context-menu';
 
@@ -77,8 +79,17 @@ function TaskRow(props: { task: Task }) {
   const activity = createMemo(() => activityLine(props.task));
   // As on the task board: until the agent reports, its branch says more than its name.
   const fromAgent = () => !activity().text || activity().text === agentName(props.task);
-  const activityText = () => (fromAgent() ? props.task.branchName : activity().text);
   const ask = () => ASK_ACTION[state()];
+  // The agent's own choices, read off its screen, answer it from the row, as on the task board.
+  const answers = createCardQuestion(
+    () => props.task.id,
+    () => state() === 'needs_input',
+  );
+  const activityText = () => {
+    const shownQuestion = answers();
+    if (shownQuestion) return questionText(shownQuestion.menu);
+    return fromAgent() ? props.task.branchName : activity().text;
+  };
   // Finish runs in the task's panel, so Merge opens it beside the board with Finish requested.
   const canFinish = () =>
     props.task.gitIsolation === 'worktree' && !isLandedTaskState(props.task.landingState);
@@ -109,7 +120,7 @@ function TaskRow(props: { task: Task }) {
           {(since) => <span class="task-board-age">{formatRelativeAge(since(), now())}</span>}
         </Show>
       </button>
-      <Show when={ask()}>
+      <Show when={!answers() && ask()}>
         {(action) => (
           <AskRow
             label={stateLabel(props.task, state())}
@@ -121,9 +132,18 @@ function TaskRow(props: { task: Task }) {
       {/* The card shows its issue already, so the line links only the PR. */}
       <TaskLine
         text={activityText()}
-        classList={{ branch: fromAgent() }}
+        classList={{ branch: fromAgent() && !answers(), question: !!answers() }}
         prUrl={taskLinkedPrUrl(props.task)}
       />
+      <Show when={answers()}>
+        {(a) => (
+          <CardAnswers
+            target={a().target}
+            menu={a().menu}
+            onReply={(anchor) => openPromptPeek(props.task.id, anchor, true)}
+          />
+        )}
+      </Show>
       <Show when={taskLeadPr(props.task)}>
         {(pr) => (
           <TaskPr

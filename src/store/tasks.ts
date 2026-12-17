@@ -1016,6 +1016,8 @@ export async function sendPrompt(
   agentId: string,
   text: string,
   options: TerminalWriteOptions & {
+    /** Recheck a document prompt's target, then let the PTY submit it without interleaving input. */
+    assertDocumentTarget?: () => void;
     /** App-composed prompts carry their own canvas contract, so none is appended. */
     appPrompt?: boolean;
     /** Images attached in the chat composer; terminal agents take text only. */
@@ -1052,6 +1054,7 @@ export async function sendPrompt(
     if (memory) effectiveText += `\n\n---\n${memory}`;
   }
 
+  options.assertDocumentTarget?.();
   if (isAgentChat(task, agentId)) {
     const withChatGuidance = !options.appPrompt && canvasGuidanceDue(agentId, text);
     const chatGeneration = store.agents[agentId]?.generation;
@@ -1072,7 +1075,7 @@ export async function sendPrompt(
     return;
   }
 
-  await focusAgent(taskId, agentId, options);
+  if (!options.assertDocumentTarget) await focusAgent(taskId, agentId, options);
   // MCP server instructions are not always surfaced by the CLI. Include the
   // canvas contract with the first explicit mention of a session, including resumes.
   // Check availability after waiting for startup to finish.
@@ -1081,10 +1084,29 @@ export async function sendPrompt(
   const guidedGeneration = store.agents[agentId]?.generation;
   if (withGuidance) effectiveText += `\n\n---\n${CANVAS_INSTRUCTIONS}`;
   setTaskLastInputAt(taskId);
-  await submitToAgent(taskId, agentId, effectiveText, options);
+  if (options.assertDocumentTarget) {
+    const result = await invoke<boolean | { pasteError: string }>(IPC.WriteToAgent, {
+      taskId,
+      agentId,
+      data: cleanPasteText(effectiveText),
+      documentPrompt: true,
+    });
+    if (result === false) throw new AgentInputBusyError('Another prompt is being delivered.');
+    if (typeof result === 'object')
+      throw new AgentPromptPastedError(
+        `The pasted prompt may still be in the terminal, unsent. ${result.pasteError}`,
+      );
+  } else {
+    await submitToAgent(taskId, agentId, effectiveText, options);
+  }
   markAgentBusy(agentId);
-  // App sends bypass xterm's onData handler, which normally clears this flag on Enter.
-  if (agentId === task?.agentIds[0]) setTaskTerminalInputPending(taskId, false);
+  if (!options.assertDocumentTarget) {
+    // App sends bypass xterm's onData handler. A document send starts with an empty
+    // terminal and replays new keystrokes after Enter, so its draft flag must stand.
+    if (agentId === task?.agentIds[0]) setTaskTerminalInputPending(taskId, false);
+    else if (store.agents[agentId]?.terminalInputPending)
+      setStore('agents', agentId, 'terminalInputPending', undefined);
+  }
   if (withGuidance) markCanvasGuided(agentId, guidedGeneration);
   setLastPrompt(taskId, text, agentId);
   if (task && !hasPromptedAgent) {
@@ -1400,7 +1422,6 @@ export async function collapseTask(taskId: string): Promise<void> {
   await Promise.allSettled(
     allIds.map((id) => invoke(IPC.KillAgent, { agentId: id }).catch(console.error)),
   );
-  for (const id of allIds) clearAgentActivity(id);
   // With the agents stopped, nothing in the worktree needs what the task
   // started (a docker compose stack, a dev server): the project may stop it.
   const suspendScript = store.tasks[taskId] ? suspendScriptFor(task) : undefined;
@@ -1465,6 +1486,8 @@ export async function collapseTask(taskId: string): Promise<void> {
     }),
   );
 
+  // A queued document prompt must see the task archived before its agent goes idle.
+  for (const id of allIds) clearAgentActivity(id);
   if (suspendScript) runWorktreeLifecycleScript('suspend', task, suspendScript);
   rescheduleTaskStatusPolling();
 }

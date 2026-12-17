@@ -9,37 +9,50 @@ import {
 import { AnnotationBubble } from './AnnotationBubble';
 import type { DocumentAnnotation } from './types';
 import { focusAnnotation, registerPinnedBubble, workspaceUi } from './workspace-ui';
-import { CommentAltIcon } from '../components/icons';
+import { commentNumber } from './comment-list';
 
 interface AnnotationMarkerProps {
   /** Portalled controls must follow their owning panel’s visibility. */
   floatingUiVisible?: boolean;
   annotations: DocumentAnnotation[];
-  onMakeTask: (annotation: DocumentAnnotation) => void;
 }
 
 /** Widest the popover gets; narrower windows leave a margin either side. */
 const POP_WIDTH = 440;
 const EDGE = 12;
 /** How long the popover stays once the pointer leaves it or the symbol. */
-const HOVER_HOLD_MS = 150;
+export const HOVER_HOLD_MS = 150;
 
 /**
  * Flush under the symbol, right-aligned with it, and kept inside the window;
  * above the symbol when the popover would not fit below and has more room up.
  */
-function placePopover(anchor: DOMRect, height?: number): BelowAnchor {
+export function placePopover(anchor: DOMRect, height?: number): BelowAnchor {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   return placeBelow(anchor, Math.min(POP_WIDTH, viewport.width - 64), viewport, EDGE, height);
 }
 
+/** Numbers the marker shows before it folds the rest into "+k". */
+const SHOWN_NUMBERS = 3;
+
+function numbersOf(annotations: readonly DocumentAnnotation[]): number[] {
+  return annotations.map((a) => commentNumber(a.id)).filter((n): n is number => n !== undefined);
+}
+
 function describe(annotations: readonly DocumentAnnotation[]): string {
-  const questions = annotations.filter((a) => a.kind === 'question').length;
-  const notes = annotations.length - questions;
-  const parts: string[] = [];
-  if (notes > 0) parts.push(`${notes} comment${notes === 1 ? '' : 's'}`);
-  if (questions > 0) parts.push(`${questions} question${questions === 1 ? '' : 's'}`);
-  return `${parts.join(' and ')} on this passage`;
+  const numbers = numbersOf(annotations);
+  if (numbers.length === 0) return 'Comment on this passage';
+  if (numbers.length === 1) return `Comment ${numbers[0]} on this passage`;
+  const last = numbers[numbers.length - 1];
+  return `Comments ${numbers.slice(0, -1).join(', ')} and ${last} on this passage`;
+}
+
+/** "3", "2 3", or "2 3 4 +1": compact, with the full list in the aria-label. */
+function numberText(annotations: readonly DocumentAnnotation[]): string {
+  const numbers = numbersOf(annotations);
+  const shown = numbers.slice(0, SHOWN_NUMBERS).join(' ');
+  const more = numbers.length - SHOWN_NUMBERS;
+  return more > 0 ? `${shown} +${more}` : shown;
 }
 
 /** A question the agent has not come back on yet. */
@@ -173,11 +186,15 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
       >
         {/* A question waiting on its agent spins in the margin, so the wait is
             visible without opening the bubble to read "Answering…". */}
-        <Show when={awaiting()} fallback={<CommentAltIcon />}>
+        <Show
+          when={awaiting()}
+          fallback={
+            <span class="docws-marker-numbers" aria-hidden="true">
+              {numberText(props.annotations)}
+            </span>
+          }
+        >
           <span class="inline-spinner" aria-hidden="true" />
-        </Show>
-        <Show when={props.annotations.length > 1}>
-          <span class="docws-marker-count">{props.annotations.length}</span>
         </Show>
       </button>
       <Portal>
@@ -202,9 +219,7 @@ export function AnnotationMarker(props: AnnotationMarkerProps) {
           onFocusOut={onFocusOut}
         >
           <For each={props.annotations}>
-            {(annotation) => (
-              <AnnotationBubble annotation={annotation} onMakeTask={props.onMakeTask} />
-            )}
+            {(annotation) => <AnnotationBubble annotation={annotation} />}
           </For>
         </div>
       </Portal>

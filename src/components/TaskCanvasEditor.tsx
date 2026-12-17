@@ -1,4 +1,6 @@
 import { createEffect, on, onCleanup, onMount } from 'solid-js';
+import type { Extension } from '@codemirror/state';
+import type { EditorView } from '@codemirror/view';
 import { createCanvasEditor } from '../lib/live-markdown';
 import type { CanvasEditor, CanvasSelection } from '../lib/live-markdown';
 import { minimalBlockWrite, normalizeLineEndings } from '../lib/canvas-blocks';
@@ -20,6 +22,10 @@ export interface CanvasEditorApi {
   reload: (source: string) => void;
   /** Cursor to the start of a 1-based line, scrolled into view. */
   goToLine: (line: number) => void;
+  /** The text as typed, saved or not. */
+  markdown: () => string;
+  /** The CodeMirror view, once the editor is mounted. */
+  view: () => EditorView | undefined;
 }
 
 export interface CanvasDraft {
@@ -41,6 +47,8 @@ export interface TaskCanvasEditorProps {
   onDraft?: (draft: CanvasDraft | null) => void;
   /** Asked as the editor closes: true writes the edits autosave had yet to write. */
   saveOnClose?: () => boolean;
+  /** Extra CodeMirror extensions, such as the document workspace's comment marks. */
+  extensions?: readonly Extension[];
 }
 
 /** The live Markdown surface of the canvas, guarded against stale disk writes. */
@@ -150,11 +158,18 @@ export function TaskCanvasEditor(props: TaskCanvasEditorProps) {
       ariaLabel: `Editor for ${props.documentPath}`,
       onChange,
       onSelection: (selection) => props.onSelect(selection),
+      extensions: props.extensions,
     });
     rebase(initial);
     setDirty(!editor.markSaved(initial));
     if (dirty) scheduleSave();
-    props.ref({ save, reload, goToLine: (line) => editor?.goToLine(line) });
+    props.ref({
+      save,
+      reload,
+      goToLine: (line) => editor?.goToLine(line),
+      markdown: () => editor?.markdown() ?? '',
+      view: () => editor?.view(),
+    });
     onCleanup(() => {
       clearTimeout(idle);
       const closing = editor;

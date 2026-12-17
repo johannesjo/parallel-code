@@ -1,4 +1,6 @@
 import { Show, createMemo, type JSX } from 'solid-js';
+// The voice line also shows in card tours, which do not load the on-page tour's styles.
+import './doc-tour.css';
 import { MicIcon, PauseIcon, PlayIcon } from '../../components/icons';
 import type { PushToTalk } from '../../voice/create-push-to-talk';
 import type { VoiceLine, VoicePlayer } from '../../voice/create-voice-player';

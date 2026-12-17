@@ -114,9 +114,36 @@ describe('change tours', () => {
   });
 
   it("adds the reader's rework request to every prompt", () => {
-    const [prompt] = buildChangeTourPrompts('Task', diff, 'Focus on error handling');
+    const [prompt] = buildChangeTourPrompts('Task', diff, {
+      instructions: 'Focus on error handling',
+    });
     expect(prompt).toContain('"Focus on error handling"');
     expect(buildChangeTourPrompts('Task', diff)[0]).not.toContain('The reader asked');
+  });
+
+  it('asks for a spoken script only for a narrated tour', () => {
+    const [narrated] = buildChangeTourPrompts('Task', diff, { narrated: true });
+    expect(narrated).toContain('"say"');
+    expect(narrated).toContain('always in English');
+    expect(buildChangeTourPrompts('Task', diff)[0]).not.toContain('"say"');
+  });
+
+  it('keeps a spoken script on stops, gist and verify and draws it onto the card', () => {
+    const spoken = { ...stop, say: 'This   now returns the new value.' };
+    const extra = { title: 'Whole change', explanation: 'Why.', say: 'In short, it works.' };
+    const parsed = parseChangeTour(
+      JSON.stringify({ gist: extra, stops: [spoken, stop], verify: { ...extra, say: 7 } }),
+      files,
+      true,
+    );
+    expect(parsed.map((entry) => entry.say)).toEqual([
+      'In short, it works.',
+      'This now returns the new value.',
+      undefined,
+      undefined,
+    ]);
+    expect(stopToCard(parsed[1], 0).say).toBe('This now returns the new value.');
+    expect(stopToCard(stop, 0)).not.toHaveProperty('say');
   });
 
   it('asks for useful, bounded questions on stops and whole-change cards', () => {

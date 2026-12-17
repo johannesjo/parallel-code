@@ -39,6 +39,7 @@ import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
 import {
   spawnAgent,
   writeToAgent,
+  writeDocumentPrompt,
   resizeAgent,
   pauseAgent,
   resumeAgent,
@@ -1047,6 +1048,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
     if (args.taskId !== undefined) {
       assertString(args.taskId, 'taskId');
       if (mcp.coordinator()?.isAutomationWriteInFlight(args.taskId)) return false;
+    }
+    if (args.documentPrompt === true) {
+      assertString(args.taskId, 'taskId');
+      return writeDocumentPrompt(
+        args.taskId,
+        args.agentId,
+        args.data,
+        () => mcp.coordinator()?.isAutomationWriteInFlight(args.taskId) ?? false,
+      );
     }
     return writeToAgent(args.agentId, args.data, args.stopOnQuestion === true);
   });

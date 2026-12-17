@@ -12,7 +12,6 @@ import { Dialog } from '../components/Dialog';
 import { EyeIcon, FolderIcon } from '../components/icons';
 import { openDocumentWorkspace } from './store';
 import { folderName, isAbsoluteFolder } from './add-project-plan';
-import { blockEditIn } from './block-edit-state';
 import { flushMarkdownEditor } from './markdown-editing';
 import type { DocumentProjectSetup } from './types';
 
@@ -67,13 +66,6 @@ export function QuickEditChip(props: QuickEditChipProps) {
     if (!canMove()) return;
     const quick = props.project;
     const target = folder().trim();
-    // The move copies the file as saved; an edit still open would stay behind
-    // in the quick edit, which goes away.
-    const doc = quick.documentPath;
-    if (doc && blockEditIn(quick.path, doc)?.draft !== undefined) {
-      setError('Save or cancel the block you are editing first.');
-      return;
-    }
     setBusy(true);
     setError('');
     let id: string;
@@ -116,8 +108,8 @@ export function QuickEditChip(props: QuickEditChipProps) {
         title={
           temporary()
             ? `Opened from a task to read: ${props.project.quickEditSource}. It is removed when you ` +
-              'leave, unless you comment, propose a change or save a version. Click to keep it ' +
-              'under Files.'
+              'leave, unless you comment, ask the agent, propose a change or save a version. Click to keep it ' +
+              'under Documents in the sidebar.'
             : `Quick edit of ${props.project.quickEditSource}. Click to move it to its own project.`
         }
         onClick={() => (temporary() ? void keep() : setOpen(true))}
@@ -126,10 +118,12 @@ export function QuickEditChip(props: QuickEditChipProps) {
         {/* Both labels share one cell, so keeping it does not resize the chip and move the header. */}
         <span class="docws-quick-edit-label">
           <span aria-hidden={!temporary()}>
-            Temporary <span class="docws-quick-edit-keep">· Keep</span>
+            <span class="docws-quick-edit-state">Temporary · </span>
+            <span class="docws-quick-edit-keep">Keep</span>
           </span>
           <span aria-hidden={temporary()}>
-            Quick edit <span class="docws-quick-edit-keep">· Move</span>
+            <span class="docws-quick-edit-state">Quick edit · </span>
+            <span class="docws-quick-edit-keep">Move</span>
           </span>
         </span>
       </button>
@@ -141,7 +135,7 @@ export function QuickEditChip(props: QuickEditChipProps) {
           Creates a document project in the folder below, with its own history, and copies{' '}
           {props.project.documentPath} into it. The folder is created if needed and must be outside
           any Git repository. The original at {props.project.quickEditSource} is left untouched and
-          stops receiving changes.
+          stops receiving changes. Only the file moves. Copy any comments or drafts you need first.
         </p>
         <div style={{ display: 'flex', gap: '8px', 'align-items': 'center' }}>
           <input

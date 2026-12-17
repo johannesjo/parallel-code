@@ -1,7 +1,7 @@
 /**
  * A whole HTML page as element blocks. The innermost block-level elements of
- * <body> (a paragraph, a heading, a list, a table; not the <main> or <div>
- * around them) are the unit of selection and change marking, the way
+ * <body> (a paragraph, a heading, a list item, a table; not the <main>, <div>
+ * or list around them) are the unit of selection and change marking, the way
  * markdown's top-level tokens are, and each carries its source line range so
  * scope, quotes and anchors work unchanged. The page's markup is kept whole,
  * with the blocks marked in place, so its own layout and stylesheet still
@@ -23,6 +23,7 @@ type Node = DefaultTreeAdapterMap['node'];
 type ParentNode = DefaultTreeAdapterMap['parentNode'];
 type Element = DefaultTreeAdapterMap['element'];
 type TextNode = DefaultTreeAdapterMap['textNode'];
+type ChildNode = DefaultTreeAdapterMap['childNode'];
 
 export interface HtmlDocumentRender {
   blocks: DocumentBlock[];
@@ -80,6 +81,8 @@ const BLOCK_TAGS = new Set([
   'ul',
   'video',
 ]);
+const LIST_TAGS = new Set(['ol', 'ul']);
+const ITEM_TAGS = new Set(['li']);
 
 function isElement(node: Node): node is Element {
   return 'tagName' in node;
@@ -170,25 +173,75 @@ function blockFor(
   return null;
 }
 
+/** The children that make an element structure to look through; none for an element that is always a block. */
+function innerBlockTags(tagName: string): ReadonlySet<string> | undefined {
+  // A list is looked through so each item can be marked on its own; an item is
+  // a block unless it nests a list, whose items must be markable too.
+  if (LIST_TAGS.has(tagName)) return ITEM_TAGS;
+  if (tagName === 'li') return LIST_TAGS;
+  return WRAPPER_TAGS.has(tagName) ? BLOCK_TAGS : undefined;
+}
+
 /** A wrapper is structure to look through; anything else is a block. */
 function isWrapper(node: Element): boolean {
-  return (
-    WRAPPER_TAGS.has(node.tagName) &&
-    node.childNodes.some((c) => isElement(c) && BLOCK_TAGS.has(c.tagName))
-  );
+  const inner = innerBlockTags(node.tagName);
+  return !!inner && node.childNodes.some((c) => isElement(c) && inner.has(c.tagName));
+}
+
+const holdsContent = (node: Node): boolean =>
+  isElement(node) || (isText(node) && node.value.trim() !== '');
+/** Whether a node sits in a parent (everything but the document itself). */
+const isChildNode = (node: Node): node is ChildNode => 'parentNode' in node;
+
+/**
+ * One block for a run of inline nodes: the node itself, or a span put around
+ * them all and given their source range. Whitespace and comments at either
+ * end stay outside; a run of nothing else is no block.
+ */
+function inlineRun(nodes: ChildNode[]): Node | null {
+  const kept = nodes.slice(nodes.findIndex(holdsContent), nodes.findLastIndex(holdsContent) + 1);
+  const [first] = kept;
+  const last = kept[kept.length - 1];
+  if (!first?.parentNode || kept.length === 1) return first ?? null;
+  const span = defaultTreeAdapter.createElement('span', htmlSpec.NS.HTML, []);
+  defaultTreeAdapter.insertBefore(first.parentNode, span, first);
+  for (const node of kept) {
+    defaultTreeAdapter.detachNode(node);
+    defaultTreeAdapter.appendChild(span, node);
+  }
+  const from = first.sourceCodeLocation;
+  const to = last.sourceCodeLocation;
+  if (from && to) {
+    const { startLine, startCol, startOffset } = from;
+    const { endLine, endCol, endOffset } = to;
+    span.sourceCodeLocation = { startLine, startCol, startOffset, endLine, endCol, endOffset };
+  }
+  return span;
 }
 
 /**
  * The innermost block-level nodes under `parent`, in document order. Page
  * machinery met on the way is detached so it never reaches the rendered
- * markup; its styles were collected before.
+ * markup; its styles were collected before. The text of an item around its
+ * nested list is one block, however many tags it is written with.
  */
 function collectLeaves(parent: Node, out: Node[]): void {
+  const run: ChildNode[] | null = isElement(parent) && parent.tagName === 'li' ? [] : null;
+  const flush = () => {
+    const leaf = run?.length ? inlineRun(run.splice(0)) : null;
+    if (leaf) out.push(leaf);
+  };
   for (const child of [...childNodes(parent)]) {
+    const isBlock = isElement(child) && BLOCK_TAGS.has(child.tagName);
     if (isElement(child) && SKIPPED_TAGS.has(child.tagName)) defaultTreeAdapter.detachNode(child);
-    else if (isElement(child) && isWrapper(child)) collectLeaves(child, out);
-    else out.push(child);
+    else if (run && !isBlock && isChildNode(child)) run.push(child);
+    else {
+      flush();
+      if (isElement(child) && isWrapper(child)) collectLeaves(child, out);
+      else out.push(child);
+    }
   }
+  flush();
 }
 
 /** Marks a block in the tree so the rendered page carries its index. */
@@ -590,8 +643,7 @@ function splitGlobalAtRules(sheet: string): { hoisted: string; rest: string } {
  * The app's own elements inside a page (markers, bubbles, § buttons, the block
  * toolbar) stay out of its CSS.
  */
-export const PAGE_SCOPE_LIMIT =
-  '.docws-marker-anchor, .docws-section-btn, .docws-passage-btn, .docws-block-actions';
+export const PAGE_SCOPE_LIMIT = '.docws-marker-anchor, .docws-block-actions';
 /**
  * The app resets every element's margin, padding, box model and scrollbars; a
  * page starts from the browser's defaults instead. The scope root stands in

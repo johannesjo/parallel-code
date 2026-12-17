@@ -86,9 +86,10 @@ it("keeps a code project's full menu on right-click", () => {
 
 it("spins on a document's row while its agent works, held over a short pause", () => {
   vi.useFakeTimers();
-  setStore('tasks', 'doc-agent-notes', {
-    id: 'doc-agent-notes',
-    name: 'Document agent',
+  setStore('projects', (p) => p.id === 'notes', 'documentTaskId', 'work-notes');
+  setStore('tasks', 'work-notes', {
+    id: 'work-notes',
+    name: 'Plan work',
     projectId: 'notes',
     branchName: '',
     worktreePath: '/notes',
@@ -100,7 +101,7 @@ it("spins on a document's row while its agent works, held over a short pause", (
   });
   setStore('agents', 'agent-doc', {
     id: 'agent-doc',
-    taskId: 'doc-agent-notes',
+    taskId: 'work-notes',
     status: 'running',
   });
   expect(row('notes')?.querySelector('.status-glyph-spinner')).toBeNull();
@@ -114,9 +115,10 @@ it("spins on a document's row while its agent works, held over a short pause", (
 });
 
 it("stops a document's held spinner when the board forgets its holds", () => {
-  setStore('tasks', 'doc-agent-notes', {
-    id: 'doc-agent-notes',
-    name: 'Document agent',
+  setStore('projects', (p) => p.id === 'notes', 'documentTaskId', 'work-notes');
+  setStore('tasks', 'work-notes', {
+    id: 'work-notes',
+    name: 'Plan work',
     projectId: 'notes',
     branchName: '',
     worktreePath: '/notes',
@@ -128,7 +130,7 @@ it("stops a document's held spinner when the board forgets its holds", () => {
   });
   setStore('agents', 'agent-doc', {
     id: 'agent-doc',
-    taskId: 'doc-agent-notes',
+    taskId: 'work-notes',
     status: 'running',
   });
   markAgentBusy('agent-doc');

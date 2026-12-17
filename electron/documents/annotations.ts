@@ -272,13 +272,23 @@ export function saveAnnotation(projectRoot: string, input: unknown): Promise<Doc
   });
 }
 
-export function deleteAnnotation(projectRoot: string, idRaw: unknown): Promise<void> {
+export function deleteAnnotation(
+  projectRoot: string,
+  idRaw: unknown,
+  sent?: { updatedAt: string; text: string },
+): Promise<boolean> {
   const id = validateAnnotationId(idRaw);
-  cancelAsk(id);
   return withFileLock(projectRoot, () => {
     const stored = loadAnnotations(projectRoot);
+    // Delivery can lag behind a subsequent save. Compare under the same lock as
+    // the delete, including the text in case two writes shared a timestamp.
+    const current = stored.annotations.find((a) => a.id === id);
+    if (sent && current && (current.updatedAt !== sent.updatedAt || current.text !== sent.text))
+      return false;
+    cancelAsk(id);
     stored.annotations = stored.annotations.filter((a) => a.id !== id);
     writeAnnotations(projectRoot, stored);
+    return true;
   });
 }
 

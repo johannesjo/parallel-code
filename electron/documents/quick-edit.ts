@@ -45,7 +45,8 @@ const syncs = new Map<string, Sync>();
 /** What a running sync has to tell the user, such as where a clash was kept. */
 export interface QuickEditWarning {
   sourcePath: string;
-  message: string;
+  message: string | null;
+  synced: boolean;
 }
 
 let tellUser: (warning: QuickEditWarning) => void = () => {};
@@ -129,24 +130,30 @@ function reconcile(root: string, files: SyncFiles, atOpen: boolean): string | nu
   return warning;
 }
 
+/** Tells the user once per failing spell; the poll stays quiet until a sync works again. */
+function reportSyncFailure(sync: Sync, err: unknown): void {
+  if (sync.failing) return;
+  sync.failing = true;
+  const message = `Quick edit sync failed: ${errMessage(err)}`;
+  warn('documents', message, { source: sync.source });
+  tellUser({ sourcePath: sync.source, message, synced: false });
+}
+
 /** False when the sync failed, so the copy may hold edits the original lacks. */
 function reconcileSafely(root: string, sync: Sync): boolean {
   let message: string | null;
-  let synced = true;
+  const wasFailing = sync.failing;
   try {
     message = reconcile(root, sync, false);
     sync.failing = false;
   } catch (err) {
-    synced = false;
-    if (sync.failing) return synced;
-    sync.failing = true;
-    message = `Quick edit sync failed: ${errMessage(err)}`;
+    reportSyncFailure(sync, err);
+    return false;
   }
-  if (message !== null) {
-    warn('documents', message, { source: sync.source });
-    tellUser({ sourcePath: sync.source, message });
-  }
-  return synced;
+  if (message !== null) warn('documents', message, { source: sync.source });
+  // A single recovery event clears the disconnected banner, even without a new warning.
+  if (message !== null || wasFailing) tellUser({ sourcePath: sync.source, message, synced: true });
+  return true;
 }
 
 function startSync(root: string, files: SyncFiles): void {
@@ -158,6 +165,20 @@ function startSync(root: string, files: SyncFiles): void {
   // Syncing never keeps the app (or a test run) alive on its own.
   timer.unref();
   syncs.set(root, { ...files, timer, failing: false });
+}
+
+/** Before handing an agent the original path, finish any pending copy and
+ * refuse a missing or disconnected file. Never start a sync from renderer input. */
+export function syncQuickEditForAgent(root: string, sourcePath: string): string | null {
+  const sync = syncs.get(root);
+  if (!sync || sync.source !== sourcePath || !fs.existsSync(sync.copy))
+    throw new Error('Reopen the original file to reconnect this quick edit.');
+  try {
+    return reconcile(root, sync, false);
+  } catch (error) {
+    reportSyncFailure(sync, error);
+    throw error;
+  }
 }
 
 /**

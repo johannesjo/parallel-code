@@ -1,6 +1,6 @@
 import { render } from 'solid-js/web';
 import { afterEach, expect, it, vi } from 'vitest';
-import { HistoryView } from './HistoryView';
+import { VersionDetail } from './VersionDetail';
 import { IPC } from '../../electron/ipc/channels';
 import { confirm } from '../lib/dialog';
 import { revertDocumentCommit } from './store';
@@ -68,7 +68,10 @@ function mount(commitFiles: () => Promise<string[]> = async () => ['brief.md', '
   });
   const host = document.createElement('div');
   document.body.append(host);
-  dispose = render(() => <HistoryView />, host);
+  dispose = render(
+    () => <VersionDetail entry={ENTRY} documentPath="brief.md" onReverted={() => {}} />,
+    host,
+  );
   return host;
 }
 

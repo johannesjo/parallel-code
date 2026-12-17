@@ -1,6 +1,6 @@
-import { For, Show, createEffect, createSignal, on } from 'solid-js';
+import { For, Show, createEffect, createSignal, on, useContext } from 'solid-js';
 import type { ChatCommand, SideExchange } from '../../../electron/shared/agent-chat-types';
-import { renderChatMarkdown } from './chat-markdown';
+import { ChatFilesContext, renderChatMarkdown } from './chat-markdown';
 
 /** Asks the agent a question beside the conversation, with the earlier answers. */
 export type AskSideQuestion = (question: string, history: SideExchange[]) => Promise<string>;
@@ -61,6 +61,7 @@ export function createSideQuestions(agent: () => AskSideQuestion | undefined) {
 type SideQuestions = ReturnType<typeof createSideQuestions>;
 
 function Answer(props: { exchange: Exchange }) {
+  const files = useContext(ChatFilesContext);
   return (
     <Show
       when={props.exchange.response !== undefined}
@@ -72,8 +73,11 @@ function Answer(props: { exchange: Exchange }) {
         </Show>
       }
     >
-      {/* eslint-disable-next-line solid/no-innerhtml -- sanitized by renderChatMarkdown */}
-      <div class="chat-markdown" innerHTML={renderChatMarkdown(props.exchange.response ?? '')} />
+      <div
+        class="chat-markdown"
+        // eslint-disable-next-line solid/no-innerhtml -- sanitized by renderChatMarkdown
+        innerHTML={renderChatMarkdown(props.exchange.response ?? '', files)}
+      />
     </Show>
   );
 }

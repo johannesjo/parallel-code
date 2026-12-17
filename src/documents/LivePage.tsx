@@ -1,5 +1,6 @@
 import { Show, createEffect, createSignal, on, onCleanup, untrack } from 'solid-js';
 import { SandboxedPage } from '../components/SandboxedPage';
+import type { PageSelection } from '../components/page-selection';
 import '../components/html-page-viewer.css';
 
 /**
@@ -23,8 +24,12 @@ interface LivePageProps {
   /** The document's current text: a change reloads the page. */
   content: string;
   quickEdit: boolean;
-  /** Hidden while the document is edited; unloaded meanwhile, so its scripts pause. */
+  /** Hidden while a tour or review shows the text layer; unloaded meanwhile, so its scripts pause. */
   hidden: boolean;
+  /** Text was selected in the page, or the selection is gone (null). */
+  onSelection?: (selection: PageSelection | null) => void;
+  /** The pointer rests on a block of the page, or left the blocks (null). */
+  onHover?: (hover: PageSelection | null) => void;
 }
 
 /**
@@ -48,7 +53,21 @@ export function LivePage(props: LivePageProps) {
   return (
     <div class="docws-live-page" classList={{ 'is-hidden': props.hidden }}>
       <Show when={!props.hidden && shown()} keyed>
-        {(_content) => <SandboxedPage filePath={props.filePath} />}
+        {(_content) => {
+          // A reload or hiding takes the page's selection and hovered block with it;
+          // their toolbar must not stay.
+          onCleanup(() => {
+            props.onSelection?.(null);
+            props.onHover?.(null);
+          });
+          return (
+            <SandboxedPage
+              filePath={props.filePath}
+              onSelection={(s) => props.onSelection?.(s)}
+              onHover={(h) => props.onHover?.(h)}
+            />
+          );
+        }}
       </Show>
     </div>
   );

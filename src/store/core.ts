@@ -144,7 +144,7 @@ export const [store, setStore] = createStore<AppStore>({
   mcpOrchestrationEnabled: true,
   allowCrossProjectReads: false,
   documentWorkspacesEnabled: false,
-  voiceToursEnabled: false,
+  voiceToursEnabled: true,
   voiceSpeed: 1,
   documentFullWidth: false,
   activeDocumentProjectId: null,

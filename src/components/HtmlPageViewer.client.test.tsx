@@ -1,9 +1,9 @@
 import { render } from 'solid-js/web';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), editPageAsDocument: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), editAsDocument: vi.fn() }));
 vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke }));
-vi.mock('../documents/store', () => ({ editPageAsDocument: mocks.editPageAsDocument }));
+vi.mock('../documents/store', () => ({ editAsDocument: mocks.editAsDocument }));
 
 import { IPC } from '../../electron/ipc/channels';
 import { setStore } from '../store/core';
@@ -106,7 +106,7 @@ it('keeps Open in browser at hand', async () => {
   expect(mocks.invoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/work/app/recap.html' });
 });
 
-it('opens the page as a document to edit, with document workspaces on', async () => {
+it('opens the page as a document, with document workspaces on', async () => {
   viewHtmlPage('/work/app/recap.html');
   await shownFrame();
   const edit = () =>
@@ -114,7 +114,7 @@ it('opens the page as a document to edit, with document workspaces on', async ()
   expect(edit()).toBeUndefined();
   setStore({ documentWorkspacesEnabled: true });
   edit()?.click();
-  expect(mocks.editPageAsDocument).toHaveBeenCalledWith('/work/app/recap.html');
+  expect(mocks.editAsDocument).toHaveBeenCalledWith('/work/app/recap.html', undefined);
   expect(viewedHtmlPage()).toBeNull();
   setStore({ documentWorkspacesEnabled: false });
 });

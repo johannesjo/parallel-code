@@ -131,9 +131,29 @@ async function mount(beside?: () => JSX.Element) {
   );
 }
 
+/** Rewrite lives in the header's More menu; opens it when closed. */
+const MENU_ITEM: Record<string, RegExp> = {
+  Rewrite: /^Compare agents' proposals/,
+};
+const openMenu = () => {
+  const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="More"]');
+  if (trigger?.getAttribute('aria-expanded') === 'false') trigger.click();
+};
 const toolbarButton = (label: string) => {
-  const found = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === label);
-  if (!found) throw new Error(`No ${label} button in the toolbar`);
+  // The tour has its own button in the header, outside the menu.
+  if (label === 'Tour') {
+    const tour = host.querySelector<HTMLButtonElement>(
+      '.docws-header-actions button[aria-label="Take a tour"], .docws-header-actions button[aria-label="End the tour"]',
+    );
+    if (!tour) throw new Error('No Tour button in the header');
+    return tour;
+  }
+  openMenu();
+  const pattern = MENU_ITEM[label];
+  const found = [...host.querySelectorAll('button')].find((b) =>
+    pattern ? pattern.test(b.textContent?.trim() ?? '') : b.textContent?.trim() === label,
+  );
+  if (!found) throw new Error(`No ${label} button in the menu`);
   return found;
 };
 const balloon = () => document.querySelector<HTMLElement>('.doc-tour-balloon');
@@ -155,6 +175,20 @@ async function startTour() {
   run.onmessage?.({ type: 'done', exitCode: 0 });
   await vi.waitFor(() => tourButton('Next'));
 }
+
+it('offers the tour in the header without opening the More menu', async () => {
+  await mount();
+
+  const more = host.querySelector<HTMLButtonElement>('button[aria-label="More"]');
+  expect(more?.getAttribute('aria-expanded')).toBe('false');
+  await vi.waitFor(() => expect(toolbarButton('Tour').disabled).toBe(false));
+  expect(toolbarButton('Tour').textContent?.trim()).toBe('Tour');
+
+  openMenu();
+  const items = [...document.querySelectorAll('button')].map((b) => b.textContent?.trim());
+  expect(items).not.toContain('Take a tour');
+  expect(document.body.textContent).toContain('Tour settings');
+});
 
 it('offers no tour of a document too short to need one', async () => {
   await mount();
@@ -211,28 +245,27 @@ it('waits behind a dialog the app opens during the tour, and is back on its stop
   expect(balloon()?.querySelector('.doc-tour-title')?.textContent).toBe('Operations, not files');
 });
 
-it('leaves the route at the edge of the document after a tour, to start the next at a stop', async () => {
+it('shows the read view while a tour runs and gives the editor back after it', async () => {
   await mount();
+  await vi.waitFor(() => expect(host.querySelector('.docws-editor-pane.is-hidden')).toBeNull());
   await startTour();
+  expect(host.querySelector('.docws-editor-pane.is-hidden')).not.toBeNull();
+  expect(host.querySelector('.docws-scroll.is-hidden')).toBeNull();
+
   toolbarButton('Tour').click();
+
   expect(balloon()).toBeNull();
-
-  tourButton('Start the tour at stop 3: Replay keeps devices equal').click();
-
-  expect(toolbarButton('Tour').getAttribute('aria-pressed')).toBe('true');
-  expect(balloon()?.querySelector('.doc-tour-title')?.textContent).toBe(
-    'Replay keeps devices equal',
-  );
+  await vi.waitFor(() => expect(host.querySelector('.docws-scroll.is-hidden')).not.toBeNull());
+  expect(host.querySelector('.docws-editor-pane.is-hidden')).toBeNull();
 });
 
 const codeCheck = () => {
-  const options = host.querySelector<HTMLButtonElement>('[aria-label="Tour options"]');
-  if (options?.getAttribute('aria-expanded') === 'false') options.click();
+  openMenu();
   const label = [...host.querySelectorAll('label')].find((el) =>
     el.textContent?.includes('Check against the code'),
   );
   const input = label?.querySelector('input');
-  if (!label || !input) throw new Error('No code check switch in the toolbar');
+  if (!label || !input) throw new Error('No code check switch in the menu');
   return { label, input };
 };
 const tourRequests = () =>

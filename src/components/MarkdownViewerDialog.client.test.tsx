@@ -28,7 +28,10 @@ it('opens a Markdown or HTML file in the document viewer when document workspace
   setStore({ documentWorkspacesEnabled: true });
   show('/work/app/docs/notes.md');
   show('/work/app/page.html');
-  expect(editAsDocument.mock.calls).toEqual([['/work/app/docs/notes.md'], ['/work/app/page.html']]);
+  expect(editAsDocument.mock.calls).toEqual([
+    ['/work/app/docs/notes.md', undefined],
+    ['/work/app/page.html', undefined],
+  ]);
   expect(invoke).not.toHaveBeenCalled();
 });
 

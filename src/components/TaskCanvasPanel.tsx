@@ -237,7 +237,7 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
 
   /** The task's worktree is a code checkout, so the document opens as a quick edit. */
   function editAsDocument(path: string): void {
-    openAsDocument(joinFolderPath(props.task.worktreePath, path));
+    openAsDocument(joinFolderPath(props.task.worktreePath, path), props.task.id);
   }
 
   function openFullscreenEditor(path: string): void {

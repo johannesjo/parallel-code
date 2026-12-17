@@ -3441,6 +3441,29 @@ it.each([
   },
 );
 
+describe('voice tours setting persistence', () => {
+  const stateJson = (voiceToursEnabled?: unknown) =>
+    JSON.stringify({ projects: [], taskOrder: [], tasks: {}, voiceToursEnabled });
+
+  it.each([
+    [undefined, true],
+    [true, true],
+    [false, false],
+    ['invalid', true],
+  ])('restores voice tours saved as %s as %s', async (saved, expected) => {
+    mockInvoke.mockResolvedValueOnce(stateJson(saved));
+    await loadState();
+    expect(store.voiceToursEnabled).toBe(expected);
+  });
+
+  it('keeps voice tours off after a restart once turned off', async () => {
+    setStore('voiceToursEnabled', false);
+    await saveState();
+    const saved = mockInvoke.mock.calls.find(([channel]) => channel === IPC.SaveAppState);
+    expect(JSON.parse(saved?.[1].json).voiceToursEnabled).toBe(false);
+  });
+});
+
 describe('MCP orchestration policy persistence', () => {
   beforeEach(() => setStore('tasks', reconcile({})));
 

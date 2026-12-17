@@ -3,6 +3,7 @@ import { createCanvasTask, validateCanvasTaskSource } from '../store/canvas-task
 import type { AppStore, KanbanNewTaskSource, SpNewTaskSource } from '../store/types';
 import { linkNewTaskToSp } from '../store/superProductivityOpen';
 import { linkNewTaskToKanbanCard } from '../store/kanban';
+import { adoptTaskForDocument, trackDocumentTaskStart } from '../documents/document-task';
 import { removeTaskIdea } from '../store/ideas';
 import { holdTaskSuggestion } from '../store/task-suggestions';
 import { markSuggestionStarted, proposalCreatorFor } from '../store/task-proposals';
@@ -150,6 +151,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   const [spSource, setSpSource] = createSignal<SpNewTaskSource | null>(null);
   const [kanbanSource, setKanbanSource] = createSignal<KanbanNewTaskSource | null>(null);
   const [ideaId, setIdeaId] = createSignal<string | null>(null);
+  const [documentProjectId, setDocumentProjectId] = createSignal<string | null>(null);
   const [suggestionSource, setSuggestionSource] =
     createSignal<NonNullable<AppStore['newTaskPrefillPrompt']>['taskSuggestion']>();
   const [prompt, setPrompt] = createSignal('');
@@ -471,6 +473,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
             setSpSource(prefill?.superProductivity ?? null);
             setKanbanSource(prefill?.kanban ?? null);
             setIdeaId(prefill?.ideaId ?? null);
+            setDocumentProjectId(prefill?.documentProjectId ?? null);
             setSuggestionSource(prefill?.taskSuggestion);
             if (prefill) {
               setPrompt(prefill.prompt);
@@ -478,7 +481,9 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
               setDroppedNameUrl(prefill.droppedNameUrl);
               // Holds any prefill: a retried draft also brings its branch and isolation.
               setCanvasPrefill(prefill);
-              if (prefill.projectId) setSelectedProjectId(prefill.projectId);
+              // A document outside all code projects needs an explicit choice.
+              if (prefill.projectId || prefill.documentProjectId)
+                setSelectedProjectId(prefill.projectId);
               if (prefill.dockerMode) setDockerMode(true);
               if (prefill.skipPermissions !== undefined)
                 setSkipPermissions(prefill.skipPermissions);
@@ -973,7 +978,8 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
   // never unexplained. Empty when the form can be submitted.
   const submitBlockedReason = () => {
     // No name/prompt requirement — an empty task defaults to "Task N".
-    if (!selectedProjectId()) return 'Select a project';
+    if (!selectedProjectId())
+      return codeProjects().length ? 'Select a project' : 'Add a code project';
     // Block submit while branches load — and require a resolved base branch
     // for git projects — so a task can't be created with a stale or empty
     // base branch (e.g. after a failed branch fetch).
@@ -1128,18 +1134,21 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
       const source = spSource();
       const card = kanbanSource();
       const idea = ideaId();
+      const documentProject = documentProjectId();
       const suggestion = suggestionSource();
       // The panel closes before creation finishes so the next draft can start;
       // the agent must not withdraw the suggestion while its task is built.
       const releaseSuggestion = suggestion ? holdTaskSuggestion(suggestion.suggestionId) : null;
-      void createTaskInBackground({
+      const creation = createTaskInBackground({
         name: n,
-        create: (quick) =>
-          pendingDropName
-            ? pendingDropName.then((title) =>
-                create({ ...options, name: title ?? n, activate: quick }),
-              )
-            : create({ ...options, activate: quick }),
+        // Started from a document: the user stays on it and the new task's
+        // terminal opens beside it, rather than the task taking over the view.
+        create: (quick) => {
+          const activate = documentProject ? false : quick;
+          return pendingDropName
+            ? pendingDropName.then((title) => create({ ...options, name: title ?? n, activate }))
+            : create({ ...options, activate });
+        },
         onCreated: (taskId) => {
           // Drop flow: prefill prompt without auto-sending.
           if (isFromDrop && p) {
@@ -1148,6 +1157,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
           if (source) linkNewTaskToSp(taskId, source, projectId);
           if (card) void linkNewTaskToKanbanCard(taskId, card, projectId);
           if (idea) removeTaskIdea(idea);
+          if (documentProject) adoptTaskForDocument(documentProject, taskId);
           if (suggestion) markSuggestionStarted(suggestion.taskId, suggestion.suggestionId, taskId);
           if (!manualName && p) void nameTaskWithModel(taskId, p);
           // A prefill decided the link itself (null = deliberately none).
@@ -1175,6 +1185,7 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
           dropUrl: store.newTaskDropUrl,
         },
       }).finally(() => releaseSuggestion?.());
+      if (documentProject) trackDocumentTaskStart(documentProject, creation);
       // Loading lasts until the deferred close lands, so a second Enter can't
       // create the task twice.
       closing = true;
@@ -1500,11 +1511,19 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
               when={!canvasPrefill()?.canvasSource}
               fallback={<span>{getProject(selectedProjectId() ?? '')?.name}</span>}
             >
-              <ProjectSelect
-                id={projectSelectId}
-                value={selectedProjectId()}
-                onChange={setSelectedProjectId}
-              />
+              <Show
+                when={codeProjects().length}
+                fallback={
+                  <span>In the sidebar, choose Add project and open a folder as Code.</span>
+                }
+              >
+                <ProjectSelect
+                  id={projectSelectId}
+                  value={selectedProjectId()}
+                  placeholder="Select a project"
+                  onChange={setSelectedProjectId}
+                />
+              </Show>
             </Show>
           </div>
 

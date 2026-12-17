@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -232,6 +233,22 @@ def test(folder):
     if shell == 0:
         os.environ['PS1'] = 'TASK-SHELL> '
         os.execl('/bin/bash', 'bash', '--noprofile', '--norc', '-i')
+    # Keep reading the shell's output. A macOS PTY queues only about 1 KB, and
+    # bash blocks writing its prompt, echo or job notices once it is full.
+    transcript = bytearray()
+
+    def drain():
+        while True:
+            try:
+                chunk = os.read(terminal, 4096)
+            except OSError:
+                return
+            if not chunk:
+                return
+            transcript.extend(chunk)
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
     first = folder / 'pty.cpu'
     second = folder / 'other.cpu'
     other = subprocess.Popen([program, 'churn', second])
@@ -294,6 +311,9 @@ def test(folder):
         os.write(terminal, b'fg\n')
         until(lambda: int(ps_field(shell, 'tpgid')) == foreground)
         print(f'{baseline:.2f} CPU cores unrestricted, {limited:.2f} at target {target:.2f}')
+    except BaseException:
+        print('Shell transcript:\n' + transcript.decode(errors='replace'), file=sys.stderr)
+        raise
     finally:
         helper.stdin.close()
         helper.wait(timeout=3)
@@ -307,8 +327,9 @@ def test(folder):
             except ProcessLookupError:
                 pass
         os.kill(shell, signal.SIGKILL)
-        os.close(terminal)
         os.waitpid(shell, 0)
+        reader.join(timeout=3)
+        os.close(terminal)
 
 
 def test_orphan(folder):

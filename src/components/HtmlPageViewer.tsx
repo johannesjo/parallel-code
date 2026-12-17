@@ -1,8 +1,8 @@
 import { Show, createSignal } from 'solid-js';
-import { editPageAsDocument } from '../documents/store';
+import { editAsDocument } from '../documents/store';
 import { isEditableDocumentPath } from '../lib/document-path';
 import { store } from '../store/store';
-import { closeHtmlPage, viewedHtmlPage } from '../store/html-page';
+import { closeHtmlPage, viewedHtmlPage, viewedHtmlPageTaskId } from '../store/html-page';
 import { Dialog } from './Dialog';
 import { openWithDefaultApp } from './file-link-menu';
 import { IconButton } from './IconButton';
@@ -57,7 +57,7 @@ function HtmlPageBody(props: { filePath: string; onClose: () => void }) {
             title="Edit the page as a document"
             onClick={() => {
               props.onClose();
-              editPageAsDocument(props.filePath);
+              editAsDocument(props.filePath, viewedHtmlPageTaskId());
             }}
           >
             <PencilIcon size={14} />

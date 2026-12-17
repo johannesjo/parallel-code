@@ -23,7 +23,7 @@ export interface MarkdownViewer {
 }
 
 /** Owns the dialog's state, so any terminal of the task can open a file in it. */
-export function createMarkdownViewer(): MarkdownViewer {
+export function createMarkdownViewer(taskId?: () => string | undefined): MarkdownViewer {
   const [content, setContent] = createSignal('');
   const [filePath, setFilePath] = createSignal('');
   const [open, setOpen] = createSignal(false);
@@ -38,7 +38,7 @@ export function createMarkdownViewer(): MarkdownViewer {
     // With document workspaces on, the document viewer is where these files open;
     // nothing is kept of it unless work is made there.
     if (store.documentWorkspacesEnabled && isEditableDocumentPath(path)) {
-      editAsDocument(path);
+      editAsDocument(path, taskId?.());
       return;
     }
     invoke<string>(IPC.ReadFileText, { filePath: path })

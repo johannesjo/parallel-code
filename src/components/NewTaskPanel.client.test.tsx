@@ -9,6 +9,7 @@ import { clearNotification } from '../store/notification';
 import { openBeside } from './board/TaskStatus';
 import { NewTaskPanel } from './NewTaskPanel';
 import { effortInArgs, modelInArgs } from '../lib/agent-args';
+import { isDocumentTaskStarting } from '../documents/document-task';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
 
@@ -78,6 +79,45 @@ function typePrompt(text: string): void {
   prompt.value = text;
   prompt.dispatchEvent(new Event('input', { bubbles: true }));
 }
+
+it('requires a project choice for a document outside all code projects', async () => {
+  dispose();
+  host.replaceChildren();
+  setStore('newTaskPrefillPrompt', { prompt: '', projectId: null, documentProjectId: 'docs' });
+  dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+  const project = host.querySelector<HTMLSelectElement>('[data-nav-field="project"] select');
+  const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+  expect(project?.value).toBe('');
+  expect(submit?.disabled).toBe(true);
+  expect(host.querySelector('[data-submit-reason]')?.textContent).toBe('Select a project');
+  if (!project) throw new Error('Missing project selector');
+  project.value = 'project';
+  project.dispatchEvent(new Event('change', { bubbles: true }));
+  await vi.waitFor(() => expect(submit?.disabled).toBe(false));
+});
+
+it('explains how to add a code project when only documents are open', () => {
+  dispose();
+  host.replaceChildren();
+  setStore({
+    projects: [
+      {
+        id: 'docs',
+        name: 'Docs',
+        path: '/docs',
+        color: '',
+        kind: 'document',
+        documentPath: 'notes.md',
+      },
+    ],
+    newTaskPrefillPrompt: { prompt: '', projectId: null, documentProjectId: 'docs' },
+  });
+  dispose = render(() => <NewTaskPanel open onClose={vi.fn()} />, host);
+  expect(host.querySelector('[data-nav-field="project"]')?.textContent).toMatch(
+    /Add project.*Code/,
+  );
+  expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
+});
 
 function taskNameInput(): HTMLInputElement {
   if (!host.querySelector('[data-nav-field="task-name"]')) {
@@ -465,6 +505,61 @@ it('creates a linked task from the editable canvas assignment with the source br
   ]);
   expect(store.showNewTaskPanel).toBe(false);
   expect(store.newTaskPrefillPrompt).toBeNull();
+});
+
+async function createFromDocumentDraft(
+  created: Promise<unknown> = Promise.resolve({
+    id: 'child',
+    branch_name: 'task/child',
+    worktree_path: '/project/child',
+  }),
+): Promise<void> {
+  dispose();
+  host.replaceChildren();
+  setStore('projects', (list) => [
+    ...list,
+    { id: 'doc', name: 'Notes', path: '/project/docs', color: '', kind: 'document' },
+  ]);
+  setStore('newTaskPrefillPrompt', {
+    prompt: 'Review the notes',
+    projectId: 'project',
+    documentProjectId: 'doc',
+  });
+  const originalInvoke = vi.mocked(invoke).getMockImplementation();
+  vi.mocked(invoke).mockImplementation((channel, args) =>
+    channel === IPC.CreateTask ? created : Promise.resolve(originalInvoke?.(channel, args)),
+  );
+  dispose = render(() => <NewTaskPanel open={true} onClose={vi.fn()} />, host);
+  const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+  await vi.waitFor(() => expect(submit?.disabled).toBe(false));
+  host
+    .querySelector('form')
+    ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(store.tasks.child).toBeDefined());
+}
+
+it('makes a task started from a document the document task', async () => {
+  await createFromDocumentDraft();
+  expect(store.projects.find((p) => p.id === 'doc')?.documentTaskId).toBe('child');
+});
+
+it('shows the document as setting up a task until its task is created', async () => {
+  let created = (_: unknown) => {};
+  const pending = new Promise((resolve) => {
+    created = resolve;
+  });
+  const creating = createFromDocumentDraft(pending);
+  await vi.waitFor(() => expect(isDocumentTaskStarting('doc')).toBe(true));
+
+  created({ id: 'child', branch_name: 'task/child', worktree_path: '/project/child' });
+  await creating;
+  await vi.waitFor(() => expect(isDocumentTaskStarting('doc')).toBe(false));
+});
+
+it('leaves the document in view when its task is created', async () => {
+  setStore('activeTaskId', 'document-view');
+  await createFromDocumentDraft();
+  expect(store.activeTaskId).toBe('document-view');
 });
 
 function openAdvanced(): void {

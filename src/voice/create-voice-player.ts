@@ -19,8 +19,8 @@ export interface VoiceEngine {
 
 /** The tour as the player sees it; the on-page tour keeps its own state around the controller. */
 export interface VoicePlayerOptions {
-  /** The card on screen. */
-  shown: () => TourNode | undefined;
+  /** The card on screen, with an id that stays the same while it is. */
+  shown: () => Pick<TourNode, 'id' | 'card'> | undefined;
   /** False while a passage is picked, the notes are open or a question is on its way. */
   isOnStop: () => boolean;
   /** Moves to the next stop; false at the last one. */
@@ -100,7 +100,11 @@ export function createVoicePlayer(options: VoicePlayerOptions) {
     return speech;
   }
 
-  async function narrate(token: number, node: TourNode, from: number): Promise<void> {
+  async function narrate(
+    token: number,
+    node: Pick<TourNode, 'id' | 'card'>,
+    from: number,
+  ): Promise<void> {
     const sentences = sentencesOf(narrationOf(node.card));
     let next = voiced(sentences[from]);
     for (let i = from; next; i++) {
