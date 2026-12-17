@@ -14,6 +14,7 @@ import { errMessage, warn as logWarn } from './log';
 import { startUnderstandingRequest, type UnderstandingRequestKind } from './understanding-request';
 import {
   GO_DEEPER_QUESTION,
+  buildAreaTourPrompt,
   buildDocumentTourPrompt,
   buildFileTourPrompt,
   buildFollowUpPrompt,
@@ -126,11 +127,18 @@ export type UnderstandingTourInput = ReworkInstructions &
      * reworks it, from `context`: the material the agent summarised.
      */
     | { kind: 'agent'; taskName: string; worktreePath: string; subject: string; context?: string }
+    /** The reader's question about part of the code, kept as the subject. */
+    | { kind: 'area'; taskName: string; worktreePath: string; subject: string }
   );
 
 /** Whether a tour of this input reads the repository to check its text against the code. */
 function checksCode(input: UnderstandingTourInput): boolean {
   return (input.kind === 'plan' || input.kind === 'document') && input.codeCheck === true;
+}
+
+/** Whether generating this tour reads the repository: an area tour has nothing else to go on. */
+function readsRepository(input: UnderstandingTourInput): boolean {
+  return input.kind === 'area' || checksCode(input);
 }
 
 /** The cache key's subject for one input; both entry buttons and open() need it. */
@@ -172,7 +180,7 @@ interface CachedTour {
 /** The worktree path a tour explains: what a saved file names as its source. */
 function sourceOf(input: UnderstandingTourInput): string | undefined {
   if (input.kind === 'file') return input.filePath;
-  return input.kind === 'agent' ? undefined : input.subject;
+  return input.kind === 'agent' || input.kind === 'area' ? undefined : input.subject;
 }
 
 /** The tour's own cards as the roots of a fresh tree. */
@@ -474,6 +482,16 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
         context: input.context,
       };
     }
+    // Follow-ups read the code too; the question is all there is to replay.
+    if (input.kind === 'area')
+      return {
+        prompt: buildAreaTourPrompt({
+          taskName: input.taskName,
+          question: input.subject,
+          instructions,
+        }),
+        context: input.subject,
+      };
     if (input.kind === 'plan')
       return {
         prompt: buildPlanTourPrompt({
@@ -536,7 +554,7 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
       if (active !== token) return;
       context = built.context;
       setProgress(input.instructions ? 'Reworking tour…' : 'Generating tour…');
-      const readsCode = checksCode(input);
+      const readsCode = readsRepository(input);
       const text = await run({ prompt: built.prompt, request: 'tour', active, readsCode });
       if (text === undefined) return;
       const parsed = await tourOf(text, input, built.context);
@@ -1034,7 +1052,10 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
       context: compactSpine({ cards }),
     });
     let restoredInput: UnderstandingTourInput = fromCards();
-    if (file.source && input.sourceText !== undefined && file.kind === 'plan')
+    // The code it explains is still there to read, so the tour stays one that reads it.
+    if (file.kind === 'area')
+      restoredInput = { kind: 'area', taskName, worktreePath, subject: file.subject };
+    else if (file.source && input.sourceText !== undefined && file.kind === 'plan')
       restoredInput = {
         kind: 'plan',
         taskName,
@@ -1055,7 +1076,9 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
         ? restoredInput.planContent
         : restoredInput.kind === 'document'
           ? restoredInput.content
-          : compactSpine({ cards });
+          : restoredInput.kind === 'area'
+            ? restoredInput.subject
+            : compactSpine({ cards });
     if (file.kind === 'file' && file.source && fileContext !== undefined) {
       restoredInput = { kind: 'file', taskName, worktreePath, filePath: file.source };
       restoredContext = fileContext;
@@ -1196,7 +1219,9 @@ export function createUnderstandingTour(options: UnderstandingTourOptions = {}) 
     setError('');
     setElapsedSeconds(0);
     setReceiving(false);
-    const readsCode = isTextTourKind(current.kind) && options.answersFromCode?.() === true;
+    const readsCode =
+      current.kind === 'area' ||
+      (isTextTourKind(current.kind) && options.answersFromCode?.() === true);
     try {
       const prompt = buildFollowUpPrompt({
         tour: current,

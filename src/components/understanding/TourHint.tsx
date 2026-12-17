@@ -9,6 +9,7 @@ const HEADINGS: Record<UnderstandingTourKind, string> = {
   file: 'Guided tour of this file',
   document: 'Guided tour of this document',
   agent: 'Tour from the agent',
+  area: 'Tour of an area of the code',
 };
 
 /** What an idle button's tour will cover; agent tours are written, not generated. */
@@ -17,6 +18,7 @@ const IDLE_BODIES: Record<Exclude<UnderstandingTourKind, 'agent'>, string> = {
   document:
     'A few stops on the document itself, each explaining one passage: what it is, what it claims or decides, and what it asks of you. About a minute of reading.',
   file: 'A handful of cards on what this file is, how it works and what to watch out for. It reads the file and its direct imports.',
+  area: 'Ask how part of the code works. It reads the repository and answers with a short tour: the parts, one real case end to end, and what not to break. Takes a few minutes.',
 };
 
 export interface TourHintText {
@@ -42,8 +44,20 @@ export function tourHintText(input: {
       body: `Generating… ${input.receiving ? 'Receiving response' : 'Waiting for provider'} · ${input.elapsedSeconds}s`,
       action: 'Click to cancel.',
     };
-  if (input.ready) return { heading, body: 'The tour is ready.', action: 'Click to open it.' };
-  if (input.error) return { heading, body: input.error, action: 'Click to retry.' };
+  // An area tour's button asks for the question first, prefilled with this one.
+  const area = input.kind === 'area';
+  if (input.ready)
+    return {
+      heading,
+      body: 'The tour is ready.',
+      action: area ? 'Click to open it or ask something else.' : 'Click to open it.',
+    };
+  if (input.error)
+    return {
+      heading,
+      body: input.error,
+      action: area ? 'Click to retry or change the question.' : 'Click to retry.',
+    };
   if (input.kind === 'agent')
     return {
       heading,
@@ -88,9 +102,12 @@ export function TourHint(props: {
       hint={() => (
         <>
           <strong class="tour-hint-heading">{text().heading}</strong>
-          <code class="tour-hint-subject" title={props.subject}>
-            {props.subject}
-          </code>
+          {/* An area tour has no subject until its first question. */}
+          <Show when={props.subject}>
+            <code class="tour-hint-subject" title={props.subject}>
+              {props.subject}
+            </code>
+          </Show>
           <p class="tour-hint-body">{text().body}</p>
           <p class="tour-hint-action">{text().action}</p>
           <Show when={idle()}>

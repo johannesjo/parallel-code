@@ -1295,8 +1295,9 @@ it('gives the focus support column height to changed files until a shell opens, 
     // Oversized pins must scroll inside the column instead of being clipped.
     expect(column.style.maxHeight).toBe('100%');
     expect(column.style.overflow).toBe('auto');
-    // Focus-mode notes are 240px tall; a shorter cell would clip their bottom edge.
-    expect(notesCell.style.minHeight).toBe('240px');
+    // Focus-mode notes are 240px tall plus the 31px tours row, which always
+    // holds Tour an Area; a shorter cell would clip their bottom edge.
+    expect(notesCell.style.minHeight).toBe('271px');
     // Without shells the changed files fill the column instead of stopping at their cap.
     expect(filesCell.style.flex).toBe('1 1 0px');
     expect(filesCell.style.maxHeight).toBe('');
@@ -1449,7 +1450,9 @@ it('never sizes the notes row below the notes pane, so its bottom edge stays vis
     expectDefined(
       container.querySelector<HTMLElement>('.test-notes')?.closest('.rp-cell'),
     ).parentElement?.closest<HTMLElement>('.rp-cell');
-  expect(notesRow()?.style.minHeight).toBe('100px');
+  // 100px of editor plus the 31px tours row. The row is always there, since
+  // Tour an Area needs no plan, so an arriving agent tour does not move it.
+  expect(notesRow()?.style.minHeight).toBe('131px');
   const card = { label: 'KEY DECISION', title: 'One idea', body: 'Body text.' };
   const payload = { subject: 'notes', gist: card, cards: [card], context: 'Context.' };
   setTask('agentTour', { revision: 1, payload });

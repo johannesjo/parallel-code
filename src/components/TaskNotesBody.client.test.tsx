@@ -80,6 +80,10 @@ describe('TaskNotesBody plan button', () => {
     onAgentTour?: () => void;
     /** Overrides on the plan tour's real controller, to render a state without generating. */
     planTour?: Partial<UnderstandingTourController>;
+    /** Overrides on the card tours' real controller, which area tours use. */
+    understanding?: Partial<UnderstandingTourController>;
+    areaQuestion?: string;
+    onAreaTour?: (question: string) => void;
   }) {
     const container = document.createElement('div');
     document.body.append(container);
@@ -90,10 +94,12 @@ describe('TaskNotesBody plan button', () => {
             task={options.task}
             agentId="agent-1"
             onPlanFullscreen={options.onPlanFullscreen ?? (() => undefined)}
-            understanding={createUnderstandingTour()}
+            understanding={{ ...createUnderstandingTour(), ...options.understanding }}
             planTour={{ ...createUnderstandingTour(), ...options.planTour }}
             onPlanTour={options.onPlanTour ?? (() => undefined)}
             onAgentTour={options.onAgentTour ?? (() => undefined)}
+            areaQuestion={options.areaQuestion ?? ''}
+            onAreaTour={options.onAreaTour ?? (() => undefined)}
           />
         ),
         container,
@@ -107,13 +113,14 @@ describe('TaskNotesBody plan button', () => {
     const container = renderPlan({ task: { ...task, notes: 'Keep this note.' }, onPlanFullscreen });
 
     expect(container.querySelector('textarea')?.value).toBe('Keep this note.');
-    // Left to right: send arrow, plan button, tour button, its model chevron.
+    // Left to right: send arrow, plan button, tour button, its model chevron, area tour.
     const buttons = Array.from(container.querySelectorAll('button'));
     expect(buttons.map((button) => button.textContent?.trim())).toEqual([
       '',
       'Review Plan',
       'Take Tour',
       '',
+      'Tour an Area',
     ]);
     buttonLabelled(container, 'Review Plan').click();
     expect(onPlanFullscreen).toHaveBeenCalledOnce();
@@ -135,14 +142,15 @@ describe('TaskNotesBody plan button', () => {
     );
   });
 
-  it('reserves height for the footer so it never sits on the editor', () => {
-    const withFooter = renderPlan({ task });
-    const withoutFooter = renderPlan({ task: { ...task, planContent: undefined } });
+  // The footer used to come and go with the plan; it now always holds Tour an Area.
+  it('reserves height for the footer, plan or not, so it never sits on the editor', () => {
+    const withPlan = renderPlan({ task });
+    const withoutPlan = renderPlan({ task: { ...task, planContent: undefined } });
 
     const height = (container: HTMLElement) =>
       container.querySelector<HTMLElement>('.task-notes-body')?.style.minHeight;
-    expect(height(withoutFooter)).toBe('100px');
-    expect(height(withFooter)).toBe('131px');
+    expect(height(withoutPlan)).toBe('131px');
+    expect(height(withPlan)).toBe('131px');
   });
 
   it.each([false, true])(
@@ -152,8 +160,9 @@ describe('TaskNotesBody plan button', () => {
       store.focusMode = focusMode;
       try {
         const container = renderPlan({ task: { ...task, planContent: undefined } });
+        // The normal 100px floor plus the always-present tour footer.
         expect(container.querySelector<HTMLElement>('.task-notes-body')?.style.minHeight).toBe(
-          '100px',
+          '131px',
         );
       } finally {
         store.taskSplitMode[task.id] = false;
@@ -169,20 +178,21 @@ describe('TaskNotesBody plan button', () => {
     textarea?.focus();
 
     setNotesTask('planContent', '# New plan');
-    // Review Plan, Take Tour and the model chevron glued to it.
-    expect(container.querySelectorAll('.notes-tour-footer button')).toHaveLength(3);
+    // Review Plan, Take Tour, the model chevron glued to it, and Tour an Area.
+    expect(container.querySelectorAll('.notes-tour-footer button')).toHaveLength(4);
     expect(container.querySelector('textarea')).toBe(textarea);
     expect(document.activeElement).toBe(textarea);
 
     setNotesTask('planContent', undefined);
-    expect(container.querySelector('.notes-tour-footer')).toBeNull();
+    expect(container.querySelectorAll('.notes-tour-footer button')).toHaveLength(1);
     expect(container.querySelector('textarea')).toBe(textarea);
   });
 
   it('hides the plan button when plans are disabled', () => {
     store.showPlans = false;
     const container = renderPlan({ task });
-    expect(container.querySelector('.notes-tour-footer')).toBeNull();
+    expect(() => buttonLabelled(container, 'Review Plan')).toThrow();
+    expect(() => buttonLabelled(container, 'Take Tour')).toThrow();
     expect(container.querySelector('textarea')).not.toBeNull();
   });
 
@@ -339,6 +349,70 @@ describe('TaskNotesBody plan button', () => {
     expect(() => buttonLabelled(container, 'Agent Tour')).toThrow();
   });
 
+  describe('Tour an Area', () => {
+    const question = 'How does sync work?';
+    const field = () => document.querySelector<HTMLInputElement>('[role="dialog"] input');
+    const type = (text: string) => {
+      const input = field();
+      if (!input) throw new Error('No question field');
+      input.value = text;
+      input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+      return input;
+    };
+
+    it('asks for the question first, even on a task without a plan', () => {
+      const onAreaTour = vi.fn();
+      const container = renderPlan({ task: { ...task, planContent: undefined }, onAreaTour });
+
+      buttonLabelled(container, 'Tour an Area').click();
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+        'Tour an area of the code',
+      );
+      expect(buttonLabelled(document.body, 'Start Tour').disabled).toBe(true);
+      type('  How does sync handle conflicts?  ');
+      buttonLabelled(document.body, 'Start Tour').click();
+
+      expect(onAreaTour).toHaveBeenCalledExactlyOnceWith('How does sync handle conflicts?');
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    it('prefills the latest question, reopens its ready tour, and starts one for a new question', () => {
+      const onAreaTour = vi.fn();
+      const isReady = (kind: string, subject: string) => kind === 'area' && subject === question;
+      const container = renderPlan({
+        task,
+        onAreaTour,
+        areaQuestion: question,
+        understanding: { isReady },
+      });
+      const button = buttonLabelled(container, 'Tour an Area');
+      expect(button.querySelector('[aria-label="Tour ready"]')).not.toBeNull();
+      expect(showHint(button).textContent).toContain('Click to open it or ask something else.');
+
+      button.click();
+      expect(field()?.value).toBe(question);
+      expect(() => buttonLabelled(document.body, 'Open Tour')).not.toThrow();
+      const input = type('How do retries work?');
+      expect(() => buttonLabelled(document.body, 'Start Tour')).not.toThrow();
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+
+      expect(onAreaTour).toHaveBeenCalledExactlyOnceWith('How do retries work?');
+    });
+
+    it('cancels the tour being generated instead of asking again', () => {
+      const cancel = vi.fn();
+      const container = renderPlan({
+        task,
+        areaQuestion: question,
+        understanding: { isLoading: (kind) => kind === 'area', cancel },
+      });
+
+      buttonLabelled(container, 'Tour an Area').click();
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+  });
+
   it('marks empty notes even when a plan is available', () => {
     const container = renderPlan({ task });
     expect(container.querySelector('.task-notes-body')?.getAttribute('data-empty')).toBe('true');
@@ -361,6 +435,8 @@ describe('TaskNotesBody notes', () => {
             understanding={createUnderstandingTour()}
             planTour={createUnderstandingTour()}
             onPlanTour={() => undefined}
+            areaQuestion=""
+            onAreaTour={() => undefined}
           />
         ),
         container,
