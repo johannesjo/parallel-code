@@ -112,3 +112,23 @@ describe('reads of a task with a commit', () => {
     ]);
   });
 });
+
+describe('reads of a task whose commits landed on main', () => {
+  it('reports no committed work once main has its commit', async () => {
+    const worktree = taskWorktree();
+    const repo = path.join(path.dirname(worktree), 'repo');
+    commitFile(worktree, 'feature.txt', 'a\nb\n');
+    git(repo, 'merge', '-q', '--ff-only', 'task');
+    commitFile(repo, 'later.txt', 'later\n');
+
+    expect(await getWorktreeStatus(worktree, 'main')).toMatchObject({
+      has_committed_changes: false,
+      has_uncommitted_changes: true,
+      lines_added: 0,
+      lines_removed: 0,
+    });
+    const files = await getChangedFiles(worktree, 'main');
+    expect([...files].sort((a, b) => a.path.localeCompare(b.path))).toEqual(UNCOMMITTED);
+    expect(await getBranchCommits(worktree, 'main')).toEqual([]);
+  });
+});

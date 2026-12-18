@@ -519,6 +519,25 @@ describe('TaskCanvasPanel', () => {
     expect(options(container)).toEqual(['docs/notes.md', 'README.md', 'docs/design.md']);
   });
 
+  it('offers the file picker again when an emptied canvas is shown again', async () => {
+    mockIpc();
+    const [task, setTask] = createStore<Task>({ ...baseTask(), canvasOpen: true });
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(() => <TaskCanvasPanel task={task} agentId="agent-1" isActive={true} />, container),
+    );
+    await waitFor(() => options(container).length === 3);
+    container
+      .querySelector('[placeholder="Filter files…"]')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(container.querySelector('[aria-label="Choose a Markdown file"]')).toBeNull();
+
+    setTask('canvasOpen', undefined);
+    setTask('canvasOpen', true);
+    await waitFor(() => options(container).length === 3);
+  });
+
   it.each(['reasoning', 'mindmap'] as const)(
     'dismisses the initial Markdown picker when an external request opens %s',
     async (kind) => {
