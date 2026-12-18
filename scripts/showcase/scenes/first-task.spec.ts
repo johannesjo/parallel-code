@@ -22,7 +22,8 @@ test('first task: create a task and watch its agent start', async () => {
     // The cursor installs through an init script, which needs a fresh load.
     await installCursor(page);
     await page.reload();
-    const newTask = page.getByRole('button', { name: 'New task', exact: true });
+    // The sidebar's button; an empty workspace shows a second one with the same name.
+    const newTask = page.getByRole('button', { name: 'New task', exact: true }).first();
     await expect(newTask).toBeVisible();
 
     await recordScene(page, OUTPUT, async () => {
