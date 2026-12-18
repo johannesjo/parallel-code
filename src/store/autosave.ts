@@ -76,6 +76,7 @@ export function structuralSnapshot(): string {
     modelTaskNames: store.modelTaskNames,
     autoBabysit: store.autoBabysit,
     taskNameModel: store.taskNameModel,
+    taskSideCollapsed: store.taskSideCollapsed,
     briefModel: store.briefModel,
     showCards: store.showCards,
     cardDefinitions: store.cardDefinitions,

@@ -765,6 +765,7 @@ export interface PersistedState {
   modelTaskNames?: boolean;
   autoBabysit?: boolean;
   taskNameModel?: TaskNameModelId;
+  taskSideCollapsed?: boolean;
   briefModel?: BriefModelId;
   showCards?: boolean;
   cards?: unknown;
@@ -945,6 +946,8 @@ export interface AppStore {
   /** Opt-in: turn Babysit on by itself once for each new PR of a task. */
   autoBabysit: boolean;
   taskNameModel: TaskNameModelId;
+  /** The side column of a two-column task (changed files, notes, shells) is hidden. */
+  taskSideCollapsed: boolean;
   /** The default AI model: AI cards set to "default", and PR drafts. */
   briefModel: BriefModelId;
   /** Master switch for cards: off, none run or show. */
