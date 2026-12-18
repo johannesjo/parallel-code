@@ -1823,7 +1823,7 @@ export async function discardDocumentEdits(projectRoot: string): Promise<void> {
   });
 }
 
-/** Kill every running proposal process; used on app quit. */
-export function stopAllDocumentRuns(): void {
-  for (const runId of [...activeRuns.keys()]) void killRun(runId);
+/** Kill every running proposal process; used on app quit. Resolves once they settled. */
+export function stopAllDocumentRuns(): Promise<void> {
+  return Promise.all([...activeRuns.keys()].map((runId) => killRun(runId))).then(() => undefined);
 }

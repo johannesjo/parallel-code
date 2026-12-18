@@ -16,6 +16,7 @@ import {
   listDocumentRuns,
   readDocumentSnapshot,
   rejectDocumentRun,
+  stopAllDocumentRuns,
 } from './runs.js';
 import { getOwnedProcessRoots } from '../ipc/process-owners.js';
 import { inspectDocumentFolder } from './setup.js';
@@ -70,6 +71,24 @@ function waitForRunFinish(runId: string): Promise<DocumentRunRecord> {
   });
 }
 
+// The busiest tests drive several runs end to end through real git (about 120
+// git processes each). Idle they take ~0.5s, but under full CPU load they took
+// up to 5s, so they get more than vitest's 5s default.
+const GIT_HEAVY_TIMEOUT_MS = 15_000;
+
+/**
+ * A shell line that holds a fake agent until the test calls `open()`, so a
+ * candidate runs exactly as long as the test needs rather than for a fixed
+ * sleep. Bounded at about 20s so an abandoned gate cannot loop forever.
+ */
+function createGate(dir: string): { wait: string; open: () => void } {
+  const file = path.join(dir, `gate-${Math.random().toString(36).slice(2)}`);
+  return {
+    wait: `i=0; while [ ! -e '${file}' ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done`,
+    open: () => fs.writeFileSync(file, ''),
+  };
+}
+
 beforeAll(() => {
   process.env.GIT_AUTHOR_NAME = 'Test';
   process.env.GIT_AUTHOR_EMAIL = 'test@example.com';
@@ -101,84 +120,94 @@ beforeAll(() => {
   );
 });
 
+// A test that timed out leaves its candidates running; they would hold the
+// shared repository's main worktree and write into removed directories.
+afterEach(() => stopAllDocumentRuns());
+
 afterAll(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
 describe('document workspace lifecycle', () => {
-  it('combines concurrent independent revisions and rejects an overlapping revision without losing work', async () => {
-    const parallelRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-parallel-'));
-    const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-parallel-bin-'));
-    try {
-      git(parallelRoot, 'init', '-q', '-b', 'main');
-      fs.writeFileSync(path.join(parallelRoot, 'spec.md'), DOC);
-      git(parallelRoot, 'add', '.');
-      git(parallelRoot, 'commit', '-q', '-m', 'initial');
-      const revisions: [string, string][] = [
-        ['Intro paragraph.', 'Sharper introduction.'],
-        ['Old goals text.', 'Clearer goals.'],
-        ['Old goals text.', 'Incompatible goals.'],
-      ];
-      const commands = revisions.map(([before, after], index) => {
-        const command = path.join(binDir, `agent-${index}.sh`);
-        fs.writeFileSync(
-          command,
-          [
-            '#!/bin/sh',
-            // Keep candidates alive while the other runs are prepared.
-            'sleep 1',
-            `sed -i.bak 's/${before}/${after}/' spec.md`,
-            'rm spec.md.bak',
-            `printf '%s\\n' '{"type":"result","subtype":"success","result":"Revised the passage."}'`,
-          ].join('\n'),
-          { mode: 0o755 },
+  it(
+    'combines concurrent independent revisions and rejects an overlapping revision without losing work',
+    { timeout: GIT_HEAVY_TIMEOUT_MS },
+    async () => {
+      const parallelRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-parallel-'));
+      const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-parallel-bin-'));
+      const gate = createGate(binDir);
+      try {
+        git(parallelRoot, 'init', '-q', '-b', 'main');
+        fs.writeFileSync(path.join(parallelRoot, 'spec.md'), DOC);
+        git(parallelRoot, 'add', '.');
+        git(parallelRoot, 'commit', '-q', '-m', 'initial');
+        const revisions: [string, string][] = [
+          ['Intro paragraph.', 'Sharper introduction.'],
+          ['Old goals text.', 'Clearer goals.'],
+          ['Old goals text.', 'Incompatible goals.'],
+        ];
+        const commands = revisions.map(([before, after], index) => {
+          const command = path.join(binDir, `agent-${index}.sh`);
+          fs.writeFileSync(
+            command,
+            [
+              '#!/bin/sh',
+              // Keep candidates alive while the other runs are prepared.
+              gate.wait,
+              `sed -i.bak 's/${before}/${after}/' spec.md`,
+              'rm spec.md.bak',
+              `printf '%s\\n' '{"type":"result","subtype":"success","result":"Revised the passage."}'`,
+            ].join('\n'),
+            { mode: 0o755 },
+          );
+          return command;
+        });
+        const runs = await Promise.all(
+          commands.map((command) =>
+            dispatchDocumentRun(win, {
+              projectRoot: parallelRoot,
+              documentPath: 'spec.md',
+              instruction: 'Revise the passage.',
+              scope: { wholeDocument: true },
+              candidates: [
+                {
+                  id: 'candidate',
+                  label: 'A',
+                  agentId: 'claude-code',
+                  agentName: 'Test agent',
+                  command,
+                  isMain: false,
+                },
+              ],
+            }),
+          ),
         );
-        return command;
-      });
-      const runs = await Promise.all(
-        commands.map((command) =>
-          dispatchDocumentRun(win, {
-            projectRoot: parallelRoot,
-            documentPath: 'spec.md',
-            instruction: 'Revise the passage.',
-            scope: { wholeDocument: true },
-            candidates: [
-              {
-                id: 'candidate',
-                label: 'A',
-                agentId: 'claude-code',
-                agentName: 'Test agent',
-                command,
-                isMain: false,
-              },
-            ],
-          }),
-        ),
-      );
-      expect(new Set(runs.map((run) => run.baseSha)).size).toBe(1);
-      expect(new Set(runs.map((run) => run.candidates[0].worktreePath)).size).toBe(3);
-      await Promise.all(runs.map((run) => waitForRunFinish(run.id)));
-      expect(fs.readFileSync(path.join(parallelRoot, 'spec.md'), 'utf8')).toBe(DOC);
+        expect(new Set(runs.map((run) => run.baseSha)).size).toBe(1);
+        expect(new Set(runs.map((run) => run.candidates[0].worktreePath)).size).toBe(3);
+        gate.open();
+        await Promise.all(runs.map((run) => waitForRunFinish(run.id)));
+        expect(fs.readFileSync(path.join(parallelRoot, 'spec.md'), 'utf8')).toBe(DOC);
 
-      await Promise.all(
-        runs.slice(0, 2).map((run) => acceptDocumentCandidate(parallelRoot, run.id, 'candidate')),
-      );
-      const combined = DOC.replace(...revisions[0]).replace(...revisions[1]);
-      expect(fs.readFileSync(path.join(parallelRoot, 'spec.md'), 'utf8')).toBe(combined);
+        await Promise.all(
+          runs.slice(0, 2).map((run) => acceptDocumentCandidate(parallelRoot, run.id, 'candidate')),
+        );
+        const combined = DOC.replace(...revisions[0]).replace(...revisions[1]);
+        expect(fs.readFileSync(path.join(parallelRoot, 'spec.md'), 'utf8')).toBe(combined);
 
-      await expect(acceptDocumentCandidate(parallelRoot, runs[2].id, 'candidate')).rejects.toThrow(
-        /no longer applies/,
-      );
-      expect(fs.readFileSync(path.join(parallelRoot, 'spec.md'), 'utf8')).toBe(combined);
-      expect(git(parallelRoot, 'diff', '--name-only', '--diff-filter=U').trim()).toBe('');
-      expect(listDocumentRuns(parallelRoot).find((run) => run.id === runs[2].id)?.status).toBe(
-        'stale',
-      );
-    } finally {
-      fs.rmSync(parallelRoot, { recursive: true, force: true });
-      fs.rmSync(binDir, { recursive: true, force: true });
-    }
-  });
+        await expect(
+          acceptDocumentCandidate(parallelRoot, runs[2].id, 'candidate'),
+        ).rejects.toThrow(/no longer applies/);
+        expect(fs.readFileSync(path.join(parallelRoot, 'spec.md'), 'utf8')).toBe(combined);
+        expect(git(parallelRoot, 'diff', '--name-only', '--diff-filter=U').trim()).toBe('');
+        expect(listDocumentRuns(parallelRoot).find((run) => run.id === runs[2].id)?.status).toBe(
+          'stale',
+        );
+      } finally {
+        fs.rmSync(parallelRoot, { recursive: true, force: true });
+        fs.rmSync(binDir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('accepts a proposal over a moved base while the user has a new file staged', async () => {
     const stagedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-staged-'));
@@ -536,7 +565,8 @@ describe('document workspace lifecycle', () => {
   it('refuses to reuse the main worktree while its candidate is still running', async () => {
     const binDir = path.dirname(fakeAgent);
     const slow = path.join(binDir, 'slow.sh');
-    fs.writeFileSync(slow, '#!/bin/sh\nsleep 3\n', { mode: 0o755 });
+    const gate = createGate(binDir);
+    fs.writeFileSync(slow, `#!/bin/sh\n${gate.wait}\n`, { mode: 0o755 });
     const base = {
       projectRoot: root,
       documentPath: 'docs/spec.md',
@@ -590,6 +620,7 @@ describe('document workspace lifecycle', () => {
     expect(rejected.status).toBe('rejected');
     expect(rejected.candidates[0].status).toBe('cancelled');
     expect(listDocumentRuns(root).find((r) => r.id === running.id)?.status).toBe('rejected');
+    gate.open();
     await waitForRunFinish(alt.id);
     await rejectDocumentRun(root, alt.id);
   });
@@ -642,130 +673,134 @@ describe('document workspace lifecycle', () => {
 
   // Its own repository: partial acceptance writes the document rather than
   // merging the proposal, so it must not run against shared state.
-  it('accepts only the changes the reader kept, and refuses once the document moved', async () => {
-    const partialRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-partial-'));
-    git(partialRoot, 'init', '-q', '-b', 'main');
-    fs.mkdirSync(path.join(partialRoot, 'docs'));
-    fs.writeFileSync(path.join(partialRoot, 'docs', 'spec.md'), DOC);
-    git(partialRoot, 'add', '.');
-    git(partialRoot, 'commit', '-q', '-m', 'initial');
+  it(
+    'accepts only the changes the reader kept, and refuses once the document moved',
+    { timeout: GIT_HEAVY_TIMEOUT_MS },
+    async () => {
+      const partialRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-docws-partial-'));
+      git(partialRoot, 'init', '-q', '-b', 'main');
+      fs.mkdirSync(path.join(partialRoot, 'docs'));
+      fs.writeFileSync(path.join(partialRoot, 'docs', 'spec.md'), DOC);
+      git(partialRoot, 'add', '.');
+      git(partialRoot, 'commit', '-q', '-m', 'initial');
 
-    // This candidate rewrites two paragraphs; the reader keeps one of them.
-    const twoChanges = path.join(path.dirname(fakeAgent), 'fake-claude-two.sh');
-    fs.writeFileSync(
-      twoChanges,
-      [
-        '#!/bin/sh',
-        'sed -i.bak "s/Intro paragraph./Sharper intro./;s/Old goals text./New goals text, sharper./" docs/spec.md && rm -f docs/spec.md.bak',
-        'printf \'%s\\n\' \'{"type":"result","subtype":"success","session_id":"s","result":"```json\\n{\\"summary\\":\\"Two rewrites\\",\\"changes\\":[\\"intro\\",\\"goals\\"]}\\n```"}\'',
-      ].join('\n') + '\n',
-      { mode: 0o755 },
-    );
+      // This candidate rewrites two paragraphs; the reader keeps one of them.
+      const twoChanges = path.join(path.dirname(fakeAgent), 'fake-claude-two.sh');
+      fs.writeFileSync(
+        twoChanges,
+        [
+          '#!/bin/sh',
+          'sed -i.bak "s/Intro paragraph./Sharper intro./;s/Old goals text./New goals text, sharper./" docs/spec.md && rm -f docs/spec.md.bak',
+          'printf \'%s\\n\' \'{"type":"result","subtype":"success","session_id":"s","result":"```json\\n{\\"summary\\":\\"Two rewrites\\",\\"changes\\":[\\"intro\\",\\"goals\\"]}\\n```"}\'',
+        ].join('\n') + '\n',
+        { mode: 0o755 },
+      );
 
-    const dispatch = () =>
-      dispatchDocumentRun(win, {
-        projectRoot: partialRoot,
-        documentPath: 'docs/spec.md',
-        instruction: 'Sharpen it.',
-        scope: { wholeDocument: true, startLine: 1, endLine: 1, quote: '' },
-        candidates: [
-          {
-            id: 'c1',
-            label: 'A',
-            agentId: 'claude-code',
-            agentName: 'Fake Claude',
-            command: twoChanges,
-            isMain: false,
-          },
-        ],
+      const dispatch = () =>
+        dispatchDocumentRun(win, {
+          projectRoot: partialRoot,
+          documentPath: 'docs/spec.md',
+          instruction: 'Sharpen it.',
+          scope: { wholeDocument: true, startLine: 1, endLine: 1, quote: '' },
+          candidates: [
+            {
+              id: 'c1',
+              label: 'A',
+              agentId: 'claude-code',
+              agentName: 'Fake Claude',
+              command: twoChanges,
+              isMain: false,
+            },
+          ],
+        });
+
+      const run = await dispatch();
+      await waitForRunFinish(run.id);
+      const kept = DOC.replace('Old goals text.', 'New goals text, sharper.');
+      const { sha } = await acceptDocumentCandidate(partialRoot, run.id, 'c1', {
+        content: kept,
+        accepted: 1,
+        total: 2,
       });
 
-    const run = await dispatch();
-    await waitForRunFinish(run.id);
-    const kept = DOC.replace('Old goals text.', 'New goals text, sharper.');
-    const { sha } = await acceptDocumentCandidate(partialRoot, run.id, 'c1', {
-      content: kept,
-      accepted: 1,
-      total: 2,
-    });
+      // Only the kept change landed, in one commit holding the document and record.
+      expect(fs.readFileSync(path.join(partialRoot, 'docs', 'spec.md'), 'utf8')).toBe(kept);
+      expect(
+        git(partialRoot, 'show', '--format=', '--name-only', sha).trim().split('\n').sort(),
+      ).toEqual([`.parallel/runs/${run.id}.json`, 'docs/spec.md']);
+      const message = git(partialRoot, 'show', '-s', '--format=%B', sha);
+      expect(message).toContain('Parallel-Partial: 1/2 changes');
+      expect(message).toContain('Parallel-Candidate: A');
+      const record = listDocumentRuns(partialRoot)[0];
+      expect(record.status).toBe('accepted');
+      expect(record.partialAcceptance).toEqual({ accepted: 1, total: 2 });
 
-    // Only the kept change landed, in one commit holding the document and record.
-    expect(fs.readFileSync(path.join(partialRoot, 'docs', 'spec.md'), 'utf8')).toBe(kept);
-    expect(
-      git(partialRoot, 'show', '--format=', '--name-only', sha).trim().split('\n').sort(),
-    ).toEqual([`.parallel/runs/${run.id}.json`, 'docs/spec.md']);
-    const message = git(partialRoot, 'show', '-s', '--format=%B', sha);
-    expect(message).toContain('Parallel-Partial: 1/2 changes');
-    expect(message).toContain('Parallel-Candidate: A');
-    const record = listDocumentRuns(partialRoot)[0];
-    expect(record.status).toBe('accepted');
-    expect(record.partialAcceptance).toEqual({ accepted: 1, total: 2 });
+      // Prose the renderer invented is refused: a composition is a mix of the
+      // base and the candidate, never anything else.
+      const second = await dispatch();
+      await waitForRunFinish(second.id);
+      await expect(
+        acceptDocumentCandidate(partialRoot, second.id, 'c1', {
+          content: `${kept}\nSomething no agent proposed.\n`,
+          accepted: 1,
+          total: 2,
+        }),
+      ).rejects.toThrow(/does not match the proposal/);
+      expect(fs.readFileSync(path.join(partialRoot, 'docs', 'spec.md'), 'utf8')).toBe(kept);
 
-    // Prose the renderer invented is refused: a composition is a mix of the
-    // base and the candidate, never anything else.
-    const second = await dispatch();
-    await waitForRunFinish(second.id);
-    await expect(
-      acceptDocumentCandidate(partialRoot, second.id, 'c1', {
-        content: `${kept}\nSomething no agent proposed.\n`,
+      // An unrelated commit moves HEAD without touching the document, so the
+      // composition still describes what is there and is allowed through.
+      fs.writeFileSync(path.join(partialRoot, 'NOTES.md'), 'unrelated\n');
+      git(partialRoot, 'add', 'NOTES.md');
+      git(partialRoot, 'commit', '-q', '-m', 'unrelated');
+      expect(git(partialRoot, 'rev-parse', 'HEAD').trim()).not.toBe(second.baseSha);
+      const sharpened = kept.replace('Intro paragraph.', 'Sharper intro.');
+      await acceptDocumentCandidate(partialRoot, second.id, 'c1', {
+        content: sharpened,
         accepted: 1,
-        total: 2,
-      }),
-    ).rejects.toThrow(/does not match the proposal/);
-    expect(fs.readFileSync(path.join(partialRoot, 'docs', 'spec.md'), 'utf8')).toBe(kept);
+        total: 1,
+      });
+      expect(fs.readFileSync(path.join(partialRoot, 'docs', 'spec.md'), 'utf8')).toBe(sharpened);
 
-    // An unrelated commit moves HEAD without touching the document, so the
-    // composition still describes what is there and is allowed through.
-    fs.writeFileSync(path.join(partialRoot, 'NOTES.md'), 'unrelated\n');
-    git(partialRoot, 'add', 'NOTES.md');
-    git(partialRoot, 'commit', '-q', '-m', 'unrelated');
-    expect(git(partialRoot, 'rev-parse', 'HEAD').trim()).not.toBe(second.baseSha);
-    const sharpened = kept.replace('Intro paragraph.', 'Sharper intro.');
-    await acceptDocumentCandidate(partialRoot, second.id, 'c1', {
-      content: sharpened,
-      accepted: 1,
-      total: 1,
-    });
-    expect(fs.readFileSync(path.join(partialRoot, 'docs', 'spec.md'), 'utf8')).toBe(sharpened);
+      // A composition made from a base the document has left is refused, not
+      // merged. Restore the phrases the fake agent rewrites so it has work to do;
+      // dispatch commits that edit, so it becomes this run's base.
+      fs.writeFileSync(path.join(partialRoot, 'docs', 'spec.md'), DOC);
+      const third = await dispatch();
+      await waitForRunFinish(third.id);
+      fs.appendFileSync(path.join(partialRoot, 'docs', 'spec.md'), '\nA later thought.\n');
+      await expect(
+        acceptDocumentCandidate(partialRoot, third.id, 'c1', {
+          content: kept,
+          accepted: 1,
+          total: 2,
+        }),
+      ).rejects.toThrow(/changes you picked no longer apply/);
+      expect(fs.readFileSync(path.join(partialRoot, 'docs', 'spec.md'), 'utf8')).toContain(
+        'A later thought.',
+      );
+      expect(listDocumentRuns(partialRoot).find((r) => r.id === third.id)?.status).toBe('stale');
 
-    // A composition made from a base the document has left is refused, not
-    // merged. Restore the phrases the fake agent rewrites so it has work to do;
-    // dispatch commits that edit, so it becomes this run's base.
-    fs.writeFileSync(path.join(partialRoot, 'docs', 'spec.md'), DOC);
-    const third = await dispatch();
-    await waitForRunFinish(third.id);
-    fs.appendFileSync(path.join(partialRoot, 'docs', 'spec.md'), '\nA later thought.\n');
-    await expect(
-      acceptDocumentCandidate(partialRoot, third.id, 'c1', {
-        content: kept,
-        accepted: 1,
-        total: 2,
-      }),
-    ).rejects.toThrow(/changes you picked no longer apply/);
-    expect(fs.readFileSync(path.join(partialRoot, 'docs', 'spec.md'), 'utf8')).toContain(
-      'A later thought.',
-    );
-    expect(listDocumentRuns(partialRoot).find((r) => r.id === third.id)?.status).toBe('stale');
+      // Counts that do not describe a real choice, and content that would empty
+      // the document, are rejected before any git runs.
+      await expect(
+        acceptDocumentCandidate(partialRoot, third.id, 'c1', {
+          content: kept,
+          accepted: 0,
+          total: 2,
+        }),
+      ).rejects.toThrow(/Invalid partial acceptance counts/);
+      await expect(
+        acceptDocumentCandidate(partialRoot, third.id, 'c1', {
+          content: '  ',
+          accepted: 1,
+          total: 2,
+        }),
+      ).rejects.toThrow(/cannot empty the document/);
 
-    // Counts that do not describe a real choice, and content that would empty
-    // the document, are rejected before any git runs.
-    await expect(
-      acceptDocumentCandidate(partialRoot, third.id, 'c1', {
-        content: kept,
-        accepted: 0,
-        total: 2,
-      }),
-    ).rejects.toThrow(/Invalid partial acceptance counts/);
-    await expect(
-      acceptDocumentCandidate(partialRoot, third.id, 'c1', {
-        content: '  ',
-        accepted: 1,
-        total: 2,
-      }),
-    ).rejects.toThrow(/cannot empty the document/);
-
-    fs.rmSync(partialRoot, { recursive: true, force: true });
-  });
+      fs.rmSync(partialRoot, { recursive: true, force: true });
+    },
+  );
 
   it('rejects candidate specs that would smuggle flags into git or the CLI', async () => {
     const base = {

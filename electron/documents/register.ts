@@ -247,6 +247,6 @@ export function registerDocumentHandlers(win: BrowserWindow): void {
 export function stopAllDocumentWork(): void {
   stopAllDocumentWatchers();
   stopAllQuickEditSyncs();
-  stopAllDocumentRuns();
+  void stopAllDocumentRuns();
   stopAllAsks();
 }
