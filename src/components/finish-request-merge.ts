@@ -123,6 +123,7 @@ export async function mergeFinishRequest(taskId: string, unattended = false): Pr
   if (!task || !request || finishRuntime(taskId).merging) return;
   setFinishRuntime(taskId, { merging: true });
   let note: string;
+  let failed = false;
   let conflicts = false;
   try {
     const outcome = await mergeRequested(task, { headSha: request.headSha, unattended });
@@ -130,11 +131,12 @@ export async function mergeFinishRequest(taskId: string, unattended = false): Pr
     note = 'GitHub accepted the merge but has not merged it yet.';
   } catch (error) {
     const message = errMessage(error).replace(IPC_ERROR_PREFIX, '');
+    failed = true;
     conflicts = CONFLICT_ERRORS.test(message);
     note = `${unattended ? 'Automatic merge stopped: ' : ''}${message}`;
   }
   // Approval first: ending `merging` re-runs the watcher at once, and with the
   // approval still standing it would start the merge again.
   if (unattended) setFinishAutoMerge(taskId, false);
-  setFinishRuntime(taskId, conflicts ? { note, conflicts } : { note });
+  setFinishRuntime(taskId, failed ? { note, failed, ...(conflicts && { conflicts }) } : { note });
 }

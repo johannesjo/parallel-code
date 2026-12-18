@@ -116,6 +116,25 @@
   color: var(--error);
 }
 
+/* A failed merge blocks finishing until the user acts: tinted, so it is not
+   read past as one more detail line. */
+.task-suggestion .finish-request-failure {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--error) 30%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--error) 8%, transparent);
+  color: var(--error);
+}
+
+.task-suggestion .finish-request-failure svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
 /* The suggested way past conflicts: full-strength text, no fill. */
 .task-suggestion-actions .finish-request-ask {
   color: var(--fg);

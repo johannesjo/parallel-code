@@ -86,6 +86,19 @@ it('never heads a merge that stopped for another reason as ready', () => {
   expect(document.querySelector('.task-suggestion-label')?.textContent).toBe('Not merged yet');
 });
 
+it('shows a failed merge as an alert, and a merge GitHub only queued as plain status', () => {
+  ask();
+  const failure =
+    'Working tree has uncommitted changes. Please commit or stash them before merging.';
+  setFinishRuntime('t1', { note: failure, failed: true });
+  const alert = document.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain(failure);
+  expect(alert?.classList.contains('finish-request-failure')).toBe(true);
+  setFinishRuntime('t1', { note: 'GitHub accepted the merge but has not merged it yet.' });
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(document.querySelector('.finish-request-failure')).toBeNull();
+});
+
 it('heads a request verify has not passed as a decision, and says what Finish offers', () => {
   setStore('projects', 0, 'verifyCommand', 'npm test');
   ask();

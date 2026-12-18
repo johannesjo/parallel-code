@@ -181,6 +181,8 @@ export interface FinishRuntime {
   /** Identifies a repeat of the agent's local request, independent of later card clicks. */
   localRequestKey?: string;
   note?: string;
+  /** The note says why the last merge failed, rather than that GitHub only queued it. */
+  failed?: boolean;
   /** The last merge stopped on conflicts with the base, so merging again would too. */
   conflicts?: boolean;
   // Kept while CI runs again on the same commit: a later green report with as

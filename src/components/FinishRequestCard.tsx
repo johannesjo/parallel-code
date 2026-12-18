@@ -18,6 +18,7 @@ import { buildMergeConflictPrompt } from '../lib/github-prompts';
 import { errMessage } from '../lib/log';
 import { parseGitHubUrl } from '../lib/github-url';
 import { mergeFinishRequest } from './finish-request-merge';
+import { AlertIcon } from './icons';
 import { oneClickPrStep } from './one-click-pr';
 
 /** Asks the agent to clear the conflicts that stop the merge, then to ask again. */
@@ -89,6 +90,8 @@ export function FinishRequestCard(props: { task: Task }) {
   const heading = () => (runtime().note ? 'Not merged yet' : HEADINGS[view()?.kind ?? 'ready']);
   // Says what the Open Finish button leads to; a conflict's note and button already do.
   const next = () => (needsDialog() && !conflicted() ? (view()?.next ?? '') : '');
+  // A merge stopped on conflicts failed too; a queued one did not.
+  const mergeFailed = () => runtime().failed === true || runtime().conflicts === true;
   const [asking, setAsking] = createSignal(false);
   // The agent rebases and asks again; its new commit turns this request stale.
   const askAgent = async () => {
@@ -139,21 +142,27 @@ export function FinishRequestCard(props: { task: Task }) {
               {view()?.text}
               <Show when={req().userApproved}>{approvalNote()}</Show>
             </div>
-            <p class="task-suggestion-tldr">
-              {next()} {agentName()} asked to merge {route()} at commit {req().headSha.slice(0, 7)}.
-            </p>
-            {/* Its own line: a failed merge is what the user needs to read next. */}
+            {/* Right under the status: a failed merge is what the user needs to read next. */}
             <Show when={runtime().note}>
               {(note) => (
                 <p
                   class="task-suggestion-tldr"
-                  classList={{ 'finish-request-conflict': runtime().conflicts === true }}
-                  role={runtime().conflicts ? 'alert' : 'status'}
+                  classList={{
+                    'finish-request-failure': mergeFailed(),
+                    'finish-request-conflict': runtime().conflicts === true,
+                  }}
+                  role={mergeFailed() ? 'alert' : 'status'}
                 >
+                  <Show when={mergeFailed()}>
+                    <AlertIcon size={13} />
+                  </Show>
                   {note()}
                 </p>
               )}
             </Show>
+            <p class="task-suggestion-tldr">
+              {next()} {agentName()} asked to merge {route()} at commit {req().headSha.slice(0, 7)}.
+            </p>
             <Show when={req().closes.length || req().followUps.length}>
               <p class="task-suggestion-tldr">
                 <Show when={req().closes.length}>

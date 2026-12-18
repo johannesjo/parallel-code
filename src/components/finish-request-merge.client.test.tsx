@@ -66,7 +66,10 @@ it('tries an approved merge that fails only once, and leaves the click to the us
   await new Promise((resolve) => setTimeout(resolve, 0));
 
   expect(mocks.mergeTask).toHaveBeenCalledTimes(1);
-  expect(finishRuntime('t1')).toEqual({ note: 'Automatic merge stopped: Merge conflict' });
+  expect(finishRuntime('t1')).toEqual({
+    note: 'Automatic merge stopped: Merge conflict',
+    failed: true,
+  });
   expect(finishRequest('t1')?.userApproved).toBe(false);
 });
 
@@ -105,6 +108,7 @@ it('says plainly that a merge stopped on conflicts, without the IPC wrapper', as
 
   expect(finishRuntime('t1')).toEqual({
     note: 'Merge stopped on conflicts in a.ts; nothing was merged.',
+    failed: true,
     conflicts: true,
   });
 });
@@ -147,6 +151,7 @@ it('flags a PR GitHub reports as conflicting, with the approval taken back', asy
 
   expect(finishRuntime('t1')).toEqual({
     note: 'Automatic merge stopped: The branch has conflicts with its base branch.',
+    failed: true,
     conflicts: true,
   });
   expect(finishRequest('t1')?.userApproved).toBe(false);
