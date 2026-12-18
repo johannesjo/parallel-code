@@ -938,7 +938,7 @@ const ARCHIVE_TOOL: ToolDef = {
 
 /** Independent tasks may start in another of the user's projects, after the user allows it. */
 const CROSS_PROJECT_HINT =
-  "To start an independent task in another of the user's Parallel Code projects, pass project: its name. The user confirms in a dialog and the call waits for the answer; if the user denies, do not retry. An unknown name fails with the list of project names. Omit project for your own project; card applies only to your own project.";
+  "To start an independent task in another of the user's Parallel Code projects, pass project: its name. The user confirms in a dialog the call waits for, or on a proposal card while confirming tasks first; if the user denies, do not retry. An unknown name fails with the list of project names. Omit project for your own project; card applies only to your own project.";
 
 const SUPERVISION_TOOLS: ToolDef[] = COORDINATOR_TOOLS.filter(
   (tool) => !['merge_task', 'close_task'].includes(tool.name),
@@ -1042,7 +1042,7 @@ const PROJECT_CHAT_CREATE_TASK_TOOL: ToolDef = {
 const LIST_CREATED_TASKS_TOOL: ToolDef = {
   name: 'list_created_tasks',
   description:
-    "List the open tasks you follow, from the app's current state: those you created with create_task (createdBy project-chat) and those the user handed to you (createdBy user). For each: name, Board lane, state (working, needs_user or idle), pull request link, whether a Finish request waits for the user, whether the user paused messages to it, and the agentId and sessionInstanceId that get_agent_output and send_agent_prompt need. Proposals the user has not started yet come last, with proposalId, name and state awaiting_approval. Call it when you need status; it is cheap but not a wait.",
+    "List the open tasks you follow, from the app's current state: those you created with create_task (createdBy project-chat) and those the user handed to you (createdBy user). For each: name, Board lane, state (working, needs_user or idle), pull request link, whether a Finish request waits for the user, whether the user paused messages to it, and the agentId and sessionInstanceId that get_agent_output and send_agent_prompt need. Proposals the user has not started yet come last, with proposalId, name, state awaiting_approval and, for another project, project. Call it when you need status; it is cheap but not a wait.",
   inputSchema: { type: 'object', properties: {} },
 };
 

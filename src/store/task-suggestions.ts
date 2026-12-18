@@ -240,7 +240,7 @@ export function editTaskSuggestion(taskId: string, suggestionId: string): boolea
   setStore('newTaskPrefillPrompt', {
     prompt: suggestion.prompt,
     name: suggestion.title,
-    projectId: task.projectId,
+    projectId: suggestion.projectId ?? task.projectId,
     taskSuggestion: { taskId, suggestionId },
     // A proposal from a plan card: the task created from the form is linked to it.
     ...(suggestion.card !== undefined && {

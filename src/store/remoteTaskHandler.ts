@@ -320,7 +320,7 @@ async function handleCreateIndependentTask(req: CreateIndependentTaskRequest): P
 
 /** Project chat's create_task while the user confirms tasks first, or its list of what waits. */
 function proposalRequest(req: Record<string, unknown>): TaskProposalRequest {
-  const { action, creatorTaskId, requestId, name, prompt, card } = req;
+  const { action, creatorTaskId, requestId, name, prompt, card, projectId } = req;
   if (typeof creatorTaskId !== 'string') throw new Error('Invalid proposal request');
   if (action === 'list') return { action, creatorTaskId };
   if (
@@ -328,7 +328,8 @@ function proposalRequest(req: Record<string, unknown>): TaskProposalRequest {
     typeof requestId !== 'string' ||
     typeof name !== 'string' ||
     typeof prompt !== 'string' ||
-    (card !== undefined && typeof card !== 'string')
+    (card !== undefined && typeof card !== 'string') ||
+    (projectId !== undefined && typeof projectId !== 'string')
   )
     throw new Error('Invalid proposal request');
   return {
@@ -338,6 +339,7 @@ function proposalRequest(req: Record<string, unknown>): TaskProposalRequest {
     name,
     prompt,
     ...(card !== undefined && { card }),
+    ...(projectId !== undefined && { projectId }),
   };
 }
 

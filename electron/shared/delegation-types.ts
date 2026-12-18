@@ -110,6 +110,8 @@ export type TaskProposalRequest =
       name: string;
       prompt: string;
       card?: string;
+      /** Another project the task starts in; absent for Project chat's own project. */
+      projectId?: string;
     }
   /** The proposals still waiting, for list_created_tasks. */
   | { action: 'list'; creatorTaskId: string };
@@ -124,6 +126,8 @@ export type TaskProposalResult =
 export interface WaitingTaskProposal {
   proposalId: string;
   name: string;
+  /** The other project's name, for a task proposed to start there. */
+  project?: string;
 }
 
 /** An agent's request to bring an existing worktree of its project back as a top-level

@@ -39,7 +39,7 @@ import {
   startTaskProposal,
   taskProposals,
 } from './task-proposals';
-import { holdTaskSuggestion, isTaskSuggestionInHand } from './task-suggestions';
+import { editTaskSuggestion, holdTaskSuggestion, isTaskSuggestionInHand } from './task-suggestions';
 import { TASK_SUGGESTION_LIMITS } from '../../electron/shared/task-suggestion';
 import type { TaskProposalResult } from '../../electron/shared/delegation-types';
 
@@ -165,6 +165,99 @@ describe('proposing', () => {
     // The same task for another card is another proposal.
     const other = await propose('r2', 'Fix auth', 'Fix it.', 'Signup flow');
     expect(other.proposalId).not.toBe(proposalId);
+  });
+});
+
+describe('proposing a task in another project', () => {
+  const across = (requestId: string, projectId = 'p2') =>
+    answerTaskProposalRequest({
+      action: 'propose',
+      creatorTaskId: CHAT,
+      requestId,
+      name: 'Fix auth',
+      prompt: 'Fix the login flow.',
+      projectId,
+    }) as Promise<TaskProposalResult>;
+
+  beforeEach(() => {
+    setStore('projects', [
+      { id: 'p1', path: '/repo' } as Project,
+      { id: 'p2', name: 'Other App', path: '/other' } as Project,
+      { id: 'p3', name: 'Notes', path: '/notes', isGitRepo: false } as Project,
+    ]);
+  });
+
+  it('keeps the project on its card, apart from the same task for Project chat’s own', async () => {
+    const own = await propose('r1');
+    const other = await across('r2');
+    expect(other.proposalId).not.toBe(own.proposalId);
+    expect(taskProposals(CHAT)).toMatchObject([
+      { id: own.proposalId },
+      { id: other.proposalId, projectId: 'p2' },
+    ]);
+    expect(taskProposals(CHAT)[0]).not.toHaveProperty('projectId');
+    await expect(across('r3')).resolves.toEqual(other);
+    // So Project chat can tell which project each waiting card starts in.
+    await expect(
+      answerTaskProposalRequest({ action: 'list', creatorTaskId: CHAT }),
+    ).resolves.toEqual([
+      { proposalId: own.proposalId, name: 'Fix auth' },
+      { proposalId: other.proposalId, name: 'Fix auth', project: 'Other App' },
+    ]);
+  });
+
+  it('names the project when it says so off screen', async () => {
+    chat.onScreen = false;
+    await across('r1');
+    expect(mockNotify).toHaveBeenCalledWith(
+      'Project chat proposes “Fix auth” in project “Other App”',
+      expect.anything(),
+    );
+  });
+
+  it('keeps the card and starts nothing when its project was removed meanwhile', async () => {
+    const { proposalId } = await across('r1');
+    setStore('projects', (list) => list.filter((p) => p.id !== 'p2'));
+    await expect(startTaskProposal(CHAT, proposalId)).rejects.toThrow('Project not found');
+    expect(mockCreateTask).not.toHaveBeenCalled();
+    expect(taskProposals(CHAT)).toMatchObject([{ id: proposalId, projectId: 'p2' }]);
+  });
+
+  it('refuses a project that cannot take a task with its own worktree', async () => {
+    await expect(across('r1', 'p3')).rejects.toThrow('own Git worktree');
+    await expect(across('r2', 'gone')).rejects.toThrow('Project not found');
+    expect(taskProposals(CHAT)).toEqual([]);
+  });
+
+  it('starts the task in that project, and an edit there keeps Project chat as creator', async () => {
+    const { proposalId } = await across('r1');
+    const source = { taskId: CHAT, suggestionId: proposalId };
+    expect(proposalCreatorFor(source, 'p2')).toBe(CHAT);
+    expect(proposalCreatorFor(source, 'p1')).toBeUndefined();
+    expect(editTaskSuggestion(CHAT, proposalId)).toBe(true);
+    expect(store.newTaskPrefillPrompt).toMatchObject({ projectId: 'p2' });
+    setStore('showNewTaskPanel', false);
+    await expect(startTaskProposal(CHAT, proposalId)).resolves.toBe('t2');
+    expect(mockCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'p2', createdByTaskId: CHAT }),
+    );
+  });
+  it('starts a card in another project with permission prompts on', async () => {
+    setStore('tasks', CHAT, 'propagateSkipPermissions', true);
+    await propose('r1');
+    await across('r2');
+    await startAllTaskProposals(CHAT);
+    expect(mockCreateTask.mock.calls.map(([options]) => options.skipPermissions)).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it('starts each card in its own project when the user starts them all', async () => {
+    await propose('r1');
+    await across('r2');
+    await startAllTaskProposals(CHAT);
+    expect(mockCreateTask.mock.calls.map(([options]) => options.projectId)).toEqual(['p1', 'p2']);
   });
 });
 

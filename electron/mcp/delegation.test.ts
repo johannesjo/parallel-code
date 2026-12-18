@@ -2473,7 +2473,6 @@ describe('cross-project task creation', () => {
       targetProjectName: 'Other App',
       newTaskName: 'Fix it',
       newTaskPrompt: 'Fix the bug over there',
-      everyTime: false,
     });
     expect(createIndependent).toHaveBeenCalledWith(
       expect.objectContaining({ creatorTaskId: 'caller', projectId: 'other' }),
@@ -2611,48 +2610,6 @@ describe('cross-project task creation', () => {
       }),
     ).rejects.toThrow("relation 'independent'");
     expect(core.createTask).not.toHaveBeenCalled();
-  });
-
-  it('asks every time for Project chat while the user confirms tasks, instead of proposing', async () => {
-    const lead = 'kanban-agent-project';
-    await register(lead, { gitIsolation: 'none', worktreePath: '/repo', branchName: '' });
-    service.updatePolicy({
-      projectId: 'project',
-      projectName: 'Project',
-      allowPeerAccess: false,
-      confirmTasks: true,
-    });
-    service.updatePolicy({ projectId: 'other', projectName: 'Other App', allowPeerAccess: false });
-    const capabilities = service.capabilities(lead);
-    if (!capabilities) throw new Error('missing capabilities');
-    const caller: SessionCaller = {
-      taskId: lead,
-      agentId: 'agent-lead',
-      sessionInstanceId: 'instance-lead',
-      capabilities,
-    };
-    sessions.push(caller);
-    await expect(create(caller, 'r1', 'Other App')).resolves.toMatchObject({ taskId: 'sibling' });
-    await create(caller, 'r2', 'Other App', 'Fix more');
-    expect(confirmCrossProjectCreate).toHaveBeenCalledTimes(2);
-    expect(confirmCrossProjectCreate).toHaveBeenLastCalledWith(
-      expect.objectContaining({ everyTime: true }),
-    );
-    // A denial holds for the session, so the agent cannot keep reopening the dialog.
-    confirmCrossProjectCreate.mockResolvedValueOnce(false);
-    await expect(create(caller, 'r4', 'Other App', 'Fix later')).rejects.toThrow('denied');
-    await expect(create(caller, 'r5', 'Other App', 'Fix last')).rejects.toThrow('denied');
-    expect(confirmCrossProjectCreate).toHaveBeenCalledTimes(3);
-    await expect(
-      service.callTool(caller, 'create_task', {
-        requestId: 'r3',
-        relation: 'independent',
-        name: 'Fix it',
-        prompt: 'Fix',
-        card: 'Some card',
-        project: 'Other App',
-      }),
-    ).rejects.toThrow('own project');
   });
 });
 
@@ -3209,6 +3166,39 @@ describe('project coordinator', () => {
       confirmTasks(true);
       await expect(create(lead, 'r2')).resolves.toMatchObject({ taskId: 'direct' });
       expect(createIndependent).toHaveBeenCalledTimes(1);
+    });
+
+    it('proposes Project chat’s task in another project as a card, without the dialog', async () => {
+      const lead = await coordinator();
+      confirmTasks(true);
+      service.updatePolicy({
+        projectId: 'other',
+        projectName: 'Other App',
+        allowPeerAccess: false,
+      });
+      const across = (requestId: string, extra: Record<string, unknown> = {}) =>
+        service.callTool(lead, 'create_task', {
+          requestId,
+          relation: 'independent',
+          name: 'Fix auth',
+          prompt: 'Fix the login flow',
+          project: 'Other App',
+          ...extra,
+        });
+
+      await expect(across('r1')).resolves.toMatchObject({ status: 'awaiting_approval' });
+      expect(taskProposals).toHaveBeenCalledWith({
+        action: 'propose',
+        creatorTaskId: coordinatorId,
+        requestId: 'r1',
+        name: 'Fix auth',
+        prompt: 'Fix the login flow',
+        projectId: 'other',
+      });
+      expect(confirmCrossProjectCreate).not.toHaveBeenCalled();
+      expect(createIndependent).not.toHaveBeenCalled();
+      // A plan card still belongs to Project chat's own project.
+      await expect(across('r2', { card: 'Some card' })).rejects.toThrow('own project');
     });
 
     it('proposes Project chat’s tasks before any policy arrives, or one that leaves confirming out', async () => {

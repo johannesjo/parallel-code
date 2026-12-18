@@ -781,15 +781,16 @@ export function registerAllHandlers(win: BrowserWindow): void {
         // Agent-chosen text: flattened so a newline cannot forge lines of the dialog.
         const line = (value: string, max: number) =>
           value.replace(/\s+/g, ' ').trim().slice(0, max);
-        const scope = request.everyTime
-          ? 'If you allow it, only this task starts.'
-          : 'If you allow it, this agent session can start more tasks in that project until the session ends without asking again.';
         const { response } = await dialog.showMessageBox(win, {
           type: 'question',
           title: 'Allow starting a task in another project?',
           message: `An agent in project "${request.projectName}" wants to start a task in project "${request.targetProjectName}".`,
           // Task names can come from agents, so they stay out of the headline the user acts on.
-          detail: `Asking task: ${line(request.taskName, 80)}\nNew task: ${line(request.newTaskName, 80)}\nPrompt: ${line(request.newTaskPrompt, 300)}\n\n${scope} The new task uses the asking task's agent and sandbox in its own worktree, and starts with permission prompts on.`,
+          detail: `Asking task: ${line(request.taskName, 80)}
+New task: ${line(request.newTaskName, 80)}
+Prompt: ${line(request.newTaskPrompt, 300)}
+
+If you allow it, this agent session can start more tasks in that project until the session ends without asking again. The new task uses the asking task's agent and sandbox in its own worktree, and starts with permission prompts on.`,
           buttons: ['Allow', 'Deny'],
           // Deny is the default: Enter or Escape on an unexpected dialog must not grant access.
           defaultId: 1,

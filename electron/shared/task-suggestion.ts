@@ -66,6 +66,8 @@ export interface TaskSuggestion extends TaskSuggestionInput {
   requestId?: string;
   /** The KANBAN.md card a proposal's task starts from, by title. */
   card?: string;
+  /** Another project a proposal's task starts in; absent for its creator's own project. */
+  projectId?: string;
 }
 
 export type TaskSuggestionRequest =
@@ -181,12 +183,14 @@ export function parseWaitingTaskProposals(value: unknown): WaitingTaskProposal[]
   if (!Array.isArray(value)) return [];
   return value.flatMap((raw: unknown) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
-    const { proposalId, name } = raw as Record<string, unknown>;
+    const { proposalId, name, project } = raw as Record<string, unknown>;
+    const named =
+      typeof project === 'string' && project.length > 0 && project.length <= CARD_TITLE_MAX;
     return isTaskSuggestionId(proposalId) &&
       typeof name === 'string' &&
       name.length > 0 &&
       name.length <= TASK_SUGGESTION_LIMITS.title
-      ? [{ proposalId, name }]
+      ? [{ proposalId, name, ...(named && { project }) }]
       : [];
   });
 }
@@ -222,11 +226,14 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
   for (const raw of value) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
     const record = raw as Record<string, unknown>;
-    const { id, createdAt, status, answeredAt, startedTaskId, requestId } = record;
+    const { id, createdAt, status, answeredAt, startedTaskId, requestId, projectId } = record;
     const card = restoredCard(record.card);
     if (!isTaskSuggestionId(id) || typeof createdAt !== 'number' || !Number.isFinite(createdAt))
       continue;
     if (!STATUSES.includes(status as TaskSuggestionStatus)) continue;
+    // Without its project the card would start in Project chat's own: drop it instead.
+    if (projectId !== undefined && !(typeof projectId === 'string' && SAFE_ID.test(projectId)))
+      continue;
     try {
       result.push({
         id,
@@ -244,6 +251,7 @@ export function restoreTaskSuggestions(value: unknown): TaskSuggestion[] | undef
         ...(typeof startedTaskId === 'string' && startedTaskId && { startedTaskId }),
         ...(isTaskProposalRequestId(requestId) && { requestId }),
         ...(card && { card }),
+        ...(typeof projectId === 'string' && { projectId }),
       });
     } catch {
       // Not worth keeping: the agent can suggest it again.

@@ -232,6 +232,16 @@ async function startAll(creatorTaskId: string, modelFor: (proposalId: string) =>
     );
 }
 
+/** Where a proposal's task starts: a plan card, or another project, named so the card is its confirmation; short, as the label truncates. */
+function proposalLabel(proposal: TaskSuggestion): string {
+  if (proposal.card !== undefined)
+    return `Proposed by Project chat for the card “${proposal.card}”`;
+  if (proposal.projectId === undefined) return 'Proposed by Project chat';
+  const id = proposal.projectId;
+  const name = store.projects.find((p) => p.id === id)?.name ?? 'a removed project';
+  return `Proposed for project “${name}”`;
+}
+
 /**
  * Tasks Project chat proposed while the user confirms tasks first, for its
  * tray above the prompt box: nothing starts until the user starts it. Cards
@@ -262,11 +272,7 @@ export function TaskProposalCards(props: { creatorTaskId: string }) {
         {(proposal) => (
           <SuggestionCard
             suggestion={proposal}
-            label={
-              proposal.card === undefined
-                ? 'Proposed by Project chat'
-                : `Proposed by Project chat for the card “${proposal.card}”`
-            }
+            label={proposalLabel(proposal)}
             startTitle={`Starts the task as Project chat asked, with ${agentNameOf(props.creatorTaskId)}, in the background`}
             open={expanded.isOpen(proposal.id)}
             agent={agentDefOf(props.creatorTaskId)}

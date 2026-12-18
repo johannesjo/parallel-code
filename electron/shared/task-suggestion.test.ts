@@ -152,6 +152,14 @@ describe('Project chat proposals', () => {
     ).not.toHaveProperty('card');
   });
 
+  it('keeps the other project a proposal starts in through saving, and drops a card whose project is not an id', () => {
+    const proposal = suggestion({ requestId: 'plan-1', projectId: 'p2' });
+    expect(restoreTaskSuggestions([proposal])).toEqual([proposal]);
+    // Without its project the card would start in Project chat's own.
+    expect(restoreTaskSuggestions([{ ...proposal, projectId: '../x' }])).toBeUndefined();
+    expect(restoreTaskSuggestions([{ ...proposal, projectId: 7 }])).toBeUndefined();
+  });
+
   it('keeps a proposal’s request id through saving, and drops one that is not an id', () => {
     const proposal = suggestion({ requestId: 'plan-1' });
     expect(restoreTaskSuggestions([proposal])).toEqual([proposal]);
@@ -183,11 +191,17 @@ describe('Project chat proposals', () => {
     expect(
       parseWaitingTaskProposals([
         { proposalId, name: 'Fix auth' },
+        { proposalId, name: 'Fix docs', project: 'Other App' },
+        { proposalId, name: 'Fix more', project: 7 },
         { proposalId: 'junk', name: 'Dropped' },
         { proposalId, name: '' },
         null,
       ]),
-    ).toEqual([{ proposalId, name: 'Fix auth' }]);
+    ).toEqual([
+      { proposalId, name: 'Fix auth' },
+      { proposalId, name: 'Fix docs', project: 'Other App' },
+      { proposalId, name: 'Fix more' },
+    ]);
     expect(parseWaitingTaskProposals('junk')).toEqual([]);
   });
 });

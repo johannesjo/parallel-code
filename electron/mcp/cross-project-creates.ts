@@ -7,16 +7,10 @@ export interface CrossProjectCreateRequest {
   targetProjectName: string;
   newTaskName: string;
   newTaskPrompt: string;
-  /** The answer covers only this task, not the rest of the session. */
-  everyTime: boolean;
 }
 
 export interface CrossProjectCreates {
-  /**
-   * Resolves with the user's answer; rejects when no answer came, so the next call asks
-   * again. A denial holds for the session even when each task is confirmed, so an agent
-   * cannot keep reopening the dialog.
-   */
+  /** Resolves with the user's answer; rejects when no answer came, so the next call asks again. */
   allowed(request: CrossProjectCreateRequest): Promise<boolean>;
   /** Drops answers of sessions that ended; a relaunch is a new session and asks again. */
   forget(liveInstances: ReadonlySet<string>): void;
@@ -26,8 +20,8 @@ const key = (sessionInstanceId: string, projectId: string) =>
   JSON.stringify([sessionInstanceId, projectId]);
 
 /**
- * Starting tasks in another project, confirmed by the user once per session and project,
- * or for each task when `everyTime` is set. Unlike reads, the agent waits for the answer.
+ * Starting tasks in another project, confirmed by the user once per session and project.
+ * Unlike reads, the agent waits for the answer.
  */
 export function createCrossProjectCreates(
   confirm: (request: CrossProjectCreateRequest) => Promise<boolean>,
@@ -47,21 +41,13 @@ export function createCrossProjectCreates(
     async allowed(request) {
       const id = key(request.sessionInstanceId, request.targetProjectId);
       const known = answers.get(id);
-      // Per task, only a denial carries over: an allow or a failed dialog asks this task anew.
-      if (known && !(request.everyTime && (await known.catch(() => true)))) return known;
+      if (known) return known;
       const answer = ask(request);
       answers.set(id, answer);
-      // Forget an allow given for one task, and a dialog that never answered.
-      answer.then(
-        (allowed) => {
-          // A later request may have replaced the entry while this dialog waited its turn.
-          if (!allowed) answers.set(id, answer);
-          else if (request.everyTime && answers.get(id) === answer) answers.delete(id);
-        },
-        () => {
-          if (answers.get(id) === answer) answers.delete(id);
-        },
-      );
+      // Forget a dialog that never answered, so the next call asks again.
+      answer.catch(() => {
+        if (answers.get(id) === answer) answers.delete(id);
+      });
       return answer;
     },
     forget(liveInstances) {

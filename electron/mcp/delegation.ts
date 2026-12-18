@@ -736,9 +736,9 @@ export class DelegationService {
     const confirmEach =
       isKanbanAgentTaskId(creatorTaskId) &&
       this.policies.get(this.requireTask(creatorTaskId).projectId)?.confirmTasks !== false;
-    // Proposal cards start tasks in their own project; another project's task is
-    // confirmed in its dialog instead, for each task while the user confirms tasks.
-    if (!target && (this.proposalRequests.has(key) || confirmEach))
+    // A proposal card names the project it starts in, so it confirms another project's
+    // task too; the session-wide dialog below is for agents that start tasks directly.
+    if (this.proposalRequests.has(key) || confirmEach)
       return this.propose(key, payload, { action: 'propose', ...request, requestId });
     const open = this.openCreatedBy(creatorTaskId);
     if (open >= this.maxIndependentPerCreator)
@@ -757,8 +757,11 @@ export class DelegationService {
       },
     });
     this.openIndependent.set(key, undefined);
+    // shortcut: after a restart and confirming turned off, a retry of a request proposed
+    // for another project asks the dialog before the renderer answers with its card; ask
+    // the renderer first if that rare double confirmation ever matters.
     const allowed = target
-      ? this.allowCrossProjectCreate(caller, target, { name, prompt, everyTime: confirmEach })
+      ? this.allowCrossProjectCreate(caller, target, { name, prompt })
       : Promise.resolve();
     const promise = allowed
       .then(() => this.options.createIndependent({ ...request, requestId, launchId }))
@@ -844,7 +847,7 @@ export class DelegationService {
   private async allowCrossProjectCreate(
     caller: SessionCaller,
     target: { projectId: string; projectName: string },
-    task: { name: string; prompt: string; everyTime: boolean },
+    task: { name: string; prompt: string },
   ): Promise<void> {
     const creator = this.requireTask(caller.taskId);
     const allowed = await this.crossProjectCreates.allowed({
@@ -855,7 +858,6 @@ export class DelegationService {
       targetProjectName: target.projectName,
       newTaskName: task.name,
       newTaskPrompt: task.prompt,
-      everyTime: task.everyTime,
     });
     if (!allowed)
       throw new DelegationError(

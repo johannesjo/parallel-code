@@ -37,7 +37,7 @@ import {
 } from './task-suggestions';
 import { createTask } from './tasks';
 import { DEFAULT_MODEL_CHOICE, reviewerWithModel, type ModelChoice } from '../lib/agent-handoff';
-import type { Task } from './types';
+import type { Project, Task } from './types';
 
 function ownTask(taskId: string): Task | undefined {
   return Object.hasOwn(store.tasks, taskId) ? store.tasks[taskId] : undefined;
@@ -94,6 +94,9 @@ async function propose(
   const same = sameRequest(creator.id, request.requestId);
   if (same) return resultOf(same);
   const input = parseTaskProposalInput(request);
+  // Checked now, as starting it will, so the agent hears at once that it cannot start there.
+  const { id: projectId, name: projectName } = projectForTask(creator, request.projectId);
+  const elsewhere = projectId !== creator.projectId ? projectId : undefined;
   // Checked now, as a task started directly would be, so the agent can name the card again.
   if (input.card !== undefined) {
     if (!(await hasKanbanCard(creator.projectId, input.card)))
@@ -110,7 +113,8 @@ async function propose(
     (s) =>
       s.title.toLowerCase() === input.title.toLowerCase() &&
       s.prompt === input.prompt &&
-      s.card === input.card,
+      s.card === input.card &&
+      s.projectId === elsewhere,
   );
   if (repeat) return resultOf(repeat);
   if (waiting.length >= TASK_SUGGESTION_LIMITS.pending)
@@ -123,17 +127,18 @@ async function propose(
     createdAt: Date.now(),
     status: 'pending',
     requestId: request.requestId,
+    ...(elsewhere && { projectId: elsewhere }),
   };
   setStore('tasks', creator.id, 'taskSuggestions', (list) => [...(list ?? []), proposal]);
   // Off screen, the card would wait unseen; the Board shows it in its Proposed lane.
-  const projectId = creator.projectId;
-  if (!projectChatOnScreen(projectId) && !boardShowsProposals(projectId)) {
+  const chatProjectId = creator.projectId;
+  if (!projectChatOnScreen(chatProjectId) && !boardShowsProposals(chatProjectId)) {
     const count = waiting.length + 1;
     showNotification(
       count === 1
-        ? `Project chat proposes “${input.title}”`
+        ? `Project chat proposes “${input.title}”${elsewhere ? ` in project “${projectName}”` : ''}`
         : `Project chat proposes ${count} tasks`,
-      { action: { label: 'Open Project chat', run: () => openProjectChat(projectId) } },
+      { action: { label: 'Open Project chat', run: () => openProjectChat(chatProjectId) } },
     );
   }
   return resultOf(proposal);
@@ -144,8 +149,27 @@ export async function answerTaskProposalRequest(
   request: TaskProposalRequest,
 ): Promise<TaskProposalResult | WaitingTaskProposal[]> {
   if (request.action === 'list')
-    return taskProposals(request.creatorTaskId).map((p) => ({ proposalId: p.id, name: p.title }));
+    return taskProposals(request.creatorTaskId).map((p) => {
+      const project = p.projectId && store.projects.find((x) => x.id === p.projectId)?.name;
+      return { proposalId: p.id, name: p.title, ...(project && { project }) };
+    });
   return propose(request);
+}
+
+/** The project a task the creator asks for starts in: its own, or another that can take it. */
+function projectForTask(creator: Task, projectId = creator.projectId): Project {
+  const project = store.projects.find((p) => p.id === projectId);
+  if (!project) throw new Error('Project not found');
+  // The user allows a task with its own worktree; without one the agent would work
+  // straight in the other project's folder.
+  if (
+    projectId !== creator.projectId &&
+    (!isPlannableProject(projectId) || project.isGitRepo === false)
+  )
+    throw new Error(
+      `Project "${project.name}" cannot take a task with its own Git worktree; ask the user to start it there.`,
+    );
+  return project;
 }
 
 /**
@@ -169,18 +193,7 @@ export async function createTaskForAgent(
   },
   launchGuard?: (taskId: string) => Promise<void>,
 ): Promise<string> {
-  const projectId = request.projectId ?? creator.projectId;
-  const project = store.projects.find((p) => p.id === projectId);
-  if (!project) throw new Error('Project not found');
-  // The user allowed a task with its own worktree; without one the agent would work
-  // straight in the other project's folder.
-  if (
-    projectId !== creator.projectId &&
-    (!isPlannableProject(projectId) || project.isGitRepo === false)
-  )
-    throw new Error(
-      `Project "${project.name}" cannot take a task with its own Git worktree; ask the user to start it there.`,
-    );
+  const project = projectForTask(creator, request.projectId);
   const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
   if (!agentDef) throw new Error('Creating agent not found');
   const taskId = await createTask({
@@ -193,7 +206,7 @@ export async function createTaskForAgent(
     // user allowed it, and may not start work outside its own container. That
     // allowance covers the creator's project; another project never opted in, so
     // a task there always starts with permission prompts on.
-    skipPermissions: projectId === creator.projectId && creator.propagateSkipPermissions === true,
+    skipPermissions: project.id === creator.projectId && creator.propagateSkipPermissions === true,
     dockerMode: creator.dockerMode,
     dockerSource: creator.dockerSource,
     dockerImage: creator.dockerImage,
@@ -249,7 +262,7 @@ export function markSuggestionStarted(
 
 /**
  * The Project chat a task made from this suggestion belongs to: a proposal's,
- * when the task is in Project chat's own project.
+ * when the task is in the project the proposal named.
  */
 export function proposalCreatorFor(
   source: { taskId: string; suggestionId: string } | undefined,
@@ -257,8 +270,10 @@ export function proposalCreatorFor(
 ): string | undefined {
   if (!source) return undefined;
   const creator = ownTask(source.taskId);
-  return creator?.projectId === projectId &&
-    suggestionOf(source.taskId, source.suggestionId)?.requestId !== undefined
+  const proposal = suggestionOf(source.taskId, source.suggestionId);
+  return creator &&
+    proposal?.requestId !== undefined &&
+    (proposal.projectId ?? creator.projectId) === projectId
     ? creator.id
     : undefined;
 }
@@ -268,12 +283,13 @@ async function startHeld(
   proposal: TaskSuggestion,
   model: ModelChoice,
 ): Promise<string> {
-  const { id, title, prompt, card } = proposal;
+  const { id, title, prompt, card, projectId } = proposal;
   const taskId = await createTaskForAgent(creator, {
     name: title,
     prompt,
     model,
     ...(card !== undefined && { card }),
+    ...(projectId !== undefined && { projectId }),
   });
   markSuggestionStarted(creator.id, id, taskId);
   return taskId;

@@ -488,6 +488,38 @@ it('answers for a request Project chat proposed before a restart instead of star
   expect(vi.mocked(invoke)).not.toHaveBeenCalledWith(IPC.CreateTask, expect.anything());
 });
 
+it('keeps the other project Project chat proposes a task in on its card', async () => {
+  setStore('projects', [
+    { id: 'project', name: 'Project', path: '/tmp/project', color: '' },
+    { id: 'other', name: 'Other', path: '/tmp/other', color: '' },
+  ]);
+  const chat = 'kanban-agent-project';
+  setStore('tasks', chat, { ...task, id: chat, taskSuggestions: [] });
+
+  const reply = await phoneRequest(IPC.MCP_TaskProposalRequest, {
+    action: 'propose',
+    creatorTaskId: chat,
+    requestId: 'r1',
+    name: 'Fix auth',
+    prompt: 'Fix the login flow',
+    projectId: 'other',
+  });
+  expect(reply).toMatchObject({ ok: true, data: { status: 'awaiting_approval' } });
+  expect(store.tasks[chat].taskSuggestions).toMatchObject([
+    { title: 'Fix auth', projectId: 'other' },
+  ]);
+  vi.mocked(invoke).mockClear();
+  const bad = await phoneRequest(IPC.MCP_TaskProposalRequest, {
+    action: 'propose',
+    creatorTaskId: chat,
+    requestId: 'r2',
+    name: 'Fix auth',
+    prompt: 'Fix',
+    projectId: 7,
+  });
+  expect(bad).toMatchObject({ ok: false, error: 'Invalid proposal request' });
+});
+
 it('brings an agent-requested worktree back as a background task resuming its session', async () => {
   const claude = {
     id: 'claude-code',

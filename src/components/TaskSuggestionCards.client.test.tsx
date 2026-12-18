@@ -5,9 +5,9 @@ import { setStore, store } from '../store/core';
 import { setActiveTask } from '../store/navigation';
 import { showNotification } from '../store/notification';
 import { holdTaskSuggestion, startTaskSuggestion } from '../store/task-suggestions';
-import type { Agent, Task } from '../store/types';
+import type { Agent, Project, Task } from '../store/types';
 import type { TaskSuggestion } from '../../electron/shared/task-suggestion';
-import { TaskSuggestionCards } from './TaskSuggestionCards';
+import { TaskProposalCards, TaskSuggestionCards } from './TaskSuggestionCards';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(() => Promise.resolve([])), fireAndForget: vi.fn() }));
 vi.mock('../store/persistence', () => ({ saveState: vi.fn(() => Promise.resolve()) }));
@@ -186,4 +186,31 @@ it('opens the New task form to edit first, unless one is already open', () => {
   expect(store.newTaskPrefillPrompt).toMatchObject({
     taskSuggestion: { suggestionId: pending.id },
   });
+});
+
+it('names the other project a proposal starts in on its card', () => {
+  setStore('projects', [{ id: 'p2', name: 'Other App' } as Project]);
+  setStore('tasks', 'kanban-agent-project-1', {
+    ...structuredClone(task),
+    id: 'kanban-agent-project-1',
+    taskSuggestions: [
+      { ...pending, requestId: 'r1' },
+      { ...pending, id: 'suggestion_other001', requestId: 'r2', projectId: 'p2' },
+    ],
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const disposeCards = render(
+    () => <TaskProposalCards creatorTaskId="kanban-agent-project-1" />,
+    host,
+  );
+  const labels = [...host.querySelectorAll('.task-suggestion-label')].map((el) => el.textContent);
+  expect(labels).toEqual(['Proposed by Project chat', 'Proposed for project “Other App”']);
+  // A project removed while the card waits is still named as another one.
+  setStore('projects', []);
+  expect(host.querySelectorAll('.task-suggestion-label')[1]?.textContent).toBe(
+    'Proposed for project “a removed project”',
+  );
+  disposeCards();
+  setStore('projects', []);
 });

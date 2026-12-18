@@ -13,7 +13,6 @@ function request(extra: Partial<CrossProjectCreateRequest> = {}): CrossProjectCr
     targetProjectName: 'There',
     newTaskName: 'Fix',
     newTaskPrompt: 'Fix it',
-    everyTime: false,
     ...extra,
   };
 }
@@ -61,34 +60,4 @@ it('asks a relaunched session again once the old one is forgotten', async () => 
   creates.forget(new Set());
   await creates.allowed(request());
   expect(confirm).toHaveBeenCalledTimes(2);
-});
-
-it('asks a waiting per-task request itself when the dialog before it failed', async () => {
-  const confirm = vi
-    .fn<(request: CrossProjectCreateRequest) => Promise<boolean>>()
-    .mockRejectedValueOnce(new Error('Desktop app is not available'))
-    .mockResolvedValueOnce(true);
-  const creates = createCrossProjectCreates(confirm);
-  const first = creates.allowed(request({ everyTime: true }));
-  const second = creates.allowed(request({ everyTime: true, newTaskName: 'Other' }));
-  await expect(first).rejects.toThrow('not available');
-  await expect(second).resolves.toBe(true);
-  expect(confirm).toHaveBeenCalledTimes(2);
-});
-
-it('keeps a per-task denial when a later concurrent request is allowed', async () => {
-  const confirm = vi
-    .fn<(request: CrossProjectCreateRequest) => Promise<boolean>>()
-    .mockResolvedValueOnce(true)
-    .mockResolvedValueOnce(false)
-    .mockResolvedValueOnce(true);
-  const creates = createCrossProjectCreates(confirm);
-  const asks = ['A', 'B', 'C'].map((name) =>
-    creates.allowed(request({ everyTime: true, newTaskName: name })),
-  );
-  await Promise.all(asks);
-  await expect(creates.allowed(request({ everyTime: true, newTaskName: 'D' }))).resolves.toBe(
-    false,
-  );
-  expect(confirm).toHaveBeenCalledTimes(3);
 });

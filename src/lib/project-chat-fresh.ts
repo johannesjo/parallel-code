@@ -22,6 +22,8 @@ export type BriefTask = CreatedTaskDetail & { handedOver?: boolean };
 export interface BriefProposal {
   title: string;
   card?: string;
+  /** Another project's name, for a task proposed to start there. */
+  project?: string;
 }
 
 /** How long a handover note may be in the brief; the hook report caps the reply at 2000. */
@@ -82,7 +84,9 @@ function taskLine(task: BriefTask): string {
 function proposalLine(proposal: BriefProposal): string {
   const title = quotableText(proposal.title, PROJECT_CHAT_OUTBOX_LIMITS.name) || 'Untitled task';
   const card = proposal.card && quotableText(proposal.card, PROJECT_CHAT_OUTBOX_LIMITS.name);
-  return `- “${title}”${card ? ` for the card “${card}”` : ''}.`;
+  const project =
+    proposal.project && quotableText(proposal.project, PROJECT_CHAT_OUTBOX_LIMITS.name);
+  return `- “${title}”${card ? ` for the card “${card}”` : ''}${project ? ` in project “${project}”` : ''}.`;
 }
 
 /** How the brief starts, so the transcript can tell it from the user's own message. */
