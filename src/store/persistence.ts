@@ -27,6 +27,7 @@ import { delegationRequest, taskAuthorityInput } from './delegation';
 import { restoreCanvasTaskLinks } from '../lib/canvas-task-links';
 import { parseVoiceSpeed } from '../../electron/shared/voice';
 import { restoreMindMap } from '../graph/model';
+import { batch } from 'solid-js';
 import { produce } from 'solid-js/store';
 import { invoke } from '../lib/ipc';
 import { sanitizeProjectIcon } from '../lib/project-icon';
@@ -1818,9 +1819,10 @@ export async function loadState(): Promise<void> {
   }
 
   // Restored agents are considered running; reflect that immediately in task status dots.
-  for (const agentId of restoredRunningAgentIds) {
-    markAgentSpawned(agentId);
-  }
+  // One batch, so views reading every task's status update once, not once per agent.
+  batch(() => {
+    for (const agentId of restoredRunningAgentIds) markAgentSpawned(agentId);
+  });
 
   syncTerminalCounter();
 
