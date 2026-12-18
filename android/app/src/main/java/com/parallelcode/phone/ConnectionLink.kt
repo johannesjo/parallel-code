@@ -4,7 +4,7 @@ import java.net.URI
 import java.net.URISyntaxException
 import java.net.URLDecoder
 
-/** The "Connect Phone" QR code on the desktop: `http://host:port/?token=<view-only token>`. */
+/** The "Connect phone" QR code on the desktop: `http://host:port/?token=<view-only token>`. */
 data class ConnectionLink(val baseUrl: String, val token: String) {
     val webSocketUrl: String
         get() = "ws" + baseUrl.removePrefix("http") + "/ws"

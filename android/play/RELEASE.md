@@ -76,7 +76,7 @@ Keep up with your coding agents, review their progress, and respond when they ne
 Requires the Parallel Code desktop app and a reachable connection to your computer.
 Coding agents run on your computer; the phone app does not include an AI subscription
 or hosted coding service. Connect over your trusted local network, an encrypted VPN,
-or an HTTPS endpoint you configure. Scan the Connect Phone QR code or paste its link,
+or an HTTPS endpoint you configure. Scan the Connect phone QR code or paste its link,
 then pair with the desktop to enable replies and task actions.
 
 Optional foreground location access identifies your home Wi-Fi so the app can skip

@@ -1,11 +1,11 @@
 # Parallel Code for Android
 
-Native companion app for the desktop's **Connect Phone** (Remote Access) feature. It talks to the same HTTP/WebSocket API as the phone web UI in `src/remote/`.
+Native companion app for the desktop's **Connect phone** (Remote Access) feature. It talks to the same HTTP/WebSocket API as the phone web UI in `src/remote/`.
 
 ## What it does
 
-- **Connect:** scan the QR code in Connect Phone, or paste the link under it. This gives a view-only token.
-- **Pair:** enter the six-digit code from Connect Phone to get a paired token, which may type into terminals. "Keep this phone authorized" asks the desktop to remember the phone across restarts.
+- **Connect:** scan the QR code in Connect phone, or paste the link under it. This gives a view-only token.
+- **Pair:** enter the six-digit code from Connect phone to get a paired token, which may type into terminals. "Keep this phone authorized" asks the desktop to remember the phone across restarts.
 - **Several computers:** link more than one desktop (for example the installed app and a dev build, or two machines) and switch between them in Settings → Computers; each keeps its own pairing.
 - **Agents:** the desktop's task board as one column: the same lanes in the same order (Needs you, Stopped, Working, In pull request, Snoozed & minimized), with each card showing its status, last line, project icon and, once a PR is open, a PR row with what its checks say and whether the desktop is babysitting it. Search by task, project, or agent name, and narrow it with the All / Needs you / Stopped chips. The list sits under the desktop's Claude, Codex, and Antigravity 5-hour and weekly usage meters (hidden on desktops without `/api/mobile/usage`).
 - **Minimized tasks:** tasks minimized on the desktop stay under Needs you while they need you; the others fill the Snoozed & minimized lane when Settings → Show minimized tasks is on.
@@ -109,7 +109,7 @@ The release title starts with `Android`, which Obtainium filters on, and the APK
 QR scanning uses the Google Play services code scanner, so the app needs no camera permission. On phones without Play services, paste the link instead.
 
 After changing scanner dependencies or R8 rules, smoke-test a **minified release APK** on a device
-with Google Play services: tap **Scan QR code**, cancel and reopen it, then scan a Connect Phone QR
+with Google Play services: tap **Scan QR code**, cancel and reopen it, then scan a Connect phone QR
 code. Confirm that the scanner opens and the connection flow continues without a crash. Debug
 builds and JVM unit tests do not exercise R8's removal of the ML Kit registrar constructors.
 If the scanner is unavailable, the app must stay open and offer the paste-link fallback.
