@@ -174,7 +174,7 @@ function OpenTasks(props: { projectId: string }) {
 const chevron = () => <ChevronRightSmallIcon class="overview-row-chevron" />;
 
 function PlanCard(props: { projectId: string }) {
-  // The board opens at once, as its toggle does: a view transition restyles the whole workspace first.
+  // Opens the board at once, as switchWorkspaceView does.
   const openPlan = () => openKanban(props.projectId);
   return (
     <Panel title="Plan" action={undefined}>
