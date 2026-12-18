@@ -1,3 +1,4 @@
+import { createSignal } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { store } from '../store/store';
 import { setStore as setCoreStore } from '../store/core';
@@ -102,6 +103,8 @@ describe('TaskNotesBody plan button', () => {
             onAgentTour={options.onAgentTour ?? (() => undefined)}
             areaQuestion={options.areaQuestion ?? ''}
             onAreaTour={options.onAreaTour ?? (() => undefined)}
+            collapsed={false}
+            onOpenChange={() => undefined}
           />
         ),
         container,
@@ -468,7 +471,10 @@ describe('TaskNotesBody plan button', () => {
 describe('TaskNotesBody notes', () => {
   const plainTask: Task = { ...task, planContent: undefined, planFileName: undefined };
 
-  function renderNotes(notesTask: Task) {
+  function renderNotes(
+    notesTask: Task,
+    options: { collapsed?: () => boolean; onOpenChange?: (open: boolean) => void } = {},
+  ) {
     const container = document.createElement('div');
     document.body.append(container);
     disposers.push(
@@ -483,6 +489,8 @@ describe('TaskNotesBody notes', () => {
             onPlanTour={() => undefined}
             areaQuestion=""
             onAreaTour={() => undefined}
+            collapsed={options.collapsed?.() ?? false}
+            onOpenChange={options.onOpenChange ?? (() => undefined)}
           />
         ),
         container,
@@ -490,6 +498,64 @@ describe('TaskNotesBody notes', () => {
     );
     return container;
   }
+
+  it('shows only the action bar, closed by Add note, while collapsed', () => {
+    const container = renderNotes(plainTask, { collapsed: () => true });
+
+    expect(container.querySelector('textarea')).toBeNull();
+    expect(container.querySelector('.task-pane-heading')).toBeNull();
+    const labels = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim());
+    expect(labels).toEqual(['Tour an area', 'Add note']);
+    expect(container.querySelector<HTMLElement>('.task-notes-body')?.style.minHeight).toBe('31px');
+  });
+
+  it('opens the editor from Add note and puts the cursor in it', async () => {
+    const [collapsed, setCollapsed] = createSignal(true);
+    const onOpenChange = vi.fn((open: boolean) => setCollapsed(!open));
+    const container = renderNotes(plainTask, { collapsed, onOpenChange });
+
+    const addNote = buttonLabelled(container, 'Add note');
+    expect(addNote.style.visibility).toBe('');
+    addNote.click();
+    await Promise.resolve();
+
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+    const textarea = container.querySelector('textarea');
+    expect(textarea).not.toBeNull();
+    expect(document.activeElement).toBe(textarea);
+    // Hidden in place: the pointer that pressed it must not end up on Tour an
+    // area, whose hint would open over the editor.
+    expect(buttonLabelled(container, 'Add note')).toBe(addNote);
+    expect(addNote.style.visibility).toBe('hidden');
+  });
+
+  it('returns keyboard focus to Add note when Escape closes the empty editor', async () => {
+    const [collapsed, setCollapsed] = createSignal(false);
+    const container = renderNotes(plainTask, {
+      collapsed,
+      onOpenChange: (open) => setCollapsed(!open),
+    });
+    const textarea = container.querySelector('textarea');
+    textarea?.focus();
+    textarea?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await Promise.resolve();
+
+    expect(container.querySelector('textarea')).toBeNull();
+    expect(document.activeElement).toBe(buttonLabelled(container, 'Add note'));
+  });
+
+  it('closes an empty editor on Escape, and keeps one that holds a note', () => {
+    const onOpenChange = vi.fn();
+    const escape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true });
+    const empty = renderNotes(plainTask, { onOpenChange });
+    empty.querySelector('textarea')?.dispatchEvent(escape());
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+
+    onOpenChange.mockClear();
+    const written = renderNotes({ ...plainTask, notes: 'Check Sydney.' }, { onOpenChange });
+    written.querySelector('textarea')?.dispatchEvent(escape());
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
 
   it('labels the notes textarea and marks a task without notes or plan as empty', () => {
     const container = renderNotes(plainTask);

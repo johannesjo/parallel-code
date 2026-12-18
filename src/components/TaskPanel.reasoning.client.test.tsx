@@ -346,6 +346,7 @@ vi.mock('./TaskBranchAdoptionBanner', () => ({ TaskBranchAdoptionBanner: () => n
 vi.mock('./TaskSuperProductivityBanner', () => ({ TaskSuperProductivityBanner: () => null }));
 vi.mock('./TaskNotesBody', async (importOriginal) => ({
   notesMinHeight: (await importOriginal<typeof import('./TaskNotesBody')>()).notesMinHeight,
+  TOUR_FOOTER_HEIGHT: (await importOriginal<typeof import('./TaskNotesBody')>()).TOUR_FOOTER_HEIGHT,
   TaskNotesBody: (props: ComponentProps<typeof TaskNotesBody>) => (
     <div>
       <textarea class="test-notes" />
@@ -1305,8 +1306,12 @@ it('gives the focus support column height to changed files until a shell opens, 
     // Oversized pins must scroll inside the column instead of being clipped.
     expect(column.style.maxHeight).toBe('100%');
     expect(column.style.overflow).toBe('auto');
-    // Focus-mode notes are 240px tall plus the 31px tours row, which always
-    // holds Tour an area; a shorter cell would clip their bottom edge.
+    // Without notes the cell is only the 31px tours row, which always holds
+    // Tour an area.
+    expect(notesCell.style.minHeight).toBe('31px');
+    // Focus-mode notes are 240px tall plus that row; a shorter cell would
+    // clip their bottom edge.
+    setTask('notes', 'Check the migration');
     expect(notesCell.style.minHeight).toBe('271px');
     // Without shells the changed files fill the column instead of stopping at their cap.
     expect(filesCell.style.flex).toBe('1 1 0px');

@@ -65,6 +65,7 @@ import { TaskTitleBar } from './TaskTitleBar';
 import { TaskActions } from './TaskActions';
 import { hasShellToolbar } from '../store/shell-toolbar';
 import { TaskBranchInfoBar } from './TaskBranchInfoBar';
+import { createHeaderOneRow } from '../lib/create-header-fit';
 import { TaskAttentionBadges, TaskRoutineBadges } from './TaskHeaderBadges';
 import { TaskBranchAdoptionBanner } from './TaskBranchAdoptionBanner';
 import { ConsultStrip } from './ConsultStrip';
@@ -72,7 +73,7 @@ import { TaskSuperProductivityBanner } from './TaskSuperProductivityBanner';
 import { TaskSuggestionCards } from './TaskSuggestionCards';
 import { VisualizationOfferCard } from './VisualizationOfferCard';
 import { FinishRequestCard } from './FinishRequestCard';
-import { TaskNotesBody, notesMinHeight } from './TaskNotesBody';
+import { TaskNotesBody, notesMinHeight, TOUR_FOOTER_HEIGHT } from './TaskNotesBody';
 import { TaskChangedFilesSection } from './TaskChangedFilesSection';
 import { isCommitHashSelection, type CommitSelection } from './CommitNavBar';
 import { TaskShellSection, shellSectionMinHeight } from './TaskShellSection';
@@ -519,6 +520,7 @@ function TaskPanelBody(props: TaskPanelProps) {
   let panelRef!: HTMLDivElement;
   // The area left of the canvas column: what the split-mode threshold measures.
   let mainRef!: HTMLDivElement;
+  let headerStackRef: HTMLDivElement | undefined;
   let promptRef: HTMLTextAreaElement | undefined;
   let titleEditHandle: EditableTextHandle | undefined;
   let cardLineHandle: CardLineHandle | undefined;
@@ -945,6 +947,15 @@ function TaskPanelBody(props: TaskPanelProps) {
       onTakeTour={openDocumentTour}
     />
   );
+  // A task without notes shows only the notes pane's action bar in the side
+  // column, and the changed files get the height. Once open the editor stays,
+  // so typing or clearing a note never moves the panes around it.
+  const [notesOpen, setNotesOpen] = createSignal(false);
+  createEffect(() => {
+    if (props.task.notes?.trim()) setNotesOpen(true);
+  });
+  // Without git the notes are what fills the column; see `rightColChild`.
+  const notesCollapsed = () => useSplit() && !isGitUnavailable() && !notesOpen();
   const notesBodyEl = (
     <TaskNotesBody
       task={props.task}
@@ -956,6 +967,8 @@ function TaskPanelBody(props: TaskPanelProps) {
       onAgentTour={openAgentTour}
       areaQuestion={areaQuestion()}
       onAreaTour={openAreaTour}
+      collapsed={notesCollapsed()}
+      onOpenChange={setNotesOpen}
     />
   );
   const changedFilesEl = (
@@ -1047,15 +1060,18 @@ function TaskPanelBody(props: TaskPanelProps) {
     resizeLabel: 'Resize notes panel',
     // Never shorter than the pane itself, or the cell clips its bottom edge.
     get minSize() {
-      return notesMinHeight(props.task);
+      return notesCollapsed() ? TOUR_FOOTER_HEIGHT : notesMinHeight(props.task);
     },
     maxAutoSize: NOTES_PANEL_AUTO_MAX,
     // In the split column the shells absorb all free height, so content-sized
     // notes would leave the first terminal nearly the whole column. Give
     // notes a modest start instead; ignored where notes absorb (stack mode).
     get defaultSize() {
+      if (notesCollapsed()) return undefined;
       return props.task.shellAgentIds.length > 0 ? NOTES_SPLIT_DEFAULT : undefined;
     },
+    // Collapsed, the cell is as tall as the action bar, whatever was dragged before.
+    noPin: notesCollapsed,
     content: () => notesBodyEl,
   };
 
@@ -1216,6 +1232,28 @@ function TaskPanelBody(props: TaskPanelProps) {
       </div>
     </div>
   );
+  // Created once: the header moves the bar between its own row and the title
+  // row as the column's width allows, without remounting it.
+  const headerOneRow = createHeaderOneRow(
+    () => headerStackRef,
+    () => `${props.task.name}\n${props.task.savedInitialPrompt ?? ''}`,
+  );
+  const branchBarEl = (
+    <TaskBranchInfoBar
+      task={props.task}
+      inline={headerOneRow()}
+      onEditProject={(id) => setEditingProjectId(id)}
+      onOpenPullRequest={setOpenPrUrl}
+      onFinish={canFinish() ? () => openFinish('merge') : undefined}
+      afterProject={
+        <TaskAttentionBadges
+          task={props.task}
+          onFinish={canFinish() ? () => openFinish('merge') : undefined}
+        />
+      }
+      trailing={<TaskRoutineBadges task={props.task} />}
+    />
+  );
   const mainChild: PanelChild = {
     id: 'main',
     // The canvas needs a usable neighbor; a lone body must fit a 300px task tile.
@@ -1265,10 +1303,12 @@ function TaskPanelBody(props: TaskPanelProps) {
       {/* The title sits above the collaboration banners so they never push it
           to a different height across tasks. */}
       <div
+        ref={headerStackRef}
         class="task-header-stack"
         style={{
-          // The card line is a fixed 28px, the pin row 24px.
-          flex: `0 0 ${(showCardLine() ? 94 : 66) + (showPinRow() ? 24 : 0)}px`,
+          // The card line is a fixed 28px, the pin row 24px; a wide column
+          // has the 28px branch bar inside the title row.
+          flex: `0 0 ${(showCardLine() ? 94 : 66) + (showPinRow() ? 24 : 0) - (headerOneRow() ? 28 : 0)}px`,
           display: 'flex',
           'flex-direction': 'column',
           overflow: 'hidden',
@@ -1285,6 +1325,7 @@ function TaskPanelBody(props: TaskPanelProps) {
             onClose={() => setShowCloseConfirm(true)}
             taskActions={showCardLine() ? undefined : taskActions()}
             actionsPinned={pushing() || pushSuccess()}
+            oneRow={headerOneRow()}
             onTitleEditRef={(h) => (titleEditHandle = h)}
           />
         </div>
@@ -1312,20 +1353,17 @@ function TaskPanelBody(props: TaskPanelProps) {
             <PinRow task={props.task} onOpenCard={openCard} />
           </div>
         </Show>
-        <div style={{ flex: '0 0 28px', overflow: 'hidden' }}>
-          <TaskBranchInfoBar
-            task={props.task}
-            onEditProject={(id) => setEditingProjectId(id)}
-            onOpenPullRequest={setOpenPrUrl}
-            onFinish={canFinish() ? () => openFinish('merge') : undefined}
-            afterProject={
-              <TaskAttentionBadges
-                task={props.task}
-                onFinish={canFinish() ? () => openFinish('merge') : undefined}
-              />
-            }
-            trailing={<TaskRoutineBadges task={props.task} />}
-          />
+        {/* The branch bar's own row. In a wide column the bar sits in the title
+            row's slot instead and this row closes. */}
+        <div
+          class="task-branch-row"
+          style={{
+            flex: '0 0 28px',
+            overflow: 'hidden',
+            display: headerOneRow() ? 'none' : undefined,
+          }}
+        >
+          {branchBarEl}
         </div>
       </div>
       <Show

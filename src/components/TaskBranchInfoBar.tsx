@@ -126,6 +126,8 @@ interface TaskBranchInfoBarProps {
   afterProject?: JSX.Element;
   /** Routine items closing the row; the first to be cut when the column is narrow. */
   trailing?: JSX.Element;
+  /** The bar sits in the title row, as wide as its content, instead of filling a row of its own. */
+  inline?: boolean;
 }
 
 export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
@@ -134,9 +136,15 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
   const [confirmRemove, setConfirmRemove] = createSignal<string | null>(null);
   // Keep project color separate from the status indicators above the bar. A
   // project icon carries the color itself, so it replaces the stripe.
-  const projectStripe = () => {
+  const stripeColor = () => {
     const p = project();
-    return p?.color && !p.icon ? { 'border-left': `3px solid ${p.color}` } : undefined;
+    return p?.color && !p.icon ? p.color : undefined;
+  };
+  // In the title row a full-height stripe would read as a divider after the
+  // title, so a short mark carries the color there.
+  const projectStripe = () => {
+    const color = stripeColor();
+    return color && !props.inline ? { 'border-left': `3px solid ${color}` } : undefined;
   };
   const mod = isMac ? 'Cmd' : 'Ctrl';
   const isPrUrl = (url: string | undefined): boolean => {
@@ -217,9 +225,18 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
 
   return (
     <InfoBar
-      class={`task-branch-info-bar${codeProjects().length === 1 ? ' task-branch-info-bar--single-project' : ''}`}
+      class={`task-branch-info-bar${codeProjects().length === 1 ? ' task-branch-info-bar--single-project' : ''}${props.inline ? ' task-branch-info-bar--inline' : ''}`}
       style={projectStripe()}
     >
+      <Show when={props.inline && stripeColor()}>
+        {(color) => (
+          <span
+            class="task-branch-project-mark"
+            aria-hidden="true"
+            style={{ background: color() }}
+          />
+        )}
+      </Show>
       <Show when={project()}>
         {(p) => (
           <>
@@ -438,6 +455,8 @@ export function TaskBranchInfoBar(props: TaskBranchInfoBarProps) {
           Existing worktree
         </span>
       </Show>
+      {/* Takes the row's free width, which the header measures to tell whether the bar fits in the title row. */}
+      <span class="task-branch-fill" aria-hidden="true" />
       {props.trailing}
       <Show when={!hasShellToolbar(props.task)}>
         {/* Stands in for the shell toolbar the stacked view drops while it is empty. */}

@@ -1,4 +1,4 @@
-import { Show, createSignal, onMount } from 'solid-js';
+import { Show, createMemo, createSignal, onMount } from 'solid-js';
 import type { JSX } from 'solid-js';
 import {
   store,
@@ -37,6 +37,10 @@ interface TaskNotesBodyProps {
   /** The latest question an area tour was asked here, or empty. */
   areaQuestion: string;
   onAreaTour: (question: string) => void;
+  /** Only the action bar shows, with Add note in it: the side column's rest for a task without notes. */
+  collapsed: boolean;
+  /** Add note opens the editor; Escape in an empty one closes it again. */
+  onOpenChange: (open: boolean) => void;
 }
 
 /** Inset of the send button from the notes panel's bottom-right corner. */
@@ -50,7 +54,7 @@ const sendButtonStyle: JSX.CSSProperties = {
 };
 
 /** What the footer bar adds: `.change-tour-action` min-height plus its border-top. */
-const TOUR_FOOTER_HEIGHT = 31;
+export const TOUR_FOOTER_HEIGHT = 31;
 
 /**
  * Height the notes pane needs. Panels that host it use this as their floor:
@@ -89,9 +93,28 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
     !!props.agentId &&
     !isAgentAskingQuestion(props.agentId);
   let notesRef: HTMLTextAreaElement | undefined;
+  let addNoteRef: HTMLButtonElement | undefined;
   onMount(() => {
-    useFocusRegistration(`${props.task.id}:notes`, () => notesRef?.focus());
+    useFocusRegistration(`${props.task.id}:notes`, () =>
+      (props.collapsed ? addNoteRef : notesRef)?.focus(),
+    );
   });
+  // Once shown, Add note keeps its place, hidden while the editor is open:
+  // otherwise Tour an area would widen under the pointer that just pressed
+  // it, and its hint would open over the editor.
+  const hadAddNote = createMemo<boolean>((had) => had || props.collapsed, false);
+  const addNote = () => {
+    props.onOpenChange(true);
+    // The editor is in the page by now; the press that opened it goes on typing.
+    queueMicrotask(() => notesRef?.focus());
+  };
+  // No collapse on blur: the panes below would move under a click in progress.
+  const closeIfEmpty = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape' || !isEmpty()) return;
+    props.onOpenChange(false);
+    // The editor that held the focus is gone; keep it in this pane.
+    queueMicrotask(() => addNoteRef?.focus());
+  };
 
   // Keep notes visible and stable while typing; plans open in the viewer.
   const isEmpty = () => !props.task.notes?.trim();
@@ -106,72 +129,75 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
       data-panel-focused={isPanelFocused(props.task.id, 'notes') ? 'true' : 'false'}
       style={{
         width: '100%',
-        height: '100%',
-        'min-height': `${notesMinHeight(props.task)}px`,
+        height: props.collapsed ? undefined : '100%',
+        'min-height': `${props.collapsed ? TOUR_FOOTER_HEIGHT : notesMinHeight(props.task)}px`,
         display: 'flex',
         'flex-direction': 'column',
       }}
       onPointerDown={() => setTaskFocusedPanel(props.task.id, 'notes')}
     >
-      <div class="task-pane-heading" style={{ 'font-size': sf(11) }}>
-        Notes
-      </div>
-      <div
-        style={{
-          flex: '1',
-          display: 'flex',
-          'flex-direction': 'column',
-          position: 'relative',
-          'min-height': '0',
-        }}
-      >
-        <textarea
-          ref={(el) => (notesRef = el)}
-          value={props.task.notes}
-          onInput={(e) => updateTaskNotes(props.task.id, e.currentTarget.value)}
-          aria-label="Task notes"
-          placeholder="Add a note…"
-          style={{
-            width: '100%',
-            flex: '1',
-            background: theme.taskPanelBg,
-            border: 'none',
-            // The right padding keeps every line clear of the send button overlaid in the corner.
-            padding: '8px 36px 32px 12px',
-            color: theme.fg,
-            'font-size': sf(12),
-            'font-family': "'JetBrains Mono', monospace",
-            resize: 'none',
-            outline: 'none',
-          }}
-        />
-        <div style={sendButtonStyle}>
-          <button
-            class="send-notes-btn"
-            type="button"
-            disabled={!canSendNotes()}
-            onClick={() => void handleSendNotes()}
-            title="Send notes as a prompt to the agent"
-            aria-label="Send notes as a prompt to the agent"
-            style={{
-              width: '22px',
-              height: '22px',
-              padding: '0',
-              display: 'flex',
-              'align-items': 'center',
-              'justify-content': 'center',
-              background: theme.bgInput,
-              color: theme.fg,
-              border: `1px solid ${theme.border}`,
-              'border-radius': '50%',
-              cursor: canSendNotes() ? 'pointer' : 'default',
-              opacity: canSendNotes() ? '1' : '0.4',
-            }}
-          >
-            <ArrowDownIcon size={12} />
-          </button>
+      <Show when={!props.collapsed}>
+        <div class="task-pane-heading" style={{ 'font-size': sf(11) }}>
+          Notes
         </div>
-      </div>
+        <div
+          style={{
+            flex: '1',
+            display: 'flex',
+            'flex-direction': 'column',
+            position: 'relative',
+            'min-height': '0',
+          }}
+        >
+          <textarea
+            ref={(el) => (notesRef = el)}
+            value={props.task.notes}
+            onInput={(e) => updateTaskNotes(props.task.id, e.currentTarget.value)}
+            onKeyDown={closeIfEmpty}
+            aria-label="Task notes"
+            placeholder="Add a note…"
+            style={{
+              width: '100%',
+              flex: '1',
+              background: theme.taskPanelBg,
+              border: 'none',
+              // The right padding keeps every line clear of the send button overlaid in the corner.
+              padding: '8px 36px 32px 12px',
+              color: theme.fg,
+              'font-size': sf(12),
+              'font-family': "'JetBrains Mono', monospace",
+              resize: 'none',
+              outline: 'none',
+            }}
+          />
+          <div style={sendButtonStyle}>
+            <button
+              class="send-notes-btn"
+              type="button"
+              disabled={!canSendNotes()}
+              onClick={() => void handleSendNotes()}
+              title="Send notes as a prompt to the agent"
+              aria-label="Send notes as a prompt to the agent"
+              style={{
+                width: '22px',
+                height: '22px',
+                padding: '0',
+                display: 'flex',
+                'align-items': 'center',
+                'justify-content': 'center',
+                background: theme.bgInput,
+                color: theme.fg,
+                border: `1px solid ${theme.border}`,
+                'border-radius': '50%',
+                cursor: canSendNotes() ? 'pointer' : 'default',
+                opacity: canSendNotes() ? '1' : '0.4',
+              }}
+            >
+              <ArrowDownIcon size={12} />
+            </button>
+          </div>
+        </div>
+      </Show>
       {/* The same flat bar the Changed files panel uses for its Change Tour, so
           these actions sit beside the note instead of covering the text in it. */}
       {/* Always there: an area of the code can be toured before there is a plan. */}
@@ -239,6 +265,17 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
             dockerMode={props.task.dockerMode}
             onAsk={props.onAreaTour}
           />
+          <Show when={hadAddNote()}>
+            <button
+              ref={addNoteRef}
+              type="button"
+              class="change-tour-action change-tour-segment"
+              style={{ visibility: props.collapsed ? undefined : 'hidden' }}
+              onClick={addNote}
+            >
+              <span class="change-tour-action-label">Add note</span>
+            </button>
+          </Show>
         </div>
       </div>
     </div>

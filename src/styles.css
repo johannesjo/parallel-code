@@ -55,13 +55,11 @@
   --task-container-bg: #151e28;
   --task-panel-bg: #1c2630;
 
-  /* A thin line with a soft inner glow marks the focused pane without the
-     weight of a 2px frame. Both are inset shadows, so the pane's own clip
-     never cuts them, and the small radius keeps the corners from reading as
-     a box drawn on top. Square looks override both. */
-  --pane-focus-ring:
-    inset 0 0 0 1.5px var(--border-focus),
-    inset 0 0 14px -6px color-mix(in srgb, var(--border-focus) 55%, transparent);
+  /* A hairline marks the focused pane without the weight of a 2px frame. It
+     keeps the full focus colour, so it stays easy to find. An inset shadow,
+     so the pane's own clip never cuts it, and the small radius keeps the
+     corners from reading as a box drawn on top. Square looks override both. */
+  --pane-focus-ring: inset 0 0 0 1px var(--border-focus);
   --pane-focus-radius: 4px;
 
   --shadow-soft: 0 14px 30px rgba(0, 0, 0, 0.28);
@@ -199,6 +197,45 @@ body.font-smoothing {
   letter-spacing: -0.025em;
 }
 
+/* A column wide enough for title, branch bar and actions side by side shows
+   them in one row (`createHeaderOneRow` decides). The divider the branch bar
+   draws below the header moves here, inside the same 38px. */
+.task-title-bar[data-one-row='true'] {
+  grid-template-columns: auto auto minmax(0, 1fr);
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* Renaming needs the row's width: the field covers the branch bar's place, so
+   nothing moves while typing and the bar is back once the name is set. */
+.task-title-bar[data-one-row='true'] > .editable-text-input {
+  grid-column: 2 / -1;
+  grid-row: 1;
+}
+
+.task-title-bar[data-one-row='true']:has(> .editable-text-input) > .task-title-branch-slot {
+  visibility: hidden;
+}
+
+/* Empty in a two-row header, where it would otherwise take a grid cell. In
+   one row it is as wide as the branch bar's content, which the header has
+   measured to fit before the title actions. The width limit and the clipping
+   only hold a bar that outgrew its place until the header has measured again
+   and gone back to two rows, which happens before the next paint. */
+.task-title-branch-slot {
+  display: none;
+}
+
+.task-title-bar[data-one-row='true'] > .task-title-branch-slot {
+  display: block;
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: start;
+  min-width: 0;
+  max-width: calc(100% - var(--title-actions-width, 0px) - 16px);
+  overflow: hidden;
+}
+
 /* Overlaid rather than a grid column, so columns you are not working in show
    the whole title. They appear on the active column, on hovering anywhere in
    the task column (not only its title bar) and on keyboard
@@ -228,7 +265,8 @@ body.font-smoothing {
   pointer-events: none;
 }
 
-.task-title-bar:is(
+/* In one row the title is never under the actions: the branch bar ends before them. */
+.task-title-bar:not([data-one-row='true']):is(
     [data-active='true'],
     [data-actions-pinned='true'],
     .task-column:hover *,
@@ -734,7 +772,38 @@ body.font-smoothing {
 
 .task-branch-path {
   flex: 0 0 auto;
-  margin-right: auto;
+}
+
+/* Pushes the routine badges and the terminal button to the row's end. */
+.task-branch-fill {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* In the title row (a wide column) the bar is sized by its content, so it
+   cannot be a size container. It keeps that width even where its slot is
+   narrower: the header measures what the bar needs, not what it was given,
+   and a squeezed bar would always seem to fit. The divider moves to the title
+   bar. Three classes, so each look's own divider rule gives way. */
+.task-title-branch-slot > .task-branch-info-bar.task-branch-info-bar--inline {
+  container-type: normal;
+  width: max-content;
+  border-bottom: 0;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+/* A share of the bar's width means nothing while the bar is sized by its content. */
+.task-branch-info-bar--inline .task-branch-source {
+  max-width: 32ch;
+}
+
+.task-branch-project-mark {
+  flex: 0 0 auto;
+  width: 3px;
+  height: 12px;
+  margin-right: 8px;
+  border-radius: 1px;
 }
 
 .task-branch-existing-worktree {
@@ -742,6 +811,8 @@ body.font-smoothing {
   flex: 0 0 auto;
 }
 
+/* `ONE_ROW_MIN_WIDTH` in `src/lib/header-fit.ts` sits just above the widest
+   of these: the header measures the bar with its full labels. */
 @container task-branch-info (max-width: 720px) {
   .task-branch-source-prefix,
   .task-branch-source-label {
@@ -960,7 +1031,8 @@ html[data-look='parallel-code'] .task-title-actions {
   background: transparent;
 }
 
-html[data-look='parallel-code'] .task-branch-info-bar {
+html[data-look='parallel-code'] .task-branch-info-bar,
+html[data-look='parallel-code'] .task-title-bar[data-one-row='true'] {
   border-color: var(--border-subtle);
 }
 
@@ -1119,7 +1191,8 @@ html[data-look='noir'] .task-title-actions {
   background: transparent;
 }
 
-html[data-look='noir'] .task-branch-info-bar {
+html[data-look='noir'] .task-branch-info-bar,
+html[data-look='noir'] .task-title-bar[data-one-row='true'] {
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -1269,9 +1342,8 @@ html[data-look='obsidian-light'] {
   background: none;
 }
 
-/* Flat and square: the focus ring keeps its line but drops the glow. */
+/* Flat and square: the focus ring keeps its line, without rounded corners. */
 html[data-look^='obsidian'] {
-  --pane-focus-ring: inset 0 0 0 1.5px var(--border-focus);
   --pane-focus-radius: 0px;
 }
 
@@ -1319,7 +1391,8 @@ html[data-look^='obsidian'] .task-column.active {
   border-top-color: var(--accent) !important;
 }
 
-html[data-look^='obsidian'] .task-branch-info-bar {
+html[data-look^='obsidian'] .task-branch-info-bar,
+html[data-look^='obsidian'] .task-title-bar[data-one-row='true'] {
   border-bottom-color: var(--border-subtle);
 }
 
@@ -1856,7 +1929,8 @@ html[data-look^='islands-'] .task-column.focus-mode .task-header-stack {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
 }
 
-html[data-look^='islands-'] .task-column.focus-mode .task-branch-info-bar {
+html[data-look^='islands-'] .task-column.focus-mode .task-branch-info-bar,
+html[data-look^='islands-'] .task-column.focus-mode .task-title-bar[data-one-row='true'] {
   border-bottom: none;
 }
 
@@ -1996,7 +2070,9 @@ html[data-look='noir'] .task-column .resize-handle-h::before {
    inter-panel divider for themes that use full-bleed seams instead of
    gapped islands (islands, workbench). */
 html[data-look^='islands-'] .task-branch-info-bar,
-html[data-look='workbench'] .task-branch-info-bar {
+html[data-look='workbench'] .task-branch-info-bar,
+html[data-look^='islands-'] .task-title-bar[data-one-row='true'],
+html[data-look='workbench'] .task-title-bar[data-one-row='true'] {
   border-bottom: 1px solid var(--border);
 }
 

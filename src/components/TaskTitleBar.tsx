@@ -31,6 +31,8 @@ interface TaskTitleBarProps {
   taskActions?: JSX.Element;
   /** A push in progress or just done keeps the actions visible in every column. */
   actionsPinned: boolean;
+  /** The column is wide enough for the branch bar to sit in this row's slot. */
+  oneRow: boolean;
   onTitleEditRef: (h: EditableTextHandle) => void;
 }
 
@@ -68,6 +70,9 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
   });
 
   function handleTitleMouseDown(e: MouseEvent) {
+    // The branch bar is no handle in its own row, so it is none here either:
+    // a press between its controls must not drag the column.
+    if (e.target instanceof Element && e.target.closest('.task-title-branch-slot')) return;
     handleDragReorder(e, {
       itemId: props.task.id,
       getTaskOrder: () => computeTileOrder(),
@@ -82,6 +87,7 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
       class="task-title-bar"
       data-active={props.isActive}
       data-actions-pinned={props.actionsPinned}
+      data-one-row={props.oneRow ? 'true' : undefined}
       onMouseDown={handleTitleMouseDown}
     >
       <TaskStatusGlyph taskId={props.task.id} />
@@ -92,6 +98,9 @@ export function TaskTitleBar(props: TaskTitleBarProps) {
         title={props.task.savedInitialPrompt || titleLabel()}
         ref={(h) => props.onTitleEditRef(h)}
       />
+      {/* Holds the branch bar while the header is one row. The task panel moves
+          the bar in and out by hand, so a width change never remounts it. */}
+      <div class="task-title-branch-slot" />
       <div ref={actionsRef} class="task-title-actions">
         {props.taskActions}
         <div class="task-action-group" role="group" aria-label="View actions">

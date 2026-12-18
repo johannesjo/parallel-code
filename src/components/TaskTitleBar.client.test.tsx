@@ -36,6 +36,7 @@ let container: HTMLDivElement;
 let dispose: () => void;
 const [pushing, setPushing] = createSignal(false);
 const [pushSuccess, setPushSuccess] = createSignal(false);
+const [oneRow, setOneRow] = createSignal(false);
 const [tour, setTour] = createSignal<{ generatedAt: number; fingerprint: string; stops: number }>();
 const onFinish = vi.fn();
 const onCreatePr = vi.fn();
@@ -49,6 +50,7 @@ beforeEach(() => {
   setStore('focusMode', false);
   setPushing(false);
   setPushSuccess(false);
+  setOneRow(false);
   setTour(undefined);
   onFinish.mockClear();
   onCreatePr.mockClear();
@@ -72,6 +74,7 @@ beforeEach(() => {
           />
         }
         actionsPinned={pushing() || pushSuccess()}
+        oneRow={oneRow()}
         onTitleEditRef={() => undefined}
       />
     ),
@@ -88,6 +91,36 @@ const button = (name: string) =>
   [...container.querySelectorAll('button')].find(
     (b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name,
   );
+
+it('keeps a place for the branch bar between the title and the actions', () => {
+  const bar = container.querySelector<HTMLElement>('.task-title-bar');
+  const slot = container.querySelector('.task-title-branch-slot');
+  expect(bar?.dataset.oneRow).toBeUndefined();
+  expect(slot?.previousElementSibling?.classList.contains('editable-text')).toBe(true);
+  expect(slot?.nextElementSibling?.classList.contains('task-title-actions')).toBe(true);
+
+  setOneRow(true);
+  expect(bar?.dataset.oneRow).toBe('true');
+  // The same slot stays: the header moves the branch bar into it by hand.
+  expect(container.querySelector('.task-title-branch-slot')).toBe(slot);
+});
+
+it('drags the column from the title, but not from the branch bar in its row', () => {
+  container.dataset.taskId = 'one';
+  setOneRow(true);
+  const startsDrag = (from: Element | null) => {
+    from?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0, clientX: 10 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 60 }));
+    const dragging = document.body.classList.contains('dragging-task');
+    window.dispatchEvent(new MouseEvent('mouseup'));
+    return dragging;
+  };
+  const branchBarPart = document.createElement('span');
+  container.querySelector('.task-title-branch-slot')?.append(branchBarPart);
+
+  expect(startsDrag(branchBarPart)).toBe(false);
+  expect(startsDrag(container.querySelector('.task-title-bar > .editable-text'))).toBe(true);
+});
 
 it('offers Finish as a labelled action that reflects push progress', () => {
   const finish = button('Finish');

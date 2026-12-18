@@ -132,47 +132,56 @@ export function FinishRequestCard(props: { task: Task }) {
     <Show when={request()}>
       {(req) => (
         <section class="task-suggestions" aria-label="Finish request">
-          <article class="task-suggestion" aria-label={`${heading()}: ${props.task.branchName}`}>
-            <div class="task-suggestion-label">{heading()}</div>
-            <div
-              class="task-suggestion-title"
-              classList={{ 'finish-request-conflict': view()?.conflicts === true }}
-              role="status"
-            >
-              {view()?.text}
-              <Show when={req().userApproved}>{approvalNote()}</Show>
-            </div>
-            {/* Right under the status: a failed merge is what the user needs to read next. */}
-            <Show when={runtime().note}>
-              {(note) => (
-                <p
-                  class="task-suggestion-tldr"
-                  classList={{
-                    'finish-request-failure': mergeFailed(),
-                    'finish-request-conflict': runtime().conflicts === true,
-                  }}
-                  role={mergeFailed() ? 'alert' : 'status'}
+          <article
+            class="task-suggestion finish-request"
+            aria-label={`${heading()}: ${props.task.branchName}`}
+          >
+            {/* What is asked sits beside the buttons while the column has room. */}
+            <div class="finish-request-text">
+              <div class="finish-request-head">
+                <div class="task-suggestion-label">{heading()}</div>
+                <div
+                  class="task-suggestion-title"
+                  classList={{ 'finish-request-conflict': view()?.conflicts === true }}
+                  role="status"
                 >
-                  <Show when={mergeFailed()}>
-                    <AlertIcon size={13} />
-                  </Show>
-                  {note()}
-                </p>
-              )}
-            </Show>
-            <p class="task-suggestion-tldr">
-              {next()} {agentName()} asked to merge {route()} at commit {req().headSha.slice(0, 7)}.
-            </p>
-            <Show when={req().closes.length || req().followUps.length}>
+                  {view()?.text}
+                  <Show when={req().userApproved}>{approvalNote()}</Show>
+                </div>
+              </div>
+              {/* Right under the status: a failed merge is what the user needs to read next. */}
+              <Show when={runtime().note}>
+                {(note) => (
+                  <p
+                    class="task-suggestion-tldr"
+                    classList={{
+                      'finish-request-failure': mergeFailed(),
+                      'finish-request-conflict': runtime().conflicts === true,
+                    }}
+                    role={mergeFailed() ? 'alert' : 'status'}
+                  >
+                    <Show when={mergeFailed()}>
+                      <AlertIcon size={13} />
+                    </Show>
+                    {note()}
+                  </p>
+                )}
+              </Show>
               <p class="task-suggestion-tldr">
-                <Show when={req().closes.length}>
-                  {view()?.prNumber ? 'Closes ' : 'Close by hand after merging: '}
-                  {issues(req().closes)}
-                </Show>
-                <Show when={req().closes.length && req().followUps.length}> · </Show>
-                <Show when={req().followUps.length}>Follow-ups: {issues(req().followUps)}</Show>
+                {next()} {agentName()} asked to merge {route()} at commit{' '}
+                {req().headSha.slice(0, 7)}.
               </p>
-            </Show>
+              <Show when={req().closes.length || req().followUps.length}>
+                <p class="task-suggestion-tldr">
+                  <Show when={req().closes.length}>
+                    {view()?.prNumber ? 'Closes ' : 'Close by hand after merging: '}
+                    {issues(req().closes)}
+                  </Show>
+                  <Show when={req().closes.length && req().followUps.length}> · </Show>
+                  <Show when={req().followUps.length}>Follow-ups: {issues(req().followUps)}</Show>
+                </p>
+              </Show>
+            </div>
             <div class="task-suggestion-actions">
               <button
                 type="button"

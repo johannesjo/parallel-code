@@ -111,6 +111,28 @@
   min-width: 11.5em;
 }
 
+/* The finish card puts what is asked beside its buttons while the column has
+   room, so a routine request is two lines, not four. The buttons wrap below
+   the text in a narrow column, and stay at the top when a note is added. */
+.finish-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 16px;
+}
+.finish-request-text {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.finish-request-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+}
+.finish-request > .task-suggestion-actions {
+  margin-top: 0;
+}
 /* Conflicts block the merge: the one urgent line on the card. */
 .task-suggestion .finish-request-conflict {
   color: var(--error);

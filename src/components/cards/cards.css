@@ -16,14 +16,13 @@
   opacity: 0.55;
 }
 
-/* A quiet label in the slot-label style: the content speaks first. */
+/* A heading, one step above the slot labels inside the card, so a column of
+   cards reads as sections rather than as one run of small capitals. */
 .card-name {
   flex-shrink: 0;
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
 }
 /* Shrinks last and ends in an ellipsis, so a long run error never widens the card. */
 .card-meta {
@@ -270,9 +269,8 @@
   min-width: 0;
   color: var(--fg);
 }
-.slot-list li[data-severity='block'] {
-  color: var(--error);
-}
+/* A blocking item is marked by its red "!" alone (below); a whole sentence
+   in red reads as a failure, and most of these are questions. */
 .slot-list li[data-state='done'],
 .slot-list li[data-state='todo'] {
   color: var(--fg-subtle);

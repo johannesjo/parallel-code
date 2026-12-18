@@ -352,6 +352,9 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                   {(agentId, i) => {
                     const agent = () => store.agents[agentId];
                     const selected = () => props.selectedAgentId === agentId;
+                    // A single agent is a label, not a choice: the accent only
+                    // marks which one of several is showing.
+                    const marked = () => selected() && props.task.agentIds.length > 1;
                     return (
                       <span
                         style={{
@@ -375,17 +378,17 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                             gap: '4px',
                             height: '20px',
                             padding: '0 7px',
-                            background: selected() ? theme.bgSelected : theme.bgInput,
-                            border: selected()
+                            background: marked()
+                              ? theme.bgSelected
+                              : props.task.agentIds.length > 1
+                                ? theme.bgInput
+                                : 'transparent',
+                            border: marked()
                               ? `1px solid ${theme.accent}`
                               : `1px solid ${theme.border}`,
                             'border-right':
-                              props.task.agentIds.length > 1
-                                ? 'none'
-                                : selected()
-                                  ? `1px solid ${theme.accent}`
-                                  : `1px solid ${theme.border}`,
-                            color: selected() ? theme.fg : theme.fgMuted,
+                              props.task.agentIds.length > 1 ? 'none' : `1px solid ${theme.border}`,
+                            color: marked() ? theme.fg : theme.fgMuted,
                             'border-radius': props.task.agentIds.length > 1 ? '5px 0 0 5px' : '5px',
                             cursor: 'pointer',
                             'font-size': sf(11),

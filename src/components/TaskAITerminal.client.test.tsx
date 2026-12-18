@@ -195,6 +195,22 @@ it('focuses and switches borrowed terminals without leaving the document', async
   expect(store.activeAgentId).toBe('agent');
 });
 
+it('marks the showing agent with the accent only when there are several to choose from', () => {
+  mount();
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('.agent-tab')];
+  // A lone agent is a label: it stays pressed for assistive tech but takes no accent.
+  expect(tabs()).toHaveLength(1);
+  expect(tabs()[0].getAttribute('aria-pressed')).toBe('true');
+  expect(tabs()[0].getAttribute('style')).not.toContain('--accent');
+  expect(tabs()[0].getAttribute('style')).not.toContain('--bg-selected');
+
+  setStore('agents', 'second', { ...store.agents.agent, id: 'second' });
+  setStore('tasks', 'task', 'agentIds', ['agent', 'second']);
+  expect(tabs()).toHaveLength(2);
+  expect(tabs()[0].getAttribute('style')).toContain('--accent');
+  expect(tabs()[1].getAttribute('style')).not.toContain('--accent');
+});
+
 it('keeps the remaining agent in its own terminal when the main chat agent is closed', async () => {
   setStore('agents', 'second', { ...store.agents.agent, id: 'second' });
   setStore('tasks', 'task', 'agentIds', ['agent', 'second']);
