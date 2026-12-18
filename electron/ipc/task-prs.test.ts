@@ -19,11 +19,13 @@ vi.mock('./git.js', () => ({ getMainBranch: mockGetMainBranch }));
 vi.mock('./git-exec.js', () => ({ exec: mockExec, MAX_BUFFER: 1024 }));
 
 import { detectTaskPrs } from './task-prs.js';
+import { __resetRemotesForTests } from './git-remotes.js';
 
 const prsByRepo = new Map<string, string[] | Error>();
 
 beforeEach(() => {
   vi.clearAllMocks();
+  __resetRemotesForTests();
   prsByRepo.clear();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   mockGetMainBranch.mockResolvedValue('main');
@@ -152,6 +154,7 @@ describe('detectTaskPrs', () => {
     let refsHoldingTip: string[];
     // `git reflog show --format=%H%x00%gs refs/heads/task/x`, newest first.
     let reflog: string[];
+    const refReads = () => mockExec.mock.calls.filter(([, args]) => args[0] === 'for-each-ref');
 
     beforeEach(() => {
       remoteRefsAtTip = ['origin/2026-12-02-fix-login'];
@@ -159,6 +162,7 @@ describe('detectTaskPrs', () => {
       reflog = [`${tip}\0commit: fix login`, 'a1b2c3\0branch: Created from main'];
       mockExec.mockImplementation((_cmd: string, args: string[]) => {
         const lines = (refs: string[]) => Promise.resolve({ stdout: refs.join('\n') + '\n' });
+        if (args[0] === 'remote') return lines(['origin\tgit@github.com:a/b.git (fetch)']);
         if (args[0] === 'reflog') return lines(args.includes('refs/heads/task/x') ? reflog : []);
         if (args.includes('--points-at'))
           return lines(remoteRefsAtTip.map((r) => `refs/remotes/${r}`));
@@ -166,6 +170,14 @@ describe('detectTaskPrs', () => {
         if (args.includes('refs/heads/task/x')) return lines([`refs/heads/task/x ${tip}`]);
         return Promise.resolve({ stdout: '' });
       });
+    });
+
+    // Startup detects every task's PRs at once.
+    it('looks for no pushed names in a repository without remotes', async () => {
+      mockExec.mockResolvedValue({ stdout: '' });
+
+      await expect(detectTaskPrs('/wt', 'task/x')).resolves.toEqual({ url: null, extras: [] });
+      expect(mockExec.mock.calls.map(([, args]) => (args as string[])[0])).toEqual(['remote']);
     });
 
     it('finds the PR opened from the pushed name', async () => {
@@ -235,7 +247,7 @@ describe('detectTaskPrs', () => {
       mockExec.mockResolvedValue({ stdout: `refs/heads/task/x/child ${tip}\n` });
 
       await expect(detectTaskPrs('/wt', 'task/x')).resolves.toEqual({ url: null, extras: [] });
-      expect(mockExec).toHaveBeenCalledTimes(1);
+      expect(refReads()).toHaveLength(1);
     });
 
     it('still adopts a printed PR link of its own when a pushed name cannot be looked up', async () => {
@@ -407,10 +419,12 @@ describe('detectTaskPrs', () => {
     });
 
     it('asks nothing more when the task branch does not exist', async () => {
-      mockExec.mockResolvedValue({ stdout: '' });
+      mockExec.mockImplementation((_cmd: string, args: string[]) =>
+        Promise.resolve({ stdout: args[0] === 'remote' ? 'origin\tgit@github.com:a/b.git\n' : '' }),
+      );
 
       await expect(detectTaskPrs('/wt', 'task/x')).resolves.toEqual({ url: null, extras: [] });
-      expect(mockExec).toHaveBeenCalledTimes(1);
+      expect(refReads()).toHaveLength(1);
     });
   });
 

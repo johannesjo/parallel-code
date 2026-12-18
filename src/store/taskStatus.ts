@@ -1704,6 +1704,24 @@ let activeTaskTimer: ReturnType<typeof setInterval> | null = null;
 let stopTurnEndRefresh: (() => void) | null = null;
 let lastPollingTaskCount = 0;
 
+// Agents restored on start go idle within moments of each other, each in its
+// own update, so turn-end refreshes queue for a few slots, as the sweep batches.
+const TURN_END_SLOTS = 4;
+const turnEndQueue: string[] = [];
+let turnEndInFlight = 0;
+
+function drainTurnEndQueue(): void {
+  while (turnEndInFlight < TURN_END_SLOTS) {
+    const taskId = turnEndQueue.shift();
+    if (taskId === undefined) return;
+    turnEndInFlight++;
+    void refreshTaskGitStatus(taskId).finally(() => {
+      turnEndInFlight--;
+      drainTurnEndQueue();
+    });
+  }
+}
+
 /** Agents commit at the end of a turn, so refresh then: otherwise a finished
  *  task shows `idle` until the next background sweep, up to two minutes away. */
 function watchTurnEnds(): () => void {
@@ -1712,11 +1730,18 @@ function watchTurnEnds(): () => void {
     createEffect(() => {
       const next = new Set(store.taskOrder.filter((taskId) => isTaskWorking(taskId)));
       untrack(() => {
-        for (const taskId of working) if (!next.has(taskId)) void refreshTaskGitStatus(taskId);
+        for (const taskId of working) {
+          // A queued refresh reads the task when it runs, so one serves.
+          if (!next.has(taskId) && !turnEndQueue.includes(taskId)) turnEndQueue.push(taskId);
+        }
+        drainTurnEndQueue();
       });
       working = next;
     });
-    return dispose;
+    return () => {
+      turnEndQueue.length = 0;
+      dispose();
+    };
   });
 }
 

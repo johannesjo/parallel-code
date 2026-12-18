@@ -78,6 +78,7 @@ import type {
   TaskProposalResult,
 } from '../shared/delegation-types.js';
 import { exec } from '../ipc/git-exec.js';
+import { cachedLookup, type CacheEntry } from '../ipc/git-diff-base.js';
 import { forgetSandboxedWorktree } from '../ipc/sandboxed-worktrees.js';
 
 const MAX_PROMPT_BYTES = 64 * 1024;
@@ -241,9 +242,25 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
   return (await exec('git', args, { cwd, maxBuffer: 4 * 1024 * 1024 })).stdout.trim();
 }
 
+const PROJECT_GIT_TTL = 30_000;
+interface ProjectGit {
+  commonDir: string;
+  /** `git worktree list --porcelain -z` output. */
+  worktrees: string;
+}
+async function readProjectGit(projectRoot: string): Promise<ProjectGit> {
+  const [common, worktrees] = await Promise.all([
+    git(projectRoot, 'rev-parse', '--git-common-dir'),
+    git(projectRoot, 'worktree', 'list', '--porcelain', '-z'),
+  ]);
+  return { commonDir: await realpath(resolve(projectRoot, common)), worktrees };
+}
+
 /** Identity comes only from acknowledged desktop lifecycle operations, never display broadcasts. */
 export class DelegationService {
   private readonly tasks = new Map<string, Authority>();
+  /** By project root; see `commonDirListing`. */
+  private readonly projectGit = new Map<string, CacheEntry<ProjectGit>>();
   private orchestrationEnabled: boolean;
   private orchestrationEpoch = 0;
   private readonly policies = new Map<string, ProjectDelegationPolicy>();
@@ -382,6 +399,27 @@ export class DelegationService {
     return task;
   }
 
+  /**
+   * The project's common git dir if its worktree list names `worktreePath`,
+   * else null. Startup registers a project's tasks one after another, so a
+   * listing that names the worktree serves a while; one that lacks it, such
+   * as a worktree created since, is read anew.
+   */
+  private async commonDirListing(
+    projectRoot: string,
+    worktreePath: string,
+  ): Promise<string | null> {
+    const read = () =>
+      cachedLookup(this.projectGit, projectRoot, PROJECT_GIT_TTL, () =>
+        readProjectGit(projectRoot),
+      );
+    const cached = await read();
+    if (await listsWorktree(cached.worktrees, worktreePath)) return cached.commonDir;
+    this.projectGit.delete(projectRoot);
+    const fresh = await read();
+    return (await listsWorktree(fresh.worktrees, worktreePath)) ? fresh.commonDir : null;
+  }
+
   async register(input: TaskAuthorityInput): Promise<void> {
     id(input.taskId, 'taskId');
     id(input.projectId, 'projectId');
@@ -399,16 +437,13 @@ export class DelegationService {
       realpath(input.worktreePath),
     ]);
     if (input.gitIsolation === 'worktree') {
-      const [projectCommon, taskCommon, worktrees] = await Promise.all([
-        git(projectRoot, 'rev-parse', '--git-common-dir'),
-        git(worktreePath, 'rev-parse', '--git-common-dir'),
-        git(projectRoot, 'worktree', 'list', '--porcelain', '-z'),
+      const [projectCommon, taskCommon] = await Promise.all([
+        this.commonDirListing(projectRoot, worktreePath),
+        git(worktreePath, 'rev-parse', '--git-common-dir').then((dir) =>
+          realpath(resolve(worktreePath, dir)),
+        ),
       ]);
-      const [a, b] = await Promise.all([
-        realpath(resolve(projectRoot, projectCommon)),
-        realpath(resolve(worktreePath, taskCommon)),
-      ]);
-      if (a !== b || !(await listsWorktree(worktrees, worktreePath)))
+      if (projectCommon === null || projectCommon !== taskCommon)
         throw new DelegationError('Task is not a worktree of this project');
       validateBranchName(input.branchName, 'branchName');
     }

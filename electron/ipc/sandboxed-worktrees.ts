@@ -358,6 +358,14 @@ function gitDirsOf(folder: string): GitDirs {
   };
 }
 
+/**
+ * The real path of the common git dir of the checkout holding `folder`, found
+ * as git finds it without starting git. Throws when `folder` is in no checkout.
+ */
+export function commonGitDirOf(folder: string): string {
+  return gitDirsOf(folder).commonDir;
+}
+
 /** Throw unless neither git dir lies where a container could write it. */
 function assertGitDirsOutside(folder: string, dirs: GitDirs): void {
   for (const dir of [dirs.gitDir, dirs.commonDir]) {

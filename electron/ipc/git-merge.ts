@@ -16,6 +16,7 @@ import { mergeTrees } from './git-merge-tree.js';
 import { MergeConflictsError, mergeWithoutStash, rebaseWithoutTodo } from './sandboxed-git-ops.js';
 import { sandboxedWorktreeOf } from './sandboxed-worktrees.js';
 import { originBranchState } from './git-origin-branch.js';
+import { repoHasOrigin } from './git-remotes.js';
 import {
   detectMainBranch,
   detectOneWayDiffRange,
@@ -387,6 +388,8 @@ async function remoteBranchState(
 ): Promise<
   { state: RemoteBranchState; divergence?: RemoteDivergence; seenAt?: number } | undefined
 > {
+  // Without an origin there is no copy to compare or date.
+  if (!(await repoHasOrigin(worktreePath))) return undefined;
   const read = gitReader(worktreePath);
   const [branch, head] = await Promise.all([
     read(['symbolic-ref', '--quiet', '--short', 'HEAD']),

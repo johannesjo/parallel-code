@@ -11,6 +11,7 @@ import type {
   PrReviewDecision,
 } from './shared-types.js';
 import { exec } from './git-exec.js';
+import { listRemotes } from './git-remotes.js';
 
 export type {
   PrCheckBucket,
@@ -648,11 +649,7 @@ export async function listOpenPrUrlsForBranch(
   branchName: string,
 ): Promise<string[]> {
   if (!(await isDirectory(worktreePath))) return [];
-  const { stdout: remotes } = await exec('git', ['remote', '-v'], {
-    cwd: worktreePath,
-    timeout: GH_TIMEOUT_MS,
-    maxBuffer: GH_MAX_BUFFER,
-  });
+  const remotes = await listRemotes(worktreePath);
   if (!remotes.trim()) return [];
   const listed = await exec(
     'gh',

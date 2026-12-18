@@ -124,9 +124,11 @@ export function TaskCanvasPanel(props: TaskCanvasPanelProps) {
 
   // Ask for a file only while empty; a concrete tab opened by an agent or user
   // dismisses a picker left open from the panel's initially empty state.
+  // Every task mounts this panel, its column mostly hidden, and the picker
+  // reads the task's files with git: ask only once the column shows.
   createEffect(() => {
     active();
-    setPickerOpen(tabs().length === 0);
+    setPickerOpen(tabs().length === 0 && !!props.task.canvasOpen);
   });
 
   const setDirty = (key: string, dirty: boolean) =>
