@@ -294,11 +294,15 @@ it('groups snooze and minimize, and offers restore for a backgrounded task', () 
   button('Later')?.click();
   expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Later');
   expect(menuItem('Minimize (stop agents)')).toBeDefined();
-  menuItem('Snooze until new activity')?.click();
+  menuItem('Snooze · keep running')?.click();
+  menuItem('Until new activity')?.click();
   expect(isTaskBackgrounded('one')).toBe(true);
   expect(document.querySelector('[role="menu"]')).toBeNull();
 
   button('Later')?.click();
+  menuItem('Snooze · keep running')?.click();
+  expect(menuItem('15 minutes')).toBeDefined();
+  expect(menuItem('Until new activity'), 'already waiting for activity').toBeUndefined();
   menuItem('Restore to front')?.click();
   expect(isTaskBackgrounded('one')).toBe(false);
 });
@@ -316,7 +320,7 @@ it.each([{ coordinatorMode: true }, { delegationParent: true }, { coordinatedBy:
     setStore('tasks', 'one', fields);
     button('Later')?.click();
     expect(menuItem('Minimize (stop agents)')).toBeUndefined();
-    expect(menuItem('Snooze until new activity')).toBeDefined();
+    expect(menuItem('Snooze · keep running')).toBeDefined();
   },
 );
 
@@ -352,6 +356,7 @@ it('offers running snooze presets directly in a submenu without a dialog', () =>
       (item) => item.textContent?.trim(),
     ),
   ).toEqual([
+    'Until new activity',
     '15 minutes',
     '30 minutes',
     '1 hour',
@@ -430,9 +435,9 @@ it('navigates the submenu with arrow keys and returns focus with Escape', async 
     );
   key('ArrowRight');
   await Promise.resolve();
-  expect(document.activeElement).toBe(menuItem('15 minutes'));
+  expect(document.activeElement).toBe(menuItem('Until new activity'));
   key('ArrowDown');
-  expect(document.activeElement).toBe(menuItem('30 minutes'));
+  expect(document.activeElement).toBe(menuItem('15 minutes'));
   key('ArrowLeft');
   expect(document.activeElement).toBe(mode);
   expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1);
@@ -462,6 +467,26 @@ it('opens the submenu to the left and keeps it above the bottom edge when space 
     expect(
       parseFloat(submenu?.style.top ?? '') + parseFloat(submenu?.style.maxHeight ?? ''),
     ).toBeLessThanOrEqual(window.innerHeight - 12);
+  } finally {
+    rect.mockRestore();
+  }
+});
+
+it('fits the submenu above the bottom edge, heading included', () => {
+  setStore('tasks', 'two', { ...task, id: 'two', name: 'Ship sync', branchName: 'two' });
+  setStore('taskOrder', ['one', 'two']);
+  button('Later')?.click();
+  const mode = menuItem('Snooze · keep running');
+  if (!mode) throw new Error('Missing snooze mode');
+  const anchor = new DOMRect(100, window.innerHeight - 60, 210, 30);
+  const rect = vi.spyOn(mode, 'getBoundingClientRect').mockReturnValue(anchor);
+  try {
+    mode.click();
+    const submenu = document.querySelector<HTMLElement>(
+      '[role="menu"][aria-label="Snooze · keep running"]',
+    );
+    // 9 entries of 27px, one 22px heading and 10px padding, 12px from the edge.
+    expect(submenu?.style.top).toBe(`${window.innerHeight - 12 - (9 * 27 + 22 + 10)}px`);
   } finally {
     rect.mockRestore();
   }

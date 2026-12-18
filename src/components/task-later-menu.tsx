@@ -56,23 +56,30 @@ function canStopAgents(task: Task): boolean {
   return !task.coordinatorMode && !task.delegationParent && !task.coordinatedBy;
 }
 
-/** One entry per open task this one can wait on; none when there is no such task. */
-function untilTaskDoneItems(taskId: string): MoreMenuItem[] {
+/** One entry per open task this one can wait on, under their own heading. */
+function untilTaskDoneChoices(taskId: string): MenuAction[] {
   // Read once: tracking every task's PR and git state would rebuild the open menu
   // under the pointer on each poll. Choosing a stale entry is rechecked, a no-op.
-  const targets = untrack(() => snoozeUntilTaskTargets(taskId));
-  if (!targets.length) return [];
+  return untrack(() => snoozeUntilTaskTargets(taskId)).map((target) => ({
+    label: target.name,
+    group: 'Until task is done',
+    icon: <GitMergeIcon size={14} />,
+    title: `Returns when “${target.name}” is merged, closed or minimized.`,
+    run: () => snoozeTaskUntilTaskDone(taskId, target.id),
+  }));
+}
+
+/** Snoozes that keep agents running: until new activity, for a while, or until a task is done. */
+function keepRunningChoices(taskId: string, backgrounded: boolean): MenuAction[] {
+  const untilActivity = {
+    label: 'Until new activity',
+    icon: <ActivityIcon size={14} />,
+    run: () => sendTaskToBack(taskId),
+  };
   return [
-    {
-      label: 'Snooze until task is done',
-      icon: <GitMergeIcon size={14} />,
-      title: 'Keeps agents running. Returns when the chosen task is merged, closed or minimized.',
-      children: targets.map((target) => ({
-        label: target.name,
-        title: target.name,
-        run: () => snoozeTaskUntilTaskDone(taskId, target.id),
-      })),
-    },
+    ...(backgrounded ? [] : [untilActivity]),
+    ...snoozeChoices(taskId, true),
+    ...untilTaskDoneChoices(taskId),
   ];
 }
 
@@ -83,11 +90,15 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
   const backgrounded = isTaskBackgrounded(task.id);
   const stoppable = canStopAgents(task);
   return [
-    {
-      label: backgrounded ? 'Restore to front' : 'Snooze until new activity',
-      icon: backgrounded ? <UndoIcon size={14} /> : <ActivityIcon size={14} />,
-      run: () => (backgrounded ? bringTaskToFront(task.id) : sendTaskToBack(task.id)),
-    },
+    ...(backgrounded
+      ? [
+          {
+            label: 'Restore to front',
+            icon: <UndoIcon size={14} />,
+            run: () => bringTaskToFront(task.id),
+          },
+        ]
+      : []),
     ...(canSnoozeTaskUntilCi(task.id)
       ? [
           {
@@ -98,11 +109,10 @@ export function laterMenuItems(task: Task): MoreMenuItem[] {
           },
         ]
       : []),
-    ...untilTaskDoneItems(task.id),
     {
       label: 'Snooze · keep running',
       icon: <PlayIcon size={14} />,
-      children: snoozeChoices(task.id, true),
+      children: keepRunningChoices(task.id, backgrounded),
     },
     {
       label: 'Snooze · stop agents',

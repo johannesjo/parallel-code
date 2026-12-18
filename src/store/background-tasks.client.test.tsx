@@ -396,9 +396,11 @@ it('offers the action and a manual return in the task header', () => {
   try {
     const doLater = container.querySelector<HTMLButtonElement>('button[aria-label="Later"]');
     doLater?.click();
-    const send = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
-      (item) => item.textContent === 'Snooze until new activity',
-    );
+    const menuItems = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    menuItems()
+      .find((item) => item.textContent === 'Snooze · keep running')
+      ?.click();
+    const send = menuItems().find((item) => item.textContent === 'Until new activity');
     expect(send).toBeDefined();
     send?.click();
     expect(isTaskBackgrounded('one')).toBe(true);
@@ -1114,7 +1116,11 @@ describe('snooze until another task is done', () => {
       );
     try {
       container.querySelector<HTMLButtonElement>('button[aria-label="Later"]')?.click();
-      menuItem('Snooze until task is done')?.click();
+      menuItem('Snooze · keep running')?.click();
+      expect(
+        document.querySelector('.chat-menu-group')?.textContent,
+        'the waited tasks are listed under their own heading',
+      ).toBe('Until task is done');
       menuItem('three')?.click();
       expect(getTaskSnoozedUntilTaskId('one')).toBe('three');
       expect(container.textContent).toContain('Snoozed until “three” is done');

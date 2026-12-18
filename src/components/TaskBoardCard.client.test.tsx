@@ -91,7 +91,6 @@ it('opens a context menu on right-click that snoozes the task', () => {
   expect(labels()).toEqual([
     'Open',
     'Open on the left',
-    'Snooze until new activity',
     'Snooze · keep running',
     'Snooze · stop agents',
     'Minimize (stop agents)',
@@ -100,7 +99,8 @@ it('opens a context menu on right-click that snoozes the task', () => {
     'Write pull request…',
     'Close',
   ]);
-  menuItem('Snooze until new activity')?.click();
+  menuItem('Snooze · keep running')?.click();
+  menuItem('Until new activity')?.click();
   expect(isTaskBackgrounded('one')).toBe(true);
   expect(document.querySelector('[role="menu"]')).toBeNull();
 
@@ -132,9 +132,13 @@ it('keeps the open menu in place while other tasks update', () => {
   });
   setStore('taskOrder', ['one', 'two']);
   rightClick();
-  const item = menuItem('Snooze until task is done');
+  const mode = menuItem('Snooze · keep running');
+  mode?.click();
+  const item = menuItem('Ship sync');
   expect(item).toBeDefined();
   setPrChecks('two', { ...failingChecks });
+  // The submenu renders from the entry it opened with; a rebuild shows on the top level.
+  expect(mode?.isConnected).toBe(true);
   expect(item?.isConnected).toBe(true);
   removePrChecks('two');
 });

@@ -82,7 +82,6 @@ it('offers the task menu on a sidebar row, without the board-only side switch', 
   rightClick();
   expect(labels()).toEqual([
     'Open',
-    'Snooze until new activity',
     'Snooze · keep running',
     'Snooze · stop agents',
     'Minimize (stop agents)',
@@ -95,10 +94,11 @@ it('offers the task menu on a sidebar row, without the board-only side switch', 
 
 it('acts from the menu without also activating the row', () => {
   rightClick();
-  menuItem('Snooze until new activity')?.dispatchEvent(
+  menuItem('Snooze · keep running')?.click();
+  menuItem('Until new activity')?.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }),
   );
-  menuItem('Snooze until new activity')?.click();
+  menuItem('Until new activity')?.click();
   expect(isTaskBackgrounded('one')).toBe(true);
   expect(onClick).not.toHaveBeenCalled();
   expect(onListKeyDown).not.toHaveBeenCalled();
