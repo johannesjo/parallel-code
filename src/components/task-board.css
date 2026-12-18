@@ -1164,23 +1164,6 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
 ::view-transition-old(task-workspace.panel-left):only-child {
   animation-name: board-side-panel-push-out-left;
 }
-/* Switching the side panel to another task: only the task beneath the bar
-   changes, so it alone gets a snapshot. The old task vanishes at once, since a
-   cross-fade shows two tasks' lines on top of each other, and the new one
-   rises in quickly. */
-:root:active-view-transition-type(task-switch) .board-side-panel .tiling-layout-shell {
-  view-transition-name: board-side-panel-task;
-}
-::view-transition-old(board-side-panel-task) {
-  animation: none;
-  opacity: 0;
-}
-::view-transition-new(board-side-panel-task) {
-  height: 100%;
-  object-fit: none;
-  object-position: left top;
-  animation: board-task-switch-in 140ms var(--ease-out);
-}
 /* Tiles and focus: the shown task gets its own snapshot whose box grows from
    its tile to the whole workspace, or shrinks back, while its neighbours
    recede or return behind it. Only the wider layout is drawn, cropped to the
@@ -1239,12 +1222,6 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
   from {
     opacity: 0;
     transform: scale(0.985);
-  }
-}
-@keyframes board-task-switch-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
   }
 }
 @keyframes view-fade-in {

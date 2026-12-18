@@ -29,6 +29,7 @@ import type { Agent, Task } from '../store/types';
 import { BoardSidePanelClose } from './BoardSidePanel';
 import { FocusModeTaskIndicators } from './FocusModeTaskIndicators';
 import { TaskBoard } from './TaskBoard';
+import { openBeside } from './board/TaskStatus';
 import { boardChatOpen, openBoardChat } from '../store/board-chat';
 import { WORKING_HOLD_MS } from './task-board-hold';
 import { TaskBoardControls } from './TaskBoardControls';
@@ -642,24 +643,23 @@ it('opens a clicked task beside the board and marks its card', () => {
   expect(store.boardView).toBe(true);
 });
 
-it('marks a click that swaps the open side panel to another task as a task switch', () => {
-  const start = vi.fn((arg: (() => void) | { update: () => void }) => {
-    (typeof arg === 'function' ? arg : arg.update)();
-    return { ready: Promise.resolve(), finished: Promise.resolve() };
-  });
+it('opens, swaps and moves the side panel at once, without a view transition', () => {
+  const start = vi.fn();
   Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
   const click = (lane: string) =>
     host.querySelector<HTMLButtonElement>(`.lane-${lane} .task-board-title`)?.click();
-  const types = () => (start.mock.lastCall?.[0] as { types?: string[] }).types;
   try {
+    // A view transition would restyle and snapshot the whole page first, a long frame.
     click('pr');
-    // Opening the panel has its own motion.
-    expect(types()).toBeUndefined();
-    click('pr');
-    expect(types()).toBeUndefined();
+    expect(boardSidePanelOpen()).toBe(true);
+    expect(store.activeTaskId).toBe('pr');
     click('stopped');
-    expect(types()).toEqual(['task-switch']);
     expect(store.activeTaskId).toBe('idle');
+    const leftBefore = store.boardSidePanelLeft;
+    openBeside(store.tasks.pr, true);
+    expect(store.boardSidePanelLeft).toBe(!leftBefore);
+    expect(store.activeTaskId).toBe('pr');
+    expect(start).not.toHaveBeenCalled();
   } finally {
     Reflect.deleteProperty(document, 'startViewTransition');
   }

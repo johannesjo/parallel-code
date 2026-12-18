@@ -45,6 +45,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../lib/viewTransition', () => ({
   withViewTransition: mocks.withViewTransition,
+  withoutViewTransition: (update: () => void) => update(),
 }));
 
 vi.mock('solid-js', () => ({

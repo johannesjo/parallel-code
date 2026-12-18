@@ -344,7 +344,7 @@ it('keeps the draft of a creation that fails before the panel finishes closing',
   Object.defineProperty(document, 'startViewTransition', {
     value: (update: () => void) => {
       pendingClose.push(update);
-      return { ready: Promise.resolve() };
+      return { ready: Promise.resolve(), skipTransition: vi.fn() };
     },
     configurable: true,
   });
@@ -977,7 +977,7 @@ it('cannot submit again while the panel close after creation is pending', async 
   Object.defineProperty(document, 'startViewTransition', {
     value: (update: () => void) => {
       pending.push(update);
-      return { ready: Promise.resolve(), finished: Promise.resolve() };
+      return { ready: Promise.resolve(), finished: Promise.resolve(), skipTransition: vi.fn() };
     },
     configurable: true,
   });
@@ -1015,7 +1015,7 @@ it('leaves the form undimmed while a worktree task hands off to the background',
   Object.defineProperty(document, 'startViewTransition', {
     value: (update: () => void) => {
       pendingClose.push(update);
-      return { ready: Promise.resolve() };
+      return { ready: Promise.resolve(), skipTransition: vi.fn() };
     },
     configurable: true,
   });

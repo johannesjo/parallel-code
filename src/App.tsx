@@ -152,7 +152,7 @@ import { applyAppearanceMode, markCustomThemesReady, loadCustomThemes } from './
 import { isMac } from './lib/platform';
 import { createCtrlWheelZoomHandler } from './lib/wheelZoom';
 import { redrawAllTerminals } from './lib/terminalFitManager';
-import { withViewTransition } from './lib/viewTransition';
+import { withViewTransition, withoutViewTransition } from './lib/viewTransition';
 import { isOnDocumentFrame } from './lib/document-frame';
 import { isDocumentAgentTaskId } from './documents/agent-task';
 import { isHiddenAgentTaskId } from './documents/task-id';
@@ -864,7 +864,7 @@ function App() {
       createTerminal: (e) => {
         if (e.repeat) return;
         // On the board the new terminal opens in its side panel, not the tiled view.
-        if (boardShown()) openBesideBoard(null, createTerminal);
+        if (boardShown()) openBesideBoard(createTerminal);
         else createTerminal();
       },
       newTask: () => withViewTransition(() => toggleNewTaskPanel(true)),
@@ -938,7 +938,7 @@ function App() {
           // A plan steps back to its project's running tasks before the board closes.
           else if (store.kanbanProjectId) withViewTransition(showPlanTasks);
           // closeBoard, not a toggle, so a repeated Escape never reopens the board.
-          else closeBoard();
+          else withoutViewTransition(closeBoard);
           return;
         }
         // The task Project chat opened beside the project page closes first.

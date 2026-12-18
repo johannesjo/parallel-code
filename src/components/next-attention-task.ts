@@ -51,10 +51,9 @@ function openBesideBoardOrInLayout(task: Task, panel: string | null): void {
     openTask(task, panel);
     return;
   }
-  openBesideBoard(task.id, () => {
+  openBesideBoard(() => {
     openTask(task, panel);
-    // After the batch has opened the side panel, which narrows the board, and
-    // inside a view transition's update so the new snapshot shows the card.
+    // After the batch has opened the side panel, which narrows the board.
     queueMicrotask(() => revealBoardCard(task.id));
   });
 }

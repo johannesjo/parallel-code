@@ -49,7 +49,7 @@ function isRunning(terminal: Terminal): boolean {
 
 /** Shows the terminal in the board's side panel, as a task card does. */
 function openTerminalBeside(terminalId: string, otherSide = false): void {
-  openBesideBoard(terminalId, () => setActiveTask(terminalId), otherSide);
+  openBesideBoard(() => setActiveTask(terminalId), otherSide);
 }
 
 /** Open, and open with the side panel moved across, as a task card's menu offers. */
@@ -105,11 +105,7 @@ function TerminalBoardCard(props: { terminal: Terminal }) {
 
 /** Shows the document workspace in the board's side panel, as a terminal card does. */
 function openDocBeside(projectId: string, otherSide = false): void {
-  openBesideBoard(
-    documentAgentTaskId(projectId),
-    () => void openDocumentWorkspace(projectId, { fullPage: false }),
-    otherSide,
-  );
+  openBesideBoard(() => void openDocumentWorkspace(projectId, { fullPage: false }), otherSide);
 }
 
 /**

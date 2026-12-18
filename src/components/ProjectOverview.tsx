@@ -10,7 +10,7 @@ import {
 } from '../../electron/shared/library';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { invoke } from '../lib/ipc';
-import { withViewTransition } from '../lib/viewTransition';
+import { withViewTransition, withoutViewTransition } from '../lib/viewTransition';
 import { store } from '../store/core';
 import { openGitHubIssues } from '../store/github';
 import { openKanban } from '../store/kanban';
@@ -175,7 +175,10 @@ const chevron = () => <ChevronRightSmallIcon class="overview-row-chevron" />;
 
 function PlanCard(props: { projectId: string }) {
   // Opens the board at once, as switchWorkspaceView does.
-  const openPlan = () => openKanban(props.projectId);
+  const openPlan = () => {
+    const projectId = props.projectId;
+    withoutViewTransition(() => openKanban(projectId));
+  };
   return (
     <Panel title="Plan" action={undefined}>
       <ul>
