@@ -22,6 +22,7 @@ import {
   documentFocused,
   projectPageOpen,
   sidebarShown,
+  withViewTransitionOffBoard,
 } from './store/project-pages';
 import { boardChatHasFocus, boardChatOpen, closeBoardChat } from './store/board-chat';
 import { closeProjectThread, syncThreadWithActive } from './store/project-thread';
@@ -159,13 +160,12 @@ import { isHiddenAgentTaskId } from './documents/task-id';
 import {
   closeDocumentReview,
   closeDocumentWorkspace,
-  leaveDocumentFocus,
-  viewAfterDocumentFocus,
   documentStore,
   inlineReview,
   initDocumentListeners,
   setDocumentComposerDraft,
   setDocumentSelection,
+  switchOutOfDocumentFocus,
 } from './documents/store';
 import { startTransientQuickEdits } from './documents/transient-quick-edit';
 import {
@@ -867,7 +867,7 @@ function App() {
         if (boardShown()) openBesideBoard(createTerminal);
         else createTerminal();
       },
-      newTask: () => withViewTransition(() => toggleNewTaskPanel(true)),
+      newTask: () => withViewTransitionOffBoard(() => toggleNewTaskPanel(true)),
       addIdea: () => toggleIdeaDialog(),
       toggleSidebar: () => toggleSidebar(),
       toggleFocusMode: () => switchWorkspaceView(workspaceView() === 'focus' ? 'tiles' : 'focus'),
@@ -909,12 +909,7 @@ function App() {
             setDocumentComposerDraft(null);
             return;
           }
-          if (documentFocused()) {
-            withViewTransition(
-              leaveDocumentFocus,
-              workspaceViewTransitionTypes(viewAfterDocumentFocus()),
-            );
-          }
+          if (documentFocused()) switchOutOfDocumentFocus();
           return;
         }
         if (store.showHelpDialog) {
@@ -936,7 +931,7 @@ function App() {
           else if (store.boardPeek) closeSidePanel();
           else if (projectThreadId()) closeProjectThread();
           // A plan steps back to its project's running tasks before the board closes.
-          else if (store.kanbanProjectId) withViewTransition(showPlanTasks);
+          else if (store.kanbanProjectId) withoutViewTransition(showPlanTasks);
           // closeBoard, not a toggle, so a repeated Escape never reopens the board.
           else withoutViewTransition(closeBoard);
           return;
@@ -1205,10 +1200,7 @@ function App() {
                 !isOnDocumentFrame(e.currentTarget, e.target)
               )
                 return;
-              withViewTransition(
-                leaveDocumentFocus,
-                workspaceViewTransitionTypes(viewAfterDocumentFocus()),
-              );
+              switchOutOfDocumentFocus();
             }}
             style={{
               display:

@@ -1010,6 +1010,30 @@ it('cannot submit again while the panel close after creation is pending', async 
   }
 });
 
+it('closes the draft beside the board at once after creation, without a view transition', async () => {
+  // A transition would restyle and snapshot the whole board first, a long frame.
+  const start = vi.fn();
+  Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
+  setStore({ boardView: true, showNewTaskPanel: true });
+  const creation = deferCreateTask();
+  const form = host.querySelector('form');
+  const submit = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+  try {
+    await vi.waitFor(() => expect(submit?.disabled).toBe(false));
+    form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    creation.resolve('beside');
+    await vi.waitFor(() => expect(store.showNewTaskPanel).toBe(false));
+    expect(submit?.disabled).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+    expect(
+      vi.mocked(invoke).mock.calls.filter(([channel]) => channel === IPC.CreateTask),
+    ).toHaveLength(1);
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+    setStore({ boardView: false, boardPeek: false });
+  }
+});
+
 it('leaves the form undimmed while a worktree task hands off to the background', async () => {
   const pendingClose: (() => void)[] = [];
   Object.defineProperty(document, 'startViewTransition', {

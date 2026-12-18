@@ -58,7 +58,7 @@ import { invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import type { ImportableWorktree } from '../ipc/types';
 import { prefersMotion } from '../lib/reducedMotion';
-import { withViewTransition } from '../lib/viewTransition';
+import { withViewTransitionOffBoard } from '../store/project-pages';
 import { isTaskBackgrounded } from '../store/background-tasks';
 import { hasTrayEntry } from '../store/sidebar-attention';
 import { getCiGlyphState } from '../store/pr-checks-state';
@@ -820,7 +820,7 @@ export function Sidebar() {
         >
           <button
             class="icon-btn sidebar-create-btn"
-            onClick={() => withViewTransition(() => toggleNewTaskPanel(true))}
+            onClick={() => withViewTransitionOffBoard(() => toggleNewTaskPanel(true))}
             style={{
               background: 'transparent',
               border: `1px solid ${theme.border}`,

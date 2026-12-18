@@ -77,6 +77,26 @@ describe('TaskBoardControls', () => {
     expect(store.taskProjectFilter).toBe('p1');
   });
 
+  it('opens a draft and switches to the plan and back at once, without a view transition', () => {
+    // A view transition would restyle and snapshot the whole board first, a long frame.
+    const start = vi.fn();
+    Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
+    try {
+      const host = mount();
+      setTaskProjectFilter('p1');
+      planToggle(host).click();
+      expect(store.kanbanProjectId).toBe('p1');
+      planToggle(host).click();
+      expect(store.kanbanProjectId).toBeNull();
+      host.querySelector<HTMLButtonElement>('.task-board-new')?.click();
+      expect(store.showNewTaskPanel).toBe(true);
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      Reflect.deleteProperty(document, 'startViewTransition');
+      setStore('showNewTaskPanel', false);
+    }
+  });
+
   it('keeps the way back from a plan when the project filter is cleared under it', () => {
     const host = mount();
     openKanban('p1');

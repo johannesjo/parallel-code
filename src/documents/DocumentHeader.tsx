@@ -12,8 +12,8 @@ import {
   closeDocumentWorkspace,
   documentStore,
   runsAwaitingReview,
+  switchOutOfDocumentFocus,
   toggleDocumentFocus,
-  viewAfterDocumentFocus,
 } from './store';
 import { isHtmlDocument } from './html-document';
 import { isDocumentTaskWaiting } from './document-task';
@@ -126,11 +126,10 @@ function FullPageItem(props: { taskId: string | null; active: boolean }) {
         onChange={() => {
           const id = props.taskId;
           if (!id) return;
+          if (documentFocused()) return switchOutOfDocumentFocus();
           withViewTransition(
             () => toggleDocumentFocus(id),
-            workspaceViewTransitionTypes(
-              documentFocused() ? viewAfterDocumentFocus() : store.focusMode ? 'tiles' : 'focus',
-            ),
+            workspaceViewTransitionTypes(store.focusMode ? 'tiles' : 'focus'),
           );
         }}
       />

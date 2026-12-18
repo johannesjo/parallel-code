@@ -3,7 +3,11 @@ import { render } from 'solid-js/web';
 import { reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { store, setStore } from '../store/core';
-import { boardSidePanelOpen } from '../store/project-pages';
+import {
+  boardSidePanelOpen,
+  releaseBoardSidePanel,
+  withViewTransitionOffBoard,
+} from '../store/project-pages';
 import {
   checksFromUpdate,
   forgetTaskPrsDetected,
@@ -662,6 +666,42 @@ it('opens, swaps and moves the side panel at once, without a view transition', (
     expect(start).not.toHaveBeenCalled();
   } finally {
     Reflect.deleteProperty(document, 'startViewTransition');
+  }
+});
+
+it('closes the side panel of a leaving task at once, without a view transition', () => {
+  const start = vi.fn();
+  Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
+  try {
+    host.querySelector<HTMLButtonElement>('.lane-pr .task-board-title')?.click();
+    expect(boardSidePanelOpen()).toBe(true);
+    releaseBoardSidePanel('pr');
+    expect(boardSidePanelOpen()).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+  }
+});
+
+it('changes the view at once on the board, and as a view transition over tiles', () => {
+  const start = vi.fn((update: () => void) => {
+    update();
+    return { ready: Promise.resolve(), skipTransition: vi.fn() };
+  });
+  Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
+  try {
+    // The draft opens in the board's side panel: a transition would snapshot the whole board.
+    withViewTransitionOffBoard(() => setStore('showNewTaskPanel', true));
+    expect(boardSidePanelOpen()).toBe(true);
+    withViewTransitionOffBoard(() => setStore('showNewTaskPanel', false));
+    expect(start).not.toHaveBeenCalled();
+    setStore('boardView', false);
+    withViewTransitionOffBoard(() => setStore('showNewTaskPanel', true));
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(store.showNewTaskPanel).toBe(true);
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+    setStore('showNewTaskPanel', false);
   }
 });
 

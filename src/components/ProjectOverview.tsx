@@ -10,7 +10,8 @@ import {
 } from '../../electron/shared/library';
 import { isHiddenAgentTaskId } from '../documents/task-id';
 import { invoke } from '../lib/ipc';
-import { withViewTransition, withoutViewTransition } from '../lib/viewTransition';
+import { withoutViewTransition } from '../lib/viewTransition';
+import { withViewTransitionOffBoard } from '../store/project-pages';
 import { store } from '../store/core';
 import { openGitHubIssues } from '../store/github';
 import { openKanban } from '../store/kanban';
@@ -132,7 +133,7 @@ function OpenTasks(props: { projectId: string }) {
   const lanes = createMemo(() => boardLanes(tasks()).filter((lane) => lane.tasks.length));
   const newTask = () => {
     const projectId = props.projectId;
-    withViewTransition(() => startProjectTask(projectId));
+    withViewTransitionOffBoard(() => startProjectTask(projectId));
   };
   return (
     <Panel

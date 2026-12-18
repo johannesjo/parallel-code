@@ -1,5 +1,5 @@
 import { mapArray, Show } from 'solid-js';
-import { withViewTransition } from '../lib/viewTransition';
+import { withoutViewTransition } from '../lib/viewTransition';
 import { store } from '../store/core';
 import { isGitHubProject, openGitHubIssues } from '../store/github';
 import { selectedGitHubProjectId } from '../store/github-issues-target';
@@ -27,7 +27,7 @@ function PlanToggle() {
       <ToggleButton
         pressed={open()}
         title={open() ? 'Back to the running tasks' : `Planned work in ${projectName()}`}
-        onClick={() => withViewTransition(() => (open() ? openKanban(null) : openPlanView()))}
+        onClick={() => withoutViewTransition(() => (open() ? openKanban(null) : openPlanView()))}
       >
         <PlanIcon size={14} />
         Plan
@@ -122,7 +122,7 @@ export function TaskBoardControls() {
         <button
           type="button"
           class="task-board-new"
-          onClick={() => withViewTransition(() => toggleNewTaskPanel(true))}
+          onClick={() => withoutViewTransition(() => toggleNewTaskPanel(true))}
         >
           + New task
         </button>

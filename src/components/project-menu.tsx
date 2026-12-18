@@ -1,7 +1,8 @@
 import { openDocumentWorkspace } from '../documents/store';
 import { errMessage } from '../lib/log';
 import { openInEditor, revealItemInDir } from '../lib/shell';
-import { withViewTransition, withoutViewTransition } from '../lib/viewTransition';
+import { withoutViewTransition } from '../lib/viewTransition';
+import { withViewTransitionOffBoard } from '../store/project-pages';
 import { openGitHubIssues } from '../store/github';
 import { openKanban } from '../store/kanban';
 import { openLibrary } from '../store/library-page';
@@ -56,7 +57,7 @@ function viewItems(project: Project): MoreMenuItem[] {
     {
       label: 'New task',
       icon: <PlusIcon size={14} />,
-      run: () => withViewTransition(() => startProjectTask(project.id)),
+      run: () => withViewTransitionOffBoard(() => startProjectTask(project.id)),
     },
     {
       label: 'Plan',

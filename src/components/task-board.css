@@ -1118,51 +1118,16 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
 ::view-transition-new(task-workspace) {
   animation: none;
 }
-/* A view that comes or goes fades; the workspace also slides from the right
-   edge, where the side panel lives. */
-/* The board arrives as the workspace leaves, so it waits until the workspace
-   has mostly faded rather than show both at once; leaving, it goes quickly.
-   Delay plus fade ends with the workspace's 140ms exit, so returning to the
-   board never outlasts leaving the task. */
-::view-transition-new(task-board):only-child {
-  animation: view-fade-in 100ms 40ms var(--ease-out) backwards;
-}
+/* A view that comes or goes fades. Opening and closing the board and its
+   side panel skip transitions (withoutViewTransition), so the board only ever
+   leaves under one, quickly, as a task expands into focus; the workspace only
+   ever arrives, sliding in from the right edge as a page closes. */
 ::view-transition-old(task-board):only-child {
   opacity: 1;
   animation: view-fade-out 90ms var(--ease-out) forwards;
 }
 ::view-transition-new(task-workspace):only-child {
   animation: board-side-panel-in 220ms var(--ease-out);
-}
-::view-transition-old(task-workspace):only-child {
-  opacity: 1;
-  animation: board-side-panel-out 140ms var(--ease-out) forwards;
-}
-/* The side panel instead pushes in from the window edge while the board's box
-   narrows, on the group's curve and duration, so the panel's left edge tracks
-   the board's right edge rather than fading in beside a gap; closing mirrors it. */
-.task-workspace.board-side-panel {
-  view-transition-class: board-side-panel;
-}
-::view-transition-new(task-workspace.board-side-panel):only-child {
-  animation: board-side-panel-push-in 220ms var(--ease-out);
-}
-::view-transition-old(task-workspace.board-side-panel):only-child {
-  animation: board-side-panel-push-out 220ms var(--ease-out) forwards;
-}
-/* On the left the panel emerges from the sidebar's edge rather than sliding
-   over the sidebar, so it is clipped to its own box. */
-.task-workspace.board-side-panel.panel-left {
-  view-transition-class: board-side-panel panel-left;
-}
-::view-transition-image-pair(task-workspace.panel-left) {
-  overflow: hidden;
-}
-::view-transition-new(task-workspace.panel-left):only-child {
-  animation-name: board-side-panel-push-in-left;
-}
-::view-transition-old(task-workspace.panel-left):only-child {
-  animation-name: board-side-panel-push-out-left;
 }
 /* Tiles and focus: the shown task gets its own snapshot whose box grows from
    its tile to the whole workspace, or shrinks back, while its neighbours
@@ -1224,11 +1189,6 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
     transform: scale(0.985);
   }
 }
-@keyframes view-fade-in {
-  from {
-    opacity: 0;
-  }
-}
 @keyframes view-fade-out {
   to {
     opacity: 0;
@@ -1238,32 +1198,6 @@ main:has(> .task-workspace.project-thread) > .project-page-split {
   from {
     opacity: 0;
     transform: translateX(32px);
-  }
-}
-@keyframes board-side-panel-out {
-  to {
-    opacity: 0;
-    transform: translateX(32px);
-  }
-}
-@keyframes board-side-panel-push-in {
-  from {
-    transform: translateX(100%);
-  }
-}
-@keyframes board-side-panel-push-out {
-  to {
-    transform: translateX(100%);
-  }
-}
-@keyframes board-side-panel-push-in-left {
-  from {
-    transform: translateX(-100%);
-  }
-}
-@keyframes board-side-panel-push-out-left {
-  to {
-    transform: translateX(-100%);
   }
 }
 .board-side-panel .tiling-layout-shell {

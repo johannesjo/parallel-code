@@ -61,8 +61,10 @@ import {
   toggleFocusMode,
   toggleTaskFocusMode,
   workspaceView,
+  workspaceViewTransitionTypes,
   type WorkspaceView,
 } from '../store/ui';
+import { withViewTransition, withoutViewTransition } from '../lib/viewTransition';
 
 export type DocumentView = 'document' | 'history';
 
@@ -506,6 +508,18 @@ export function leaveDocumentFocus(): void {
   if (!usedSinceOpen()) return closeDocumentWorkspace();
   if (viewBeforeDocument) restoreViewBeforeDocument(true);
   else toggleFocusMode(false);
+}
+
+/**
+ * Leaves document focus as Escape, the dimmed frame or the Full page switch do.
+ * Back to the board it switches at once: a view transition would restyle and
+ * snapshot the whole board first, a long frame. To tiles or focus the document
+ * still shrinks back into its tile.
+ */
+export function switchOutOfDocumentFocus(): void {
+  const next = viewAfterDocumentFocus();
+  if (next === 'board') withoutViewTransition(leaveDocumentFocus);
+  else withViewTransition(leaveDocumentFocus, workspaceViewTransitionTypes(next));
 }
 
 /**

@@ -1,6 +1,6 @@
 import { batch } from 'solid-js';
 import { isDocumentAgentTaskId } from '../documents/task-id';
-import { withViewTransition } from '../lib/viewTransition';
+import { withViewTransition, withoutViewTransition } from '../lib/viewTransition';
 import { store, setStore } from './core';
 import { vizSidePanelOpen } from './visualizations';
 
@@ -17,6 +17,16 @@ export function projectPageOpen(): boolean {
  */
 export function boardShown(): boolean {
   return store.boardView && !projectPageOpen();
+}
+
+/**
+ * Applies a view change at once while the board is open, else as a view
+ * transition. There it only opens or swaps the board's side panel, as a new-task
+ * draft does, and a transition would restyle and snapshot the whole board first, a long frame.
+ */
+export function withViewTransitionOffBoard(update: () => void): void {
+  if (store.boardView) withoutViewTransition(update);
+  else withViewTransition(update);
 }
 
 /** Whether the all-tasks board shows the active task, or a new-task draft, beside it. */
@@ -68,8 +78,9 @@ export function closeBoardSidePanel(): void {
  */
 export function releaseBoardSidePanel(taskId: string): void {
   if (!store.boardView || !store.boardPeek || store.activeTaskId !== taskId) return;
-  withViewTransition(() => {
-    // A frame later with animation: another task may have opened beside the board meanwhile.
+  // At once, as the side panel's other changes: a transition snapshots the whole board first.
+  withoutViewTransition(() => {
+    // After queued transition updates: one may have opened another task beside the board.
     if (store.activeTaskId === taskId) closeBoardSidePanel();
   });
 }

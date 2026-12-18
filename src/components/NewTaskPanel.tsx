@@ -43,7 +43,7 @@ import {
   InlineBanner,
 } from './NewTaskOptions';
 import { errMessage } from '../lib/log';
-import { withViewTransition } from '../lib/viewTransition';
+import { withViewTransitionOffBoard } from '../store/project-pages';
 import { invoke } from '../lib/ipc';
 import { dataTransferToShellArgs } from '../lib/terminalDrop';
 import { IPC } from '../../electron/ipc/channels';
@@ -1203,10 +1203,10 @@ export function NewTaskPanel(props: NewTaskPanelProps) {
         },
       }).finally(() => releaseSuggestion?.());
       if (documentProject) trackDocumentTaskStart(documentProject, creation);
-      // Loading lasts until the deferred close lands, so a second Enter can't
-      // create the task twice.
+      // Loading lasts until the close lands, deferred under a view transition,
+      // so a second Enter can't create the task twice.
       closing = true;
-      withViewTransition(() => {
+      withViewTransitionOffBoard(() => {
         setLoading(false);
         toggleNewTaskPanel(false);
       });

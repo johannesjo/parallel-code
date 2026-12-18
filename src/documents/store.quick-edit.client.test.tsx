@@ -15,6 +15,7 @@ import {
   refreshDocumentSnapshot,
   retryQuickEditSync,
   setDocumentComposerDraft,
+  switchOutOfDocumentFocus,
   toggleDocumentFocus,
 } from './store';
 import { registerMarkdownEditor, takeEditOnOpen } from './markdown-editing';
@@ -316,6 +317,53 @@ it('returns to the task beside the board on leaving a document opened from there
   // Leaving focus is not closing: the document stays open behind the board.
   expect(store.activeDocumentProjectId).not.toBeNull();
   setStore({ boardView: false, boardPeek: false, tasks: {}, activeTaskId: null });
+});
+
+it('returns to the board at once, without a view transition', async () => {
+  backend();
+  setStore({
+    documentWorkspacesEnabled: true,
+    focusMode: false,
+    boardView: true,
+    boardPeek: false,
+  });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  await editDocument();
+  // A view transition would restyle and snapshot the whole board first, a long frame.
+  const start = vi.fn();
+  Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
+  try {
+    switchOutOfDocumentFocus();
+    expect(store.boardView).toBe(true);
+    expect(store.focusMode).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+    setStore({ boardView: false });
+  }
+});
+
+it('shrinks back into its tile under a view transition when it covered tiles', async () => {
+  backend();
+  setStore({ documentWorkspacesEnabled: true, focusMode: false, boardView: false });
+  editAsDocument('/work/app/docs/spec.md');
+  await vi.waitFor(() => expect(store.focusMode).toBe(true));
+  await editDocument();
+  const start = vi.fn((options: { update: () => void; types: string[] }) => {
+    options.update();
+    return { ready: Promise.resolve(), skipTransition: vi.fn() };
+  });
+  Object.defineProperty(document, 'startViewTransition', { value: start, configurable: true });
+  try {
+    switchOutOfDocumentFocus();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start.mock.calls[0]?.[0].types).toEqual(['focus-exit']);
+    expect(store.focusMode).toBe(false);
+    expect(store.boardView).toBe(false);
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition');
+  }
 });
 
 it('returns to the board from a document expanded out of its side panel', async () => {
