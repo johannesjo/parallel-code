@@ -300,4 +300,23 @@ describe('CardView slot labels', () => {
     showCard([{ id: 'goal', type: 'line', label: 'Goal' }, RISKS]);
     expect(labels()).toEqual(['Goal', 'Risks']);
   });
+
+  it("drops the card's name when its slot labels already say what it holds", () => {
+    showCard([{ id: 'goal', type: 'line', label: 'Goal' }, RISKS]);
+    expect(document.body.querySelector('.card-name')).toBeNull();
+    expect(document.body.querySelector('.card')?.classList.contains('card-unnamed')).toBe(true);
+  });
+
+  it("keeps the card's name when side-by-side stats fill its first row", () => {
+    showCard([
+      { id: 'added', type: 'stat', label: 'Added' },
+      { id: 'removed', type: 'stat', label: 'Removed' },
+    ]);
+    expect(document.body.querySelector('.card-name')?.textContent).toBe('Review');
+  });
+
+  it("keeps the card's name over a lone unlabelled list", () => {
+    showCard([RISKS]);
+    expect(document.body.querySelector('.card-name')?.textContent).toBe('Review');
+  });
 });

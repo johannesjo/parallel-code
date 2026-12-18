@@ -62,6 +62,17 @@ export function showsSlotLabel(card: CardDefinition, slot: SlotDefinition): bool
   return !repeatsName && !UNLABELLED_ALONE.has(slot.type);
 }
 
+/**
+ * Whether a card shows its name above its slots. With several slots each carries its label
+ * (`showsSlotLabel`), so the first one heads the card and the name would only repeat it; a lone
+ * list or text block has no label, so it keeps the name. Stats sit side by side, so a first stat
+ * leaves no free corner for the top line's meta, and its card keeps the name too.
+ */
+export function showsCardName(card: CardDefinition): boolean {
+  const slots = shownSlots(card);
+  return slots.length < 2 || slots[0].type === 'stat';
+}
+
 /** A list slot whose source answered "nothing found". */
 export function isEmptyList(value: SlotValue): boolean {
   if (value.type === 'items' || value.type === 'checklist') return !value.items.length;

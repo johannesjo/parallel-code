@@ -2,6 +2,7 @@ import { For, Show, type JSX } from 'solid-js';
 import {
   readCard,
   shownSlots,
+  showsCardName,
   showsSlotLabel,
   valueFor,
   type CardReading,
@@ -132,8 +133,8 @@ export function CardView(props: CardViewProps) {
     shownSlots(props.card).filter(
       (slot) => !plan() || slot.id !== 'steps' || valueFor(slot, state().cards?.[props.card.id]),
     );
-  // Keep Goal as the heading even while the configured Steps slot has no value.
-  const unnamed = () => confidence() || (plan() && shownSlots(props.card).length > 1);
+  // Counts configured slots, so Plan keeps Goal as its heading while Steps has no value.
+  const unnamed = () => confidence() || !showsCardName(props.card);
   return (
     <section
       class="card"

@@ -7,6 +7,7 @@ import {
   readCard,
   showsInPinRow,
   shownCards,
+  showsCardName,
   showsSlotLabel,
   slotSummary,
   slotWarns,
@@ -281,6 +282,25 @@ describe('showsSlotLabel', () => {
     const goal = { id: 'goal', type: 'line', label: 'Goal' } as const;
     expect(showsSlotLabel({ ...CARD, name: 'Goal', slots: [goal] }, goal)).toBe(false);
     expect(showsSlotLabel({ ...CARD, name: ' goal ', slots: [goal] }, goal)).toBe(false);
+  });
+});
+
+describe('showsCardName', () => {
+  const stat = (id: string) => ({ id, type: 'stat', label: id }) as const;
+
+  it('drops the name of a card with several slots, whose first label heads it', () => {
+    expect(showsCardName(CARD)).toBe(false);
+  });
+
+  it('keeps the name of a card with one shown slot', () => {
+    expect(showsCardName({ ...CARD, slots: [CARD.slots[1]] })).toBe(true);
+    const [goal, done] = CARD.slots;
+    expect(showsCardName({ ...CARD, slots: [{ ...goal, hidden: true }, done] })).toBe(true);
+  });
+
+  it('keeps the name when stats side by side open the card', () => {
+    expect(showsCardName({ ...CARD, slots: [stat('added'), stat('removed')] })).toBe(true);
+    expect(showsCardName({ ...CARD, slots: [CARD.slots[0], stat('added')] })).toBe(false);
   });
 });
 

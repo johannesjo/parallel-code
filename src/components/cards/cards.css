@@ -105,8 +105,9 @@
   gap: 8px;
   min-width: 0;
 }
-/* Unnamed (Plan), so its meta sits on the first slot's label line instead of a row of its own.
-   Labels are short, so the meta's right-hand corner is free. */
+/* Unnamed (several labelled slots, such as Plan), so its meta sits on the first slot's label
+   line instead of a row of its own. The label keeps out of the meta's corner, so a long one
+   wraps instead of running under it. */
 .card-unnamed {
   position: relative;
 }
@@ -114,7 +115,12 @@
   position: absolute;
   top: 10px;
   right: 16px;
-  max-width: 60%;
+  max-width: 40%;
+}
+.card-unnamed .card-body > .slot:first-child > .slot-label {
+  /* The meta's 40% is of the card, this one of the narrower slot: the extra covers the card's side
+     padding, the meta's inset and a gap. */
+  padding-right: calc(40% + 24px);
 }
 .card-unnamed .card-meta {
   max-width: 100%;
@@ -519,6 +525,10 @@ li[data-state='warn'] .slot-mark {
 }
 .cards-pane .card {
   padding: 10px 12px;
+}
+/* Lines the unnamed card's meta up with its named neighbours' on the pane's narrower padding. */
+.cards-pane .card-unnamed .card-head {
+  right: 12px;
 }
 
 .slot {
