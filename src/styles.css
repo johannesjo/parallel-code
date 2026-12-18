@@ -200,8 +200,12 @@ body.font-smoothing {
 /* A column wide enough for title, branch bar and actions side by side shows
    them in one row (`createHeaderOneRow` decides). The divider the branch bar
    draws below the header moves here, inside the same 38px. */
+/* The title gives way first, down to the narrowest the header measured it at
+   (`ONE_ROW_TITLE_MIN`); the last column keeps the title actions clear. */
 .task-title-bar[data-one-row='true'] {
-  grid-template-columns: auto auto minmax(0, 1fr);
+  grid-template-columns:
+    auto minmax(0, max-content) max-content
+    minmax(calc(var(--title-actions-width, 0px) + 8px), 1fr);
   padding-bottom: 3px;
   border-bottom: 1px solid var(--border);
 }
@@ -219,21 +223,20 @@ body.font-smoothing {
 
 /* Empty in a two-row header, where it would otherwise take a grid cell. In
    one row it is as wide as the branch bar's content, which the header has
-   measured to fit before the title actions. The width limit and the clipping
-   only hold a bar that outgrew its place until the header has measured again
-   and gone back to two rows, which happens before the next paint. */
+   measured to fit before the title actions. A bar that outgrew its place
+   squeezes the title only until the header has measured again and gone back
+   to two rows, which happens before the next paint. */
 .task-title-branch-slot {
   display: none;
 }
 
+/* Centred 1.5px lower, so its smaller text sits on the title's baseline. A
+   margin, not a transform, which would trap the bar's fixed-position menus. */
 .task-title-bar[data-one-row='true'] > .task-title-branch-slot {
   display: block;
   grid-column: 3;
   grid-row: 1;
-  justify-self: start;
-  min-width: 0;
-  max-width: calc(100% - var(--title-actions-width, 0px) - 16px);
-  overflow: hidden;
+  margin-top: 3px;
 }
 
 /* Overlaid rather than a grid column, so columns you are not working in show
@@ -444,8 +447,8 @@ body.font-smoothing {
   pointer-events: none;
 }
 
-/* Status text and badges in the branch bar: attention items lead and hold
-   their width; routine ones close the row and give way first. */
+/* Status text and badges in the branch bar: attention items hold their width
+   at the row's end; routine ones close the row and give way first. */
 .task-header-badges {
   display: inline-flex;
   align-items: center;
@@ -770,8 +773,15 @@ body.font-smoothing {
   flex: 0 0 auto;
 }
 
+/* The folder sits close to the branch it opens; the gap after the pair is
+   the folder's, or the branch's own where narrow columns drop the folder. */
+.task-branch-name {
+  margin-right: 4px;
+}
+
 .task-branch-path {
   flex: 0 0 auto;
+  margin-right: 12px;
 }
 
 /* Pushes the routine badges and the terminal button to the row's end. */
@@ -793,9 +803,21 @@ body.font-smoothing {
   letter-spacing: normal;
 }
 
+/* Last in the title row, so space a hidden badge keeps runs into the free
+   space before the title actions instead of opening a gap before the
+   terminal button. Its own row has that free space already. */
+.task-branch-info-bar--inline > .task-header-badges:not(.task-header-badges--routine) {
+  order: 1;
+}
+
 /* A share of the bar's width means nothing while the bar is sized by its content. */
 .task-branch-info-bar--inline .task-branch-source {
   max-width: 32ch;
+}
+
+/* `ONE_ROW_BRANCH_NAME_MAX` in `src/lib/header-fit.ts`; the tooltip has the whole name. */
+.task-branch-info-bar--inline .task-branch-name-label {
+  max-width: 176px;
 }
 
 .task-branch-project-mark {
@@ -831,6 +853,7 @@ body.font-smoothing {
   }
 
   .task-branch-name {
+    margin-right: 12px;
     flex: 1 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -851,6 +874,19 @@ body.font-smoothing {
   /* With one project the initials tell nothing apart, so the name gives its room to the branch. */
   .task-branch-info-bar--single-project .task-branch-project {
     display: none;
+  }
+
+  /* An open PR's buttons don't shrink, so here they would push attention items
+     out of the clipped row; those lead it instead, right after the project. A
+     hidden check flag then keeps its space mid-row, the smaller loss. */
+  .task-branch-info-bar:not(.task-branch-info-bar--inline):has(.task-pr-babysit)
+    > .task-branch-project {
+    order: -2;
+  }
+
+  .task-branch-info-bar:not(.task-branch-info-bar--inline):has(.task-pr-babysit)
+    > .task-header-badges:not(.task-header-badges--routine) {
+    order: -1;
   }
 }
 

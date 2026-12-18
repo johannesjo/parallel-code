@@ -1245,7 +1245,7 @@ function TaskPanelBody(props: TaskPanelProps) {
       onEditProject={(id) => setEditingProjectId(id)}
       onOpenPullRequest={setOpenPrUrl}
       onFinish={canFinish() ? () => openFinish('merge') : undefined}
-      afterProject={
+      attention={
         <TaskAttentionBadges
           task={props.task}
           onFinish={canFinish() ? () => openFinish('merge') : undefined}

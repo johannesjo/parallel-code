@@ -57,7 +57,7 @@ function landingBadge(task: Task) {
 
 /**
  * Items that need attention: open check flags, review, failed landings. They
- * lead the branch row so a narrow column cuts them last.
+ * follow the branch row's free space (see `TaskBranchInfoBar`'s `attention`).
  */
 export function TaskAttentionBadges(props: {
   task: Task;
