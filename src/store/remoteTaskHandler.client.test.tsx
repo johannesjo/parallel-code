@@ -337,6 +337,8 @@ it('starts an agent’s task in another project the user allowed', async () => {
       return { id: 'elsewhere', branch_name: 'task/fix', worktree_path: '/tmp/fix' };
     return undefined;
   });
+  // The user let this agent hand on skipped prompts in its own project only.
+  setStore('tasks', 'task', 'propagateSkipPermissions', true);
 
   const reply = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
     creatorTaskId: 'task',
@@ -351,7 +353,28 @@ it('starts an agent’s task in another project the user allowed', async () => {
     IPC.CreateTask,
     expect.objectContaining({ projectRoot: '/tmp/other' }),
   );
-  expect(store.tasks.elsewhere).toMatchObject({ projectId: 'other', createdByTaskId: 'task' });
+  expect(store.tasks.elsewhere).toMatchObject({
+    projectId: 'other',
+    createdByTaskId: 'task',
+    skipPermissions: false,
+  });
+
+  // A task in the creator's own project still inherits the skipped prompts.
+  vi.mocked(invoke).mockClear();
+  vi.mocked(invoke).mockImplementation(async (channel: string) => {
+    if (channel === IPC.GetGitignoredDirs) return [];
+    if (channel === IPC.CreateTask)
+      return { id: 'nearby', branch_name: 'task/near', worktree_path: '/tmp/near' };
+    return undefined;
+  });
+  const own = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {
+    creatorTaskId: 'task',
+    name: 'Near',
+    prompt: 'Fix the bug here',
+    launchId: 'launch-own',
+  });
+  expect(own).toMatchObject({ ok: true, data: { taskId: 'nearby' } });
+  expect(store.tasks.nearby).toMatchObject({ projectId: 'project', skipPermissions: true });
 
   vi.mocked(invoke).mockClear();
   const gone = await phoneRequest(IPC.MCP_CreateIndependentTaskRequest, {

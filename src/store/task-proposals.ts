@@ -151,7 +151,8 @@ export async function answerTaskProposalRequest(
 /**
  * Creates a task an agent asked for as the New task dialog would, in the
  * creator's project, or another the user allowed, with the creator's agent and
- * sandbox; the creator follows it. It
+ * sandbox, but with permission prompts on outside the creator's project; the
+ * creator follows it. It
  * stays in the background, since the user did not ask for it directly. A task
  * from a plan card is linked to it, as starting it from the card would; a card
  * gone meanwhile leaves the task unlinked, and the user is told.
@@ -189,8 +190,10 @@ export async function createTaskForAgent(
     ...(await newTaskGitDefaults(project)),
     initialPrompt: request.prompt,
     // Same rule as children: an agent may hand on permission bypass only when the
-    // user allowed it, and may not start work outside its own container.
-    skipPermissions: creator.propagateSkipPermissions === true,
+    // user allowed it, and may not start work outside its own container. That
+    // allowance covers the creator's project; another project never opted in, so
+    // a task there always starts with permission prompts on.
+    skipPermissions: projectId === creator.projectId && creator.propagateSkipPermissions === true,
     dockerMode: creator.dockerMode,
     dockerSource: creator.dockerSource,
     dockerImage: creator.dockerImage,

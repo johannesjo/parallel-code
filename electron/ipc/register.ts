@@ -789,7 +789,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
           title: 'Allow starting a task in another project?',
           message: `An agent in project "${request.projectName}" wants to start a task in project "${request.targetProjectName}".`,
           // Task names can come from agents, so they stay out of the headline the user acts on.
-          detail: `Asking task: ${line(request.taskName, 80)}\nNew task: ${line(request.newTaskName, 80)}\nPrompt: ${line(request.newTaskPrompt, 300)}\n\n${scope} The new task runs with the asking task's agent and permission settings, in its own worktree.`,
+          detail: `Asking task: ${line(request.taskName, 80)}\nNew task: ${line(request.newTaskName, 80)}\nPrompt: ${line(request.newTaskPrompt, 300)}\n\n${scope} The new task uses the asking task's agent and sandbox in its own worktree, and starts with permission prompts on.`,
           buttons: ['Allow', 'Deny'],
           // Deny is the default: Enter or Escape on an unexpected dialog must not grant access.
           defaultId: 1,
