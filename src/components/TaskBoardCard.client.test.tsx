@@ -17,6 +17,7 @@ import {
 import { IPC } from '../../electron/ipc/channels';
 import type { Task } from '../store/types';
 import { confirm } from '../lib/dialog';
+import { applyAgentHookEvent, clearAgentHookStatus } from '../store/agentHookStatus';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn(), fireAndForget: vi.fn() }));
 vi.mock('../lib/dialog', () => ({ confirm: vi.fn(async () => true) }));
@@ -394,8 +395,11 @@ it('names the loose ends the agent recorded on a resting card', () => {
   });
   renderInLane('stopped');
   expect(container.textContent).toContain('Mostly done: 2 loose ends');
-  // The items themselves are a hover away.
-  expect(container.querySelector('[title*="Update the changelog"]')).not.toBeNull();
+  // The items themselves are a hover away, on the title whose click area covers the row.
+  expect(container.querySelector('.task-board-title')?.getAttribute('title')).toBe(
+    'one\nLoose ends:\n• Update the changelog\n• File a follow-up',
+  );
+  expect(container.querySelectorAll('.task-board-ask[title]')).toHaveLength(0);
   expect(button('Close')).toBeUndefined();
   setStore('tasks', 'one', 'finishItems', undefined);
 });
@@ -409,6 +413,66 @@ it('says the agent left suggested tasks waiting in the task panel', () => {
   ]);
   renderInLane('stopped');
   expect(container.textContent).toContain('2 suggested tasks');
-  expect(container.querySelector('[title="Fix badge\nDrop flag"]')).not.toBeNull();
+  expect(container.querySelector('.task-board-title')?.getAttribute('title')).toBe(
+    'one\nSuggested tasks:\n• Fix badge\n• Drop flag',
+  );
+  expect(container.querySelectorAll('.task-board-ask[title]')).toHaveLength(0);
   setStore('tasks', 'one', 'taskSuggestions', undefined);
+});
+
+// The title's click area covers the card, so its tooltip is the one a mouse reaches.
+describe("the card's tooltip", () => {
+  const tooltip = () => container.querySelector('.task-board-title')?.getAttribute('title');
+  afterEach(() => {
+    clearAgentHookStatus('a1');
+    setStore('agents', reconcile({}));
+    setStore('projects', []);
+    setStore('taskGitStatus', reconcile({}));
+  });
+
+  it('names the project, which the meta row may cut', () => {
+    expect(tooltip()).toBe('one');
+    setStore('projects', [
+      { id: 'project', name: 'A very long project name', path: '/repo', color: '#888' },
+    ]);
+    expect(tooltip()).toBe('one\nA very long project name');
+  });
+
+  it('says the agent waits for an answer while it asks', () => {
+    runCodexOnTask();
+    applyAgentHookEvent({
+      agentId: 'a1',
+      taskId: 'one',
+      at: Date.now(),
+      state: 'waiting',
+      event: 'PermissionRequest',
+    });
+    expect(tooltip()).toBe('one\nCodex CLI\nWaiting for an answer');
+    expect(container.querySelector('.task-board-age')?.hasAttribute('title')).toBe(false);
+    setStore('projects', [{ id: 'project', name: 'Repo', path: '/repo', color: '#888' }]);
+    expect(tooltip()).toBe('one\nRepo\nCodex CLI\nWaiting for an answer');
+  });
+
+  it('leaves no tooltip on the labels it covers', () => {
+    setStore('projects', [{ id: 'project', name: 'Repo', path: '/repo', color: '#888' }]);
+    setStore('taskGitStatus', 'one', {
+      has_committed_changes: true,
+      has_uncommitted_changes: false,
+      current_branch: 'one',
+      base_branch: 'main',
+      lines_added: 3,
+      lines_removed: 1,
+      refreshedAt: Date.now(),
+    });
+    const meta = container.querySelector('.task-board-meta');
+    expect(meta?.querySelector('.task-board-diff')).not.toBeNull();
+    expect(meta?.querySelectorAll('[title]')).toHaveLength(0);
+  });
+});
+
+it('spells out why a close failed on the card, not in a tooltip the title covers', () => {
+  setStore('tasks', 'one', { closingStatus: 'error', closingError: 'Worktree is locked' });
+  expect(container.querySelector('.task-board-ask-label')?.textContent).toBe('Close failed');
+  expect(container.querySelector('.task-board-ask-label')?.hasAttribute('title')).toBe(false);
+  expect(container.querySelector('.task-board-activity')?.textContent).toBe('Worktree is locked');
 });

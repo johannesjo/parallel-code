@@ -231,6 +231,17 @@ describe('Ideas', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  // The title's click area covers the card, so its tooltip is the one a mouse reaches.
+  it("names the idea's project in the card's tooltip, not on the labels it covers", () => {
+    mount();
+    addTaskIdea('Offline sync', 'p1');
+    const card = document.querySelector('[data-board-idea]');
+    expect(card?.querySelector('.task-board-title')?.getAttribute('title')).toBe(
+      'Offline sync\nOne\n\nClick to edit, double-click to start a task',
+    );
+    expect(card?.querySelectorAll('.task-board-meta [title]')).toHaveLength(0);
+  });
+
   it('picks the project, remembering it for next time unless the board is filtered', () => {
     setStore('projects', 1, { id: 'p2', name: 'Two', path: '/two', color: '#fff' });
     mount();

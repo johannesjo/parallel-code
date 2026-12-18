@@ -378,7 +378,9 @@ it('marks each card with the status glyph the title-bar pills use', () => {
   const glyph = lane('Needs you')?.querySelector<HTMLElement>('.task-board-title .status-glyph');
   expect(glyph?.title).toContain('Ready for review');
   // The glyph stays out of the card's accessible name.
-  expect(host.querySelector('.task-board-title')?.getAttribute('title')).toBe('Fix login redirect');
+  expect(host.querySelector('.task-board-title')?.getAttribute('title')).toBe(
+    'Fix login redirect\nWebsite',
+  );
   expect(glyph?.closest('[aria-hidden="true"]')).not.toBeNull();
 });
 
@@ -617,7 +619,8 @@ it('moves a task whose close failed to Needs you, with a retry', () => {
   const label = host.querySelector('[data-board-task-id="pr"] .task-board-ask-label');
   const ask = label?.closest('.task-board-ask');
   expect(label?.textContent).toBe('Close failed');
-  expect(label?.getAttribute('title')).toBe('worktree is locked');
+  // The title's click area covers the label, so a tooltip there would never show.
+  expect(label?.hasAttribute('title')).toBe(false);
   // The reason is readable without hovering.
   expect(host.querySelector('[data-board-task-id="pr"]')?.textContent).toContain(
     'worktree is locked',

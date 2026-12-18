@@ -174,6 +174,14 @@ describe('ProposedLane', () => {
     button('Dismiss').click();
     expect(host.querySelector('.lane-proposed')).toBeNull();
   });
+
+  it('keeps the project name a hover away, since no card covers it here', () => {
+    setStore('tasks', { 'kanban-agent-web': chatTask('web', ['Fix auth']) });
+    dispose = render(() => <ProposedLane />, host);
+    expect(
+      host.querySelector('.board-chat-proposals > .task-board-project')?.getAttribute('title'),
+    ).toBe('Web');
+  });
 });
 
 describe('ProjectChatAskCards', () => {
@@ -207,5 +215,24 @@ describe('ProjectChatAskCards', () => {
     expect(boardChatAsks('chat')).toHaveLength(1);
     expect(boardChatAsks('API')).toHaveLength(1);
     expect(boardChatAsks('login')).toHaveLength(0);
+  });
+
+  // The title's click area covers the card, so its tooltip is the one a mouse reaches.
+  it("names the project in the card's tooltip, not on the label it covers", () => {
+    setStore('tasks', { 'kanban-agent-api': chatTask('api') });
+    attention.force({ 'kanban-agent-api': 'needs_input' });
+    dispose = render(
+      () => (
+        <ul>
+          <ProjectChatAskCards query="" />
+        </ul>
+      ),
+      host,
+    );
+    const card = host.querySelector('[data-board-card="project-chat:api"]');
+    expect(card?.querySelector('.task-board-title')?.getAttribute('title')).toBe(
+      'Open this Project chat\nAPI',
+    );
+    expect(card?.querySelectorAll('.task-board-meta [title]')).toHaveLength(0);
   });
 });
