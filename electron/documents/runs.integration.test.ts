@@ -71,7 +71,7 @@ function waitForRunFinish(runId: string): Promise<DocumentRunRecord> {
   });
 }
 
-// The busiest tests drive several runs end to end through real git (about 120
+// The busiest tests drive several runs end to end through real git (120-140
 // git processes each). Idle they take ~0.5s, but under full CPU load they took
 // up to 5s, so they get more than vitest's 5s default.
 const GIT_HEAVY_TIMEOUT_MS = 15_000;
