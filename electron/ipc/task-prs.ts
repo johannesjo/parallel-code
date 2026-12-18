@@ -1,6 +1,7 @@
 import path from 'path';
 import { getMainBranch } from './git.js';
 import { exec, MAX_BUFFER } from './git-exec.js';
+import { listRemotes } from './git-remotes.js';
 import { findNestedRepos } from './nested-repos.js';
 import {
   fetchPrHead,
@@ -217,6 +218,8 @@ async function pushedNames(
   branchName: string,
   baseBranch: string | undefined,
 ): Promise<string[]> {
+  // Without remotes nothing was pushed, and no name would list a PR.
+  if (!(await listRemotes(worktreePath)).trim()) return [];
   const ownRef = `refs/heads/${branchName}`;
   // No line, not an error, when the task branch is gone. The pattern also
   // matches refs below it, hence the exact name.

@@ -1,6 +1,7 @@
 // Where origin's copy of a branch stands next to a local commit.
 
 import { exec } from './git-exec.js';
+import { repoHasOrigin } from './git-remotes.js';
 import type { RemoteBranchState, RemoteDivergence } from './shared-types.js';
 
 export interface OriginBranchState {
@@ -19,6 +20,7 @@ export async function originBranchState(
   branch: string,
   head: string,
 ): Promise<OriginBranchState | undefined> {
+  if (!(await repoHasOrigin(cwd))) return undefined;
   const read = (args: string[]) =>
     exec('git', args, { cwd }).then(
       ({ stdout }) => stdout.trim(),
@@ -36,11 +38,7 @@ export async function originBranchState(
     '--',
   ]);
   if (counts === undefined) {
-    const [origin, ref] = await Promise.all([
-      read(['config', '--get', 'remote.origin.url']),
-      read(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]),
-    ]);
-    if (!origin) return undefined;
+    const ref = await read(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]);
     // A ref that exists but could not be counted is not "never pushed".
     return { state: ref ? 'differs' : 'unpushed' };
   }
