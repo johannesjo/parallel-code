@@ -655,19 +655,29 @@ html[data-look^='islands-'] .task-board {
   height: 11px;
   border-radius: 1.5px;
 }
-/* The agent gives way first: the project and the age say more. */
+/* The agent gives way first: the project and the age say more. It starts from
+   no width and takes what they leave, so the project's name is only cut when it
+   does not fit by itself. */
 .task-board-agent {
-  flex-shrink: 100;
+  container: board-agent / inline-size;
+  flex: 1 1 0;
   min-width: 0;
+}
+.task-board-agent > span {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* Narrow cards, such as beside the side panel, drop the agent's name instead
-   of cutting it to a letter. The query measures the content box, inside the padding. */
-@container (max-width: 200px) {
-  .task-board-agent {
-    display: none;
+/* Left with room for only a few letters, as on narrow cards beside the side
+   panel, the agent's name goes instead: "Co…" could be Codex or Copilot. */
+@container board-agent (max-width: 47px) {
+  .task-board-agent > span {
+    visibility: hidden;
   }
+}
+/* Reads on from the agent's name and is cut with it. */
+.task-board-scheduled {
+  margin-left: 4px;
 }
 .task-board-age {
   flex-shrink: 0;

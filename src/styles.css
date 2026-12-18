@@ -243,10 +243,9 @@ body.font-smoothing {
 
 /* With cards on, Finish and Later end the card line instead, so the title keeps
    its width. Same reveal as the title actions; transparent rather than hidden,
-   so the card line never changes width. Named like the title bar, so Create PR
-   drops its label in narrow columns here too. */
+   so the card line never changes width. */
 .task-card-row {
-  container-name: task-title;
+  container-name: task-card-row;
   container-type: inline-size;
   display: flex;
   align-items: center;
@@ -300,6 +299,34 @@ body.font-smoothing {
   }
   .task-create-pr-btn {
     padding: 0 6px;
+  }
+}
+
+/* The card row shares its width with the actions even while they are
+   transparent, so it gives up what says least before the card's values are cut:
+   first Create PR's label, then the chevron and a name the line reads without
+   (Confidence: its scores say what they are). A card that needs attention keeps
+   its name. The widths are what the row needs for a two-score Confidence line
+   at the default font. */
+@container task-card-row (max-width: 580px) {
+  .task-create-pr-label {
+    display: none;
+  }
+  .task-create-pr-btn {
+    padding: 0 6px;
+  }
+}
+@container task-card-row (max-width: 510px) {
+  .card-line-chevron {
+    display: none;
+  }
+  /* Out of sight, still the button's name for screen readers. */
+  .card-line-label[data-optional]:not([data-urgent]) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -2772,6 +2799,20 @@ button {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* Outside a dialog footer the shared button classes carry no size of their own. */
+.finish-items-send {
+  padding: 5px 12px;
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.finish-items-send:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 /* An optional extra about the session, not the change, so it sits a step below
