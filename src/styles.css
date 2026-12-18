@@ -3895,6 +3895,12 @@ html:is(
   opacity: 1;
 }
 
+/* Fullscreen, the canvas is the only pane on screen, so a focus ring would
+   just frame the whole window. */
+.task-canvas-panel[data-fullscreen='true']::after {
+  display: none;
+}
+
 /* The shell toolbar scrolls sideways once a project has many bookmarks, but a
    scrollbar inside the compact bar would clip the buttons. Wheel and the toolbar's
    own arrow-key navigation still reach the overflow. */
