@@ -1,5 +1,4 @@
 import { render } from 'solid-js/web';
-import { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { setStore, store } from '../store/core';
 import { DocumentWorkspacePanel } from './DocumentWorkspacePanel';
@@ -7,16 +6,16 @@ import {
   documentStore,
   setDocumentComposerDraft,
   setDocumentSelection,
-  openDocumentWorkspace,
   openDocumentFile,
+  openDocumentWorkspace,
+  loadDocumentAnnotations,
   refreshDocumentSnapshot,
-  setDocumentView,
-  setDocumentAnnotationResolved,
+  updateDocumentAnnotationText,
 } from './store';
+import { refreshHistory } from './history-selection';
 import { IPC } from '../../electron/ipc/channels';
 import * as ipc from '../lib/ipc';
 import { createRenderedBlocks } from './use-blocks';
-import { clearBlockEdits } from './block-edit-state';
 import { createTask, uncollapseTask } from '../store/tasks';
 import { createTerminal } from '../store/terminals';
 import { setActiveTask } from '../store/navigation';
@@ -47,7 +46,6 @@ const disposers: Array<() => void> = [];
 
 afterEach(() => {
   while (disposers.length > 0) disposers.pop()?.();
-  clearBlockEdits();
   for (const id of Object.keys(store.agents)) clearAgentActivity(id);
   document.body.replaceChildren();
   setStore({
@@ -71,7 +69,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function openWorkspace(): HTMLElement {
+/**
+ * A Markdown document opens in the live editor; the read view (passage tools,
+ * block handles) belongs to other text files and pages, which these tests use.
+ */
+function openWorkspace(documentPath = 'notes.md'): HTMLElement {
   setStore({
     projects: [
       {
@@ -80,7 +82,7 @@ function openWorkspace(): HTMLElement {
         path: '/projects/release',
         color: '',
         kind: 'document',
-        documentPath: 'notes.md',
+        documentPath,
       },
     ],
     activeDocumentProjectId: 'docs',
@@ -116,18 +118,19 @@ function openMore(host: HTMLElement) {
   return trigger;
 }
 
-/** An action of the toolbar over the selected or hovered passage. */
-function blockAction(kind: 'proposals' | 'note' | 'question'): HTMLButtonElement | null {
-  return document.querySelector(`.docws-block-action[data-kind="${kind}"]`);
+/** Compare agents' proposals now lives in the header's More menu. */
+function compareProposals(host: HTMLElement) {
+  openMore(host);
+  const item = [...host.querySelectorAll('button')].find((b) =>
+    b.textContent?.trim().startsWith("Compare agents' proposals"),
+  );
+  if (!item) throw new Error('Missing Compare item');
+  item.click();
 }
 
-function commentInMargin(host: HTMLElement, index: number) {
-  host
-    .querySelector(`[data-block-index="${index}"]`)
-    ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-  const comment = blockAction('note');
-  comment?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-  comment?.click();
+/** An action of the toolbar over the selected passage. */
+function blockAction(kind: 'note' | 'ask'): HTMLButtonElement | null {
+  return document.querySelector(`.docws-block-action[data-kind="${kind}"]`);
 }
 
 describe('DocumentWorkspacePanel', () => {
@@ -137,9 +140,8 @@ describe('DocumentWorkspacePanel', () => {
     const trigger = openMore(host);
     const panel = host.querySelector<HTMLElement>('[role="dialog"][aria-label="More"]');
     expect(trigger.getAttribute('aria-controls')).toBe(panel?.id);
-    await vi.waitFor(() =>
-      expect(document.activeElement?.getAttribute('aria-label')).toBe('Zoom out document'),
-    );
+    expect(host.querySelector('[aria-label="Document zoom"]')).not.toBeNull();
+    await vi.waitFor(() => expect(panel?.contains(document.activeElement)).toBe(true));
     document.activeElement?.dispatchEvent(
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
     );
@@ -150,12 +152,14 @@ describe('DocumentWorkspacePanel', () => {
 
   it('focuses the document from its header and returns to tiling without closing it', () => {
     const host = openWorkspace();
-    const focus = host.querySelector<HTMLButtonElement>('[aria-label="Focus on this document"]');
-    expect(focus).not.toBeNull();
+    openMore(host);
+    const focus = host.querySelector<HTMLInputElement>('input[aria-label="Full page"]');
+    expect(focus?.checked).toBe(false);
     focus?.click();
     expect(store.focusMode).toBe(true);
     expect(store.activeTaskId).toBe('doc-agent-docs');
-    host.querySelector<HTMLButtonElement>('[aria-label="Exit focus mode"]')?.click();
+    expect(focus?.checked).toBe(true);
+    focus?.click();
     expect(store.focusMode).toBe(false);
     expect(store.activeDocumentProjectId).toBe('docs');
   });
@@ -205,10 +209,10 @@ describe('DocumentWorkspacePanel', () => {
       vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
         channel === IPC.ReadDocument ? { content: '# Notes', missing: false } : [],
       );
-      const host = openWorkspace();
+      const host = openWorkspace('notes.txt');
       setStore('documentWorkspacesEnabled', true);
       await openDocumentWorkspace('docs');
-      button(host, 'Rewrite')?.click();
+      compareProposals(host);
       const main = host.querySelector<HTMLElement>('.docws-doc-main');
       const scroll = host.querySelector<HTMLElement>('.docws-scroll');
       if (!main || !scroll) throw new Error('Document pane did not mount');
@@ -282,6 +286,8 @@ describe('DocumentWorkspacePanel', () => {
 
   it('zooms the preview independently and remembers the scale when reopened', () => {
     const host = openWorkspace();
+    // The rail is there once its panel is open.
+    setStore('projects', 0, 'documentPanelCollapsed', false);
     openMore(host);
     const zoomIn = host.querySelector<HTMLButtonElement>('[aria-label="Zoom in document"]');
     const reset = host.querySelector<HTMLButtonElement>('[aria-label="Reset document zoom"]');
@@ -289,7 +295,7 @@ describe('DocumentWorkspacePanel', () => {
     zoomIn?.click();
     expect(reset?.textContent).toBe('110%');
     expect(host.querySelector<HTMLElement>('.docws-doc')?.style.zoom).toBe('1.1');
-    expect(host.querySelector<HTMLElement>('.docws-agent-pane')?.style.zoom).toBe('');
+    expect(host.querySelector<HTMLElement>('.docws-rail')?.style.zoom).toBe('');
 
     disposers.pop()?.();
     const reopened = document.createElement('div');
@@ -320,7 +326,6 @@ describe('DocumentWorkspacePanel', () => {
     openMore(host);
     expect(host.querySelector('[aria-label="Document zoom"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="Full width"]')).toBeNull();
-    // Double-click or E edits a block; the bar keeps no button for it.
     expect(button(host, 'Edit block')).toBeNull();
   });
 
@@ -338,60 +343,84 @@ describe('DocumentWorkspacePanel', () => {
     expect(host.querySelector('[data-page]')?.parentElement?.className).toBe('docws-page-frame');
   });
 
-  it("edits an HTML page's block in a dialog, on a double-click or E", async () => {
+  it('opens a file a quick edit links to from beside its original', async () => {
+    const page =
+      '<!doctype html><html><body><p>See <a href="plan/q3.md">the plan</a>.</p></body></html>';
+    const invoke = vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) => {
+      if (channel === IPC.ReadDocument) return { content: page, missing: false };
+      if (channel === IPC.OpenQuickEdit)
+        return {
+          projectRoot: '/data/quick-edits/q3',
+          documentPath: 'q3.md',
+          sourcePath: '/work/app/docs/plan/q3.md',
+          created: true,
+        };
+      return [];
+    });
+    const host = openWorkspace('page.html');
+    setStore('projects', 0, { quickEditSource: '/work/app/docs/page.html' });
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    const link = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLAnchorElement>('[data-page] a');
+      if (!found) throw new Error('The page has not rendered yet');
+      return found;
+    });
+    link.click();
+    await vi.waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(IPC.OpenQuickEdit, {
+        sourcePath: '/work/app/docs/plan/q3.md',
+        create: false,
+      }),
+    );
+  });
+
+  it('stays put on a quick edit linking to a heading of its own file', async () => {
+    const page =
+      '<!doctype html><html><body><p><a href="page.html#end">Down</a></p><h2 id="end">End</h2></body></html>';
+    const invoke = vi
+      .spyOn(ipc, 'invoke')
+      .mockImplementation(async (channel) =>
+        channel === IPC.ReadDocument ? { content: page, missing: false } : [],
+      );
+    const host = openWorkspace('page.html');
+    setStore('projects', 0, { quickEditSource: '/work/app/docs/page.html' });
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    const link = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLAnchorElement>('[data-page] a');
+      if (!found) throw new Error('The page has not rendered yet');
+      return found;
+    });
+    // Opening synced the copy once already; the link must not open it again.
+    const opens = () => invoke.mock.calls.filter(([channel]) => channel === IPC.OpenQuickEdit);
+    const before = opens().length;
+    link.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(opens()).toHaveLength(before);
+  });
+
+  it('gives an HTML page no Edit switch, and shows its source from More and back', async () => {
+    const html = '<!doctype html>\n<html>\n<body>\n<p>One.</p>\n</body>\n</html>\n';
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
-      channel === IPC.ReadDocument
-        ? {
-            content:
-              '<!doctype html>\n<html>\n<body>\n<p>One.</p>\n\n<p>Two.</p>\n</body>\n</html>\n',
-            missing: false,
-          }
-        : [],
+      channel === IPC.ReadDocument ? { content: html, missing: false } : [],
     );
     const host = openWorkspace();
     setStore('documentWorkspacesEnabled', true);
     await openDocumentWorkspace('docs');
-    await vi.waitFor(() =>
-      expect(host.querySelector('.docws-page [data-block-index="1"]')).not.toBeNull(),
-    );
-    const source = () =>
-      document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')?.value;
-    const marked = (text: string) =>
-      Array.from(host.querySelectorAll('.docws-page [data-block-index]')).find(
-        (el) => el.textContent?.trim() === text,
-      );
-    await vi.waitFor(() => expect(marked('One.')).toBeDefined());
-    const block = marked('One.');
-    // Like E, a double-click waits out a render of the page's blocks in progress.
-    await vi.waitFor(async () => {
-      for (const detail of [1, 2]) {
-        block?.dispatchEvent(
-          new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }),
-        );
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-      expect(source()).toContain('One.');
-    });
-    button(document.body, 'Cancel')?.click();
-    await vi.waitFor(() => expect(source()).toBeUndefined());
+    await vi.waitFor(() => expect(host.querySelector('.docws-page')).not.toBeNull());
+    expect(host.querySelector('[aria-label="Edit"]')).toBeNull();
+    expect(host.querySelector('.docws-section-btn, .docws-passage-btn')).toBeNull();
 
-    const second = host.querySelector('.docws-page [data-block-index="1"]');
-    if (!second) throw new Error('No second block');
-    const range = document.createRange();
-    range.selectNodeContents(second);
-    window.getSelection()?.removeAllRanges();
-    window.getSelection()?.addRange(range);
-    second.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    window.getSelection()?.removeAllRanges();
-    await vi.waitFor(() => {
-      host
-        .querySelector('.docws-workspace')
-        ?.dispatchEvent(
-          new KeyboardEvent('keydown', { key: 'e', bubbles: true, cancelable: true }),
-        );
-      expect(source()).toContain('Two.');
-    });
+    openMore(host);
+    button(host, 'View source')?.click();
+    await vi.waitFor(() => expect(host.querySelector('.docws-source')?.textContent).toBe(html));
+    expect(host.querySelector('.docws-scroll')?.classList.contains('is-hidden')).toBe(true);
+
+    openMore(host);
+    button(host, 'View page')?.click();
+    await vi.waitFor(() => expect(host.querySelector('.docws-source')).toBeNull());
+    expect(host.querySelector('.docws-scroll')?.classList.contains('is-hidden')).toBe(false);
   });
 
   it('uses the entire title-bar background as the window drag region', () => {
@@ -428,7 +457,7 @@ describe('DocumentWorkspacePanel', () => {
     expect(store.activeDocumentProjectId).toBeNull();
   });
 
-  it('asks about the selected passage from its own toolbar, not the bar above', async () => {
+  it('offers Comment and Ask on the selected passage', async () => {
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
       channel === IPC.ReadDocument
         ? { content: 'First paragraph.\n', missing: false, dirty: false }
@@ -441,18 +470,42 @@ describe('DocumentWorkspacePanel', () => {
     expect(button(host, 'Ask')).toBeNull();
     expect(button(host, 'Comment')).toBeNull();
     selectText(host, 0);
-    blockAction('question')?.click();
+    expect(blockAction('note')).not.toBeNull();
+    expect(blockAction('ask')).not.toBeNull();
+    expect(document.querySelector('.docws-block-action[data-kind="question"]')).toBeNull();
+    expect(document.querySelector('.docws-block-action[data-kind="proposals"]')).toBeNull();
+    // Ask lives on the passage alone: no box for questions waits at the foot.
+    expect(host.querySelector('[aria-label="Question"]')).toBeNull();
+
+    blockAction('ask')?.click();
     expect(documentStore.composerDraft?.mode).toBe('question');
-    expect(host.querySelector('[aria-label="Ask about this passage"]')).not.toBeNull();
+    const ask = host.querySelector('[role="dialog"][aria-label="Ask about this passage"]');
+    expect(ask?.textContent).toContain('First paragraph.');
   });
 
-  it('comments on, asks about or edits a selected passage from the keyboard', async () => {
+  it('has no Edit switch or margin handles, and a selection still picks a passage', async () => {
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
+      channel === IPC.ReadDocument
+        ? { content: '# Title\n\nFirst paragraph.\n', missing: false, dirty: false }
+        : [],
+    );
+    const host = openWorkspace('notes.txt');
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
+    expect(host.querySelector('[aria-label="Edit"]')).toBeNull();
+    expect(host.querySelectorAll('.docws-section-btn, .docws-passage-btn')).toHaveLength(0);
+    selectText(host, 1);
+    expect(documentStore.selection?.startBlock).toBe(1);
+  });
+
+  it('comments on or asks about a selected passage from the keyboard', async () => {
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
       channel === IPC.ReadDocument
         ? { content: 'First paragraph.\n', missing: false, dirty: false }
         : [],
     );
-    const host = openWorkspace();
+    const host = openWorkspace('notes.txt');
     setStore('documentWorkspacesEnabled', true);
     await openDocumentWorkspace('docs');
     await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
@@ -470,27 +523,22 @@ describe('DocumentWorkspacePanel', () => {
     // Nothing selected, nothing to act on: the keys stay ordinary keys.
     expect(key('c').defaultPrevented).toBe(false);
     selectText(host, 0);
-    // The selection shows in the prose, not as source line numbers in the bar.
-    expect(document.querySelector('.docws-toolbar-label')?.textContent).toBe('');
     expect(key('c', { ctrlKey: true }).defaultPrevented).toBe(false);
     expect(documentStore.composerDraft).toBeNull();
 
     expect(key('c').defaultPrevented).toBe(true);
     expect(documentStore.composerDraft?.mode).toBe('note');
     setDocumentComposerDraft(null);
-    key('a');
+    // A opens the question box on the passage.
+    expect(key('a').defaultPrevented).toBe(true);
     expect(documentStore.composerDraft?.mode).toBe('question');
-    setDocumentComposerDraft(null);
-    // Like a double-click, E waits out a render of the blocks in progress.
-    await vi.waitFor(() => {
-      key('e');
-      expect(host.querySelector('[data-block-index="0"] .cm-content')).not.toBeNull();
-    });
+    expect(
+      host.querySelector('[role="dialog"][aria-label="Ask about this passage"]')?.textContent,
+    ).toContain('First paragraph.');
     expect(blockAction('note')?.getAttribute('aria-keyshortcuts')).toBe('C');
-    expect(blockAction('question')?.getAttribute('aria-keyshortcuts')).toBe('A');
   });
 
-  it('leaves the passage keys to a focused link and to the Markdown editor', async () => {
+  it('leaves the passage keys to a focused link', async () => {
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
       channel === IPC.ReadDocument
         ? {
@@ -500,7 +548,7 @@ describe('DocumentWorkspacePanel', () => {
           }
         : [],
     );
-    const host = openWorkspace();
+    const host = openWorkspace('notes.txt');
     setStore('documentWorkspacesEnabled', true);
     await openDocumentWorkspace('docs');
     await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"] a')).not.toBeNull());
@@ -517,310 +565,6 @@ describe('DocumentWorkspacePanel', () => {
     // The prose around it does not; Chromium can focus the scroller itself.
     expect(press(host.querySelector('[data-block-index="0"] > div'))).toBe(true);
     expect(documentStore.composerDraft?.mode).toBe('note');
-    setDocumentComposerDraft(null);
-
-    // Editing the Markdown hides the page; nothing opens over it unseen.
-    button(document.body, 'Edit')?.click();
-    await vi.waitFor(() => expect(host.querySelector('.docws-scroll.is-hidden')).not.toBeNull());
-    expect(press(host.querySelector('.docws-workspace'))).toBe(false);
-    expect(documentStore.composerDraft).toBeNull();
-  });
-
-  it('moves a comment to the next clicked block at once, while the first still saves', async () => {
-    let landSave: (() => void) | undefined;
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) => {
-      if (channel === IPC.ReadDocument)
-        return { content: 'First paragraph.\n\nSecond paragraph.\n', missing: false, dirty: false };
-      if (channel === IPC.SaveDocumentAnnotation) {
-        await new Promise<void>((resolve) => (landSave = resolve));
-        return (args as { annotation: unknown }).annotation;
-      }
-      return [];
-    });
-    // A save left hanging would hold later tests' comments open.
-    onTestFinished(() => landSave?.());
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
-    const press = (index: number) => commentInMargin(host, index);
-    press(0);
-    await vi.waitFor(() => expect(documentStore.selection?.startBlock).toBe(0));
-    const field = host.querySelector<HTMLTextAreaElement>('textarea');
-    if (!field) throw new Error('No comment field');
-    field.value = 'First comment.';
-    field.dispatchEvent(new InputEvent('input', { bubbles: true }));
-
-    press(1);
-    // Opens without waiting for the first comment's save, which is still out.
-    await vi.waitFor(() => expect(documentStore.selection?.startBlock).toBe(1));
-    expect(landSave).toBeDefined();
-    const next = documentStore.composerDraft?.id;
-    expect(documentStore.composerDraft?.text).toBe('');
-
-    landSave?.();
-    await vi.waitFor(() =>
-      expect(documentStore.annotations.map((a) => a.text)).toEqual(['First comment.']),
-    );
-    expect(documentStore.composerDraft?.id).toBe(next);
-  });
-
-  it('hands a comment whose save failed behind it to the empty one that replaced it', async () => {
-    let failSave: ((err: Error) => void) | undefined;
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) => {
-      if (channel === IPC.ReadDocument)
-        return { content: 'First paragraph.\n\nSecond paragraph.\n', missing: false, dirty: false };
-      if (channel === IPC.SaveDocumentAnnotation)
-        return new Promise((_, reject) => (failSave = reject));
-      return [];
-    });
-    onTestFinished(() => failSave?.(new Error('done')));
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
-    const press = (index: number) => commentInMargin(host, index);
-    press(0);
-    await vi.waitFor(() => expect(documentStore.selection?.startBlock).toBe(0));
-    const field = host.querySelector<HTMLTextAreaElement>('textarea');
-    if (!field) throw new Error('No comment field');
-    field.value = 'First comment.';
-    field.dispatchEvent(new InputEvent('input', { bubbles: true }));
-    press(1);
-    await vi.waitFor(() => expect(documentStore.selection?.startBlock).toBe(1));
-    expect(documentStore.composerDraft?.text).toBe('');
-
-    failSave?.(new Error('Disk full'));
-    await vi.waitFor(() => expect(documentStore.composerDraft?.text).toBe('First comment.'));
-    expect(documentStore.composerDraft?.noteSaveStatus).toBe('error');
-    // Back on the passage it was written about, so Retry saves it there.
-    expect(documentStore.selection?.startBlock).toBe(0);
-    await vi.waitFor(() =>
-      expect(host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('First comment.'),
-    );
-    // Its backup would otherwise come back in the tests after this one.
-    const open = documentStore.composerDraft;
-    if (open) setDocumentComposerDraft({ ...open, text: '' });
-  });
-
-  it('keeps a failed comment for later when the next one already has text', async () => {
-    let failSave: ((err: Error) => void) | undefined;
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) => {
-      if (channel === IPC.ReadDocument)
-        return { content: 'First paragraph.\n\nSecond paragraph.\n', missing: false, dirty: false };
-      if (channel === IPC.SaveDocumentAnnotation)
-        return new Promise((_, reject) => (failSave = reject));
-      return [];
-    });
-    onTestFinished(() => failSave?.(new Error('done')));
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
-    const press = (index: number) => commentInMargin(host, index);
-    const type = (text: string) => {
-      const field = host.querySelector<HTMLTextAreaElement>('textarea');
-      if (!field) throw new Error('No comment field');
-      field.value = text;
-      field.dispatchEvent(new InputEvent('input', { bubbles: true }));
-    };
-
-    press(0);
-    await vi.waitFor(() => expect(documentStore.selection?.startBlock).toBe(0));
-    type('First comment.');
-    press(1);
-    await vi.waitFor(() => expect(documentStore.selection?.startBlock).toBe(1));
-    type('Second');
-    failSave?.(new Error('Disk full'));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    // The comment being written keeps its own text.
-    expect(documentStore.composerDraft?.text).toBe('Second');
-
-    // Given up, the second makes way; the next comment brings the failed one back.
-    type('');
-    setDocumentComposerDraft(null);
-    press(1);
-    await vi.waitFor(() => expect(documentStore.composerDraft?.text).toBe('First comment.'));
-    expect(documentStore.composerDraft?.noteSaveStatus).toBe('error');
-    expect(documentStore.selection?.startBlock).toBe(0);
-    const open = documentStore.composerDraft;
-    if (open) setDocumentComposerDraft({ ...open, text: '' });
-  });
-
-  it('edits a double-clicked block in place, leaving the clicked passage where it is', async () => {
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
-      channel === IPC.ReadDocument
-        ? { content: 'First paragraph.\n\nSecond paragraph.\n', missing: false, dirty: false }
-        : [],
-    );
-    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
-    const el = host.querySelector('[data-block-index="1"] > div');
-    const down = (detail: number) =>
-      el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
-
-    down(1);
-    expect(documentStore.composerDraft).toBeNull();
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    // Scrolling under the pointer would land a double-click's second press elsewhere.
-    expect(scrolled).not.toHaveBeenCalled();
-    down(2);
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-
-    await vi.waitFor(() =>
-      expect(host.querySelector('[data-block-index="1"] .cm-content')?.textContent).toBe(
-        'Second paragraph.',
-      ),
-    );
-    expect(documentStore.composerDraft).toBeNull();
-  });
-
-  it('opens no comment for a double-click whose presses come before the first opens it', async () => {
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
-      channel === IPC.ReadDocument
-        ? { content: 'First paragraph.\n\nSecond paragraph.\n', missing: false, dirty: false }
-        : [],
-    );
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
-    // The blocks are editable once their render has settled.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    const el = host.querySelector('[data-block-index="1"] > div');
-    // A fast or synthetic double-click delivers both presses before the first
-    // press's deferred comment has run.
-    for (const detail of [1, 2]) {
-      el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
-      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    }
-
-    await vi.waitFor(() =>
-      expect(host.querySelector('[data-block-index="1"] .cm-content')).not.toBeNull(),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(documentStore.composerDraft).toBeNull();
-    expect(document.activeElement?.closest('.docws-block-editor')).not.toBeNull();
-  });
-
-  it('keeps a block edit in progress through a re-render and a double-click elsewhere', async () => {
-    let content = 'First paragraph.\n\nSecond paragraph.\n';
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) =>
-      channel === IPC.ReadDocument
-        ? {
-            content:
-              (args as { documentPath?: string }).documentPath === 'other.md'
-                ? 'Other paragraph.\n'
-                : content,
-            missing: false,
-            dirty: false,
-          }
-        : [],
-    );
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
-    const doubleClick = async (index: number) => {
-      const el = host.querySelector(`[data-block-index="${index}"] > div`);
-      for (const detail of [1, 2]) {
-        el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    };
-    const live = () => {
-      const el = host.querySelector<HTMLElement>('[data-block-index="1"] .cm-content');
-      return el ? EditorView.findFromDOM(el) : null;
-    };
-    await doubleClick(1);
-    await vi.waitFor(() => expect(live()).not.toBeNull());
-    live()?.dispatch({ changes: { from: 0, insert: 'Edited. ' } });
-
-    await doubleClick(0);
-    expect(host.querySelector('[data-block-index="0"] .cm-content')).toBeNull();
-    expect(live()?.state.doc.toString()).toBe('Edited. Second paragraph.');
-
-    content += '\nThird paragraph.\n';
-    await refreshDocumentSnapshot();
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="2"]')).not.toBeNull());
-    await vi.waitFor(() => expect(live()?.state.doc.toString()).toBe('Edited. Second paragraph.'));
-
-    // A paragraph added above moves the block; the editor goes with it.
-    content = `Zeroth paragraph.\n\n${content}`;
-    await refreshDocumentSnapshot();
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="3"]')).not.toBeNull());
-    await vi.waitFor(() =>
-      expect(
-        host.querySelector<HTMLElement>('[data-block-index="2"] .cm-content')?.textContent,
-      ).toBe('Edited. Second paragraph.'),
-    );
-    expect(host.querySelector('[data-block-index="1"]')?.textContent?.trim()).toBe(
-      'First paragraph.',
-    );
-
-    // Rewritten, the block is gone; the edit moves to a dialog rather than
-    // standing in for another block, still in reach to be cancelled.
-    content = 'Only paragraph.\n';
-    await refreshDocumentSnapshot();
-    const inDialog = () =>
-      document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')?.value;
-    await vi.waitFor(() => expect(inDialog()).toBe('Edited. Second paragraph.'));
-    expect(host.querySelector('[data-block-index="0"]')?.textContent?.trim()).toBe(
-      'Only paragraph.',
-    );
-
-    // Another document has edits of its own; this one waits for its return.
-    await openDocumentFile('other.md');
-    await vi.waitFor(() =>
-      expect(host.querySelector('[data-block-index="0"]')?.textContent?.trim()).toBe(
-        'Other paragraph.',
-      ),
-    );
-    await doubleClick(0);
-    await vi.waitFor(() =>
-      expect(host.querySelector('[data-block-index="0"] .cm-content')?.textContent).toBe(
-        'Other paragraph.',
-      ),
-    );
-    await openDocumentFile('notes.md');
-    await vi.waitFor(() => expect(inDialog()).toBe('Edited. Second paragraph.'));
-  });
-
-  it('leaves the focus where the user is typing when the file changes under a block edit', async () => {
-    let content = 'First paragraph.\n';
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
-      channel === IPC.ReadDocument ? { content, missing: false, dirty: false } : [],
-    );
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
-    const el = host.querySelector('[data-block-index="0"] > div');
-    for (const detail of [1, 2]) {
-      el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    await vi.waitFor(() =>
-      expect(document.activeElement?.classList.contains('cm-content')).toBe(true),
-    );
-    const elsewhere = document.createElement('input');
-    document.body.append(elsewhere);
-    elsewhere.focus();
-
-    // An agent writes the file; the blocks are rebuilt and the editor with them.
-    content = 'First paragraph.\n\nSecond paragraph.\n';
-    await refreshDocumentSnapshot();
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(document.activeElement).toBe(elsewhere);
-    elsewhere.remove();
   });
 
   it('leaves the focus alone on a re-render after the opening press became a drag', async () => {
@@ -852,131 +596,13 @@ describe('DocumentWorkspacePanel', () => {
     elsewhere.remove();
   });
 
-  it('puts an untouched block editor away when its block is rewritten', async () => {
-    let content = 'First paragraph.\n';
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
-      channel === IPC.ReadDocument ? { content, missing: false, dirty: false } : [],
-    );
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
-    const el = host.querySelector('[data-block-index="0"] > div');
-    for (const detail of [1, 2]) {
-      el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    await vi.waitFor(() => expect(host.querySelector('.cm-content')).not.toBeNull());
-
-    content = 'Rewritten paragraph.\n';
-    await refreshDocumentSnapshot();
-    await vi.waitFor(() =>
-      expect(host.querySelector('[data-block-index="0"]')?.textContent?.trim()).toBe(
-        'Rewritten paragraph.',
-      ),
-    );
-    // Nothing typed, nothing to keep: no dialog takes over the screen.
-    expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(host.querySelector('.cm-content')).toBeNull();
-  });
-
-  it('moves a block edit in progress to a dialog when its document is emptied', async () => {
-    let content = 'First paragraph.\n';
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
-      channel === IPC.ReadDocument ? { content, missing: false, dirty: false } : [],
-    );
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
-    const el = host.querySelector('[data-block-index="0"] > div');
-    for (const detail of [1, 2]) {
-      el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    const live = await vi.waitFor(() => {
-      const field = host.querySelector<HTMLElement>('.cm-content');
-      const view = field && EditorView.findFromDOM(field);
-      if (!view) throw new Error('No inline editor yet');
-      return view;
-    });
-    live.dispatch({ changes: { from: 0, insert: 'Edited. ' } });
-
-    // No block is left to edit in place; the draft must stay in reach, to be cancelled.
-    content = '';
-    await refreshDocumentSnapshot();
-    await vi.waitFor(() =>
-      expect(document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')?.value).toBe(
-        'Edited. First paragraph.',
-      ),
-    );
-  });
-
-  it('keeps a block edit in progress while History is looked at', async () => {
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
-      channel === IPC.ReadDocument
-        ? { content: 'First paragraph.\n', missing: false, dirty: false }
-        : [],
-    );
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
-    const el = host.querySelector('[data-block-index="0"] > div');
-    for (const detail of [1, 2]) {
-      el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    const live = () => {
-      const content = host.querySelector<HTMLElement>('.cm-content');
-      return content ? EditorView.findFromDOM(content) : null;
-    };
-    await vi.waitFor(() => expect(live()).not.toBeNull());
-    live()?.dispatch({ changes: { from: 0, insert: 'Edited. ' } });
-
-    setDocumentView('history');
-    await vi.waitFor(() => expect(live()).toBeNull());
-    setDocumentView('document');
-
-    await vi.waitFor(() => expect(live()?.state.doc.toString()).toBe('Edited. First paragraph.'));
-  });
-
-  it('hands the focus back to the workspace when a block edit closes', async () => {
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
-      channel === IPC.ReadDocument
-        ? { content: 'First paragraph.\n', missing: false, dirty: false }
-        : [],
-    );
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
-    const el = host.querySelector('[data-block-index="0"] > div');
-    for (const detail of [1, 2]) {
-      el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, detail }));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }
-    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    await vi.waitFor(() => expect(host.querySelector('.cm-content')).not.toBeNull());
-    const content = host.querySelector<HTMLElement>('.cm-content');
-    content?.focus();
-
-    content?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-
-    expect(host.querySelector('.cm-content')).toBeNull();
-    expect(document.activeElement).toBe(host.querySelector('.docws-workspace'));
-  });
-
   it('leaves focus where a click put it when that click closes a comment', async () => {
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
       channel === IPC.ReadDocument
         ? { content: 'First paragraph.\n', missing: false, dirty: false }
         : [],
     );
-    const host = openWorkspace();
+    const host = openWorkspace('notes.txt');
     setStore('documentWorkspacesEnabled', true);
     await openDocumentWorkspace('docs');
     await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
@@ -994,7 +620,7 @@ describe('DocumentWorkspacePanel', () => {
     expect(documentStore.composerDraft).toBeNull();
     expect(document.activeElement).toBe(field);
 
-    // A click on plain prose gives none, so focus lands on Rewrite.
+    // A click on plain prose gives none, so focus lands on the More menu.
     selectText(host, 0);
     blockAction('note')?.click();
     await nextFrame();
@@ -1003,25 +629,12 @@ describe('DocumentWorkspacePanel', () => {
       .querySelector('[data-block-index="0"]')
       ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     await nextFrame();
-    expect(document.activeElement).toBe(button(document.body, 'Rewrite'));
-  });
-
-  it('omits the resolved setting from More before the first resolved comment', async () => {
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) =>
-      channel === IPC.ReadDocument
-        ? { content: 'First paragraph.\n', missing: false, dirty: false }
-        : [],
+    expect(document.activeElement).toBe(
+      document.querySelector('.docws-header [aria-label="More"]'),
     );
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
-
-    openMore(host);
-    expect(host.querySelector('.docws-toggle[title^="Resolved bubbles"]')).toBeNull();
   });
 
-  it('offers Show resolved in Comments only once a comment is resolved, with the count', async () => {
+  it('hides a resolved comment from the Comments list, with no filter to reveal it', async () => {
     const note = (id: string, resolved: boolean) => ({
       id,
       kind: 'note',
@@ -1039,88 +652,22 @@ describe('DocumentWorkspacePanel', () => {
       updatedAt: '2026-10-15T00:00:00.000Z',
       resolved,
     });
-    const notes = [note('a', false), note('b', false)];
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) => {
+    const notes = [note('a', false), note('b', true)];
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) => {
       if (channel === IPC.ReadDocument)
         return { content: 'First paragraph.\n', missing: false, dirty: false };
       if (channel === IPC.ListDocumentAnnotations) return notes;
-      if (channel === IPC.SaveDocumentAnnotation) return args?.annotation;
       return [];
     });
     const host = openWorkspace();
     setStore('documentWorkspacesEnabled', true);
     await openDocumentWorkspace('docs');
-    host
-      .querySelector<HTMLButtonElement>('[aria-label="Side panel"][aria-pressed="false"]')
-      ?.click();
-    button(host, 'Comments')?.click();
+    host.querySelector<HTMLButtonElement>('[data-rail-toggle="comments"]')?.click();
     const list = () => host.querySelector('[aria-label="Document comments"]');
     await vi.waitFor(() => expect(list()?.textContent).toContain('Comment a'));
-    // A filter with nothing to reveal is noise.
+    expect(list()?.textContent).not.toContain('Comment b');
     expect(list()?.textContent).not.toContain('Show resolved');
-
-    await setDocumentAnnotationResolved('b', true);
-    await vi.waitFor(() => expect(list()?.textContent).toContain('Show resolved (1)'));
   });
-
-  it('switches a typed comment to Ask without first saving it as a comment', async () => {
-    const saved: string[] = [];
-    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) => {
-      if (channel === IPC.ReadDocument)
-        return { content: 'First paragraph.\n', missing: false, dirty: false };
-      if (channel === IPC.SaveDocumentAnnotation) {
-        const annotation = (args as { annotation: { kind: string } }).annotation;
-        saved.push(annotation.kind);
-        return annotation;
-      }
-      return [];
-    });
-    const host = openWorkspace();
-    setStore('documentWorkspacesEnabled', true);
-    await openDocumentWorkspace('docs');
-    await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
-    selectText(host, 0);
-    blockAction('note')?.click();
-    const box = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]');
-    if (!box) throw new Error('No comment field');
-    box.value = 'Is this still true?';
-    box.dispatchEvent(new Event('input', { bubbles: true }));
-    // A real press moves focus on mousedown, which would autosave the comment;
-    // over its passage the toolbar keeps focus in the field, so the text moves over instead.
-    host
-      .querySelector('[data-block-index="0"] > *')
-      ?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
-    for (const kind of ['question', 'note', 'proposals'] as const) {
-      const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
-      blockAction(kind)?.dispatchEvent(press);
-      expect(press.defaultPrevented).toBe(true);
-    }
-    // Comment over its own open comment is that comment, not a new one.
-    const draft = documentStore.composerDraft;
-    if (!draft) throw new Error('No comment open');
-    setDocumentComposerDraft({ ...draft, noteSaveStatus: 'error' });
-    blockAction('note')?.click();
-    expect(documentStore.composerDraft).toMatchObject({ id: draft.id, noteSaveStatus: 'error' });
-    blockAction('question')?.click();
-    expect(documentStore.composerDraft).toMatchObject({
-      mode: 'question',
-      text: 'Is this still true?',
-    });
-    await Promise.resolve();
-    expect(saved).toEqual([]);
-    // Mid-save, switching would post the same text twice: as a comment and again.
-    setDocumentComposerDraft({
-      text: 'Is this still true?',
-      mode: 'note',
-      noteSaveStatus: 'saving',
-    });
-    blockAction('question')?.click();
-    expect(documentStore.composerDraft?.mode).toBe('note');
-    // Emptying the comment drops its backup, so later tests start clean.
-    setDocumentComposerDraft({ text: '', mode: 'note' });
-    setDocumentComposerDraft(null);
-  });
-
   it('announces loading to screen readers without a chip in the header', async () => {
     const host = openWorkspace();
     setStore('documentWorkspacesEnabled', true);
@@ -1152,11 +699,69 @@ describe('DocumentWorkspacePanel', () => {
     const host = openWorkspace();
     expect(host.querySelector('.docws-composer')).toBeNull();
 
-    button(host, 'Rewrite')?.click();
+    compareProposals(host);
 
     expect(documentStore.composerDraft).toMatchObject({ text: '', mode: 'proposals' });
-    expect(button(host, 'Rewrite')).not.toBeNull();
+    expect(host.querySelector('.docws-header [aria-label="More"]')).not.toBeNull();
   });
+
+  it.each([
+    ['a text file', 'notes.txt', 'First paragraph.\n\nSecond paragraph.\n', 'First paragraph.'],
+    [
+      'an HTML page',
+      'page.html',
+      '<!doctype html>\n<html>\n<body>\n<p>First paragraph.</p>\n<p>Second paragraph.</p>\n</body>\n</html>\n',
+      // A page's passage is quoted as its source.
+      '<p>First paragraph.</p>',
+    ],
+  ])(
+    'keeps a pinned note open on %s while its comment is saved',
+    async (_, path, content, quote) => {
+      const saved = {
+        id: 'n1',
+        kind: 'note' as const,
+        anchor: {
+          path,
+          baseSha: null,
+          startLine: 1,
+          endLine: 1,
+          quote,
+          prefix: '',
+          suffix: '',
+        },
+        text: 'Check this.',
+        createdAt: '2026-01-01T10:00:00Z',
+        updatedAt: '2026-01-01T10:00:00Z',
+        resolved: false,
+      };
+      vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) => {
+        if (channel === IPC.ReadDocument) return { content, missing: false, dirty: false };
+        if (channel === IPC.ListDocumentAnnotations) return [saved];
+        if (channel === IPC.SaveDocumentAnnotation) return args?.annotation;
+        return [];
+      });
+      const host = openWorkspace(path);
+      setStore('documentWorkspacesEnabled', true);
+      await openDocumentWorkspace('docs');
+      await loadDocumentAnnotations();
+      const symbol = await vi.waitFor(() => {
+        const found = host.querySelector<HTMLButtonElement>('.docws-marker-btn');
+        if (!found) throw new Error('No symbol for the note');
+        return found;
+      });
+      symbol.click();
+      expect(symbol.getAttribute('aria-expanded')).toBe('true');
+
+      expect(await updateDocumentAnnotationText('n1', 'Check this twice.')).toBe(true);
+
+      await vi.waitFor(() =>
+        expect(document.querySelector('.docws-marker-pop .docws-bubble-text')?.textContent).toBe(
+          'Check this twice.',
+        ),
+      );
+      expect(host.querySelector('.docws-marker-btn')?.getAttribute('aria-expanded')).toBe('true');
+    },
+  );
 
   it('selects without opening a composer, then saves a comment on the same passage and lists it', async () => {
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) => {
@@ -1165,7 +770,7 @@ describe('DocumentWorkspacePanel', () => {
       if (channel === IPC.SaveDocumentAnnotation) return args?.annotation;
       return [];
     });
-    const host = openWorkspace();
+    const host = openWorkspace('notes.txt');
     setStore('documentWorkspacesEnabled', true);
     await openDocumentWorkspace('docs');
     await vi.waitFor(() => expect(host.querySelector('[data-block-index="0"]')).not.toBeNull());
@@ -1201,15 +806,112 @@ describe('DocumentWorkspacePanel', () => {
     await vi.waitFor(() => expect(documentStore.annotations).toHaveLength(1));
     expect(documentStore.annotations[0].anchor.quote).toContain('First paragraph.');
     expect(host.querySelector('.docws-composer')).toBeNull();
-    // The comments live on a tab of the panel, which opens when asked for.
-    host
-      .querySelector<HTMLButtonElement>('[aria-label="Side panel"][aria-pressed="false"]')
-      ?.click();
-    button(host, 'Comments')?.click();
+    // The comments live in the side panel, which the Comments toggle opens.
+    host.querySelector<HTMLButtonElement>('[data-rail-toggle="comments"]')?.click();
     expect(host.querySelector('[aria-label="Document comments"]')?.textContent).toContain(
       'Check this assumption.',
     );
     expect(store.projects[0].documentPanelCollapsed).toBe(false);
+  });
+
+  /**
+   * Two paragraphs whose comment saves are held open, for the hand-off between
+   * a comment still saving and the next one: `type` writes in the open comment,
+   * `commentOn` starts one on a paragraph.
+   */
+  async function twoParagraphsHeldSave(save: () => Promise<unknown>) {
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) => {
+      if (channel === IPC.ReadDocument)
+        return { content: 'First paragraph.\n\nSecond paragraph.\n', missing: false, dirty: false };
+      if (channel === IPC.SaveDocumentAnnotation) return save();
+      return [];
+    });
+    const host = openWorkspace('notes.txt');
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    await vi.waitFor(() => expect(host.querySelector('[data-block-index="1"]')).not.toBeNull());
+    const type = (text: string) => {
+      const field = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Comment"]');
+      if (!field) throw new Error('No comment field');
+      field.value = text;
+      field.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    };
+    // The press on the next paragraph puts the open comment away, saving it behind.
+    const commentOn = (index: number) => {
+      host
+        .querySelector(`[data-block-index="${index}"]`)
+        ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      selectText(host, index);
+      blockAction('note')?.click();
+    };
+    return { type, commentOn };
+  }
+
+  it('opens the next comment at once, while the first still saves', async () => {
+    let landSave: (() => void) | undefined;
+    const { type, commentOn } = await twoParagraphsHeldSave(async () => {
+      await new Promise<void>((resolve) => (landSave = resolve));
+      return documentStore.composerDraft === null ? undefined : null;
+    });
+    // A save left hanging would hold later tests' comments open.
+    onTestFinished(() => landSave?.());
+    commentOn(0);
+    type('First comment.');
+    commentOn(1);
+    // Opens without waiting for the first comment's save, which is still out.
+    await vi.waitFor(() => expect(documentStore.selection?.startBlock).toBe(1));
+    expect(landSave).toBeDefined();
+    expect(documentStore.composerDraft?.mode).toBe('note');
+    expect(documentStore.composerDraft?.text).toBe('');
+  });
+
+  it('hands a comment whose save failed behind it to the empty one that replaced it', async () => {
+    let failSave: ((err: Error) => void) | undefined;
+    const { type, commentOn } = await twoParagraphsHeldSave(
+      () => new Promise((_, reject) => (failSave = reject)),
+    );
+    onTestFinished(() => failSave?.(new Error('done')));
+    commentOn(0);
+    type('First comment.');
+    commentOn(1);
+    await vi.waitFor(() => expect(documentStore.selection?.startBlock).toBe(1));
+    expect(documentStore.composerDraft?.text).toBe('');
+
+    failSave?.(new Error('Disk full'));
+    await vi.waitFor(() => expect(documentStore.composerDraft?.text).toBe('First comment.'));
+    expect(documentStore.composerDraft?.noteSaveStatus).toBe('error');
+    // Back on the passage it was written about, so Retry saves it there.
+    expect(documentStore.selection?.startBlock).toBe(0);
+    // Its backup would otherwise come back in the tests after this one.
+    const open = documentStore.composerDraft;
+    if (open) setDocumentComposerDraft({ ...open, text: '' });
+  });
+
+  it('keeps a failed comment for later when the next one already has text', async () => {
+    let failSave: ((err: Error) => void) | undefined;
+    const { type, commentOn } = await twoParagraphsHeldSave(
+      () => new Promise((_, reject) => (failSave = reject)),
+    );
+    onTestFinished(() => failSave?.(new Error('done')));
+    commentOn(0);
+    type('First comment.');
+    commentOn(1);
+    await vi.waitFor(() => expect(documentStore.selection?.startBlock).toBe(1));
+    type('Second');
+    failSave?.(new Error('Disk full'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // The comment being written keeps its own text.
+    expect(documentStore.composerDraft?.text).toBe('Second');
+
+    // Given up, the second makes way; the next comment brings the failed one back.
+    type('');
+    setDocumentComposerDraft(null);
+    commentOn(1);
+    await vi.waitFor(() => expect(documentStore.composerDraft?.text).toBe('First comment.'));
+    expect(documentStore.composerDraft?.noteSaveStatus).toBe('error');
+    expect(documentStore.selection?.startBlock).toBe(0);
+    const open = documentStore.composerDraft;
+    if (open) setDocumentComposerDraft({ ...open, text: '' });
   });
 
   it('lets the document take the full width of the pane', () => {
@@ -1226,7 +928,7 @@ describe('DocumentWorkspacePanel', () => {
     expect(host.querySelector('.docws-doc')?.classList.contains('is-full-width')).toBe(true);
   });
 
-  it('places the agent, runs and comments panel to the right in a wide panel', () => {
+  it('places the side panel to the right in a wide panel', () => {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
     setStore({
       projects: [
@@ -1249,11 +951,10 @@ describe('DocumentWorkspacePanel', () => {
     expect(host.querySelector('.docws-body .resize-handle-v')).toBeNull();
     const rail = host.querySelector<HTMLElement>('.docws-rail');
     expect(rail?.parentElement?.style.width).toBe('360px');
-    const tabs = Array.from(rail?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
-    expect(tabs.map((t) => t.textContent?.trim())).toEqual(['Agent', 'Runs', 'Comments']);
+    expect(rail?.querySelector('[role="tab"]')).toBeNull();
     expect(rail?.querySelector('[aria-label="Project files"]')).toBeNull();
 
-    tabs[2]?.click();
+    host.querySelector<HTMLButtonElement>('[data-rail-toggle="comments"]')?.click();
 
     expect(rail?.querySelector('[aria-label="Document comments"]')).not.toBeNull();
   });
@@ -1262,14 +963,10 @@ describe('DocumentWorkspacePanel', () => {
     const host = openWorkspace();
     const rail = host.querySelector('.docws-rail');
     expect(host.querySelector('.docws-split')?.classList.contains('is-rail-collapsed')).toBe(true);
-    host
-      .querySelector<HTMLButtonElement>('[aria-label="Side panel"][aria-pressed="false"]')
-      ?.click();
+    host.querySelector<HTMLButtonElement>('[data-rail-toggle="terminal"]')?.click();
     expect(store.projects[0].documentPanelCollapsed).toBe(false);
     expect(host.querySelector('.docws-split')?.classList.contains('is-rail-collapsed')).toBe(false);
-    host
-      .querySelector<HTMLButtonElement>('[aria-label="Side panel"][aria-pressed="true"]')
-      ?.click();
+    host.querySelector<HTMLButtonElement>('[data-rail-toggle="terminal"]')?.click();
     expect(store.projects[0].documentPanelCollapsed).toBe(true);
     expect(host.querySelector('.docws-rail')).toBe(rail);
     expect(host.querySelector('.docws-rail')).toBe(rail);
@@ -1285,17 +982,147 @@ describe('DocumentWorkspacePanel', () => {
     expect(rail?.parentElement?.style.width).toBe('500px');
   });
 
-  it('opens History and returns to the document from the same keyboard focus', () => {
+  it('opens History in the side panel, and closes it from the same toggle', () => {
     const host = openWorkspace();
-    const history = button(host, 'History');
+    const history = host.querySelector<HTMLButtonElement>('[data-rail-toggle="history"]');
     history?.focus();
     history?.click();
-    expect(documentStore.view).toBe('history');
-    expect(button(host, 'Back to document')).toBe(history);
-    expect(document.querySelector('.docws-compare-dialog')).toBeNull();
-    history?.click();
+    expect(history?.getAttribute('aria-pressed')).toBe('true');
+    expect(host.querySelector('[aria-label="History"]')).not.toBeNull();
     expect(documentStore.view).toBe('document');
+    history?.click();
+    expect(history?.getAttribute('aria-pressed')).toBe('false');
     expect(document.activeElement).toBe(history);
+  });
+
+  it('switches the side panel between its three views from the header toggles', () => {
+    const host = openWorkspace();
+    const toggle = (tab: string) =>
+      host.querySelector<HTMLButtonElement>(`[data-rail-toggle="${tab}"]`);
+    const pressed = () =>
+      ['comments', 'terminal', 'history'].filter(
+        (tab) => toggle(tab)?.getAttribute('aria-pressed') === 'true',
+      );
+    expect(pressed()).toEqual([]);
+    expect(store.projects[0].documentPanelCollapsed).not.toBe(false);
+
+    toggle('comments')?.click();
+    expect(pressed()).toEqual(['comments']);
+    expect(store.projects[0].documentPanelCollapsed).toBe(false);
+
+    toggle('history')?.click();
+    expect(pressed()).toEqual(['history']);
+
+    toggle('history')?.click();
+    expect(pressed()).toEqual([]);
+    expect(store.projects[0].documentPanelCollapsed).toBe(true);
+  });
+
+  it('closes the side panel with Escape and returns focus to its toggle', () => {
+    const host = openWorkspace();
+    const comments = host.querySelector<HTMLButtonElement>('[data-rail-toggle="comments"]');
+    comments?.click();
+    const list = host.querySelector<HTMLElement>('[aria-label="Document comments"]');
+    expect(list).not.toBeNull();
+
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    list?.dispatchEvent(escape);
+
+    expect(escape.defaultPrevented).toBe(true);
+    expect(comments?.getAttribute('aria-pressed')).toBe('false');
+    expect(store.projects[0].documentPanelCollapsed).toBe(true);
+    expect(document.activeElement).toBe(comments);
+  });
+
+  it("shows a version's changes in place of the document, and selecting it again returns", async () => {
+    const entry = {
+      sha: 'abc1234',
+      shortSha: 'abc1234',
+      subject: 'Tighten the plan',
+      body: '',
+      author: 'Writer',
+      timestamp: 0,
+      trailers: {},
+      manual: true,
+    };
+    let history: (typeof entry)[] | null = [entry];
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) => {
+      if (channel === IPC.ReadDocument) return { content: '# Notes', missing: false };
+      if (channel === IPC.GetDocumentHistory) {
+        if (!history) throw new Error('Cannot read history');
+        return history;
+      }
+      if (channel === IPC.GetDocumentDiff) return '';
+      return [];
+    });
+    const host = openWorkspace();
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    host.querySelector<HTMLButtonElement>('[data-rail-toggle="history"]')?.click();
+    const option = () => host.querySelector<HTMLElement>('[role="option"]');
+    await vi.waitFor(() => expect(option()?.textContent).toContain('Tighten the plan'));
+
+    option()?.click();
+
+    await vi.waitFor(() => expect(host.querySelector('.docws-version-main')).not.toBeNull());
+    expect(host.querySelector('.docws-doc-main')).toBeNull();
+
+    // A refresh of the same list keeps its rows in place, so a click cannot miss.
+    refreshHistory();
+    expect(option()?.getAttribute('aria-selected')).toBe('true');
+    expect(host.textContent).not.toContain('Loading versions');
+    await vi.waitFor(() => expect(option()?.getAttribute('aria-selected')).toBe('true'));
+    option()?.click();
+    expect(host.querySelector('.docws-version-main')).toBeNull();
+    option()?.click();
+    await vi.waitFor(() => expect(host.querySelector('.docws-version-main')).not.toBeNull());
+    history = [];
+    refreshHistory();
+    await vi.waitFor(() => expect(documentStore.view).toBe('document'));
+    expect(host.querySelector('.docws-version-main')).toBeNull();
+
+    history = [entry];
+    refreshHistory();
+    await vi.waitFor(() => expect(option()).not.toBeNull());
+    option()?.click();
+    await vi.waitFor(() => expect(documentStore.view).toBe('history'));
+    // A failed read says so but leaves the version being read open.
+    history = null;
+    refreshHistory();
+    await vi.waitFor(() => expect(host.textContent).toContain('Cannot read history'));
+    expect(documentStore.view).toBe('history');
+    expect(option()?.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it("never shows another file's versions while the next file's load", async () => {
+    const entry = {
+      sha: 'abc1234',
+      shortSha: 'abc1234',
+      subject: 'Tighten the plan',
+      body: '',
+      author: 'Writer',
+      timestamp: 0,
+      trailers: {},
+      manual: true,
+    };
+    vi.spyOn(ipc, 'invoke').mockImplementation(async (channel, args) => {
+      if (channel === IPC.ReadDocument) return { content: '# Notes', missing: false };
+      if (channel === IPC.GetDocumentHistory) {
+        const { documentPath } = args as { documentPath: string };
+        return documentPath === 'notes.md' ? [entry] : new Promise(() => {});
+      }
+      return [];
+    });
+    const host = openWorkspace();
+    setStore('documentWorkspacesEnabled', true);
+    await openDocumentWorkspace('docs');
+    host.querySelector<HTMLButtonElement>('[data-rail-toggle="history"]')?.click();
+    const option = () => host.querySelector<HTMLElement>('[role="option"]');
+    await vi.waitFor(() => expect(option()?.textContent).toContain('Tighten the plan'));
+
+    void openDocumentFile('other.md');
+    await vi.waitFor(() => expect(host.textContent).toContain('Loading versions'));
+    expect(option()).toBeNull();
   });
 
   it('opens the document in the configured editor from More', () => {
@@ -1356,8 +1183,8 @@ describe('DocumentWorkspacePanel', () => {
   });
 
   it.each([
-    ['Save version', 'commit_document_edits'],
-    ['Restore last version', 'discard_document_edits'],
+    ['Save version now', 'commit_document_edits'],
+    ['Restore last saved version…', 'discard_document_edits'],
   ])('offers %s in History, separate from disk saving', async (action, channel) => {
     vi.spyOn(ipc, 'invoke').mockImplementation(async (channel) => {
       if (channel === IPC.ReadDocument) {
@@ -1376,17 +1203,19 @@ describe('DocumentWorkspacePanel', () => {
     await openDocumentWorkspace('docs');
 
     expect(host.textContent).not.toContain('uncommitted edits');
-    button(host, 'History')?.click();
-    await vi.waitFor(() => expect(button(host, 'Save version')).not.toBeNull());
-    expect(button(host, 'Restore last version…')).not.toBeNull();
+    host.querySelector<HTMLButtonElement>('[data-rail-toggle="history"]')?.click();
+    host.querySelector<HTMLButtonElement>('[aria-label="History options"]')?.click();
+    await vi.waitFor(() => expect(button(host, 'Save version now')).not.toBeNull());
+    expect(button(host, 'Restore last saved version…')).not.toBeNull();
     expect(ipc.invoke).not.toHaveBeenCalledWith(channel, expect.anything());
-    if (action === 'Restore last version') {
-      button(host, 'Restore last version…')?.click();
+    if (action !== 'Save version now') {
+      button(host, 'Restore last saved version…')?.click();
       expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
         'This cannot be undone.',
       );
     }
-    button(document.body, action)?.click();
+    // The dialog's own button is named for what it does, not for the menu item.
+    button(document.body, action === 'Save version now' ? action : 'Restore last version')?.click();
 
     await vi.waitFor(() =>
       expect(ipc.invoke).toHaveBeenCalledWith(channel, {

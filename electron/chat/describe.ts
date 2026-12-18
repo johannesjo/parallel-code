@@ -145,3 +145,20 @@ export function localCommandOutput(text: string): string {
     .filter(Boolean)
     .join('\n');
 }
+
+/**
+ * The refusal Claude Code itself sends when the user declines a tool and says what to
+ * do instead. Reusing its words keeps Claude's reply the same as in the terminal, and
+ * lets a transcript show the user's note whichever of the two declined.
+ */
+const DECLINE_WITH_NOTE =
+  "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). To tell you how to proceed, the user said:\n";
+
+export function declineWithNote(note: string): string {
+  return DECLINE_WITH_NOTE + note;
+}
+
+/** The user's words in a refusal from `declineWithNote`, or '' for any other tool result. */
+export function declinedNote(output: string): string {
+  return output.startsWith(DECLINE_WITH_NOTE) ? output.slice(DECLINE_WITH_NOTE.length).trim() : '';
+}

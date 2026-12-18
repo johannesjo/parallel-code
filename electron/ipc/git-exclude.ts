@@ -42,6 +42,24 @@ export function resolveGitInfoExcludePath(worktreePath: string): string | null {
   }
 }
 
+/**
+ * Create `info/` for `excludePath` inside its common git dir, but never the git
+ * dir itself: a `.git` made in a folder that is not a repository turns it (and
+ * every folder below it) into a "checkout" for ancestor-`.git` probes.
+ * Returns false when the common git dir does not exist.
+ */
+function ensureInfoDir(excludePath: string): boolean {
+  const infoDir = path.dirname(excludePath);
+  try {
+    if (!fs.statSync(path.dirname(infoDir)).isDirectory()) return false;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw err;
+  }
+  fs.mkdirSync(infoDir, { recursive: true });
+  return true;
+}
+
 export function appendGitInfoExcludeBlockAtPath(
   excludePath: string,
   marker: string,
@@ -54,7 +72,7 @@ export function appendGitInfoExcludeBlockAtPath(
   skipMarkerCheck?: boolean,
 ): AppendGitInfoExcludeResult {
   try {
-    fs.mkdirSync(path.dirname(excludePath), { recursive: true });
+    if (!ensureInfoDir(excludePath)) return 'missing';
     let existing = knownExisting;
     if (existing === undefined) {
       existing = '';
@@ -111,9 +129,9 @@ export function syncGitInfoExcludeEntriesAtPath(
   managedPatterns: readonly string[],
   desiredPatterns: readonly string[],
   onError?: (err: unknown) => void,
-): 'synced' | 'unchanged' | 'failed' {
+): 'synced' | 'unchanged' | 'missing' | 'failed' {
   try {
-    fs.mkdirSync(path.dirname(excludePath), { recursive: true });
+    if (!ensureInfoDir(excludePath)) return 'missing';
     let existing = '';
     try {
       existing = fs.readFileSync(excludePath, 'utf8');

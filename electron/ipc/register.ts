@@ -15,7 +15,7 @@ import {
   onAgentChatsChanged,
 } from '../chat/sessions.js';
 import { linkChatSession } from '../chat/peer-sessions.js';
-import { runChatAction } from '../chat/actions.js';
+import { askSideQuestion, runChatAction } from '../chat/actions.js';
 import { isChatPermissionMode } from '../shared/agent-chat-types.js';
 import {
   buildPtySpawnEnv,
@@ -24,10 +24,13 @@ import {
   handoffClaudeTerminal,
 } from './pty.js';
 import { resolveClipboardPaste } from './clipboard-paste.js';
-import { readImageDataUrl } from './image-file.js';
+import { listSiblingImageNames, readImageDataUrl } from './image-file.js';
+import { listTaskImages, readTaskImage, taskImageError } from '../remote/task-image.js';
+import { openHtmlPage } from '../html-page/register.js';
 import { loadEnvFile } from './env-file.js';
 import { registerAttentionHandlers } from './register-attention.js';
 import { projectAgentEnv, setProjectAgentEnv } from './project-env.js';
+import { withAddDirMemory } from './add-dir-launch.js';
 import { setProjectWorktreeSettings } from './project-worktree.js';
 import { getResourceSnapshot } from './resources.js';
 import { taskCpuLimit } from '../task-cpu/controller.js';
@@ -37,6 +40,7 @@ import { appendGitInfoExcludeBlock, isTrackedByGit } from './git-exclude.js';
 import {
   spawnAgent,
   writeToAgent,
+  writeDocumentPrompt,
   resizeAgent,
   pauseAgent,
   resumeAgent,
@@ -166,9 +170,7 @@ import {
   rebaseTask,
   resetBaseToUpstream,
   mergeBaseIntoTask,
-  createWorktree,
   worktreePathFor,
-  removeWorktree,
   removeWorktreeLocked,
   worktreeCleanupWarning,
   isGitRepo,
@@ -187,6 +189,7 @@ import {
   getUncommittedChangedFilesWithNested,
   getUncommittedFileDiffsWithNested,
 } from './nested-repos.js';
+import { getExtraFolderChanges } from './extra-folder-changes.js';
 import { createPrTask, createTask, deleteTask } from './tasks.js';
 import { taskStartPoint } from './git-start-point.js';
 import { settleWorktreeIntents } from './worktree-intents.js';
@@ -227,7 +230,7 @@ import {
 } from '../shared/ask-code-models.js';
 import { listCodexModels } from './codex-models.js';
 import { getSystemMonospaceFonts } from './system-fonts.js';
-import { fetchClaudeUsage } from './claude-usage.js';
+import { fetchClaudeUsage, requestClaudeUsageReport } from './claude-usage.js';
 import { fetchCodexUsage } from './codex-usage.js';
 import path from 'path';
 import {
@@ -582,6 +585,10 @@ export function registerAllHandlers(win: BrowserWindow): void {
       assertOptionalBoolean(args.skipPermissions, 'skipPermissions');
       assertOptionalBoolean(args.consultTools, 'consultTools');
       if (args.extraArgs !== undefined) assertStringArray(args.extraArgs, 'extraArgs');
+      if (args.extraFolders !== undefined) {
+        assertStringArray(args.extraFolders, 'extraFolders');
+        for (const folder of args.extraFolders) validatePath(folder, 'extraFolders');
+      }
       if (args.permissionMode !== undefined && !isChatPermissionMode(args.permissionMode))
         throw new Error('Invalid permission mode.');
       // Full ids such as claude-opus-5-5 come from an agent's own args, so no alias list here.
@@ -611,10 +618,16 @@ export function registerAllHandlers(win: BrowserWindow): void {
           model: args.model,
           effort: args.effort,
           extraArgs: args.extraArgs,
-          env: buildPtySpawnEnv(
-            {},
-            args.envFile ? loadEnvFile(args.envFile) : {},
-            projectAgentEnv(args.projectId),
+          extraFolders: args.extraFolders,
+          env: withAddDirMemory(
+            buildPtySpawnEnv(
+              {},
+              args.envFile ? loadEnvFile(args.envFile) : {},
+              projectAgentEnv(args.projectId),
+            ),
+            command,
+            // The SDK hands each additional directory to the CLI as these flags.
+            (args.extraFolders ?? []).flatMap((folder: string) => ['--add-dir', folder]),
           ),
         },
         (state) => {
@@ -708,11 +721,19 @@ export function registerAllHandlers(win: BrowserWindow): void {
       if (!chat.runShell) throw new Error('This agent cannot run shell commands from Chat.');
       return chat.runShell(args.command);
     }
+    if (args.action === 'sideQuestion') return askSideQuestion(chat, args);
     return runChatAction(chat, args);
   });
   // --- Remote access state ---
   // Keep development phone access and coordinator ports separate from the installed app.
   const defaultRemotePort = app.isPackaged ? 7777 : 8777;
+  // Read and create confirmations queue separately; native dialogs must not stack on top.
+  let dialogQueue: Promise<unknown> = Promise.resolve();
+  const oneDialogAtATime = <T>(show: () => Promise<T>): Promise<T> => {
+    const shown = dialogQueue.then(show);
+    dialogQueue = shown.catch(() => undefined);
+    return shown;
+  };
   const mcp = createMcpRuntime({
     notify,
     defaultPort: defaultRemotePort,
@@ -738,21 +759,44 @@ export function registerAllHandlers(win: BrowserWindow): void {
     // Up to 30 in-memory merges in a large repository can take a while.
     mergeImpact: (request) =>
       callRenderer<unknown>(IPC.MCP_MergeImpactRequest, { ...request }, 60_000),
-    confirmCrossProjectRead: async (request) => {
-      if (win.isDestroyed()) throw new Error('Desktop app is not available');
-      const { response } = await dialog.showMessageBox(win, {
-        type: 'question',
-        title: 'Allow reading another project?',
-        message: `An agent in project "${request.projectName}" wants to read tasks in project "${request.targetProjectName}".`,
-        // Task names can come from agents, so the name stays out of the headline the user acts on.
-        detail: `Asking task: ${request.taskName.slice(0, 80)}\n\nIf you allow it, this agent session can read the output and diffs of that project’s top-level tasks until the session ends. It cannot send them prompts or change anything there.`,
-        buttons: ['Allow', 'Deny'],
-        // Deny is the default: Enter or Escape on an unexpected dialog must not grant access.
-        defaultId: 1,
-        cancelId: 1,
-      });
-      return response === 0;
-    },
+    confirmCrossProjectRead: (request) =>
+      oneDialogAtATime(async () => {
+        if (win.isDestroyed()) throw new Error('Desktop app is not available');
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'question',
+          title: 'Allow reading another project?',
+          message: `An agent in project "${request.projectName}" wants to read tasks in project "${request.targetProjectName}".`,
+          // Task names can come from agents, so the name stays out of the headline the user acts on.
+          detail: `Asking task: ${request.taskName.slice(0, 80)}\n\nIf you allow it, this agent session can read the output and diffs of that project’s top-level tasks until the session ends. It cannot send them prompts or change anything there.`,
+          buttons: ['Allow', 'Deny'],
+          // Deny is the default: Enter or Escape on an unexpected dialog must not grant access.
+          defaultId: 1,
+          cancelId: 1,
+        });
+        return response === 0;
+      }),
+    confirmCrossProjectCreate: (request) =>
+      oneDialogAtATime(async () => {
+        if (win.isDestroyed()) throw new Error('Desktop app is not available');
+        // Agent-chosen text: flattened so a newline cannot forge lines of the dialog.
+        const line = (value: string, max: number) =>
+          value.replace(/\s+/g, ' ').trim().slice(0, max);
+        const scope = request.everyTime
+          ? 'If you allow it, only this task starts.'
+          : 'If you allow it, this agent session can start more tasks in that project until the session ends without asking again.';
+        const { response } = await dialog.showMessageBox(win, {
+          type: 'question',
+          title: 'Allow starting a task in another project?',
+          message: `An agent in project "${request.projectName}" wants to start a task in project "${request.targetProjectName}".`,
+          // Task names can come from agents, so they stay out of the headline the user acts on.
+          detail: `Asking task: ${line(request.taskName, 80)}\nNew task: ${line(request.newTaskName, 80)}\nPrompt: ${line(request.newTaskPrompt, 300)}\n\n${scope} The new task runs with the asking task's agent and permission settings, in its own worktree.`,
+          buttons: ['Allow', 'Deny'],
+          // Deny is the default: Enter or Escape on an unexpected dialog must not grant access.
+          defaultId: 1,
+          cancelId: 1,
+        });
+        return response === 0;
+      }),
   });
   const { transport, delegation, pendingSpawns, canvasOwners, wideBindAgents, needsWideBind } = mcp;
   const taskNames = new Map<string, string>();
@@ -1030,6 +1074,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
     if (args.taskId !== undefined) {
       assertString(args.taskId, 'taskId');
       if (mcp.coordinator()?.isAutomationWriteInFlight(args.taskId)) return false;
+    }
+    if (args.documentPrompt === true) {
+      assertString(args.taskId, 'taskId');
+      return writeDocumentPrompt(
+        args.taskId,
+        args.agentId,
+        args.data,
+        () => mcp.coordinator()?.isAutomationWriteInFlight(args.taskId) ?? false,
+      );
     }
     return writeToAgent(args.agentId, args.data, args.stopOnQuestion === true);
   });
@@ -1389,6 +1442,9 @@ export function registerAllHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.GetNestedRepos, (_e, args) => {
     return findNestedRepos(worktreePathArg(args));
   });
+  ipcMain.handle(IPC.GetExtraFolderChanges, (_e, args) => {
+    return getExtraFolderChanges(absolutePathArg(args, 'folder'));
+  });
   ipcMain.handle(IPC.GetCoverageSummary, async (_e, args) => {
     validatePath(args.repoRoot, 'repoRoot');
     assertOptionalString(args.reportPath, 'reportPath');
@@ -1502,52 +1558,6 @@ export function registerAllHandlers(win: BrowserWindow): void {
   ipcMain.handle(IPC.SaveKeybindings, (_e, args) => {
     assertString(args?.json, 'json');
     saveKeybindings(getUserDataDir(), args.json);
-  });
-
-  // --- Arena persistence ---
-  ipcMain.handle(IPC.SaveArenaData, (_e, args) => {
-    assertString(args.filename, 'filename');
-    assertString(args.json, 'json');
-    const filePath = path.join(getUserDataDir(), args.filename);
-    const basename = path.basename(filePath);
-    if (basename !== args.filename) throw new Error('Invalid filename');
-    if (!basename.startsWith('arena-') || !basename.endsWith('.json'))
-      throw new Error('Arena files must be arena-*.json');
-    const tmpPath = filePath + '.tmp';
-    fs.writeFileSync(tmpPath, args.json, 'utf-8');
-    fs.renameSync(tmpPath, filePath);
-  });
-
-  ipcMain.handle(IPC.LoadArenaData, (_e, args) => {
-    assertString(args.filename, 'filename');
-    const filePath = path.join(getUserDataDir(), args.filename);
-    const basename = path.basename(filePath);
-    if (basename !== args.filename) throw new Error('Invalid filename');
-    if (!basename.startsWith('arena-') || !basename.endsWith('.json'))
-      throw new Error('Arena files must be arena-*.json');
-    try {
-      return fs.readFileSync(filePath, 'utf-8');
-    } catch {
-      return null;
-    }
-  });
-
-  ipcMain.handle(IPC.CreateArenaWorktree, (_e, args) => {
-    validatePath(args.projectRoot, 'projectRoot');
-    validateBranchName(args.branchName, 'branchName');
-    return createWorktree(
-      args.projectRoot,
-      args.branchName,
-      args.symlinkDirs ?? [],
-      undefined,
-      true,
-    );
-  });
-
-  ipcMain.handle(IPC.RemoveArenaWorktree, (_e, args) => {
-    validatePath(args.projectRoot, 'projectRoot');
-    validateBranchName(args.branchName, 'branchName');
-    return removeWorktree(args.projectRoot, args.branchName, true);
   });
 
   ipcMain.handle(IPC.CheckPathExists, (_e, args) => {
@@ -1799,7 +1809,7 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const cwd = args.purpose === 'resources' ? path.dirname(process.execPath) : args.cwd;
     validatePath(cwd, 'cwd');
     const provider = askCodeProvider(args.provider);
-    // Only a model the provider offers may become a CLI argument.
+    // Validate provider-specific model values before they reach a CLI or API backend.
     if (args.model !== undefined && !isAskCodeModel(provider, args.model))
       throw new Error('Invalid code Q&A model');
     if (args.effort !== undefined && !isAskCodeEffort(provider, args.effort))
@@ -1892,6 +1902,20 @@ export function registerAllHandlers(win: BrowserWindow): void {
     const filePath = expandHome(args.filePath);
     validatePath(filePath, 'filePath');
     return readImageDataUrl(filePath);
+  });
+
+  ipcMain.handle(IPC.OpenHtmlPage, (_e, args) => {
+    assertString(args.filePath, 'filePath');
+    const filePath = expandHome(args.filePath);
+    validatePath(filePath, 'filePath');
+    return openHtmlPage(filePath);
+  });
+
+  ipcMain.handle(IPC.ListSiblingImages, (_e, args) => {
+    assertString(args.filePath, 'filePath');
+    const filePath = expandHome(args.filePath);
+    validatePath(filePath, 'filePath');
+    return listSiblingImageNames(filePath);
   });
 
   ipcMain.handle(IPC.ReadFileTourContext, (_e, args) => {
@@ -2085,7 +2109,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
     if (args?.directory) properties.push('openDirectory');
     else properties.push('openFile');
     if (args?.multiple) properties.push('multiSelections');
-    const result = await dialog.showOpenDialog(win, { properties, defaultPath: lastDialogDir });
+    // The formats the document workspace renders; see isDocument in documents/setup.ts.
+    const filters = args?.documents
+      ? [{ name: 'Documents', extensions: ['md', 'markdown', 'html', 'htm'] }]
+      : undefined;
+    const result = await dialog.showOpenDialog(win, {
+      properties,
+      defaultPath: lastDialogDir,
+      filters,
+    });
     if (result.canceled) return null;
     if (result.filePaths[0]) lastDialogDir = path.dirname(result.filePaths[0]);
     return args?.multiple ? result.filePaths : (result.filePaths[0] ?? null);
@@ -2153,6 +2185,15 @@ export function registerAllHandlers(win: BrowserWindow): void {
     string,
     { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
   >();
+
+  /** The folder a phone may read a task's images from, as the renderer knows it. */
+  async function taskFolder(taskId: string): Promise<string> {
+    const { folder } = await callRenderer<{ folder: unknown }>(IPC.Remote_GetTaskFolderRequest, {
+      taskId,
+    });
+    if (typeof folder !== 'string' || !folder) throw new Error('Task has no folder');
+    return folder;
+  }
 
   function callRenderer<T>(
     channel: IPC,
@@ -2255,6 +2296,18 @@ export function registerAllHandlers(win: BrowserWindow): void {
       callRenderer<RemoteCloseResult>(IPC.Remote_CloseTaskRequest, { taskId, force }),
     getTaskDiff: (taskId: string) =>
       callRenderer<RemoteTaskDiff>(IPC.Remote_GetDiffRequest, { taskId }),
+    getTaskImage: async (taskId: string, filePath: string) => {
+      const folder = await taskFolder(taskId);
+      return readTaskImage(folder, filePath).catch((err: unknown) => {
+        throw new Error(taskImageError(err));
+      });
+    },
+    listTaskImages: async (taskId: string) => {
+      const folder = await taskFolder(taskId);
+      return listTaskImages(folder).catch((err: unknown) => {
+        throw new Error(taskImageError(err, 'Could not read the task folder'));
+      });
+    },
     getMergeReadiness: (taskId: string) =>
       callRenderer<RemoteMergeReadiness>(IPC.Remote_GetMergeReadinessRequest, { taskId }),
     getFixCiPrompt: (taskId: string) =>
@@ -2896,7 +2949,14 @@ export function registerAllHandlers(win: BrowserWindow): void {
 
   ipcMain.handle(IPC.GetMCPLogs, () => getMCPLogs());
 
-  ipcMain.handle(IPC.GetClaudeUsage, () => fetchClaudeUsage());
+  ipcMain.handle(IPC.GetClaudeUsage, (_e, args: unknown) => {
+    // A poll or click also asks a live chat for a new report, so usage spent
+    // elsewhere shows while chats sit idle; it arrives as ClaudeUsageChanged.
+    const reread =
+      typeof args === 'object' && args !== null && (args as { reread?: unknown }).reread === true;
+    if (!reread) requestClaudeUsageReport();
+    return fetchClaudeUsage();
+  });
   ipcMain.handle(IPC.GetCodexUsage, () => fetchCodexUsage());
   ipcMain.handle(IPC.GetResourceUsage, () => getResourceSnapshot());
   ipcMain.handle(IPC.GetTaskCpuLimit, () => taskCpuLimit.get());

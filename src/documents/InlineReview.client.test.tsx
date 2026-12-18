@@ -123,7 +123,9 @@ async function openWith(
   dispose = render(
     () => (
       <Show when={inlineReview()}>
-        {(review) => <InlineReview run={review().run} candidate={review().candidate} />}
+        {(review) => (
+          <InlineReview run={review().run} candidate={review().candidate} projectRoot="/proj" />
+        )}
       </Show>
     ),
     host,
@@ -180,6 +182,20 @@ it('announces a finished run unless its review is already on screen', async () =
   expect(showNotification).not.toHaveBeenCalled();
   finish({ ...run([candidate('b')]), id: 'run-2' });
   expect(showNotification).toHaveBeenCalledWith('1 proposal ready to compare');
+});
+
+it('says why a run ended without proposals when every agent failed', async () => {
+  await openWith([candidate('a')]);
+  const finish = (r: DocumentRunRecord) =>
+    applyDocumentRunEvent({ type: 'run', projectRoot: '/projects/notes', run: r });
+  const failed = { ...candidate('b'), status: 'failed' as const, commitSha: null };
+
+  finish({ ...run([{ ...failed, error: 'Codex is not logged in' }]), id: 'run-2' });
+  expect(showNotification).toHaveBeenLastCalledWith('Run failed: Codex is not logged in');
+  finish({ ...run([{ ...candidate('c'), commitSha: null, noChanges: true }]), id: 'run-3' });
+  expect(showNotification).toHaveBeenLastCalledWith('Run finished without changes');
+  finish({ ...run([failed, { ...candidate('d'), commitSha: null }]), id: 'run-4' });
+  expect(showNotification).toHaveBeenLastCalledWith('Run finished without changes');
 });
 
 it('keeps other runs waiting and restores the review prompt on leaving the decision surface', async () => {
@@ -294,7 +310,7 @@ it('says in the bar why Accept is off once the run is stale', async () => {
   document.body.append(host);
   const stale = { ...run([candidate('a')]), status: 'stale' as const };
   const disposeStale = render(
-    () => <InlineReview run={stale} candidate={stale.candidates[0]} />,
+    () => <InlineReview run={stale} candidate={stale.candidates[0]} projectRoot="/proj" />,
     host,
   );
 

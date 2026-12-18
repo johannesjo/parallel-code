@@ -1,7 +1,6 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import solid from 'eslint-plugin-solid/configs/typescript';
-import * as tsParser from '@typescript-eslint/parser';
 import eslintConfigPrettier from 'eslint-config-prettier/flat';
 
 export default [
@@ -19,41 +18,21 @@ export default [
       '.claude/**',
       // Local scratch space (UI preview harnesses, throwaway scripts) — not source.
       '.tmp/**',
-      // Build config is excluded from electron tsconfig; ignore the config and its test.
-      'electron/vite.config.electron.ts',
-      'electron/vite.config.electron.test.ts',
-      'electron/vite.viz-page.ts',
-      'electron/vite.viz-page.test.ts',
     ],
   },
 
   // Base JS recommended rules
   js.configs.recommended,
 
-  // TypeScript strict rules (non-type-checked to avoid perf cost in CI)
+  // TypeScript strict rules. Deliberately not the type-checked variants, and no
+  // parserOptions.project: building the TypeScript programs more than doubles a
+  // cold lint, and none of these rules (nor eslint-plugin-solid) use type info.
   ...tseslint.configs.strict,
 
   // SolidJS-specific rules for TSX files
   {
     files: ['src/**/*.{ts,tsx}'],
     ...solid,
-    languageOptions: {
-      parser: tsParser,
-      parserOptions: {
-        project: './tsconfig.json',
-      },
-    },
-  },
-
-  // Electron backend files use Node tsconfig
-  {
-    files: ['electron/**/*.ts'],
-    languageOptions: {
-      parser: tsParser,
-      parserOptions: {
-        project: './electron/tsconfig.json',
-      },
-    },
   },
 
   // Custom strict rules

@@ -88,12 +88,14 @@ vi.mock('./ConfirmDialog', () => ({
     confirmDisabled?: boolean;
     confirmFocusable?: boolean;
     extraActions?: JSX.Element;
+    cancelLabel?: JSX.Element;
     footerNote?: string;
     footerNoteBlocks?: boolean;
     onConfirm: () => void;
   }) => (
     <div data-testid="finish" hidden={!props.open}>
       {props.message}
+      <span data-testid="finish-cancel">{props.cancelLabel}</span>
       {props.extraActions}
       <span data-testid="footer-note" data-blocks={String(!!props.footerNoteBlocks)}>
         {props.footerNote}
@@ -722,6 +724,30 @@ describe('FinishDialog push', () => {
     expect(handlers.onPushDone).toHaveBeenCalledWith(false, false);
     expect(handlers.onClose).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain('rejected: non-fast-forward');
+  });
+
+  it('keeps Push and Cancel their widths while the push runs, so the footer stays put', async () => {
+    mockInvoke((channel) => {
+      if (channel === IPC.GetBranchLog) return '';
+      if (channel === IPC.CheckMergeStatus)
+        return { conflicting_files: [], main_ahead_count: 0, remote: 'differs' };
+      return { current_branch: 'task/parent', has_committed_changes: true, head_sha: 'local' };
+    });
+    mount();
+    await flush();
+    const push = button('Push');
+    const cancel = document.querySelector<HTMLElement>('[data-testid="finish-cancel"]');
+    // Each label keeps the room of the wider text it switches to.
+    expect(push?.querySelector<HTMLElement>('.stable-label')?.dataset.reserve).toBe('Pushing…');
+    const cancelLabel = cancel?.querySelector<HTMLElement>('.stable-label');
+    expect(cancelLabel?.textContent).toBe('Cancel');
+    expect(cancelLabel?.dataset.reserve).toBe('Cancel');
+    vi.mocked(pushTask).mockReturnValueOnce(new Promise(() => {}));
+    push?.click();
+    await flush();
+    expect(button('Pushing…')).toBe(push);
+    expect(cancel?.querySelector('.stable-label')).toBe(cancelLabel);
+    expect(cancelLabel?.textContent).toBe('Close');
   });
 });
 

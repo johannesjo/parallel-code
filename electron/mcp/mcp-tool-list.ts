@@ -936,14 +936,17 @@ const ARCHIVE_TOOL: ToolDef = {
   },
 };
 
+/** Independent tasks may start in another of the user's projects, after the user allows it. */
+const CROSS_PROJECT_HINT =
+  "To start an independent task in another of the user's Parallel Code projects, pass project: its name. The user confirms in a dialog and the call waits for the answer; if the user denies, do not retry. An unknown name fails with the list of project names. Omit project for your own project; card applies only to your own project.";
+
 const SUPERVISION_TOOLS: ToolDef[] = COORDINATOR_TOOLS.filter(
   (tool) => !['merge_task', 'close_task'].includes(tool.name),
 ).map((tool) => {
   if (tool.name === 'create_task')
     return {
       ...tool,
-      description:
-        'Create a visible Parallel Code task with its own Git worktree and agent terminal. Use this for requests to create a Parallel Code task or PC task, not native sub-agent tools. Choose relation: "child" only when the task is part of your assignment and you will wait for, review or build on its result; "independent" for a separate deliverable the user asked for and reviews on its own, which you will not wait for (for example when the user asks for separate tasks). For work you noticed yourself, such as an unrelated bug, use suggest_task instead so the user previews it before anything starts. An independent task is a top-level task on the main branch: it is not listed in list_tasks, sends you no signal_done, and outlives you; the result reports only its taskId. The rest applies to children. Children branch from the main branch and their results merge into main, not into your branch; merge main into your branch when you need a landed result. Children inherit neither conversation nor your edits. Include required context in prompt. Use requestId for identical retries. Set baseOnParent:true only when the child must build on your own commits; it then branches from your committed snapshot and lands on your branch. With baseOnParent, supply expectedBranch and expectedHeadSha after inspecting your Git state; if dirty, explicitly choose useLastCommit:true to omit dirty edits. This never authorizes committing. The result reports integrationPolicy: review requires user approval; automatic permits the child to verify and self-land via land_self. The policy comes from this task’s user-selected automation options; do not override it in the child prompt.',
+      description: `Create a visible Parallel Code task with its own Git worktree and agent terminal. Use this for requests to create a Parallel Code task or PC task, not native sub-agent tools. Choose relation: "child" only when the task is part of your assignment and you will wait for, review or build on its result; "independent" for a separate deliverable the user asked for and reviews on its own, which you will not wait for (for example when the user asks for separate tasks). For work you noticed yourself, such as an unrelated bug, use suggest_task instead so the user previews it before anything starts. An independent task is a top-level task on the main branch: it is not listed in list_tasks, sends you no signal_done, and outlives you; the result reports only its taskId. ${CROSS_PROJECT_HINT} The rest applies to children. Children branch from the main branch and their results merge into main, not into your branch; merge main into your branch when you need a landed result. Children inherit neither conversation nor your edits. Include required context in prompt. Use requestId for identical retries. Set baseOnParent:true only when the child must build on your own commits; it then branches from your committed snapshot and lands on your branch. With baseOnParent, supply expectedBranch and expectedHeadSha after inspecting your Git state; if dirty, explicitly choose useLastCommit:true to omit dirty edits. This never authorizes committing. The result reports integrationPolicy: review requires user approval; automatic permits the child to verify and self-land via land_self. The policy comes from this task’s user-selected automation options; do not override it in the child prompt.`,
       inputSchema: {
         type: 'object' as const,
         properties: {
@@ -951,6 +954,7 @@ const SUPERVISION_TOOLS: ToolDef[] = COORDINATOR_TOOLS.filter(
           prompt: { type: 'string' },
           relation: { type: 'string', enum: ['child', 'independent'] },
           requestId: { type: 'string' },
+          project: { type: 'string' },
           expectedBranch: { type: 'string' },
           expectedHeadSha: { type: 'string' },
           useLastCommit: { type: 'boolean', default: false },
@@ -1008,8 +1012,7 @@ const ORDINARY_TOOLS: ToolDef[] = [
 /** A page agent works in the checkout, so it may only start tasks the user reviews on their own. */
 const PAGE_CREATE_TASK_TOOL: ToolDef = {
   name: 'create_task',
-  description:
-    'Create a visible top-level Parallel Code task with its own Git worktree and agent terminal, branched from the main branch. Use this for requests to create a Parallel Code task or PC task, not native sub-agent tools. The task is independent: the user reviews it on its own, and you neither supervise nor merge it. It inherits no conversation, so include the required context (such as the issue link and what to do) in prompt. Use requestId for identical retries. The result reports only its taskId.',
+  description: `Create a visible top-level Parallel Code task with its own Git worktree and agent terminal, branched from the main branch. Use this for requests to create a Parallel Code task or PC task, not native sub-agent tools. The task is independent: the user reviews it on its own, and you neither supervise nor merge it. It inherits no conversation, so include the required context (such as the issue link and what to do) in prompt. Use requestId for identical retries. ${CROSS_PROJECT_HINT} The result reports only its taskId.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -1017,6 +1020,7 @@ const PAGE_CREATE_TASK_TOOL: ToolDef = {
       prompt: { type: 'string' },
       relation: { type: 'string', enum: ['independent'] },
       requestId: { type: 'string' },
+      project: { type: 'string' },
     },
     required: ['name', 'prompt', 'relation', 'requestId'],
   },

@@ -5,49 +5,15 @@ import {
   type ChatImage,
 } from '../../../electron/shared/agent-chat-types';
 import { readChatImages } from './ChatContext';
+import {
+  appendComposerImages,
+  type composerMemoryFor,
+  type PendingMessage,
+  type QueuedMessage,
+} from './composer-memory';
 import type { MarkupShape } from '../../lib/image-markup';
 import { markupFor, notesText, renderMarkup } from '../../lib/marked-image';
-
-export interface QueuedMessage {
-  text: string;
-  images: ChatImage[];
-}
-
-/** The view can reopen while a send awaits its receipt. Both views use the
- * same queue and attachments so completion always updates the live conversation. */
-export function createComposerMemory() {
-  const [images, setImages] = createSignal<ChatImage[]>([]);
-  const [files, setFiles] = createSignal<string[]>([]);
-  const [queue, setQueue] = createSignal<QueuedMessage[]>([]);
-  const [queuePaused, setQueuePaused] = createSignal(false);
-  const [sending, setSending] = createSignal(false);
-  const [sentFromTurn, setSentFromTurn] = createSignal<number | undefined | null>(null);
-  const [pending, setPending] = createSignal<PendingMessage>();
-  return {
-    images,
-    setImages,
-    files,
-    setFiles,
-    queue,
-    setQueue,
-    queuePaused,
-    setQueuePaused,
-    sending,
-    setSending,
-    sentFromTurn,
-    setSentFromTurn,
-    pending,
-    setPending,
-  };
-}
-
-/** A message on its way to the agent, shown until the agent's own copy arrives. */
-export interface PendingMessage {
-  text: string;
-  images: ChatImage[];
-  /** How many user messages the log held when this one was sent. */
-  after: number;
-}
+import { sideQuestion } from './SideQuestions';
 
 export interface ComposerInput {
   state: AgentChatState;
@@ -57,6 +23,8 @@ export interface ComposerInput {
   onSend: (text: string, images: ChatImage[]) => Promise<void>;
   /** Runs a `!` command; without it, a message starting with `!` goes to the agent. */
   onShell?: (command: string) => Promise<void>;
+  /** Asks a `/btw` question beside the conversation; without it, `/btw` goes to the agent. */
+  onAside?: (question: string) => void;
   onStop: () => Promise<void>;
   /** Path to reference for a dropped file, or undefined when it has none on disk. */
   dropPathFor?: (file: File) => string | undefined;
@@ -75,10 +43,7 @@ export function shellCommand(text: string): string | undefined {
  * The composer's state machine: attachments, the follow-up queue, and the
  * send / queue / interrupt paths. The draft text itself lives in the task store.
  */
-export function createComposer(
-  props: ComposerInput,
-  memory: ReturnType<typeof createComposerMemory>,
-) {
+export function createComposer(props: ComposerInput, memory: ReturnType<typeof composerMemoryFor>) {
   const {
     images,
     setImages,
@@ -159,7 +124,10 @@ export function createComposer(
   /** Clears only what was sent; anything added since stays for the next message. */
   function clearSent(draft: string, attached: ChatImage[], referenced: string[]) {
     if (props.draft === draft) props.onDraft('');
-    if (images() === attached) setImages([]);
+    if (attached.length) {
+      // Stop & Send can wait for an interrupt while the viewer adds to the draft.
+      setImages((current) => current.filter((image) => !attached.includes(image)));
+    }
     if (files() === referenced) setFiles([]);
   }
 
@@ -183,6 +151,17 @@ export function createComposer(
 
   async function send(text = props.draft) {
     if (!canSubmit()) return;
+    // A side question skips the queue: Claude answers it mid-turn, outside the conversation.
+    const aside = props.onAside && sideQuestion(text);
+    if (aside !== undefined) {
+      if (!aside) setError('Type a question after /btw.');
+      else {
+        setError('');
+        props.onAside?.(aside);
+        if (props.draft === text) props.onDraft('');
+      }
+      return;
+    }
     const { shell, attached, referenced, message } = outgoing(text);
     if (shell ? !shellCommand(text) : !text.trim() && !attached.length && !referenced.length)
       return;
@@ -306,9 +285,7 @@ export function createComposer(
     setError('');
     try {
       const added = await readChatImages(selected);
-      // Validates the total but keeps the attached objects: their comments are keyed by them.
-      validateChatImages([...images(), ...added]);
-      if (!disposed) setImages([...images(), ...added]);
+      if (!disposed) appendComposerImages(memory, added);
     } catch (err) {
       if (!disposed) setError(String(err));
     } finally {
@@ -353,29 +330,6 @@ export function createComposer(
     setImages(next);
   }
 
-  /** Sends images, with their comments, as a message of their own: queued behind a
-   *  busy agent like any other, while the draft and attachments stay for the next one.
-   *  Throws when the chat refuses it, so the sender keeps the image to retry. */
-  async function sendImages(attached: ChatImage[]) {
-    if (!canSubmit()) throw new Error('This chat cannot take a message right now.');
-    validateChatImages(attached);
-    const message = composedText('', [], attached);
-    if (message.length > MAX_MESSAGE) throw new Error(TOO_LONG);
-    if (willQueue()) {
-      if (!queue().length) setQueuePaused(false);
-      setQueue((entries) => [...entries, { text: message, images: attached }]);
-      return;
-    }
-    const shown = { text: message, images: attached, after: userCount() };
-    if (await transmit(message, attached, { shown })) return;
-    // Not queued: the sender still has the image and retries from there, so a
-    // queued copy would reach the agent a second time.
-    setPending(undefined);
-    // The composer keeps String(err); the viewer adds its own prefix.
-    const reason = error().replace(/^Error: /, '');
-    throw new Error(reason || 'The chat did not take the message.');
-  }
-
   function editQueued(entry: QueuedMessage) {
     if (!reuse(entry.text, entry.images)) return false;
     dequeue(entry);
@@ -385,6 +339,10 @@ export function createComposer(
   return {
     /** Shell commands can run here at all. */
     canRunShell: () => !!props.onShell,
+    /** `/btw` questions open a side panel here instead of going to the agent. */
+    canAsk: () => !!props.onAside,
+    /** The draft is a `/btw` question, answered beside the conversation. */
+    sideMode: () => !!props.onAside && sideQuestion(props.draft) !== undefined,
     /** The draft is a `!` command, so sending runs it instead of messaging the agent. */
     shellMode: () => !!props.onShell && shellCommand(props.draft) !== undefined,
     images,
@@ -406,7 +364,6 @@ export function createComposer(
     error,
     setError,
     send,
-    sendImages,
     stop,
     addImages,
     addDropped,

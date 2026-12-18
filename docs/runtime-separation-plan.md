@@ -47,7 +47,7 @@ Each of these changes runtime behavior and needs a smoke test in the real app.
 
 1. **Terminal-query responder (done).** Every PTY session keeps a headless xterm mirror in main (`electron/ipc/terminal-query-responder.ts`), fed the process output and resized with the PTY. It answers cursor-position queries (`CSI 6 n`, `CSI ? 6 n`) itself. The renderer's xterm no longer answers them (`src/lib/terminalQueries.ts`), so there is exactly one answer, whether a view is mounted, hidden, reloading or blocked by an automation write. This design was chosen over attach/detach tracking because it also covers hidden, throttled views and stale replies to replayed scrollback. Banners and replayed scrollback are parsed without answering, so the mirror's cursor matches the pane. Device-attribute, color and keyboard queries still come from the renderer, because the answers depend on its theme and settings and their order matters. Verified: a real-PTY program that exits when its cursor query goes unanswered for 2 s runs with no renderer; with the reply disabled, it fails.
 2. **Startup worktree reconciliation (done).** `createTask` in `electron/ipc/tasks.ts`, which desktop, phone and coordinator tasks all go through, writes an intent to a main-owned journal (`worktree-intents.json` in the user data directory, written with `atomicWriteFileSync`) before provisioning. The `SaveAppState` handler drops intents once a saved state claims their worktree path. At startup, before the window exists, `reconcileWorktreeIntents` (`electron/ipc/worktree-intents.ts`) reports every intent whose worktree still exists but no saved task claims. Nothing is deleted, because the worktree may hold user work. An orphan is reported on each start until its worktree is removed.
-   - Journal rather than a `git worktree list` scan: a dev run and an installed build share repositories but not state, and Arena and document-run worktrees share `.worktrees/` without being tasks. A scan would report all of them. The journal reports only this instance's own interrupted creations.
+   - Journal rather than a `git worktree list` scan: a dev run and an installed build share repositories but not state, and document-run (and leftover Arena) worktrees share `.worktrees/` without being tasks. A scan would report all of them. The journal reports only this instance's own interrupted creations.
    - Matching is by worktree path, so a later branch adoption does not matter.
    - A journal read or write failure is logged and never blocks startup, task creation or saving.
    - Orphans are logged under the `worktrees` category only. Showing them in the UI is follow-up work.
@@ -75,7 +75,7 @@ Each of these changes runtime behavior and needs a smoke test in the real app.
    - No Electron API access at module scope.
    - The coordinator import stays lazy.
    - `DelegationRequest` and `CheckPathExists` need an explicit home.
-   - Add the new files to the Semgrep scopes (Arena `writeFileSync`, the two `copyFileSync` sites; keep `nosemgrep` on the same line), and keep `register.ts` in scope.
+   - Add the new files to the Semgrep scopes (the two `copyFileSync` sites; keep `nosemgrep` on the same line), and keep `register.ts` in scope.
    - Update `AGENTS.md:39`, `electron/ipc/git.ts:906`, `docs/design-doc.md:69` and the comments in `src/store/remoteStatusSync.ts`, `src/store/remoteTaskHandler.ts` and `electron/ipc/pr-checks.ts`.
    - Keep new files flat in `electron/ipc/` because of the `import.meta.url` path depth.
    - Review the diff with `git diff --color-moved`.

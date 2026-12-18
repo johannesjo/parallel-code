@@ -19,6 +19,14 @@ test('change tour: a guided walk through what the agent changed', async () => {
     await page.getByRole('button', { name: /Start tour/ }).click();
     const tour = page.getByRole('region', { name: 'Guided change tour' });
     await expect(tour).toBeVisible();
+    // The flagged line's highlight clears 1.2 s after the step opens, which a
+    // busy machine can outlast before the shot; keep 1.2 s timers from firing
+    // until then (the step's timer is armed by the Next clicks below).
+    await page.evaluate(() => {
+      const realSetTimeout = window.setTimeout.bind(window);
+      window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) =>
+        delay === 1200 ? 0 : realSetTimeout(handler, delay, ...args)) as typeof window.setTimeout;
+    });
     // The stop that flags something to check shows the tour's value best.
     for (let i = 0; i < 3; i++) await tour.getByRole('button', { name: 'Next' }).click();
     await expect(tour.getByText('Days are labelled')).toBeVisible();

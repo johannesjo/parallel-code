@@ -161,6 +161,18 @@ describe('restoreTaskCards', () => {
     expect(restoreTaskCards(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
   });
 
+  it('keeps the items the user removed, the newest 100 and only strings', () => {
+    const keys = Array.from({ length: 101 }, (_, i) => `https://example.com/${i}`);
+    const restored = restoreTaskCards({
+      links: { at: 1, values: {}, removed: [7, ...keys] },
+    });
+    expect(restored?.links?.removed).toEqual(keys.slice(1));
+    expect(restoreTaskCards({ links: { at: 1, values: {}, removed: 'x' } })?.links).toEqual({
+      at: 1,
+      values: {},
+    });
+  });
+
   it('drops values that no longer validate and keeps the rest', () => {
     const restored = restoreTaskCards({
       c: {

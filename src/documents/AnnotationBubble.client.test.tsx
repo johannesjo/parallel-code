@@ -5,18 +5,17 @@ import type { AgentDef } from '../ipc/types';
 import { AnnotationBubble } from './AnnotationBubble';
 import type { DocumentAnnotation } from './types';
 
-const { askFollowUpQuestion, askDocumentAnnotation, updateDocumentAnnotationText } = vi.hoisted(
-  () => ({
-    askFollowUpQuestion: vi.fn(async () => ({ id: 'q-2' })),
+const { askDocumentAnnotation, deleteDocumentAnnotation, updateDocumentAnnotationText } =
+  vi.hoisted(() => ({
     askDocumentAnnotation: vi.fn(async () => {}),
+    deleteDocumentAnnotation: vi.fn(async () => {}),
     updateDocumentAnnotationText: vi.fn(async () => true),
-  }),
-);
+  }));
 
 vi.mock('./store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./store')>()),
-  askFollowUpQuestion,
   askDocumentAnnotation,
+  deleteDocumentAnnotation,
   updateDocumentAnnotationText,
 }));
 
@@ -77,9 +76,7 @@ function mount(annotation: DocumentAnnotation): HTMLElement {
   });
   const host = document.createElement('div');
   document.body.append(host);
-  disposers.push(
-    render(() => <AnnotationBubble annotation={annotation} onMakeTask={() => {}} />, host),
-  );
+  disposers.push(render(() => <AnnotationBubble annotation={annotation} />, host));
   return host;
 }
 
@@ -89,75 +86,55 @@ function button(host: HTMLElement, label: string): HTMLButtonElement | null {
   );
 }
 
-describe('AnnotationBubble follow-ups', () => {
-  it('offers a follow-up to the agent that answered instead of asking again', async () => {
-    const host = mount(answered());
-    expect(button(host, 'Ask again · Codex')).toBeNull();
-    expect(button(host, 'Ask again · Claude Code')).toBeNull();
-
-    button(host, 'Ask follow-up')?.click();
-
-    const box = host.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Follow-up question"]',
-    );
-    if (!box) throw new Error('No follow-up box');
-    box.value = 'Could it move up?';
-    box.dispatchEvent(new Event('input', { bubbles: true }));
-    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-
-    await vi.waitFor(() =>
-      expect(askFollowUpQuestion).toHaveBeenCalledWith(
-        expect.objectContaining({ id: 'q-1' }),
-        'Could it move up?',
-        expect.objectContaining({ id: 'codex' }),
-      ),
-    );
-    await vi.waitFor(() =>
-      expect(host.querySelector('textarea[aria-label="Follow-up question"]')).toBeNull(),
-    );
-  });
-
-  it('keeps Ask again for a question whose answer failed', () => {
-    const host = mount(question({ answerStatus: 'failed', answerError: 'Timed out' }));
-    expect(button(host, 'Ask follow-up')).toBeNull();
-    expect(host.textContent).toContain('Timed out');
-    button(host, 'Ask · Codex')?.click();
-    expect(askDocumentAnnotation).toHaveBeenCalledWith(
-      'q-1',
-      expect.objectContaining({ id: 'codex' }),
-    );
-  });
-
-  it('marks a follow-up as continuing an earlier question', () => {
-    const host = mount(question({ id: 'q-2', followUpOf: 'q-1' }));
-    expect(host.querySelector('.docws-bubble-meta')?.textContent).toContain('follow-up');
-  });
-});
-
 describe('AnnotationBubble comments', () => {
-  it('rewrites from a plain comment, which offers no Ask agent: asking is its own action', () => {
-    const onMakeTask = vi.fn();
-    setStore({ availableAgents: [agentDef('codex', 'Codex')] });
-    const host = document.createElement('div');
-    document.body.append(host);
-    const note = question({ kind: 'note' });
-    disposers.push(
-      render(() => <AnnotationBubble annotation={note} onMakeTask={onMakeTask} />, host),
+  it('offers Edit and Remove, and nothing to resolve, rewrite or ask', () => {
+    const host = mount(question({ kind: 'note' }));
+
+    const labels = Array.from(host.querySelectorAll('button')).map((b) =>
+      b.getAttribute('aria-label'),
     );
-
-    expect(host.querySelector('button[aria-label="Ask agent"]')).toBeNull();
-    host.querySelector<HTMLButtonElement>('button[aria-label="Rewrite from this"]')?.click();
-
-    expect(askDocumentAnnotation).not.toHaveBeenCalled();
-    expect(onMakeTask).toHaveBeenCalledWith(note);
-    expect(host.textContent).not.toContain('Waiting for');
+    expect(labels).toEqual(['Edit comment', 'Remove']);
   });
 
-  it('marks an unanswered question with a muted wait line, and a question needs no Ask agent', () => {
+  it('removes the comment with its button and with the Delete key', () => {
+    const host = mount(question({ kind: 'note' }));
+
+    host.querySelector<HTMLButtonElement>('button[aria-label="Remove"]')?.click();
+    host
+      .querySelector('.docws-bubble')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+
+    expect(deleteDocumentAnnotation).toHaveBeenCalledTimes(2);
+    expect(deleteDocumentAnnotation).toHaveBeenCalledWith('q-1');
+  });
+
+  it('shows the answer and who gave it, without a way to ask again', async () => {
+    const host = mount(answered());
+
+    expect(host.textContent).toContain('Why is this here?');
+    await vi.waitFor(() => expect(host.textContent).toContain('It anchors the section.'));
+    expect(host.textContent).toContain('Codex');
+    expect(button(host, 'Ask follow-up')).toBeNull();
+    expect(button(host, 'Ask')).toBeNull();
+  });
+
+  it('marks a question being answered with a muted wait line', () => {
     const host = mount(question({ answerStatus: 'pending' }));
 
     expect(host.textContent).toContain('Waiting for');
-    expect(host.querySelector('button[aria-label="Ask agent"]')).toBeNull();
+    expect(button(host, 'Ask again')).toBeNull();
+  });
+
+  it('says why a question has no answer and asks the agent again', () => {
+    const host = mount(question({ answerStatus: 'failed', answerError: 'Agent timed out' }));
+
+    expect(host.textContent).toContain('Agent timed out');
+    button(host, 'Ask again')?.click();
+
+    expect(askDocumentAnnotation).toHaveBeenCalledWith(
+      'q-1',
+      expect.objectContaining({ id: 'claude-code' }),
+    );
   });
 });
 

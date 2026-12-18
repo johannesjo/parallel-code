@@ -14,6 +14,7 @@ import { useFocusRegistration } from '../lib/focus-registration';
 import { ArrowDownIcon } from './icons';
 import { SUPPORT_PANE_MIN_HEIGHT } from '../lib/layout-sizes';
 import { UnderstandButton } from './understanding/UnderstandButton';
+import { AreaTourButton } from './understanding/AreaTourButton';
 import { HoverHint } from './understanding/HoverHint';
 import {
   planTourSubject,
@@ -33,6 +34,9 @@ interface TaskNotesBodyProps {
   onPlanTour: () => void;
   /** Opens the tour the agent published for this task, if there is one. */
   onAgentTour?: () => void;
+  /** The latest question an area tour was asked here, or empty. */
+  areaQuestion: string;
+  onAreaTour: (question: string) => void;
 }
 
 /** Inset of the send button from the notes panel's bottom-right corner. */
@@ -48,11 +52,6 @@ const sendButtonStyle: JSX.CSSProperties = {
 /** What the footer bar adds: `.change-tour-action` min-height plus its border-top. */
 const TOUR_FOOTER_HEIGHT = 31;
 
-/** Whether the plan/tour action bar shows under the notes editor. */
-function hasTourFooter(task: Task): boolean {
-  return !!(store.showPlans && task.planContent) || !!task.agentTour;
-}
-
 /**
  * Height the notes pane needs. Panels that host it use this as their floor:
  * a host shorter than the pane clips its bottom edge, focus ring included.
@@ -62,7 +61,7 @@ export function notesMinHeight(task: Task): number {
   // notes can be dragged down to the normal floor, focus mode or not.
   const tall = store.focusMode && !store.taskSplitMode[task.id];
   const editor = tall ? 240 : SUPPORT_PANE_MIN_HEIGHT;
-  return editor + (hasTourFooter(task) ? TOUR_FOOTER_HEIGHT : 0);
+  return editor + TOUR_FOOTER_HEIGHT;
 }
 
 export function TaskNotesBody(props: TaskNotesBodyProps) {
@@ -137,7 +136,8 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
             flex: '1',
             background: theme.taskPanelBg,
             border: 'none',
-            padding: '8px 12px 32px',
+            // The right padding keeps every line clear of the send button overlaid in the corner.
+            padding: '8px 36px 32px 12px',
             color: theme.fg,
             'font-size': sf(12),
             'font-family': "'JetBrains Mono', monospace",
@@ -174,68 +174,73 @@ export function TaskNotesBody(props: TaskNotesBodyProps) {
       </div>
       {/* The same flat bar the Changed Files panel uses for its Change Tour, so
           these actions sit beside the note instead of covering the text in it. */}
-      <Show when={hasTourFooter(props.task)}>
-        <div class="change-tour-footer notes-tour-footer">
-          <div class="change-tour-row">
-            <Show when={showPlanActions()}>
-              {/* Which file the app settled on is not obvious from the button, and
+      {/* Always there: an area of the code can be toured before there is a plan. */}
+      <div class="change-tour-footer notes-tour-footer">
+        <div class="change-tour-row">
+          <Show when={showPlanActions()}>
+            {/* Which file the app settled on is not obvious from the button, and
                   a worktree can hold several candidates; the hint names it. */}
-              <HoverHint
-                hint={() => (
-                  <>
-                    <strong class="tour-hint-heading">Plan for this task</strong>
-                    <code class="tour-hint-subject" title={planFile()}>
-                      {planFile()}
-                    </code>
-                    <p class="tour-hint-body">
-                      Detected automatically: the most recently changed plan file in this worktree.
-                      Writing a newer one replaces it here.
-                    </p>
-                    <p class="tour-hint-action">
-                      {taskPlanHandoffBlocker(props.task.id)
-                        ? 'Click to open it.'
-                        : 'Click to open it, or to implement it in a fresh session.'}
-                    </p>
-                  </>
-                )}
-              >
-                {(describedBy) => (
-                  <button
-                    type="button"
-                    class="change-tour-action"
-                    aria-haspopup="dialog"
-                    aria-describedby={describedBy()}
-                    onClick={() => props.onPlanFullscreen()}
-                  >
-                    <span class="change-tour-action-label">Review Plan</span>
-                  </button>
-                )}
-              </HoverHint>
-              <UnderstandButton
-                label="Take Tour"
-                tour={props.planTour}
-                kind="plan"
-                subject={planTourSubject(props.task)}
-                onClick={() => props.onPlanTour()}
-                modelMenu
-              />
-            </Show>
-            {/* The agent publishes a tour on request; the button keeps it reachable
-                after the viewer is closed. */}
-            <Show when={props.task.agentTour}>
-              {(agentTour) => (
-                <UnderstandButton
-                  label="Agent Tour"
-                  tour={props.understanding}
-                  kind="agent"
-                  subject={agentTour().payload.subject}
-                  onClick={() => props.onAgentTour?.()}
-                />
+            <HoverHint
+              hint={() => (
+                <>
+                  <strong class="tour-hint-heading">Plan for this task</strong>
+                  <code class="tour-hint-subject" title={planFile()}>
+                    {planFile()}
+                  </code>
+                  <p class="tour-hint-body">
+                    Detected automatically: the most recently changed plan file in this worktree.
+                    Writing a newer one replaces it here.
+                  </p>
+                  <p class="tour-hint-action">
+                    {taskPlanHandoffBlocker(props.task.id)
+                      ? 'Click to open it.'
+                      : 'Click to open it, or to implement it in a fresh session.'}
+                  </p>
+                </>
               )}
-            </Show>
-          </div>
+            >
+              {(describedBy) => (
+                <button
+                  type="button"
+                  class="change-tour-action"
+                  aria-haspopup="dialog"
+                  aria-describedby={describedBy()}
+                  onClick={() => props.onPlanFullscreen()}
+                >
+                  <span class="change-tour-action-label">Review Plan</span>
+                </button>
+              )}
+            </HoverHint>
+            <UnderstandButton
+              label="Take Tour"
+              tour={props.planTour}
+              kind="plan"
+              subject={planTourSubject(props.task)}
+              onClick={() => props.onPlanTour()}
+              modelMenu
+            />
+          </Show>
+          {/* The agent publishes a tour on request; the button keeps it reachable
+                after the viewer is closed. */}
+          <Show when={props.task.agentTour}>
+            {(agentTour) => (
+              <UnderstandButton
+                label="Agent Tour"
+                tour={props.understanding}
+                kind="agent"
+                subject={agentTour().payload.subject}
+                onClick={() => props.onAgentTour?.()}
+              />
+            )}
+          </Show>
+          <AreaTourButton
+            tour={props.understanding}
+            question={props.areaQuestion}
+            dockerMode={props.task.dockerMode}
+            onAsk={props.onAreaTour}
+          />
         </div>
-      </Show>
+      </div>
     </div>
   );
 }

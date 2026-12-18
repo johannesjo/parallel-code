@@ -81,7 +81,7 @@ export function AgentSettings() {
           label="Show tool calls in Chat"
           checked={store.showChatToolCalls}
           onChange={setShowChatToolCalls}
-          description="List every command, file read and edit. Off: Chat shows what the agent changed, with the calls behind ⋯."
+          description="List every command, file read and edit. Off: Chat shows what the agent changed, with the calls behind a count that opens them."
         />
         <SettingsCheckboxRow
           label="Dangerously skip all confirms by default"

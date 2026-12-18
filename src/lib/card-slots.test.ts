@@ -33,6 +33,22 @@ describe('mergeRunValues', () => {
     );
   });
 
+  it('leaves out add-up items the user removed', () => {
+    const merged = mergeRunValues(
+      [FINDINGS],
+      undefined,
+      {
+        findings: items([
+          { text: ' Removed one ', severity: 'info' },
+          { text: 'Kept', severity: 'info' },
+        ]),
+      },
+      { turn: 2, at: 1 },
+      ['removed one'],
+    );
+    expect(merged.findings).toEqual(items([{ text: 'Kept', severity: 'info', turn: 2, at: 1 }]));
+  });
+
   it('keeps the newest 20 add-up items', () => {
     const old = Array.from({ length: 19 }, (_, i) => ({
       text: `old ${i + 1}`,

@@ -1780,7 +1780,8 @@ export async function revertDocumentCommit(projectRoot: string, sha: string): Pr
       // Restore run records the reverted commit may have added or changed.
       await gitOk(projectRoot, ['checkout', '-q', 'HEAD', '--', '.parallel']);
       await gitOk(projectRoot, ['reset', '-q', '--', '.parallel']);
-      if (paths.length === 0) throw new Error('Nothing to revert outside run metadata.');
+      if (paths.length === 0)
+        throw new Error('This change only touched run records, so there is nothing to undo.');
       await commitPaths(projectRoot, `Revert "${subject}"\n\nParallel-Revert: ${sha}`, paths);
     } catch (err) {
       // Only what the revert changed: when git refused to start over a local
@@ -1792,7 +1793,7 @@ export async function revertDocumentCommit(projectRoot: string, sha: string): Pr
       await gitOk(projectRoot, ['update-ref', '-d', 'REVERT_HEAD']);
       const message = (await git(projectRoot, ['rev-parse', '--git-path', 'MERGE_MSG'])).trim();
       fs.rmSync(path.resolve(projectRoot, message), { force: true });
-      throw new Error(`Revert failed: ${errMessage(err)}`);
+      throw new Error(`Could not undo this change: ${errMessage(err)}`);
     }
     return (await git(projectRoot, ['rev-parse', 'HEAD'])).trim();
   });

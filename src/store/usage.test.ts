@@ -165,7 +165,8 @@ describe('usage store slice', () => {
     mockInvoke.mockClear();
     listeners.get('claude_usage_changed')?.();
     await vi.advanceTimersByTimeAsync(0);
-    expect(mockInvoke.mock.calls.map(([channel]) => channel)).toEqual(['get_claude_usage']);
+    // A re-read only: asking for a fresh report here would answer every change with another.
+    expect(mockInvoke.mock.calls).toEqual([['get_claude_usage', { reread: true }]]);
     slice.stopUsagePolling();
     expect(listeners.has('claude_usage_changed')).toBe(false);
   });

@@ -1,35 +1,21 @@
 /**
- * The workspace's interactive agent is an ordinary task agent. Each document
- * project gets a hidden task, kept out of the task order so it never shows in
- * the sidebar. It is persisted with its agents, and the task terminal, its prompt
- * box, the last-prompt bar and the agent chips are reused as they are.
+ * Each document project keeps a hidden task, out of the task order so it never
+ * shows in the sidebar. It is the workspace's identity for tiling, focus and
+ * activation only: no terminal mounts for it, so no agent starts. The
+ * workspace's terminal and agent are those of its document task (document-task.ts).
  */
 import { produce } from 'solid-js/store';
 import { IPC } from '../../electron/ipc/channels';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
-import { effectiveAgentId } from '../store/agent-select';
 import { delegationRequest } from '../store/delegation';
 import { restartAgent } from '../store/agents';
-import { getAgentHookStatus } from '../store/agentHookStatus';
 import { setActiveTask } from '../store/navigation';
-import {
-  createAgentRecord,
-  forgetTask,
-  sendPrompt,
-  setInitialPrompt,
-  setPrefillPrompt,
-} from '../store/tasks';
-import {
-  isAgentAskingQuestion,
-  isAgentHookWorking,
-  isAgentIdle,
-  markAgentSpawned,
-} from '../store/taskStatus';
+import { createAgentRecord, forgetTask } from '../store/tasks';
+import { markAgentSpawned } from '../store/taskStatus';
 import type { AgentDef } from '../ipc/types';
 import type { Project, Task } from '../store/types';
 import { documentMainAgentId } from './store';
-import { setRailTab } from './workspace-ui';
 import {
   documentAgentTaskId,
   githubAgentTaskId,
@@ -86,6 +72,10 @@ export function ensureHiddenAgentTask(
   return store.tasks[id] ?? null;
 }
 
+/** Agent records whose terminal has mounted, i.e. whose process has been started.
+ *  Keyed by record, so a task forgotten and created again starts afresh. */
+const mountedAgents = new WeakSet<object>();
+
 /**
  * Readies the task's agents for a terminal about to mount. A live session is
  * attached to again: restart and switch clear the flag for the one spawn that
@@ -99,56 +89,12 @@ export function rearmDocumentAgents(task: Task): void {
     if (!agent) continue;
     if (agent.status === 'exited') restartAgent(id, true);
     else setStore('agents', id, 'attachExisting', true);
+    // The process starts with its terminal's first mount, which can come long
+    // after the task was created: until it has booted it is not idle, so a
+    // prompt sent meanwhile waits instead of being typed into a starting CLI.
+    if (!mountedAgents.has(agent)) markAgentSpawned(id);
+    mountedAgents.add(agent);
   }
-}
-
-/** The document agent waits for an answer: Claude says so through hooks, the rest through terminal output. */
-export function isDocumentAgentWaiting(projectId: string): boolean {
-  const agentIds = store.tasks[documentAgentTaskId(projectId)]?.agentIds ?? [];
-  return agentIds.some(
-    (id) => getAgentHookStatus(id)?.state === 'waiting' || isAgentAskingQuestion(id),
-  );
-}
-
-/**
- * Hands `text` to the workspace's selected agent, bringing its tab up first.
- * A first agent that is still booting, busy or asking something gets it
- * queued: the prompt box sends it once the agent looks idle, as it does for a
- * new task's initial prompt. Only one instruction can wait. Any other agent
- * is written to right away, like a typed prompt.
- */
-export async function sendToDocumentAgent(project: Project, text: string): Promise<void> {
-  const task = ensureDocumentAgentTask(project);
-  const agentId = task ? effectiveAgentId(task) : null;
-  if (!task || !agentId) throw new Error('No agent is installed.');
-  setRailTab('agent');
-  if (store.agents[agentId]?.resumed) {
-    // A missing PTY may have reopened at a session picker. Never send prose
-    // into that picker; keep it in the prompt box for an explicit send.
-    if (agentId !== task.agentIds[0]) {
-      throw new Error('Resume the selected session and send the instruction in its terminal.');
-    }
-    if (task.initialPrompt || task.prefillPrompt || task.promptDraft?.trim()) {
-      throw new Error('Send or clear the existing prompt before adding another instruction.');
-    }
-    setPrefillPrompt(task.id, text);
-    return;
-  }
-  if (looksIdle(agentId) || agentId !== task.agentIds[0]) {
-    await sendPrompt(task.id, agentId, text);
-    return;
-  }
-  if (task.initialPrompt) {
-    throw new Error('The agent has not taken the previous instruction yet.');
-  }
-  setInitialPrompt(task.id, text);
-}
-
-/** Quiet output is the only sign for most agents; Claude's and Codex's hooks say outright
- *  whether a turn is in flight or the agent waits on the user. */
-function looksIdle(agentId: string): boolean {
-  if (isAgentHookWorking(agentId) || getAgentHookStatus(agentId)?.state === 'waiting') return false;
-  return isAgentIdle(agentId) && !isAgentAskingQuestion(agentId);
 }
 
 /** Makes the workspace's task the active one so its terminal and prompt box

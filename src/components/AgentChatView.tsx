@@ -7,13 +7,16 @@ import {
 import { frontDeskFor } from '../store/project-chat-models';
 import { effortInArgs, modelInArgs } from '../lib/agent-args';
 import { isAskCodeEffort, isChatModelId } from '../../electron/shared/ask-code-models';
-import { isKanbanAgentTaskId } from '../documents/task-id';
+import { isHiddenAgentTaskId, isKanbanAgentTaskId } from '../documents/task-id';
+import { editAsDocument } from '../documents/store';
+import { isEditableDocumentPath } from '../lib/document-path';
 import { reconcile, unwrap } from 'solid-js/store';
 import { Channel, invoke } from '../lib/ipc';
 import { IPC } from '../../electron/ipc/channels';
 import {
   type AgentChatState,
   type ChatPermissionMode,
+  type SideExchange,
 } from '../../electron/shared/agent-chat-types';
 import { store, setStore } from '../store/core';
 import { setShowChatToolCalls } from '../store/ui';
@@ -43,15 +46,16 @@ import { TerminalSelectionMenu, type TerminalLinkAction } from './TerminalSelect
 import { createResumeWithFlags } from './resume-with-flags';
 import { setAgentExtraArgs } from '../store/agents';
 import { createImageViewer } from './ImageViewer';
-import type { SendImage } from './MarkedImageActions';
+import { imageDestinationForTask } from './send-image-to-agent';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { errMessage, warn as logWarn } from '../lib/log';
-import { copyPath, fileLinkMenu, worktreeRelativePath } from './file-link-menu';
+import { copyPath, fileLinkMenu, withoutClickHints, type ChangesLink } from './file-link-menu';
 import { linkedFile } from './chat/chat-markdown';
-import { resolveLinkedFile } from '../lib/linked-files';
+import { linkedImagePaths, resolveLinkedFile } from '../lib/linked-files';
 import { CopyIcon, SyncIcon } from './icons';
 import type { ChangedFile } from '../ipc/types';
 import { getTaskDiffBaseBranch } from '../lib/load-task-diff';
+import { createChatFileLookup } from '../lib/chat-file-lookup';
 import './AgentChatView.css';
 
 // Reopening a pane reattaches to its agent, including a first prompt still in flight.
@@ -72,6 +76,10 @@ export function AgentChatView(props: {
   onReady?: (focus: () => void) => void;
   onReview?: (path?: string, line?: number) => void;
   onOpenTour?: () => void;
+  /** The task's side panel; without one, files open in this task's canvas. */
+  onOpenInSidePanel?: (relativePath: string) => void;
+  /** The task's changed files, whose links offer their diff as the terminal's do. */
+  changes?: ChangesLink;
 }) {
   const provider = () => agentChatProvider(props.agentId);
   const agentName = () => (provider() === 'claude' ? 'Claude' : 'Codex');
@@ -182,6 +190,7 @@ export function AgentChatView(props: {
         effort: frontDesk?.effort || (validEffort ? ownEffort : undefined),
         // Flags such as --chrome from "Resume with flags…"; Codex's app-server takes none.
         extraArgs: provider() === 'claude' ? agent.def.extra_args : undefined,
+        extraFolders: props.task.extraFolders,
         channelId: channel.id,
         // As for the terminal: lists the tools; each consult checks the setting when it starts.
         consultTools: store.consultEnabled || isKanbanAgentTaskId(props.task.id),
@@ -254,16 +263,16 @@ export function AgentChatView(props: {
       return [
         { label: 'Copy path', icon: () => <CopyIcon size={14} />, run: () => copyPath(cited) },
       ];
-    return fileLinkMenu(filePath, terminalLinkLine(cited), {
+    const { actions } = fileLinkMenu(filePath, terminalLinkLine(cited), {
       worktreePath: root,
+      taskId: props.task.id,
       openDialog: markdownViewer.show,
-      openMarkdown: (path) => {
-        const relative = worktreeRelativePath(root, path);
-        if (relative) openInCanvas(relative);
-        else markdownViewer.show(path);
-      },
-      openImage: (path) => imageViewer.show(path, sendToChat),
-    }).actions;
+      openInSidePanel: props.onOpenInSidePanel ?? openInCanvas,
+      changes: props.changes,
+      openImage,
+    });
+    // Chat links ignore Cmd/Ctrl, so the terminal's shortcut hints don't apply.
+    return withoutClickHints(actions);
   }
   /** The file a right-clicked chat link names, or undefined off a file link. */
   function fileLinkAt(target: Element): string | undefined {
@@ -307,6 +316,14 @@ export function AgentChatView(props: {
       throw error;
     }
   }
+  function askSideQuestion(question: string, history: SideExchange[]) {
+    return invoke<string>(IPC.AgentChat, {
+      action: 'sideQuestion',
+      agentId: props.agentId,
+      question,
+      history,
+    });
+  }
   async function runShell(command: string) {
     await invoke(IPC.AgentChat, { action: 'shell', agentId: props.agentId, command });
   }
@@ -325,12 +342,16 @@ export function AgentChatView(props: {
   }
   let fileOpenRequest = 0;
   const imageViewer = createImageViewer();
-  /** A marked-up image goes to this chat as its own message, queued if the agent is busy. */
-  const sendToChat: SendImage = async (image) => {
-    if (!actions) throw new Error('The chat is not ready yet.');
-    await actions.sendImages([image]);
+  const openImage = (path: string) => {
+    const links = Array.from(root?.querySelectorAll('.chat-scroll a[href]') ?? []);
+    const files = links.flatMap((link) => fileLinkAt(link) ?? []);
+    imageViewer.show(
+      path,
+      imageDestinationForTask(props.task.id, props.agentId),
+      linkedImagePaths(files, props.task.worktreePath),
+    );
   };
-  const markdownViewer = createMarkdownViewer();
+  const markdownViewer = createMarkdownViewer(() => props.task.id);
   function openInCanvas(relative: string) {
     const taskId = props.task.id;
     openCanvasDocument(taskId, relative);
@@ -340,14 +361,19 @@ export function AgentChatView(props: {
       if (!disposed && store.activeTaskId === taskId) setTaskFocusedPanel(taskId, 'canvas');
     });
   }
-  /** Main expands ~/ and checks the path; the viewer shows why one is refused. */
-  const imageFilePath = (path: string, absolute: boolean) =>
-    absolute || path.startsWith('~/')
-      ? path
-      : `${props.task.worktreePath.replace(/[\\/]$/, '')}/${path}`;
+  /** With document workspaces on, Markdown and HTML open there, as the Links card's do. */
+  function asDocument(path: string): boolean {
+    // A hidden agent already works in a document project; its links stay in place.
+    return (
+      store.documentWorkspacesEnabled &&
+      isEditableDocumentPath(path) &&
+      !isHiddenAgentTaskId(props.task.id)
+    );
+  }
   function reviewFile(path?: string) {
     props.onReview?.(path ? relativePath(path) : undefined);
   }
+  const files = createChatFileLookup(() => props.task);
   const callbacks: Pick<
     ChatProps,
     | 'onDraft'
@@ -373,12 +399,16 @@ export function AgentChatView(props: {
       const line = terminalLinkLine(path);
       const editorCommand = store.editorCommand.trim();
       const absolute = /^(?:\/|[a-z]:[\\/])/i.test(relative);
-      if (isMarkdownPath(relative) && !absolute && !relative.split('/').includes('..')) {
+      const docFile = asDocument(relative) && resolveLinkedFile(path, props.task.worktreePath);
+      // Opening as a document only reads a copy, so a file outside the worktree may open too.
+      if (docFile) editAsDocument(docFile, props.task.id);
+      else if (isMarkdownPath(relative) && !absolute && !relative.split('/').includes('..')) {
         openInCanvas(relative);
       }
       // Showing an image runs nothing, so one outside the worktree may open too.
       else if (isImagePath(relative)) {
-        imageViewer.show(imageFilePath(relative, absolute), sendToChat);
+        const file = resolveLinkedFile(path, props.task.worktreePath);
+        if (file) openImage(file);
       }
       // Outside the worktree (a dropped download, say) the editor channel refuses the
       // path, and opening it with its default app would run whatever an agent cites.
@@ -430,13 +460,12 @@ export function AgentChatView(props: {
       void rememberFromPrompt(props.task.id, text);
     },
     onStop: () => invoke(IPC.AgentChat, { action: 'interrupt', agentId: props.agentId }),
-    onRespond: (request, decision, answers) =>
+    onRespond: (request, reply) =>
       invoke(IPC.AgentChat, {
         action: 'respond',
         agentId: props.agentId,
         requestId: request.id,
-        decision,
-        answers,
+        ...reply,
       }),
     onActions: (next) => {
       actions = next;
@@ -517,6 +546,7 @@ export function AgentChatView(props: {
           {(current) => (
             <ChatView
               {...callbacks}
+              files={files}
               hideToolbar
               empty={isKanbanAgentTaskId(props.task.id) ? PROJECT_CHAT_EMPTY : undefined}
               onNewChat={() => void connect(true)}
@@ -532,6 +562,7 @@ export function AgentChatView(props: {
               permissionsDisabled={props.task.skipPermissions}
               onPermissionMode={provider() === 'claude' ? selectPermissionMode : undefined}
               onShell={runShell}
+              onSideQuestion={provider() === 'claude' ? askSideQuestion : undefined}
               agentName={agentName()}
               state={current()}
               memoryScope={props.task}

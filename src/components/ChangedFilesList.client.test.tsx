@@ -706,14 +706,15 @@ describe('ChangedFilesList row context menu', () => {
     const container = await renderList({ live: true, onFileClick });
     rightClick(container, 'kept.ts');
     expect(menuLabels()).toEqual([
-      'Open diff',
+      // The same entries a terminal, chat or card link to the changed file offers.
+      'Open in changes',
       // With an editor set, a source file opens there, as from a terminal link.
       'Open in editor',
       'Show in folder',
       'Copy path',
       'Copy relative path',
     ]);
-    menuItem('Open diff')?.click();
+    menuItem('Open in changes')?.click();
     expect(onFileClick).toHaveBeenCalledWith(files[0]);
     expect(document.querySelector('[role="menuitem"]')).toBeNull();
   });
@@ -857,9 +858,68 @@ describe('ChangedFilesList row context menu', () => {
     expect(writeText).toHaveBeenCalledWith('C:\\wt\\src\\a.ts');
   });
 
+  it('offers the side panel and image viewer a terminal link offers', () => {
+    const openInSidePanel = vi.fn();
+    const openImage = vi.fn();
+    const items = (path: string) =>
+      changedFileMenuItems({
+        worktreePath: '/task',
+        path,
+        isDir: false,
+        onDisk: true,
+        openDiff: vi.fn(),
+        openDialog: vi.fn(),
+        openInSidePanel,
+        openImage,
+      });
+    items('docs/spec.md')
+      .find((item) => item.label === 'Open in side panel')
+      ?.run?.();
+    expect(openInSidePanel).toHaveBeenCalled();
+    // A diff can't show an image, so the viewer leads and the diff follows.
+    const image = items('shot.png');
+    expect(image.map((item) => item.label).slice(0, 3)).toEqual([
+      'Open in viewer',
+      'Open with default app',
+      'Open in changes',
+    ]);
+    expect(items('src/a.ts').find((item) => item.label === 'Open in changes')?.title).toBe(
+      "This file's diff in the changes dialog",
+    );
+    image.find((item) => item.label === 'Open in viewer')?.run?.();
+    expect(openImage).toHaveBeenCalledWith('/task/shot.png');
+  });
+
+  it("keeps a deleted file's diff and paths", () => {
+    const items = changedFileMenuItems({
+      worktreePath: '/task',
+      path: 'gone.ts',
+      isDir: false,
+      status: 'D',
+      onDisk: true,
+      openDiff: vi.fn(),
+      openDialog: vi.fn(),
+    });
+    const enabled = items.filter((item) => !item.disabled).map((item) => item.label);
+    expect(enabled).toEqual(['Open in changes', 'Copy path', 'Copy relative path']);
+  });
+
+  it('keeps the diff and relative path on a Windows worktree', () => {
+    const labels = changedFileMenuItems({
+      worktreePath: 'C:\\wt',
+      path: 'src/a.ts',
+      isDir: false,
+      onDisk: true,
+      openDiff: vi.fn(),
+      openDialog: vi.fn(),
+    }).map((item) => item.label);
+    expect(labels[0]).toBe('Open in changes');
+    expect(labels.filter((label) => label === 'Copy relative path')).toHaveLength(1);
+  });
+
   it('offers only the diff and relative path for files not on disk', async () => {
     const container = await renderList({ live: false, onFileClick: vi.fn() });
     rightClick(container, 'kept.ts');
-    expect(menuLabels()).toEqual(['Open diff', 'Copy relative path']);
+    expect(menuLabels()).toEqual(['Open in changes', 'Copy relative path']);
   });
 });

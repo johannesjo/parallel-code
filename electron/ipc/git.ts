@@ -65,6 +65,8 @@ const NO_INDEX_REFRESH = ['-c', 'diff.autoRefreshIndex=false'];
 /** Git's well-known empty tree SHA — used to diff the initial commit against nothing. */
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
+const BINARY_SNIFF_BYTES = 8000;
+
 /** Check if a file is binary by looking for null bytes in the first 8KB (same heuristic as git). */
 async function isBinaryFile(filePath: string): Promise<boolean> {
   let fd: fs.promises.FileHandle;
@@ -74,8 +76,8 @@ async function isBinaryFile(filePath: string): Promise<boolean> {
     return true; // unreadable files are safer treated as binary
   }
   try {
-    const buf = Buffer.alloc(8000);
-    const { bytesRead } = await fd.read(buf, 0, 8000, 0);
+    const buf = Buffer.alloc(BINARY_SNIFF_BYTES);
+    const { bytesRead } = await fd.read(buf, 0, BINARY_SNIFF_BYTES, 0);
     return buf.subarray(0, bytesRead).includes(0);
   } finally {
     await fd.close();
@@ -232,8 +234,12 @@ export async function countReadableTextLines(filePath: string): Promise<number> 
     // character with a 0x0a byte, so counting raw newlines skips the decode.
     const buf = await fs.promises.readFile(filePath);
     let lines = 0;
-    for (let i = buf.indexOf(NEWLINE); i !== -1; i = buf.indexOf(NEWLINE, i + 1)) lines++;
-    if (buf.length > 0 && buf[buf.length - 1] !== NEWLINE) lines++;
+    // Binary files count as zero, matching git numstat's `-` for tracked binaries
+    // and the "Binary files differ" body the diff view shows for them.
+    if (!buf.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+      for (let i = buf.indexOf(NEWLINE); i !== -1; i = buf.indexOf(NEWLINE, i + 1)) lines++;
+      if (buf.length > 0 && buf[buf.length - 1] !== NEWLINE) lines++;
+    }
     if (lineCountCache.size >= LINE_COUNT_CACHE_MAX) lineCountCache.clear();
     lineCountCache.set(filePath, {
       size: stat.size,

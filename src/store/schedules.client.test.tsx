@@ -97,7 +97,16 @@ function runTask(id: string, fields: Partial<Task> = {}): Task {
 function setup(schedules: ProjectSchedule[], tasks: Record<string, Task> = {}) {
   setStore(
     produce((s) => {
-      s.projects = [{ id: 'proj', name: 'Acme', path: '/repo', color: '#fff', schedules }];
+      s.projects = [
+        {
+          id: 'proj',
+          name: 'Acme',
+          path: '/repo',
+          color: '#fff',
+          schedules,
+          extraFolders: ['/api'],
+        },
+      ];
       s.tasks = tasks;
       s.availableAgents = [claude];
     }),
@@ -148,6 +157,7 @@ describe('runDueSchedules', () => {
         scheduleId: 'sched_00000001',
         activate: false,
         gitIsolation: 'worktree',
+        extraFolders: ['/api'],
       }),
     );
     expect(current()).toMatchObject({

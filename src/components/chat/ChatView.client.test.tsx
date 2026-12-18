@@ -3,6 +3,7 @@ import { batch } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChatView, type ChatProps } from './ChatView';
+import { appendComposerImages, composerMemoryFor } from './composer-memory';
 import type { AgentChatState, ChatItem } from '../../../electron/shared/agent-chat-types';
 import { mod } from '../../lib/platform';
 
@@ -55,10 +56,21 @@ async function type(text: string) {
     await act(() => input.dispatchEvent(new InputEvent('input', { data, bubbles: true })));
   }
 }
+/** The file suggestions open above the message box, named by path. */
+const fileOptions = () =>
+  Array.from(container.querySelectorAll('[aria-label="Files"] [role="option"]'), (option) =>
+    option.getAttribute('title'),
+  );
+const fileOption = (path: string) => {
+  const option = container.querySelector<HTMLElement>(
+    `[aria-label="Files"] [role="option"][title="${path}"]`,
+  );
+  if (!option) throw new Error(`Missing file option: ${path}`);
+  return option;
+};
 async function pickFile(path: string) {
   await type(' @');
-  await act(() => button(path).click());
-  await act(() => button('Done').click());
+  await act(() => fileOption(path).click());
 }
 async function drop(files: File[]) {
   const event = new Event('drop', { bubbles: true, cancelable: true });
@@ -149,11 +161,11 @@ it('empties the composer at once and shows the message as sending until the agen
   expect(composer().value).toBe('');
   const sending = () => container.querySelector('.chat-user-sending');
   expect(sending()?.textContent).toContain('Keep my draft');
-  // The agent starts its turn before it confirms the message: Stop takes Send's place.
+  // The agent starts its turn before it confirms the message: Stop appears, and
+  // Send keeps its place but has nothing to queue.
   await update({ state: { ...props.state, status: 'working' } });
-  expect(button('Stop response')).toBeDefined();
-  expect(() => button('Send message')).toThrow();
-  expect(() => button('Queue message')).toThrow();
+  expect(button('Stop response').style.visibility).toBe('visible');
+  expect((button('Queue message') as HTMLButtonElement).disabled).toBe(true);
   await act(() => accept());
   expect(sending()).not.toBeNull();
   await update({
@@ -287,9 +299,37 @@ it('lets the app hand the keyboard to a pending question', async () => {
     await update({ draft: '' });
     expect(actions()?.focusRequest()).toBe(true);
     expect(document.activeElement?.firstChild?.textContent).toBe('Narrow');
+    const shot = { name: 'shot.png', mediaType: 'image/png' as const, data: 'TUFSSw==' };
+    await act(() =>
+      appendComposerImages(composerMemoryFor(scope, props.agentName, 'thread'), [shot]),
+    );
+    expect(actions()?.focusRequest()).toBe(false);
   } finally {
     sidebar.remove();
   }
+});
+
+// The composer must not move under the cursor: the controls a draft unlocks keep their
+// place and only turn visible or enabled.
+it('reveals Interrupt and Send in place when the user types while the agent works', async () => {
+  await update({ draft: '', state: { ...props.state, status: 'working' } });
+  const interrupt = button('Interrupt and send now');
+  const queue = button('Queue message') as HTMLButtonElement;
+  expect(interrupt.style.visibility).toBe('hidden');
+  expect(queue.disabled).toBe(true);
+  await type('Next');
+  expect(button('Interrupt and send now')).toBe(interrupt);
+  expect(interrupt.style.visibility).toBe('visible');
+  expect(button('Queue message')).toBe(queue);
+  expect(queue.disabled).toBe(false);
+});
+
+it('keeps the Stop slot while idle, so a turn starting does not move the controls', async () => {
+  const stop = button('Stop response');
+  expect(stop.style.visibility).toBe('hidden');
+  await update({ state: { ...props.state, status: 'working' } });
+  expect(button('Stop response')).toBe(stop);
+  expect(stop.style.visibility).toBe('visible');
 });
 
 it('queues during execution, then sends once after the agent becomes ready', async () => {
@@ -304,35 +344,21 @@ it('queues during execution, then sends once after the agent becomes ready', asy
   expect(container.querySelector('.chat-queue')).toBeNull();
 });
 
-it('sends an image from the viewer as its own message, queued while the agent works', async () => {
-  const actions = () => vi.mocked(props.onActions).mock.calls[0]?.[0];
+it('adds a viewer image to the existing draft while the agent is working', async () => {
   const shot = { name: 'shot.png', mediaType: 'image/png' as const, data: 'TUFSSw==' };
-  await act(() => actions()?.sendImages([shot]));
-  // The draft is the user's next message; it stays put.
-  expect(send).toHaveBeenLastCalledWith('Please examine the attached images.', [shot]);
-  expect(props.draft).toBe('Keep my draft');
-
-  send.mockClear();
-  await update({ state: { ...props.state, status: 'working', startedAt: 2 } });
-  await act(() => actions()?.sendImages([shot]));
+  await update({ state: { ...props.state, status: 'working' } });
+  await act(() =>
+    appendComposerImages(composerMemoryFor(scope, props.agentName, 'thread'), [shot]),
+  );
   expect(send).not.toHaveBeenCalled();
-  expect(container.querySelector('.chat-queue')?.textContent).toContain(
-    'Please examine the attached images.',
-  );
-  await update({ state: { ...props.state, status: 'ready' } });
-  expect(send).toHaveBeenCalledWith('Please examine the attached images.', [shot]);
-});
-
-it('says when an image from the viewer could not be sent, without queueing a copy', async () => {
-  const actions = () => vi.mocked(props.onActions).mock.calls[0]?.[0];
-  const shot = { name: 'shot.png', mediaType: 'image/png' as const, data: 'TUFSSw==' };
-  send.mockRejectedValueOnce(new Error('Wait for Claude to finish.'));
-  await expect(act(() => actions()?.sendImages([shot]))).rejects.toThrow(
-    'Wait for Claude to finish.',
-  );
-  // The viewer keeps the image for a retry; a queued copy would send it twice.
   expect(container.querySelector('.chat-queue')).toBeNull();
-  expect(props.draft).toBe('Keep my draft');
+  expect(container.querySelector('.chat-image-chip')?.textContent).toContain(shot.name);
+  expect(composer().value).toBe('Keep my draft');
+
+  await update({ state: { ...props.state, status: 'ready' } });
+  expect(send).not.toHaveBeenCalled();
+  await act(() => button('Send message').click());
+  expect(send).toHaveBeenCalledWith('Keep my draft', [shot]);
 });
 
 it('queues follow-ups while the agent is still acknowledging the current message', async () => {
@@ -450,6 +476,28 @@ it('interrupts first and waits for confirmed idle before sending a follow-up', a
   expect(send).not.toHaveBeenCalled();
   await update({ state: { ...props.state, status: 'ready' } });
   expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('keeps only images attached after Interrupt and Send started in the draft', async () => {
+  let release = () => {};
+  await update({
+    state: { ...props.state, status: 'working' },
+    onStop: () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  });
+  const memory = composerMemoryFor(scope, props.agentName, 'thread');
+  const original = { name: 'original.png', mediaType: 'image/png' as const, data: 'TUFSSw==' };
+  const added = { ...original, name: 'added-while-stopping.png' };
+  await act(() => appendComposerImages(memory, [original]));
+  await act(() => button('Interrupt and send now').click());
+  await act(() => appendComposerImages(memory, [added]));
+  await act(() => release());
+  await update({ state: { ...props.state, status: 'ready' } });
+  expect(send).toHaveBeenCalledExactlyOnceWith('Keep my draft', [original]);
+  expect(memory.images()).toEqual([added]);
+  expect(container.querySelector('.chat-image-chip')?.textContent).toContain(added.name);
 });
 
 it.each([{ key: 'Escape' }, { key: 'c', ctrlKey: true }])(
@@ -831,15 +879,138 @@ it('allows file references to be removed and sends selected paths as visible con
   expect(container.querySelector('.chat-context-chips')?.textContent).not.toContain('src/app.ts');
 });
 
-it('keeps a typed @ when the file search closes without a choice', async () => {
+it('keeps a typed @ when the file suggestions close without a choice', async () => {
   await update({ onListFiles: async () => ['src/app.ts'] });
   await type('a@');
-  expect(container.querySelector('.chat-file-picker')).toBeNull();
+  expect(fileOptions()).toEqual([]);
   await type(' @');
-  await act(() => button('Done').click());
-  expect(container.querySelector('.chat-file-picker')).toBeNull();
+  expect(fileOptions()).toEqual(['src/app.ts']);
+  // Escape only closes the list: it must not also stop a working agent.
+  await update({ state: { ...props.state, status: 'working' } });
+  await act(() => press('Escape'));
+  expect(fileOptions()).toEqual([]);
+  expect(props.onStop).not.toHaveBeenCalled();
   expect(props.draft).toBe('Keep my drafta@ @');
-  expect(composer().selectionStart).toBe('Keep my drafta@ @'.length);
+  // Typing on stays plain text; only a new @ asks again.
+  await type('x');
+  expect(fileOptions()).toEqual([]);
+});
+
+it('narrows the file suggestions to what follows the @ and picks one with the keyboard', async () => {
+  await update({
+    onListFiles: async () => ['README.md', 'src/forecast.ts', 'src/components/FiveDay.tsx'],
+  });
+  await type(' @');
+  expect(fileOptions()).toEqual(['README.md', 'src/forecast.ts', 'src/components/FiveDay.tsx']);
+  await type('f');
+  // A file whose name starts with the text comes before one that only contains it.
+  expect(fileOptions()).toEqual(['src/forecast.ts', 'src/components/FiveDay.tsx']);
+  await type('ive');
+  expect(fileOptions()).toEqual(['src/components/FiveDay.tsx']);
+  await act(() => press('Enter'));
+  expect(send).not.toHaveBeenCalled();
+  expect(props.draft).toBe('Keep my draft ');
+  expect(container.querySelector('.chat-context-chips')?.textContent).toContain(
+    'src/components/FiveDay.tsx',
+  );
+  expect(fileOptions()).toEqual([]);
+  // An attached file is not offered again; arrows move the highlight, Tab picks.
+  await type('@');
+  expect(fileOptions()).toEqual(['README.md', 'src/forecast.ts']);
+  await act(() => press('ArrowDown'));
+  await act(() => press('Tab'));
+  expect(props.draft).toBe('Keep my draft ');
+  expect(container.querySelector('.chat-context-chips')?.textContent).toContain('src/forecast.ts');
+});
+
+it('finds files by scattered letters and marks the letters that matched', async () => {
+  await update({
+    onListFiles: async () => [
+      'README.md',
+      'src/components/chat/command-complete.tsx',
+      'src/components/chat/Composer.tsx',
+    ],
+  });
+  const marked = (path: string, part: string) =>
+    Array.from(fileOption(path).querySelectorAll(`${part} mark`), (mark) => mark.textContent);
+  await type(' @rdmemd');
+  expect(fileOptions()).toEqual(['README.md']);
+  // A file at the top of the worktree has no folder to show.
+  expect(fileOption('README.md').querySelector('small')?.textContent).toBe('');
+  expect(marked('README.md', 'span')).toEqual(['R', 'DME', 'md']);
+  await act(() => press('Escape'));
+  await type(' @cmdcompl');
+  expect(fileOptions()).toEqual(['src/components/chat/command-complete.tsx']);
+  expect(marked('src/components/chat/command-complete.tsx', 'span')).toEqual([
+    'c',
+    'm',
+    'd',
+    'compl',
+  ]);
+  await type(' @chat/comp');
+  // A stretch of the path outranks letters picked out of it.
+  expect(fileOptions()).toEqual([
+    'src/components/chat/Composer.tsx',
+    'src/components/chat/command-complete.tsx',
+  ]);
+  expect(marked('src/components/chat/Composer.tsx', 'small')).toEqual(['chat']);
+  expect(marked('src/components/chat/Composer.tsx', 'span')).toEqual(['Comp']);
+  await act(() => press('Enter'));
+  expect(container.querySelector('.chat-context-chips')?.textContent).toContain(
+    'src/components/chat/Composer.tsx',
+  );
+});
+
+it('lists the files once per @, not on every letter typed after it', async () => {
+  const listFiles = vi.fn(async () => ['src/forecast.ts']);
+  await update({ onListFiles: listFiles });
+  await type(' @fore');
+  expect(fileOptions()).toEqual(['src/forecast.ts']);
+  expect(listFiles).toHaveBeenCalledTimes(1);
+  await type(' @');
+  expect(listFiles).toHaveBeenCalledTimes(2);
+});
+
+it('picks no file hidden behind a failed listing, and Escape closes the error', async () => {
+  const listFiles = vi
+    .fn<() => Promise<string[]>>()
+    .mockResolvedValueOnce(['src/app.ts'])
+    .mockRejectedValueOnce(new Error('git failed'));
+  await update({ onListFiles: listFiles });
+  await type(' @');
+  expect(fileOptions()).toEqual(['src/app.ts']);
+  await type(' @');
+  const status = () => container.querySelector('.chat-mention-status')?.textContent;
+  expect(status()).toContain('git failed');
+  expect(fileOptions()).toEqual([]);
+  await act(() => press('Tab'));
+  expect(container.querySelector('.chat-context-chips')?.textContent ?? '').not.toContain(
+    'src/app.ts',
+  );
+  await act(() => press('Escape'));
+  expect(status()).toBeUndefined();
+});
+
+it('leaves Shift+arrow text selection alone while file suggestions show', async () => {
+  await update({ onListFiles: async () => ['README.md', 'src/app.ts'] });
+  await type(' @');
+  let unhandled = false;
+  await act(() => (unhandled = press('ArrowDown', { shiftKey: true })));
+  expect(unhandled).toBe(true);
+  expect(fileOption('README.md').getAttribute('aria-selected')).toBe('true');
+});
+
+it('closes the file suggestions once the word after the @ ends', async () => {
+  await update({ onListFiles: async () => ['src/app.ts'] });
+  await type(' @app');
+  expect(fileOptions()).toEqual(['src/app.ts']);
+  // A path fragment is not prose; underlining it while the user types it is noise.
+  expect(composer().getAttribute('spellcheck')).toBe('false');
+  await type(' is broken');
+  expect(fileOptions()).toEqual([]);
+  expect(composer().getAttribute('spellcheck')).toBe('true');
+  await act(() => enter());
+  expect(send).toHaveBeenCalledWith('Keep my draft @app is broken', []);
 });
 
 const commands = [
@@ -921,6 +1092,20 @@ it('completes Codex skills with dollar syntax from either trigger', async () => 
   await type('$review');
   await act(() => enter());
   expect(send).toHaveBeenCalledTimes(2);
+
+  await update({
+    draft: '',
+    state: {
+      ...props.state,
+      commands: [
+        { name: 'code-review', description: 'Review code', argumentHint: '', prefix: '$' },
+      ],
+    },
+  });
+  await type('$rev');
+  expect(suggestions()).toEqual([{ text: '$code-reviewReview code', selected: true }]);
+  await act(() => press('Tab'));
+  expect(props.draft).toBe('$code-review ');
 });
 
 it('sends a fully typed command and leaves a dismissed or unmatched slash alone', async () => {
@@ -958,14 +1143,71 @@ it('sends a fully typed command and leaves a dismissed or unmatched slash alone'
   expect(suggestions()).toEqual([]);
 });
 
+it('completes a command from a word inside its name, marking the typed letters', async () => {
+  await update({
+    draft: '',
+    state: {
+      ...props.state,
+      commands: [
+        { name: 'code-review', description: 'Review code', argumentHint: '' },
+        { name: 'plugin:review-pr', description: 'Review a PR', argumentHint: '' },
+        { name: 'preview', description: 'Preview the app', argumentHint: '' },
+        { name: 'reviewers', description: 'List reviewers', argumentHint: '' },
+        { name: 'review', description: 'Review the diff', argumentHint: '' },
+      ],
+    },
+  });
+  await type('/review');
+  // Exact name, then name prefix, then a later word, each in the agent's order; never
+  // the middle of a word such as preview.
+  expect(suggestions().map((option) => option.text)).toEqual([
+    '/reviewReview the diff',
+    '/reviewersList reviewers',
+    '/code-reviewReview code',
+    '/plugin:review-prReview a PR',
+  ]);
+  const marked = Array.from(container.querySelectorAll('[role="option"] mark'), (mark) => [
+    mark.textContent,
+    mark.parentElement?.textContent,
+  ]);
+  expect(marked).toEqual([
+    ['review', '/review'],
+    ['review', '/reviewers'],
+    ['review', '/code-review'],
+    ['review', '/plugin:review-pr'],
+  ]);
+  await act(() => press('ArrowDown'));
+  await act(() => press('ArrowDown'));
+  await act(() => press('Tab'));
+  expect(props.draft).toBe('/code-review ');
+});
+
+it('sends a path typed after a slash rather than completing a command inside it', async () => {
+  await update({
+    draft: '',
+    state: {
+      ...props.state,
+      commands: [
+        // Each holds the letters of "src", in order or in a row, but not at a word start.
+        { name: 'resources', description: '', argumentHint: '' },
+        { name: 'docsrc', description: '', argumentHint: '' },
+      ],
+    },
+  });
+  await type('/src');
+  expect(suggestions()).toEqual([]);
+  await type('/app.ts');
+  await act(() => enter());
+  expect(send).toHaveBeenLastCalledWith('/src/app.ts', []);
+});
+
 it('puts the caret where the @ was when a file is picked mid-draft', async () => {
   await update({ onListFiles: async () => ['src/app.ts'] });
   const input = composer();
   input.value = 'Keep @my draft';
   input.setSelectionRange(6, 6);
   await act(() => input.dispatchEvent(new InputEvent('input', { data: '@', bubbles: true })));
-  await act(() => button('src/app.ts').click());
-  await act(() => button('Done').click());
+  await act(() => fileOption('src/app.ts').click());
   expect(props.draft).toBe('Keep my draft');
   expect(composer().selectionStart).toBe(5);
 });
@@ -1007,6 +1249,7 @@ it('finds tool output inside collapsed activity and opens the matching entry', a
           text: 'needle in command output',
           activity: { type: 'command', label: 'npm test', status: 'completed' },
         },
+        { id: 'thought', kind: 'thinking', text: 'Which needle failed?' },
       ],
     },
   });
@@ -1025,6 +1268,11 @@ it('finds tool output inside collapsed activity and opens the matching entry', a
     true,
   );
   expect(scrollIntoView).toHaveBeenCalled();
+  // Folded thinking is found and opened the same way.
+  const thought = container.querySelectorAll<HTMLButtonElement>('.chat-search-results button')[1];
+  expect(thought?.textContent).toContain('Thinking');
+  await act(() => thought?.click());
+  expect(container.querySelector<HTMLDetailsElement>('.chat-thinking')?.open).toBe(true);
 });
 
 it('opens search from Ctrl+F without a toolbar and hands focus back on Escape', async () => {
@@ -1192,7 +1440,9 @@ it('sends comments made on parts of an attached screenshot', async () => {
     // The image loads a microtask later; only then does a click place a comment.
     await act(() => new Promise((resolve) => setTimeout(resolve)));
   };
-  const fields = () => [...document.querySelectorAll<HTMLInputElement>('.markup-notes input')];
+  const fields = () => [
+    ...document.querySelectorAll<HTMLTextAreaElement>('.markup-notes textarea'),
+  ];
   const comment = async (text: string) => {
     await act(() => {
       for (const type of ['pointerdown', 'pointerup'])
@@ -1210,7 +1460,7 @@ it('sends comments made on parts of an attached screenshot', async () => {
   const clickDone = () =>
     act(() =>
       Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
-        .find((element) => element.textContent === 'Done')
+        .find((element) => element.textContent === 'Apply to attachment')
         ?.click(),
     );
   await drop([screenshot()]);
@@ -1387,7 +1637,7 @@ it('links the task a tool run started beside that run', async () => {
   expect(open).toHaveBeenCalledOnce();
 });
 
-it('shows a quiet chat only the tasks a tool run started, and its calls behind ⋯', async () => {
+it('shows a quiet chat only the tasks a tool run started, and its calls behind a count', async () => {
   const call = (id: string, status: 'completed' | 'failed') => ({
     id,
     kind: 'tool' as const,
@@ -1404,8 +1654,8 @@ it('shows a quiet chat only the tasks a tool run started, and its calls behind �
   expect(container.querySelector('.chat-activity-summary')).toBeNull();
   expect(button('↳ Fix login· Working').closest('details')).toBeNull();
   const more = container.querySelector<HTMLElement>('.chat-activity-more');
-  expect(more?.getAttribute('aria-label')).toBe('Show 1 operation');
-  // Agents retry failed calls routinely: a failure is named beside the ⋯, not opened.
+  expect(more?.textContent).toBe('1 tool call');
+  // Agents retry failed calls routinely: a failure is named beside the count, not opened.
   await update({ state: { ...props.state, items: [call('c', 'failed')] } });
   expect(container.querySelector('.chat-activity-summary')).toBeNull();
   const outcome = container.querySelector('.chat-activity-quiet > .chat-activity-outcome');
@@ -1456,7 +1706,9 @@ it("keeps the user's own message in a quiet chat, even when it starts like the a
   expect(container.querySelector('.chat-user-message')?.textContent).toBe(typed.text);
 });
 
-it('says a quiet run is still working, without naming its calls', async () => {
+// The status line above the composer says the run works, so the quiet transcript
+// does not repeat it.
+it('says once, above the composer, that a quiet run is still working', async () => {
   const running = {
     id: 'c',
     kind: 'tool' as const,
@@ -1468,9 +1720,90 @@ it('says a quiet run is still working, without naming its calls', async () => {
     },
   };
   await update({ quiet: true, state: { ...props.state, status: 'working', items: [running] } });
-  const working = container.querySelector('.chat-activity-working');
-  expect(working?.textContent).toBe('Working…');
-  expect(working?.getAttribute('title')).toBe('mcp__parallel-code__list_created_tasks');
+  expect(container.querySelector('.chat-activity-quiet')?.textContent).not.toContain('Working');
+  expect(container.querySelector('.chat-activity-quiet .inline-spinner')).toBeNull();
+  expect(container.querySelector('.chat-progress [role="status"]')?.textContent).toBe(
+    'Working… · mcp__parallel-code__list_created_tasks',
+  );
+});
+
+it('says a run waits for the user, not that it works, while a request is open', async () => {
+  const running = {
+    id: 'c',
+    kind: 'tool' as const,
+    text: '',
+    activity: { type: 'tool' as const, label: 'Edit src/dates.ts', status: 'running' as const },
+  };
+  const requests = [{ id: 'r', kind: 'approval' as const, text: 'Edit src/dates.ts', since: 1 }];
+  await update({
+    quiet: true,
+    state: { ...props.state, status: 'working', items: [running], requests },
+  });
+  expect(container.querySelector('.chat-progress [role="status"]')?.textContent).toBe(
+    'Waiting for your input',
+  );
+  expect(container.querySelector('.inline-spinner')).toBeNull();
+  await update({ quiet: false });
+  expect(container.querySelector('.chat-current-operation')?.textContent).toBe(
+    'Waiting for you · Edit src/dates.ts',
+  );
+});
+
+it('says only the run holding the asked-about call waits for the user', async () => {
+  const call = (id: string, label: string) => ({
+    id,
+    kind: 'tool' as const,
+    text: '',
+    activity: { type: 'tool' as const, label, status: 'running' as const },
+  });
+  const items = [
+    call('agent', 'Agent: Find the auth flow'),
+    { id: 'say', kind: 'assistant' as const, text: 'Meanwhile, fixing the date.' },
+    call('edit', 'Edit src/dates.ts'),
+  ];
+  const ask = (callId?: string) => [
+    { id: 'r', kind: 'approval' as const, text: 'Edit src/dates.ts', since: 1, callId },
+  ];
+  const operations = () =>
+    [...container.querySelectorAll('.chat-current-operation')].map((node) => node.textContent);
+  await update({ state: { ...props.state, status: 'working', items, requests: ask('edit') } });
+  expect(operations()).toEqual([
+    'Running · Agent: Find the auth flow',
+    'Waiting for you · Edit src/dates.ts',
+  ]);
+  // An ask the transcript shows no call for could hold up any of them.
+  await update({ state: { ...props.state, status: 'working', items, requests: ask('hidden') } });
+  expect(operations()).toEqual([
+    'Waiting for you · Agent: Find the auth flow',
+    'Waiting for you · Edit src/dates.ts',
+  ]);
+});
+
+it('names the step a running sub-agent is on, until its call ends', async () => {
+  const agent = {
+    id: 'task',
+    kind: 'tool' as const,
+    text: '',
+    activity: {
+      type: 'tool' as const,
+      label: 'Agent: Find the auth flow',
+      status: 'running' as const,
+      progress: 'Read: src/auth.ts',
+    },
+  };
+  const step = 'Agent: Find the auth flow › Read: src/auth.ts';
+  await update({ quiet: true, state: { ...props.state, status: 'working', items: [agent] } });
+  expect(container.querySelector('.chat-progress [role="status"]')?.textContent).toBe(
+    `Working… · ${step}`,
+  );
+  await update({ quiet: false });
+  expect(container.querySelector('.chat-current-operation')?.textContent).toBe(`Running · ${step}`);
+  expect(container.querySelector('.chat-tool-label')?.textContent).toBe(step);
+  const done = { ...agent, activity: { ...agent.activity, status: 'completed' as const } };
+  await update({ state: { ...props.state, status: 'ready', items: [done] } });
+  expect(container.querySelector('.chat-tool-label')?.textContent).toBe(
+    'Agent: Find the auth flow',
+  );
 });
 
 it('offers to show tool calls from the More menu when the host lets the reader choose', async () => {
@@ -1494,7 +1827,7 @@ it('offers to show tool calls from the More menu when the host lets the reader c
   expect(onQuiet).toHaveBeenLastCalledWith(true);
 });
 
-it('keeps what a quiet run changed, and its tour, outside the ⋯', async () => {
+it('keeps what a quiet run changed, and its tour, outside its call count', async () => {
   const onReview = vi.fn();
   const onOpenTour = vi.fn();
   const edit = {
@@ -1583,7 +1916,82 @@ it('keeps a quiet chat answer visible when the agent checks something before its
   expect(container.querySelectorAll('.chat-transcript > .chat-answer')).toHaveLength(2);
 });
 
-it("keeps a quiet run's ⋯ open while the agent goes on talking", async () => {
+it("folds the agent's thinking away, inside the run of calls it led to", async () => {
+  const call = (id: string): ChatItem => ({
+    id,
+    kind: 'tool',
+    text: '',
+    activity: { type: 'tool', label: 'Read', status: 'completed' },
+  });
+  const think = (id: string, text: string): ChatItem => ({ id, kind: 'thinking', text });
+  const thoughts = () =>
+    Array.from(container.querySelectorAll<HTMLDetailsElement>('.chat-thinking'));
+  await update({
+    state: {
+      ...props.state,
+      items: [
+        { id: 'u', kind: 'user', text: 'Why are dates off?' },
+        think('t1', '**Checking the offset**\n\nIt is applied twice.'),
+        call('c1'),
+        think('t2', 'The test confirms it.'),
+        call('c2'),
+        { id: 'a', kind: 'assistant', text: 'The offset is applied twice.' },
+      ],
+    },
+  });
+  // Thinking between calls does not split them into groups of one.
+  expect(container.querySelectorAll('.chat-activity-group')).toHaveLength(1);
+  expect(container.querySelector('.chat-activity-label')?.textContent).toBe('2 operations');
+  for (const quiet of [false, true]) {
+    await update({ quiet });
+    await act(() => container.querySelector<HTMLElement>('.chat-activity-group summary')?.click());
+    expect(
+      thoughts().map((thought) => [thought.open, thought.querySelector('summary')?.textContent]),
+    ).toEqual([
+      [false, 'ThinkingChecking the offset'],
+      [false, 'ThinkingThe test confirms it.'],
+    ]);
+  }
+  await act(() => thoughts()[0].querySelector('summary')?.click());
+  expect(thoughts()[0].open).toBe(true);
+  expect(thoughts()[0].textContent).toContain('It is applied twice.');
+  // Thinking with no call after it folds the same way, without a call count.
+  await update({
+    quiet: false,
+    state: {
+      ...props.state,
+      items: [
+        { id: 'u', kind: 'user', text: 'Why are dates off?' },
+        think('t', 'Simple enough.'),
+        { id: 'a', kind: 'assistant', text: 'The offset is applied twice.' },
+      ],
+    },
+  });
+  expect(container.querySelector('.chat-activity-group')).toBeNull();
+  expect(thoughts().map((thought) => thought.open)).toEqual([false]);
+});
+
+it('shows when the user wrote and, quietly, how long the agent worked', async () => {
+  const sent = Date.UTC(2026, 11, 11, 9, 5);
+  const items: ChatItem[] = [
+    { id: 'u', kind: 'user', text: 'Fix the login bug', at: sent },
+    { id: 'a', kind: 'assistant', text: 'Fixed it.', at: sent + 60_000, tookMs: 125_000 },
+  ];
+  await update({ state: { ...props.state, items } });
+  const time = container.querySelector('.chat-user-turn .chat-speaker time');
+  expect(time?.getAttribute('datetime')).toBe('2026-12-11T09:05:00.000Z');
+  expect(container.querySelector('.chat-answer .chat-took')?.textContent).toBe('Worked for 2m 05s');
+  // History that does not say when shows neither.
+  const untimed: ChatItem[] = [
+    { id: 'u', kind: 'user', text: 'Fix the login bug' },
+    { id: 'a', kind: 'assistant', text: 'Fixed it.' },
+  ];
+  await update({ state: { ...props.state, items: untimed } });
+  expect(container.querySelector('.chat-speaker time')).toBeNull();
+  expect(container.querySelector('.chat-took')).toBeNull();
+});
+
+it("keeps a quiet run's calls open while the agent goes on talking", async () => {
   const items: ChatItem[] = [
     { id: 'n1', kind: 'assistant', text: 'Let me check.' },
     {
@@ -1613,7 +2021,7 @@ it("keeps a quiet run's ⋯ open while the agent goes on talking", async () => {
   );
 });
 
-it('folds the narration between tool calls of a quiet chat behind the ⋯', async () => {
+it('folds the narration between tool calls of a quiet chat behind its call count', async () => {
   const call = (id: string) => ({
     id,
     kind: 'tool' as const,
@@ -1634,7 +2042,7 @@ it('folds the narration between tool calls of a quiet chat behind the ⋯', asyn
   const groups = container.querySelectorAll('.chat-activity-quiet');
   expect(groups).toHaveLength(1);
   const more = groups[0].querySelector<HTMLElement>('.chat-activity-more');
-  expect(more?.getAttribute('aria-label')).toBe('Show 2 operations');
+  expect(more?.textContent).toBe('2 tool calls');
   await act(() => more?.click());
   expect(groups[0].querySelector('.chat-activity-narration')?.textContent?.trim()).toBe(
     'Let me look at the store.',
@@ -1915,10 +2323,13 @@ it('runs a ! draft as a shell command and keeps attachments for the next message
 
 it('shows the ! as a prompt beside the command, and Backspace before it leaves shell mode', async () => {
   await update({ draft: '', onShell: vi.fn(async () => {}) });
+  expect(composer().getAttribute('spellcheck')).toBe('true');
   await type('!');
   const prompt = () => container.querySelector('.chat-shell-prompt');
   expect(prompt()?.textContent).toBe('!');
   expect(composer().value).toBe('');
+  // Commands are not prose; red underlines on flags and paths are noise.
+  expect(composer().getAttribute('spellcheck')).toBe('false');
   await type('ls');
   expect(composer().value).toBe('ls');
   expect(props.draft).toBe('!ls');
@@ -1928,6 +2339,7 @@ it('shows the ! as a prompt beside the command, and Backspace before it leaves s
   expect(props.draft).toBe('ls');
   expect(prompt()).toBeNull();
   expect(composer().value).toBe('ls');
+  expect(composer().getAttribute('spellcheck')).toBe('true');
 });
 
 it('keeps the caret on the command when a ! is typed before it', async () => {
@@ -2063,4 +2475,110 @@ it('brings a command the user starts into view', async () => {
     },
   });
   expect(log.scrollTop).toBe(900);
+});
+
+const sidePanel = () => container.querySelector<HTMLElement>('aside[aria-label="Side question"]');
+
+it('answers a /btw question in a side panel without touching the conversation', async () => {
+  const ask = vi.fn(async () => 'It is **42**.');
+  await update({
+    draft: '/btw what is x?',
+    onSideQuestion: ask,
+    state: { ...props.state, status: 'working' },
+  });
+  expect(button('Ask side question')).toBeTruthy();
+  await act(() => enter());
+  expect(ask).toHaveBeenCalledWith('what is x?', []);
+  expect(send).not.toHaveBeenCalled();
+  expect(container.querySelector('[aria-label="Queued messages"]')).toBeNull();
+  expect(composer().value).toBe('');
+  expect(sidePanel()?.textContent).toContain('what is x?');
+  expect(sidePanel()?.querySelector('strong')?.textContent).toBe('42');
+});
+
+it('sends earlier answers with a follow-up, and closing the panel forgets them', async () => {
+  const ask = vi.fn(async (question: string) => `answer to ${question}`);
+  await update({ draft: '/btw first', onSideQuestion: ask });
+  await act(() => enter());
+  const followUp = sidePanel()?.querySelector('textarea');
+  if (!followUp) throw new Error('Missing follow-up field');
+  followUp.value = 'second';
+  await act(() =>
+    followUp.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+  );
+  expect(ask).toHaveBeenLastCalledWith('second', [
+    { question: 'first', response: 'answer to first' },
+  ]);
+  expect(sidePanel()?.textContent).toContain('answer to second');
+  await act(() => button('Close side question').click());
+  expect(sidePanel()).toBeNull();
+  await update({ draft: '/btw third' });
+  await act(() => enter());
+  expect(ask).toHaveBeenLastCalledWith('third', []);
+});
+
+it('shows a side question that failed in the panel', async () => {
+  await update({
+    draft: '/btw why?',
+    onSideQuestion: vi.fn(async () => {
+      throw new Error('Claude had no answer. Try again.');
+    }),
+  });
+  await act(() => enter());
+  expect(sidePanel()?.querySelector('[role="alert"]')?.textContent).toContain('no answer');
+});
+
+it('sends /btw to the agent when the chat cannot answer side questions', async () => {
+  await update({ draft: '/btw what is x?' });
+  await act(() => enter());
+  expect(send).toHaveBeenCalledWith('/btw what is x?', []);
+  expect(sidePanel()).toBeNull();
+});
+
+it('closes the side panel on Esc without stopping the agent', async () => {
+  const stop = vi.fn(async () => {});
+  await update({
+    draft: '/btw what is x?',
+    onSideQuestion: vi.fn(async () => 'x'),
+    onStop: stop,
+    state: { ...props.state, status: 'working' },
+  });
+  await act(() => enter());
+  const focused = document.activeElement;
+  expect(focused?.closest('aside[aria-label="Side question"]')).not.toBeNull();
+  await act(() =>
+    focused?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    ),
+  );
+  expect(sidePanel()).toBeNull();
+  expect(stop).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(composer());
+});
+
+it('opens a sent image and an image in an answer at full size, and Escape closes it', async () => {
+  const data = 'iVBORw0KGgo=';
+  const items: ChatItem[] = [
+    {
+      id: 'u',
+      kind: 'user',
+      text: 'Look',
+      images: [{ name: 'shot.png', mediaType: 'image/png', data }],
+    },
+    { id: 'a', kind: 'assistant', text: `![chart](data:image/png;base64,${data})` },
+  ];
+  await update({ state: { ...props.state, items } });
+
+  for (const label of ['Enlarge shot.png', 'Enlarge chart']) {
+    const opener = button(label);
+    await act(() => opener.click());
+    const lightbox = document.getElementById('lightbox');
+    expect(lightbox?.getAttribute('aria-label')).toBe(label.replace('Enlarge ', ''));
+    expect(lightbox?.querySelector('img')?.getAttribute('src')).toBe(
+      `data:image/png;base64,${data}`,
+    );
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    expect(document.getElementById('lightbox')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  }
 });

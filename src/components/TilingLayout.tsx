@@ -44,6 +44,7 @@ import { NewTaskPanel } from './NewTaskPanel';
 import { NewTaskPlaceholder } from './NewTaskPlaceholder';
 import { markDirty } from '../lib/terminalFitManager';
 import { theme } from '../lib/theme';
+import { errMessage } from '../lib/log';
 import { mod } from '../lib/platform';
 import { createCtrlShiftWheelResizeHandler } from '../lib/wheelZoom';
 import { prefersMotion } from '../lib/reducedMotion';
@@ -420,11 +421,11 @@ export function TilingLayout() {
                           'max-width': '300px',
                         }}
                       >
-                        {String(err)}
+                        {errMessage(err)}
                       </div>
                       <div style={{ display: 'flex', gap: '8px' }}>
                         <button
-                          class="btn-with-icon"
+                          class="btn-secondary btn-with-icon"
                           onClick={reset}
                           style={{
                             background: theme.bgElevated,
@@ -439,6 +440,7 @@ export function TilingLayout() {
                           Retry
                         </button>
                         <button
+                          class="btn-secondary"
                           onClick={() => {
                             const task = store.tasks[panelId];
                             if (task) {
@@ -693,6 +695,7 @@ export function TilingLayout() {
                         </div>
                       </div>
                       <button
+                        class="btn-secondary"
                         type="button"
                         onClick={() => pickAndAddProject()}
                         style={emptyStateButtonStyle()}
@@ -715,6 +718,7 @@ export function TilingLayout() {
                       No tasks yet
                     </div>
                     <button
+                      class="btn-secondary"
                       type="button"
                       onClick={() => withViewTransition(() => toggleNewTaskPanel(true))}
                       style={{ ...emptyStateButtonStyle(), margin: '10px auto' }}

@@ -68,6 +68,44 @@ describe('buildTaskAgentArgs with pane flags', () => {
   });
 });
 
+describe('buildTaskAgentArgs with extra folders', () => {
+  const SESSION = 'fb4f2bc6-62d9-4b29-a795-240caf2fc459';
+  const task = { extraFolders: ['/home/me/web', '/home/me/api'] };
+
+  it('gives Claude every folder on a fresh launch and on resume', () => {
+    expect(buildTaskAgentArgs(claudeAgent, task, false, undefined, SESSION)).toEqual([
+      '--session-id',
+      SESSION,
+      '--add-dir',
+      '/home/me/web',
+      '--add-dir',
+      '/home/me/api',
+    ]);
+    expect(buildTaskAgentArgs(claudeAgent, task, true, undefined, SESSION)).toEqual([
+      '--resume',
+      SESSION,
+      '--add-dir',
+      '/home/me/web',
+      '--add-dir',
+      '/home/me/api',
+    ]);
+  });
+
+  it('gives Codex every folder', () => {
+    expect(buildTaskAgentArgs(codexAgent, task, false)).toEqual([
+      '--add-dir',
+      '/home/me/web',
+      '--add-dir',
+      '/home/me/api',
+    ]);
+  });
+
+  it('adds nothing for an agent without a known flag', () => {
+    const opencode = { ...claudeAgent, id: 'opencode', command: 'opencode' };
+    expect(buildTaskAgentArgs(opencode, task, false)).toEqual([]);
+  });
+});
+
 describe('buildTaskAgentArgs with a session id', () => {
   const SESSION = 'fb4f2bc6-62d9-4b29-a795-240caf2fc459';
   const claudeWithContinue = { ...claudeAgent, resume_args: ['--continue'] };

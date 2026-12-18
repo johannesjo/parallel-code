@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fileLabel, linkItems, resolveLinkedFile } from './linked-files';
+import { fileLabel, linkItems, resolveLinkedFile, urlLabel } from './linked-files';
 
 const ROOT = '/work/task';
 const texts = (reply: string) => linkItems(reply, ROOT).map((item) => item.text);
@@ -123,5 +123,27 @@ describe('fileLabel', () => {
 
   it('keeps the short name when the same file is listed at two lines', () => {
     expect(fileLabel('a/plan.md:3', ['a/plan.md:3', 'a/plan.md:9'])).toBe('plan.md:3');
+  });
+});
+
+describe('urlLabel', () => {
+  it('shows the host and the last two parts of the path, without the query', () => {
+    const url = 'https://github.com/org/repo/pull/123?tab=checks#top';
+    expect(urlLabel(url, [url])).toBe('github.com/…/pull/123');
+    expect(urlLabel('https://www.example.com/spec', [])).toBe('example.com/spec');
+  });
+
+  it('shows the host alone for a site root, with its port', () => {
+    expect(urlLabel('http://localhost:5173/', [])).toBe('localhost:5173');
+  });
+
+  it('decodes the path', () => {
+    expect(urlLabel('https://example.com/docs/caf%C3%A9', [])).toBe('example.com/docs/café');
+  });
+
+  it('shows the whole URL when another listed link would read the same', () => {
+    const listed = ['https://example.com/search?q=a', 'https://example.com/search?q=b'];
+    expect(urlLabel(listed[0], listed)).toBe(listed[0]);
+    expect(urlLabel(listed[0], [listed[0], listed[0]])).toBe('example.com/search');
   });
 });

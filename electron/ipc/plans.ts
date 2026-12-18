@@ -252,9 +252,40 @@ function isPlanInDirs(
 /** Start watching a single directory. Returns the watcher or null on failure. */
 function watchDir(worktreePath: string, dir: string, onChange: () => void): fs.FSWatcher | null {
   try {
-    const watcher = fs.watch(dir, (_event, fileName) => {
-      if (fileName === null || isPlanFile(worktreePath, dir, fileName.toString())) onChange();
-    });
+    // macOS may deliver events for writes that predate the watch. Only a
+    // change from the files seen on attachment is a live edit.
+    const versions = new Map<string, bigint>();
+    const version = (name: string) => {
+      try {
+        const stat = fs.lstatSync(path.join(dir, name), { bigint: true });
+        return stat.isFile() ? stat.ctimeNs : undefined;
+      } catch {
+        // A deleted or inaccessible file is no longer a plan candidate.
+        return undefined;
+      }
+    };
+    for (const name of planFileNames(worktreePath, dir)) {
+      const current = version(name);
+      if (current !== undefined) versions.set(name, current);
+    }
+    const checkChanges = (fileName: string | null) => {
+      const names =
+        fileName === null
+          ? new Set([...versions.keys(), ...planFileNames(worktreePath, dir)])
+          : [fileName];
+      for (const name of names) {
+        if (!isPlanFile(worktreePath, dir, name)) continue;
+        const current = version(name);
+        if (versions.get(name) === current) continue;
+        if (current === undefined) versions.delete(name);
+        else versions.set(name, current);
+        onChange();
+      }
+    };
+    const watcher = fs.watch(dir, (_event, name) => checkChanges(name));
+    // Reconcile writes made while the native watch was being attached.
+    const initialCheck = setImmediate(() => checkChanges(null));
+    watcher.once('close', () => clearImmediate(initialCheck));
     watcher.on('error', (err) => {
       console.warn(`Plan watcher error for ${dir}:`, err);
     });

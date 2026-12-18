@@ -92,8 +92,30 @@ export function subtaskWaitLabel(task: Task): string {
   return `Waiting on ${count} subtask${count === 1 ? '' : 's'}`;
 }
 
-/** Where a task sits on the board: the first of these checks that claims it. */
+// Not reactive: written while lanes are read, like the working holds.
+const lastLanes = new Map<string, BoardLaneId>();
+
+/**
+ * Where a task sits on the board. A closing task stays where it was until it
+ * leaves: closing stops its agents and checks, which would otherwise move its
+ * card to another lane just before it fades out.
+ */
 export function boardLaneOf(task: Task): BoardLaneId {
+  if (task.closingStatus === 'closing' || task.closingStatus === 'removing') {
+    const last = lastLanes.get(task.id);
+    if (last) return last;
+  }
+  const lane = liveLaneOf(task);
+  lastLanes.set(task.id, lane);
+  return lane;
+}
+
+function forgetRemovedLanes(): void {
+  for (const id of lastLanes.keys()) if (!store.tasks[id]) lastLanes.delete(id);
+}
+
+/** Where a task's state puts it: the first of these checks that claims it. */
+function liveLaneOf(task: Task): BoardLaneId {
   // A close that failed leaves a worktree behind until someone retries.
   if (task.closingStatus === 'error') return 'needs';
   // Snoozed tasks wake on their own when they need attention.
@@ -195,6 +217,7 @@ export function headingParentAt(tasks: Task[], index: number): string | undefine
 }
 
 export function boardLanes(tasks: Task[]): BoardLane[] {
+  forgetRemovedLanes();
   const lanes = (Object.keys(LANE_TITLES) as BoardLaneId[]).map((id) => ({
     id,
     title: LANE_TITLES[id],

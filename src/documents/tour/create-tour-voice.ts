@@ -1,15 +1,10 @@
 import { findNode } from '../../lib/tour-tree';
 import { WALK_DIAGRAM_QUESTION } from '../../lib/understanding-prompt';
-import { store } from '../../store/store';
-import { createAudioOut } from '../../voice/audio-out';
 import { createPushToTalk, type PushToTalk } from '../../voice/create-push-to-talk';
-import {
-  createVoicePlayer,
-  type VoiceLine,
-  type VoicePlayer,
-} from '../../voice/create-voice-player';
+import { createTourNarrator } from '../../voice/create-tour-narrator';
+import type { VoiceLine, VoicePlayer } from '../../voice/create-voice-player';
 import { createMicrophone } from '../../voice/microphone';
-import { downloadVoice, speakText, transcribeClip, voiceStatus } from '../../voice/voice-api';
+import { transcribeClip } from '../../voice/voice-api';
 import type { DocTour } from './create-doc-tour';
 
 /** The key held to ask by voice. */
@@ -24,35 +19,35 @@ export interface TourVoice {
   walk: () => void;
 }
 
-function createPlayer(tour: () => DocTour): VoicePlayer {
+function createPlayer(tour: () => DocTour, voiced: () => boolean): VoicePlayer {
   const c = () => tour().controller;
-  return createVoicePlayer({
-    shown: () => c().currentNode(),
-    isOnStop: () =>
-      Boolean(c().currentNode()) &&
-      tour().view() === 'stops' &&
-      !tour().pick() &&
-      !c().pendingQuestion(),
-    // Through the cards of one answer, then on to the next stop, not to an answer to another question.
-    advance: () => {
-      const shown = c().currentNode();
-      if (shown?.question === WALK_DIAGRAM_QUESTION) {
-        const siblings = c().trail().at(-2)?.children;
-        const next = siblings?.[siblings.indexOf(shown) + 1];
-        if (next?.question === WALK_DIAGRAM_QUESTION) {
-          c().select(next.id);
-          return true;
+  return createTourNarrator(
+    {
+      shown: () => c().currentNode(),
+      isOnStop: () =>
+        Boolean(c().currentNode()) &&
+        tour().view() === 'stops' &&
+        !tour().pick() &&
+        !c().pendingQuestion(),
+      // Through the cards of one answer, then on to the next stop, not to an answer to another question.
+      advance: () => {
+        const shown = c().currentNode();
+        if (shown?.question === WALK_DIAGRAM_QUESTION) {
+          const siblings = c().trail().at(-2)?.children;
+          const next = siblings?.[siblings.indexOf(shown) + 1];
+          if (next?.question === WALK_DIAGRAM_QUESTION) {
+            c().select(next.id);
+            return true;
+          }
         }
-      }
-      const next = c().step() + 1;
-      if (next >= c().tree().length) return false;
-      c().navigate(next);
-      return true;
+        const next = c().step() + 1;
+        if (next >= c().tree().length) return false;
+        c().navigate(next);
+        return true;
+      },
     },
-    engine: { status: voiceStatus, download: downloadVoice, speak: speakText },
-    out: createAudioOut(),
-    speed: () => store.voiceSpeed,
-  });
+    voiced,
+  );
 }
 
 /**
@@ -61,7 +56,7 @@ function createPlayer(tour: () => DocTour): VoicePlayer {
  */
 export function createTourVoice(tour: () => DocTour, voiced: () => boolean): TourVoice {
   const c = () => tour().controller;
-  const player = createPlayer(tour);
+  const player = createPlayer(tour, voiced);
 
   /** Sends what was heard as a typed question would go, and reads the answer it brings. */
   async function askAloud(question: string): Promise<void> {

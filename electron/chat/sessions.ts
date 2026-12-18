@@ -110,6 +110,7 @@ export async function startAgentChat(
           codex.start(opts.cwd, opts.threadId, opts.skipPermissions, {
             model: opts.model,
             effort: opts.effort,
+            extraFolders: opts.extraFolders,
           });
       }
       chats.set(opts.agentId, {

@@ -2,16 +2,17 @@ import { Show, createContext, createResource, createSignal, useContext, type JSX
 import { IPC } from '../../../electron/ipc/channels';
 import { isImagePath } from '../../../electron/shared/image-file';
 import { invoke } from '../../lib/ipc';
-import { resolveLinkedFile } from '../../lib/linked-files';
+import { linkedImagePaths, resolveLinkedFile } from '../../lib/linked-files';
 import { errMessage, warn as logWarn } from '../../lib/log';
 import { formatRelativeAge } from '../../lib/relativeAge';
 import { terminalLinkLine } from '../../lib/terminalLinks';
-import { showNotification } from '../../store/store';
+import { openCanvasBrowserAt, showNotification } from '../../store/store';
 import { createCardMenu } from '../board/card-menu';
 import type { MenuAction } from '../chat/MoreMenu';
-import { copyPath, fileLinkMenu, type FileLinkContext } from '../file-link-menu';
-import { CopyIcon, ExternalLinkIcon } from '../icons';
+import { copyPath, fileLinkMenu, withoutClickHints, type FileLinkContext } from '../file-link-menu';
+import { CloseIcon, CopyIcon, ExternalLinkIcon, EyeIcon } from '../icons';
 import { createImageViewer } from '../ImageViewer';
+import { imageDestinationForTask } from '../send-image-to-agent';
 import { createMarkdownViewer } from '../MarkdownViewerDialog';
 import type { TerminalLinkAction } from '../TerminalSelectionMenu';
 
@@ -29,9 +30,9 @@ interface LinkMenu {
 interface CardLinksContext {
   /** Relative paths in card items are read from here: the task's worktree. */
   root?: string;
-  openImage?: (filePath: string) => void;
+  openImage?: (filePath: string, files?: readonly string[]) => void;
   /** Absent outside a task, such as the settings preview: links stay plain text there. */
-  menu?: (target: CardLinkTarget) => LinkMenu;
+  menu?: (target: CardLinkTarget, files?: readonly string[]) => LinkMenu;
   showMenu?: (event: MouseEvent, label: string, actions: MenuAction[]) => void;
 }
 
@@ -81,13 +82,20 @@ function asMenuActions(actions: TerminalLinkAction[], then: () => void): MenuAct
  */
 export function CardLinkHost(props: {
   root?: string;
+  taskId?: string;
   places?: CardLinkPlaces;
   /** Runs as a link opens: a popover closes, so its Escape and outside-click don't fight the viewer's. */
   onOpen?: () => void;
   children: JSX.Element;
 }) {
   const images = createImageViewer();
-  const markdown = createMarkdownViewer();
+  const markdown = createMarkdownViewer(() => props.taskId);
+  const openImage = (path: string, files: readonly string[] = []) =>
+    images.show(
+      path,
+      props.taskId ? imageDestinationForTask(props.taskId) : undefined,
+      linkedImagePaths(files, props.root),
+    );
   // The changed-files list's right-click menu, with a terminal link's entries.
   const [shownMenu, setShownMenu] = createSignal<{ label: string; actions: MenuAction[] }>();
   const linkMenu = createCardMenu({
@@ -96,7 +104,8 @@ export function CardLinkHost(props: {
   });
   const opened = () => props.onOpen?.();
   const withOpen = (open: (() => void) | undefined) => open && thenRun(opened, open);
-  const menu = (target: CardLinkTarget): LinkMenu => {
+  const menu = (target: CardLinkTarget, files?: readonly string[]): LinkMenu => {
+    const taskId = props.taskId;
     if ('url' in target) {
       const { url } = target;
       return {
@@ -108,6 +117,16 @@ export function CardLinkHost(props: {
               icon: () => <ExternalLinkIcon size={14} />,
               run: () => openUrl(url),
             },
+            // The task's own browser, where a dev server's page can be picked from.
+            ...(taskId
+              ? [
+                  {
+                    label: 'Open in browser preview',
+                    icon: () => <EyeIcon size={14} />,
+                    run: () => openCanvasBrowserAt(taskId, url),
+                  },
+                ]
+              : []),
             { label: 'Copy link', icon: () => <CopyIcon size={14} />, run: () => copyLink(url) },
           ],
           opened,
@@ -125,14 +144,16 @@ export function CardLinkHost(props: {
     // A key line (`path:42`) jumps there, as its terminal link does.
     const links = fileLinkMenu(filePath, terminalLinkLine(target.file), {
       worktreePath: props.root ?? '',
+      taskId: props.taskId,
       openDialog: markdown.show,
-      openImage: images.show,
+      openImage: (path) => openImage(path, files),
       changes: props.places?.changes,
       openInSidePanel: props.places?.openInSidePanel,
     });
     return {
       open: withOpen(links.open),
-      actions: asMenuActions(links.actions, opened),
+      // Card links open on a plain click, so the terminal's Cmd/Ctrl+click hints don't apply.
+      actions: asMenuActions(withoutClickHints(links.actions), opened),
     };
   };
   return (
@@ -142,9 +163,9 @@ export function CardLinkHost(props: {
         get root() {
           return props.root;
         },
-        openImage: (filePath) => {
+        openImage: (filePath, files) => {
           opened();
-          images.show(filePath);
+          openImage(filePath, files);
         },
         menu,
         showMenu: (event, label, actions) => {
@@ -170,6 +191,9 @@ export function CardLink(props: {
   /** When the card picked the link up; the hover title says how long ago. */
   pickedUp?: number;
   class?: string;
+  files?: readonly string[];
+  /** Takes the item out of its card; offered last in the menu. */
+  onRemove?: () => void;
   children: JSX.Element;
 }) {
   const links = useContext(CardLinks);
@@ -191,14 +215,47 @@ export function CardLink(props: {
           // Set as the pointer arrives, so the age is current without a ticking clock.
           onMouseEnter={(event) => (event.currentTarget.title = linkTitle(label(), props.pickedUp))}
           // The terminal link's default action; a script with no editor has none, as there.
-          onClick={() => menu()(props.target).open?.()}
-          onContextMenu={(event) => links.showMenu?.(event, label(), menu()(props.target).actions)}
+          onClick={() => menu()(props.target, props.files).open?.()}
+          onContextMenu={(event) =>
+            links.showMenu?.(
+              event,
+              label(),
+              withRemove(menu()(props.target, props.files).actions, props.onRemove),
+            )
+          }
         >
           {props.children}
         </button>
       )}
     </Show>
   );
+}
+
+/** A link's menu, with Remove from card at the end where the item can be removed. */
+function withRemove(actions: MenuAction[], remove: (() => void) | undefined): MenuAction[] {
+  if (!remove) return actions;
+  return [...actions, { label: 'Remove from card', icon: <CloseIcon size={14} />, run: remove }];
+}
+
+/**
+ * Whether a listed file has gone since the card picked it up; false until
+ * checked, and where it can't be checked, such as a card with no task.
+ */
+export function createFileMissing(file: () => string | undefined): () => boolean {
+  const links = useContext(CardLinks);
+  const path = () => {
+    const listed = file();
+    return listed && links.menu ? resolveLinkedFile(listed, links.root) : undefined;
+  };
+  // A check that fails says nothing either way: the row stays as it is.
+  const [exists] = createResource(path, async (filePath) => {
+    try {
+      return await invoke<boolean>(IPC.CheckPathExists, { path: filePath });
+    } catch {
+      return true;
+    }
+  });
+  return () => exists() === false;
 }
 
 /** The link, then how long ago it was picked up, where that is known. */
@@ -221,7 +278,11 @@ function readImage(filePath: string): Promise<string> {
  * Its box holds its height while the image loads, so rows below don't jump;
  * an unreadable image drops the box and leaves the path.
  */
-export function CardImagePreview(props: { path: string }) {
+export function CardImagePreview(props: {
+  path: string;
+  files?: readonly string[];
+  onRemove?: () => void;
+}) {
   const links = useContext(CardLinks);
   const file = () =>
     isImagePath(props.path) ? resolveLinkedFile(props.path, links.root) : undefined;
@@ -236,11 +297,11 @@ export function CardImagePreview(props: { path: string }) {
         disabled={!links.openImage || src.state !== 'ready'}
         onClick={() => {
           const target = file();
-          if (target) links.openImage?.(target);
+          if (target) links.openImage?.(target, props.files);
         }}
         onContextMenu={(event) => {
-          const actions = links.menu?.({ file: props.path }).actions;
-          if (actions) links.showMenu?.(event, props.path, actions);
+          const actions = links.menu?.({ file: props.path }, props.files).actions;
+          if (actions) links.showMenu?.(event, props.path, withRemove(actions, props.onRemove));
         }}
       >
         <Show when={src.state === 'ready' && src()}>{(url) => <img src={url()} alt="" />}</Show>

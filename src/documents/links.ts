@@ -32,8 +32,10 @@ function decoded(text: string): string {
 /** Repo-relative path of `target` resolved from the document at `fromPath`. */
 function resolveRelative(fromPath: string, target: string): string | null {
   const base = fromPath.split('/').slice(0, -1);
-  const parts = target.startsWith('/') ? [] : base;
-  for (const segment of target.split('/')) {
+  const parts = /^[\\/]/.test(target) ? [] : base;
+  // Browsers and Windows read a backslash as a separator; splitting on it too
+  // keeps `..\` from climbing out of the project unseen.
+  for (const segment of target.split(/[\\/]/)) {
     if (segment === '' || segment === '.') continue;
     if (segment === '..') {
       if (parts.length === 0) return null;

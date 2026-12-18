@@ -112,6 +112,16 @@ describe('dockerGitMounts', () => {
     expect(mounts.sandboxed).toEqual({ path: sub, checkout: true });
   });
 
+  it('ignores a .git above that git would not use', () => {
+    // Left by an old build that wrote info/exclude into a folder that was no repository.
+    const parent = tempDir();
+    fs.mkdirSync(path.join(parent, '.git', 'info'), { recursive: true });
+    fs.writeFileSync(path.join(parent, '.git', 'info', 'exclude'), '/.claude/settings.json\n');
+    const sub = path.join(parent, 'project');
+    fs.mkdirSync(sub);
+    expect(dockerGitMounts(sub, true)).toEqual({ args: [], sandboxed: null });
+  });
+
   it('treats a linked worktree with task worktrees of its own as a checkout', () => {
     const { worktree } = linkedWorktree();
     fs.mkdirSync(path.join(worktree, '.worktrees'));

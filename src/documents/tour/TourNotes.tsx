@@ -138,7 +138,7 @@ export function TourNotes(props: {
           type="button"
           class="doc-tour-next"
           disabled={props.tour.tickedCount() === 0}
-          title="Open a rewrite of the document with the ticked notes as its brief"
+          title="Ask agents for proposals on the document, with the ticked notes as the brief"
           onClick={() => props.onImprove(props.tour.brief())}
         >
           Improve the document

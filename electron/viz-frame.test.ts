@@ -282,6 +282,10 @@ describe('embedded frame navigation', () => {
     expect(blocks(false, 'about:blank')).toBe(false);
   });
 
+  it('lets a frame load a viewed HTML page and the pages beside it', () => {
+    expect(blocks(false, 'pc-page://0f3c2a9e-1b2c-4d5e-8f90-a1b2c3d4e5f6/report.html')).toBe(false);
+  });
+
   it('stops a frame from leaving for a website, a file or a page of its own making', () => {
     expect(blocks(false, 'https://example.com/?leak=1')).toBe(true);
     expect(blocks(false, 'file:///etc/passwd')).toBe(true);

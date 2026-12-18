@@ -23,3 +23,11 @@
   /* Match the regular task composer; session notices take their own space. */
   flex: 0 0 72px;
 }
+
+/* Where a task's terminal was, while the document workspace shows it. */
+.borrowed-terminal-notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+}

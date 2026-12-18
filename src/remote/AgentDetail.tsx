@@ -6,6 +6,7 @@ import { createTerminalHttpLinkHandler } from '../lib/terminalLinks';
 import { PARALLEL_CODE_TERMINAL_THEME } from '../lib/parallelCodeTerminalTheme';
 import { fetchNotes, saveNotes, sendProjectChatMessage, ApiError } from './api';
 import { TaskDiffView } from './TaskDiffView';
+import { TaskImagesView } from './TaskImagesView';
 import { CloudHandoffDialog } from './CloudHandoffDialog';
 import { TaskActionsDialog, type FinishStep } from './TaskActionsDialog';
 import { clearPairedToken } from './auth';
@@ -48,6 +49,7 @@ interface AgentDetailProps {
 
 // Rows of swipe per wheel notch in a full-screen agent UI. Agents scroll about
 // three lines per notch, so this keeps the transcript roughly under the finger.
+type TaskView = 'terminal' | 'notes' | 'diff' | 'images';
 const ROWS_PER_WHEEL_NOTCH = 3;
 
 const openRemoteHttpLink = createTerminalHttpLinkHandler({
@@ -85,9 +87,9 @@ export function AgentDetail(props: AgentDetailProps) {
   const [sent, setSent] = createSignal(false);
   // Why a message handed to Project chat waits, when it does.
   const [queued, setQueued] = createSignal('');
-  const [view, setView] = createSignal<'terminal' | 'notes' | 'diff'>('terminal');
+  const [view, setView] = createSignal<TaskView>('terminal');
   // Bumped to force the diff tab to refetch; the resource keys on it.
-  const [diffToken, setDiffToken] = createSignal(0);
+  const [reloadToken, setReloadToken] = createSignal(0);
   // Which step the Finish dialog shows, or undefined while it is closed.
   // eslint-disable-next-line solid/reactivity -- taken once on mount, by design
   const [finishStep, setFinishStep] = createSignal(props.takeStartOnFinish());
@@ -641,13 +643,13 @@ export function AgentDetail(props: AgentDetailProps) {
     if (textView) textView.scrollTop = position * textView.scrollHeight;
   }
 
-  function selectView(next: 'terminal' | 'notes' | 'diff') {
-    const wasDiff = view() === 'diff';
+  function selectView(next: TaskView) {
+    const again = view() === next;
     setSelectableText(undefined);
     setView(next);
-    // Re-entering the diff tab refetches, so returning to it always shows the
-    // agent's newest work rather than a snapshot from the first visit.
-    if (next === 'diff' && wasDiff) setDiffToken((n) => n + 1);
+    // Pressing the diff or images tab again refetches, so it shows the agent's
+    // newest work rather than a snapshot from the first visit.
+    if (again && (next === 'diff' || next === 'images')) setReloadToken((n) => n + 1);
     requestAnimationFrame(() => {
       if (!disposed) {
         fitTerminal();
@@ -694,6 +696,7 @@ export function AgentDetail(props: AgentDetailProps) {
                 { id: 'terminal' as const, label: 'Terminal' },
                 { id: 'notes' as const, label: 'Notes' },
                 { id: 'diff' as const, label: 'Diff' },
+                { id: 'images' as const, label: 'Images' },
               ]}
             >
               {(tab) => (
@@ -786,9 +789,16 @@ export function AgentDetail(props: AgentDetailProps) {
             />
           </div>
         </Show>
+        <Show when={view() === 'images' && taskId()}>
+          {(id) => (
+            <div class="mobile-scroll">
+              <TaskImagesView taskId={id()} reloadToken={reloadToken()} />
+            </div>
+          )}
+        </Show>
         <Show when={view() === 'diff'}>
           <div class="mobile-scroll">
-            <TaskDiffView taskId={taskId()} reloadToken={diffToken()} />
+            <TaskDiffView taskId={taskId()} reloadToken={reloadToken()} />
             <Show when={taskId()}>
               <button
                 class="mobile-button mobile-diff-actions"

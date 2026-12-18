@@ -13,8 +13,7 @@ import { ProjectSwatch } from './ProjectSwatch';
 import { getTaskOpenQuestion, isTaskTerminalBusy } from '../store/taskStatus';
 import { retryCloseTask } from '../store/tasks';
 import type { Task } from '../store/types';
-import { createPromptPeek } from '../store/promptPeek';
-import { CardAnswers, questionText } from './board/CardAnswers';
+import { CardAnswers, createCardQuestion, pressAnswerKey, questionText } from './board/CardAnswers';
 import { activityLine, agentName, boardNow, stateLabel } from './board/task-state';
 import { ASK_ACTION, AskRow, TaskGlyph, TaskLine, TaskPr, openBeside } from './board/TaskStatus';
 import { openPromptPeek } from './PromptPeek';
@@ -100,10 +99,15 @@ function CardMeta(props: { task: Task; since: number | undefined; waiting: boole
   return (
     <div class="task-board-meta">
       <BoardProjectLabel projectId={props.task.projectId} />
-      <span class="task-board-agent">{agentName(props.task)}</span>
-      <Show when={props.task.scheduleId}>
-        <span class="task-board-agent">Scheduled</span>
-      </Show>
+      <span class="task-board-agent">
+        <span>
+          {agentName(props.task)}
+          <Show when={props.task.scheduleId}>
+            {/* A space, so the two are read out as separate words. */}{' '}
+            <span class="task-board-scheduled">Scheduled</span>
+          </Show>
+        </span>
+      </span>
       <Show when={props.since}>
         {(since) => (
           // The card's "Needs input" row already says it waits; the age says how long.
@@ -115,6 +119,16 @@ function CardMeta(props: { task: Task; since: number | undefined; waiting: boole
       <DiffCount taskId={props.task.id} />
     </div>
   );
+}
+
+/**
+ * The card's tooltip. The title's click area covers the whole card, so a label
+ * under it cannot show a tooltip of its own: what the agent label says goes
+ * here, for cards too narrow to show it.
+ */
+function cardTooltip(task: Task): string {
+  const scheduled = task.scheduleId ? 'Scheduled' : '';
+  return [task.name, agentName(task), scheduled].filter(Boolean).join('\n');
 }
 
 /** One task on the all-tasks board; clicking anywhere opens it beside the board. */
@@ -148,22 +162,12 @@ export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
   const ask = () =>
     props.lane === 'needs' && !props.task.closingStatus ? ASK_ACTION[state()] : undefined;
   // The agent's own choices, read off its screen, answer it from the card.
-  const peek = createPromptPeek(() =>
-    ask() && state() === 'needs_input' ? question()?.agentId : undefined,
+  const answers = createCardQuestion(
+    () => props.task.id,
+    () => !!ask() && state() === 'needs_input',
   );
-  const answers = () => {
-    const agentId = question()?.agentId;
-    const menu = peek()?.menu;
-    return agentId && menu ? { target: { taskId: props.task.id, agentId }, menu } : undefined;
-  };
-  // A number key on a focused card presses that answer, the way the dialog takes it.
   const onCardKeyDown = (event: KeyboardEvent) => {
-    if (!answers() || event.repeat || event.altKey || event.ctrlKey || event.metaKey) return;
-    if (!/^[1-9]$/.test(event.key) || event.target instanceof HTMLInputElement) return;
-    const button = cardEl?.querySelector<HTMLElement>(`[data-answer="${event.key}"]`);
-    if (!button) return;
-    event.preventDefault();
-    button.click();
+    if (answers()) pressAnswerKey(event, cardEl);
   };
   // Without a pull request, Ready to merge means the app's review vouches for the
   // work; Merge opens Finish on it, where the merge itself is confirmed.
@@ -228,7 +232,7 @@ export function TaskBoardCard(props: { task: Task; lane: BoardLaneId }) {
         type="button"
         class="task-board-title"
         aria-current={shown() ? 'true' : undefined}
-        title={props.task.name}
+        title={cardTooltip(props.task)}
         onClick={() => openBeside(props.task)}
       >
         <TaskGlyph taskId={props.task.id} checking={checking()} />

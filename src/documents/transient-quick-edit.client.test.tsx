@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setStore, store } from '../store/core';
-import { sidebarProjects } from '../store/projects';
+import { documentEntries } from './document-list';
 import type { Task } from '../store/types';
 import { IPC } from '../../electron/ipc/channels';
 import {
@@ -79,19 +79,19 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-it('opens a linked file without listing it in the sidebar', async () => {
+it('opens a linked file without listing it', async () => {
   backend(true);
   await openFromLink();
   expect(quickEdit()?.quickEditTransient).toBe(true);
-  expect(sidebarProjects()).toHaveLength(0);
+  expect(documentEntries()).toHaveLength(0);
 });
 
 it('lists a linked file whose copy already had history, and never cleans it up', async () => {
-  // A quick edit removed from the sidebar keeps its copy and saved versions on disk.
+  // A quick edit removed from Files keeps its copy and saved versions on disk.
   backend(true, false);
   await openFromLink();
   expect(quickEdit()?.quickEditTransient).toBeUndefined();
-  expect(sidebarProjects()).toHaveLength(1);
+  expect(documentEntries()).toHaveLength(1);
   closeDocumentWorkspace();
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(discards()).toEqual([]);
@@ -107,13 +107,13 @@ it('forgets a linked file on closing when its copy held nothing', async () => {
   ]);
 });
 
-it('lists a closed file in the sidebar when its copy holds work', async () => {
+it('lists a closed file when its copy holds work', async () => {
   backend(false);
   await openFromLink();
   closeDocumentWorkspace();
   await vi.waitFor(() => expect(discards()).toHaveLength(1));
   await vi.waitFor(() => expect(quickEdit()?.quickEditTransient).toBeUndefined());
-  expect(sidebarProjects()).toHaveLength(1);
+  expect(documentEntries()).toHaveLength(1);
 });
 
 it('keeps a file whose agent was prompted, without asking to delete it', async () => {
@@ -185,7 +185,6 @@ it('reopens a left-over file only after its cleanup at start finished', async ()
   const order = invoke.mock.calls
     .map(([channel]) => channel)
     .filter((channel) => channel === IPC.DiscardUnusedQuickEdit || channel === IPC.OpenQuickEdit);
-  // Later opens are the workspace syncing the copy it just opened.
   expect(order.slice(0, 2)).toEqual([IPC.DiscardUnusedQuickEdit, IPC.OpenQuickEdit]);
   expect(quickEdit()?.id).not.toBe('left');
 });
@@ -193,21 +192,17 @@ it('reopens a left-over file only after its cleanup at start finished', async ()
 it('leaves a copy alone while an open is about to show it again', async () => {
   backend(true);
   leftOver();
-  // The open has fetched the copy and now waits on its sync, not yet shown.
-  let release = () => {};
-  const syncing = new Promise<void>((resolve) => (release = resolve));
-  const fetched = invoke.getMockImplementation();
-  let opens = 0;
-  invoke.mockImplementation(async (channel: string, args: unknown) => {
-    if (channel === IPC.OpenQuickEdit && ++opens === 2) await syncing;
-    return fetched?.(channel, args);
+  // Cleanup starts once the open has fetched the copy, before it is shown.
+  let settling: Promise<void> | undefined;
+  await openQuickEdit(SOURCE, {
+    transient: true,
+    stillWanted: () => {
+      settling = settleTransientQuickEdit('left');
+      return true;
+    },
   });
-  const opening = openQuickEdit(SOURCE, { transient: true });
-  await vi.waitFor(() => expect(opens).toBe(2));
+  await settling;
 
-  await settleTransientQuickEdit('left');
   expect(discards()).toEqual([]);
-  release();
-  await opening;
   expect(store.activeDocumentProjectId).toBe('left');
 });

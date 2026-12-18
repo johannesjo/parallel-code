@@ -192,6 +192,10 @@ export function setTaskNameModel(model: TaskNameModelId): void {
   setStore('taskNameModel', model);
 }
 
+export function setTaskSideCollapsed(collapsed: boolean): void {
+  setStore('taskSideCollapsed', collapsed);
+}
+
 export function setBriefModel(model: BriefModelId): void {
   setStore('briefModel', model);
 }
@@ -206,6 +210,10 @@ export function setShowSidebarTips(show: boolean): void {
 
 export function setShowSidebarProgress(show: boolean): void {
   setStore('showSidebarProgress', show);
+}
+
+export function setShowUsageAsUsed(enabled: boolean): void {
+  setStore('showUsageAsUsed', enabled);
 }
 
 export function setSidebarNeedsInputFirst(enabled: boolean): void {
@@ -378,10 +386,6 @@ export function setDocumentWorkspacesEnabled(enabled: boolean): void {
 
 export function setDocumentFullWidth(fullWidth: boolean): void {
   setStore('documentFullWidth', fullWidth);
-}
-
-export function toggleArena(show?: boolean): void {
-  setStore('showArena', show ?? !store.showArena);
 }
 
 /** Opens the thinking space on its list, or on a new blank tour; null closes it. */

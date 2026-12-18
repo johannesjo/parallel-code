@@ -81,6 +81,7 @@ export function InlineInput(props: InlineInputProps) {
         }}
       >
         <button
+          classList={{ 'text-btn': mode() !== 'review' }}
           onClick={() => setMode('review')}
           style={{
             background: mode() === 'review' ? theme.warning : 'transparent',
@@ -94,6 +95,7 @@ export function InlineInput(props: InlineInputProps) {
           Comment
         </button>
         <button
+          classList={{ 'text-btn': mode() !== 'ask' }}
           onClick={() => setMode('ask')}
           style={{
             background: mode() === 'ask' ? theme.accent : 'transparent',
@@ -123,7 +125,7 @@ export function InlineInput(props: InlineInputProps) {
           'border-radius': 'var(--radius-xs)',
           color: theme.fg,
           'font-size': sf(13),
-          'font-family': "'JetBrains Mono', monospace",
+          'font-family': 'var(--font-ui)',
           padding: '4px 8px',
           outline: 'none',
         }}
@@ -131,13 +133,13 @@ export function InlineInput(props: InlineInputProps) {
 
       {/* Submit button */}
       <button
-        class="btn-with-icon"
+        class="btn-secondary btn-with-icon"
         onClick={submit}
         disabled={!text().trim()}
         style={{
-          background: text().trim() ? borderColor() : 'transparent',
-          border: `1px solid ${text().trim() ? borderColor() : theme.borderSubtle}`,
-          color: text().trim() ? theme.accentText : theme.fgMuted,
+          background: text().trim() ? theme.bgInput : 'transparent',
+          border: `1px solid ${text().trim() ? theme.border : theme.borderSubtle}`,
+          color: text().trim() ? theme.fg : theme.fgMuted,
           cursor: text().trim() ? 'pointer' : 'default',
           padding: '4px 10px',
           'border-radius': 'var(--radius-xs)',
@@ -151,6 +153,7 @@ export function InlineInput(props: InlineInputProps) {
 
       {/* Cancel button */}
       <button
+        class="btn-secondary"
         onClick={() => props.onDismiss()}
         title="Cancel (Esc)"
         aria-label="Cancel"

@@ -1602,12 +1602,11 @@
                   <th scope="row">
                     <strong>App user data</strong><br /><code>electron/ipc/persistence.ts</code>
                   </th>
-                  <td>Persisted state, themes, keybindings, arena data, and preferences.</td>
+                  <td>Persisted state, themes, keybindings, and preferences.</td>
                   <td>Across application restarts.</td>
                   <td>
                     <code>state.json</code> + backup (separate development directory),
-                    <code>themes/*.css</code>, <code>keybindings.json</code> + backup, and
-                    <code>arena-*.json</code>.
+                    <code>themes/*.css</code>, and <code>keybindings.json</code> + backup.
                   </td>
                 </tr>
                 <tr>
@@ -1963,13 +1962,6 @@
                   <code>src/remote/</code
                   ><span
                     >Independent mobile Solid SPA, REST helpers, WebSocket client and auth.</span
-                  >
-                </li>
-                <li>
-                  <code>src/arena/</code
-                  ><span
-                    >Independent arena state machine and screens, reusing terminal/review
-                    parts.</span
                   >
                 </li>
                 <li>

@@ -1,6 +1,6 @@
 # Plan: Voice tours
 
-**Status: steps 1–5 built and tested on Linux (behind Settings › Experimental › Voice tours); step 6 and the packaged macOS/Windows checks are open.** Builds on [document-tours-concept.md](document-tours-concept.md)
+**Status: steps 1–5 built and tested on Linux (Settings › AI assist › Voice tours, on by default since leaving Experimental); step 6 and the packaged macOS/Windows checks are open.** Builds on [document-tours-concept.md](document-tours-concept.md)
 and [tour-outline.md](tour-outline.md). Goal: a document or plan tour plays like a narrated
 presentation, and the reader can ask the guide a question out loud and hear the answer.
 
@@ -15,7 +15,8 @@ Taken with the user (2026-12-03):
 - **English only.**
 - **Document and plan tours first**: the tour on the page in a document workspace
   (`src/documents/tour/DocTourLayer.tsx`) and in a task (`src/documents/tour/TaskTourDialog.tsx`).
-  Card tours (agent, file, change) come later.
+  Card tours (agent, file, change) followed with Play, P and auto-advance; the change and file
+  tours also ask the model for a spoken script. Asking out loud in card tours comes later.
 - **Hold to talk**: hold a key or the mic button. No hands-free listening.
 
 Taken while planning (each easy to change):
@@ -45,9 +46,10 @@ Taken while planning (each easy to change):
   25–35 MB on Windows and Linux, and about twice that for the universal macOS build, which needs
   both Mac packages. Downloading native code at runtime would avoid that, but it raises signing and
   supply-chain problems.
-- **Off by default**, in the Experimental settings tab.
-- **Narration scripts are written with the tour**, and only while voice tours are on, so tours
-  cost the same as before for everyone else.
+- **On by default**, in the AI assist settings tab (it started off, in the Experimental tab).
+  Only an explicit off is saved, so everyone who never touched the switch now has it on.
+- **Narration scripts are written with the tour**, and only while voice tours are on, so a tour
+  costs the same as before for anyone who turns them off.
 - **Narration is always in English**, even for a German document, so Play always works. The
   balloon keeps the document's language.
 - **Words the voice doesn't know are rewritten before speaking.** The dictionary silently skips
@@ -193,7 +195,8 @@ once to start and again to send; Escape drops the question.
 
 ### Settings
 
-A **Voice tours** row in the Experimental tab, saved like `documentWorkspacesEnabled`: an on/off
+A **Voice tours** row in the AI assist tab, saved like `mcpOrchestrationEnabled` (on unless saved
+off): an on/off
 toggle, the model status with size, **Download** with progress (or **Cancel**), **Remove**, and
 speed (0.8×, 1×, 1.2×, 1.5×). With voice tours off, a downloaded voice stays listed so it can be
 removed. A download started from a tour's Play shows in Settings as well (polled every second).
@@ -256,7 +259,7 @@ Plus 3 minor: an upstream link moving (the download fails safely), slow computer
 
 ## 6. Out of scope
 
-Card tours (agent, file, change), hands-free listening or talking over the guide, other
+Asking out loud in card tours (agent, file, change), hands-free listening or talking over the guide, other
 languages, cloud voices, a voice picker, word-by-word highlighting, the phone UI.
 
 ## 7. Spike results

@@ -12,15 +12,18 @@ import type {
 import type {
   AgentChatState,
   ChatCommand,
-  ChatDecision,
   ChatItem,
   ChatImage,
   ChatPermissionMode,
+  ChatReply,
+  SideExchange,
 } from '../shared/agent-chat-types.js';
 import { stripAnsi } from '../shared/prompt-detect.js';
 import { readContextUsage } from '../shared/agent-chat-types.js';
 import { parseTodoWriteInput } from '../shared/agent-plan.js';
 import {
+  declinedNote,
+  declineWithNote,
   describePermissionUpdates,
   describeToolCall,
   localCommandOutput,
@@ -36,9 +39,22 @@ import {
 } from '../agent-hooks/project-chat-guard.js';
 import { chatSettingSources, launchPermissionMode, settingsDefaultMode } from './settings-mode.js';
 import { isKanbanAgentTaskId } from '../shared/project-page-agents.js';
+import { isServerCommand } from '../agent-hooks/server-command.js';
+import { lastPrintedPrUrl } from '../shared/printed-pr-url.js';
 import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
+import { markHistoryTurns, markTurnTook } from '../shared/chat-turn-time.js';
+import { readClaudeEntries } from '../sessions/scan.js';
+import { parseClaudeEntryTimes } from '../sessions/transcripts.js';
+import { withCompactedHistory } from './claude-history.js';
 import type { AgentChat, ChatStartOptions } from './types.js';
 import { sdkExtraArgs, skippedFlagsNote } from './extra-args.js';
+import {
+  addClaudeUsageFetcher,
+  recordClaudeUsageReport,
+  requestClaudeUsageReport,
+  seedClaudeUsageReport,
+} from '../ipc/claude-usage.js';
+import { debug as logDebug, errMessage } from '../log.js';
 
 type ClaudeSDK = Pick<
   typeof import('@anthropic-ai/claude-agent-sdk'),
@@ -49,6 +65,41 @@ const record = (value: unknown): Record<string, unknown> =>
     ? (value as Record<string, unknown>)
     : {};
 const string = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+/** Background work the lead waits on, as the terminal's hook gate counts it. Other
+ *  types, such as cloud sessions, run until stopped or outlive the turn. */
+const HELD_TASK_TYPES: ReadonlySet<string> = new Set([
+  'local_agent',
+  'local_workflow',
+  'local_bash',
+  'mcp_task',
+]);
+
+/** How many listed background tasks keep the task busy: not the watchers Claude
+ *  marks ambient, nor servers and monitors, which wait rather than work. */
+function heldBackgroundTasks(tasks: readonly unknown[], openEnded: ReadonlySet<string>): number {
+  return tasks.filter((value) => {
+    const task = record(value);
+    return (
+      task.ambient !== true &&
+      HELD_TASK_TYPES.has(string(task.task_type)) &&
+      !openEnded.has(string(task.task_id))
+    );
+  }).length;
+}
+
+/** Ids of the calls in a message that wait rather than work: Bash calls that start
+ *  servers, and Monitor calls, which Claude lists as plain shell tasks. Even a timed
+ *  Monitor only waits; each event it reports starts a turn that shows as working. */
+function openEndedCalls(message: Record<string, unknown>): string[] {
+  const content = record(message.message).content;
+  return (Array.isArray(content) ? content : []).flatMap((value) => {
+    const block = record(value);
+    if (block.type !== 'tool_use') return [];
+    const isServer = block.name === 'Bash' && isServerCommand(string(record(block.input).command));
+    return isServer || block.name === 'Monitor' ? [string(block.id)] : [];
+  });
+}
 
 /** The CLI's slash commands and skills, as listed at startup and after each change. */
 function chatCommands(value: unknown): ChatCommand[] {
@@ -77,6 +128,9 @@ const contentText = (value: unknown): string =>
 
 /** How long a view switch waits for the CLI to finish shutting down. */
 const RELEASE_TIMEOUT_MS = 5000;
+
+/** The tool that starts a sub-agent; older Claude Code versions name it Task. */
+const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
 
 /**
  * How Project chat writes. The user reads it for decisions, as the coordinator
@@ -129,10 +183,13 @@ export class ClaudeChat implements AgentChat {
     id: string;
     text: string;
     images: ChatImage[];
+    at: number;
     resolve: () => void;
     reject: (error: Error) => void;
   };
   private observers = new Set<(state: AgentChatState) => void>();
+  /** When new items appear: now, or while history replays, when its entry was written. */
+  private now: () => number | undefined = () => Date.now();
   private shell?: ShellRun;
   /** `!` commands whose jobs may still run; they end with the chat, as a terminal's do. */
   private shellJobs = new Set<ShellRun>();
@@ -150,11 +207,22 @@ export class ClaudeChat implements AgentChat {
   // arrives in the same turn, and replays repeat a message within its own turn.
   private seenToolResults = new Set<string>();
   private toolDecisions = new Map<string, 'declined' | 'interrupted'>();
+  /** A sub-agent's calls by ID, to the call that started the sub-agent. */
+  private subagentCalls = new Map<string, string>();
   /** Streamed text items that their complete block has not reached yet. */
   private streamed = new Set<string>();
   /** The item each complete text block landed on, so a repeat lands there too. */
   private shownText = new Map<string, string>();
+  /** Claude's latest list of live background tasks; it replaces the list on every change. */
+  private backgroundList: readonly unknown[] = [];
+  /** Server and Monitor calls, the lead's or a sub-agent's. */
+  private openEndedCallIds = new Set<string>();
+  /** Background tasks those calls started, known by the call that started them. */
+  private openEndedTasks = new Set<string>();
+  /** The items each message produced, by its uuid, for a message that supersedes it. */
+  private itemsByUuid = new Map<string, Set<string>>();
   private publishTimer?: ReturnType<typeof setTimeout>;
+  private withdrawUsageFetcher?: () => void;
   /** Items changed since the last state sent; a streaming tick sends only these. */
   private changedItems = new Set<string>();
   /** Launch output only: before the first prompt it cannot contain tool arguments. */
@@ -206,9 +274,22 @@ export class ClaudeChat implements AgentChat {
       !!this.opts.threadId && !!(await sdk.getSessionInfo(sessionId, { dir: this.opts.cwd }));
     if (this.isClosed()) throw new Error('Claude chat stopped while connecting.');
     if (resume) {
-      const history = await sdk.getSessionMessages(sessionId, { dir: this.opts.cwd });
-      // Each publish sends the whole state; one per replayed message made resume O(n²).
-      for (const message of history) this.receive(message, false);
+      const [replayed, entries] = await Promise.all([
+        sdk.getSessionMessages(sessionId, { dir: this.opts.cwd }),
+        readClaudeEntries(sessionId, this.opts.cwd),
+      ]);
+      const history = withCompactedHistory(entries, replayed);
+      const times = parseClaudeEntryTimes(entries);
+      try {
+        // Each publish sends the whole state; one per replayed message made resume O(n²).
+        for (const message of history) {
+          this.now = () => times.get(message.uuid);
+          this.receive(message, false);
+        }
+      } finally {
+        this.now = () => Date.now();
+      }
+      markHistoryTurns(this.state.items);
       this.settleActivities();
       this.publish();
     }
@@ -234,6 +315,9 @@ export class ClaudeChat implements AgentChat {
       options: {
         cwd: this.opts.cwd,
         env: this.opts.env,
+        ...(this.opts.extraFolders?.length
+          ? { additionalDirectories: this.opts.extraFolders }
+          : {}),
         pathToClaudeCodeExecutable: this.opts.command,
         ...(resume ? { resume: sessionId } : { sessionId }),
         systemPrompt: chatSystemPrompt(this.opts.taskId),
@@ -275,6 +359,24 @@ export class ClaudeChat implements AgentChat {
     this.state.status = 'ready';
     this.publish();
     void this.refreshContextUsage();
+    // A chat runs no status line, the plan usage meter's usual source, so it
+    // reports through its CLI's `/usage` instead: on connect and after turns.
+    this.withdrawUsageFetcher = addClaudeUsageFetcher(() => this.fetchPlanUsage());
+    seedClaudeUsageReport();
+  }
+
+  private async fetchPlanUsage(): Promise<void> {
+    if (!this.query || this.isClosed()) return;
+    try {
+      // Experimental SDK call: a rename on an SDK upgrade fails typecheck here.
+      const report = await this.query.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+        skipBehaviors: true,
+      });
+      recordClaudeUsageReport(report);
+    } catch (err) {
+      // Optional: the meter keeps its last numbers, as it would with no session running.
+      logDebug('claude-chat', 'usage report unavailable', { error: errMessage(err) });
+    }
   }
 
   private async refreshContextUsage(): Promise<void> {
@@ -399,6 +501,37 @@ export class ClaudeChat implements AgentChat {
     if ('effort' in applied) this.state.reasoningEffort = string(applied.effort) || undefined;
   }
 
+  private async refreshAppliedModel(): Promise<void> {
+    await this.readAppliedModel();
+    if (!this.isClosed()) this.publish();
+  }
+
+  /**
+   * Answers a `/btw` question from the conversation so far without adding to it,
+   * even mid-turn: Claude Code answers it in a side request, without tools.
+   * `askSideQuestion` is missing from the SDK's types.
+   */
+  async sideQuestion(question: string, history: SideExchange[]): Promise<string> {
+    const query = this.query as
+      | (Query & {
+          askSideQuestion?: (
+            question: string,
+            options: { history: SideExchange[] },
+          ) => Promise<{ response: string } | null>;
+        })
+      | undefined;
+    if (this.isClosed() || !query) throw new Error('Reconnect Chat before asking.');
+    if (!query.askSideQuestion) throw new Error('This Claude Code cannot answer side questions.');
+    const answer = await query.askSideQuestion(question, { history }).catch((error: unknown) => {
+      // Older CLIs reject a request type they predate with this wording.
+      if (/unsupported control request|does not handle control_request/i.test(String(error)))
+        throw new Error('Update Claude Code to ask side questions.');
+      throw error;
+    });
+    if (!answer) throw new Error('Claude had no answer. Try again.');
+    return answer.response;
+  }
+
   async setPermissionMode(mode: ChatPermissionMode): Promise<void> {
     if (this.isClosed() || !this.query) throw new Error('Reconnect Chat before changing this.');
     if (this.opts.skipPermissions)
@@ -420,7 +553,7 @@ export class ClaudeChat implements AgentChat {
     this.state.error = undefined;
     const id = randomUUID();
     const accepted = new Promise<void>((resolve, reject) => {
-      this.pendingSend = { id, text, images, resolve, reject };
+      this.pendingSend = { id, text, images, at: Date.now(), resolve, reject };
     });
     this.input = {
       type: 'user',
@@ -544,7 +677,7 @@ export class ClaudeChat implements AgentChat {
     // The result event marks the turn finished. Keep Send disabled until it arrives.
   }
 
-  respond(id: string | number, decision: ChatDecision, answers?: Record<string, string>): void {
+  respond(id: string | number, { decision, answers, note }: ChatReply): void {
     const permission = this.permissions.get(String(id));
     if (!permission) throw new Error('This request is no longer pending.');
     const request = this.state.requests.find((request) => request.id === id);
@@ -558,7 +691,8 @@ export class ClaudeChat implements AgentChat {
       decision === 'decline'
         ? {
             behavior: 'deny',
-            message: 'User declined this request.',
+            // Without `interrupt` the turn goes on, so Claude acts on the note at once.
+            message: note ? declineWithNote(note) : 'User declined this request.',
             decisionClassification: 'user_reject',
           }
         : {
@@ -657,12 +791,24 @@ export class ClaudeChat implements AgentChat {
       kind: 'user',
       text: pending.text,
       ...(pending.images.length ? { images: pending.images } : {}),
+      // When the user sent it, not when Claude got round to it.
+      at: pending.at,
     });
     pending.resolve();
   }
+  /** Recounts the background tasks that keep the task busy; true when the count changed. */
+  private countBackgroundTasks(): boolean {
+    const held = heldBackgroundTasks(this.backgroundList, this.openEndedTasks) || undefined;
+    if (held === this.state.backgroundTasks) return false;
+    this.state.backgroundTasks = held;
+    return true;
+  }
   private fail(message: string): void {
     if (this.isClosed()) return;
+    this.withdrawUsageFetcher?.();
     this.state.status = 'closed';
+    // Background tasks end with the CLI process.
+    this.state.backgroundTasks = undefined;
     this.state.error = message;
     this.pendingSend?.reject(new Error(message));
     this.pendingSend = undefined;
@@ -701,9 +847,12 @@ export class ClaudeChat implements AgentChat {
       for (const listener of this.observers) listener(this.state);
     }, 50);
   }
-  private upsert(item: ChatItem): void {
-    this.changedItems.add(item.id);
-    const index = this.state.items.findIndex((existing) => existing.id === item.id);
+  private upsert(update: ChatItem): void {
+    this.changedItems.add(update.id);
+    const index = this.state.items.findIndex((existing) => existing.id === update.id);
+    // An item keeps the time it first appeared, however often it changes after.
+    const at = this.state.items[index]?.at ?? update.at ?? this.now();
+    const item = at === undefined ? update : { ...update, at };
     if (index < 0) this.state.items.push(item);
     else this.state.items[index] = item;
   }
@@ -802,14 +951,46 @@ export class ClaudeChat implements AgentChat {
             .join('\n'),
         ),
         details: `${tool}\n${JSON.stringify(input, null, 2)}`,
+        diffs: proposedDiffs(tool, input),
+        // A sub-agent's calls are not in the transcript; the call that started it is.
+        callId: this.subagentCalls.get(options.toolUseID) ?? options.toolUseID,
       });
       options.signal.addEventListener('abort', cancel, { once: true });
       this.publish();
     });
   };
 
+  /** Records that a message produced an item, so a message that supersedes it removes it. */
+  private own(uuid: string, itemId: string): void {
+    if (!uuid) return;
+    this.itemsByUuid.set(uuid, (this.itemsByUuid.get(uuid) ?? new Set()).add(itemId));
+  }
+
+  /**
+   * Removes what the named messages produced: the CLI replaces a refused reply, or one
+   * it dropped, together with its tool results. Unknown uuids are ignored, as the CLI
+   * names them again with every later message of the turn. True when any item went.
+   */
+  private removeSuperseded(uuids: unknown): boolean {
+    if (!Array.isArray(uuids) || !uuids.length) return false;
+    // A user message's own item is keyed by its uuid, including the prompt this app sent.
+    const removed = new Set(
+      uuids.flatMap((uuid) => [string(uuid), ...(this.itemsByUuid.get(string(uuid)) ?? [])]),
+    );
+    const count = this.state.items.length;
+    this.state.items = this.state.items.filter((item) => !removed.has(item.id));
+    for (const id of removed) this.streamed.delete(id);
+    return this.state.items.length < count;
+  }
+
+  /** Finished replies and command output only, never a call's arguments, which may cite someone
+   *  else's PR. The app checks a link belongs to the task before linking it. */
+  private notePrUrl(text: string): void {
+    const url = lastPrintedPrUrl(text);
+    if (url) this.state.printedPrUrl = url;
+  }
   /** A reply's complete text block, on the item streamed for it if there is one. */
-  private showText(reply: string, key: string, text: string): void {
+  private showText(reply: string, key: string, text: string): string {
     let id = this.shownText.get(key);
     if (!id) {
       // The CLI sends each block of a reply as its own message, so a block's index in
@@ -827,12 +1008,71 @@ export class ClaudeChat implements AgentChat {
       this.shownText.set(key, id);
     }
     this.upsert({ id, kind: 'assistant', text });
+    return id;
+  }
+
+  /** Puts a sub-agent's latest call on the shown call that started it, while that runs. */
+  private showSubagentStep(parentId: string, body: Record<string, unknown>): boolean {
+    // A nested sub-agent's parent is itself hidden; its steps count toward the outermost.
+    const rootId = this.subagentCalls.get(parentId) ?? parentId;
+    const calls = (Array.isArray(body.content) ? body.content : [])
+      .map(record)
+      .filter((block) => block.type === 'tool_use');
+    calls.forEach((block) => this.subagentCalls.set(string(block.id), rootId));
+    const call = calls[calls.length - 1];
+    const parent = this.state.items.find((item) => item.id === rootId);
+    if (!call || !parent?.activity || parent.activity.status !== 'running') return false;
+    const progress = describeToolCall(string(call.name), record(call.input));
+    this.upsert({ ...parent, activity: { ...parent.activity, progress } });
+    return true;
+  }
+
+  /** A sub-agent's calls stay hidden, but a note the user declined one with is theirs to see. */
+  private showSubagentNotes(body: Record<string, unknown>): boolean {
+    const notes = (Array.isArray(body.content) ? body.content : [])
+      .map(record)
+      .filter((block) => block.type === 'tool_result' && block.is_error)
+      .map((block) => ({
+        id: `${string(block.tool_use_id)}:note`,
+        text: declinedNote(contentText(block.content)),
+      }))
+      .filter((note) => note.text);
+    notes.forEach((note) => this.upsert({ ...note, kind: 'user' }));
+    return notes.length > 0;
   }
 
   /** `live` is false while replaying history, which the caller publishes once. */
   private receive(value: unknown, live = true): void {
     const message = record(value);
-    if (message.parent_tool_use_id) return; // Subagents are represented by their parent tool activity.
+    // Claude stops a sub-agent's shells when it ends; noting its calls before its message
+    // is dropped keeps a server that outlives it anyway from holding the task busy.
+    if (live && message.type === 'assistant')
+      openEndedCalls(message).forEach((id) => this.openEndedCallIds.add(id));
+    if (message.parent_tool_use_id) {
+      // A sub-agent's words and results stay its own; the call that started it
+      // shows what it is doing, so a long delegation does not look stuck.
+      const parent = string(message.parent_tool_use_id);
+      const body = record(message.message);
+      const shown =
+        message.type === 'assistant'
+          ? this.showSubagentStep(parent, body)
+          : this.showSubagentNotes(body);
+      if (shown) this.schedulePatch();
+      return;
+    }
+    // A background task that ends makes Claude start a turn nobody sent. Only a
+    // message's start counts, so stray output between turns cannot hold Send disabled.
+    if (
+      live &&
+      this.state.status === 'ready' &&
+      message.type === 'stream_event' &&
+      record(message.event).type === 'message_start'
+    ) {
+      this.state.status = 'working';
+      this.state.startedAt = Date.now();
+      this.state.interrupted = false;
+      this.state.error = undefined;
+    }
     if (message.type === 'system' && (message.subtype === 'init' || message.subtype === 'status')) {
       if (message.subtype === 'init') this.state.model = string(message.model) || this.state.model;
       // What the CLI resolved, which is not always what the settings asked for.
@@ -844,6 +1084,15 @@ export class ClaudeChat implements AgentChat {
     } else if (message.type === 'system' && message.subtype === 'commands_changed') {
       // Skills found mid-session, e.g. in a subdirectory the agent moved into.
       this.state.commands = chatCommands(message.commands);
+    } else if (message.type === 'system' && message.subtype === 'task_started') {
+      // The list names no command, so a server or monitor is known by the call that started it.
+      if (!this.openEndedCallIds.has(string(message.tool_use_id))) return;
+      this.openEndedTasks.add(string(message.task_id));
+      if (!this.countBackgroundTasks()) return;
+    } else if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
+      this.backgroundList = Array.isArray(message.tasks) ? message.tasks : [];
+      // Each publish sends the whole conversation, so only a changed count is worth one.
+      if (!this.countBackgroundTasks()) return;
     } else if (message.type === 'stream_event') {
       this.acceptSend();
       const event = record(message.event);
@@ -864,11 +1113,21 @@ export class ClaudeChat implements AgentChat {
         this.schedulePatch();
         return;
       }
+      // Tool input, thinking and block bounds stream many times a second and show
+      // nothing; only a new turn or the prompt it accepted changes the view.
+      if (live && (event.type === 'message_start' || this.changedItems.size > 0))
+        this.schedulePatch();
+      return;
     } else if (message.type === 'assistant' || message.type === 'user') {
       if (message.type === 'assistant' || message.uuid === this.pendingSend?.id) this.acceptSend();
+      const superseded = this.removeSuperseded(message.supersedes);
       const body = record(message.message);
-      const id = string(body.id) || string(message.uuid);
+      const uuid = string(message.uuid);
+      const id = string(body.id) || uuid;
       if (!id) return;
+      // The CLI renames a reply it keeps after a broken connection (`msg_cut_` and the
+      // streamed id), so its text completes the stream that was running instead.
+      const reply = message.aborted && this.streamId ? this.streamId : id;
       const content = Array.isArray(body.content)
         ? body.content
         : [{ type: 'text', text: string(body.content) }];
@@ -917,9 +1176,22 @@ export class ClaudeChat implements AgentChat {
       }
       content.forEach((value, index) => {
         const block = record(value);
-        if (message.type === 'assistant' && block.type === 'text')
-          this.showText(id, `${id}:${string(message.uuid)}:${index}`, string(block.text));
+        if (message.type === 'assistant' && block.type === 'text') {
+          this.own(uuid, this.showText(reply, `${id}:${uuid}:${index}`, string(block.text)));
+          this.notePrUrl(string(block.text));
+        }
+        // Thinking arrives whole, as its own message, before the words it leads to.
+        if (
+          message.type === 'assistant' &&
+          block.type === 'thinking' &&
+          string(block.thinking).trim()
+        ) {
+          const thinkingId = `${id}:${uuid}:${index}`;
+          this.upsert({ id: thinkingId, kind: 'thinking', text: string(block.thinking) });
+          this.own(uuid, thinkingId);
+        }
         if (block.type === 'tool_use') {
+          this.own(uuid, string(block.id));
           const tool = string(block.name),
             input = record(block.input);
           const type =
@@ -942,7 +1214,11 @@ export class ClaudeChat implements AgentChat {
             activity: {
               type,
               files: typeof input.file_path === 'string' ? [input.file_path] : undefined,
-              label: string(input.command) || string(input.file_path) || tool,
+              // A sub-agent is told apart from its siblings by what it was asked to do.
+              label:
+                string(input.command) ||
+                string(input.file_path) ||
+                (SUBAGENT_TOOLS.has(tool) ? describeToolCall(tool, input) : tool),
               status: 'running',
               ...(type === 'command' ? { command: string(input.command) } : {}),
               ...(diffs ? { diffs } : {}),
@@ -955,7 +1231,13 @@ export class ClaudeChat implements AgentChat {
           this.seenToolResults.add(resultId);
           const toolId = string(block.tool_use_id);
           const previous = this.state.items.find((item) => item.id === toolId);
-          const output = contentText(block.content);
+          // A decline with a note shows the note as what the user said, not the
+          // refusal's boilerplate as the tool's output.
+          const note = block.is_error ? declinedNote(contentText(block.content)) : '';
+          const output = note ? '' : contentText(block.content);
+          // A command such as `gh pr create` prints the task's PR; a file read or
+          // search prints others', and the reply repeats a link any other tool made.
+          if (previous?.activity?.command) this.notePrUrl(output);
           const diffs = block.is_error
             ? undefined
             : appliedDiffs(previous, message.tool_use_result);
@@ -975,12 +1257,22 @@ export class ClaudeChat implements AgentChat {
               ...previous?.activity,
               type: previous?.activity?.type ?? 'tool',
               label: previous?.activity?.label ?? 'Tool activity',
-              status: this.toolDecisions.get(toolId) ?? (block.is_error ? 'failed' : 'completed'),
+              status:
+                this.toolDecisions.get(toolId) ??
+                (note ? 'declined' : block.is_error ? 'failed' : 'completed'),
               ...(diffs ? { diffs } : {}),
             },
           });
+          if (note) this.upsert({ id: `${toolId}:note`, kind: 'user', text: note });
         }
       });
+      // Every item above changes through upsert, so a patch carries it: a long
+      // conversation would otherwise be resent for each tool call and result.
+      // A removal still sends the whole state.
+      if (!superseded) {
+        if (live) this.schedulePatch();
+        return;
+      }
     } else if (message.type === 'result') {
       // modelUsage is already cumulative across turns and includes subagents.
       // Summing result.usage would instead omit those calls and double-count replays.
@@ -1033,13 +1325,18 @@ export class ClaudeChat implements AgentChat {
         this.state.error = error;
       } else this.acceptSend();
       this.state.status = 'ready';
+      if (live) markTurnTook(this.state.items, Date.now(), { startedAt: this.state.startedAt });
       this.clearPermissions();
       this.settleActivities();
       this.seenToolResults.clear();
       this.streamed.clear();
       this.shownText.clear();
       this.toolDecisions.clear();
+      this.subagentCalls.clear();
       void this.refreshContextUsage();
+      if (live) requestClaudeUsageReport();
+      // A turn may have been /model or /effort, which the CLI applies without telling us.
+      void this.refreshAppliedModel();
     } else return;
     if (live) this.publish();
   }

@@ -3,6 +3,12 @@ import { PassThrough } from 'node:stream';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CodexChat } from './codex-chat.js';
+import type { AgentChatState } from '../shared/agent-chat-types.js';
+import {
+  applyChatStatePatch,
+  isChatStatePatch,
+  type ChatStateMessage,
+} from '../shared/chat-patch.js';
 
 const models = [
   {
@@ -46,7 +52,7 @@ function harness() {
     threadId?: string,
     turns: unknown[] = [],
     skills: unknown[] = [],
-    launch: { model?: string; effort?: string } = {},
+    launch: { model?: string; effort?: string; extraFolders?: string[] } = {},
   ) {
     const ready = chat.start('/worktree', threadId, false, launch);
     expect(messages[0]).toMatchObject({
@@ -353,6 +359,29 @@ describe('Codex chat app-server protocol', () => {
     h.chat.stop();
   });
 
+  it('shows the reasoning Codex summarizes, once it has some', async () => {
+    const h = harness();
+    await h.start();
+    const reasoning = (method: string, item: Record<string, unknown>) =>
+      h.receive({
+        method,
+        params: { item: { type: 'reasoning', summary: [], content: [], ...item } },
+      });
+    reasoning('item/started', { id: 'r' });
+    expect(h.chat.state.items).toEqual([]);
+    reasoning('item/completed', {
+      id: 'r',
+      summary: ['**Checking the offset**', 'It is applied twice.'],
+    });
+    expect(h.chat.state.items).toMatchObject([
+      { id: 'r', kind: 'thinking', text: '**Checking the offset**\n\nIt is applied twice.' },
+    ]);
+    // Raw reasoning stands in when Codex sends no summary.
+    reasoning('item/completed', { id: 'raw', content: ['Raw step.'] });
+    expect(h.chat.state.items[1]).toMatchObject({ kind: 'thinking', text: 'Raw step.' });
+    h.chat.stop();
+  });
+
   it('initializes before starting a thread and streams messages without duplicating completed items', async () => {
     const h = harness();
     await h.start();
@@ -387,6 +416,68 @@ describe('Codex chat app-server protocol', () => {
         { id: 'a', kind: 'assistant', text: 'Working on it' },
       ],
     });
+    h.chat.stop();
+  });
+
+  it('streams text as patches of the changed items and sends the full state at turn end', async () => {
+    const h = harness();
+    await h.start();
+    h.receive({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
+    h.receive({
+      method: 'item/completed',
+      params: {
+        item: { id: 'u', type: 'userMessage', content: [{ type: 'text', text: 'Run the tests' }] },
+      },
+    });
+    h.receive({
+      method: 'item/started',
+      params: { item: { id: 'cmd', type: 'commandExecution', command: 'npm test' } },
+    });
+    // Copies: a full state is the chat's own object, which later events change.
+    const sent: ChatStateMessage[] = [];
+    h.publish.mockImplementation((message: ChatStateMessage) => {
+      sent.push(structuredClone(message));
+    });
+    const observed: (string | undefined)[] = [];
+    h.chat.observe((state) => observed.push(state.items.find((item) => item.id === 'a')?.text));
+    const before = structuredClone(h.chat.state);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const delta = (method: string, itemId: string, text: string) =>
+      h.receive({ method, params: { itemId, delta: text } });
+
+    delta('item/commandExecution/outputDelta', 'cmd', 'PASS ');
+    delta('item/agentMessage/delta', 'a', 'All');
+    delta('item/agentMessage/delta', 'a', ' green');
+    await vi.advanceTimersByTimeAsync(50);
+    delta('item/agentMessage/delta', 'a', '.');
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(sent.map(isChatStatePatch)).toEqual([true, true]);
+    expect(sent[0]).toMatchObject({
+      items: [
+        { id: 'cmd', text: 'PASS ' },
+        { id: 'a', kind: 'assistant', text: 'All green' },
+      ],
+    });
+    expect(sent[1]).toMatchObject({
+      items: [{ id: 'a', kind: 'assistant', text: 'All green.' }],
+      itemIds: ['u', 'cmd', 'a'],
+    });
+    // Applied in order, the patches rebuild exactly the state the chat holds.
+    let rebuilt: AgentChatState | undefined = before;
+    for (const message of sent)
+      rebuilt = isChatStatePatch(message) ? applyChatStatePatch(rebuilt, message) : message;
+    expect(rebuilt).toEqual(structuredClone(h.chat.state));
+    // Observers such as the phone UI still see the whole state on every tick.
+    expect(observed).toEqual(['All green', 'All green.']);
+
+    h.receive({
+      method: 'turn/completed',
+      params: { turn: { id: 'turn-1', status: 'completed' } },
+    });
+    expect(sent).toHaveLength(3);
+    expect(isChatStatePatch(sent[2])).toBe(false);
+    expect(sent[2]).toMatchObject({ status: 'ready' });
     h.chat.stop();
   });
 
@@ -472,6 +563,32 @@ describe('Codex chat app-server protocol', () => {
     h.chat.stop();
   });
 
+  it('shows the change a file-change approval asks for on its card', async () => {
+    const h = harness();
+    await h.start();
+    const sent = h.chat.send('Fix the date');
+    h.reply({ turn: { id: 'turn' } });
+    await sent;
+    const changes = [
+      { path: 'src/dates.ts', kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-old\n+new' },
+    ];
+    h.receive({
+      method: 'item/started',
+      params: { item: { id: 'edit', type: 'fileChange', status: 'inProgress', changes } },
+    });
+    h.receive({
+      id: 'approve-edit',
+      method: 'item/fileChange/requestApproval',
+      params: { itemId: 'edit' },
+    });
+    expect(h.chat.state.requests[0]?.diffs).toEqual([
+      { path: 'src/dates.ts', diff: '@@ -1 +1 @@\n-old\n+new', added: 1, removed: 1 },
+    ]);
+    // Only the run with this edit in it waits for the user.
+    expect(h.chat.state.requests[0]?.callId).toBe('edit');
+    h.chat.stop();
+  });
+
   it('resumes the exact saved conversation and restores its history', async () => {
     const h = harness();
     await h.start('saved-thread', [
@@ -514,6 +631,49 @@ describe('Codex chat app-server protocol', () => {
       text: 'Failed test',
       activity: { command: 'npm test', status: 'failed', exitCode: 1 },
     });
+    h.chat.stop();
+  });
+
+  it("dates the user's messages and times each turn, from history and live", async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const h = harness();
+    await h.start('saved', [
+      {
+        id: 'turn-1',
+        startedAt: Date.UTC(2026, 11, 11, 9) / 1000,
+        completedAt: Date.UTC(2026, 11, 11, 9, 1, 30) / 1000,
+        items: [
+          { id: 'ask', type: 'userMessage', content: [{ type: 'text', text: 'Earlier' }] },
+          { id: 'answer', type: 'agentMessage', text: 'Done' },
+        ],
+      },
+    ]);
+    expect(h.chat.state.items.map(({ at, tookMs }) => ({ at, tookMs }))).toEqual([
+      { at: Date.UTC(2026, 11, 11, 9), tookMs: undefined },
+      { at: undefined, tookMs: 90_000 },
+    ]);
+
+    vi.setSystemTime(Date.UTC(2026, 11, 11, 10));
+    h.receive({ method: 'turn/started', params: { turn: { id: 'turn-2' } } });
+    const user = { id: 'now', type: 'userMessage', content: [{ type: 'text', text: 'Now this' }] };
+    h.receive({ method: 'item/started', params: { item: user } });
+    await vi.waitFor(() => expect(h.chat.state.items).toHaveLength(3));
+    vi.setSystemTime(Date.UTC(2026, 11, 11, 10, 1, 5));
+    // Codex completes the message item again; it keeps the time it was sent.
+    h.receive({ method: 'item/completed', params: { item: user } });
+    h.receive({
+      method: 'item/completed',
+      params: { item: { id: 'reply', type: 'agentMessage', text: 'All set' } },
+    });
+    h.receive({
+      method: 'turn/completed',
+      params: { turn: { id: 'turn-2', status: 'completed' } },
+    });
+    await vi.waitFor(() => expect(h.chat.state.status).toBe('ready'));
+    expect(h.chat.state.items.slice(2).map(({ at, tookMs }) => ({ at, tookMs }))).toEqual([
+      { at: Date.UTC(2026, 11, 11, 10), tookMs: undefined },
+      { at: undefined, tookMs: 65_000 },
+    ]);
     h.chat.stop();
   });
 
@@ -608,6 +768,22 @@ describe('Codex chat app-server protocol', () => {
     expect(other.chat.state).toMatchObject({ model: 'model-b', reasoningEffort: 'medium' });
   });
 
+  it('lets a new or resumed thread edit the task’s extra folders beside its worktree', async () => {
+    const roots = (h: ReturnType<typeof harness>) =>
+      (h.messages[2]?.params as { runtimeWorkspaceRoots?: unknown }).runtimeWorkspaceRoots;
+    for (const threadId of [undefined, 'saved']) {
+      const h = harness();
+      await h.start(threadId, [], [], { extraFolders: ['/code/api', '/code/docs'] });
+      expect(roots(h)).toEqual(['/worktree', '/code/api', '/code/docs']);
+      h.chat.stop();
+      // Left out, a resumed thread keeps the roots it saved, as before extra folders existed.
+      const plain = harness();
+      await plain.start(threadId, [], [], { extraFolders: [] });
+      expect(roots(plain)).toBeUndefined();
+      plain.chat.stop();
+    }
+  });
+
   it('restores the resolved model and effort and applies a selection to subsequent turns', async () => {
     const h = harness();
     await h.start('saved');
@@ -677,13 +853,60 @@ describe('Codex chat app-server protocol', () => {
     });
     expect(h.chat.state.requests[0]).toMatchObject({ id: 'approval-1', kind: 'approval' });
     expect(h.messages[h.messages.length - 1]?.id).not.toBe('approval-1');
-    h.chat.respond('approval-1', 'decline');
+    h.chat.respond('approval-1', { decision: 'decline' });
     expect(h.messages[h.messages.length - 1]).toEqual({
       id: 'approval-1',
       result: { decision: 'decline' },
     });
     expect(h.chat.state.requests).toEqual([]);
-    expect(() => h.chat.respond('approval-1', 'accept')).toThrow('no longer pending');
+    expect(() => h.chat.respond('approval-1', { decision: 'accept' })).toThrow('no longer pending');
+    h.chat.stop();
+  });
+
+  it("steers the running turn with a decline's note, or starts the next turn with it", async () => {
+    const h = harness();
+    await h.start();
+    const sent = h.chat.send('Install deps');
+    h.reply({ turn: { id: 'turn-1' } });
+    await sent;
+    const ask = (id: string) =>
+      h.receive({
+        id,
+        method: 'item/commandExecution/requestApproval',
+        params: { command: 'npm i' },
+      });
+    ask('approval-1');
+    h.chat.respond('approval-1', { decision: 'decline', note: 'Use pnpm' });
+    const steer = h.messages[h.messages.length - 1];
+    expect(h.messages[h.messages.length - 2]).toEqual({
+      id: 'approval-1',
+      result: { decision: 'decline' },
+    });
+    expect(steer).toMatchObject({
+      method: 'turn/steer',
+      params: {
+        threadId: 'thread-1',
+        expectedTurnId: 'turn-1',
+        input: [{ type: 'text', text: 'Use pnpm' }],
+      },
+    });
+    h.reply({ turnId: 'turn-1' });
+    await vi.waitFor(() => expect(h.chat.state.error).toBeUndefined());
+    // The decline can end the turn before the note arrives: the note opens the next one.
+    ask('approval-2');
+    h.chat.respond('approval-2', { decision: 'decline', note: 'Then stop here' });
+    h.receive({
+      method: 'turn/completed',
+      params: { turn: { id: 'turn-1', status: 'completed' } },
+    });
+    h.receive({ id: h.messages[h.messages.length - 1]?.id, error: { message: 'no active turn' } });
+    await vi.waitFor(() =>
+      expect(h.messages[h.messages.length - 1]).toMatchObject({
+        method: 'turn/start',
+        params: { input: [{ type: 'text', text: 'Then stop here' }] },
+      }),
+    );
+    expect(h.chat.state.status).toBe('working');
     h.chat.stop();
   });
 
@@ -697,7 +920,7 @@ describe('Codex chat app-server protocol', () => {
     });
     // Codex never offers to remember, so this can only come from a stale card.
     expect(h.chat.state.requests[0].canAlwaysAllow).toBeUndefined();
-    h.chat.respond('approval-2', 'accept-always');
+    h.chat.respond('approval-2', { decision: 'accept-always' });
     expect(h.messages[h.messages.length - 1]).toEqual({
       id: 'approval-2',
       result: { decision: 'accept' },
@@ -722,7 +945,7 @@ describe('Codex chat app-server protocol', () => {
       },
     };
     h.receive(request);
-    h.chat.respond(99, 'accept', { choice: 'Simple' });
+    h.chat.respond(99, { decision: 'accept', answers: { choice: 'Simple' } });
     expect(h.messages[h.messages.length - 1]).toEqual({
       id: 99,
       result: { answers: { choice: { answers: ['Simple'] } } },
@@ -776,7 +999,7 @@ describe('Codex chat app-server protocol', () => {
       text: expect.stringContaining('create_task'),
       details: expect.stringContaining('"name": "x"'),
     });
-    h.chat.respond(80, 'accept');
+    h.chat.respond(80, { decision: 'accept' });
     expect(h.messages[h.messages.length - 1]).toEqual({
       id: 80,
       result: { action: 'accept', content: {} },
@@ -806,14 +1029,14 @@ describe('Codex chat app-server protocol', () => {
     h.receive({ method: 'turn/completed', params: { turn: { status: 'completed' } } });
     expect(h.chat.state.requests).toEqual([]);
     // A stale card cannot answer an elicitation Codex already settled.
-    expect(() => h.chat.respond(85, 'accept')).toThrow('no longer pending');
+    expect(() => h.chat.respond(85, { decision: 'accept' })).toThrow('no longer pending');
     // A later ordinary request reusing the id is answered in its own shape.
     h.receive({
       id: 85,
       method: 'item/commandExecution/requestApproval',
       params: { command: 'ls' },
     });
-    h.chat.respond(85, 'accept');
+    h.chat.respond(85, { decision: 'accept' });
     expect(h.messages[h.messages.length - 1]).toEqual({ id: 85, result: { decision: 'accept' } });
     h.chat.stop();
   });

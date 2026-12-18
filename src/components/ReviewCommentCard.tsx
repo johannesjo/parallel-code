@@ -51,7 +51,7 @@ export function ReviewCommentCard(props: ReviewCommentCardProps) {
         'border-radius': '0 4px 4px 0',
         background: theme.bgElevated,
         padding: '8px 12px',
-        'font-family': "'JetBrains Mono', monospace",
+        'font-family': 'var(--font-ui)',
       }}
     >
       {/* Header row */}
@@ -117,7 +117,7 @@ export function ReviewCommentCard(props: ReviewCommentCardProps) {
               'border-radius': 'var(--radius-xs)',
               color: theme.fg,
               'font-size': sf(13),
-              'font-family': "'JetBrains Mono', monospace",
+              'font-family': 'var(--font-ui)',
               padding: '4px 8px',
               'margin-top': '4px',
               outline: 'none',

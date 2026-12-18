@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { mockDiff, mockRequest, mockInvoke } = vi.hoisted(() => ({
   mockDiff: { raw: '' },
   mockRequest: vi.fn(),
-  mockInvoke: vi.fn(() => Promise.resolve(undefined)),
+  mockInvoke: vi.fn(
+    (_channel: string, _args?: unknown): Promise<unknown> => Promise.resolve(undefined),
+  ),
 }));
 vi.mock('../lib/model-request', () => ({ startModelRequest: mockRequest }));
 vi.mock('../lib/ipc', () => ({ invoke: mockInvoke }));
@@ -165,7 +167,8 @@ describe('startTurnWatcher', () => {
       ],
     });
     expect(store.tasks.t1.codeFingerprint).toBeUndefined();
-    expect(mockInvoke).not.toHaveBeenCalled();
+    // Only the check that the linked file is there; no git read.
+    expect(mockInvoke.mock.calls.map(([channel]) => channel)).toEqual([IPC.CheckPathExists]);
   });
 
   it('reads an idle task once when a diff card is on, without waiting for a turn', async () => {
@@ -272,9 +275,7 @@ describe('startTurnWatcher', () => {
     const source = { kind: 'check', checkId: 'verify', mode: 'exit-code', trigger: 'after-turn' };
     setStore('cardDefinitions', [{ ...card, source } as CardDefinition]);
     const checkRuns = () =>
-      (mockInvoke.mock.calls as unknown as [string, Record<string, unknown>][]).filter(
-        ([channel]) => channel === IPC.RunCardCheck,
-      );
+      mockInvoke.mock.calls.filter(([channel]) => channel === IPC.RunCardCheck);
     vi.useFakeTimers();
     try {
       setStore('taskOrder', ['t1']);

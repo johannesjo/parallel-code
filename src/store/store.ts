@@ -11,7 +11,6 @@ export {
   getProjectPath,
   getProjectBranchPrefix,
   pickAndAddProject,
-  addDocumentProject,
   codeProjects,
   isDocumentProject,
   validateProjectPaths,
@@ -84,7 +83,6 @@ export {
   uncollapseTask,
   getGitHubDropDefaults,
   setNewTaskDropUrl,
-  setNewTaskPrefillPrompt,
   setPlanContent,
   toggleAITerminalLayout,
   setTaskLastInputAt,
@@ -122,6 +120,7 @@ export {
   triggerAction,
   getTaskFocusedPanel,
   setTaskFocusedPanel,
+  recordTaskFocusedPanel,
   aiTerminalPanelId,
   shellPanelId,
   isPanelFocused,
@@ -131,6 +130,7 @@ export {
   unfocusSidebar,
   unfocusPlaceholder,
   focusBoardSidePanel,
+  isSideColumnPanel,
   samePanelKindIn,
   switchTaskKeepingPanel,
   navigateRow,
@@ -156,7 +156,6 @@ export {
   getTaskViewportVisibility,
   setTaskViewportVisibility,
   toggleSidebar,
-  toggleArena,
   openThinkingSpace,
   setDocumentWorkspacesEnabled,
   setVoiceToursEnabled,
@@ -185,10 +184,12 @@ export {
   setShowPromptInput,
   setModelTaskNames,
   setTaskNameModel,
+  setTaskSideCollapsed,
   setBriefModel,
   setReviewGuidance,
   setShowSidebarTips,
   setShowSidebarProgress,
+  setShowUsageAsUsed,
   setSidebarNeedsInputFirst,
   setArchivedChildrenShown,
   setProjectTasksCollapsed,
@@ -368,3 +369,4 @@ export { allProjectChecks, draftCard } from './card-layout';
 export { cardTaskState, refreshBranchFacts } from './app-facts';
 export { cardCheck, getCheckCardRun, runCheckCard, runFinishCheckCards } from './card-checks';
 export { getModelCardRun, runFinishCards, runModelCard, updateModelCards } from './card-models';
+export { removeCardItem } from './card-values';

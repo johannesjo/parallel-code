@@ -62,6 +62,11 @@ export interface ProjectDelegationPolicy {
    * of a task. On unless `false`, so a push that leaves it out fails safe.
    */
   confirmTasks?: boolean;
+  /**
+   * Whether agents elsewhere may name this project to start a task in it: false for
+   * document projects and folders without Git, which have no worktree to give a task.
+   */
+  takesTasks?: boolean;
 }
 
 export interface DelegationSnapshot {
@@ -76,6 +81,8 @@ export interface IndependentTaskRequest {
   creatorTaskId: string;
   name: string;
   prompt: string;
+  /** Another project the user allowed the task in; absent for the creator's own project. */
+  projectId?: string;
   /** A card title on the project's KANBAN.md to link the task to, as starting it there would. */
   card?: string;
   /** The agent's request ID: the renderer still knows a request Project chat proposed. */
@@ -184,6 +191,8 @@ export type DelegationRequest =
   | { action: 'register'; task: TaskAuthorityInput }
   | { action: 'unregister'; taskId: string }
   | { action: 'projectPolicy'; policy: ProjectDelegationPolicy }
+  /** Agents can no longer name a removed project to start tasks there. */
+  | { action: 'projectRemoved'; projectId: string }
   | { action: 'orchestrationSetting'; enabled: boolean }
   | { action: 'crossProjectReadSetting'; enabled: boolean }
   | { action: 'pause'; taskId: string; paused: boolean }

@@ -37,6 +37,8 @@ export async function choice(message: string, options: ChoiceOptions): Promise<n
 interface OpenDialogOptions {
   directory?: boolean;
   multiple?: boolean;
+  /** Offer only Markdown and HTML files. */
+  documents?: boolean;
 }
 
 export async function openDialog(options?: OpenDialogOptions): Promise<string | string[] | null> {

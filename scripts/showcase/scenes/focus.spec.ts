@@ -11,6 +11,10 @@ test('focus: one task with its agent, shell and notes', async () => {
     shell: true,
   });
   try {
+    // Branch facts are read once the idle task has settled, before the send starts its turn.
+    await expect(page.getByRole('region', { name: 'Cards' })).toContainText('Up to date', {
+      timeout: 30_000,
+    });
     await sendChatMessage(page, 'five-day-forecast', 'Also show min/max temperature per day.');
     await expect(taskColumn(page, 'five-day-forecast')).toContainText('Adding min/max');
     // Real output from the task's worktree, so the shell reads as in use.

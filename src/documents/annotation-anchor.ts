@@ -1,4 +1,4 @@
-import type { DocumentAnchor } from './types';
+import type { AnchorExcerpt, DocumentAnchor } from './types';
 import { blockRangeText, nearestHeading, type DocumentBlock } from './markdown-blocks';
 
 /** Characters of neighbouring text kept on either side of an anchor. */
@@ -30,6 +30,46 @@ export function createAnchor(
     suffix: normalize(after).slice(0, CONTEXT_CHARS),
     heading: nearestHeading(blocks, start),
   };
+}
+
+/** Marks only the picked words in the editor, when the selection recorded them. */
+export function withExcerpt(anchor: DocumentAnchor, excerpt?: AnchorExcerpt): DocumentAnchor {
+  return excerpt ? { ...anchor, excerpt } : anchor;
+}
+
+/**
+ * The anchor of a comment on text the document's blocks do not hold, such as
+ * what a page's script draws. It is an ordinary anchor with the selected text
+ * as its quote and no context, so an older app version loads it unchanged and
+ * the file's validation (lines from 1) accepts it. Relocation then finds no
+ * passage for the quote and lists the comment as not in the text; line 1 is
+ * only the placeholder those fields need, the quote is what is sent to the agent.
+ */
+export function unplacedAnchor(
+  path: string,
+  baseSha: string | null,
+  quote: string,
+): DocumentAnchor {
+  return {
+    path,
+    baseSha,
+    startLine: 1,
+    endLine: 1,
+    quote: normalize(quote),
+    prefix: '',
+    suffix: '',
+  };
+}
+
+/**
+ * Whether an anchor came from `unplacedAnchor`. The format has no flag for it,
+ * so it goes by the placeholder shape: line 1 and no context. A placed anchor
+ * only looks like that when its quote is a one-line file's whole text.
+ */
+export function isUnplacedAnchor(
+  anchor: Pick<DocumentAnchor, 'startLine' | 'endLine' | 'prefix' | 'suffix'>,
+): boolean {
+  return anchor.startLine === 1 && anchor.endLine === 1 && !anchor.prefix && !anchor.suffix;
 }
 
 export interface AnchorLocation {

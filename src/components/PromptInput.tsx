@@ -1104,7 +1104,7 @@ export function PromptInput(props: PromptInputProps) {
               left: '8px',
               'font-size': '11px',
               color: theme.accent,
-              background: `${theme.accent}22`,
+              background: `color-mix(in srgb, ${theme.accent} 13%, transparent)`,
               padding: '1px 6px',
               'border-radius': 'var(--radius-xs)',
               'pointer-events': 'none',
@@ -1113,6 +1113,31 @@ export function PromptInput(props: PromptInputProps) {
           >
             {store.mcpOrchestrationEnabled ? 'Staged for auto-send' : 'Ready for review'}
           </div>
+        </Show>
+        {/* Shown with the staged label, in the strip reserved for it, so it never narrows the box. */}
+        <Show when={autoFireCountdownText()}>
+          {(countdown) => (
+            <div
+              style={{
+                position: 'absolute',
+                top: '4px',
+                right: '8px',
+                // Clear of the staged label's longest text, "Staged for auto-send".
+                left: '150px',
+                'text-align': 'right',
+                overflow: 'hidden',
+                'text-overflow': 'ellipsis',
+                'white-space': 'nowrap',
+                'font-size': '11px',
+                color: theme.fgSubtle,
+                padding: '1px 0',
+                'pointer-events': 'none',
+                'z-index': '1',
+              }}
+            >
+              {countdown()}
+            </div>
+          )}
         </Show>
         <textarea
           class="prompt-textarea"
@@ -1147,7 +1172,9 @@ export function PromptInput(props: PromptInputProps) {
           style={{
             flex: '1',
             background: theme.bgInput,
-            border: staged() ? `1px solid ${theme.accent}60` : `1px solid ${theme.border}`,
+            border: staged()
+              ? `1px solid color-mix(in srgb, ${theme.accent} 38%, transparent)`
+              : `1px solid ${theme.border}`,
             'border-radius': 'var(--radius-lg)',
             padding: '6px 36px 6px 10px',
             color: theme.fg,
@@ -1210,18 +1237,6 @@ export function PromptInput(props: PromptInputProps) {
           </div>
         </Show>
       </div>
-      <Show when={autoFireCountdownText() !== null}>
-        <div
-          style={{
-            'font-size': '11px',
-            color: theme.fgSubtle,
-            padding: '2px 4px',
-            'margin-top': '2px',
-          }}
-        >
-          {autoFireCountdownText()}
-        </div>
-      </Show>
     </div>
   );
 }

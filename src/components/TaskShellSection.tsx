@@ -28,7 +28,7 @@ import { fileLinkMenu, type ChangesLink } from './file-link-menu';
 import { findBareFile } from '../lib/find-bare-file';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { createImageViewer } from './ImageViewer';
-import { sendImageToAgent } from './send-image-to-agent';
+import { imageDestinationForTask } from './send-image-to-agent';
 import { editAsDocument } from '../documents/store';
 import { CloseIcon, SendIcon, TerminalSmallIcon } from './icons';
 import { terminalOutputPrompt } from '../lib/terminal-output-prompt';
@@ -160,7 +160,7 @@ export function TaskShellSection(props: TaskShellSectionProps) {
     return '140px';
   };
 
-  const markdownViewer = createMarkdownViewer();
+  const markdownViewer = createMarkdownViewer(() => props.task.id);
   const imageViewer = createImageViewer();
 
   return (
@@ -384,24 +384,20 @@ export function TaskShellSection(props: TaskShellSectionProps) {
                     args={launch?.args ?? ['-l']}
                     envFile={launch?.envFile}
                     cwd={props.task.worktreePath}
-                    onEditAsDocument={store.documentWorkspacesEnabled ? editAsDocument : undefined}
+                    onEditAsDocument={
+                      store.documentWorkspacesEnabled
+                        ? (path) => editAsDocument(path, props.task.id)
+                        : undefined
+                    }
                     fileLinkMenu={(filePath, line) =>
                       fileLinkMenu(filePath, line, {
+                        taskId: props.task.id,
                         worktreePath: props.task.worktreePath,
                         openDialog: markdownViewer.show,
                         openInSidePanel: props.onOpenInSidePanel,
                         changes: props.changes,
-                        // A screenshot a command made goes to the task's agent, if it has one.
-                        openImage: (path) => {
-                          const taskId = props.task.id;
-                          const agentId = props.task.agentIds[0];
-                          imageViewer.show(
-                            path,
-                            agentId
-                              ? (image) => sendImageToAgent(taskId, agentId, image)
-                              : undefined,
-                          );
-                        },
+                        openImage: (path) =>
+                          imageViewer.show(path, imageDestinationForTask(props.task.id)),
                       })
                     }
                     findBareFile={(name) => findBareFile(name, props.task)}

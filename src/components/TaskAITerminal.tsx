@@ -1,7 +1,5 @@
-import { Show, For, createSignal, createEffect, onMount, onCleanup, untrack } from 'solid-js';
-import { Portal } from 'solid-js/web';
-import { createAnchorEffect, placeBelow, type BelowAnchor } from '../lib/floating';
-import { focusFirstMenuItem, handleMenuKeyDown } from '../lib/menu-keys';
+import { Show, For, createSignal, createEffect, onCleanup, untrack } from 'solid-js';
+import { PopupMenu } from './PopupMenu';
 import type { TranscriptMarks } from '../investigation/transcript';
 
 import {
@@ -13,6 +11,7 @@ import {
   markAgentOutput,
   registerFocusFn,
   unregisterFocusFn,
+  triggerFocus,
   setTaskFocusedPanel,
   aiTerminalPanelId,
   isPanelFocused,
@@ -29,6 +28,7 @@ import {
   dockerMountsWorktreeParent,
 } from '../store/store';
 import { markDirty } from '../lib/terminalFitManager';
+import { isTaskTerminalBorrowed } from '../lib/task-terminal-host';
 import { forgetAgentOutput, isAgentAskingQuestion, isAgentSettled } from '../store/taskStatus';
 import { isAgentSuspended } from '../store/agent-suspend';
 import { warn as logWarn } from '../lib/log';
@@ -42,7 +42,7 @@ import { findBareFile } from '../lib/find-bare-file';
 import { parseTeleportRepoMismatch } from '../lib/claude-session-url';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
 import { createImageViewer } from './ImageViewer';
-import { sendImageToAgent } from './send-image-to-agent';
+import { imageDestinationForTask } from './send-image-to-agent';
 import { SessionPicker } from './SessionPicker';
 import { createResumeWithFlags } from './resume-with-flags';
 import { AgentChatView } from './AgentChatView';
@@ -130,7 +130,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
     registerAction(key, open);
     onCleanup(() => unregisterAction(key, open));
   });
-  const markdownViewer = createMarkdownViewer();
+  const markdownViewer = createMarkdownViewer(() => props.task.id);
   const imageViewer = createImageViewer();
   /** Markdown the caller doesn't take opens in the dialog. */
   const routeMarkdown = (filePath: string) => {
@@ -276,6 +276,15 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
   };
 
   function selectAgent(agentId: string) {
+    if (isTaskTerminalBorrowed(props.task.id)) {
+      // Remember the tab for Open task, but keep the document active. The
+      // usual focus scheduler only runs for the active task's own panels.
+      const panel = aiTerminalPanelId(agentId);
+      setStore('tasks', props.task.id, 'selectedAgentId', agentId);
+      setStore('focusedPanel', props.task.id, panel);
+      triggerFocus(`${props.task.id}:${panel}`);
+      return;
+    }
     setActiveTask(props.task.id);
     props.onSelectAgent?.(agentId);
     setActiveAgent(agentId);
@@ -288,12 +297,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
     const nextAgentId = ids[idx + 1] ?? ids[idx - 1];
     const wasSelected = props.selectedAgentId === agentId;
     await closeAgentInTask(props.task.id, agentId);
-    if (wasSelected && nextAgentId) {
-      setActiveTask(props.task.id);
-      props.onSelectAgent?.(nextAgentId);
-      setActiveAgent(nextAgentId);
-      setTaskFocusedPanel(props.task.id, aiTerminalPanelId(nextAgentId));
-    }
+    if (wasSelected && nextAgentId) selectAgent(nextAgentId);
   }
 
   function registerAgentFocus(agentId: string, focusFn: () => void) {
@@ -315,9 +319,10 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
           display: 'flex',
           'flex-direction': 'column',
         }}
-        onPointerDown={() =>
-          setTaskFocusedPanel(props.task.id, aiTerminalPanelId(props.selectedAgentId))
-        }
+        onPointerDown={() => {
+          if (!isTaskTerminalBorrowed(props.task.id))
+            setTaskFocusedPanel(props.task.id, aiTerminalPanelId(props.selectedAgentId));
+        }}
       >
         <InfoBar
           class="agent-info-bar"
@@ -395,6 +400,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                         <Show when={props.task.agentIds.length > 1}>
                           <button
                             type="button"
+                            class="btn-secondary"
                             title="Close AI agent"
                             onClick={(e) => {
                               e.stopPropagation();
@@ -427,6 +433,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
               <Show when={multipleAgents()}>
                 <button
                   type="button"
+                  class="btn-secondary"
                   title={
                     tabsMode() ? 'Show agents side by side' : 'Show one agent at a time (tabs)'
                   }
@@ -460,7 +467,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                   </Show>
                 </button>
               </Show>
-              <AddAgentMenu taskId={props.task.id} />
+              <AddAgentMenu taskId={props.task.id} onSelect={selectAgent} />
               <Show when={agentChatProvider(firstAgentId())}>
                 <div
                   class="agent-view-switch"
@@ -551,6 +558,7 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                 onSelect={() => selectAgent(agentId)}
                 fileLinkMenu={(filePath, line) =>
                   fileLinkMenu(filePath, line, {
+                    taskId: props.task.id,
                     worktreePath: props.task.worktreePath,
                     openDialog: markdownViewer.show,
                     openMarkdown: props.onFileLink ? routeMarkdown : undefined,
@@ -558,12 +566,18 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
                     changes: props.changes,
                     openImage: (path) => {
                       const taskId = props.task.id;
-                      imageViewer.show(path, (image) => sendImageToAgent(taskId, agentId, image));
+                      imageViewer.show(path, imageDestinationForTask(taskId, agentId));
                     },
                   })
                 }
+                onOpenInSidePanel={props.onOpenInSidePanel}
+                changes={props.changes}
                 findBareFile={(name) => findBareFile(name, props.task)}
-                onEditAsDocument={store.documentWorkspacesEnabled ? editAsDocument : undefined}
+                onEditAsDocument={
+                  store.documentWorkspacesEnabled
+                    ? (path) => editAsDocument(path, props.task.id)
+                    : undefined
+                }
                 onReview={props.onReview}
                 onOpenTour={props.onOpenTour}
                 onSendSelection={
@@ -616,31 +630,21 @@ export function TaskAITerminal(props: TaskAITerminalProps) {
   );
 }
 
-function AddAgentMenu(props: { taskId: string }) {
+function AddAgentMenu(props: { taskId: string; onSelect: (agentId: string) => void }) {
   const [open, setOpen] = createSignal(false);
   const [addingAgentId, setAddingAgentId] = createSignal<string | null>(null);
-  let menuRef: HTMLSpanElement | undefined;
+  let trigger: HTMLButtonElement | undefined;
 
   const availableAgents = () => store.availableAgents.filter((agent) => agent.available !== false);
-
-  const handleClickOutside = (e: MouseEvent) => {
-    if (menuRef && !menuRef.contains(e.target as Node)) setOpen(false);
-  };
-
-  onMount(() => document.addEventListener('mousedown', handleClickOutside));
-  onCleanup(() => document.removeEventListener('mousedown', handleClickOutside));
 
   async function addAgent(agentDef: AgentDef) {
     if (addingAgentId()) return;
     setAddingAgentId(agentDef.id);
     try {
       const agentId = await addAgentToTask(props.taskId, agentDef);
-      if (agentId) {
-        setActiveTask(props.taskId);
-        setActiveAgent(agentId);
-        setTaskFocusedPanel(props.taskId, aiTerminalPanelId(agentId));
-      }
+      // Close first: the menu hands focus back to "+", then the new agent takes it.
       setOpen(false);
+      if (agentId) props.onSelect(agentId);
     } catch (err) {
       console.error('Failed to add agent:', err);
     } finally {
@@ -649,10 +653,14 @@ function AddAgentMenu(props: { taskId: string }) {
   }
 
   return (
-    <span style={{ position: 'relative', display: 'inline-flex' }} ref={(el) => (menuRef = el)}>
+    <span style={{ position: 'relative', display: 'inline-flex' }}>
       <button
+        ref={trigger}
         type="button"
+        class="btn-secondary"
         title="Add AI agent"
+        aria-haspopup="menu"
+        aria-expanded={open()}
         onClick={(e) => {
           e.stopPropagation();
           setOpen(!open());
@@ -674,28 +682,26 @@ function AddAgentMenu(props: { taskId: string }) {
         <PlusSmallIcon size={13} />
       </button>
       <Show when={open()}>
-        <div
-          style={{
-            position: 'absolute',
-            top: '100%',
-            right: '0',
-            'margin-top': '4px',
-            background: theme.bgElevated,
-            border: `1px solid ${theme.border}`,
-            'border-radius': 'var(--radius-sm)',
-            padding: '4px 0',
-            'z-index': '30',
-            'min-width': '180px',
-            'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
-          }}
+        <PopupMenu
+          label="Add agent"
+          anchor={trigger}
+          width={180}
+          layer="var(--z-floating)"
+          onClose={() => setOpen(false)}
+          style={COMPACT_MENU}
         >
-          <div style={{ padding: '4px 10px', 'font-size': sf(11), color: theme.fgMuted }}>
+          <div
+            aria-hidden="true"
+            style={{ padding: '4px 10px', 'font-size': sf(11), color: theme.fgMuted }}
+          >
             Add agent
           </div>
           <For each={availableAgents()}>
             {(agentDef) => (
               <button
                 type="button"
+                role="menuitem"
+                class="menu-row"
                 title={agentDef.description}
                 disabled={addingAgentId() !== null}
                 onClick={(e) => {
@@ -713,19 +719,12 @@ function AddAgentMenu(props: { taskId: string }) {
                   'font-size': sf(11),
                   'text-align': 'left',
                 }}
-                onMouseEnter={(e) => {
-                  if (addingAgentId() === null) e.currentTarget.style.background = theme.bgHover;
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background =
-                    addingAgentId() === agentDef.id ? theme.bgSelected : 'transparent';
-                }}
               >
                 {agentDef.name}
               </button>
             )}
           </For>
-        </div>
+        </PopupMenu>
       </Show>
     </span>
   );
@@ -757,6 +756,9 @@ function AgentTerminalPane(props: {
   visible: boolean;
   onSelect: () => void;
   fileLinkMenu: (filePath: string, line: number | undefined) => FileLinkMenu;
+  /** For the chat view's file links, which build their menu with the chat's own viewers. */
+  onOpenInSidePanel?: (relativePath: string) => void;
+  changes?: ChangesLink;
   findBareFile: (name: string) => Promise<string | undefined>;
   onEditAsDocument?: (filePath: string) => void;
   onReady: (agentId: string, focusFn: () => void) => void;
@@ -922,6 +924,8 @@ function AgentTerminalPane(props: {
               <AgentChatView
                 onReview={props.onReview}
                 onOpenTour={props.onOpenTour}
+                onOpenInSidePanel={props.onOpenInSidePanel}
+                changes={props.changes}
                 task={props.task}
                 agentId={props.agentId}
                 active={
@@ -1062,32 +1066,12 @@ function AgentTerminalPane(props: {
 /** Restart/switch-agent dropdown menu shown on the exit badge. */
 function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
   const [showAgentMenu, setShowAgentMenu] = createSignal(false);
-  const [place, setPlace] = createSignal<BelowAnchor>({ top: 0, right: 0, maxHeight: 320 });
-  let menuRef: HTMLSpanElement | undefined;
   let toggle: HTMLButtonElement | undefined;
-  let panel: HTMLDivElement | undefined;
-
-  const handleClickOutside = (e: MouseEvent) => {
-    const target = e.target as Node;
-    if (menuRef && !menuRef.contains(target) && !panel?.contains(target)) {
-      setShowAgentMenu(false);
-    }
-  };
-  // The exit badge sits in a pane that clips its overflow; beside a document
-  // the menu was cut off at the pane's edge, so it floats over the window.
-  createAnchorEffect(showAgentMenu, () => {
-    if (!toggle) return;
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
-    setPlace(placeBelow(toggle.getBoundingClientRect(), 160, viewport));
-  });
-
-  onMount(() => document.addEventListener('mousedown', handleClickOutside));
-  onCleanup(() => document.removeEventListener('mousedown', handleClickOutside));
 
   return (
-    <span style={{ position: 'relative', display: 'inline-flex' }} ref={(el) => (menuRef = el)}>
+    <span style={{ position: 'relative', display: 'inline-flex' }}>
       <button
-        class="btn-with-icon"
+        class="btn-secondary btn-with-icon"
         onClick={(e) => {
           e.stopPropagation();
           restartAgent(props.agentId, false);
@@ -1108,6 +1092,7 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
       </button>
       <button
         ref={toggle}
+        class="btn-secondary"
         aria-label="More ways to restart"
         aria-haspopup="menu"
         aria-expanded={showAgentMenu()}
@@ -1128,99 +1113,71 @@ function AgentRestartMenu(props: { agentId: string; agentDefId: string }) {
         ▾
       </button>
       <Show when={showAgentMenu()}>
-        <Portal>
-          {/* Floating outside the pane, it is no longer next in tab order after the
-              toggle, so focus moves in on open and returns on Escape. */}
+        {/* The exit badge sits in a pane that clips its overflow; beside a document
+            the menu was cut off at the pane's edge, so it floats over the window. */}
+        <PopupMenu
+          label="Restart with"
+          anchor={toggle}
+          width={160}
+          layer="var(--z-floating)"
+          onClose={() => setShowAgentMenu(false)}
+          style={COMPACT_MENU}
+        >
           <div
-            ref={(el) => {
-              panel = el;
-              focusFirstMenuItem(el);
-            }}
-            role="menu"
-            aria-label="Restart with"
-            onKeyDown={(e) =>
-              handleMenuKeyDown(e, () => {
-                setShowAgentMenu(false);
-                toggle?.focus();
-              })
-            }
-            // A shortcut that moves on to another pane would leave it floating there.
-            onFocusOut={(e) => {
-              const next = e.relatedTarget as Node | null;
-              if (next && !panel?.contains(next) && !menuRef?.contains(next)) {
-                setShowAgentMenu(false);
-              }
-            }}
+            aria-hidden="true"
             style={{
-              position: 'fixed',
-              top: `${place().top}px`,
-              right: `${place().right}px`,
-              'max-height': `${place().maxHeight}px`,
-              'overflow-y': 'auto',
-              background: theme.bgElevated,
-              border: `1px solid ${theme.border}`,
-              'border-radius': 'var(--radius-sm)',
-              padding: '4px 0',
-              'z-index': 'var(--z-floating)',
-              'min-width': '160px',
-              'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
+              padding: '4px 10px',
+              'font-size': sf(11),
+              color: theme.fgMuted,
             }}
           >
-            <div
-              aria-hidden="true"
-              style={{
-                padding: '4px 10px',
-                'font-size': sf(11),
-                color: theme.fgMuted,
-              }}
-            >
-              Restart with…
-            </div>
-            <For each={store.availableAgents.filter((ag) => ag.available !== false)}>
-              {(agentDef) => (
-                <button
-                  role="menuitem"
-                  title={agentDef.description}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setShowAgentMenu(false);
-                    if (agentDef.id === props.agentDefId) {
-                      restartAgent(props.agentId, false);
-                    } else {
-                      switchAgent(props.agentId, agentDef);
-                    }
-                  }}
-                  style={{
-                    display: 'block',
-                    width: '100%',
-                    background: agentDef.id === props.agentDefId ? theme.bgSelected : 'transparent',
-                    border: 'none',
-                    color: theme.fg,
-                    padding: '5px 10px',
-                    cursor: 'pointer',
-                    'font-size': sf(11),
-                    'text-align': 'left',
-                  }}
-                  onMouseEnter={(e) => {
-                    if (agentDef.id !== props.agentDefId)
-                      e.currentTarget.style.background = theme.bgHover;
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.background =
-                      agentDef.id === props.agentDefId ? theme.bgSelected : 'transparent';
-                  }}
-                >
-                  {agentDef.name}
-                  <Show when={agentDef.id === props.agentDefId}>
-                    {' '}
-                    <span style={{ opacity: 0.5 }}>(current)</span>
-                  </Show>
-                </button>
-              )}
-            </For>
+            Restart with…
           </div>
-        </Portal>
+          <For each={store.availableAgents.filter((ag) => ag.available !== false)}>
+            {(agentDef) => (
+              <button
+                role="menuitem"
+                // The current agent keeps its selected fill on hover.
+                classList={{ 'menu-row': agentDef.id !== props.agentDefId }}
+                title={agentDef.description}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowAgentMenu(false);
+                  if (agentDef.id === props.agentDefId) {
+                    restartAgent(props.agentId, false);
+                  } else {
+                    switchAgent(props.agentId, agentDef);
+                  }
+                }}
+                style={{
+                  display: 'block',
+                  width: '100%',
+                  background: agentDef.id === props.agentDefId ? theme.bgSelected : 'transparent',
+                  border: 'none',
+                  color: theme.fg,
+                  padding: '5px 10px',
+                  cursor: 'pointer',
+                  'font-size': sf(11),
+                  'text-align': 'left',
+                }}
+              >
+                {agentDef.name}
+                <Show when={agentDef.id === props.agentDefId}>
+                  {' '}
+                  <span style={{ opacity: 0.5 }}>(current)</span>
+                </Show>
+              </button>
+            )}
+          </For>
+        </PopupMenu>
       </Show>
     </span>
   );
 }
+
+/** The look of the small menus on the pane's header and exit badge. */
+const COMPACT_MENU = {
+  'border-radius': 'var(--radius-sm)',
+  padding: '4px 0',
+  'box-shadow': '0 4px 12px rgba(0,0,0,0.3)',
+} as const;

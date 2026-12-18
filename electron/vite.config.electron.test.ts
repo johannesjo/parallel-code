@@ -24,9 +24,9 @@ describe('renderer Content-Security-Policy', () => {
     expect(RENDERER_CSP).toContain("script-src 'self' 'wasm-unsafe-eval'");
     expect(RENDERER_CSP).toContain("object-src 'none'");
     expect(RENDERER_CSP).toContain("base-uri 'none'");
-    // The only frame allowed is the visualization sandbox, served under its own scheme.
+    // The only frames allowed are the visualization sandbox and viewed HTML pages, each under its own scheme.
     expect(VIZ_SCHEME).toBe('pc-viz');
-    expect(RENDERER_CSP).toMatch(/frame-src pc-viz:(;|$)/);
+    expect(RENDERER_CSP).toMatch(/frame-src pc-viz: pc-page:(;|$)/);
     expect(RENDERER_CSP).toContain("connect-src 'self';");
     expect(RENDERER_CSP).not.toContain("'unsafe-eval'");
     expect(RENDERER_CSP).not.toMatch(/script-src[^;]*unsafe-inline/);

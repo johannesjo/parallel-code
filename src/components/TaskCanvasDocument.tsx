@@ -30,8 +30,8 @@ interface TaskCanvasDocumentProps {
 }
 
 const textBtnStyle = (primary = false): JSX.CSSProperties => ({
-  background: primary ? `color-mix(in srgb, ${theme.accent} 14%, ${theme.bgInput})` : 'transparent',
-  border: `1px solid ${primary ? `color-mix(in srgb, ${theme.accent} 30%, ${theme.border})` : theme.border}`,
+  background: primary ? theme.bgInput : 'transparent',
+  border: `1px solid ${theme.border}`,
   color: theme.fg,
   cursor: 'pointer',
   'border-radius': 'var(--radius-sm)',

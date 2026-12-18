@@ -21,7 +21,7 @@ const KEY_STEP = 1.25;
  */
 export function createViewerKeys(
   open: () => boolean,
-  keys: Record<string, () => void>,
+  keys: Record<string, (event: KeyboardEvent) => void>,
   within?: () => Element | undefined,
 ) {
   // A viewer left open in a background task must not take the keys of the one on screen.
@@ -36,7 +36,7 @@ export function createViewerKeys(
       if (e.defaultPrevented || isTypingTarget(e.target)) return;
       if (e.target instanceof HTMLSelectElement || isUnderAnotherDialog(within?.())) return;
       e.preventDefault();
-      run();
+      run(e);
     };
     document.addEventListener('keydown', handler);
     onCleanup(() => document.removeEventListener('keydown', handler));
@@ -45,7 +45,7 @@ export function createViewerKeys(
 
 /** The fitted image and stage sizes; undefined before layout, when clamping has nothing to go by. */
 function boundsOf(stage: HTMLDivElement | undefined): ZoomBounds | undefined {
-  const image = stage?.querySelector('img');
+  const image = stage?.querySelector<HTMLElement>('img, canvas');
   if (!stage || !image?.offsetWidth || !stage.clientWidth) return undefined;
   return {
     image: { width: image.offsetWidth, height: image.offsetHeight },
@@ -59,7 +59,7 @@ export type ZoomPan = ReturnType<typeof createZoomPan>;
 export function createZoomPan() {
   const [view, setView] = createSignal<ZoomView>(FIT_VIEW);
   let stage: HTMLDivElement | undefined;
-  let drag: { x: number; y: number } | undefined;
+  let drag: { pointerId: number; x: number; y: number } | undefined;
   // Every change is clamped, so the image never leaves the stage.
   const update = (change: (v: ZoomView) => ZoomView) =>
     setView((v) => {
@@ -72,28 +72,43 @@ export function createZoomPan() {
     return { x: e.clientX - rect.left - rect.width / 2, y: e.clientY - rect.top - rect.height / 2 };
   };
   const handlers = {
-    ref: (el: HTMLDivElement) => (stage = el),
+    ref: (el: HTMLDivElement) => {
+      stage = el;
+      drag = undefined;
+    },
     onWheel: (e: WheelEvent) => {
       e.preventDefault();
       update((v) => zoomAt(v, e.deltaY < 0 ? WHEEL_STEP : 1 / WHEEL_STEP, pointFrom(e)));
     },
     onPointerDown: (e: PointerEvent) => {
-      if (view().scale === 1) return;
-      drag = { x: e.clientX, y: e.clientY };
-      stage?.setPointerCapture(e.pointerId);
+      if (
+        drag ||
+        e.button !== 0 ||
+        (e.pointerType === 'touch' && !e.isPrimary) ||
+        view().scale === 1
+      )
+        return;
+      drag = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
+      stage?.setPointerCapture?.(e.pointerId);
     },
     onPointerMove: (e: PointerEvent) => {
-      if (!drag) return;
+      if (drag?.pointerId !== e.pointerId) return;
       const from = drag;
       update((v) => panBy(v, e.clientX - from.x, e.clientY - from.y));
-      drag = { x: e.clientX, y: e.clientY };
+      drag = { pointerId: e.pointerId, x: e.clientX, y: e.clientY };
     },
-    onPointerUp: () => (drag = undefined),
+    onPointerUp: (e: PointerEvent) => {
+      if (drag?.pointerId === e.pointerId) drag = undefined;
+    },
     onDblClick: (e: MouseEvent) =>
       update((v) => (v.scale === 1 ? zoomAt(v, 2, pointFrom(e)) : FIT_VIEW)),
   };
   const zoomBy = (factor: number) => update((v) => zoomAt(v, factor));
-  return { view, reset: () => setView(FIT_VIEW), zoomBy, stage: handlers, element: () => stage };
+  const reset = () => {
+    drag = undefined;
+    setView(FIT_VIEW);
+  };
+  return { view, reset, zoomBy, stage: handlers, element: () => stage };
 }
 
 /** The keys every viewer zooms with: + and = in, − out, 0 back to fit. */
@@ -107,19 +122,30 @@ export function zoomKeys(zoom: ZoomPan): Record<string, () => void> {
 }
 
 /** Zoom out, the current zoom (click to fit) and zoom in, for a viewer's toolbar. */
-export function ZoomControls(props: { zoom: ZoomPan }) {
+export function ZoomControls(props: { zoom: ZoomPan; disabled?: boolean }) {
   return (
     <>
-      <IconButton icon="−" title="Zoom out (−)" onClick={() => props.zoom.zoomBy(1 / KEY_STEP)} />
+      <IconButton
+        icon="−"
+        title="Zoom out (−)"
+        disabled={props.disabled}
+        onClick={() => props.zoom.zoomBy(1 / KEY_STEP)}
+      />
       <button
         type="button"
         class="screen-viewer-zoom"
         title="Fit to window (0)"
+        disabled={props.disabled}
         onClick={() => props.zoom.reset()}
       >
         {Math.round(props.zoom.view().scale * 100)}%
       </button>
-      <IconButton icon="+" title="Zoom in (+)" onClick={() => props.zoom.zoomBy(KEY_STEP)} />
+      <IconButton
+        icon="+"
+        title="Zoom in (+)"
+        disabled={props.disabled}
+        onClick={() => props.zoom.zoomBy(KEY_STEP)}
+      />
     </>
   );
 }
@@ -135,8 +161,9 @@ export function ZoomStage(props: { zoom: ZoomPan; src: string; alt: string }) {
       onWheel={(e) => stage().onWheel(e)}
       onPointerDown={(e) => stage().onPointerDown(e)}
       onPointerMove={(e) => stage().onPointerMove(e)}
-      onPointerUp={() => stage().onPointerUp()}
-      onPointerCancel={() => stage().onPointerUp()}
+      onPointerUp={(e) => stage().onPointerUp(e)}
+      onPointerCancel={(e) => stage().onPointerUp(e)}
+      onLostPointerCapture={(e) => stage().onPointerUp(e)}
       onDblClick={(e) => stage().onDblClick(e)}
     >
       <img

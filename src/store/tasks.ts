@@ -14,6 +14,7 @@ import { isAgentChat, reopenClaudeChatInTerminal, supportsAgentChat } from './ag
 import { refreshBranchFacts } from './app-facts';
 import { invoke, Channel } from '../lib/ipc';
 import { asStoreVerificationRun } from '../lib/verification-run';
+import { sanitizeExtraFolders, supportsExtraFolders } from '../lib/extra-folders';
 import { IPC } from '../../electron/ipc/channels';
 import { getSkipPermissionsArgs } from '../../electron/shared/skip-permissions';
 import { CANVAS_INSTRUCTIONS } from '../../electron/shared/canvas-view';
@@ -26,7 +27,8 @@ import { effectiveAgentId } from './agent-select';
 import { saveState } from './persistence';
 import { MAX_PROMPT_HISTORY, promptHistoryOf } from '../lib/prompt-history';
 import type { TeleportTarget } from '../lib/claude-session-url';
-import { setTaskFocusedPanel, shellPanelId } from './focused-panel';
+import { AI_TERMINAL_PANEL, setTaskFocusedPanel, shellPanelId } from './focused-panel';
+import { hasShellToolbar } from './shell-toolbar';
 import { dockerSubTaskFields } from './docker-task';
 import { getProject, getProjectPath, getProjectBranchPrefix, isProjectMissing } from './projects';
 import {
@@ -65,6 +67,7 @@ import { NOTIFICATION_ERROR_MS, showNotification } from './notification';
 import { errMessage, warn as logWarn } from '../lib/log';
 import { cleanTaskName } from '../lib/clean-task-name';
 import { prefersMotion } from '../lib/reducedMotion';
+import { releaseBoardSidePanel } from './project-pages';
 import type {
   AgentDef,
   CreatePrTaskResult,
@@ -357,6 +360,9 @@ export interface CreateTaskOptions {
   /** The project schedule starting this task. */
   scheduleId?: string;
   skipPermissions?: boolean;
+  /** Other folders the task's agents may also edit; dropped for a Docker task,
+   *  whose container does not mount them. */
+  extraFolders?: string[];
   dockerMode?: boolean;
   dockerSource?: DockerSource;
   dockerImage?: string;
@@ -503,6 +509,12 @@ export async function createTask(opts: CreateTaskOptions): Promise<string> {
     // `--teleport` is a terminal launch flag; the chat view's launch would drop it.
     ...(opts.teleport && { mainAgentView: 'terminal' as const }),
     skipPermissions: skipPermissions ?? undefined,
+    // Only when the starting agent can use them: an agent added later must not inherit
+    // folders that were never offered for this task.
+    extraFolders:
+      dockerMode || !supportsExtraFolders(agentDef.command)
+        ? undefined
+        : sanitizeExtraFolders(opts.extraFolders),
     dockerMode: dockerMode ?? undefined,
     dockerSource: dockerSource ?? undefined,
     dockerImage: dockerImage ?? undefined,
@@ -767,6 +779,7 @@ function removeTaskFromStore(taskId: string, agentIds: string[]): void {
 
   // Phase 1: mark as removing so UI can animate
   setStore('tasks', taskId, 'closingStatus', 'removing');
+  releaseBoardSidePanel(taskId);
 
   // Phase 2: actually delete after animation completes
   setTimeout(() => {
@@ -872,6 +885,8 @@ export async function mergeTask(
     // From here the task always leaves the store; marking it closing keeps the
     // agents' kill exits from reading as failures in the meantime.
     setStore('tasks', taskId, 'closingStatus', 'closing');
+    // As for a close: the merge landed, so the panel goes and the card shows the teardown.
+    releaseBoardSidePanel(taskId);
     await Promise.allSettled(
       [...agentIds, ...shellAgentIds].map((id) => invoke(IPC.KillAgent, { agentId: id })),
     );
@@ -1003,6 +1018,8 @@ export async function sendPrompt(
   agentId: string,
   text: string,
   options: TerminalWriteOptions & {
+    /** Recheck a document prompt's target, then let the PTY submit it without interleaving input. */
+    assertDocumentTarget?: () => void;
     /** App-composed prompts carry their own canvas contract, so none is appended. */
     appPrompt?: boolean;
     /** Images attached in the chat composer; terminal agents take text only. */
@@ -1039,6 +1056,7 @@ export async function sendPrompt(
     if (memory) effectiveText += `\n\n---\n${memory}`;
   }
 
+  options.assertDocumentTarget?.();
   if (isAgentChat(task, agentId)) {
     const withChatGuidance = !options.appPrompt && canvasGuidanceDue(agentId, text);
     const chatGeneration = store.agents[agentId]?.generation;
@@ -1059,7 +1077,7 @@ export async function sendPrompt(
     return;
   }
 
-  await focusAgent(taskId, agentId, options);
+  if (!options.assertDocumentTarget) await focusAgent(taskId, agentId, options);
   // MCP server instructions are not always surfaced by the CLI. Include the
   // canvas contract with the first explicit mention of a session, including resumes.
   // Check availability after waiting for startup to finish.
@@ -1068,10 +1086,29 @@ export async function sendPrompt(
   const guidedGeneration = store.agents[agentId]?.generation;
   if (withGuidance) effectiveText += `\n\n---\n${CANVAS_INSTRUCTIONS}`;
   setTaskLastInputAt(taskId);
-  await submitToAgent(taskId, agentId, effectiveText, options);
+  if (options.assertDocumentTarget) {
+    const result = await invoke<boolean | { pasteError: string }>(IPC.WriteToAgent, {
+      taskId,
+      agentId,
+      data: cleanPasteText(effectiveText),
+      documentPrompt: true,
+    });
+    if (result === false) throw new AgentInputBusyError('Another prompt is being delivered.');
+    if (typeof result === 'object')
+      throw new AgentPromptPastedError(
+        `The pasted prompt may still be in the terminal, unsent. ${result.pasteError}`,
+      );
+  } else {
+    await submitToAgent(taskId, agentId, effectiveText, options);
+  }
   markAgentBusy(agentId);
-  // App sends bypass xterm's onData handler, which normally clears this flag on Enter.
-  if (agentId === task?.agentIds[0]) setTaskTerminalInputPending(taskId, false);
+  if (!options.assertDocumentTarget) {
+    // App sends bypass xterm's onData handler. A document send starts with an empty
+    // terminal and replays new keystrokes after Enter, so its draft flag must stand.
+    if (agentId === task?.agentIds[0]) setTaskTerminalInputPending(taskId, false);
+    else if (store.agents[agentId]?.terminalInputPending)
+      setStore('agents', agentId, 'terminalInputPending', undefined);
+  }
   if (withGuidance) markCanvasGuided(agentId, guidedGeneration);
   setLastPrompt(taskId, text, agentId);
   if (task && !hasPromptedAgent) {
@@ -1333,7 +1370,12 @@ export async function closeShell(taskId: string, shellId: string): Promise<void>
   if (closedIndex >= 0) {
     const remaining = store.tasks[taskId]?.shellAgentIds.length ?? 0;
     if (remaining === 0) {
-      setTaskFocusedPanel(taskId, 'shell-toolbar:0');
+      // Without its last shell the stacked view may drop the toolbar row too.
+      const task = store.tasks[taskId];
+      setTaskFocusedPanel(
+        taskId,
+        task && !hasShellToolbar(task) ? AI_TERMINAL_PANEL : 'shell-toolbar:0',
+      );
     } else {
       const focusIndex = Math.min(closedIndex, remaining - 1);
       setTaskFocusedPanel(taskId, shellPanelId(focusIndex));
@@ -1382,7 +1424,6 @@ export async function collapseTask(taskId: string): Promise<void> {
   await Promise.allSettled(
     allIds.map((id) => invoke(IPC.KillAgent, { agentId: id }).catch(console.error)),
   );
-  for (const id of allIds) clearAgentActivity(id);
   // With the agents stopped, nothing in the worktree needs what the task
   // started (a docker compose stack, a dev server): the project may stop it.
   const suspendScript = store.tasks[taskId] ? suspendScriptFor(task) : undefined;
@@ -1447,6 +1488,8 @@ export async function collapseTask(taskId: string): Promise<void> {
     }),
   );
 
+  // A queued document prompt must see the task archived before its agent goes idle.
+  for (const id of allIds) clearAgentActivity(id);
   if (suspendScript) runWorktreeLifecycleScript('suspend', task, suspendScript);
   rescheduleTaskStatusPolling();
 }
@@ -1558,10 +1601,6 @@ export function getGitHubDropDefaults(
 
 export function setNewTaskDropUrl(url: string): void {
   setStore('newTaskDropUrl', url);
-}
-
-export function setNewTaskPrefillPrompt(prompt: string, projectId: string | null): void {
-  setStore('newTaskPrefillPrompt', { prompt, projectId });
 }
 
 // --- MCP coordinator event listeners ---

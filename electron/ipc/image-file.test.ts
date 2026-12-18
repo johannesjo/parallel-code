@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { readImageDataUrl } from './image-file.js';
+import { listSiblingImageNames, readImageDataUrl } from './image-file.js';
 
 let dir: string;
 beforeEach(() => {
@@ -58,6 +58,24 @@ it('refuses an extension that names an Object.prototype member', async () => {
   await expect(readImageDataUrl(file)).rejects.toThrow('Only image files can be viewed');
 });
 
+it('lists neighboring images by natural filename order, without recursing', async () => {
+  for (const name of ['shot10.png', 'shot2.JPG', 'shot1.webp', 'shot..png', 'notes.txt'])
+    fs.writeFileSync(path.join(dir, name), '');
+  fs.mkdirSync(path.join(dir, 'folder.png'));
+  fs.writeFileSync(path.join(dir, 'folder.png', 'nested.png'), '');
+  await expect(listSiblingImageNames(path.join(dir, 'shot2.JPG'))).resolves.toEqual([
+    'shot1.webp',
+    'shot2.JPG',
+    'shot10.png',
+  ]);
+});
+
+it('refuses to list images over a network path', async () => {
+  await expect(listSiblingImageNames('//example.invalid/share/shot.png')).rejects.toThrow(
+    'network paths',
+  );
+});
+
 describe.skipIf(process.platform === 'win32')('links', () => {
   it('refuses a link to a network path without following it', async () => {
     const link = path.join(dir, 'pic.png');
@@ -68,6 +86,9 @@ describe.skipIf(process.platform === 'win32')('links', () => {
   it('refuses an image in a folder that links to a network path', async () => {
     fs.symlinkSync('//example.invalid/share', path.join(dir, 'shots'));
     await expect(readImageDataUrl(path.join(dir, 'shots', 'pic.png'))).rejects.toThrow(
+      'network paths',
+    );
+    await expect(listSiblingImageNames(path.join(dir, 'shots', 'pic.png'))).rejects.toThrow(
       'network paths',
     );
   });

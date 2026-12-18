@@ -1,7 +1,7 @@
 /**
- * Onboarding for document projects: what a folder already offers, and the
- * smallest set of steps that turns it into something the workspace can run
- * against — a Git repository whose chosen document is committed.
+ * What a folder already offers, and the smallest set of steps that turns a
+ * quick edit's private copy into something the workspace can run against — a
+ * Git repository whose document is committed.
  */
 import fs from 'fs';
 import path from 'path';
@@ -173,15 +173,13 @@ function escapeHtml(value: string): string {
 }
 
 /** `notes.md` → `Notes`; the heading a brand-new document opens with. */
-function starterTitle(documentPath: string, title?: string): string {
-  const given = title?.replace(/\s+/g, ' ').trim();
-  if (given) return given;
+function starterTitle(documentPath: string): string {
   const name = path.basename(documentPath).replace(DOCUMENT_RE, '').replace(/[-_]+/g, ' ').trim();
   return `${name.charAt(0).toUpperCase()}${name.slice(1)}`;
 }
 
-export function starterContent(documentPath: string, title?: string): string {
-  const heading = starterTitle(documentPath, title);
+export function starterContent(documentPath: string): string {
+  const heading = starterTitle(documentPath);
   if (!HTML_RE.test(documentPath)) return `# ${heading}\n\n`;
   const safe = escapeHtml(heading);
   return [
@@ -208,13 +206,11 @@ function withDocumentExtension(documentPath: string): string {
  * Brings `folder` up to what the workspace assumes: a folder that exists, is a
  * repository of its own, and holds `requestedPath` as a commit. Every step is
  * skipped when it is already true, so re-running this on a ready project does
- * nothing. `title` is the heading a document created here opens with; without
- * it the file name serves.
+ * nothing.
  */
 export async function prepareDocumentProject(
   folder: string,
   requestedPath: string,
-  title?: string,
 ): Promise<DocumentProjectSetup> {
   if (fs.existsSync(folder) && !fs.statSync(folder).isDirectory())
     throw new Error(`${folder} is a file, not a folder.`);
@@ -241,7 +237,7 @@ export async function prepareDocumentProject(
   const absolute = path.join(folder, documentPath);
   if (!fs.existsSync(absolute)) {
     fs.mkdirSync(path.dirname(absolute), { recursive: true });
-    fs.writeFileSync(absolute, starterContent(documentPath, title));
+    fs.writeFileSync(absolute, starterContent(documentPath));
     actions.push(`Created ${documentPath}`);
   }
 

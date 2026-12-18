@@ -10,6 +10,7 @@
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
+import { isSessionId } from '../shared/session-record.js';
 import {
   claudeProjectSlug,
   codexTitleFrom,
@@ -269,6 +270,29 @@ export async function listSessionsForCwd(
   return [...claude, ...codex]
     .filter((record) => cwds.has(comparable(record.cwd)))
     .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+/**
+ * The raw entries of a Claude session's transcript, for what the SDK's history
+ * reader leaves out: when each entry was written, and the conversation before a
+ * compaction. Empty when the transcript cannot be read, since both are niceties
+ * and never a reason for a resume to fail.
+ */
+export async function readClaudeEntries(
+  sessionId: string,
+  cwd: string,
+  options: SessionScanOptions = {},
+): Promise<unknown[]> {
+  if (!isSessionId(sessionId)) return [];
+  // shortcut: reads the whole transcript again after the SDK has; stream it if
+  // resuming very long sessions gets slow.
+  for (const slug of new Set([...(await cwdForms(cwd))].map(claudeProjectSlug))) {
+    const file = path.join(claudeRootDir(options), slug, `${sessionId}.jsonl`);
+    // A missing file means the session lives under the other form of the path.
+    const text = await fs.readFile(file, 'utf8').catch(() => undefined);
+    if (text !== undefined) return parseLines([text]);
+  }
+  return [];
 }
 
 /** Drop memoised records. Exported for tests, which reuse paths across cases. */

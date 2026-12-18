@@ -168,7 +168,7 @@ not stand in for one asked to check; the other way round it does.
 The folder a check reads is `codeFolder` on the tour's options, not always the
 project folder: a quick edit's project is a private copy holding the document alone.
 The workspace asks `document_code_folder` (`electron/documents/code-folder.ts`),
-which answers with a document project's own folder, with the repository a quick
+which answers with the folder of a document project from an older version, with the repository a quick
 edit's original lies in, or with none where no code is found, the lookup fails, or
 the folder is the home folder or holds it. With none the check is not offered, and
 saved notes that cite code are left unread and unsaved, as they are when their check

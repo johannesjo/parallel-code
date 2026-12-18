@@ -292,6 +292,53 @@ it('marks a subtask', () => {
   expect(card()?.classList.contains('subtask')).toBe(true);
 });
 
+/** Gives the card's task a running agent named Codex CLI. */
+function runCodexOnTask(): void {
+  setStore('agents', 'a1', {
+    id: 'a1',
+    taskId: 'one',
+    def: {
+      id: 'codex',
+      name: 'Codex CLI',
+      command: 'codex',
+      args: [],
+      resume_args: [],
+      skip_permissions_args: [],
+      description: '',
+    },
+    resumed: false,
+    status: 'running',
+    exitCode: null,
+    signal: null,
+    lastOutput: [],
+    generation: 0,
+  });
+  setStore('tasks', 'one', 'agentIds', ['a1']);
+}
+
+// The title's click area covers the card, so its tooltip is the one a mouse reaches.
+it("repeats the agent label in the card's tooltip, for when it is cut or gives way", () => {
+  const tooltip = () => container.querySelector('.task-board-title')?.getAttribute('title');
+  expect(tooltip()).toBe('one');
+  runCodexOnTask();
+  expect(tooltip()).toBe('one\nCodex CLI');
+  // "Scheduled" is part of that label, so it goes when the label does.
+  setStore('tasks', 'one', 'scheduleId', 'nightly');
+  expect(tooltip()).toBe('one\nCodex CLI\nScheduled');
+  setStore('agents', reconcile({}));
+});
+
+it('says a scheduled task is scheduled, in the same label as its agent', () => {
+  runCodexOnTask();
+  // One label, so a narrow card cuts or drops both together.
+  const label = () => container.querySelector('.task-board-agent > span');
+  expect(label()?.textContent).toBe('Codex CLI');
+  setStore('tasks', 'one', 'scheduleId', 'nightly');
+  expect(label()?.textContent).toBe('Codex CLI Scheduled');
+  expect(label()?.querySelector('.task-board-scheduled')?.textContent).toBe('Scheduled');
+  setStore('agents', reconcile({}));
+});
+
 it('says a coordinator waits on its working subtasks instead of naming its branch', () => {
   const line = () => container.querySelector('.task-board-activity');
   expect(line()?.textContent).toContain('one');

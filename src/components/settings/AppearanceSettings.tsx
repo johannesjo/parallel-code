@@ -12,6 +12,7 @@ import {
   setShowPromptInput,
   setShowSidebarTips,
   setShowSidebarProgress,
+  setShowUsageAsUsed,
   setSidebarNeedsInputFirst,
   setFontSmoothing,
   setInactiveColumnOpacity,
@@ -155,6 +156,12 @@ export function AppearanceSettings(props: { fonts: string[] }) {
           checked={store.showSidebarTips}
           onChange={setShowSidebarTips}
           description="Keyboard shortcut hints at the bottom of the sidebar"
+        />
+        <SettingsCheckboxRow
+          label="Show usage as used"
+          checked={store.showUsageAsUsed}
+          onChange={setShowUsageAsUsed}
+          description="Fill usage meters as a window is consumed instead of showing what remains"
         />
         <SettingsCheckboxRow
           label="Show ownership badges on canvases"

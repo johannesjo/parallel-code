@@ -798,10 +798,12 @@ export function detectRepoGitPaths(
  * installed in the main checkout since the worktree was created, including
  * workspace packages' own installs. Only acts on
  * a `node_modules` this app manages (`isManagedNodeModules`) — the main
- * checkout's real install, a worktree-local `npm ci`, and a foreign symlink
- * are all left untouched. The ownership check also backstops the main-repo
- * path guard: a real install has no entry links into itself, so it can never
- * be classified as managed.
+ * checkout's real install, a worktree's own install (`npm ci`, or even a
+ * `pnpm add` that leaves other links in place), and a foreign symlink are all
+ * left untouched. The ownership check also backstops the main-repo
+ * path guard: a real install has no entry links into itself, and one without
+ * them only counts as managed when it holds no packages, so a refresh has
+ * nothing to change in it.
  *
  * Pass `repoRoot` when the caller already resolved it (null meaning "not a
  * repo") to avoid a redundant `git rev-parse` subprocess.

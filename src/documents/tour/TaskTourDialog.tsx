@@ -16,6 +16,8 @@ interface TaskTourDialogProps {
   /** Shows the same tour as cards instead; absent where cards are not offered. */
   onCardView?: () => void;
   zIndex?: number;
+  /** Folder the toured document's own images load from; absent where the page has none to load. */
+  projectRoot?: string;
 }
 
 /**
@@ -74,7 +76,13 @@ export function TaskTourDialog(props: TaskTourDialogProps): JSX.Element {
       <div class="task-tour-page">
         <div class="docws-scroll" ref={props.host.setScroller}>
           <div class="docws-doc" ref={page}>
-            <DocumentViewer blocks={props.host.blocks()} renderKey="task-tour" />
+            <DocumentViewer
+              blocks={props.host.blocks()}
+              renderKey="task-tour"
+              projectRoot={props.projectRoot}
+              // A plan's subject may be only its file name, not a worktree path, so only documents load images.
+              documentPath={props.host.toured()?.kind === 'document' ? subject() : undefined}
+            />
           </div>
         </div>
       </div>

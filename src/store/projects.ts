@@ -1,4 +1,5 @@
 import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktree-includes';
+import { sanitizeExtraFolders } from '../lib/extra-folders';
 import { sanitizeRunCommands } from '../lib/run-commands';
 import { produce } from 'solid-js/store';
 import { openDialog } from '../lib/dialog';
@@ -11,8 +12,7 @@ import { normalizeBranchPattern } from '../../electron/shared/branch-name';
 import { sanitizeProjectIcon } from '../lib/project-icon';
 import { projectHiddenAgentTaskIds } from '../documents/task-id';
 import { closeProjectPages } from './project-pages';
-import { forgetBlockEdits } from '../documents/block-edit-state';
-import { folderName } from '../documents/add-project-plan';
+import { folderName } from '../lib/path';
 import { forgetGitHubLists } from './github-list-storage';
 import { clearAgentActivity } from './taskStatus';
 import { assignFreshSessionId } from './session-ids';
@@ -77,16 +77,11 @@ export function addProject(name: string, path: string, isGitRepo?: boolean): str
   // Agents and cross-project read confirmations show this name instead of the folder name.
   void delegationRequest({
     action: 'projectPolicy',
-    policy: { projectId: id, projectName: name, allowPeerAccess: false },
+    policy: delegationPolicy(project),
   }).catch((error: unknown) => console.warn('Could not send the new project name:', error));
   // A Library kept when an earlier copy of this project was removed comes back.
   reattachLibrary(id, path);
   return id;
-}
-
-/** A document project: a git repo plus one document inside it. */
-export function addDocumentProject(name: string, path: string, documentPath: string): string {
-  return pushDocumentProject({ name, path, documentPath });
 }
 
 /** A quick edit: a document project on the private copy of a file that lives elsewhere. */
@@ -96,7 +91,7 @@ export function addQuickEditProject(
 ): string {
   return pushDocumentProject({
     ...(transient ? { quickEditTransient: true } : {}),
-    // `spec.md · docs`: quick edits of same-named files stay apart in the sidebar.
+    // `spec.md · docs`: quick edits of same-named files stay apart under Documents.
     name: `${target.documentPath} · ${target.sourcePath.split(/[\\/]/).slice(-2, -1)[0] || '/'}`,
     path: target.projectRoot,
     documentPath: target.documentPath,
@@ -132,7 +127,7 @@ export function isDocumentProject(project: Project | undefined): boolean {
   return project?.kind === 'document' && typeof project.documentPath === 'string';
 }
 
-/** A transient quick edit now holds work: list it in the sidebar and stop cleaning it up. */
+/** A transient quick edit now holds work: list it under Documents and stop cleaning it up. */
 export function keepQuickEdit(projectId: string): void {
   setStore(
     produce((s) => {
@@ -142,24 +137,17 @@ export function keepQuickEdit(projectId: string): void {
   );
 }
 
-/** Projects the sidebar lists: a file opened just to read stays out until it holds work. */
-export function sidebarProjects(): Project[] {
-  return store.projects.filter((project) => !project.quickEditTransient);
+/** Records an open of a document, which orders the Documents list. */
+export function markDocumentOpened(projectId: string): void {
+  setStore('projects', (p) => p.id === projectId, 'quickEditOpenedAt', Date.now());
 }
 
-/** Projects that take tasks. Document projects have no task flow, so nothing offers them. */
+/**
+ * Projects that take tasks, and the only ones listed under Projects. Documents,
+ * including ones from document projects of older versions, are listed under Documents.
+ */
 export function codeProjects(): Project[] {
   return store.projects.filter((project) => !isDocumentProject(project));
-}
-
-// A project added later at the same path would otherwise reopen stale editors.
-// Another document project in the same repo still shows them; a code project
-// never does.
-function forgetBlockEditsLeftBy(projectId: string, root: string): void {
-  const kept = store.projects.some(
-    (p) => p.id !== projectId && p.path === root && isDocumentProject(p),
-  );
-  if (!kept) forgetBlockEdits(root);
 }
 
 export function removeProject(projectId: string): void {
@@ -177,8 +165,6 @@ export function removeProject(projectId: string): void {
     return;
   }
 
-  const root = store.projects.find((p) => p.id === projectId)?.path;
-  if (root) forgetBlockEditsLeftBy(projectId, root);
   const quickEditRoot = store.projects.find((p) => p.id === projectId && p.quickEditSource)?.path;
   // A removed quick edit stops writing to its original; its copy stays for a later reopen.
   if (quickEditRoot)
@@ -204,6 +190,9 @@ export function removeProject(projectId: string): void {
   // The main process would otherwise keep a removed project's secrets until restart.
   void syncProjectAgentEnv(projectId, undefined);
   void syncProjectWorktreeSettings(projectId, undefined);
+  void delegationRequest({ action: 'projectRemoved', projectId }).catch((error: unknown) =>
+    console.warn('Could not forget the removed project:', error),
+  );
 }
 
 export function updateProject(
@@ -234,15 +223,19 @@ export function updateProject(
       | 'worktreeSuspendScript'
       | 'worktreeResumeScript'
       | 'worktreeIncludes'
+      | 'extraFolders'
       | 'isGitRepo'
       | 'documentMainAgentId'
       | 'documentSessions'
       | 'documentModels'
       | 'documentTerminalAgentId'
+      | 'documentTaskId'
+      | 'documentPath'
       | 'documentOpenPath'
       | 'documentRecentPaths'
       | 'documentZoom'
       | 'documentPanelCollapsed'
+      | 'documentPanelTab'
     >
   >,
 ): void {
@@ -300,6 +293,8 @@ export function updateProject(
         s.projects[idx].worktreeResumeScript = sanitizeWorktreeScript(updates.worktreeResumeScript);
       if (Object.prototype.hasOwnProperty.call(updates, 'worktreeIncludes'))
         s.projects[idx].worktreeIncludes = sanitizeWorktreeIncludes(updates.worktreeIncludes);
+      if (Object.prototype.hasOwnProperty.call(updates, 'extraFolders'))
+        s.projects[idx].extraFolders = sanitizeExtraFolders(updates.extraFolders);
       if (updates.isGitRepo !== undefined) s.projects[idx].isGitRepo = updates.isGitRepo;
       if (updates.documentMainAgentId !== undefined)
         s.projects[idx].documentMainAgentId = updates.documentMainAgentId;
@@ -309,12 +304,17 @@ export function updateProject(
         s.projects[idx].documentModels = updates.documentModels;
       if (updates.documentTerminalAgentId !== undefined)
         s.projects[idx].documentTerminalAgentId = updates.documentTerminalAgentId;
+      if (Object.prototype.hasOwnProperty.call(updates, 'documentTaskId'))
+        s.projects[idx].documentTaskId = updates.documentTaskId;
+      if (updates.documentPath !== undefined) s.projects[idx].documentPath = updates.documentPath;
       if (updates.documentOpenPath !== undefined)
         s.projects[idx].documentOpenPath = updates.documentOpenPath;
       if (updates.documentRecentPaths !== undefined)
         s.projects[idx].documentRecentPaths = updates.documentRecentPaths;
       if (updates.documentPanelCollapsed !== undefined)
         s.projects[idx].documentPanelCollapsed = updates.documentPanelCollapsed;
+      if (updates.documentPanelTab !== undefined)
+        s.projects[idx].documentPanelTab = updates.documentPanelTab;
       if (updates.documentZoom !== undefined) s.projects[idx].documentZoom = updates.documentZoom;
       if (updates.name !== undefined) sortProjects(s.projects);
     }),
@@ -335,6 +335,15 @@ export function updateProject(
   ) {
     void syncProjectWorktreeSettings(projectId, getProject(projectId));
   }
+  // Agents elsewhere name this project, and only a Git one, to start tasks there.
+  const changed =
+    updates.name !== undefined || updates.isGitRepo !== undefined
+      ? getProject(projectId)
+      : undefined;
+  if (changed)
+    void delegationRequest({ action: 'projectPolicy', policy: delegationPolicy(changed) }).catch(
+      (error: unknown) => console.warn('Could not send the changed project policy:', error),
+    );
 }
 
 /** Hands the project's agent env vars to the main process, which applies them
@@ -470,7 +479,6 @@ export async function relinkProject(projectId: string): Promise<boolean> {
   if (!exists) return false;
   const project = getProject(projectId);
   if (!project) return false;
-  if (project.path !== newPath) forgetBlockEditsLeftBy(projectId, project.path);
   const moved = projectHiddenAgentTaskIds(project)
     .map((id) => store.tasks[id])
     .filter((task): task is Task => !!task && task.worktreePath !== newPath);
@@ -526,6 +534,12 @@ export async function relinkProject(projectId: string): Promise<boolean> {
       }
     }),
   );
+  const relinked = getProject(projectId);
+  // Agents elsewhere can start tasks here only while it is a Git repository.
+  if (relinked)
+    void delegationRequest({ action: 'projectPolicy', policy: delegationPolicy(relinked) }).catch(
+      (error: unknown) => console.warn('Could not send the relinked project policy:', error),
+    );
 
   if (exists) {
     // A returned copy would be merged into the old object, keeping the key.
@@ -559,6 +573,7 @@ export function delegationPolicy(project: Project): ProjectDelegationPolicy {
     projectName: project.name,
     allowPeerAccess: project.allowPeerAccess === true,
     confirmTasks: project.projectChat?.confirmTasks !== false,
+    takesTasks: !isDocumentProject(project) && project.isGitRepo !== false,
   };
 }
 

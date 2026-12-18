@@ -956,7 +956,7 @@ describe('accepting and reverting leave the rest of the checkout alone', () => {
     write('Third goals.', 'third');
     const third = git(repo, 'rev-parse', 'HEAD').trim();
 
-    await expect(revertDocumentCommit(repo, second)).rejects.toThrow(/Revert failed/);
+    await expect(revertDocumentCommit(repo, second)).rejects.toThrow(/Could not undo this change/);
     expectStagedFileKept();
     expect(fs.readFileSync(path.join(repo, 'docs', 'spec.md'), 'utf8')).toContain('Third goals.');
     expect(trackedStatus()).toBe(`A  ${STAGED}`);
@@ -980,7 +980,7 @@ describe('accepting and reverting leave the rest of the checkout alone', () => {
     const second = git(repo, 'rev-parse', 'HEAD').trim();
     fs.writeFileSync(comments(), 'saved comments\nnew comment\n');
 
-    await expect(revertDocumentCommit(repo, second)).rejects.toThrow(/Revert failed/);
+    await expect(revertDocumentCommit(repo, second)).rejects.toThrow(/Could not undo this change/);
     expect(fs.readFileSync(comments(), 'utf8')).toBe('saved comments\nnew comment\n');
     expectStagedFileKept();
   });
@@ -996,7 +996,7 @@ describe('accepting and reverting leave the rest of the checkout alone', () => {
     const second = git(repo, 'rev-parse', 'HEAD').trim();
     fs.writeFileSync(record, '{"note":"keep me"}\n');
 
-    await expect(revertDocumentCommit(repo, second)).rejects.toThrow(/Revert failed/);
+    await expect(revertDocumentCommit(repo, second)).rejects.toThrow(/Could not undo this change/);
     expect(fs.readFileSync(record, 'utf8')).toBe('{"note":"keep me"}\n');
     expect(fs.readFileSync(path.join(repo, 'docs', 'spec.md'), 'utf8')).toContain('Second.');
     expectStagedFileKept();

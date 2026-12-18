@@ -51,6 +51,18 @@ const TOOL_CALL = `echo '{"type":"assistant","message":{"content":[{"type":"tool
 
 beforeAll(() => {
   bin = mkdtempSync(join(tmpdir(), 'pc-fake-claude-'));
+  // Spawn into a new session and inherit the capture pipes, as a dev server can.
+  writeFileSync(
+    join(bin, 'detach.cjs'),
+    `const { spawn } = require('node:child_process');
+const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+  detached: true,
+  stdio: 'inherit',
+});
+if (process.argv[2]) require('node:fs').writeFileSync(process.argv[2], String(child.pid));
+child.unref();
+`,
+  );
   process.env.PATH = `${bin}:${originalPath}`;
 });
 
@@ -73,9 +85,7 @@ describe('startCapture', () => {
   });
 
   it('finishes when a server left behind in its own session still holds the output', async () => {
-    // A dev server started with setsid escapes the group kill and keeps stdout open.
-    // The pause lets setsid leave the group before the CLI exits, as a real server would have.
-    fakeClaude(`cat >/dev/null; setsid sleep 3 & sleep 0.3; ${RESULT}`);
+    fakeClaude(`cat >/dev/null; node detach.cjs; ${RESULT}`);
     const capture = start();
     await expect(capture.result).resolves.toBe('{"shots":[]}');
     capture.end();
@@ -87,7 +97,7 @@ describe('startCapture', () => {
   });
 
   it('can be cancelled while a server in its own session holds the output', async () => {
-    fakeClaude('cat >/dev/null; setsid sleep 3 & sleep 30');
+    fakeClaude('cat >/dev/null; node detach.cjs; sleep 30');
     const capture = start();
     setTimeout(() => capture.stop('cancelled'), 300);
     await expect(capture.result).rejects.toThrow('cancelled');
@@ -95,10 +105,8 @@ describe('startCapture', () => {
 
   it('keeps servers up after the answer, and stops even those that left its group on end', async () => {
     const pidFile = join(bin, 'server.pid');
-    // setsid takes the server out of the CLI's process group; only the tag still finds it.
-    fakeClaude(
-      `cat >/dev/null; setsid sh -c 'echo $$ > ${pidFile}; exec sleep 30' >/dev/null & sleep 0.3; ${RESULT}`,
-    );
+    // The server has its own process group, so only the tag still finds it.
+    fakeClaude(`cat >/dev/null; node detach.cjs server.pid >/dev/null 2>&1; ${RESULT}`);
     const capture = start();
     await capture.result;
     const pid = Number(readFileSync(pidFile, 'utf8'));
@@ -111,7 +119,11 @@ describe('startCapture', () => {
     fakeClaude(`cat >/dev/null; ${RESULT}`);
     const capture = start();
     await capture.result;
-    const server = spawn('sleep', ['30'], { env: capture.env, detached: true, stdio: 'ignore' });
+    const server = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+      env: capture.env,
+      detached: true,
+      stdio: 'ignore',
+    });
     expect(isAlive(server.pid ?? 0)).toBe(true);
     capture.end();
     await vi.waitFor(() => expect(server.exitCode ?? server.signalCode).toBeTruthy());
@@ -119,9 +131,7 @@ describe('startCapture', () => {
 
   it('kills the servers of every run when the app quits', async () => {
     const pidFile = join(bin, 'quit.pid');
-    fakeClaude(
-      `cat >/dev/null; setsid sh -c 'echo $$ > ${pidFile}; exec sleep 30' >/dev/null & sleep 0.3; ${RESULT}`,
-    );
+    fakeClaude(`cat >/dev/null; node detach.cjs quit.pid >/dev/null 2>&1; ${RESULT}`);
     await run();
     const pid = Number(readFileSync(pidFile, 'utf8'));
     killAllCaptures();

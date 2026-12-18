@@ -1,4 +1,5 @@
 import { sanitizeWorktreeIncludes, sanitizeWorktreeScript } from '../lib/worktree-includes';
+import { sanitizeExtraFolders } from '../lib/extra-folders';
 import { sanitizeRunCommands } from '../lib/run-commands';
 import { restoreSchedules } from '../lib/schedules';
 import { restoreProjectChatSettings } from '../lib/project-chat';
@@ -483,6 +484,7 @@ function toPersistedTask(task: Task, agentDefs: AgentDef[], collapsed?: boolean)
     baseBranch: task.baseBranch,
     externalWorktree: task.externalWorktree,
     skipPermissions: task.skipPermissions,
+    extraFolders: task.extraFolders,
     dockerMode: task.dockerMode,
     dockerSource: task.dockerSource,
     dockerImage: task.dockerImage,
@@ -618,6 +620,7 @@ export async function saveState(): Promise<void> {
     modelTaskNames: store.modelTaskNames,
     autoBabysit: store.autoBabysit || undefined,
     taskNameModel: store.taskNameModel,
+    taskSideCollapsed: store.taskSideCollapsed || undefined,
     briefModel: store.briefModel,
     showCards: store.showCards ? undefined : false,
     cards: persistCardDefinitions(store.cardDefinitions),
@@ -627,6 +630,7 @@ export async function saveState(): Promise<void> {
     reviewGuidance: store.reviewGuidance.trim() || undefined,
     showSidebarTips: store.showSidebarTips,
     showSidebarProgress: store.showSidebarProgress,
+    showUsageAsUsed: store.showUsageAsUsed || undefined,
     sidebarNeedsInputFirst: store.sidebarNeedsInputFirst,
     projectsCollapsed: store.projectsCollapsed,
     desktopNotificationsEnabled: store.desktopNotificationsEnabled,
@@ -635,6 +639,7 @@ export async function saveState(): Promise<void> {
     dockerImage: store.dockerImage !== 'parallel-code-agent:latest' ? store.dockerImage : undefined,
     askCodeProvider: store.askCodeProvider !== 'claude' ? store.askCodeProvider : undefined,
     askCodeModel:
+      store.askCodeProvider === 'minimax' ||
       store.askCodeModel !== defaultAskCodeModel(store.askCodeProvider)
         ? store.askCodeModel
         : undefined,
@@ -683,7 +688,7 @@ export async function saveState(): Promise<void> {
     mcpOrchestrationEnabled: store.mcpOrchestrationEnabled,
     allowCrossProjectReads: store.allowCrossProjectReads || undefined,
     documentWorkspacesEnabled: store.documentWorkspacesEnabled || undefined,
-    voiceToursEnabled: store.voiceToursEnabled || undefined,
+    voiceToursEnabled: store.voiceToursEnabled,
     voiceSpeed: store.voiceSpeed === 1 ? undefined : store.voiceSpeed,
     documentFullWidth: store.documentFullWidth || undefined,
     coordinatorControlHintDismissed: store.coordinatorControlHintDismissed || undefined,
@@ -863,6 +868,7 @@ interface LegacyPersistedState {
   modelTaskNames?: unknown;
   autoBabysit?: unknown;
   taskNameModel?: unknown;
+  taskSideCollapsed?: unknown;
   briefModel?: unknown;
   showCards?: unknown;
   cards?: unknown;
@@ -871,6 +877,7 @@ interface LegacyPersistedState {
   reviewGuidance?: unknown;
   showSidebarTips?: unknown;
   showSidebarProgress?: unknown;
+  showUsageAsUsed?: unknown;
   sidebarNeedsInputFirst?: unknown;
   projectsCollapsed?: unknown;
   desktopNotificationsEnabled?: unknown;
@@ -992,6 +999,7 @@ export async function loadState(): Promise<void> {
     p.tasksCollapsed = typeof p.tasksCollapsed === 'boolean' ? p.tasksCollapsed : undefined;
     p.quickEditSource = typeof p.quickEditSource === 'string' ? p.quickEditSource : undefined;
     p.quickEditTransient = p.quickEditTransient === true ? true : undefined;
+    p.quickEditOpenedAt = Number.isFinite(p.quickEditOpenedAt) ? p.quickEditOpenedAt : undefined;
     p.evidenceChecks = parseProjectChecks(p.evidenceChecks);
     p.schedules = restoreSchedules(p.schedules);
     p.projectChat = restoreProjectChatSettings(p.projectChat);
@@ -1001,12 +1009,15 @@ export async function loadState(): Promise<void> {
     // A task closed since is skipped when shown; see projectThreadId.
     p.projectChatThreadTaskId =
       typeof p.projectChatThreadTaskId === 'string' ? p.projectChatThreadTaskId : undefined;
+    // A task closed since is skipped when used; see documentTaskFor.
+    p.documentTaskId = typeof p.documentTaskId === 'string' ? p.documentTaskId : undefined;
     p.agentEnv = sanitizeEnvVars(p.agentEnv);
     p.worktreeSetupScript = sanitizeWorktreeScript(p.worktreeSetupScript);
     p.worktreeTeardownScript = sanitizeWorktreeScript(p.worktreeTeardownScript);
     p.worktreeSuspendScript = sanitizeWorktreeScript(p.worktreeSuspendScript);
     p.worktreeResumeScript = sanitizeWorktreeScript(p.worktreeResumeScript);
     p.worktreeIncludes = sanitizeWorktreeIncludes(p.worktreeIncludes);
+    p.extraFolders = sanitizeExtraFolders(p.extraFolders);
     p.runCommands = sanitizeRunCommands(p.runCommands);
     // Background evidence builds and the evidence review model are gone; drop
     // their old settings. Check suggestions use the review model instead.
@@ -1212,6 +1223,7 @@ export async function loadState(): Promise<void> {
       s.taskNameModel = isTaskNameModelId(raw.taskNameModel)
         ? raw.taskNameModel
         : DEFAULT_TASK_NAME_MODEL;
+      s.taskSideCollapsed = raw.taskSideCollapsed === true;
       // The default AI model used to follow the naming model, with Claude upgraded to Sonnet.
       s.briefModel = isBriefModelId(raw.briefModel)
         ? raw.briefModel
@@ -1248,6 +1260,7 @@ export async function loadState(): Promise<void> {
       s.showSidebarTips = typeof raw.showSidebarTips === 'boolean' ? raw.showSidebarTips : true;
       s.showSidebarProgress =
         typeof raw.showSidebarProgress === 'boolean' ? raw.showSidebarProgress : true;
+      s.showUsageAsUsed = raw.showUsageAsUsed === true;
       s.sidebarNeedsInputFirst =
         typeof raw.sidebarNeedsInputFirst === 'boolean' ? raw.sidebarNeedsInputFirst : true;
       s.projectsCollapsed =
@@ -1338,7 +1351,8 @@ export async function loadState(): Promise<void> {
       s.mcpOrchestrationEnabled = raw.mcpOrchestrationEnabled !== false;
       s.allowCrossProjectReads = raw.allowCrossProjectReads === true;
       s.documentWorkspacesEnabled = raw.documentWorkspacesEnabled === true;
-      s.voiceToursEnabled = raw.voiceToursEnabled === true;
+      // On by default since leaving Experimental; only an explicit off is kept.
+      s.voiceToursEnabled = raw.voiceToursEnabled !== false;
       s.voiceSpeed = parseVoiceSpeed(raw.voiceSpeed);
       s.documentFullWidth = raw.documentFullWidth === true;
 
@@ -1367,9 +1381,12 @@ export async function loadState(): Promise<void> {
           ? raw.askCodeProvider
           : 'claude';
       s.askCodeProvider = provider;
-      s.askCodeModel = isAskCodeModel(provider, raw.askCodeModel)
-        ? raw.askCodeModel
-        : defaultAskCodeModel(provider);
+      const savedModel = raw.askCodeModel;
+      s.askCodeModel = isAskCodeModel(provider, savedModel)
+        ? savedModel
+        : provider === 'minimax'
+          ? 'MiniMax-M2.7' // Older saves omitted the previous default; do not switch it silently.
+          : defaultAskCodeModel(provider);
       s.askCodeEffort = loadAskCodeEffort(raw.askCodeEffort);
 
       // Restore custom agents
@@ -1487,6 +1504,7 @@ export async function loadState(): Promise<void> {
           baseBranch: legacy.baseBranch || undefined,
           externalWorktree: pt.externalWorktree,
           skipPermissions: pt.skipPermissions === true,
+          extraFolders: sanitizeExtraFolders(pt.extraFolders),
           dockerMode: pt.dockerMode === true ? true : undefined,
           dockerSource:
             pt.dockerMode === true
@@ -1661,6 +1679,7 @@ export async function loadState(): Promise<void> {
           baseBranch: legacyCollapsed.baseBranch || undefined,
           externalWorktree: pt.externalWorktree,
           skipPermissions: pt.skipPermissions === true,
+          extraFolders: sanitizeExtraFolders(pt.extraFolders),
           dockerMode: pt.dockerMode === true ? true : undefined,
           dockerSource:
             pt.dockerMode === true

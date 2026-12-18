@@ -354,11 +354,15 @@ it('moves a card into Working while a Finish check runs, with its own spinner', 
   expect(cardNames('Needs you')).toEqual(['Fix login redirect']);
 });
 
-it('keeps a closing card out of Working while its review runs', () => {
+it('leaves a closing card where it was, without its review spinner', () => {
   setStore('tasks', 'idle', { reviewStatus: { state: 'running', startedAt: 1 } });
+  expect(cardNames('Working')).toEqual(['Update docs']);
   setStore('tasks', 'idle', 'closingStatus', 'closing');
-  expect(cardNames('Working')).toEqual([]);
-  expect(cardNames('Stopped')).toEqual(['Update docs']);
+  // Moving it to Stopped just before it fades out would only jump the board around.
+  expect(cardNames('Working')).toEqual(['Update docs']);
+  const card = lane('Working')?.querySelector('.task-board-card');
+  expect(card?.querySelector('.task-board-activity')?.textContent).toBe('Closing…');
+  expect(card?.querySelector('.status-glyph-spinner')).toBeNull();
 });
 
 it('leaves a card that asks a question in Needs you while its checks run', () => {

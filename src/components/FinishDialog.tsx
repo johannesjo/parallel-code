@@ -48,6 +48,7 @@ import { errMessage, warn as logWarn } from '../lib/log';
 import { parseGitHubUrl } from '../lib/github-url';
 import { refreshCodeFingerprint } from '../store/task-diff';
 import { AlertIcon, GitMergeIcon, SyncIcon, UploadIcon } from './icons';
+import { StableLabel } from './StableLabel';
 
 export type FinishAction = 'merge' | 'push' | 'create-pr';
 
@@ -654,10 +655,11 @@ export function FinishDialog(props: FinishDialogProps) {
             }}
           >
             <UploadIcon size={12} />
-            {push.pushing() ? 'Pushing…' : 'Push'}
+            <StableLabel text={push.pushing() ? 'Pushing…' : 'Push'} reserve="Pushing…" />
           </button>
         }
-        cancelLabel={push.pushing() ? 'Close' : 'Cancel'}
+        // Both labels keep their widths, so starting a push moves no footer button.
+        cancelLabel={<StableLabel text={push.pushing() ? 'Close' : 'Cancel'} reserve="Cancel" />}
         onConfirm={confirm}
         onCancel={() => props.onClose()}
       />

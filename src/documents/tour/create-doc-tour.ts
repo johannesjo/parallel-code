@@ -1,8 +1,5 @@
 import { batch, createEffect, createMemo, createSignal, on } from 'solid-js';
-import {
-  TOUR_CARD_LIMITS,
-  TOUR_MIN_DOCUMENT_CHARS,
-} from '../../../electron/shared/understanding-limits';
+import { TOUR_MIN_DOCUMENT_CHARS } from '../../../electron/shared/understanding-limits';
 import {
   createUnderstandingTour,
   type UnderstandingTourController,
@@ -10,7 +7,7 @@ import {
   type UnderstandingTourOptions,
 } from '../../lib/create-understanding-tour';
 import { nodeTrail, type TourNode } from '../../lib/tour-tree';
-import { WALK_DIAGRAM_QUESTION } from '../../lib/understanding-prompt';
+import { SAY_RULE, WALK_DIAGRAM_QUESTION } from '../../lib/understanding-prompt';
 import type { TourRef } from '../../lib/understanding-tour';
 import { store } from '../../store/store';
 import { nearestHeading, type DocumentBlock } from '../markdown-blocks';
@@ -111,12 +108,6 @@ const DIAGRAM_STOPS =
 // document tour prompt — give the prompt builder its own on-page flag if a
 // reader's rework request ever has to combine with them.
 const ON_PAGE_REQUEST = `This tour is shown on top of the document itself, one small speech balloon per card pointing at the passage the card explains. Give every card except the gist a "source": one sentence or phrase copied character for character from the document, at the place the card is about. Order the cards the way the document reads, top to bottom. ${DIAGRAM_STOPS} ${PLAIN_CARDS}`;
-
-/**
- * Asked of a narrated tour and its answers, which the voice reads aloud. The
- * voice speaks English only, so the script is English even when cards are not.
- */
-const SAY_RULE = `Give every card a "say": two to four short sentences a presenter would say aloud for this card, at most ${TOUR_CARD_LIMITS.say} characters, always in English even when the cards are not. Write it for the ear: no Markdown, file paths or code, abbreviations as people say them. Do not just read out the title.`;
 
 /** Shown on the switch when the code check cannot run. */
 const NEEDS_READING_PROVIDER =

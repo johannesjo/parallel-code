@@ -37,10 +37,14 @@ import { isBinaryPath } from '../lib/file-kind';
 import { changedFileMenuItems } from './changed-file-menu';
 import { createCardMenu } from './board/card-menu';
 import { createMarkdownViewer } from './MarkdownViewerDialog';
+import { createImageViewer } from './ImageViewer';
+import { imageDestinationForTask } from './send-image-to-agent';
 import type { ChangedFile, CoverageFileSummary, CoverageSummary, NestedRepo } from '../ipc/types';
 
 interface ChangedFilesListProps {
   worktreePath: string;
+  /** The task whose agent an image opened from a row's menu can be sent to. */
+  taskId?: string;
   /** Fixed inventory when viewing a tour's captured diff. */
   filesOverride?: ChangedFile[];
   isActive?: boolean;
@@ -1034,7 +1038,8 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
   createEffect(() => props.onTotalsChange?.({ added: totalAdded(), removed: totalRemoved() }));
 
   const [menuRow, setMenuRow] = createSignal<FlatTreeRow>();
-  const markdownViewer = createMarkdownViewer();
+  const markdownViewer = createMarkdownViewer(() => props.taskId);
+  const imageViewer = createImageViewer();
   const rowMenu = createCardMenu({
     label: () => menuRow()?.node.path ?? '',
     items: () => {
@@ -1042,14 +1047,21 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
       if (!row) return [];
       const file = row.node.file;
       const onFileClick = props.onFileClick;
+      const onMarkdown = props.onOpenMarkdownClick;
       return changedFileMenuItems({
         worktreePath: props.worktreePath,
+        taskId: props.taskId,
         path: row.node.path,
         isDir: row.isDir,
         status: file?.status,
         onDisk: canOpenFilesInEditor() && !!props.worktreePath,
         openDiff: file && onFileClick ? () => onFileClick(file) : undefined,
         openDialog: markdownViewer.show,
+        openInSidePanel: file && onMarkdown ? () => onMarkdown(file) : undefined,
+        openImage: (path) => {
+          const taskId = props.taskId;
+          imageViewer.show(path, taskId ? imageDestinationForTask(taskId) : undefined);
+        },
       });
     },
   });
@@ -1278,6 +1290,7 @@ export function ChangedFilesList(props: ChangedFilesListProps) {
         </Index>
         <rowMenu.Menu />
         {markdownViewer.view()}
+        {imageViewer.view()}
       </div>
       {/* Without totals, a bare "no report" glyph would fill a whole row. */}
       <Show

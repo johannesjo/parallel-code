@@ -2,9 +2,12 @@ import { Show, createSignal, onCleanup } from 'solid-js';
 import { createStore, reconcile } from 'solid-js/store';
 import type { AgentChatState } from '../../electron/shared/agent-chat-types';
 import type { RemoteChatAction } from '../../electron/remote/protocol';
+import { isImagePath } from '../../electron/shared/image-file';
+import { terminalLinkFilePath } from '../lib/terminalLinks';
 import { ChatView } from '../components/chat/ChatView';
 import { readLocal, writeLocal } from './storage';
 import { TaskHeader } from './TaskHeader';
+import { TaskImageViewer } from './TaskImage';
 import { agents, canControl, sendChatAction, status, watchChat } from './ws';
 
 // The server caps a socket message at 64 KiB and drops the connection past it;
@@ -22,8 +25,8 @@ function composerMemory(agentId: string): object {
 }
 
 /**
- * Links in the transcript: worktree files have nowhere to open on a phone, and a
- * web page must not replace this app, whose route lives in the URL hash.
+ * Links in the transcript: only images open on a phone (ChatView handles those
+ * first), and a web page must not replace this app, whose route lives in the URL hash.
  */
 function handleLink(event: MouseEvent): void {
   const link = event.target instanceof Element ? event.target.closest('a') : null;
@@ -55,8 +58,14 @@ export function ChatDetail(props: {
   const [showToolCalls, setShowToolCalls] = createSignal(readLocal('chat-tool-calls') === 'on');
   // eslint-disable-next-line solid/reactivity -- the screen is keyed on its agent
   onCleanup(watchChat(props.agentId, (next) => setChat('state', reconcile(next))));
-  const agentName = () =>
-    agents().find((agent) => agent.agentId === props.agentId)?.agentName || 'the agent';
+  const agent = () => agents().find((candidate) => candidate.agentId === props.agentId);
+  const agentName = () => agent()?.agentName || 'the agent';
+  // Screenshots and generated images the agent links to; other files stay on the computer.
+  const [viewedImage, setViewedImage] = createSignal<string>();
+  const canOpenFile = (link: string) => isImagePath(terminalLinkFilePath(link));
+  const openFile = (link: string) => {
+    if (canOpenFile(link)) setViewedImage(terminalLinkFilePath(link));
+  };
   const act = (action: RemoteChatAction, params?: Record<string, unknown>) =>
     sendChatAction(props.agentId, action, params);
 
@@ -123,14 +132,23 @@ export function ChatDetail(props: {
                 return act('send', { text });
               }}
               onStop={() => act('interrupt')}
-              onRespond={(request, decision, answers) =>
-                act('respond', { requestId: request.id, decision, answers })
-              }
+              onRespond={(request, reply) => act('respond', { requestId: request.id, ...reply })}
               onActions={() => {}}
+              onOpenFile={openFile}
+              canOpenFile={canOpenFile}
             />
           )}
         </Show>
       </div>
+      <Show when={agent()?.taskId && viewedImage()}>
+        {(path) => (
+          <TaskImageViewer
+            taskId={agent()?.taskId ?? ''}
+            path={path()}
+            onClose={() => setViewedImage(undefined)}
+          />
+        )}
+      </Show>
     </div>
   );
 }

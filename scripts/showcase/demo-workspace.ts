@@ -8,8 +8,11 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { defaultCards, linksCard } from '../../src/lib/app-facts';
+import { persistCardDefinitions } from '../../src/lib/cards';
 import { PLAN_MAP, planMapLinks } from './canvases';
 import {
+  CLAUDE_CODE_AGENT,
   DATES_CHAT,
   DATES_SOURCE,
   type DemoChat,
@@ -32,10 +35,11 @@ import {
   README_SESSION,
   UNITS_SESSION,
 } from './transcripts';
+import { seedProjectPlan } from './project-plan-seed';
 
 const FAKE_AGENT = path.resolve(import.meta.dirname, '..', 'fake-agent.mjs');
 
-const DEMO_AGENT = {
+export const DEMO_AGENT = {
   id: 'demo-agent',
   name: 'Demo agent',
   command: FAKE_AGENT,
@@ -89,22 +93,40 @@ const GIT_ENV = {
   GIT_COMMITTER_EMAIL: 'demo@example.com',
 };
 
-const git = (cwd: string, args: string[]): void => {
+export const git = (cwd: string, args: string[]): void => {
   // stderr piped, not ignored: a failure's message then says why.
   execFileSync('git', args, { cwd, env: GIT_ENV, stdio: ['ignore', 'ignore', 'pipe'] });
 };
 
-const commit = (cwd: string, message: string): void => {
+export const commit = (cwd: string, message: string): void => {
   git(cwd, ['add', '.']);
   git(cwd, ['commit', '-qm', message]);
 };
 
-const writeFiles = (root: string, files: Record<string, string>): void => {
+export const writeFiles = (root: string, files: Record<string, string>): void => {
   for (const [file, content] of Object.entries(files)) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), content);
   }
 };
+
+/**
+ * The Confidence card's values, as an agent's rating would leave them. Without
+ * values the card line under the title reads "Cards fill in as you work".
+ */
+const confidenceCards = (
+  scores: [label: string, score: number, why: string][],
+): Record<string, unknown> => ({
+  confidence: {
+    at: Date.now(),
+    values: {
+      scores: {
+        type: 'scores',
+        scores: scores.map(([label, score, why]) => ({ label, score, why })),
+      },
+    },
+  },
+});
 
 const DEMO_TASKS: DemoTask[] = [
   {
@@ -118,6 +140,12 @@ const DEMO_TASKS: DemoTask[] = [
         'src/components/FiveDay.tsx': FIVE_DAY_VIEW,
         'src/forecast.ts': FORECAST_SOURCE + FIVE_DAY_HELPER,
       }),
+    state: {
+      cards: confidenceCards([
+        ['Correct', 88, 'Five days render from the existing forecast'],
+        ['Complete', 76, 'Min/max and rain icon still to do'],
+      ]),
+    },
   },
   {
     slug: 'sydney-dates',
@@ -128,6 +156,12 @@ const DEMO_TASKS: DemoTask[] = [
         'test/dates.test.ts':
           "import { dayKey } from '../src/dates';\n\ntest('keeps the local day', () => {\n  expect(dayKey(new Date('2026-09-25T22:00:00+10:00'))).toBe('2026-09-25');\n});\n",
       }),
+    state: {
+      cards: confidenceCards([
+        ['Correct', 91, 'dayKey now formats in the city time zone'],
+        ['Complete', 84, 'Other UTC conversions not checked yet'],
+      ]),
+    },
   },
   {
     slug: 'readme-setup',
@@ -140,6 +174,12 @@ const DEMO_TASKS: DemoTask[] = [
       });
       commit(worktree, 'docs: add setup');
     },
+    state: {
+      cards: confidenceCards([
+        ['Correct', 95, 'Steps match package.json and .env usage'],
+        ['Complete', 92, 'Install, API key and dev server covered'],
+      ]),
+    },
   },
 ];
 
@@ -150,8 +190,8 @@ const commitFiles = (worktree: string, files: Record<string, string>, message: s
 
 /**
  * Seven more tasks for the board scene, so with the three above every lane
- * fills: ten agents across Needs you, Working, Stopped, In pull request and
- * Snoozed.
+ * fills: ten agents across Needs you, Stopped, Working, In pull request,
+ * Ready to merge, Done and Snoozed.
  */
 const BOARD_TASKS: DemoTask[] = [
   {
@@ -237,6 +277,10 @@ const PLANNER_TASK: DemoTask = {
     canvasTabs: [{ kind: 'mindmap' }],
     canvasActiveTab: 'mindmap',
     canvasTaskLinks: planMapLinks(),
+    cards: confidenceCards([
+      ['Correct', 90, 'Every branch maps to a real task or a clear next step'],
+      ['Complete', 78, 'Push service scope still open'],
+    ]),
   },
 };
 
@@ -264,17 +308,12 @@ export type DemoWorkspaceOptions = {
   planner?: boolean;
   focus?: string;
   shell?: boolean;
-};
-
-/** Claude Code as the app ships it, so the task can open in chat view. */
-const CLAUDE_CODE_AGENT = {
-  id: 'claude-code',
-  name: 'Claude Code',
-  command: 'claude',
-  args: [],
-  resume_args: ['--continue'],
-  skip_permissions_args: ['--dangerously-skip-permissions'],
-  description: "Anthropic's Claude Code CLI agent",
+  /** Pins Diff size and Branch health summaries in the row under the task header. */
+  miniCards?: boolean;
+  /** Extra persisted task fields by slug, e.g. a pull request URL. */
+  taskState?: Record<string, Record<string, unknown>>;
+  /** Adds KANBAN.md and Project chat, see project-plan-seed.ts. */
+  projectPlan?: boolean;
 };
 
 type SeedContext = { dir: string; repo: string; home: string };
@@ -365,7 +404,13 @@ export const seedDemoWorkspace = (
         ]
       : []);
   const tasks = demoTasks.map((task) =>
-    createTask({ dir, repo, home }, task, options.shell && task.slug === options.focus ? 1 : 0),
+    createTask(
+      { dir, repo, home },
+      options.taskState?.[task.slug]
+        ? { ...task, state: { ...task.state, ...options.taskState[task.slug] } }
+        : task,
+      options.shell && task.slug === options.focus ? 1 : 0,
+    ),
   );
   const focusId = options.focus ? `task-${options.focus}` : undefined;
   const isCollapsed = ([, task]: [string, unknown]): boolean =>
@@ -400,7 +445,24 @@ export const seedDemoWorkspace = (
     // one, chat tasks show a "start a new task session" banner.
     mcpOrchestrationEnabled: false,
     customAgents: [DEMO_AGENT],
+    // A new install's cards, switched on. Without `cards` the app takes the
+    // profile for one from before cards and covers the window with its offer.
+    // hideEmpty: facts are read once an agent has settled, so a working task would show "Nothing yet".
+    cards: persistCardDefinitions(
+      [...defaultCards(true), linksCard()].map((card) => ({
+        ...card,
+        hideEmpty: true,
+        ...(options.miniCards && card.source.kind === 'app' && card.source.fact !== 'links'
+          ? { mini: true }
+          : {}),
+      })),
+    ),
   };
+  if (options.projectPlan) {
+    seedProjectPlan(dir, home, repo, state.tasks);
+    // The plan opens from the project row's menu, so the sidebar the board hides is needed.
+    state.sidebarVisible = true;
+  }
   // Electron names the profile after the entry script's package ("Electron"),
   // and an unpackaged run appends "-dev"; see electron/user-data-dir.ts.
   writeFiles(path.join(home, '.config', 'Electron-dev'), { 'state.json': JSON.stringify(state) });

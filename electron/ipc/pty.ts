@@ -4,6 +4,7 @@ import {
   AGENT_INPUT_WAITING_MESSAGE,
   followTerminalDraft,
   hasTerminalUserActivity,
+  type TerminalDraft,
 } from '../shared/terminal-input.js';
 import { stopAgentChat, stopAllAgentChats, runningAgentChatIds } from '../chat/sessions.js';
 import { execFileSync, execFile, spawn as cpSpawn } from 'child_process';
@@ -23,6 +24,7 @@ import {
 } from './git.js';
 import { loadEnvFile } from './env-file.js';
 import { projectAgentEnv } from './project-env.js';
+import { withAddDirMemory, withoutMissingAddDirs } from './add-dir-launch.js';
 import {
   createTerminalQueryResponder,
   MIRROR_SCROLLBACK_LINES,
@@ -74,7 +76,7 @@ interface PtySession {
   scrollback: RingBuffer;
   queries: TerminalQueryResponder;
   lastInputAt: number;
-  inputPending: boolean;
+  inputDraft: TerminalDraft;
   /** Present while a peer prompt and any competing input are being written. */
   peerInputQueue?: { data: string; at: number }[];
   /** Assigned container name when running in Docker mode, null otherwise. */
@@ -898,7 +900,13 @@ export async function spawnAgent(
   // Docker skips project variables: values such as `~/.claude-work` name host
   // paths the container does not mount.
   const projectEnv = args.dockerMode ? {} : projectAgentEnv(args.projectId);
-  const spawnEnv = buildPtySpawnEnv(args.env, fileEnv, projectEnv);
+  // A container's folders are not host paths, so only host launches are checked.
+  if (!args.dockerMode) args = { ...args, args: withoutMissingAddDirs(command, args.args) };
+  const spawnEnv = withAddDirMemory(
+    buildPtySpawnEnv(args.env, fileEnv, projectEnv),
+    command,
+    args.args,
+  );
   const launchId = crypto.randomUUID();
 
   // Backfill sandbox placeholders for pre-existing worktrees (and anywhere
@@ -987,7 +995,7 @@ export async function spawnAgent(
     resizeSubscribers: new Map(),
     scrollback: new RingBuffer(),
     lastInputAt: -Infinity,
-    inputPending: false,
+    inputDraft: { pending: false, partialKill: false },
     queries: createTerminalQueryResponder({
       cols: args.cols,
       rows: args.rows,
@@ -1067,13 +1075,13 @@ function writeSessionInput(session: PtySession, data: string): void {
       (inspect) => session.queries.readScreenAfterOutput(inspect),
     );
   if (!inDialog) {
-    const draft = followTerminalDraft(session.inputPending, data);
+    const draft = followTerminalDraft(session.inputDraft, data);
     if (draft.submitted) {
       invalidateAgentActivity(session.agentId, session.launchId);
       if (session.isShell) session.shellCommandSubmitted = true;
       else emitPtyEvent('prompt-submitted', session.agentId);
     }
-    session.inputPending = draft.pending;
+    session.inputDraft = { pending: draft.pending, partialKill: draft.partialKill };
   }
   // Claude Code fires no Stop hook for a user interrupt, so consumers that
   // trust hook state (the coordinator) need to hear about the keystroke.
@@ -1094,7 +1102,7 @@ export function getAgentInputBlocker(
 ): 'busy' | 'unsent-input' | 'recent-input' | null {
   const session = sessions.get(agentId);
   if (!session || handingOff.has(agentId) || session.peerInputQueue) return 'busy';
-  if (session.inputPending) return 'unsent-input';
+  if (session.inputDraft.pending) return 'unsent-input';
   if (Date.now() - session.lastInputAt < 5_000) return 'recent-input';
   return null;
 }
@@ -1113,7 +1121,47 @@ export async function writeAgentPrompt(
   if (!session || getAgentInputBlocker(agentId)) return false;
   const snapshot = session.queries.snapshot();
   if (!snapshot) return false;
+  return writeQueuedPrompt(session, snapshot.bracketedPaste, prompt, assertCurrent, onSubmitted);
+}
 
+/** A user-requested document prompt may follow a clear key immediately. The PTY
+ *  also sees phone drafts, which the desktop renderer cannot check. */
+export async function writeDocumentPrompt(
+  taskId: string,
+  agentId: string,
+  prompt: string,
+  automationBusy: () => boolean,
+): Promise<boolean | { pasteError: string }> {
+  const session = sessions.get(agentId);
+  if (!session || session.taskId !== taskId || session.isShell)
+    throw new Error('The task terminal is no longer available.');
+  const blocker = getAgentInputBlocker(agentId);
+  if (blocker === 'unsent-input')
+    throw new Error('Send or cancel the unsent input in the agent terminal first.');
+  if (blocker === 'busy') return false;
+  const snapshot = session.queries.snapshot({ parsedSoFar: true });
+  if (!snapshot) return false;
+  try {
+    return await writeQueuedPrompt(session, snapshot.bracketedPaste, prompt, () => {
+      if (automationBusy()) throw new Error('Another prompt is being delivered.');
+      if (getAgentActivityEvidence(agentId)?.activity === 'waiting')
+        throw new Error(AGENT_INPUT_WAITING_MESSAGE);
+    });
+  } catch (error) {
+    if (session.inputDraft.pending && sessions.get(agentId) === session)
+      return { pasteError: error instanceof Error ? error.message : String(error) };
+    throw error;
+  }
+}
+
+async function writeQueuedPrompt(
+  session: PtySession,
+  bracketedPaste: boolean,
+  prompt: string,
+  assertCurrent: () => void,
+  onSubmitted?: () => void,
+): Promise<boolean> {
+  const { agentId } = session;
   const queue: { data: string; at: number }[] = [];
   session.peerInputQueue = queue;
   const isCurrentSession = () => sessions.get(agentId) === session && !handingOff.has(agentId);
@@ -1129,7 +1177,7 @@ export async function writeAgentPrompt(
       assertSession();
       // Without bracketed paste, newlines submit and tabs invoke completion.
       // Keep the fallback on one line until the authorized Enter below.
-      const body = snapshot.bracketedPaste
+      const body = bracketedPaste
         ? `\x1b[200~${prompt}\x1b[201~`
         : prompt.replace(/\r\n?|\n|\t/g, ' ');
       writeSessionInput(session, body);

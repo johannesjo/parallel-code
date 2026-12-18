@@ -112,13 +112,18 @@
 }
 
 /* Conflicts block the merge: the one urgent line on the card. */
-.task-suggestion-tldr.finish-request-conflict {
+.task-suggestion .finish-request-conflict {
   color: var(--error);
 }
 
 /* The suggested way past conflicts: full-strength text, no fill. */
 .task-suggestion-actions .finish-request-ask {
   color: var(--fg);
+}
+
+/* Fits "Creating PR…", so the buttons after it stay put while it runs. */
+.task-suggestion-actions .finish-request-create-pr {
+  min-width: 8.5em;
 }
 
 .task-suggestion-actions .task-suggestion-dismiss {

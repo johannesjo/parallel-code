@@ -1,8 +1,9 @@
 import type {
   AgentChatState,
-  ChatDecision,
   ChatImage,
   ChatPermissionMode,
+  ChatReply,
+  SideExchange,
 } from '../shared/agent-chat-types.js';
 
 import type { ChatStateMessage } from '../shared/chat-patch.js';
@@ -13,7 +14,7 @@ export interface AgentChat {
   observe(listener: (state: AgentChatState) => void): () => void;
   send(text: string, images?: ChatImage[]): Promise<void>;
   interrupt(): Promise<void>;
-  respond(id: string | number, decision: ChatDecision, answers?: Record<string, string>): void;
+  respond(id: string | number, reply: ChatReply): void;
   loadModels(): Promise<void>;
   selectModel(model: string, reasoningEffort?: string): void | Promise<void>;
   /**
@@ -21,6 +22,8 @@ export interface AgentChat {
    * conversation for the agent to answer. Only agents that can record one offer this.
    */
   runShell?(command: string): Promise<void>;
+  /** Answers a `/btw` question without adding it to the conversation; Claude only. */
+  sideQuestion?(question: string, history: SideExchange[]): Promise<string>;
   /** Only agents whose CLI can change mode mid-session offer this. */
   setPermissionMode?(mode: ChatPermissionMode): Promise<void>;
   /** `immediate` is for app shutdown: no process may outlive Electron waiting on a timer. */
@@ -49,6 +52,8 @@ export interface ChatStartOptions {
   mcpArgs?: string[];
   /** The pane's extra CLI flags, such as --chrome, set with "Resume with flags…". Claude only. */
   extraArgs?: string[];
+  /** The task's extra folders the agent may also edit. */
+  extraFolders?: string[];
   /** The model and reasoning level the session starts with; the CLI's own when unset. */
   model?: string;
   effort?: string;

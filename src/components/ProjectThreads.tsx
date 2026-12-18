@@ -12,6 +12,7 @@ import { taskPlanView } from '../store/task-plan';
 import { projectThreadId, threadReplacesPage } from '../store/project-thread-view';
 import type { Project, Task } from '../store/types';
 import { formatRelativeAge } from '../lib/relativeAge';
+import { plainMarkdownLine } from '../lib/plain-markdown';
 import {
   activityLine,
   boardNow,
@@ -48,7 +49,10 @@ export function threadLine(task: Task, state: CardTaskState): string {
       ? taskPlanView(task.id).steps.find((s) => s.status === 'in_progress')?.step
       : undefined;
   const reply = latestAgentMessage(task);
-  const said = step || (reply.isReply ? firstLine(reply.text) : '') || activityLine(task).text;
+  const said =
+    step ||
+    (reply.isReply ? plainMarkdownLine(firstLine(reply.text)) : '') ||
+    activityLine(task).text;
   if (threadGroup(state) !== 'waiting') return said;
   const label = stateLabel(task, state);
   return said ? `${label} · ${said}` : label;

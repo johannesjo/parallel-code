@@ -23,15 +23,30 @@ interface CardLineProps {
   walkThroughDisabled?: boolean;
 }
 
+interface LineCard {
+  name: string;
+  text: string;
+  urgent: boolean;
+  /** The text reads without the name, so a narrow row can leave the name out. */
+  nameOptional: boolean;
+}
+
 /** What the line names: the card needing attention, else the first one with values. */
-export function lineCard(task: Task): { name: string; text: string; urgent: boolean } | undefined {
+export function lineCard(task: Task): LineCard | undefined {
   const state = cardTaskState(task);
   const entries = enabledCards(task.projectId)
     .map((card) => ({ card, reading: readCard(card, state, store.briefModel) }))
     .filter((entry) => entry.reading.at !== undefined);
   const pick = entries.find((entry) => entry.reading.urgent) ?? entries[0];
   if (!pick) return undefined;
-  return { name: pick.card.name, text: pick.reading.summary, urgent: pick.reading.urgent };
+  return {
+    name: pick.card.name,
+    text: pick.reading.summary,
+    urgent: pick.reading.urgent,
+    // Confidence reads "Correct 88 · Complete 76": its scores say what they are.
+    // "None" or "3 items" from another card means nothing without its name.
+    nameOptional: pick.card.builtIn === 'confidence',
+  };
 }
 
 function useCardsPopover() {
@@ -81,11 +96,16 @@ export function CardLine(props: CardLineProps) {
       >
         <Show
           when={line()}
-          fallback={<span class="card-line-text card-line-empty">Cards fill in as you work</span>}
+          // Just the name: the same hint on every empty task is noise; the popover explains.
+          fallback={<span class="card-line-text card-line-empty">Cards</span>}
         >
           {(l) => (
             <>
-              <span class="card-line-label" data-urgent={l().urgent ? '' : undefined}>
+              <span
+                class="card-line-label"
+                data-urgent={l().urgent ? '' : undefined}
+                data-optional={l().nameOptional ? '' : undefined}
+              >
                 {l().name}
               </span>
               <span class="card-line-text">{l().text}</span>
@@ -96,6 +116,7 @@ export function CardLine(props: CardLineProps) {
       </button>
       <CardLinkHost
         root={props.task.worktreePath}
+        taskId={props.task.id}
         places={props.linkPlaces}
         onOpen={() => popover.setShown(false)}
       >

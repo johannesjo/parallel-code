@@ -35,6 +35,7 @@ export function createProjectSettingsForm() {
   const [bookmarks, setBookmarks] = createSignal<TerminalBookmark[]>([]);
   const [runCommands, setRunCommands] = createSignal<RunCommand[]>([]);
   const [agentEnv, setAgentEnv] = createSignal<EnvDraft[]>([]);
+  const [extraFolders, setExtraFolders] = createSignal<string[]>([]);
   const [setupScript, setSetupScript] = createSignal('');
   const [teardownScript, setTeardownScript] = createSignal('');
   const [suspendScript, setSuspendScript] = createSignal('');
@@ -63,6 +64,7 @@ export function createProjectSettingsForm() {
     setBookmarks(p.terminalBookmarks ? [...p.terminalBookmarks] : []);
     setRunCommands(p.runCommands ? [...p.runCommands] : []);
     setAgentEnv(envDraftsFrom(p.agentEnv));
+    setExtraFolders(p.extraFolders ? [...p.extraFolders] : []);
     setSetupScript(p.worktreeSetupScript ?? '');
     setTeardownScript(p.worktreeTeardownScript ?? '');
     setSuspendScript(p.worktreeSuspendScript ?? '');
@@ -91,6 +93,7 @@ export function createProjectSettingsForm() {
       terminalBookmarks: bookmarks(),
       runCommands: runCommands().length > 0 ? runCommands() : undefined,
       agentEnv: finalizeEnvDrafts(agentEnv()),
+      extraFolders: extraFolders().length > 0 ? extraFolders() : undefined,
       worktreeSetupScript: setupScript().trim() ? setupScript() : undefined,
       worktreeTeardownScript: teardownScript().trim() ? teardownScript() : undefined,
       worktreeSuspendScript: suspendScript().trim() ? suspendScript() : undefined,
@@ -134,6 +137,8 @@ export function createProjectSettingsForm() {
     setRunCommands,
     agentEnv,
     setAgentEnv,
+    extraFolders,
+    setExtraFolders,
     setupScript,
     setSetupScript,
     teardownScript,

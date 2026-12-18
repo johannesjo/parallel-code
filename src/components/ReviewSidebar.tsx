@@ -144,7 +144,7 @@ function SidebarAnnotationItem(props: {
               'border-radius': 'var(--radius-xs)',
               color: theme.fg,
               'font-size': sf(12),
-              'font-family': "'JetBrains Mono', monospace",
+              'font-family': 'var(--font-ui)',
               padding: '4px 8px',
               'margin-top': '4px',
               outline: 'none',
@@ -271,14 +271,15 @@ export function ReviewSidebar(props: ReviewSidebarProps) {
         <button
           type="button"
           aria-label="Send review to agent"
-          class="btn-with-icon"
+          class="btn-secondary btn-with-icon"
           onClick={() => props.onSubmit()}
           disabled={!canSend()}
           style={{
             width: '100%',
-            background: canSend() ? theme.accent : theme.bgHover,
-            color: canSend() ? theme.accentText : theme.fgMuted,
-            border: 'none',
+            // Routine action: neutral surface, full-strength text once there is something to send.
+            background: theme.bgInput,
+            color: canSend() ? theme.fg : theme.fgSubtle,
+            border: `1px solid ${canSend() ? theme.border : theme.borderSubtle}`,
             'font-weight': '600',
             'font-size': sf(12),
             padding: '7px 12px',

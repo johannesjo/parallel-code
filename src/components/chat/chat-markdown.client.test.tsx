@@ -1,6 +1,12 @@
 import { createRoot, createSignal } from 'solid-js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FILE_LINK_PREFIX, createChatMarkdown, renderChatMarkdown } from './chat-markdown';
+import {
+  FILE_LINK_PREFIX,
+  createChatMarkdown,
+  linkedFile,
+  renderChatMarkdown,
+} from './chat-markdown';
+import type { ChatFiles } from '../../lib/chat-file-lookup';
 
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]*)"/g)].map((match) => match[1]);
 
@@ -120,6 +126,32 @@ describe('chat markdown', () => {
     ]);
   });
 
+  it('links file:// addresses in text, inline code and links to the local file', () => {
+    const html = renderChatMarkdown(
+      'Open file:///home/me/mockups/a%20b.html. Then `file:///tmp/100%25%23.html` and [the doc](file:///C:/repo/README.md?x=1).',
+    );
+    expect(hrefs(html).map(linkedFile)).toEqual([
+      '/home/me/mockups/a b.html',
+      '/tmp/100%#.html',
+      'C:/repo/README.md',
+    ]);
+    const root = document.createElement('div');
+    root.innerHTML = html;
+    expect([...root.querySelectorAll('a')].map((link) => link.innerHTML)).toEqual([
+      'file:///home/me/mockups/a%20b.html',
+      '<code>file:///tmp/100%25%23.html</code>',
+      'the doc',
+    ]);
+  });
+
+  it('leaves remote and malformed file addresses as text', () => {
+    const html = renderChatMarkdown(
+      'file://host/share/a.txt file:///tmp/bad%zz.txt [x](file://host/a.txt) notafile:///tmp/a.txt ' +
+        '[y](file:////server/share/x.html) file:///%2F%2Fserver/x.html [z](file:///tmp/%00x.html)',
+    );
+    expect(html).not.toContain('<a');
+  });
+
   it('leaves slashes inside words, URLs, lone roots and existing links alone', () => {
     const html = renderChatMarkdown(
       'and/or 1/2 a /b /usr //host/share https://example.com/a/b.html `npm run /x y` [see /tmp/a.txt](https://example.com) [`/tmp/b.txt`](https://example.com)',
@@ -150,6 +182,84 @@ describe('chat markdown', () => {
     expect(hrefs(html())).toEqual([
       `${FILE_LINK_PREFIX}${encodeURIComponent('/tmp/out/report.html')}`,
     ]);
+  });
+
+  describe('names relative to the worktree', () => {
+    const fileLink = (path: string) => `${FILE_LINK_PREFIX}${encodeURIComponent(path)}`;
+    const filesOf = (found: Record<string, string>) => {
+      const asked: string[] = [];
+      const files: ChatFiles = {
+        find: (name) => {
+          asked.push(name);
+          return found[name];
+        },
+      };
+      return { files, asked };
+    };
+
+    it('links names a lookup found, in text and inline code, keeping their line', () => {
+      const { files } = filesOf({
+        'random.html': 'random.html',
+        'src/app.ts': 'src/app.ts',
+        'notes.md': 'docs/notes.md',
+        '.env': '.env',
+        '.github/workflows/ci.yml': '.github/workflows/ci.yml',
+      });
+      const html = renderChatMarkdown(
+        'Open random.html, then `src/app.ts:12` and ./notes.md. Set .env in `.github/workflows/ci.yml`.',
+        files,
+      );
+      expect(hrefs(html)).toEqual([
+        fileLink('random.html'),
+        fileLink('src/app.ts:12'),
+        fileLink('docs/notes.md'),
+        fileLink('.env'),
+        fileLink('.github/workflows/ci.yml'),
+      ]);
+      const root = document.createElement('div');
+      root.innerHTML = html;
+      expect([...root.querySelectorAll('a')].map((link) => link.innerHTML)).toEqual([
+        'random.html',
+        '<code>src/app.ts:12</code>',
+        './notes.md',
+        '.env',
+        '<code>.github/workflows/ci.yml</code>',
+      ]);
+    });
+
+    it('leaves names no lookup found, and names inside words and URLs, as text', () => {
+      const { files, asked } = filesOf({ 'b.html': 'b.html' });
+      const html = renderChatMarkdown(
+        'Node.js and `props.task`, xb.html, a.b.html, https://example.com/b.html, ../b.html, .../b.html',
+        files,
+      );
+      expect(hrefs(html)).toEqual(['https://example.com/b.html']);
+      expect(asked).toEqual(expect.arrayContaining(['Node.js', 'props.task']));
+    });
+
+    it('links nothing relative without a lookup, as on the phone', () => {
+      expect(hrefs(renderChatMarkdown('Open random.html'))).toEqual([]);
+    });
+
+    it('links a name once its lookup finds the file, after highlighting too', async () => {
+      const [found, setFound] = createSignal<string | undefined>();
+      const files: ChatFiles = {
+        find: (name) => (name === 'random.html' ? found() : undefined),
+      };
+      const source = 'Open random.html\n\n```ts\nconst a = 1;\n```';
+      const html = createRoot(() =>
+        createChatMarkdown(
+          () => source,
+          () => false,
+          files,
+        ),
+      );
+      await vi.waitFor(() => expect(html()).toContain('shiki-block'));
+      expect(hrefs(html())).toEqual([]);
+      setFound('random.html');
+      await vi.waitFor(() => expect(hrefs(html())).toEqual([fileLink('random.html')]));
+      expect(html()).toContain('shiki-block');
+    });
   });
 
   it('renders an unclosed code fence mid-stream without swallowing earlier text', () => {
@@ -199,6 +309,24 @@ describe('chat markdown', () => {
       setText('abcde');
       setStreaming(false);
       expect(html()).toContain('abcde');
+    });
+
+    it('links a name found while the text pauses mid-stream', () => {
+      vi.useFakeTimers();
+      const [found, setFound] = createSignal<string | undefined>();
+      const files: ChatFiles = {
+        find: (name) => (name === 'random.html' ? found() : undefined),
+      };
+      const [text, setText] = createSignal('a');
+      const html = createRoot(() => createChatMarkdown(text, () => true, files));
+      setText('Wrote');
+      setText('Wrote random.html and');
+      vi.advanceTimersByTime(60);
+      expect(html()).toContain('random.html');
+      expect(hrefs(html())).toEqual([]);
+      setFound('random.html');
+      vi.advanceTimersByTime(60);
+      expect(hrefs(html())).toEqual([`${FILE_LINK_PREFIX}random.html`]);
     });
   });
 });

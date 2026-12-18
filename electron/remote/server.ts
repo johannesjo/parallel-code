@@ -39,6 +39,7 @@ import {
   type RemoteMergeReadiness,
   type RemoteProjectChatSendResult,
   type RemoteTaskDiff,
+  type RemoteTaskImage,
 } from './protocol.js';
 import {
   createChatSubscriptions,
@@ -319,15 +320,21 @@ export interface RemoteProject {
   icon?: string;
   /** The project the desktop last created a task in. */
   lastUsed?: boolean;
+  agentName?: string;
+  /** Reasoning levels the project's agent takes; empty when it takes none. */
+  efforts?: readonly string[];
+  /** The level the agent's own arguments set, which "Default" keeps. */
+  configuredEffort?: string;
 }
 
-/** The task a paired phone asked for; agent and model fall back to the desktop default. */
+/** The task a paired phone asked for; agent, model and reasoning fall back to the desktop default. */
 export type MobileTaskRequest = {
   projectId: string;
   name: string;
   prompt: string;
   agentId?: string;
   model?: string;
+  effort?: string;
 };
 
 /**
@@ -503,7 +510,7 @@ function projectOfProjectChat(taskId: string): string | undefined {
  * Pins each project's Project chat above the tasks and drops the other page
  * agents, which are not tasks: their sessions would otherwise show as tasks
  * named after their project. Project chat is listed while the desktop describes
- * it, with or without a process, since a message to it waits until it runs.
+ * it, which it does while that Project chat is in use.
  */
 export function withProjectChats(
   agents: RemoteAgent[],
@@ -1340,6 +1347,10 @@ export function startRemoteServer(opts: {
   closeTaskFromMobile?: (taskId: string, force: boolean) => Promise<RemoteCloseResult>;
   /** A task's diff against its base branch (renderer-backed). */
   getTaskDiff?: (taskId: string) => Promise<RemoteTaskDiff>;
+  /** An image in a task's folder as a data URL; refuses paths outside it. */
+  getTaskImage?: (taskId: string, filePath: string) => Promise<string>;
+  /** The newest images in a task's folder (renderer-backed folder lookup). */
+  listTaskImages?: (taskId: string) => Promise<RemoteTaskImage[]>;
   /** Renderer-derived task attention state (needs input, working, ready, …). */
   getTaskAttention?: (taskId: string) => RemoteAttentionState;
   getTaskContext?: (taskId: string) => RemoteTaskContext | undefined;
@@ -1910,6 +1921,12 @@ export function startRemoteServer(opts: {
                   return jsonEnd(400, { error: 'model is not a valid model name' });
                 request.model = body.model;
               }
+              if (body.effort !== undefined) {
+                // The renderer checks the level against the agent's choices.
+                if (typeof body.effort !== 'string' || !/^[a-z]{1,20}$/.test(body.effort))
+                  return jsonEnd(400, { error: 'effort is not a valid reasoning level' });
+                request.effort = body.effort;
+              }
               createTask(request)
                 .then((r) => jsonEnd(201, { taskId: r.taskId }))
                 .catch((err) => jsonEnd(500, { error: String(err) }));
@@ -1976,6 +1993,43 @@ export function startRemoteServer(opts: {
         getTaskDiff(taskId)
           .then((diff) => jsonEnd(200, diff))
           .catch((err) => jsonEnd(500, { error: String(err) }));
+        return;
+      }
+
+      // --- Task images (read: mobile + paired) ---
+      // Screenshots and generated images: the folder's newest (`images`), or one
+      // the chat links to or the diff changed (`image`). Read-only like the diff,
+      // and confined to the task folder.
+      const imageMatch = url.pathname.match(/^\/api\/mobile\/tasks\/([^/]+)\/(image|images)$/);
+      if (imageMatch) {
+        if (tokenClass !== 'mobile' && tokenClass !== 'paired')
+          return jsonEnd(403, { error: 'forbidden' });
+        if (req.method !== 'GET') return jsonEnd(405, { error: 'method not allowed' });
+        const { getTaskImage, listTaskImages } = opts;
+        if (!getTaskImage || !listTaskImages) return jsonEnd(503, { error: 'images unavailable' });
+        let taskId: string;
+        try {
+          taskId = decodeURIComponent(imageMatch[1]);
+        } catch {
+          return jsonEnd(400, { error: 'invalid task id' });
+        }
+        if (taskId === '__proto__' || taskId === 'constructor' || taskId === 'prototype') {
+          return jsonEnd(400, { error: 'invalid task id' });
+        }
+        const reply = (pending: Promise<unknown>) =>
+          pending
+            .then((body) => jsonEnd(200, body))
+            .catch((err: unknown) =>
+              jsonEnd(400, { error: err instanceof Error ? err.message : String(err) }),
+            );
+        if (imageMatch[2] === 'images') {
+          void reply(listTaskImages(taskId).then((images) => ({ images })));
+          return;
+        }
+        const filePath = url.searchParams.get('path');
+        if (!filePath || filePath.length > 4096 || filePath.includes('\0'))
+          return jsonEnd(400, { error: 'invalid path' });
+        void reply(getTaskImage(taskId, filePath).then((dataUrl) => ({ dataUrl })));
         return;
       }
 

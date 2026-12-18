@@ -514,8 +514,9 @@ describe('TaskCanvasPanel', () => {
 
       // Explicitly choosing Markdown must still reopen the picker.
       container.querySelector<HTMLButtonElement>('[title="Open another canvas"]')?.click();
+      // The menu floats over the window, outside the panel.
       const item = await waitFor(() =>
-        container.querySelector<HTMLButtonElement>('[role="menuitem"]'),
+        document.querySelector<HTMLButtonElement>('[role="menuitem"]'),
       );
       item.click();
       await waitFor(() => options(container).length === 3);
@@ -531,8 +532,9 @@ describe('TaskCanvasPanel', () => {
       canvasActiveTab: 'mindmap',
     });
     container.querySelector<HTMLButtonElement>('[title="Open another canvas"]')?.click();
+    // The menu floats over the window, outside the panel.
     const item = await waitFor(() =>
-      container.querySelector<HTMLButtonElement>('[role="menuitem"]'),
+      document.querySelector<HTMLButtonElement>('[role="menuitem"]'),
     );
     item.click();
     await waitFor(() => options(container).length === 3);
@@ -1085,8 +1087,9 @@ describe('TaskCanvasPanel', () => {
     await editorLine(container, 'Keep state in one store.');
     expect(container.querySelector('[role="dialog"]')).toBeNull();
     container.querySelector<HTMLButtonElement>('[title="Open another canvas"]')?.click();
+    // The menu floats over the window, outside the panel.
     const item = await waitFor(() =>
-      container.querySelector<HTMLButtonElement>('[role="menuitem"]'),
+      document.querySelector<HTMLButtonElement>('[role="menuitem"]'),
     );
     expect(item.textContent).toBe('Markdown file…');
     item.click();

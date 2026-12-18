@@ -1,20 +1,23 @@
+const ITEMS = '[role^="menuitem"]:not([disabled])';
+
 /**
  * Keyboard handling for a small `role="menu"` popup: arrows, Home and End move
- * between items, Escape and Tab close it. Attach as the menu's onKeyDown.
+ * between `menu`'s items, Escape and Tab close it.
  */
-export function handleMenuKeyDown(e: KeyboardEvent, close: () => void): void {
-  const menu = e.currentTarget as HTMLElement;
+export function handleMenuKeyDown(e: KeyboardEvent, menu: HTMLElement, close: () => void): void {
   if (e.key === 'Escape') {
-    // Marked handled so the global Escape (closeDialogs) skips this press.
+    // Marked handled so the global Escape (closeDialogs) and a dialog behind skip this press.
     e.preventDefault();
+    e.stopPropagation();
     close();
     return;
   }
   if (e.key === 'Tab') {
+    // Not prevented: focus goes back to the trigger and Tab moves on from there.
     close();
     return;
   }
-  const items = [...menu.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])')];
+  const items = [...menu.querySelectorAll<HTMLElement>(ITEMS)];
   if (items.length === 0) return;
   const at = items.indexOf(document.activeElement as HTMLElement);
   const next =
@@ -29,12 +32,15 @@ export function handleMenuKeyDown(e: KeyboardEvent, close: () => void): void {
             : undefined;
   if (!next) return;
   e.preventDefault();
+  e.stopPropagation();
   next.focus();
 }
 
-/** Focuses a just-opened menu's first item, a frame later once it is laid out. */
-export function focusFirstMenuItem(menu: HTMLElement): void {
-  requestAnimationFrame(() =>
-    menu.querySelector<HTMLElement>('[role^="menuitem"]:not([disabled])')?.focus(),
+/** The item a menu opens on: the checked choice of a set, else the first item. */
+export function preferredMenuItem(menu: HTMLElement): HTMLElement | null {
+  return (
+    menu.querySelector<HTMLElement>(
+      '[role="menuitemradio"][aria-checked="true"]:not([disabled])',
+    ) ?? menu.querySelector<HTMLElement>(ITEMS)
   );
 }

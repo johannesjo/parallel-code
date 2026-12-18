@@ -78,6 +78,14 @@ describe('autosave snapshot includes new-task-default fields', () => {
     setStore('resumeAgentsOnLaunch', true);
   });
 
+  it('showUsageAsUsed changes the snapshot', () => {
+    setStore('showUsageAsUsed', false);
+    const before = persistedSnapshot();
+    setStore('showUsageAsUsed', true);
+    expect(persistedSnapshot()).not.toBe(before);
+    setStore('showUsageAsUsed', false);
+  });
+
   it('modelTaskNames changes the snapshot', () => {
     setStore('modelTaskNames', false);
     const before = persistedSnapshot();
@@ -101,6 +109,17 @@ describe('autosave snapshot includes new-task-default fields', () => {
     const after = persistedSnapshot();
     expect(before).not.toBe(after);
     setStore('defaultPropagateSkipPermissions', false);
+  });
+
+  it('a hidden task side column changes the snapshot', () => {
+    setStore('taskSideCollapsed', false);
+    const before = persistedSnapshot();
+    setStore('taskSideCollapsed', true);
+    try {
+      expect(persistedSnapshot()).not.toBe(before);
+    } finally {
+      setStore('taskSideCollapsed', false);
+    }
   });
 
   it('terminalScreenReaderMode changes the snapshot', () => {

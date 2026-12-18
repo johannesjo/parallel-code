@@ -4,13 +4,15 @@ import { lastPrintedPrUrl } from '../shared/printed-pr-url.js';
 import { readContextUsage } from '../shared/agent-chat-types.js';
 import { unifiedDiff, wholeFileDiff } from '../shared/chat-diffs.js';
 import { elicitationResult, readElicitation } from './codex-elicitation.js';
+import { markTurnTook } from '../shared/chat-turn-time.js';
+import { chatStatePatch, type ChatStateMessage } from '../shared/chat-patch.js';
 import type {
-  ChatDecision,
   ChatDiff,
   ChatItem,
   ChatImage,
   ChatModel,
   ChatCommand,
+  ChatReply,
   AgentChatState,
 } from '../shared/agent-chat-types.js';
 
@@ -18,6 +20,9 @@ type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as RecordValue) : {};
 const string = (value: unknown): string => (typeof value === 'string' ? value : '');
+/** Codex times are whole seconds since the epoch; chat items count milliseconds. */
+const seconds = (value: unknown): number | undefined =>
+  typeof value === 'number' && value > 0 ? value * 1000 : undefined;
 
 /** Codex sends a whole file for an add or delete and a unified diff for an update. */
 function changeDiff(value: unknown): ChatDiff | undefined {
@@ -31,10 +36,18 @@ function changeDiff(value: unknown): ChatDiff | undefined {
   return unifiedDiff(path, text);
 }
 
+const paragraphs = (value: unknown): string =>
+  (Array.isArray(value) ? value : []).map(string).filter(Boolean).join('\n\n');
+
 function chatItem(item: RecordValue, completed: boolean): ChatItem | undefined {
   const id = string(item.id);
   if (!id) return;
   if (item.type === 'agentMessage') return { id, kind: 'assistant', text: string(item.text) };
+  if (item.type === 'reasoning') {
+    // The summary is what Codex means to show; raw reasoning comes only when configured.
+    const text = paragraphs(item.summary) || paragraphs(item.content);
+    return text ? { id, kind: 'thinking', text } : undefined;
+  }
   if (item.type === 'userMessage') {
     const content = Array.isArray(item.content) ? item.content : [];
     const images = content.flatMap<ChatImage>((part) => {
@@ -176,12 +189,14 @@ export class CodexChat {
     }
   >();
   private publishTimer?: ReturnType<typeof setTimeout>;
-  private sendState: (state: AgentChatState) => void;
+  /** Items streamed into since the last state sent; a streaming tick sends only these. */
+  private changedItems = new Set<string>();
+  private sendState: (state: ChatStateMessage) => void;
   private observers = new Set<(state: AgentChatState) => void>();
 
   constructor(
     private proc: ChildProcessWithoutNullStreams,
-    publish: (state: AgentChatState) => void,
+    publish: (state: ChatStateMessage) => void,
   ) {
     this.sendState = publish;
     const lines = createInterface({ input: proc.stdout });
@@ -210,7 +225,7 @@ export class CodexChat {
     });
   }
 
-  subscribe(publish: (state: AgentChatState) => void): void {
+  subscribe(publish: (state: ChatStateMessage) => void): void {
     this.sendState = publish;
     this.publish();
   }
@@ -224,7 +239,7 @@ export class CodexChat {
     cwd: string,
     threadId?: string,
     skipPermissions = false,
-    launch: { model?: string; effort?: string } = {},
+    launch: { model?: string; effort?: string; extraFolders?: string[] } = {},
   ): Promise<void> {
     this.cwd = cwd;
     await this.rpc('initialize', {
@@ -242,6 +257,13 @@ export class CodexChat {
               sandbox: skipPermissions ? 'danger-full-access' : 'workspace-write',
             }
           : {}),
+        // Codex's counterpart of `--add-dir`: workspace-write may edit every root, on top of
+        // the user's own writable_roots, which a `config` override would replace. The list
+        // replaces the thread's roots, so it repeats the worktree; left out, a resume keeps
+        // the roots it saved.
+        ...(launch.extraFolders?.length
+          ? { runtimeWorkspaceRoots: [cwd, ...launch.extraFolders] }
+          : {}),
       }),
     );
     const thread = record(result.thread);
@@ -251,12 +273,14 @@ export class CodexChat {
     if (this.stopped) throw new Error('Codex chat stopped while connecting.');
     this.state.threadId = string(thread.id);
     if (!this.state.threadId) throw new Error('Codex did not return a conversation ID.');
-    for (const turn of Array.isArray(thread.turns) ? thread.turns : []) {
-      for (const item of Array.isArray(record(turn).items)
-        ? (record(turn).items as unknown[])
-        : []) {
-        this.upsert(item);
-      }
+    for (const value of Array.isArray(thread.turns) ? thread.turns : []) {
+      const turn = record(value);
+      // History keeps times per turn, in seconds, not per item.
+      const startedAt = seconds(turn.startedAt);
+      for (const item of Array.isArray(turn.items) ? (turn.items as unknown[]) : [])
+        this.upsert(item, true, startedAt);
+      const endedAt = seconds(turn.completedAt);
+      if (endedAt) markTurnTook(this.state.items, endedAt);
     }
     this.interruptActivities();
     this.state.status = 'ready';
@@ -432,7 +456,7 @@ export class CodexChat {
     await this.rpc('turn/interrupt', { threadId: this.state.threadId, turnId: this.turnId });
   }
 
-  respond(id: string | number, decision: ChatDecision, answers?: Record<string, string>): void {
+  respond(id: string | number, { decision, answers, note }: ChatReply): void {
     const request = this.state.requests.find((r) => r.id === id);
     if (!request) throw new Error('This request is no longer pending.');
     // Codex requests never offer to be remembered, so an "always" can only reach here
@@ -452,6 +476,29 @@ export class CodexChat {
     this.elicitations.delete(id);
     this.state.requests = this.state.requests.filter((r) => r.id !== id);
     this.publish();
+    if (decision === 'decline' && note) void this.steer(note);
+  }
+
+  /**
+   * Codex's approval answer has no room for words, so a decline's note joins the
+   * running turn as user input, which the agent reads before its next step.
+   */
+  private async steer(text: string): Promise<void> {
+    try {
+      if (!this.turnId) throw new Error('The response has already finished.');
+      await this.rpc('turn/steer', {
+        threadId: this.state.threadId,
+        expectedTurnId: this.turnId,
+        input: [{ type: 'text', text }],
+      });
+    } catch (err) {
+      // The turn can end on the decline before the note arrives; the note then
+      // starts the next one, as if the user had sent it.
+      // startTurn shows its own failure in the chat, so nothing is left to report.
+      if (this.state.status === 'ready') return this.send(text).catch(() => undefined);
+      this.state.error = `Codex did not get your note: ${err instanceof Error ? err.message : String(err)}`;
+      this.publish();
+    }
   }
 
   async release(): Promise<Pick<AgentChatState, 'threadId' | 'model' | 'reasoningEffort'>> {
@@ -551,16 +598,32 @@ export class CodexChat {
   private publish(): void {
     if (this.publishTimer) clearTimeout(this.publishTimer);
     this.publishTimer = undefined;
+    this.changedItems.clear();
     this.sendState(this.state);
     for (const observer of this.observers) observer(this.state);
   }
 
-  private upsert(value: unknown, completed = true): void {
+  /** Coalesces streamed text; the renderer gets only the items that changed. */
+  private schedulePatch(id: string): void {
+    this.changedItems.add(id);
+    this.publishTimer ??= setTimeout(() => {
+      this.publishTimer = undefined;
+      const patch = chatStatePatch(this.state, this.changedItems);
+      this.changedItems.clear();
+      this.sendState(patch);
+      for (const observer of this.observers) observer(this.state);
+    }, 50);
+  }
+
+  /** `at` is when the turn the item belongs to started, which dates the user's message. */
+  private upsert(value: unknown, completed: boolean, at: number | undefined): void {
     const raw = record(value);
     const item = chatItem(raw, completed);
     const index = item ? this.state.items.findIndex((i) => i.id === item.id) : -1;
     const previous = this.state.items[index];
     if (item) {
+      const sentAt = previous?.at ?? at;
+      if ((item.kind === 'user' || item.kind === 'shell') && sentAt) item.at = sentAt;
       // On Stop, Codex replaces the command's output with an abort notice.
       if (item.kind === 'shell' && item.activity?.status === 'interrupted')
         item.text = previous?.text || item.text;
@@ -620,6 +683,8 @@ export class CodexChat {
             ]
               .filter(Boolean)
               .join('\n') || 'Allow these file changes?',
+          diffs: item?.activity?.diffs,
+          callId: string(params.itemId) || undefined,
         });
       } else if (method === 'item/tool/requestUserInput') {
         const questions = Array.isArray(params.questions) ? params.questions : [];
@@ -672,7 +737,7 @@ export class CodexChat {
       // transcript or make its working indicator start or stop.
       return;
     } else if (method === 'item/started' || method === 'item/completed') {
-      this.upsert(params.item, method === 'item/completed');
+      this.upsert(params.item, method === 'item/completed', Date.now());
     } else if (
       method === 'item/agentMessage/delta' ||
       method === 'item/commandExecution/outputDelta'
@@ -684,7 +749,7 @@ export class CodexChat {
         this.state.items.push(item);
       }
       item.text += string(params.delta);
-      if (!this.publishTimer) this.publishTimer = setTimeout(() => this.publish(), 50);
+      this.schedulePatch(id);
       return;
     } else if (method === 'thread/tokenUsage/updated') {
       if (params.threadId !== this.state.threadId) return;
@@ -728,6 +793,7 @@ export class CodexChat {
       const completedId = string(record(params.turn).id);
       if (this.turnId && completedId && completedId !== this.turnId) return;
       this.state.interrupted = record(params.turn).status === 'interrupted';
+      markTurnTook(this.state.items, Date.now());
       this.interruptActivities();
       this.turnId = undefined;
       this.state.status = 'ready';

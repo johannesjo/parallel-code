@@ -14,7 +14,7 @@ function mountMenu() {
   }
   document.body.append(menu);
   const close = vi.fn();
-  menu.addEventListener('keydown', (e) => handleMenuKeyDown(e, close));
+  menu.addEventListener('keydown', (e) => handleMenuKeyDown(e, menu, close));
   const press = (key: string) =>
     document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   return { menu, close, press };

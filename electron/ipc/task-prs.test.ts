@@ -417,8 +417,13 @@ describe('detectTaskPrs', () => {
   describe('with a PR link the task printed', () => {
     const printed = 'https://github.com/a/b/pull/9';
     const head = 'abc123';
+    const merge = 'merge1';
     // Refs `git for-each-ref --contains <head>` lists in the task worktree.
     let refsWithHead: string[];
+    // Refs `git for-each-ref --contains <merge>` lists.
+    let refsWithMerge: string[];
+    // `git rev-list --first-parent refs/heads/task/x ^<base>` by base; a missing base fails.
+    let ownLineAbove: Map<string, string[]>;
 
     // `git reflog show --format=%H%x00%gs refs/heads/task/x`, newest first.
     let reflog: string[];
@@ -426,10 +431,17 @@ describe('detectTaskPrs', () => {
     beforeEach(() => {
       mockFetchPrHead.mockResolvedValue({ state: 'OPEN', headRefOid: head, headRefName: 'fix/x' });
       refsWithHead = ['refs/heads/task/x', 'refs/remotes/origin/fix/x'];
+      refsWithMerge = [];
+      ownLineAbove = new Map();
       reflog = [`${head}\0commit: fix x`];
       mockExec.mockImplementation((_cmd: string, args: string[]) => {
         const lines = (refs: string[]) => Promise.resolve({ stdout: refs.join('\n') + '\n' });
         if (args[0] === 'reflog') return lines(args.includes('refs/heads/task/x') ? reflog : []);
+        if (args[0] === 'rev-list') {
+          const line = ownLineAbove.get(args[args.length - 1].slice(1));
+          return line ? lines(line) : Promise.reject(new Error('fatal: bad revision'));
+        }
+        if (args.includes(merge)) return lines(refsWithMerge);
         return lines(args.includes(head) ? refsWithHead : []);
       });
     });
@@ -562,12 +574,91 @@ describe('detectTaskPrs', () => {
       });
     });
 
-    it.each(['MERGED', 'CLOSED'])('ignores it once %s', async (state) => {
-      mockFetchPrHead.mockResolvedValue({ state, headRefOid: head, headRefName: 'fix/x' });
+    it('ignores it once closed unmerged', async () => {
+      mockFetchPrHead.mockResolvedValue({
+        state: 'CLOSED',
+        headRefOid: head,
+        headRefName: 'fix/x',
+      });
 
       await expect(detectTaskPrs('/wt', 'task/x', { printedPrUrl: printed })).resolves.toEqual({
         url: null,
         extras: [],
+      });
+    });
+
+    describe('once merged', () => {
+      const merged = (mergeCommitOid: string) => ({
+        state: 'MERGED',
+        headRefOid: head,
+        headRefName: 'fix/x',
+        mergeCommitOid,
+      });
+
+      it('adopts it after a squash merge when its head is the task’s own', async () => {
+        mockFetchPrHead.mockResolvedValue(merged(merge));
+
+        await expect(detectTaskPrs('/wt', 'task/x', { printedPrUrl: printed })).resolves.toEqual({
+          url: printed,
+          extras: [],
+        });
+      });
+
+      it('adopts it when only a fetched merge commit brought its head to main', async () => {
+        mockFetchPrHead.mockResolvedValue(merged(merge));
+        refsWithHead = ['refs/heads/task/x', 'refs/remotes/origin/main'];
+        refsWithMerge = ['refs/remotes/origin/main'];
+        ownLineAbove.set(`${merge}^1`, ['later', head]);
+
+        await expect(detectTaskPrs('/wt', 'task/x', { printedPrUrl: printed })).resolves.toEqual({
+          url: printed,
+          extras: [],
+        });
+        expect(mockExec).toHaveBeenCalledWith(
+          'git',
+          ['rev-list', '--first-parent', 'refs/heads/task/x', `^${merge}^1`],
+          expect.objectContaining({ cwd: '/wt' }),
+        );
+      });
+
+      it.each([
+        // The task branch was created from main after that PR merged, or the
+        // head was on main before: the commit is not the task's own.
+        ['the task branch got it from main too', ['later', merge], merge],
+        ['main got its head by a push', [head], head],
+        ['its merge commit was not fetched', undefined, 'unfetched'],
+      ])('ignores it when its head is on main and %s', async (_, ownLine, mergeCommitOid) => {
+        mockFetchPrHead.mockResolvedValue(merged(mergeCommitOid));
+        refsWithHead = ['refs/heads/task/x', 'refs/remotes/origin/main'];
+        refsWithMerge = ['refs/heads/task/x', 'refs/remotes/origin/main'];
+        if (ownLine) ownLineAbove.set(`${mergeCommitOid}^1`, ownLine);
+
+        await expect(detectTaskPrs('/wt', 'task/x', { printedPrUrl: printed })).resolves.toEqual({
+          url: null,
+          extras: [],
+        });
+      });
+
+      it('ignores it when a branch holds its head but not its merge', async () => {
+        mockFetchPrHead.mockResolvedValue(merged(merge));
+        refsWithHead = ['refs/heads/task/x', 'refs/remotes/origin/main', 'refs/heads/task/parent'];
+        refsWithMerge = ['refs/remotes/origin/main'];
+        ownLineAbove.set(`${merge}^1`, [head]);
+
+        await expect(detectTaskPrs('/wt', 'task/x', { printedPrUrl: printed })).resolves.toEqual({
+          url: null,
+          extras: [],
+        });
+      });
+
+      it('ignores it when the task branch did not make its head', async () => {
+        mockFetchPrHead.mockResolvedValue(merged(merge));
+        reflog = [`${head}\0pull: Fast-forward`];
+
+        await expect(detectTaskPrs('/wt', 'task/x', { printedPrUrl: printed })).resolves.toEqual({
+          url: null,
+          extras: [],
+        });
       });
     });
 

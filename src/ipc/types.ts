@@ -11,6 +11,7 @@ export type {
   DeleteTaskResult,
   EslintQualityFinding,
   EslintQualityResult,
+  ExtraFolderChanges,
   FileDiffResult,
   GitHubIssueDetails,
   GitHubIssueSummary,

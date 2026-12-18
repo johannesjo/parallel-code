@@ -39,7 +39,9 @@ export function RejectRunButton(props: { run: DocumentRunRecord; label: string }
     <>
       <button
         type="button"
-        class="docws-btn docws-btn-sm docws-btn-danger"
+        class="docws-btn docws-btn-sm"
+        // Dismissing a run with no proposal deletes nothing, so it stays neutral.
+        classList={{ 'docws-btn-danger': proposals() > 0 }}
         disabled={busy()}
         onClick={() => (proposals() > 0 ? setConfirming(true) : void reject(props.run.id))}
       >

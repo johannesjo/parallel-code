@@ -2,10 +2,16 @@ import type { PlanStep } from './agent-plan.js';
 
 export interface ChatItem {
   id: string;
-  /** 'shell' is a command the user ran with `!`; it carries a command activity. */
-  kind: 'user' | 'assistant' | 'tool' | 'shell';
+  /** 'shell' is a command the user ran with `!`; it carries a command activity.
+   *  'thinking' is what the agent shared of its reasoning, shown folded away. */
+  kind: 'user' | 'assistant' | 'tool' | 'shell' | 'thinking';
   text: string;
   images?: ChatImage[];
+  /** When the item appeared, in ms since the epoch. Absent where history does not say. */
+  at?: number;
+  /** On the answer that closes a turn: how long the agent worked since the user's
+   *  last message, in ms. */
+  tookMs?: number;
   activity?: {
     type: 'command' | 'files' | 'tool';
     label: string;
@@ -16,6 +22,8 @@ export interface ChatItem {
     command?: string;
     /** What a files activity changed, one unified diff per file. */
     diffs?: ChatDiff[];
+    /** The latest call of the sub-agent this activity started, shown while it runs. */
+    progress?: string;
   };
 }
 
@@ -43,6 +51,16 @@ export function isChatDecision(value: unknown): value is ChatDecision {
   return value === 'accept' || value === 'accept-always' || value === 'decline';
 }
 
+/** The user's answer to a request. */
+export interface ChatReply {
+  decision: ChatDecision;
+  /** A question's answers, by question ID. */
+  answers?: Record<string, string>;
+  /** With a decline: what the agent should do instead. It gets these words with the
+   *  refusal, so the user need not send them as a message of their own. */
+  note?: string;
+}
+
 export interface ChatRequest {
   id: string | number;
   since: number;
@@ -53,6 +71,9 @@ export interface ChatRequest {
   action?: string;
   /** The raw tool name and arguments, shown only when the user opens the details. */
   details?: string;
+  /** The change an edit asks to make, shown on the card so approving never means
+   *  opening the raw arguments first. */
+  diffs?: ChatDiff[];
   questions?: ChatQuestion[];
   /** The agent asked that approval not be one keystroke away; open the card on Decline. */
   defaultToNo?: boolean;
@@ -60,6 +81,8 @@ export interface ChatRequest {
   canAlwaysAllow?: boolean;
   /** What remembering would change, including any settings file it would write. */
   alwaysAllowNote?: string;
+  /** The tool call this request holds up, so only that call's run waits for the user. */
+  callId?: string;
 }
 
 /**
@@ -79,6 +102,12 @@ export interface ChatModel {
   displayName: string;
   defaultReasoningEffort?: string;
   supportedReasoningEfforts: { reasoningEffort: string; description: string }[];
+}
+
+/** An earlier `/btw` question and its answer, sent along with a follow-up. */
+export interface SideExchange {
+  question: string;
+  response: string;
 }
 
 /** A command or skill the agent accepts at the start of a message. */
@@ -101,6 +130,9 @@ export interface AgentChatState {
   commands?: ChatCommand[];
   threadId?: string;
   status: 'starting' | 'ready' | 'working' | 'closed';
+  /** Background sub-agents and commands still running, which keep the task busy
+   *  after the turn ends; absent when none. Servers and watchers do not count. */
+  backgroundTasks?: number;
   items: ChatItem[];
   requests: ChatRequest[];
   error?: string;
@@ -169,9 +201,15 @@ export function restoreChatSessions(value: unknown): ChatSession[] {
   );
 }
 
+/** Base64 length all of a message's images may add up to: about 6 MB of image data. */
+export const MAX_CHAT_IMAGES_BASE64 = 8 * 1024 * 1024;
+/** Most images one message may carry. */
+export const MAX_CHAT_IMAGES = 4;
+
 export function validateChatImages(value: unknown): ChatImage[] {
   if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > 4) throw new Error('Attach at most four images.');
+  if (!Array.isArray(value) || value.length > MAX_CHAT_IMAGES)
+    throw new Error('Attach at most four images.');
   let size = 0;
   return value.map((image: unknown) => {
     if (!image || typeof image !== 'object') throw new Error('Invalid image attachment.');
@@ -187,7 +225,7 @@ export function validateChatImages(value: unknown): ChatImage[] {
     )
       throw new Error('Attach a PNG, JPEG, WebP, or GIF image.');
     size += entry.data.length;
-    if (size > 8 * 1024 * 1024) throw new Error('Images must total less than 6 MB.');
+    if (size > MAX_CHAT_IMAGES_BASE64) throw new Error('Images must total less than 6 MB.');
     return {
       name: entry.name,
       mediaType: entry.mediaType as ChatImage['mediaType'],

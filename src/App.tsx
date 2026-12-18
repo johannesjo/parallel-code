@@ -61,6 +61,7 @@ import { resolvePanelCloseTarget } from './store/close-target';
 import { Sidebar } from './components/Sidebar';
 import { TilingLayout } from './components/TilingLayout';
 import { HelpDialog } from './components/HelpDialog';
+import { HtmlPageViewer } from './components/HtmlPageViewer';
 import { IdeaDialog, toggleIdeaDialog } from './components/IdeaDialog';
 import { PromptPeek } from './components/PromptPeek';
 import { syncAttentionBadge } from './lib/attention-badge';
@@ -71,19 +72,16 @@ import { MacTitleBar } from './components/MacTitleBar';
 import { UsageStatusBar } from './components/UsageStatusBar';
 import { WelcomeScreen } from './components/WelcomeScreen';
 import { CardChangeRequest } from './components/cards/CardChangeRequest';
-import { CardsOffer } from './components/cards/CardsOffer';
 import { linkButtonStyle, theme } from './lib/theme';
 import * as log from './lib/log';
 import {
   store,
-  waitingCardChanges,
   loadAgents,
   loadState,
   isStateLoaded,
   saveState,
   toggleNewTaskPanel,
   toggleSidebar,
-  toggleArena,
   moveActiveTask,
   jumpToTask,
   adjustGlobalScale,
@@ -163,6 +161,8 @@ import { isHiddenAgentTaskId } from './documents/task-id';
 import {
   closeDocumentReview,
   closeDocumentWorkspace,
+  leaveDocumentFocus,
+  viewAfterDocumentFocus,
   documentStore,
   inlineReview,
   initDocumentListeners,
@@ -176,7 +176,6 @@ import {
   setFilesOpen,
   stepOutOfDocumentTour,
 } from './documents/workspace-ui';
-import { resetForNewMatch } from './arena/store';
 import { startDesktopNotificationWatcher } from './store/desktopNotifications';
 import { startFinishRequestWatcher } from './components/finish-request-watcher';
 import { startSuperProductivitySync, startSpOpenListener } from './store/store';
@@ -202,9 +201,6 @@ import { CircleCheckIcon, GitHubMarkIcon, SyncIcon } from './components/icons';
 
 const ThinkingSpace = lazy(() =>
   import('./components/thinking/ThinkingSpace').then((m) => ({ default: m.ThinkingSpace })),
-);
-const ArenaOverlay = lazy(() =>
-  import('./arena/ArenaOverlay').then((m) => ({ default: m.ArenaOverlay })),
 );
 const VisualizationsOverlay = lazy(() =>
   import('./viz/VisualizationsOverlay').then((m) => ({ default: m.VisualizationsOverlay })),
@@ -314,11 +310,6 @@ function App() {
   );
   let dragCounter = 0;
   let pressedOnFrame = false;
-
-  function closeArena() {
-    void resetForNewMatch();
-    toggleArena(false);
-  }
 
   // GitHub links prefill a review; Claude web session links teleport.
   const isTaskSourceUrl = (url: string) => isGitHubUrl(url) || isClaudeSessionUrl(url);
@@ -899,10 +890,6 @@ function App() {
       toggleSettings: () => toggleSettingsDialog(),
       newThinkingTour: () => openThinkingSpace('new'),
       closeDialogs: () => {
-        if (store.showArena) {
-          closeArena();
-          return;
-        }
         if (store.showVisualizations) {
           // The task beside its page closes first, as the board's side panel does.
           if (!closeVizSidePanel()) toggleVisualizations(false);
@@ -913,10 +900,9 @@ function App() {
           // document, one step out per press. Then an inline
           // proposal review, left undecided (its open refine form first).
           // Then the composer, up with a passage or with a draft opened from
-          // the toolbar or a note. Escape never closes the workspace itself: it is a full
-          // view, and a stray press would throw away the reading position. With
-          // nothing left to put away, it leaves document focus, as it closes a
-          // dialog; the workspace stays open where it was.
+          // the toolbar or a note. With nothing left to put away, it leaves
+          // document focus, as it closes a dialog: a document used there stays
+          // open where it was, one only read closes rather than linger as a tile.
           if (dismissPinnedBubbles()) return;
           if (stepOutOfDocumentTour()) return;
           if (inlineReview()) {
@@ -929,7 +915,10 @@ function App() {
             return;
           }
           if (documentFocused()) {
-            withViewTransition(() => toggleFocusMode(false), workspaceViewTransitionTypes('tiles'));
+            withViewTransition(
+              leaveDocumentFocus,
+              workspaceViewTransitionTypes(viewAfterDocumentFocus()),
+            );
           }
           return;
         }
@@ -1172,19 +1161,7 @@ function App() {
             </button>
           </div>
         </Show>
-        <Show
-          when={
-            !bare() &&
-            store.keybindingMigrationDismissed &&
-            store.cardsOfferPending &&
-            store.showCards &&
-            // An agent's question takes the same place, and it is waiting on the answer.
-            waitingCardChanges().length === 0
-          }
-        >
-          <CardsOffer />
-        </Show>
-        {/* Waits for the shortcut notice, which sits in the same place, as the offer does. */}
+        {/* Waits for the shortcut notice, which sits in the same place. */}
         <Show when={!bare() && store.keybindingMigrationDismissed}>
           <CardChangeRequest />
         </Show>
@@ -1235,8 +1212,8 @@ function App() {
               )
                 return;
               withViewTransition(
-                () => toggleFocusMode(false),
-                workspaceViewTransitionTypes('tiles'),
+                leaveDocumentFocus,
+                workspaceViewTransitionTypes(viewAfterDocumentFocus()),
               );
             }}
             style={{
@@ -1265,6 +1242,7 @@ function App() {
           <UsageStatusBar />
         </Show>
         <IdeaDialog />
+        <HtmlPageViewer />
         <PromptPeek />
         <HelpDialog open={store.showHelpDialog} onClose={() => toggleHelpDialog(false)} />
         <TaskCycleList />
@@ -1281,9 +1259,6 @@ function App() {
         />
         <Show when={store.thinkingSpace}>
           {(mode) => <ThinkingSpace mode={mode()} onClose={() => openThinkingSpace(null)} />}
-        </Show>
-        <Show when={store.showArena}>
-          <ArenaOverlay onClose={closeArena} />
         </Show>
         <Show when={store.showVisualizations}>
           <VisualizationsOverlay onClose={() => toggleVisualizations(false)} />

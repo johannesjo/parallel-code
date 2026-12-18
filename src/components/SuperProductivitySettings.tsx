@@ -45,10 +45,10 @@ function minFocusLabel(ms: number): string {
 
 const buttonStyle = (primary: boolean): JSX.CSSProperties => ({
   padding: '6px 14px',
-  background: primary ? theme.accent : 'transparent',
-  border: primary ? 'none' : `1px solid ${theme.border}`,
+  background: primary ? theme.bgInput : 'transparent',
+  border: `1px solid ${theme.border}`,
   'border-radius': 'var(--radius-sm)',
-  color: primary ? theme.accentText : theme.fgMuted,
+  color: primary ? theme.fg : theme.fgMuted,
   cursor: 'pointer',
   'font-size': '13px',
 });

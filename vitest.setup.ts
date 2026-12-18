@@ -1,3 +1,12 @@
+import { realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+
+// Git, shells and esbuild report physical paths. Use the same spelling for fixtures.
+if (process.platform === 'darwin') process.env.TMPDIR = realpathSync(tmpdir());
+
+// Keep command diagnostics and byte-oriented shell fixtures consistent across locales.
+process.env.LC_ALL = 'C';
+
 /**
  * Git exports `GIT_DIR`, `GIT_INDEX_FILE` and friends into the environment of
  * every hook it runs. `npm test` from `.husky/pre-push` therefore hands those

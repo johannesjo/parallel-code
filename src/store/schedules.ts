@@ -318,6 +318,7 @@ async function startRun(
       ...(await newTaskGitDefaults(project)),
       initialPrompt: expandSchedulePrompt(schedule.prompt, previousRun),
       skipPermissions: schedule.skipPermissions && resolveSkipPermissionsArgs(agentDef).length > 0,
+      extraFolders: project.extraFolders,
       scheduleId,
       // Nobody asked for this task just now, so it must not take focus.
       activate: false,

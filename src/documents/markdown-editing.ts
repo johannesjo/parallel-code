@@ -39,7 +39,7 @@ export function takeEditOnOpen(root: string, path: string): boolean {
   return true;
 }
 
-let saveEditor: (() => Promise<boolean>) | undefined;
+let editor: { save: () => Promise<boolean>; dirty: () => boolean } | undefined;
 
 // Writes outlive their editor. Reopening the same file waits until recovery state is reconciled.
 const pendingWrites = new Map<string, Promise<boolean>>();
@@ -63,23 +63,31 @@ export function trackMarkdownWrite(
 }
 
 /** Flush before actions that read or replace the canonical document. */
-export function registerMarkdownEditor(save: () => Promise<boolean>): () => void {
-  saveEditor = save;
+export function registerMarkdownEditor(
+  save: () => Promise<boolean>,
+  dirty = () => true,
+): () => void {
+  const registered = { save, dirty };
+  editor = registered;
   return () => {
-    if (saveEditor === save) saveEditor = undefined;
+    if (editor === registered) editor = undefined;
   };
 }
 
+export function markdownEditorDirty(): boolean {
+  return editor?.dirty() ?? false;
+}
+
 export async function flushMarkdownEditor(): Promise<boolean> {
-  return saveEditor ? saveEditor() : true;
+  return editor ? editor.save() : true;
 }
 
 /** Preserve synchronous navigation when no editor is mounted. */
 export function afterSavingMarkdown(action: () => void): void {
-  const save = saveEditor;
+  const save = editor?.save;
   if (!save) action();
   else
     void save().then((ok) => {
-      if (ok && saveEditor === save) action();
+      if (ok && editor?.save === save) action();
     });
 }

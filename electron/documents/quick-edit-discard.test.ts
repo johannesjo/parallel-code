@@ -4,12 +4,15 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { openQuickEdit, stopAllQuickEditSyncs } from './quick-edit.js';
+import { ensureClaudeSandboxFiles } from '../ipc/git-worktree.js';
+import { ensurePlansDirectory } from '../ipc/plans.js';
 import { discardUnusedQuickEdit } from './quick-edit-discard.js';
 
 const made: string[] = [];
 
 function tmpFolder(): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-quickdiscard-')));
+  // Native, so Windows short names (RUNNER~1) come out spelled in full, as git spells them.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'pc-quickdiscard-')));
   made.push(dir);
   return dir;
 }
@@ -69,6 +72,38 @@ describe('discardUnusedQuickEdit', () => {
   ])('keeps a copy holding %s', async (_label, rel, content) => {
     const data = tmpFolder();
     const { projectRoot } = await openQuickEdit(data, spec());
+    fs.mkdirSync(path.dirname(path.join(projectRoot, rel)), { recursive: true });
+    fs.writeFileSync(path.join(projectRoot, rel), content);
+
+    expect(discardUnusedQuickEdit(data, projectRoot)).toBe(false);
+    expect(fs.existsSync(path.join(projectRoot, rel))).toBe(true);
+  });
+
+  it('deletes a copy whose agent started but was never asked anything', async () => {
+    const data = tmpFolder();
+    const { projectRoot } = await openQuickEdit(data, spec());
+    // What every agent start runs in its folder (electron/ipc/pty.ts, register.ts).
+    await ensureClaudeSandboxFiles(projectRoot);
+    ensurePlansDirectory(projectRoot);
+
+    expect(discardUnusedQuickEdit(data, projectRoot)).toBe(true);
+    expect(fs.existsSync(projectRoot)).toBe(false);
+  });
+
+  it.each([
+    ['a plan', '.claude/plans/plan.md', '# Plan\n'],
+    ['its own settings', '.claude/settings.local.json', '{"model":"opus"}\n'],
+    [
+      'settings beside the plans folder',
+      '.claude/settings.local.json',
+      '{"plansDirectory":"./.claude/plans","permissions":{"allow":["Bash"]}}\n',
+    ],
+    ['another file', '.claude/commands/x.md', 'Do x\n'],
+  ])('keeps a copy whose agent folder holds %s', async (_label, rel, content) => {
+    const data = tmpFolder();
+    const { projectRoot } = await openQuickEdit(data, spec());
+    await ensureClaudeSandboxFiles(projectRoot);
+    ensurePlansDirectory(projectRoot);
     fs.mkdirSync(path.dirname(path.join(projectRoot, rel)), { recursive: true });
     fs.writeFileSync(path.join(projectRoot, rel), content);
 

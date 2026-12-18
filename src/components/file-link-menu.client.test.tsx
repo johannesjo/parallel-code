@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   store: { editorCommand: '', documentWorkspacesEnabled: false },
   showNotification: vi.fn(),
   editAsDocument: vi.fn(),
+  viewHtmlPage: vi.fn(),
   openFileInEditor: vi.fn(),
   openInEditor: vi.fn(),
   revealItemInDir: vi.fn(),
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../store/store', () => ({ store: mocks.store, showNotification: mocks.showNotification }));
 vi.mock('../documents/store', () => ({ editAsDocument: mocks.editAsDocument }));
+vi.mock('../store/html-page', () => ({ viewHtmlPage: mocks.viewHtmlPage }));
 vi.mock('../lib/shell', () => ({
   openFileInEditor: mocks.openFileInEditor,
   openInEditor: mocks.openInEditor,
@@ -20,11 +22,11 @@ vi.mock('../lib/ipc', () => ({ invoke: mocks.invoke }));
 
 import { IPC } from '../../electron/ipc/channels';
 import { fileLinkKind, isBinaryPath } from '../lib/file-kind';
-import { fileLinkMenu, worktreeRelativePath } from './file-link-menu';
+import { fileLinkMenu, withoutClickHints, worktreeRelativePath } from './file-link-menu';
 
 const worktreePath = '/repo/wt';
 function context() {
-  return { worktreePath, openDialog: vi.fn(), openInSidePanel: vi.fn() };
+  return { worktreePath, taskId: 't1', openDialog: vi.fn(), openInSidePanel: vi.fn() };
 }
 function labels(filePath: string, line?: number) {
   return fileLinkMenu(filePath, line, context()).actions.map((a) => a.label);
@@ -79,14 +81,15 @@ it('offers every Markdown destination for a worktree file', () => {
     'Show in folder',
     'Copy Markdown',
     'Copy path',
+    'Copy relative path',
   ]);
   run(menu, 'Open in side panel');
   expect(ctx.openInSidePanel).toHaveBeenCalledWith('docs/plan.md');
   run(menu, 'Edit as document');
   menu.open?.();
   expect(mocks.editAsDocument.mock.calls).toEqual([
-    ['/repo/wt/docs/plan.md'],
-    ['/repo/wt/docs/plan.md'],
+    ['/repo/wt/docs/plan.md', 't1'],
+    ['/repo/wt/docs/plan.md', 't1'],
   ]);
   expect(ctx.openDialog).not.toHaveBeenCalled();
   expect(menu.actions[0]?.title).toMatch(/\+click does: edit/);
@@ -129,10 +132,11 @@ it('opens a changed Markdown or HTML file as a document, keeping its diff in the
   const changes = { has: () => true, open: vi.fn() };
   for (const filePath of ['/repo/wt/docs/plan.md', '/repo/wt/index.html']) {
     const menu = fileLinkMenu(filePath, undefined, { ...context(), changes });
-    expect(menu.actions[0]?.label).toBe('Edit as document');
+    const lead = filePath.endsWith('.html') ? 'View page' : 'Edit as document';
+    expect(menu.actions[0]?.label).toBe(lead);
     expect(menu.actions.map((a) => a.label)).toContain('Open in changes');
     menu.open?.();
-    expect(mocks.editAsDocument).toHaveBeenLastCalledWith(filePath);
+    expect(mocks.editAsDocument).toHaveBeenLastCalledWith(filePath, 't1');
   }
   expect(changes.open).not.toHaveBeenCalled();
 });
@@ -157,6 +161,7 @@ it('leads every menu with what Cmd/Ctrl+click does', () => {
           ...mocks.openInEditor.mock.calls,
           ...ctx.openDialog.mock.calls,
           ...mocks.editAsDocument.mock.calls,
+          ...mocks.viewHtmlPage.mock.calls,
           ...(ctx.openMarkdown?.mock.calls ?? []),
         ];
         const menu = fileLinkMenu(filePath, 3, ctx);
@@ -210,19 +215,32 @@ it('offers the right entries for each other kind', () => {
   mocks.store.documentWorkspacesEnabled = true;
   mocks.store.editorCommand = 'code';
   expect(labels('/repo/wt/index.html')).toEqual([
+    'View page',
     'Edit as document',
     'Open in browser',
     'Open in editor',
     'Show in folder',
     'Copy path',
+    'Copy relative path',
   ]);
-  expect(labels('/repo/wt/main.ts', 4)).toEqual(['Open in editor', 'Show in folder', 'Copy path']);
+  expect(labels('/repo/wt/main.ts', 4)).toEqual([
+    'Open in editor',
+    'Show in folder',
+    'Copy path',
+    'Copy relative path',
+  ]);
   expect(labels('/repo/wt/shot.png')).toEqual([
     'Open with default app',
     'Show in folder',
     'Copy path',
+    'Copy relative path',
   ]);
-  expect(labels('/repo/wt/build.sh')).toEqual(['Open in editor', 'Show in folder', 'Copy path']);
+  expect(labels('/repo/wt/build.sh')).toEqual([
+    'Open in editor',
+    'Show in folder',
+    'Copy path',
+    'Copy relative path',
+  ]);
 });
 
 it('opens code in the editor at the cited line inside the worktree', () => {
@@ -242,16 +260,14 @@ it('falls back to the default app without an editor command', () => {
   expect(mocks.openFileInEditor).not.toHaveBeenCalled();
 });
 
-it('opens HTML and binaries with the default app, never scripts', () => {
+it('opens HTML in the page viewer and binaries with the default app, never scripts', () => {
   mocks.store.editorCommand = 'code';
   fileLinkMenu('/repo/wt/index.html', undefined, context()).open?.();
+  expect(mocks.viewHtmlPage).toHaveBeenCalledWith('/repo/wt/index.html', 't1');
   fileLinkMenu('/repo/wt/shot.png', undefined, context()).open?.();
-  expect(mocks.invoke.mock.calls).toEqual([
-    [IPC.OpenPath, { filePath: '/repo/wt/index.html' }],
-    [IPC.OpenPath, { filePath: '/repo/wt/shot.png' }],
-  ]);
+  expect(mocks.invoke.mock.calls).toEqual([[IPC.OpenPath, { filePath: '/repo/wt/shot.png' }]]);
   fileLinkMenu('/repo/wt/build.sh', undefined, context()).open?.();
-  expect(mocks.invoke).toHaveBeenCalledTimes(2);
+  expect(mocks.invoke).toHaveBeenCalledTimes(1);
   expect(mocks.openInEditor).toHaveBeenCalledWith('code', '/repo/wt/build.sh');
 });
 
@@ -298,6 +314,18 @@ it('reports why copying the Markdown failed', async () => {
   expect(write).not.toHaveBeenCalled();
 });
 
+it('leads an HTML menu with the page viewer without document workspaces, keeping the browser', () => {
+  const menu = fileLinkMenu('/repo/wt/report.html', undefined, context());
+  expect(menu.actions.map((a) => a.label).slice(0, 2)).toEqual(['View page', 'Open in browser']);
+  run(menu, 'Open in browser');
+  expect(mocks.invoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/repo/wt/report.html' });
+  // A relative path names no file the viewer can find; the browser gets it as before.
+  const relative = fileLinkMenu('report.html', undefined, context());
+  expect(relative.actions.map((a) => a.label)).not.toContain('View page');
+  relative.open?.();
+  expect(mocks.viewHtmlPage).not.toHaveBeenCalled();
+});
+
 it('offers Markdown copying only for Markdown files', () => {
   for (const filePath of ['/repo/wt/a.html', '/repo/wt/a.ts', '/repo/wt/a.png', '/repo/wt/d/'])
     expect(labels(filePath)).not.toContain('Copy Markdown');
@@ -317,14 +345,21 @@ it('names the default app when no editor is configured, and offers scripts none'
     'Open with default app',
     'Show in folder',
     'Copy path',
+    'Copy relative path',
   ]);
   expect(labels('/repo/wt/index.html')).toEqual([
+    'View page',
     'Edit as document',
     'Open in browser',
     'Show in folder',
     'Copy path',
+    'Copy relative path',
   ]);
-  expect(labels('/repo/wt/build.sh', 12)).toEqual(['Show in folder', 'Copy path']);
+  expect(labels('/repo/wt/build.sh', 12)).toEqual([
+    'Show in folder',
+    'Copy path',
+    'Copy relative path',
+  ]);
   // Cmd/Ctrl+click then offers the menu rather than an error.
   expect(fileLinkMenu('/repo/wt/build.sh', 12, context()).open).toBeUndefined();
 });
@@ -353,7 +388,11 @@ it('offers a folder open or copy, and opens it on Cmd/Ctrl+click', () => {
   mocks.store.editorCommand = 'code';
   expect(fileLinkKind('/repo/wt/src.d/')).toBe('folder');
   const menu = fileLinkMenu('/repo/wt/src.d/', undefined, context());
-  expect(menu.actions.map((a) => a.label)).toEqual(['Open folder', 'Copy path']);
+  expect(menu.actions.map((a) => a.label)).toEqual([
+    'Open folder',
+    'Copy path',
+    'Copy relative path',
+  ]);
   menu.open?.();
   expect(mocks.invoke).toHaveBeenCalledWith(IPC.OpenPath, { filePath: '/repo/wt/src.d/' });
   expect(mocks.openInEditor).not.toHaveBeenCalled();
@@ -403,6 +442,7 @@ it('opens a changed image, video or PDF with the default app, keeping its diff i
       'Open in changes',
       'Show in folder',
       'Copy path',
+      'Copy relative path',
     ]);
     expect(menu.actions[1]?.title).toBeUndefined();
     menu.open?.();
@@ -419,6 +459,7 @@ it('opens an image in the in-app viewer where the task has one, keeping the defa
     'Open with default app',
     'Show in folder',
     'Copy path',
+    'Copy relative path',
   ]);
   menu.open?.();
   expect(openImage).toHaveBeenCalledWith('/repo/wt/docs/shot.PNG');
@@ -465,4 +506,28 @@ it('opens a Windows terminal’s drive paths in the editor, not the default app'
   expect(mocks.openInEditor).toHaveBeenCalledWith('code', 'C:\\repo\\wt\\scripts\\setup.ts');
   expect(mocks.invoke).not.toHaveBeenCalled();
   expect(menu.actions.map((a) => a.label)).toContain('Show in folder');
+});
+
+it('copies a worktree path relative to the worktree, a folder without its trailing slash', async () => {
+  const writeText = vi.fn(() => Promise.resolve());
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  try {
+    run(fileLinkMenu('/repo/wt/docs/plan.md', undefined, context()), 'Copy relative path');
+    run(fileLinkMenu('/repo/wt/src.d/', undefined, context()), 'Copy relative path');
+    await vi.waitFor(() => expect(writeText.mock.calls).toEqual([['docs/plan.md'], ['src.d']]));
+    expect(labels('/elsewhere/main.ts')).not.toContain('Copy relative path');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it('turns Cmd/Ctrl+click hints into plain descriptions for plain-click surfaces', () => {
+  mocks.store.documentWorkspacesEnabled = true;
+  const titles = (filePath: string) =>
+    withoutClickHints(fileLinkMenu(filePath, undefined, context()).actions).map((a) => a.title);
+  expect(titles('/repo/wt/docs/plan.md')[0]).toBe(
+    'Edit /repo/wt/docs/plan.md as a document (nothing is committed here)',
+  );
+  mocks.store.documentWorkspacesEnabled = false;
+  expect(titles('/repo/wt/docs/plan.md').filter(Boolean)).toEqual([]);
 });

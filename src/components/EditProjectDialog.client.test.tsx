@@ -1,12 +1,17 @@
 import { render } from 'solid-js/web';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IPC } from '../../electron/ipc/channels';
+import { openDialog } from '../lib/dialog';
 import { invoke } from '../lib/ipc';
 import { setStore, store } from '../store/core';
 import type { Project } from '../store/types';
 import { EditProjectDialog } from './EditProjectDialog';
 
 vi.mock('../lib/ipc', () => ({ invoke: vi.fn() }));
+vi.mock('../lib/dialog', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/dialog')>()),
+  openDialog: vi.fn(),
+}));
 
 let dispose: (() => void) | undefined;
 
@@ -88,9 +93,20 @@ it.each([
   [
     {},
     ['General', 'Tasks', 'Verification'],
-    ['Branches and worktrees', 'Worktree setup', 'Agent collaboration', 'Environment', 'Terminal'],
+    [
+      'Branches and worktrees',
+      'Worktree setup',
+      'Agent collaboration',
+      'Extra folders',
+      'Environment',
+      'Terminal',
+    ],
   ],
-  [{ isGitRepo: false }, ['General', 'Tasks', 'Verification'], ['Environment', 'Terminal']],
+  [
+    { isGitRepo: false },
+    ['General', 'Tasks', 'Verification'],
+    ['Extra folders', 'Environment', 'Terminal'],
+  ],
   [{ kind: 'document', documentPath: 'doc.md' }, [], []],
 ] as const)('shows only the tabs and sections a %o project uses', (extra, tabs, sections) => {
   renderDialog(extra);
@@ -205,6 +221,62 @@ it('saves project env vars and blocks save on an invalid name', async () => {
     projectId: 'p',
     env: { CLAUDE_CONFIG_DIR: '~/.claude-work' },
   });
+});
+
+it('adds extra folders from the picker, refuses the project or its parents, and saves', async () => {
+  vi.mocked(invoke).mockResolvedValue(undefined);
+  setStore('projects', [
+    {
+      id: 'p',
+      name: 'P',
+      path: '/code/app',
+      color: 'hsl(0, 70%, 75%)',
+      extraFolders: ['/code/web'],
+    },
+  ]);
+  const onClose = vi.fn();
+  const host = document.createElement('div');
+  document.body.append(host);
+  dispose = render(() => <EditProjectDialog project={store.projects[0]} onClose={onClose} />, host);
+  const button = (label: string) => {
+    const found = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.getAttribute('aria-label') === label || b.textContent?.trim() === label,
+    );
+    if (!found) throw new Error(`Missing ${label} button`);
+    return found;
+  };
+  const status = () => document.querySelector('[role="status"]')?.textContent;
+
+  vi.mocked(openDialog).mockResolvedValueOnce('/code/app/packages/ui');
+  button('Add folder…').click();
+  await vi.waitFor(() => expect(status()).toBe('That folder is part of this project'));
+
+  // A parent folder would hand the agent the main checkout too.
+  vi.mocked(openDialog).mockResolvedValueOnce('/code');
+  button('Add folder…').click();
+  await vi.waitFor(() => expect(status()).toBe('That folder contains this project'));
+
+  // The main process refuses any path with "..", so saying why beats a click that does nothing.
+  vi.mocked(openDialog).mockResolvedValueOnce('/code/my..app');
+  button('Add folder…').click();
+  await vi.waitFor(() => expect(status()).toBe('Folder paths containing ".." are not supported'));
+
+  vi.mocked(openDialog).mockResolvedValueOnce('/code/api');
+  button('Add folder…').click();
+  await vi.waitFor(() => expect(button('Remove folder /code/api')).toBeTruthy());
+  expect(status()).toBe('');
+  expect(openDialog).toHaveBeenLastCalledWith({ directory: true, multiple: false });
+
+  button('Remove folder /code/web').click();
+  button('Save').click();
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+  expect(store.projects[0].extraFolders).toEqual(['/code/api']);
+
+  dispose?.();
+  dispose = render(() => <EditProjectDialog project={store.projects[0]} onClose={onClose} />, host);
+  button('Remove folder /code/api').click();
+  button('Save').click();
+  await vi.waitFor(() => expect(store.projects[0].extraFolders).toBeUndefined());
 });
 
 describe('worktree setup settings', () => {

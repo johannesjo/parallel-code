@@ -155,7 +155,8 @@ it('generates without opening the diff, waits for Start tour, and retains its ca
   await vi.waitFor(() =>
     expect(invoke).toHaveBeenCalledWith(
       IPC.AskAboutCode,
-      expect.objectContaining({ purpose: 'tour' }),
+      // Claude reads the code around the diff, so the tour runs as 'tour-code'.
+      expect.objectContaining({ purpose: 'tour-code' }),
     ),
   );
   expect(host.querySelector('button[aria-busy="true"] .inline-spinner')).not.toBeNull();
@@ -494,9 +495,12 @@ it.each([
       channel === input.channel ? diff : undefined,
     );
     await tour.generateForTask({ worktreePath: '/repo', taskName: 'Task', ...input });
+    // The commit messages are read beside the diff; this checks which diff was read.
     const gitCalls = vi
       .mocked(invoke)
-      .mock.calls.filter(([channel]) => channel !== IPC.AskAboutCode);
+      .mock.calls.filter(
+        ([channel]) => channel !== IPC.AskAboutCode && channel !== IPC.GetBranchCommits,
+      );
     expect(gitCalls).toHaveLength(1);
     expect(gitCalls[0][0]).toBe(input.channel);
     if (input.channel === IPC.GetAllFileDiffs)

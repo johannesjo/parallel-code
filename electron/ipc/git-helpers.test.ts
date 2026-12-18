@@ -136,6 +136,15 @@ describe('countReadableTextLines', () => {
     await expect(countReadableTextLines(file)).resolves.toBe(7);
   });
 
+  it('counts a binary file as zero lines, as git numstat does', async () => {
+    const file = path.join(tempDir(), 'image.png');
+    // PNG signature (contains \r\n, \n and NUL bytes) followed by more newlines.
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+    fs.writeFileSync(file, Buffer.concat([png, Buffer.from('a\nb\nc\n')]));
+
+    await expect(countReadableTextLines(file)).resolves.toBe(0);
+  });
+
   it('returns zero for unreadable files', async () => {
     await expect(countReadableTextLines(path.join(tempDir(), 'missing.txt'))).resolves.toBe(0);
   });
