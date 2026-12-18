@@ -278,7 +278,8 @@ describe('subtask diffs after rebasing onto upstream', () => {
 
   it('shares pending lookups even after the completed-result TTL has elapsed', async () => {
     const { child } = fixture();
-    const head = git(child, 'rev-parse', 'HEAD');
+    // A commit of its own, so the lookup reads the reflog this test counts.
+    const head = commitFile(child, 'child.txt', 'child work\n');
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
       gitSpawns.length = 0;
