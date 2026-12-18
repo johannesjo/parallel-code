@@ -25,25 +25,15 @@ object AppFonts {
     val mono = variable(R.font.jetbrains_mono)
 }
 
-// shortcut: mirrors the --font-ui overrides in src/styles.css by hand — generate it with the
+// shortcut: mirrors the --font-display override in src/styles.css by hand — generate it with the
 // looks if the desktop's font choices start changing often.
-private val INTER_LOOKS = setOf(
-    "parallel-code", "noir", "obsidian", "obsidian-light", "classic", "minimal", "islands-dark", "workbench",
-)
-
-/** The look's UI face: Inter where the desktop overrides it, else the desktop's root default, Sora. */
-fun uiFontFor(palette: LookPalette): FontFamily = if (palette.id in INTER_LOOKS) AppFonts.inter else AppFonts.sora
-
-/**
- * The look's heading face. Parallel Code sets headings in Sora; looks on the desktop's root fonts
- * use Space Grotesk, which the phone does not bundle, so they fall back to Sora as the desktop does.
- */
+/** The look's heading face: Parallel Code sets headings in Sora, every other look in Inter. */
 fun displayFontFor(palette: LookPalette): FontFamily =
-    if (palette.id == LookPresets.PRESET_PARALLEL_CODE || palette.id !in INTER_LOOKS) AppFonts.sora else AppFonts.inter
+    if (palette.id == LookPresets.PRESET_PARALLEL_CODE) AppFonts.sora else AppFonts.inter
 
-/** Material3's type scale in the look's faces: headings in the display face, the rest in the UI face. */
+/** Material3's type scale: headings in the look's display face, the rest in Inter as on the desktop. */
 fun typographyFor(palette: LookPalette): Typography {
-    val ui = uiFontFor(palette)
+    val ui = AppFonts.inter
     val display = displayFontFor(palette)
     fun TextStyle.ui() = copy(fontFamily = ui)
     fun TextStyle.display() = copy(fontFamily = display)

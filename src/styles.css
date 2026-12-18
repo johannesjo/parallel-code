@@ -2,8 +2,10 @@
 /* Fonts are bundled locally via @fontsource — see src/App.tsx for the imports. */
 
 :root {
-  --font-ui: 'Sora', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-display: 'Space Grotesk', 'Sora', sans-serif;
+  /* One UI face in every look; only Parallel Code sets headings apart.
+     The Android app mirrors this in android/.../phone/Fonts.kt. */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-display: var(--font-ui);
   --font-mono:
     'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono',
     monospace;
