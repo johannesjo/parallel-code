@@ -107,7 +107,7 @@ import {
   validateProjectPaths,
   setPlanContent,
   setDockerAvailable,
-  setWorkspaceView,
+  switchWorkspaceView,
   toggleBoardView,
   workspaceView,
   workspaceViewTransitionTypes,
@@ -870,11 +870,8 @@ function App() {
       newTask: () => withViewTransition(() => toggleNewTaskPanel(true)),
       addIdea: () => toggleIdeaDialog(),
       toggleSidebar: () => toggleSidebar(),
-      toggleFocusMode: () => {
-        const next = workspaceView() === 'focus' ? 'tiles' : 'focus';
-        withViewTransition(() => setWorkspaceView(next), workspaceViewTransitionTypes(next));
-      },
-      toggleBoardView: () => withViewTransition(toggleBoardView),
+      toggleFocusMode: () => switchWorkspaceView(workspaceView() === 'focus' ? 'tiles' : 'focus'),
+      toggleBoardView: () => toggleBoardView(),
       toggleGitHubIssues: () => toggleGitHubIssues(),
       toggleProjectChat: () => toggleProjectChat(),
       openNextAttentionTask: (e) => cycleForward(e),
@@ -940,9 +937,8 @@ function App() {
           else if (projectThreadId()) closeProjectThread();
           // A plan steps back to its project's running tasks before the board closes.
           else if (store.kanbanProjectId) withViewTransition(showPlanTasks);
-          // closeBoard, not a toggle: the update runs a frame later, so a
-          // repeated Escape would otherwise reopen the board.
-          else withViewTransition(closeBoard);
+          // closeBoard, not a toggle, so a repeated Escape never reopens the board.
+          else closeBoard();
           return;
         }
         // The task Project chat opened beside the project page closes first.

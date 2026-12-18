@@ -61,7 +61,8 @@ function viewItems(project: Project): MoreMenuItem[] {
     {
       label: 'Plan',
       icon: <PlanIcon size={14} />,
-      run: () => withViewTransition(() => openKanban(project.id)),
+      // The board opens at once, as its toggle does: a view transition restyles the whole workspace first.
+      run: () => openKanban(project.id),
     },
     {
       label: 'Project chat',

@@ -12,6 +12,7 @@ import { themeToCss } from '../lib/custom-theme';
 import type { ReviewModelSettings } from '../lib/task-review';
 import type { PersistedWindowState, TaskViewportVisibility } from './types';
 import { invoke } from '../lib/ipc';
+import { withViewTransition } from '../lib/viewTransition';
 import { IPC } from '../../electron/ipc/channels';
 import { clampIndependentTasksPerCreator } from '../lib/coordinator-limits';
 import { defaultAskCodeModel, type AskCodeProvider } from '../../electron/shared/ask-code-models';
@@ -443,6 +444,14 @@ export function setWorkspaceView(view: WorkspaceView): void {
     // Focus mode needs a task to show; without one this stays on tiles.
     if ((view === 'focus') !== store.focusMode) toggleTaskFocusMode();
   });
+}
+
+/** Shows `view` as the workspace toggle does. Opening or closing the board
+ *  switches at once: a view transition there restyles and snapshots the whole
+ *  tiled workspace first, a long frame. Tiles and focus still glide. */
+export function switchWorkspaceView(view: WorkspaceView): void {
+  if (workspaceView() === 'board' || view === 'board') setWorkspaceView(view);
+  else withViewTransition(() => setWorkspaceView(view), workspaceViewTransitionTypes(view));
 }
 
 /** Opens the board, or returns to the focus or tiles view it covered. */
