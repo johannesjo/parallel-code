@@ -373,32 +373,65 @@ describe('answering', () => {
 });
 
 describe('createTaskForAgent', () => {
-  // The creator may hand on skipped prompts, as the user allowed for its own project.
-  function bypassingCreator(): Task {
-    setStore('projects', [
-      { id: 'p1', path: '/repo', name: 'One' } as Project,
-      { id: 'p2', path: '/other', name: 'Two', isGitRepo: true } as Project,
-    ]);
-    setStore('tasks', CHAT, 'propagateSkipPermissions', true);
-    return store.tasks[CHAT];
-  }
-
-  // A bypass flag configured on the agent itself would skip the prompts all the same.
-  it('drops bypass flags from the agent’s own args for another project only', async () => {
-    const creator = bypassingCreator();
+  // Bypass flags the user set on the creator's agent itself, not through the
+  // task's permission setting.
+  function creatorWithBypassArgs(propagate?: boolean): Task {
     setStore('agents', 'agent-chat', 'def', {
       args: ['--dangerously-skip-permissions', '--verbose'],
       resume_args: ['--resume', '--dangerously-skip-permissions'],
       // Set by "Resume with flags…" on this pane only.
       extra_args: ['--dangerously-skip-permissions', '--debug'],
     });
-    await createTaskForAgent(creator, { name: 'Other', prompt: 'Do it.', projectId: 'p2' });
-    await createTaskForAgent(creator, { name: 'Own', prompt: 'Do it.' });
-    const [other, own] = mockCreateTask.mock.calls.map((call) => call[0].agentDef);
-    expect(other.args).toEqual(['--verbose']);
-    expect(other.resume_args).toEqual(['--resume']);
-    expect(other.extra_args).toEqual(['--debug']);
-    expect(own.args).toEqual(['--dangerously-skip-permissions', '--verbose']);
-    expect(own.extra_args).toEqual(['--dangerously-skip-permissions', '--debug']);
+    setStore('tasks', CHAT, 'propagateSkipPermissions', propagate);
+    return store.tasks[CHAT];
+  }
+
+  function launchedAgentDef(): { args: string[]; resume_args: string[]; extra_args?: string[] } {
+    return mockCreateTask.mock.calls[0][0].agentDef;
+  }
+
+  // Same rule as children: the user did not allow handing on the bypass.
+  it.each([false, undefined])(
+    'drops bypass flags from an own-project task when propagation is %s',
+    async (propagate) => {
+      await createTaskForAgent(creatorWithBypassArgs(propagate), { name: 'Own', prompt: 'Do it.' });
+      expect(mockCreateTask).toHaveBeenCalledWith(
+        expect.objectContaining({ projectId: 'p1', skipPermissions: false }),
+      );
+      expect(launchedAgentDef()).toMatchObject({
+        args: ['--verbose'],
+        resume_args: ['--resume'],
+        extra_args: ['--debug'],
+      });
+    },
+  );
+
+  it('keeps bypass flags on an own-project task when the user allowed handing them on', async () => {
+    await createTaskForAgent(creatorWithBypassArgs(true), { name: 'Own', prompt: 'Do it.' });
+    expect(mockCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'p1', skipPermissions: true }),
+    );
+    expect(launchedAgentDef()).toMatchObject({
+      args: ['--dangerously-skip-permissions', '--verbose'],
+      resume_args: ['--resume', '--dangerously-skip-permissions'],
+      extra_args: ['--dangerously-skip-permissions', '--debug'],
+    });
+  });
+
+  // Another project never opted in, even when the creator may hand the bypass on.
+  it('drops bypass flags from a task in another project', async () => {
+    setStore('projects', [
+      { id: 'p1', path: '/repo', name: 'One' } as Project,
+      { id: 'p2', path: '/other', name: 'Two', isGitRepo: true } as Project,
+    ]);
+    await createTaskForAgent(creatorWithBypassArgs(true), {
+      name: 'Other',
+      prompt: 'Do it.',
+      projectId: 'p2',
+    });
+    expect(mockCreateTask).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'p2', skipPermissions: false }),
+    );
+    expect(launchedAgentDef()).toMatchObject({ args: ['--verbose'], extra_args: ['--debug'] });
   });
 });

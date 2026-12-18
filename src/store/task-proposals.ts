@@ -177,8 +177,9 @@ function projectForTask(creator: Task, projectId = creator.projectId): Project {
 /**
  * Creates a task an agent asked for as the New task dialog would, in the
  * creator's project, or another the user allowed, with the creator's agent and
- * sandbox, but with permission prompts on outside the creator's project; the
- * creator follows it. It
+ * sandbox, but with permission prompts on unless the user let the creator hand
+ * on skipped prompts and the task is in the creator's project; the creator
+ * follows it. It
  * stays in the background, since the user did not ask for it directly. A task
  * from a plan card is linked to it, as starting it from the card would; a card
  * gone meanwhile leaves the task unlinked, and the user is told.
@@ -198,24 +199,24 @@ export async function createTaskForAgent(
   const project = projectForTask(creator, request.projectId);
   const agentDef = creator.agentIds[0] ? store.agents[creator.agentIds[0]]?.def : undefined;
   if (!agentDef) throw new Error('Creating agent not found');
-  // Outside the creator's project, a bypass flag configured on the agent itself
-  // would skip the prompts all the same.
-  const ownProject = project.id === creator.projectId;
+  // Same rule as children: an agent may hand on permission bypass only when the
+  // user allowed it, and may not start work outside its own container. That
+  // allowance covers the creator's project; another project never opted in, so
+  // a task there always starts with permission prompts on.
+  const skipPermissions =
+    project.id === creator.projectId && creator.propagateSkipPermissions === true;
   const taskId = await createTask({
     name: request.name,
     agentDef: reviewerWithModel(
-      ownProject ? agentDef : withoutBypassArgs(agentDef),
+      // Bypass flags set on the agent itself would skip the prompts all the same.
+      skipPermissions ? agentDef : withoutBypassArgs(agentDef),
       request.model?.model ?? '',
       request.model?.effort ?? '',
     ),
     projectId: project.id,
     ...(await newTaskGitDefaults(project)),
     initialPrompt: request.prompt,
-    // Same rule as children: an agent may hand on permission bypass only when the
-    // user allowed it, and may not start work outside its own container. That
-    // allowance covers the creator's project; another project never opted in, so
-    // a task there always starts with permission prompts on.
-    skipPermissions: ownProject && creator.propagateSkipPermissions === true,
+    skipPermissions,
     dockerMode: creator.dockerMode,
     dockerSource: creator.dockerSource,
     dockerImage: creator.dockerImage,
