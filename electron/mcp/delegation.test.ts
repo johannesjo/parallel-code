@@ -380,6 +380,21 @@ describe('delegation authority and creation', () => {
     expect(service.getTask('parent')?.projectRoot).toBe('/repo');
   });
 
+  it('reads the project once for its tasks registering in turn, and anew for a later worktree', async () => {
+    worktrees.set('/external/a', '/repo');
+    worktrees.set('/external/b', '/repo');
+    const projectReads = () =>
+      mocks.git.mock.calls.filter(([, , options]) => options.cwd === '/repo').length;
+    await service.register(task('a'));
+    await service.register(task('b'));
+    expect(projectReads()).toBe(2);
+
+    // Created after that read, so the listing it holds does not name it yet.
+    await register('c');
+    expect(projectReads()).toBe(4);
+    await expect(service.register(task('missing'))).rejects.toThrow('not a worktree');
+  });
+
   it('accepts a worktree that git lists by a path other than its real path', async () => {
     worktrees.set('/external/child', '/repo');
     const git = mocks.git.getMockImplementation();
