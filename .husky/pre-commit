@@ -4,7 +4,10 @@
 set -e
 
 npx lint-staged
-npm run check
+# lint-staged just linted and formatted the staged files; the whole-repo lint and
+# format checks run on push and in CI. Type checks cover the whole program, since
+# a change can break files that were not staged.
+node scripts/check.mjs typecheck:electron typecheck
 
 # Verify package-lock.json is committed and in sync with package.json
 # Only fields npm records in or resolves into the lockfile count; script-only

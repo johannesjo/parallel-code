@@ -18,12 +18,13 @@ Electron desktop app for running coding agents in isolated Git worktrees. Deskto
   - `npm run test:changed` runs the tests of both suites that uncommitted changes affect; run it before committing.
 - For code changes, run `npm run check` and relevant tests before handoff. It runs backend and frontend type checking, lint, and a formatting check in parallel, reports every failing step in one run, and prints output only for failures; caches in `node_modules/.cache` make repeat runs fast. For documentation-only changes, check the changed files with Prettier.
 - Vitest switches to its compact `agent` reporter (failures only) when it detects a coding agent, so don't pass `--reporter` or pipe test output through `tail`.
+- A test run uses at most 6 workers, because agents in other worktrees often test at the same time. `--maxWorkers` overrides the limit for one run.
 - `npm test` runs both test suites. `npm run test:ci` adds unit coverage thresholds. `npm run check:static` includes dead-code and architecture checks as well as type checking and lint; use it when changing exports or module dependencies.
 - See `.github/workflows/ci.yml` for the complete CI sequence, including security-rule fixture tests and the real-PTY coordinator test. Ordinary test runs skip opt-in PTY, Docker, and real-agent suites; real-agent tests can launch paid services. Report skipped or unavailable verification.
 - CI tests that Semgrep rules work on fixtures; it does not scan the repository with Semgrep. `npm run lint:security` and `npm run lint:secrets` run separate scans and require Semgrep and Gitleaks respectively.
 - happy-dom cannot verify native Electron views. For browser-preview changes, follow the native smoke checks in `docs/browser-preview.md`.
 
-When committing, use conventional commit messages, such as `fix(terminal): restore focus`. Git hooks enforce the format and run `lint-staged`, `npm run check`, and a lockfile check on commit; pushing runs `check` and `npm test`. Changes to `package.json` must include the corresponding `package-lock.json` update.
+When committing, use conventional commit messages, such as `fix(terminal): restore focus`. Git hooks enforce the format and, on commit, run `lint-staged` (lint and format of the staged files), both type checks, and a lockfile check; pushing runs `check` and `npm test`. Changes to `package.json` must include the corresponding `package-lock.json` update.
 
 ## Architecture and conventions
 

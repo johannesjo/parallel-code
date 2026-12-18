@@ -124,11 +124,11 @@
     "dompurify": "$dompurify"
   },
   "lint-staged": {
-    "*.{ts,tsx}": [
+    "*.{ts,tsx,js,cjs,mjs}": [
       "eslint --max-warnings 0 --no-warn-ignored",
       "prettier --write"
     ],
-    "*.{js,cjs,json,md,html,css}": "prettier --write"
+    "*.{json,md,html,css,yml,yaml}": "prettier --write"
   },
   "build": {
     "appId": "com.parallel-code.app",
