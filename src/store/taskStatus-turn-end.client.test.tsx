@@ -74,3 +74,84 @@ it('refreshes git status as soon as the agent finishes a turn', async () => {
 
   expect(worktreeStatusCalls()).toHaveLength(1);
 });
+
+it('refreshes at most four tasks at once when restored agents stop one after another', async () => {
+  const ids = ['t0', 't1', 't2', 't3', 't4', 't5'];
+  const pending: Array<() => void> = [];
+  invokeMock.mockImplementation(
+    (channel: string) =>
+      new Promise((resolve) => {
+        if (channel !== IPC.GetWorktreeStatus) return resolve(undefined);
+        pending.push(() =>
+          resolve({ has_committed_changes: false, has_uncommitted_changes: false }),
+        );
+      }),
+  );
+  for (const id of ids) {
+    setStore('tasks', id, {
+      id,
+      name: id,
+      projectId: 'project',
+      branchName: `task/${id}`,
+      worktreePath: `/tmp/worktrees/${id}`,
+      agentIds: [`agent-${id}`],
+      shellAgentIds: [],
+      notes: '',
+      lastPrompt: '',
+      gitIsolation: 'worktree',
+      baseBranch: 'main',
+    });
+    setStore('agents', `agent-${id}`, {
+      id: `agent-${id}`,
+      taskId: id,
+      def: { name: 'Claude' } as AgentDef,
+      resumed: true,
+      status: 'running',
+      exitCode: null,
+      signal: null,
+      lastOutput: [],
+      generation: 0,
+    });
+    applyAgentHookEvent({
+      agentId: `agent-${id}`,
+      taskId: id,
+      state: 'working',
+      event: 'UserPromptSubmit',
+      at: Date.now(),
+    });
+  }
+  setStore('taskOrder', ids);
+  startTaskStatusPolling();
+  await flush();
+
+  try {
+    for (const id of ids) {
+      applyAgentHookEvent({
+        agentId: `agent-${id}`,
+        taskId: id,
+        state: 'done',
+        event: 'Stop',
+        at: Date.now(),
+      });
+      await flush();
+    }
+    expect(worktreeStatusCalls()).toHaveLength(4);
+
+    pending.shift()?.();
+    await flush();
+    expect(worktreeStatusCalls()).toHaveLength(5);
+
+    while (pending.length > 0) {
+      pending.shift()?.();
+      await flush();
+    }
+    expect(worktreeStatusCalls()).toHaveLength(6);
+  } finally {
+    for (const resolve of pending) resolve();
+    for (const id of ids) {
+      clearAgentActivity(`agent-${id}`);
+      setStore('agents', `agent-${id}`, undefined as unknown as Agent);
+      setStore('tasks', id, undefined as unknown as Task);
+    }
+  }
+});
