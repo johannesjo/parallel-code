@@ -502,6 +502,23 @@ describe('TaskCanvasPanel', () => {
     expect(openCanvasDocument).toHaveBeenCalledWith('task-1', 'docs/design.md');
   });
 
+  it('lists no files while the column is hidden, and offers them once it shows', async () => {
+    mockIpc();
+    const [task, setTask] = createStore<Task>({ ...baseTask(), canvasOpen: undefined });
+    const container = document.createElement('div');
+    document.body.append(container);
+    disposers.push(
+      render(() => <TaskCanvasPanel task={task} agentId="agent-1" isActive={true} />, container),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls(IPC.ListDocumentFiles)).toHaveLength(0);
+    expect(calls(IPC.GetUncommittedChangedFiles)).toHaveLength(0);
+
+    setTask('canvasOpen', true);
+    await waitFor(() => options(container).length === 3);
+    expect(options(container)).toEqual(['docs/notes.md', 'README.md', 'docs/design.md']);
+  });
+
   it.each(['reasoning', 'mindmap'] as const)(
     'dismisses the initial Markdown picker when an external request opens %s',
     async (kind) => {
