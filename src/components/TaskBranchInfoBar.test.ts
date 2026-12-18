@@ -343,9 +343,9 @@ describe('TaskBranchInfoBar responsive styles', () => {
     );
   });
 
-  it('lets attention badges lead a narrow row whose PR buttons would push them out', () => {
+  it('lets attention badges lead a narrow row whose PR chips would push them out', () => {
     expect(css).toMatch(
-      /@container\s+task-branch-info\s+\(max-width:\s*480px\)[\s\S]*?\.task-branch-info-bar:not\(\.task-branch-info-bar--inline\):has\(\.task-pr-babysit\)\s*>\s*\.task-header-badges:not\(\.task-header-badges--routine\)\s*{[^}]*order:\s*-1/,
+      /@container\s+task-branch-info\s+\(max-width:\s*480px\)[\s\S]*?\.task-branch-info-bar:not\(\.task-branch-info-bar--inline\):has\(\.task-pr-link\)\s*>\s*\.task-header-badges:not\(\.task-header-badges--routine\)\s*{[^}]*order:\s*-1/,
     );
   });
 

@@ -876,15 +876,15 @@ body.font-smoothing {
     display: none;
   }
 
-  /* An open PR's buttons don't shrink, so here they would push attention items
-     out of the clipped row; those lead it instead, right after the project. A
-     hidden check flag then keeps its space mid-row, the smaller loss. */
-  .task-branch-info-bar:not(.task-branch-info-bar--inline):has(.task-pr-babysit)
+  /* PR chips and their buttons don't shrink, so here they would push attention
+     items out of the clipped row; those lead it instead, right after the
+     project. A hidden check flag then keeps its space mid-row, the smaller loss. */
+  .task-branch-info-bar:not(.task-branch-info-bar--inline):has(.task-pr-link)
     > .task-branch-project {
     order: -2;
   }
 
-  .task-branch-info-bar:not(.task-branch-info-bar--inline):has(.task-pr-babysit)
+  .task-branch-info-bar:not(.task-branch-info-bar--inline):has(.task-pr-link)
     > .task-header-badges:not(.task-header-badges--routine) {
     order: -1;
   }
