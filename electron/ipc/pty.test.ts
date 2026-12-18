@@ -2184,6 +2184,27 @@ describe('validateCommand', () => {
     expect(() => validateCommand('sh')).not.toThrow();
   });
 
+  it('looks a found command up once for the agents a restart brings back', () => {
+    const lookups = () =>
+      mockExecFileSync.mock.calls.filter(
+        ([command, args]) => command === 'which' && args?.[0] === 'restored-agent',
+      );
+    validateCommand('restored-agent');
+    validateCommand('restored-agent');
+    expect(lookups()).toHaveLength(1);
+  });
+
+  it('looks a missing command up again on every start', () => {
+    const lookups = () =>
+      mockExecFileSync.mock.calls.filter(
+        ([command, args]) => command === 'which' && args?.[0] === 'nonexistent-binary-xyz',
+      );
+    const before = lookups().length;
+    expect(() => validateCommand('nonexistent-binary-xyz')).toThrow(/not found in PATH/);
+    expect(() => validateCommand('nonexistent-binary-xyz')).toThrow(/not found in PATH/);
+    expect(lookups()).toHaveLength(before + 2);
+  });
+
   it('throws for an empty command string', () => {
     expect(() => validateCommand('')).toThrow(/must not be empty/);
   });

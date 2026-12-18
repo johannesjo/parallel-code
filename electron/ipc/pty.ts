@@ -442,6 +442,12 @@ function redactEnvAssignment(value: string): string {
   return `${value.slice(0, eqIdx)}=<redacted>`;
 }
 
+// A restart brings back every agent at once, mostly with the same command,
+// and each `which` blocks the main thread. One uninstalled since then fails
+// at spawn instead, with a less helpful error.
+const FOUND_COMMAND_TTL_MS = 10_000;
+const foundCommands = new Map<string, number>();
+
 /** Verify that a command exists in PATH. Throws a descriptive error if not found. */
 export function validateCommand(command: string): void {
   if (!command || !command.trim()) {
@@ -458,9 +464,11 @@ export function validateCommand(command: string): void {
       );
     }
   }
+  if ((foundCommands.get(command) ?? 0) > Date.now()) return;
   // Bare names: resolve via `which` (execFileSync — no shell interpolation)
   try {
     execFileSync('which', [command], { encoding: 'utf8', timeout: 3000 });
+    foundCommands.set(command, Date.now() + FOUND_COMMAND_TTL_MS);
   } catch {
     throw new Error(
       `Command '${command}' not found in PATH. Make sure it is installed and available in your terminal.`,
