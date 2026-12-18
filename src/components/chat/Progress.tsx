@@ -2,10 +2,11 @@ import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import type { AgentChatState } from '../../../electron/shared/agent-chat-types';
 import { ChevronRightIcon } from '../icons';
 import { callLabel } from './call-label';
+import { BackgroundTasks } from './BackgroundTasks';
 
 const stepMarks = { completed: '✓', in_progress: '→', pending: '○' };
 
-/** The agent's plan and what it is doing right now, above the composer. */
+/** The agent's plan, what it left running and what it is doing right now, above the composer. */
 export function Progress(props: { state: AgentChatState }) {
   const [now, setNow] = createSignal(Date.now());
   const working = () => props.state.status === 'working';
@@ -51,6 +52,9 @@ export function Progress(props: { state: AgentChatState }) {
             </For>
           </ol>
         </details>
+      </Show>
+      <Show when={props.state.background?.length ? props.state.background : undefined}>
+        {(tasks) => <BackgroundTasks tasks={tasks()} />}
       </Show>
       <div class="chat-progress">
         <Show when={working() || props.state.interrupted}>

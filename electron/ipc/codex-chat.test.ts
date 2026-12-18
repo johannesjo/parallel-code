@@ -727,6 +727,79 @@ describe('Codex chat app-server protocol', () => {
     h.chat.stop();
   });
 
+  it('shows sub-agent calls, and what the sub-agents answered once a wait ends', async () => {
+    const h = harness();
+    await h.start();
+    const collab = (id: string, tool: string, extra = {}) => ({
+      id,
+      type: 'collabAgentToolCall',
+      tool,
+      status: 'inProgress',
+      senderThreadId: 'thread-1',
+      receiverThreadIds: [],
+      prompt: null,
+      agentsStates: {},
+      ...extra,
+    });
+    h.receive({
+      method: 'item/completed',
+      params: {
+        item: collab('spawn', 'spawnAgent', {
+          status: 'completed',
+          prompt: 'Find every caller of saveTask\nand list them',
+        }),
+      },
+    });
+    h.receive({ method: 'item/started', params: { item: collab('wait', 'wait') } });
+    expect(h.chat.state.items.map((item) => item.activity)).toEqual([
+      {
+        type: 'tool',
+        // Spawning returns at once; the tick says the agent started, not that it finished.
+        label: 'Start agent: Find every caller of saveTask … (+1 more line)',
+        status: 'completed',
+      },
+      { type: 'tool', label: 'Waiting for agents', status: 'running' },
+    ]);
+    h.receive({
+      method: 'item/completed',
+      params: {
+        item: collab('wait', 'wait', {
+          status: 'completed',
+          agentsStates: {
+            a: { status: 'completed', message: 'Three callers.' },
+            b: { status: 'errored', message: null },
+          },
+        }),
+      },
+    });
+    expect(h.chat.state.items[1]).toMatchObject({
+      // An agent that failed without a word still says so.
+      text: 'Three callers.\n\nAn agent failed.',
+      activity: { status: 'completed' },
+    });
+    // Closing reports the agent's last state again; its answer already showed on the wait.
+    h.receive({
+      method: 'item/completed',
+      params: {
+        item: collab('close', 'closeAgent', {
+          status: 'completed',
+          agentsStates: { a: { status: 'shutdown', message: 'Three callers.' } },
+        }),
+      },
+    });
+    expect(h.chat.state.items[2]?.text).toBe('');
+    h.receive({
+      method: 'item/completed',
+      params: { item: collab('stop', 'interruptAgent', { status: 'interrupted' }) },
+    });
+    expect(h.chat.state.items[3]?.activity).toEqual({
+      type: 'tool',
+      label: 'Stop agent',
+      status: 'interrupted',
+    });
+    h.chat.stop();
+  });
+
   it.each(['turn/completed', 'disconnect'])(
     'settles unfinished activity on %s without claiming success',
     async (ending) => {

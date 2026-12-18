@@ -27,6 +27,13 @@ export interface ChatItem {
   };
 }
 
+/** A shell, sub-agent or workflow the agent started that runs on its own. */
+export interface ChatBackgroundTask {
+  id: string;
+  kind: 'shell' | 'agent' | 'workflow' | 'task';
+  label: string;
+}
+
 export interface ChatDiff {
   path: string;
   /** Unified diff hunks: `@@` headers and lines prefixed with ' ', '-' or '+'. */
@@ -133,6 +140,9 @@ export interface AgentChatState {
   /** Background sub-agents and commands still running, which keep the task busy
    *  after the turn ends; absent when none. Servers and watchers do not count. */
   backgroundTasks?: number;
+  /** Everything the agent left running in the background, servers and watchers
+   *  included, so the user can see it; absent when nothing runs. */
+  background?: ChatBackgroundTask[];
   items: ChatItem[];
   requests: ChatRequest[];
   error?: string;

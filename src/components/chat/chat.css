@@ -1106,7 +1106,7 @@
 .chat-plan-count {
   font-variant-numeric: tabular-nums;
 }
-.chat-plan ol {
+.chat-plan :is(ol, ul) {
   max-height: 22cqh;
   overflow-y: auto;
   list-style: none;
@@ -1119,6 +1119,13 @@
   gap: 6px;
   overflow-wrap: anywhere;
   padding: 3px 0;
+}
+/* Wide enough for the longest kind ("Workflow:") that heads each background task. */
+.chat-background li {
+  grid-template-columns: 5em minmax(0, 1fr);
+}
+.chat-background-kind {
+  color: var(--fg-muted);
 }
 .chat-plan li[data-status='completed'] {
   color: var(--fg-muted);

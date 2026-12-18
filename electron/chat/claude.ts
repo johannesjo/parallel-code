@@ -11,6 +11,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk';
 import type {
   AgentChatState,
+  ChatBackgroundTask,
   ChatCommand,
   ChatItem,
   ChatImage,
@@ -86,6 +87,25 @@ function heldBackgroundTasks(tasks: readonly unknown[], openEnded: ReadonlySet<s
       !openEnded.has(string(task.task_id))
     );
   }).length;
+}
+
+const BACKGROUND_KINDS: Readonly<Record<string, ChatBackgroundTask['kind']>> = {
+  local_bash: 'shell',
+  local_agent: 'agent',
+  local_workflow: 'workflow',
+};
+
+/** The listed background tasks the user sees: servers and watchers too, but not the
+ *  housekeeping Claude marks ambient. */
+function shownBackgroundTasks(tasks: readonly unknown[]): ChatBackgroundTask[] | undefined {
+  const shown = tasks.flatMap((value) => {
+    const task = record(value);
+    const id = string(task.task_id);
+    if (!id || task.ambient === true) return [];
+    const kind = BACKGROUND_KINDS[string(task.task_type)] ?? 'task';
+    return [{ id, kind, label: string(task.description) || 'Background task' }];
+  });
+  return shown.length ? shown : undefined;
 }
 
 /** Ids of the calls in a message that wait rather than work: Bash calls that start
@@ -799,11 +819,17 @@ export class ClaudeChat implements AgentChat {
     });
     pending.resolve();
   }
-  /** Recounts the background tasks that keep the task busy; true when the count changed. */
+  /** Recounts and relists the background tasks; true when either changed. */
   private countBackgroundTasks(): boolean {
     const held = heldBackgroundTasks(this.backgroundList, this.openEndedTasks) || undefined;
-    if (held === this.state.backgroundTasks) return false;
+    const shown = shownBackgroundTasks(this.backgroundList);
+    if (
+      held === this.state.backgroundTasks &&
+      JSON.stringify(shown) === JSON.stringify(this.state.background)
+    )
+      return false;
     this.state.backgroundTasks = held;
+    this.state.background = shown;
     return true;
   }
   private fail(message: string): void {
@@ -812,6 +838,8 @@ export class ClaudeChat implements AgentChat {
     this.state.status = 'closed';
     // Background tasks end with the CLI process.
     this.state.backgroundTasks = undefined;
+    this.state.background = undefined;
+    this.backgroundList = [];
     this.state.error = message;
     this.pendingSend?.reject(new Error(message));
     this.pendingSend = undefined;
@@ -1094,7 +1122,7 @@ export class ClaudeChat implements AgentChat {
       if (!this.countBackgroundTasks()) return;
     } else if (message.type === 'system' && message.subtype === 'background_tasks_changed') {
       this.backgroundList = Array.isArray(message.tasks) ? message.tasks : [];
-      // Each publish sends the whole conversation, so only a changed count is worth one.
+      // Each publish sends the whole conversation, so only a changed count or list is worth one.
       if (!this.countBackgroundTasks()) return;
     } else if (message.type === 'stream_event') {
       this.acceptSend();

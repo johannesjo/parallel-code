@@ -2097,6 +2097,60 @@ describe('Claude chat adapter', () => {
     expect(h.chat.state.backgroundTasks).toBeUndefined();
   });
 
+  it('lists the background shells, sub-agents and workflows still running', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.send();
+    await h.emit({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [
+        { task_id: 'tests', task_type: 'local_bash', description: 'Run unit tests' },
+        { task_id: 'server', task_type: 'local_bash', description: 'Dev server' },
+        {
+          task_id: 'reviewer',
+          task_type: 'local_agent',
+          subagent_type: 'Explore',
+          description: 'Find callers',
+        },
+        { task_id: 'flow', task_type: 'local_workflow', description: 'Review changes' },
+        { task_id: 'chores', task_type: 'local_agent', description: 'Memory', ambient: true },
+      ],
+    });
+    await h.emit({ type: 'result', subtype: 'success', is_error: false });
+    expect(h.chat.state.background).toEqual([
+      { id: 'tests', kind: 'shell', label: 'Run unit tests' },
+      { id: 'server', kind: 'shell', label: 'Dev server' },
+      { id: 'reviewer', kind: 'agent', label: 'Find callers' },
+      { id: 'flow', kind: 'workflow', label: 'Review changes' },
+    ]);
+    // A renamed task is news even though the count stays the same.
+    for (const description of ['Run unit tests', 'Run all tests'])
+      await h.emit({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: [{ task_id: 'tests', task_type: 'local_bash', description }],
+      });
+    expect(h.chat.state.background).toEqual([
+      { id: 'tests', kind: 'shell', label: 'Run all tests' },
+    ]);
+    await h.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+    expect(h.chat.state.background).toBeUndefined();
+  });
+
+  it('drops the background list when the session ends, since its tasks end with the CLI', async () => {
+    const h = harness();
+    await h.chat.start();
+    await h.emit({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: [{ task_id: 'tests', task_type: 'local_bash', description: 'Run unit tests' }],
+    });
+    expect(h.chat.state.background).toHaveLength(1);
+    h.chat.stop();
+    expect(h.chat.state.background).toBeUndefined();
+  });
+
   it('shows a turn Claude starts on its own, such as after a background task ends, as working', async () => {
     const h = harness();
     await h.chat.start();
