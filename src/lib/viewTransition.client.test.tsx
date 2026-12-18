@@ -54,3 +54,15 @@ it('also applies a transition that an update applied early starts itself', () =>
   withoutViewTransition(() => log.push('open'));
   expect(log).toEqual(['nested', 'open']);
 });
+
+it('applies the change at once when the browser cannot start a transition', () => {
+  const refuse = () => {
+    throw new DOMException('Transition refused', 'InvalidStateError');
+  };
+  Object.defineProperty(document, 'startViewTransition', { value: refuse, configurable: true });
+  const log: string[] = [];
+  withViewTransition(() => log.push('close'));
+  // A queued update nobody started must not land later, over a newer change.
+  withoutViewTransition(() => log.push('open'));
+  expect(log).toEqual(['close', 'open']);
+});

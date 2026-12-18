@@ -7,7 +7,7 @@ const pending: (() => void)[] = [];
 let latest: ViewTransition | undefined;
 
 /**
- * Runs a workspace view change (focus, tiles, board, side panel) as a view
+ * Runs a workspace view change (focus, tiles, task panels) as a view
  * transition, so the layouts cross-fade and the task workspace glides to its
  * new box instead of jumping. Terminals resize once, under the animation.
  *
@@ -33,7 +33,16 @@ export function withViewTransition(update: () => void, types: string[] = []): vo
     }
   };
   pending.push(run);
-  const transition = document.startViewTransition(types.length ? { update: run, types } : run);
+  let transition: ViewTransition;
+  try {
+    transition = document.startViewTransition(types.length ? { update: run, types } : run);
+  } catch (err) {
+    // Never started, so nothing would run the queued update until a later
+    // instant change, which it would then undo: apply it now instead.
+    error('view-transition', 'View transition refused', err);
+    run();
+    return;
+  }
   latest = transition;
   // Rejects when a newer view change skips this animation; the update still ran.
   transition.ready.catch((err: unknown) =>
